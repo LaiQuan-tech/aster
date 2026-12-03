@@ -105,10 +105,18 @@ describe("申請單表格：可直接編輯", () => {
     expect(cell(html, "sheet-amountUntaxed")).toContain('data-editable="true"')
   })
 
-  it("訂單：已有合約時合約書打勾且不能取消，報價單也不能新勾", () => {
+  it("訂單：已有合約時合約書打勾，可改勾報價單（2026-12-03 可編輯）", () => {
     const html = cell(render(), "sheet-order-document")
-    expect(html).toContain("■合約書 115.10.2")
-    expect(html).not.toContain("<button")
+    expect(html).toContain("■</span>合約書 115.10.2")
+    expect(html).toContain("□</span>報價單")
+    expect(html).toContain("<button")
+    expect(html).not.toContain("訂單改類型理由")
+  })
+
+  it("訂單：已有合約、改勾報價單 → 出現理由欄", () => {
+    const html = cell(render({ draft: { orderDocType: "quotation" } }), "sheet-order-document")
+    expect(html).toContain("■</span>報價單")
+    expect(html).toContain('aria-label="訂單改類型理由"')
   })
 
   it("付款階段：未入帳列可改說明／%／金額／入帳日／發票；已入帳已開票列只能改說明", () => {

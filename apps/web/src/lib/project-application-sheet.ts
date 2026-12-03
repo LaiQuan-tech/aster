@@ -234,6 +234,11 @@ export interface ApplicationSheetDraft {
   clientEdits: Partial<Record<ClientSheetField, string>>;
   /** 訂單格新勾選的文件類型（本案還沒有該類文件時，儲存時建立）；"" ＝沒勾新的。 */
   orderDocType: "" | "contract" | "quotation";
+  /**
+   * 訂單已有文件、改勾另一種（合約書⇄報價單）時的理由（2026-12-03）：儲存時先建新文件、再作廢舊的，
+   * 作廢要理由（同下方「合約與報價單」卡）。
+   */
+  orderSwitchReason?: string;
   /** 銷售金額「未稅」格的輸入；null ＝沒動過（顯示系統現值）。 */
   amountUntaxed: string | null;
   /** 付款階段各列改過的格子；key 見 stageRowKey()。 */

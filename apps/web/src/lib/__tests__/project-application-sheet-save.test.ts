@@ -1129,3 +1129,57 @@ describe("付款階段拖曳排序（2026-12-03）", () => {
     expect(plan.warnings.join("\n")).toContain("由第 3 期改成第 1 期")
   })
 })
+
+describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
+  const contract = fakeContract({ id: "k1", docType: "contract", amount: 100000 })
+  const quotation = fakeContract({ id: "q1", docType: "quotation", title: "報價單", amount: 80000, signedOn: null, isPrimary: false } as Partial<Contract>)
+
+  it("合約書改報價單：沒填理由擋下", () => {
+    const ctx = ctxOf({ contracts: [contract] })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { orderDocType: "quotation" }))
+    expect(plan.errors.map((e) => e.message).join()).toContain("要填改類型的理由")
+    expect(plan.contract).toBeNull()
+  })
+
+  it("合約書改報價單：先建報價單、再作廢合約，並提醒付款階段不再依 % 試算", async () => {
+    const ctx = ctxOf({ contracts: [contract] })
+    const draft = draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印，先回報價單" })
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    expect(plan.contract).toMatchObject({ kind: "switch", voidId: "k1", from: "contract", to: "quotation", reason: "業主尚未用印，先回報價單" })
+    expect(plan.warnings.join()).toContain("不再依合約金額")
+    const voidContract = vi.fn(async () => { api.calls.push("void") })
+    const api = fakeApi({ voidContract })
+    const res = await runApplicationSheetSave(plan, draft, api)
+    expect(api.calls.slice(0, 2)).toEqual(["quotation-create", "void"])
+    expect(voidContract).toHaveBeenCalledWith("k1", "業主尚未用印，先回報價單")
+    expect(res.residual).toMatchObject({ orderDocType: "", orderSwitchReason: "" })
+  })
+
+  it("報價單改合約書：照原本得標流程建主合約，報價單保留不作廢", async () => {
+    const ctx = ctxOf({ contracts: [quotation] })
+    const draft = draftOf(ctx, { orderDocType: "contract", amountUntaxed: "120000" })
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    expect(plan.contract).toMatchObject({ kind: "main", created: true })
+    const voidContract = vi.fn(async () => {})
+    const api = fakeApi({ voidContract })
+    await runApplicationSheetSave(plan, draft, api)
+    expect(api.calls[0]).toBe("main")
+    expect(voidContract).not.toHaveBeenCalled()
+  })
+
+  it("已登記貼印花稅的合約不能直接改成報價單", () => {
+    const paid = { ...contract, stampDutyPaidOn: "2026-10-05" }
+    const ctx = ctxOf({ contracts: [paid] })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "x" }))
+    expect(plan.errors.map((e) => e.message).join()).toContain("已登記貼印花稅")
+  })
+
+  it("勾回原本的類型＝沒有變更", () => {
+    const ctx = ctxOf({ contracts: [contract] })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { orderDocType: "contract" }))
+    expect(plan.contract).toBeNull()
+    expect(plan.errors).toEqual([])
+  })
+})

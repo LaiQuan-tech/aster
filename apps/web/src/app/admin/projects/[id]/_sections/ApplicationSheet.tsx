@@ -17,7 +17,7 @@ import { INVOICED_AMOUNT_CHANGED_NOTICE, isBillingInvoiced } from "@/lib/billing
 import { PROJECT_NO_MAX } from "@/lib/project-no";
 import type { Vendor } from "@/lib/company-api";
 import { companyOptions } from "@/lib/company-options";
-import { createContract, updateContract, type Contract } from "@/lib/projects-api";
+import { createContract, deleteContract, updateContract, type Contract } from "@/lib/projects-api";
 import {
   INVOICE_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -519,6 +519,7 @@ export function ApplicationSheet({
     upsertMainContract: (body) => withInvoicedAck((ack) => upsertMainContract(project.id, body, ack)),
     updateContract: (id, body) => withInvoicedAck((ack) => updateContract(id, body, ack)),
     createQuotation: (body) => withInvoicedAck((ack) => createContract(project.id, { docType: "quotation", title: "報價單", amount: body.amount }, ack)),
+    voidContract: (id, reason) => withInvoicedAck((ack) => deleteContract(id, reason, ack)),
     saveBillingSchedule: async (installments) => {
       let acked = false;
       const res = await toleratingCommitted(
@@ -756,13 +757,22 @@ export function ApplicationSheet({
         return clientInput("invoiceAddress");
       case "orderDocument":
         if (editable) {
-          const contractChecked = hasContractDoc || draft.orderDocType === "contract";
-          const quotationChecked = draft.orderDocType === "contract" ? false : orderDoc?.docType === "quotation" || (!orderDoc && draft.orderDocType === "quotation");
+          // 2026-12-03：已有合約書也能改勾報價單；存檔時先建報價單、再作廢合約（要理由）。
+          const savedType = orderDoc?.docType === "contract" || orderDoc?.docType === "quotation" ? orderDoc.docType : null;
+          const shownType = draft.orderDocType || savedType;
+          // 只有「合約書改報價單」要作廢舊文件（要理由）；報價單改合約書照原本得標流程，報價單保留。
+          const switching = savedType === "contract" && draft.orderDocType === "quotation";
           const cellsNow = orderDocumentCells(orderDoc);
           const opts: Array<{ type: "contract" | "quotation"; label: string; checked: boolean; date: string; canToggle: boolean; lockedTitle: string }> = [
-            { type: "contract", label: "合約書", checked: contractChecked, date: cellsNow[0].date, canToggle: !hasContractDoc, lockedTitle: "本案已有合約；要作廢或改簽訂日請到下方「合約與報價單」" },
-            { type: "quotation", label: "報價單", checked: quotationChecked, date: cellsNow[1].date, canToggle: !orderDoc, lockedTitle: "本案已有訂單文件；要改請到下方「合約與報價單」" },
+            { type: "contract", label: "合約書", checked: shownType === "contract", date: switching ? "" : cellsNow[0].date, canToggle: true, lockedTitle: "" },
+            { type: "quotation", label: "報價單", checked: shownType === "quotation", date: switching ? "" : cellsNow[1].date, canToggle: true, lockedTitle: "" },
           ];
+          const pick = (type: "contract" | "quotation") =>
+            setDraft((d) => {
+              // 點目前已存的類型＝取消改類型；沒有文件時再點一次＝取消勾選。
+              if (type === savedType) return { ...d, orderDocType: "", orderSwitchReason: "" };
+              return { ...d, orderDocType: d.orderDocType === type && !savedType ? "" : type };
+            });
           return (
             <span className="flex flex-wrap items-center gap-x-2" data-testid="sheet-order-document" role="radiogroup" aria-label="訂單">
               {opts.map((o) =>
@@ -773,7 +783,7 @@ export function ApplicationSheet({
                     role="radio"
                     aria-checked={o.checked}
                     className={cellChoice}
-                    onClick={() => set("orderDocType", draft.orderDocType === o.type ? "" : o.type)}
+                    onClick={() => pick(o.type)}
                   >
                     <span aria-hidden="true">{o.checked ? "■" : "□"}</span>{o.label}{o.date ? ` ${o.date}` : ""}
                   </button>
@@ -785,6 +795,19 @@ export function ApplicationSheet({
               )}
               {plan.contract && (plan.contract.kind === "quotation-create" || (plan.contract.kind === "main" && plan.contract.created)) && (
                 <span className="text-[11px] text-amber-700">（儲存時建立）</span>
+              )}
+              {switching && (
+                <span className="flex w-full items-center gap-1 print:hidden">
+                  <span className="shrink-0 text-[11px] text-amber-700">改類型，舊{savedType === "contract" ? "合約書" : "報價單"}會作廢：</span>
+                  <input
+                    aria-label="訂單改類型理由"
+                    className={cellInput}
+                    maxLength={500}
+                    placeholder="理由（必填）"
+                    value={draft.orderSwitchReason ?? ""}
+                    onChange={(e) => setDraft((d) => ({ ...d, orderSwitchReason: e.target.value }))}
+                  />
+                </span>
               )}
             </span>
           );

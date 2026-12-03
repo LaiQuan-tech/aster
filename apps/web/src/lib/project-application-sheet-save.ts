@@ -160,7 +160,9 @@ export function changeOrderTotal(contracts: readonly Contract[]): number {
 export type ContractStep =
   | { kind: "main"; amount: number; created: boolean }
   | { kind: "quotation-update"; id: string; amount: number | null }
-  | { kind: "quotation-create"; amount: number | null };
+  | { kind: "quotation-create"; amount: number | null }
+  /** 訂單由合約書改報價單（2026-12-03）：先建報價單、再作廢合約（作廢要理由）。 */
+  | { kind: "switch"; voidId: string; from: "contract"; to: "quotation"; amount: number | null; reason: string };
 
 /**
  * 訂單格與未稅金額寫到哪：
@@ -171,11 +173,33 @@ export type ContractStep =
  * - 什麼都沒有又沒勾 → 不知道該記成合約還是報價單，擋下來請使用者先勾。
  * 取消勾選既有文件＝作廢合約，要理由，留在下方「合約與報價單」卡處理。
  */
-export function contractPlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): { step: ContractStep | null; changes: number; errors: SheetError[] } {
+export function contractPlan(
+  ctx: SheetSaveContext,
+  draft: ApplicationSheetDraft,
+): { step: ContractStep | null; changes: number; errors: SheetError[]; warnings: string[] } {
   const errors: SheetError[] = [];
-  if (!ctx.canFinance) return { step: null, changes: 0, errors };
+  const warnings: string[] = [];
+  if (!ctx.canFinance) return { step: null, changes: 0, errors, warnings };
   const orderDoc = latestOrderDocument(ctx.contracts);
   const hasContractDoc = orderDoc?.docType === "contract";
+  // 訂單改類型（2026-12-03）：已有合約書改勾報價單＝作廢合約、建報價單。
+  // 報價單改勾合約書不在這裡：那是原本就有的「得標簽約」流程（建主合約、報價單保留當議價紀錄）。
+  if (orderDoc?.docType === "contract" && draft.orderDocType === "quotation") {
+    const reason = trimmed(draft.orderSwitchReason ?? "");
+    if (!reason) errors.push({ field: "orderDocType", message: "訂單由合約書改成報價單，要填改類型的理由（合約會作廢）。" });
+    if (orderDoc.stampDutyPaidOn) {
+      errors.push({ field: "orderDocType", message: "這份合約已登記貼印花稅，不能直接改成報價單；請先到下方「合約與報價單」處理。" });
+    }
+    const base0 = ctx.money?.amountUntaxed ?? null;
+    const amount = draft.amountUntaxed === null ? base0 : parseNumber(draft.amountUntaxed, { min: 0 });
+    if (amount === "invalid") {
+      errors.push({ field: "amountUntaxed", message: "銷售金額（未稅）必須是 0 以上的數字。" });
+      return { step: null, changes: 0, errors, warnings };
+    }
+    warnings.push("訂單改成報價單後，付款階段不再依合約金額 × % 試算（只有報價單時沒有合約總額）；人工指定的金額不受影響。");
+    if (errors.length > 0) return { step: null, changes: 1, errors, warnings };
+    return { step: { kind: "switch", voidId: orderDoc.id, from: "contract", to: "quotation", amount, reason }, changes: 1, errors, warnings };
+  }
   const pending =
     draft.orderDocType === "contract" && !hasContractDoc
       ? "contract"
@@ -187,11 +211,11 @@ export function contractPlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft
   const parsed = draft.amountUntaxed === null ? base : parseNumber(draft.amountUntaxed, { min: 0 });
   if (parsed === "invalid") {
     errors.push({ field: "amountUntaxed", message: "銷售金額（未稅）必須是 0 以上的數字。" });
-    return { step: null, changes: 0, errors };
+    return { step: null, changes: 0, errors, warnings };
   }
   const amountChanged = draft.amountUntaxed !== null && parsed !== base;
   const changes = (pending ? 1 : 0) + (amountChanged ? 1 : 0);
-  if (changes === 0) return { step: null, changes, errors };
+  if (changes === 0) return { step: null, changes, errors, warnings };
 
   const changeOrders = changeOrderTotal(ctx.contracts);
   const toMain = (amount: number | null, created: boolean): ContractStep | null => {
@@ -216,7 +240,7 @@ export function contractPlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft
     const message = "本案還沒有合約或報價單：請先在「訂單」格勾選合約書或報價單，再填銷售金額。";
     errors.push({ field: "orderDocType", message }, { field: "amountUntaxed", message });
   }
-  return { step, changes, errors };
+  return { step, changes, errors, warnings };
 }
 
 /* ======================================================== 付款階段 == */
@@ -1128,7 +1152,7 @@ export function applicationSheetPlan(ctx: SheetSaveContext, draft: ApplicationSh
     dirtyCount:
       projectCount + (clientBody ? Object.keys(clientBody).length : 0) + contract.changes + stages.changes + subs.changes + shares.changes,
     errors,
-    warnings: [...stages.warnings, ...subs.warnings],
+    warnings: [...contract.warnings, ...stages.warnings, ...subs.warnings],
   };
 }
 
@@ -1152,6 +1176,8 @@ export interface SheetSaveApi {
   upsertMainContract(body: { amount: number }): Promise<unknown>;
   updateContract(id: string, body: { amount: number | null }): Promise<unknown>;
   createQuotation(body: { amount: number | null }): Promise<unknown>;
+  /** 作廢訂單文件（訂單改類型時用；要理由）。 */
+  voidContract?(id: string, reason: string): Promise<unknown>;
   saveBillingSchedule(
     installments: InstallmentInputExt[],
   ): Promise<{ installments: Array<{ id: string; installmentNo: number; kind?: string | null }>; warnings?: ReadonlyArray<BillingScheduleWarning> }>;
@@ -1305,13 +1331,20 @@ export async function runApplicationSheetSave(
   if (plan.contract) {
     const step = plan.contract;
     const label =
-      step.kind === "main" ? (step.created ? "訂單（建立合約書）／銷售金額" : "銷售金額（主合約）") : step.kind === "quotation-create" ? "訂單（建立報價單）" : "銷售金額（報價單）";
+      step.kind === "switch"
+        ? "訂單改為報價單（作廢合約）"
+        : step.kind === "main" ? (step.created ? "訂單（建立合約書）／銷售金額" : "銷售金額（主合約）") : step.kind === "quotation-create" ? "訂單（建立報價單）" : "銷售金額（報價單）";
     const ok = await attempt("contract", label, async () => {
-      if (step.kind === "main") await api.upsertMainContract({ amount: step.amount });
+      if (step.kind === "switch") {
+        if (!api.voidContract) throw new Error("無法作廢舊訂單文件");
+        // 先建新文件、再作廢舊的：作廢失敗時至少新文件在（最新一份就是新類型），不會兩頭落空。
+        await api.createQuotation({ amount: step.amount });
+        await api.voidContract(step.voidId, step.reason);
+      } else if (step.kind === "main") await api.upsertMainContract({ amount: step.amount });
       else if (step.kind === "quotation-update") await api.updateContract(step.id, { amount: step.amount });
       else await api.createQuotation({ amount: step.amount });
     });
-    if (ok) residual = { ...residual, orderDocType: "", amountUntaxed: null };
+    if (ok) residual = { ...residual, orderDocType: "", orderSwitchReason: "", amountUntaxed: null };
     contractOk = ok;
   }
 
