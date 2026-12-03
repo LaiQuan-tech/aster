@@ -66,6 +66,7 @@ import {
   removeNewSubcontractRow,
   removeStageExtraRow,
   moveStageRow,
+  STAGE_HEADER_HINTS,
   stageRemoveBlockReason,
   toggleStageRemoved,
   subcontractHasPaid,
@@ -1018,7 +1019,13 @@ export function ApplicationSheet({
     stageHeaders.forEach((h, i) => {
       stageCells.push(
         <Cell key={`stage-head-${i}`} col={stageCols[i]} span={S[i]} row={r} kind="label" shade align="center" testId={`sheet-stage-head-${i}`} className="hidden py-0.5 text-[11px] md:flex print:flex">
-          {h}
+          {STAGE_HEADER_HINTS[h] ? (
+            <span title={STAGE_HEADER_HINTS[h]} className="cursor-help underline decoration-dotted decoration-gray-400 underline-offset-2 print:no-underline">
+              {h}
+            </span>
+          ) : (
+            h
+          )}
         </Cell>,
       );
     });

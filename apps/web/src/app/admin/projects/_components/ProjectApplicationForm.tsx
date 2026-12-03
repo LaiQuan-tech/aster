@@ -40,6 +40,7 @@ import {
   overrideReasonRequired,
 } from "./project-application-form";
 import { RoleSharePctInputs, RoleShareReadOnlyBadge } from "./RoleSharePctCard";
+import { STAGE_HEADER_HINTS } from "@/lib/project-application-sheet";
 import { roleSharePctDraftOf, type RoleSharePct } from "@/lib/project-share-calculation";
 import { sheet } from "@/lib/sheet-styles";
 
@@ -282,7 +283,7 @@ export function ProjectApplicationForm({
           </div>
           <div className={sheet.frame}>
             <table className={`min-w-[980px] ${sheet.table}`}>
-              <thead><tr><th className={`${sheet.th} whitespace-nowrap`}>期別</th><th className={`${sheet.th} whitespace-nowrap`}>名稱</th><th className={`${sheet.th} whitespace-nowrap`}>%</th><th className={`${sheet.th} whitespace-nowrap`}>預估金額</th><th className={`${sheet.th} whitespace-nowrap`}>指定金額</th><th className={`${sheet.th} whitespace-nowrap`}>指定理由</th><th className={`${sheet.th} whitespace-nowrap`}>預計日</th><th className={`${sheet.th} whitespace-nowrap`}>備註</th><th className={`${sheet.th} whitespace-nowrap`}><span className="sr-only">移除</span></th></tr></thead>
+              <thead><tr>{["期別", "名稱", "%", "預估金額", "指定金額", "指定理由", "預計日", "備註"].map((h) => <th key={h} className={`${sheet.th} whitespace-nowrap`}><span title={STAGE_HEADER_HINTS[h]} className="cursor-help underline decoration-dotted decoration-gray-400 underline-offset-2">{h}</span></th>)}<th className={`${sheet.th} whitespace-nowrap`}><span className="sr-only">移除</span></th></tr></thead>
               <tbody>{draft.billings.map((row, index) => {
                 const computed = schedule.rows.find((item) => item.installmentNo === row.installmentNo);
                 const update = (next: Partial<(typeof draft.billings)[number]>) => patch("billings", draft.billings.map((item, rowIndex) => rowIndex === index ? { ...item, ...next } : item));

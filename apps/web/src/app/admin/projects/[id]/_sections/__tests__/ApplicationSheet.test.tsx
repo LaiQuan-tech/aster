@@ -150,7 +150,7 @@ describe("申請單表格：可直接編輯", () => {
     for (const mode of ["edit", "print"] as const) {
       const html = render({ mode })
       const heads = ["階段", "金額", "%", "發票號碼", "發票日期", "入帳日期", "備註"]
-      heads.forEach((h, i) => expect(cell(html, `sheet-stage-head-${i}`)).toContain(`>${h}</div>`))
+      heads.forEach((h, i) => expect(cell(html, `sheet-stage-head-${i}`)).toContain(`>${h}</span></div>`))
       expect(html).not.toContain("發票號碼:")
       expect(html).not.toContain("發票日期:")
       expect(html).not.toContain("已於")
@@ -394,7 +394,10 @@ describe("每期款獎金分潤（2026-11-11）", () => {
     const html = renderWith(sharesView(false))
     expect(html).toContain('data-testid="sheet-stage-grid"')
     const heads = ["階段", "金額", "%", "發票號碼", "發票日期", "入帳日期", "獎金分潤", "備註", "發獎金日"]
-    heads.forEach((h, i) => expect(cell(html, `sheet-stage-head-${i}`)).toContain(`>${h}</div>`))
+    heads.forEach((h, i) => expect(cell(html, `sheet-stage-head-${i}`)).toContain(`>${h}</span></div>`))
+    // 欄位標題游標移過去看得到說明（2026-12-03）
+    expect(cell(html, "sheet-stage-head-0")).toContain('title="這一期的名稱')
+    expect(cell(html, "sheet-stage-head-8")).toContain('title="發獎金日落在哪一季')
     expect(cell(html, "sheet-stage-1-shares")).toContain("1 人 · 30,000")
     expect(cell(html, "sheet-stage-1-bonus-date")).toContain("115.12.20")
     // 只能看（授權 HR）：沒有日期輸入框
