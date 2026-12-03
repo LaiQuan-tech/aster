@@ -58,6 +58,7 @@ import {
   CLIENT_SHEET_FIELDS,
   applicationSheetPatch,
   applicationStageRows,
+  orderStageRows,
   applicationSubcontractRows,
   subcontractHasPaid,
   latestOrderDocument,
@@ -329,8 +330,56 @@ function renumberGuildAfterCreated(ctx: SheetSaveContext, payload: InstallmentIn
 }
 
 /** 申請單上實際畫出的付款階段列：既有／補版面的列＋「＋ 新增一期」多開的空白列（含標記移除的列）。 */
-export function sheetStageRows(billings: readonly BillingExt[], draft: Pick<ApplicationSheetDraft, "stageExtraRows">): ApplicationStageRow[] {
-  return applicationStageRows(billings, draft.stageExtraRows ?? 0);
+export function sheetStageRows(
+  billings: readonly BillingExt[],
+  draft: Pick<ApplicationSheetDraft, "stageExtraRows"> & Partial<Pick<ApplicationSheetDraft, "stageOrder">>,
+): ApplicationStageRow[] {
+  return orderStageRows(applicationStageRows(billings, draft.stageExtraRows ?? 0), draft.stageOrder);
+}
+
+/**
+ * 拖曳排序（2026-12-03）：照畫面順序把一般期別重新編號 1、2、3…，技師公會代墊接在最後。
+ * 後端用 DB 函式整批改號（sql/0112），互換號碼不會撞號。只在順序真的跟期別編號不同時才動。
+ * 已請款／開票／入帳的期別號碼也會跟著換（號碼可能已印在單據上）：照做，但列進提醒。
+ */
+function applyStageOrder(ctx: SheetSaveContext, draft: ApplicationSheetDraft, rows: readonly ApplicationStageRow[], payload: InstallmentInputExt[], out: StagePlan): boolean {
+  if (!draft.stageOrder || draft.stageOrder.length === 0) return false;
+  const createdNo = new Map(out.created.map((c) => [c.key, c.installmentNo]));
+  const ordered: InstallmentInputExt[] = [];
+  for (const row of rows) {
+    if (row.kind !== "installment") continue;
+    const item = row.id
+      ? payload.find((p) => p.id === row.id)
+      : payload.find((p) => !p.id && p.installmentNo === createdNo.get(stageRowKey(row)));
+    if (item && (item.kind ?? "installment") === "installment") ordered.push(item);
+  }
+  if (ordered.length < 2) return false;
+  const current = ordered.map((p) => p.installmentNo);
+  const isSorted = current.every((n, i) => i === 0 || n > current[i - 1]);
+  if (isSorted) return false;
+
+  const guild = payload.find((p) => p.kind === "guild_advance");
+  const guildSaved = guild?.id ? ctx.billings.find((b) => b.id === guild.id) : undefined;
+  const guildFrozen = !!guildSaved && (!!guildSaved.billedOn || !!guildSaved.receivedOn || isBillingInvoiced(guildSaved));
+  const byId = new Map(ctx.billings.map((b) => [b.id, b]));
+  let no = 1;
+  for (const item of ordered) {
+    if (guildFrozen && guild && no === guild.installmentNo) no++;
+    const before = item.installmentNo;
+    item.installmentNo = no++;
+    if (!item.id) {
+      const c = out.created.find((x) => x.installmentNo === before && createdNo.get(x.key) === before);
+      if (c) c.installmentNo = item.installmentNo;
+      continue;
+    }
+    const saved = byId.get(item.id);
+    if (saved && before !== item.installmentNo && (saved.billedOn || saved.receivedOn || isBillingInvoiced(saved))) {
+      out.warnings.push(`付款階段「${saved.milestone ?? ""}」已請款／開票或入帳，期別編號會由第 ${before} 期改成第 ${item.installmentNo} 期。`);
+    }
+  }
+  if (guild && !guildFrozen) guild.installmentNo = no;
+  out.changes += 1;
+  return true;
 }
 
 function stageLabel(row: ApplicationStageRow): string {
@@ -673,6 +722,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
     if (invoiceNo) out.invoices.push({ key, label, invoiceNo, invoicedOn: dateRe.test(invoicedOn) ? invoicedOn : "" });
   }
   renumberGuildAfterCreated(ctx, payload, out);
+  if (applyStageOrder(ctx, draft, rows, payload, out)) scheduleChanged = true;
   if (scheduleChanged && total !== null && total > 0) {
     const summary = stageScheduleSummary(rows, draft.stageEdits, stageRowKey, total);
     if (summary.diff !== null && summary.diff !== 0) {

@@ -236,6 +236,11 @@ async function loadBillingForWrite(tenantId: string, userId: string, billingId: 
  * 期程 PUT 寫到一半被擋（409）時，先把已寫入部分的試算金額與尾差重算一致。
  * 重算失敗只記 log——仍回原本的 409（不要把「期別有分潤」的明確錯誤蓋成 500）。
  */
+/** DB 函式 renumber_project_billings（sql/0112）還沒建：PostgREST 找不到函式（PGRST202）或 PG 42883。 */
+function isMissingRenumberFunction(error: { code?: string; message?: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? "")
+}
+
 async function recomputeAfterPartialWrite(tenantId: string, projectId: string): Promise<void> {
   try {
     await recomputeBillings(tenantId, projectId)
@@ -491,6 +496,26 @@ billingsRouter.put(
         }
       }
 
+      // 既有期別要改號（拖曳排序）時，先確認 DB 函式已套（sql/0112）：沒套就在任何寫入前回 409，
+      // 免得逐列改號互換時只寫一半。
+      // 只有「改到另一個既有期別目前佔著的號碼」才會在逐列更新時撞號（例：拖曳互換）；
+      // 新增期別讓公會代墊順移到新的最大號不會撞，照舊逐列更新，不依賴 DB 函式。
+      const renumberItems = payload
+        .filter((item) => item.id && byId.get(item.id) && byId.get(item.id)!.installment_no !== item.installmentNo)
+        .map((item) => ({ id: item.id as string, installment_no: item.installmentNo }))
+      const keptNos = new Map(payload.filter((item) => item.id && byId.get(item.id)).map((item) => [byId.get(item.id as string)!.installment_no, item.id as string]))
+      const needsRenumber = renumberItems.some((r) => {
+        const holder = keptNos.get(r.installment_no)
+        return holder !== undefined && holder !== r.id
+      })
+      if (needsRenumber) {
+        const probe = await supabaseAdmin.rpc("renumber_project_billings", { p_tenant_id: tenantId, p_project_id: projectId, p_items: [] })
+        if (probe.error && isMissingRenumberFunction(probe.error)) {
+          res.status(409).json({ error: "reorder_unavailable" })
+          return
+        }
+      }
+
       const writeWarnings: Warning[] = []
       writesStarted = true
       // 先軟刪除要移除的，避免期別編號與新增的相撞。
@@ -517,6 +542,29 @@ billingsRouter.put(
           // 其他錯誤不中斷整批，但回 warnings 讓前端保留這一期的草稿、提示重試。
           logger.warn({ projectId, billingId: row.id, code: error.code }, "PUT billings: soft delete failed")
           writeWarnings.push({ billingId: row.id, code: "update_failed" })
+        }
+      }
+
+      // 既有期別改號（申請單付款階段拖曳排序，2026-12-03）：逐列 UPDATE 遇到互換號碼會撞
+      // project_billings_no_uq，所以先用 DB 函式整批改號（同一交易、全成全敗），下面逐列更新時號碼已就位。
+      if (needsRenumber) {
+        const { error } = await supabaseAdmin.rpc("renumber_project_billings", {
+          p_tenant_id: tenantId,
+          p_project_id: projectId,
+          p_items: renumberItems,
+        })
+        if (error) {
+          await recomputeAfterPartialWrite(tenantId, projectId)
+          if (error.code === "23505") {
+            res.status(409).json({ error: "installment_no_taken", installmentNo: renumberItems[0].installment_no })
+            return
+          }
+          if (error.code === "P0002") {
+            res.status(409).json({ error: "stale_schedule" })
+            return
+          }
+          next(new Error(`PUT /projects/${projectId}/billings (renumber): ${error.message}`))
+          return
         }
       }
 

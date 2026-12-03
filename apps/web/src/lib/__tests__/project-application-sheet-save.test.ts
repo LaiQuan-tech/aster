@@ -7,6 +7,7 @@ import {
   rebaseApplicationSheetDraft,
   salesAmounts,
   stageRowKey,
+  moveStageRow,
   type ApplicationSheetDraft,
 } from "../project-application-sheet"
 import {
@@ -16,6 +17,7 @@ import {
   reportForProject,
   resolveSheetClient,
   runApplicationSheetSave,
+  sheetStageRows,
   stageLocks,
   BILLING_UPDATE_FAILED_NOTICE,
   billingUpdateFailedIds,
@@ -1049,5 +1051,81 @@ describe("期程 PUT 回 row_gone（2026-11-12 刪除專案驗收）", () => {
     expect(res.steps.find((st) => st.section === "billings")).toMatchObject({ status: "failed", message: BILLING_UPDATE_FAILED_NOTICE })
     expect(res.notices).toContain(BILLING_UPDATE_FAILED_NOTICE)
     expect(res.notices).toContain(BILLING_ROW_GONE_NOTICE)
+  })
+})
+
+describe("付款階段拖曳排序（2026-12-03）", () => {
+  const billings = [
+    fakeBilling({ id: "b1", installmentNo: 1, milestone: "使用需求", percentage: 20 }),
+    fakeBilling({ id: "b2", installmentNo: 2, milestone: "概念設計", percentage: 20 }),
+    fakeBilling({ id: "b3", installmentNo: 3, milestone: "建照核准", percentage: 60 }),
+    fakeBilling({ id: "g1", installmentNo: 4, milestone: "技師公會代墊", kind: "guild_advance", percentage: null }),
+  ]
+
+  it("沒有排序＝照期別編號；技師公會代墊固定最後", () => {
+    const rows = sheetStageRows(billings, { stageExtraRows: 0 })
+    const installments = rows.filter((r) => r.kind === "installment" && r.id)
+    expect(installments.map((r) => r.id)).toEqual(["b1", "b2", "b3"])
+    expect(rows[rows.length - 1].kind).toBe("guild_advance")
+  })
+
+  it("moveStageRow：把第 3 期拖到第 1 期的位置", () => {
+    const rows = sheetStageRows(billings, { stageExtraRows: 0 })
+    const order = moveStageRow(rows, "b3", "b1")
+    expect(order.slice(0, 3)).toEqual(["b3", "b1", "b2"])
+    const reordered = sheetStageRows(billings, { stageExtraRows: 0, stageOrder: order })
+    expect(reordered.slice(0, 3).map((r) => [r.id, r.no])).toEqual([["b3", 1], ["b1", 2], ["b2", 3]])
+    // key 不隨位置改變（草稿修改不會跑到別列）
+    expect(reordered.slice(0, 3).map(stageRowKey)).toEqual(["b3", "b1", "b2"])
+  })
+
+  it("存檔：既有期別依畫面順序重新編號，公會代墊接在最後", () => {
+    const ctx = ctxOf({ billings })
+    const rows = sheetStageRows(billings, { stageExtraRows: 0 })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageOrder: moveStageRow(rows, "b3", "b1") }))
+    expect(plan.errors).toEqual([])
+    const byId = new Map((plan.stages.installments ?? []).map((p) => [p.id, p.installmentNo]))
+    expect([byId.get("b3"), byId.get("b1"), byId.get("b2"), byId.get("g1")]).toEqual([1, 2, 3, 4])
+  })
+
+  it("新增一期拖到中間：新列插在指定位置，後面的既有期別往後順移", () => {
+    const ctx = ctxOf({ billings })
+    const base = draftOf(ctx, { stageExtraRows: 1 })
+    const rows = sheetStageRows(billings, base)
+    const newRow = rows.filter((r) => r.kind === "installment" && !r.id).pop()!
+    const newKey = stageRowKey(newRow)
+    const draft = {
+      ...base,
+      stageOrder: moveStageRow(rows, newKey, "b2"),
+      stageEdits: { [newKey]: { milestone: "詳細設計圖", percentage: "10" } },
+    }
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    const items = plan.stages.installments ?? []
+    const created = items.find((p) => !p.id)
+    const byId = new Map(items.filter((p) => p.id).map((p) => [p.id, p.installmentNo]))
+    expect(byId.get("b1")).toBe(1)
+    expect(created?.milestone).toBe("詳細設計圖")
+    expect(created?.installmentNo).toBe(2)
+    expect(byId.get("b2")).toBe(3)
+    expect(byId.get("b3")).toBe(4)
+    expect(byId.get("g1")).toBe(5)
+    // 編號不重複（後端 duplicate_installment_no）
+    const nos = items.map((p) => p.installmentNo)
+    expect(new Set(nos).size).toBe(nos.length)
+  })
+
+  it("順序沒變（拖回原位）不送 PUT", () => {
+    const ctx = ctxOf({ billings })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageOrder: ["b1", "b2", "b3"] }))
+    expect(plan.stages.installments).toBeNull()
+  })
+
+  it("已開票的期別換號要提醒", () => {
+    const invoiced = billings.map((b) => (b.id === "b3" ? { ...b, invoiceNo: "AA00000003", invoicedOn: "2026-11-01" } : b))
+    const ctx = ctxOf({ billings: invoiced })
+    const rows = sheetStageRows(invoiced, { stageExtraRows: 0 })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageOrder: moveStageRow(rows, "b3", "b1") }))
+    expect(plan.warnings.join("\n")).toContain("由第 3 期改成第 1 期")
   })
 })

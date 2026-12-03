@@ -562,6 +562,8 @@ export const BILLING_ERRORS: Record<string, string> = {
   received: "已入帳的期別金額已凍結，不能移除或改百分比／覆寫金額。",
   duplicate_installment_no: "期別編號重複。",
   installment_no_taken: "期別編號已存在。",
+  stale_schedule: "付款階段在別處被更動（有期別已刪除），請重新整理後再排序。",
+  reorder_unavailable: "付款階段排序需要先套用資料庫更新（docs/套用-2026-12-03-付款階段排序.sql），目前只能照原順序存檔。",
   amount_unknown: "算不出金額（還沒有合約，或這期沒有百分比也沒有人工金額）。",
   already_billed: "這期已經標記請款過了。",
   not_billed: "這期還沒標記請款，無法開票。",

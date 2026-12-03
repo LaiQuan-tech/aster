@@ -242,6 +242,11 @@ export interface ApplicationSheetDraft {
   stageExtraRows: number;
   /** 標記要移除的既有期別 id（儲存時整批 PUT 不帶這些＝後端軟刪；已請款／開票／入帳／有分潤的不可標記）。 */
   stageRemovedIds: string[];
+  /**
+   * 付款階段一般期別拖曳後的順序（stageRowKey 清單；2026-12-03）。省略＝照期別編號。
+   * 清單裡沒有的列（例如之後才「＋ 新增一期」的）排在最後；技師公會代墊不參與排序、固定最後一列。
+   */
+  stageOrder?: string[];
   /** 發包各列改過的格子；key 見 applicationSubcontractRows()。 */
   subEdits: Record<string, SubEdit>;
   /** 使用者按「＋ 新增一列發包」多開的列數。 */
@@ -571,8 +576,13 @@ export function orderDocumentCells(doc: Pick<Contract, "docType" | "signedOn"> |
 }
 
 export interface ApplicationStageRow {
-  /** 列首的編號（1 起算，技師公會代墊接在最後一期之後）。 */
+  /** 列首的編號（1 起算，技師公會代墊接在最後一期之後）；拖曳排序後是畫面上的位置。 */
   no: number;
+  /**
+   * 草稿 key（stageEdits／shareEdits／stageOrder 用）。建列時依「排序前」的列號定下，拖曳後不變，
+   * 所以空白列的修改不會因為換位置而跑到別列。省略時由 stageRowKey 依 id／列號推算。
+   */
+  key?: string;
   kind: "installment" | "guild_advance";
   /** 期別名稱（milestone）；空白列為 ""。 */
   milestone: string;
@@ -594,7 +604,8 @@ export interface ApplicationStageRow {
 }
 
 /** 付款階段每一列在草稿 stageEdits 裡的 key：既有期別用 id，空白列用列號（公會代墊固定一列）。 */
-export function stageRowKey(row: Pick<ApplicationStageRow, "id" | "kind" | "no">): string {
+export function stageRowKey(row: Pick<ApplicationStageRow, "id" | "kind" | "no"> & { key?: string }): string {
+  if (row.key) return row.key;
   if (row.id) return row.id;
   return row.kind === "guild_advance" ? "new-guild" : `new-installment-${row.no}`;
 }
@@ -627,6 +638,7 @@ export function applicationStageRows(billings: readonly BillingExt[], extraRows 
       note: b?.note ?? "",
     });
   }
+  for (const r of rows) r.key = stageRowKey({ id: r.id, kind: r.kind, no: r.no });
   rows.push({
     no: count + 1,
     kind: "guild_advance",
@@ -644,7 +656,42 @@ export function applicationStageRows(billings: readonly BillingExt[], extraRows 
     overrideReason: guild?.overrideReason ?? null,
     note: guild?.note ?? "",
   });
+  const g = rows[rows.length - 1];
+  g.key = stageRowKey({ id: g.id, kind: g.kind, no: g.no });
   return rows;
+}
+
+/**
+ * 依草稿的 stageOrder 重排一般期別（技師公會代墊固定最後），並把 no 改成畫面上的位置。
+ * key 不變（建列時已定）。清單裡沒有的列維持原相對順序、接在最後。
+ */
+export function orderStageRows(rows: readonly ApplicationStageRow[], order: readonly string[] | undefined): ApplicationStageRow[] {
+  const installments = rows.filter((r) => r.kind === "installment");
+  const guild = rows.filter((r) => r.kind !== "installment");
+  if (!order || order.length === 0) return rows.slice();
+  const rank = new Map(order.map((k, i) => [k, i]));
+  const sorted = installments
+    .map((r, i) => ({ r, i, k: rank.get(stageRowKey(r)) ?? Number.POSITIVE_INFINITY }))
+    .sort((a, b) => (a.k === b.k ? a.i - b.i : a.k - b.k))
+    .map(({ r }, i) => ({ ...r, no: i + 1 }));
+  return [...sorted, ...guild.map((g) => ({ ...g, no: sorted.length + 1 }))];
+}
+
+/** 排序前的列號：空白列從 key（new-installment-N）取，既有列沒有原列號的意義、回 no。 */
+function originalStageNo(row: ApplicationStageRow): number {
+  const m = /^new-installment-(\d+)$/.exec(stageRowKey(row));
+  return m ? Number(m[1]) : row.no;
+}
+
+/** 把 from 這一列移到 to 的位置（畫面上一般期別的索引，0 起算），回新的 stageOrder。 */
+export function moveStageRow(rows: readonly ApplicationStageRow[], fromKey: string, toKey: string): string[] {
+  const keys = rows.filter((r) => r.kind === "installment").map(stageRowKey);
+  const from = keys.indexOf(fromKey);
+  const to = keys.indexOf(toKey);
+  if (from < 0 || to < 0 || from === to) return keys;
+  const [moved] = keys.splice(from, 1);
+  keys.splice(to, 0, moved);
+  return keys;
 }
 
 /**
@@ -667,7 +714,8 @@ export function stageRemoveBlockReason(
 export function isExtraStageRow(rows: readonly ApplicationStageRow[], row: ApplicationStageRow, extraRows: number): boolean {
   if (row.id || row.kind !== "installment" || extraRows <= 0) return false;
   const installmentCount = rows.filter((r) => r.kind === "installment").length;
-  return row.no > installmentCount - extraRows;
+  // 拖曳排序後 no 是畫面位置，判斷「是不是新增列」要看建列時的列號。
+  return originalStageNo(row) > installmentCount - extraRows;
 }
 
 /**
@@ -677,10 +725,11 @@ export function isExtraStageRow(rows: readonly ApplicationStageRow[], row: Appli
 export function removeStageExtraRow(draft: ApplicationSheetDraft, rows: readonly ApplicationStageRow[], row: ApplicationStageRow): ApplicationSheetDraft {
   if (!isExtraStageRow(rows, row, draft.stageExtraRows)) return draft;
   const lastNo = rows.filter((r) => r.kind === "installment").length;
+  const removedNo = originalStageNo(row);
   const keyOf = (no: number) => `new-installment-${no}`;
   const shift = <T,>(src: Record<string, T> | undefined): Record<string, T> => {
     const out: Record<string, T> = { ...(src ?? {}) };
-    for (let no = row.no; no < lastNo; no++) {
+    for (let no = removedNo; no < lastNo; no++) {
       const next = out[keyOf(no + 1)];
       if (next === undefined) delete out[keyOf(no)];
       else out[keyOf(no)] = next;
@@ -688,11 +737,21 @@ export function removeStageExtraRow(draft: ApplicationSheetDraft, rows: readonly
     delete out[keyOf(lastNo)];
     return out;
   };
+  // 排序清單同步：拿掉這一列，後面的新增列 key 往前遞補（同 stageEdits）。
+  const renameKey = (k: string): string | null => {
+    const m = /^new-installment-(\d+)$/.exec(k);
+    if (!m) return k;
+    const n = Number(m[1]);
+    if (n === removedNo) return null;
+    return n > removedNo && n <= lastNo ? keyOf(n - 1) : k;
+  };
+  const stageOrder = draft.stageOrder?.map(renameKey).filter((k): k is string => k !== null);
   return {
     ...draft,
     stageExtraRows: draft.stageExtraRows - 1,
     stageEdits: shift(draft.stageEdits),
     shareEdits: shift(draft.shareEdits),
+    ...(stageOrder ? { stageOrder } : {}),
   };
 }
 

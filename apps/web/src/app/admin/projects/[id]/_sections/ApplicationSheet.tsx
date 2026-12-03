@@ -65,6 +65,7 @@ import {
   isExtraStageRow,
   removeNewSubcontractRow,
   removeStageExtraRow,
+  moveStageRow,
   stageRemoveBlockReason,
   toggleStageRemoved,
   subcontractHasPaid,
@@ -386,6 +387,9 @@ export function ApplicationSheet({
   const sharesEditable = editable && !!shareView?.canEdit;
   /** 正在展開分潤明細的付款階段列（stageRowKey）。 */
   const [openShareKey, setOpenShareKey] = useState<string | null>(null);
+  /** 付款階段拖曳中的列（stageRowKey）與目前滑過的列（2026-12-03 可上下拖移）。 */
+  const [dragStageKey, setDragStageKey] = useState<string | null>(null);
+  const [dragOverStageKey, setDragOverStageKey] = useState<string | null>(null);
   /** 「修正」已登記發票的視窗（2026-11-18）：null＝收起。 */
   const [reinvoiceTarget, setReinvoiceTarget] = useState<ReinvoiceTarget | null>(null);
   const invoicedAck = useInvoicedAck();
@@ -590,7 +594,19 @@ export function ApplicationSheet({
   // 付款階段列（2026-11-18 期數不限）：「＋ 新增一期」多開的空白列只在可編輯時畫；標記移除的列仍畫（可復原），但不算進合計。
   /** 這次存檔要填「指定理由」的列（人工指定金額、沒有可沿用的理由）。 */
   const needsReasonKeys = new Set(editable ? plan.stages.needsReason.map((r) => r.key) : []);
-  const stageRows = sheetStageRows(billings, { stageExtraRows: editable ? (draft.stageExtraRows ?? 0) : 0 });
+  const stageRows = sheetStageRows(billings, {
+    stageExtraRows: editable ? (draft.stageExtraRows ?? 0) : 0,
+    stageOrder: editable ? draft.stageOrder : undefined,
+  });
+  /** 把拖曳中的列放到 targetKey 那一列的位置（只排一般期別；技師公會代墊固定最後）。 */
+  const dropStage = (targetKey: string) => {
+    if (dragStageKey && dragStageKey !== targetKey) {
+      const order = moveStageRow(stageRows, dragStageKey, targetKey);
+      setDraft((d) => ({ ...d, stageOrder: order }));
+    }
+    setDragStageKey(null);
+    setDragOverStageKey(null);
+  };
   const stageRemovedIds = new Set(editable ? (draft.stageRemovedIds ?? []) : []);
   const stageRowsKept = stageRows.filter((s) => !(s.id && stageRemovedIds.has(s.id)));
   const subRows = applicationSubcontractRows(subcontracts, editable ? draft.subExtraRows : 0, editable ? draft.subEdits : {});
@@ -1042,7 +1058,40 @@ export function ApplicationSheet({
             </button>
           </span>
         ) : editable ? (
-          <span className="flex w-full min-w-0 items-center gap-0.5">
+          <span
+            className={`flex w-full min-w-0 items-center gap-0.5 ${!guild && dragOverStageKey === key && dragStageKey !== key ? "rounded outline outline-2 outline-[var(--brand)]" : ""} ${dragStageKey === key ? "opacity-50" : ""}`}
+            onDragOver={guild ? undefined : (e) => {
+              if (!dragStageKey) return;
+              e.preventDefault();
+              if (dragOverStageKey !== key) setDragOverStageKey(key);
+            }}
+            onDrop={guild ? undefined : (e) => {
+              e.preventDefault();
+              dropStage(key);
+            }}
+          >
+            {!guild && (
+              <span
+                role="button"
+                tabIndex={-1}
+                draggable
+                aria-label={`拖曳排序${rowLabel}`}
+                title="按住拖曳，上下移動這一期（存檔後依新順序重新編號）"
+                data-testid={`sheet-stage-${s.no}-drag`}
+                className="shrink-0 cursor-grab select-none px-0.5 text-gray-400 hover:text-gray-700 active:cursor-grabbing print:hidden"
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", key);
+                  setDragStageKey(key);
+                }}
+                onDragEnd={() => {
+                  setDragStageKey(null);
+                  setDragOverStageKey(null);
+                }}
+              >
+                ⠿
+              </span>
+            )}
             <span className="shrink-0">{s.no}.</span>
             <input aria-label={`${rowLabel}項目說明`} className={cellInput} maxLength={200} placeholder="項目說明" title="名稱、金額、%、備註都清空並儲存＝移除這一期（已請款／開票／入帳的不能移除）" value={val("milestone")} onChange={(e) => setStage(key, "milestone", e.target.value)} />
             {guild ? null : s.id ? (
@@ -1457,7 +1506,7 @@ export function ApplicationSheet({
   if (editable) {
     cells.push(
       <Cell key="stage-add" col={1} span={16} row={row++} kind="full" testId="sheet-stage-add" className="justify-between gap-2 text-xs text-gray-500 print:hidden">
-        <span>期數不限：新增的期別排在最後一期之後、技師公會代墊之前；存檔後自動編號。已請款／開票／入帳或已有分潤的期別不能移除。</span>
+        <span>期數不限：新增的期別排在最後一期之後、技師公會代墊之前，按住左側 ⠿ 可上下拖移到想要的位置；存檔後依畫面順序重新編號。已請款／開票／入帳或已有分潤的期別不能移除。</span>
         <button type="button" className="shrink-0 text-sm text-[var(--brand)] hover:underline" onClick={() => set("stageExtraRows", (draft.stageExtraRows ?? 0) + 1)}>
           ＋ 新增一期
         </button>
