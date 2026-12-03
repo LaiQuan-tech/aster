@@ -7,6 +7,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { invalidSubcontractVendorNameBody, loadRosterNameKeyIndex, mustBindVendorBody, rosterMatchesOf, similarVendorBody } from "../services/roster-name-keys.js"
 import { invalidNameMessage } from "../lib/payee-name.js"
 import { logger } from "../lib/logger.js"
+import { withAmountOnlyReason } from "../services/billing-override.js"
 import {
   nextProjectCode,
   isUniqueViolation,
@@ -210,7 +211,10 @@ const initialBillingSchema = z.object({
   overrideAmount: z.number().finite().nonnegative().max(1e15).nullish(),
   overrideReason: z.string().trim().max(1000).nullish(),
   note: z.string().trim().max(1000).nullish(),
-}).superRefine((billing, ctx) => {
+})
+  // 該期 % 沒填、只填金額時自動補理由（2026-12-03）。
+  .transform(withAmountOnlyReason)
+  .superRefine((billing, ctx) => {
   if (billing.overrideAmount !== null && billing.overrideAmount !== undefined && !billing.overrideReason) {
     ctx.addIssue({ code: "custom", path: ["overrideReason"], message: "override_reason_required" })
   }

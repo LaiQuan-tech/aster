@@ -32,6 +32,7 @@ import {
 import { billingScheduleVersion } from "../lib/billing-version.js"
 import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
 import { logger } from "../lib/logger.js"
+import { withAmountOnlyReason } from "../services/billing-override.js"
 import {
   BILLING_HAS_SHARES_ERRCODE,
   billingIdsWithBonusShares,
@@ -336,7 +337,10 @@ billingsRouter.put(
       }
 
       // id 一律轉小寫比對（UUID 大小寫不同仍是同一期；不轉的話大寫 id 會被當成「不在 payload」而軟刪除）。
-      const payload = parsed.data.installments.map((item) => (item.id ? { ...item, id: item.id.toLowerCase() } : item))
+      // 該期 % 沒填、只填金額時自動補理由（2026-12-03）；有填 % 又另指定金額仍要使用者填。
+      const payload = parsed.data.installments
+        .map((item) => (item.id ? { ...item, id: item.id.toLowerCase() } : item))
+        .map(withAmountOnlyReason)
       // 同一期別 id 出現兩次（轉小寫後）→ 任何寫入前整批擋：否則同一列會被寫兩次、後者蓋前者。
       const seenIds = new Set<string>()
       for (const item of payload) {

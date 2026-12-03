@@ -3,6 +3,7 @@ import { isBossOrPlatformAdmin, loadConfiguredBossEmpId } from "../lib/boss.js"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
+import { withAmountOnlyReason } from "../services/billing-override.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { loadProjectScope } from "../services/project-scope.js"
 import { num } from "../services/billing-store.js"
@@ -992,7 +993,7 @@ subcontractsRouter.put(
         return
       }
       const sub = subData as unknown as SubcontractRow
-      const payload = parsed.data.payments
+      const payload = parsed.data.payments.map(withAmountOnlyReason)
 
       // 期別編號不可重複；覆寫要理由。
       const seen = new Set<number>()

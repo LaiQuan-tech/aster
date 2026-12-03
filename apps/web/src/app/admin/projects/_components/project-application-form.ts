@@ -318,7 +318,8 @@ export function projectApplicationErrors(draft: ProjectApplicationDraft): string
       }
     }
     if (invalidNonnegative(row.overrideAmount)) errors.push(`第 ${row.installmentNo} 期指定金額須為 0 以上的數字`);
-    if (row.overrideAmount.trim() !== "" && !row.overrideReason.trim()) {
+    // % 沒填、只填金額時不必填理由，後端自動記「依金額直接指定」（2026-12-03）。
+    if (overrideReasonRequired(row) && !row.overrideReason.trim()) {
       errors.push(`第 ${row.installmentNo} 期填寫指定金額時必須填理由`);
     }
   }
@@ -528,4 +529,9 @@ export async function createAndOpenProject(
 ): Promise<void> {
   const created = await create(body);
   navigate(`/admin/projects/${created.id}`);
+}
+
+/** 這一期要不要填指定理由：有指定金額、而且也填了 %（＝偏離比例）。% 沒填只填金額的不必（2026-12-03）。 */
+export function overrideReasonRequired(row: { overrideAmount: string; percentage: string }): boolean {
+  return row.overrideAmount.trim() !== "" && row.percentage.trim() !== "";
 }

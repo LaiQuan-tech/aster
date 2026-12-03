@@ -245,6 +245,9 @@ export function contractPlan(
 
 /* ======================================================== 付款階段 == */
 
+/** 該期 % 沒填、只填金額時自動記的指定理由（與後端 services/billing-override.ts 同字）。 */
+export const AMOUNT_ONLY_REASON = "依金額直接指定（未填 %）";
+
 /**
  * 付款階段試算用的合約總額：後端只在「有合約（或這次勾了合約書）」時依 % 試算（billing-store contractTotal）；
  * 只有報價單＝null（不預填，避免存檔後金額變空白）。未稅格有輸入就用草稿值。
@@ -681,6 +684,9 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
     let overrideReason: string | null = null;
     if (amount != null) {
       overrideReason = trimmed(e.overrideReason) || row.overrideReason || "";
+      // % 沒填、只填金額：不是「偏離比例」，不必使用者填，自動記（同後端 withAmountOnlyReason，2026-12-03）。
+      const pctForReason = percentage !== undefined ? percentage : row.percentage;
+      if (!overrideReason && (pctForReason === null || pctForReason === undefined)) overrideReason = AMOUNT_ONLY_REASON;
       if (!overrideReason) {
         out.needsReason.push({ key, label });
         out.errors.push({ field: `stage:${key}:overrideReason`, message: `付款階段${label}改了金額（人工指定），請在該列金額下方的「指定理由」填寫。` });

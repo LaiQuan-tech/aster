@@ -1183,3 +1183,15 @@ describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
     expect(plan.errors).toEqual([])
   })
 })
+
+describe("指定理由：% 沒填只填金額不必填（2026-12-03）", () => {
+  it("空白列只填名稱與金額 → 不擋存，自動記「依金額直接指定」", () => {
+    const ctx = ctxOf({ billings: [], contracts: [] })
+    const rows = sheetStageRows([], { stageExtraRows: 0 })
+    const key = stageRowKey(rows[0])
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { [key]: { milestone: "避雷針技師簽證", amount: "15000" } } }))
+    expect(plan.errors).toEqual([])
+    const created = (plan.stages.installments ?? []).find((p) => !p.id)
+    expect(created).toMatchObject({ overrideAmount: 15000, overrideReason: "依金額直接指定（未填 %）" })
+  })
+})

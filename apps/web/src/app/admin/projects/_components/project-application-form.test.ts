@@ -475,3 +475,12 @@ describe("2026-11-18 驗收修正：新建表單", () => {
     expect(draft.billings[6].installmentNo).toBe(7);
   });
 });
+
+describe("指定理由：% 沒填只填金額時不必填（2026-12-03）", () => {
+  it("overrideReasonRequired", async () => {
+    const { overrideReasonRequired } = await import("./project-application-form")
+    expect(overrideReasonRequired({ overrideAmount: "15000", percentage: "" })).toBe(false)
+    expect(overrideReasonRequired({ overrideAmount: "15000", percentage: "20" })).toBe(true)
+    expect(overrideReasonRequired({ overrideAmount: "", percentage: "20" })).toBe(false)
+  })
+})
