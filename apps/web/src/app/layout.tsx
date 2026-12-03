@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { CSSProperties } from "react";
 import { TenantBranding } from "@/components/TenantBranding";
-import { FloatingAiChat } from "@/components/FloatingAiChat";
+// import { FloatingAiChat } from "@/components/FloatingAiChat"; // 暫時隱藏，見下方 body
 import "./globals.css";
 
 /**
@@ -64,7 +64,8 @@ export default function RootLayout({
       <body>
         <TenantBranding />
         {children}
-        <FloatingAiChat />
+        {/* 右下角 AI 小助手先隱藏（2026-12-03 業主要求）；要恢復把下一行的註解拿掉即可。 */}
+        {/* <FloatingAiChat /> */}
       </body>
     </html>
   );
