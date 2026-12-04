@@ -35,6 +35,7 @@ import {
   type Employee,
 } from "@/lib/admin-api";
 import { money } from "@/lib/cash-payouts-api";
+import { receiptCellOf } from "@/lib/expense-receipt-cell";
 import { expenseSettleSummary, reviewIssueCount } from "@/lib/finance-hub";
 
 export function ExpensesSection({
@@ -358,7 +359,7 @@ function ClaimList({
   return (
     <Card>
       <h2 className="mb-1 text-sm font-medium text-gray-500">本期單據（{claims.length}）</h2>
-      <p className="mb-4 text-xs text-gray-500">點「憑證」可直接檢視附件；「處理」開右側明細，可退件。</p>
+      <p className="mb-4 text-xs text-gray-500">有附件的單點「憑證（N）」可直接檢視；「處理」開右側明細，可退件。</p>
 
       {error && <ErrorText>{error}</ErrorText>}
 
@@ -411,17 +412,26 @@ function ClaimList({
                           處理
                         </button>
                       ) : null}
-                      {needsReceipt(c.category_id) ? (
-                        <button
-                          type="button"
-                          onClick={() => void toggle(c.id)}
-                          className="text-xs text-blue-600 underline"
-                        >
-                          {openId === c.id ? "收合" : "憑證"}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-gray-400">免附</span>
-                      )}
+                      {(() => {
+                        // 有憑證才給連結（GET /expenses 帶 attachment_count；舊 API 沒數字照舊）。
+                        const cell = receiptCellOf(
+                          (c as ExpenseClaim & { attachment_count?: number | null }).attachment_count,
+                          needsReceipt(c.category_id),
+                          openId === c.id,
+                        );
+                        if (cell.kind === "link")
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void toggle(c.id)}
+                              className="text-xs text-blue-600 underline"
+                            >
+                              {cell.label}
+                            </button>
+                          );
+                        if (cell.kind === "missing") return <span className="text-xs text-red-700">缺憑證</span>;
+                        return <span className="text-xs text-gray-400">免附</span>;
+                      })()}
                     </td>
                   </tr>
                   {openId === c.id && (

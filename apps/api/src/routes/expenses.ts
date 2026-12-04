@@ -14,6 +14,7 @@ import { tripNotApprovedHint } from "../services/expense-binding.js"
 import { summariseClaimsForSettlement } from "../services/payroll-claims.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import { claimSchema, createExpenseClaim, periodIsSettled } from "../services/expense-claims.js"
+import { withAttachmentCounts } from "../services/expense-attachment-counts.js"
 
 export const expensesRouter = Router()
 
@@ -290,7 +291,8 @@ expensesRouter.get(
         next(new Error(`GET /expenses: ${error.message}`))
         return
       }
-      res.status(200).json({ claims: data ?? [] })
+      // 憑證數：對已過濾好的可見列做一次批次計數（services/expense-attachment-counts，無 N+1）。
+      res.status(200).json({ claims: await withAttachmentCounts(tenantId, (data ?? []) as unknown as Array<{ id: string }>) })
     } catch (err) {
       next(err)
     }
