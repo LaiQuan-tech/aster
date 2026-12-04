@@ -52,6 +52,8 @@ import { leaveBalanceErrorText } from "@/lib/leave-balance-cap";
 import { approvalPeriodText, approvalWhenText } from "@/lib/request-forms";
 import { LateReportsSection } from "./_components/LateReportsSection";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
+import { AttachmentToggle } from "@/components/AttachmentToggle";
+import { hasCount } from "@/lib/visible-columns";
 import { BonusRunApprovalsSection } from "./_components/BonusRunApprovalsSection";
 import {
   BottomSheet,
@@ -686,10 +688,13 @@ export default function ApprovalsPage() {
                         )}
                       </>
                     )}
-                    <dt className="text-gray-400">{row.kind === "vehicle_booking" ? "用途" : "事由"}</dt>
-                    <dd className="whitespace-pre-wrap break-words">
-                      {reason ? reason : <span className="text-gray-400">（未填）</span>}
-                    </dd>
+                    {/* 有資料才顯示（2026-12 業主）：沒填事由就整行不畫，不再顯示「（未填）」 */}
+                    {reason && (
+                      <>
+                        <dt className="text-gray-400">{row.kind === "vehicle_booking" ? "用途" : "事由"}</dt>
+                        <dd className="whitespace-pre-wrap break-words">{reason}</dd>
+                      </>
+                    )}
                     {row.location && (
                       <>
                         <dt className="text-gray-400">{row.kind === "vehicle_booking" ? "目的地" : "地點"}</dt>
@@ -714,20 +719,19 @@ export default function ApprovalsPage() {
                         <dd className="whitespace-pre-wrap break-words">{row.remark}</dd>
                       </>
                     )}
-                    {attachmentCount > 0 && (
+                    {hasCount(attachmentCount) && (
                       <>
                         <dt className="text-gray-400">附件</dt>
                         <dd>
-                          <button
-                            type="button"
-                            onClick={() => void toggleAttachments(row)}
-                            aria-expanded={attachmentsOpen}
-                            className="inline-flex items-center gap-1 font-medium underline underline-offset-2"
-                            style={{ color: "var(--brand)" }}
-                          >
+                          <span className="inline-flex items-center gap-1" style={{ color: "var(--brand)" }}>
                             <Icon name="paperclip" className="h-4 w-4" />
-                            附件 {attachmentCount} · {attachmentsOpen ? "收合" : "查看"}
-                          </button>
+                            <AttachmentToggle
+                              count={attachmentCount}
+                              open={attachmentsOpen}
+                              onToggle={() => void toggleAttachments(row)}
+                              className="font-medium underline underline-offset-2"
+                            />
+                          </span>
                           {attachmentsOpen && (
                             <div className="mt-1">
                               {attachmentsLoadingId === row.id ? (

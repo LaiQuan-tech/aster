@@ -12,7 +12,8 @@
  * 「變更簽核人」下拉預設值＝第一位候選（`resolveApproverId`），改掉後該關只剩新簽核人一位能簽。
  * 篩選列＝兩頁聯集（表單類型｜單位｜工號/姓名｜起迄日｜關鍵字｜搜尋｜匯出 CSV），單位與關鍵字在 client 端。
  * 各桶列操作（`actionsFor`）：待簽核＝核准／駁回／變更簽核人／註銷；簽核中＝催簽／代理簽核（confirm）／
- * 變更簽核人／註銷；已核准＝註銷 disabled；已駁回／已取消＝註銷；附件每桶都有（展開才抓、依 id 快取）。
+ * 變更簽核人／註銷；已核准＝註銷 disabled；已駁回／已取消＝註銷；附件只在該單有附件時顯示「查看附件（N）」（列表 API 帶 attachment_count；展開才抓、依 id 快取）；
+ * 單位／附件整批都沒資料就整欄隱藏（lib/visible-columns）。
  * 批次列（簽核意見＋批次核准／駁回）只在 pending／in_progress；統計方塊只在 all。
  * 決策成功 → toast＋`invalidateEssState()`（側欄待簽徽章）＋重抓；錯誤 InlineError。
  * 純函式（解析／分桶／篩選／統計／CSV／操作表）在 `@/lib/approval-view`，有單元測試。
@@ -100,6 +101,8 @@ import {
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
+import { AttachmentToggle, showAttachmentToggle } from "@/components/AttachmentToggle";
+import { visibleColumns } from "@/lib/visible-columns";
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
 const BUCKET_TONE: Record<ApprovalBucket, PillTone> = {
@@ -268,6 +271,15 @@ function ApprovalsView() {
     [ctx, filters, lookup, pendingRows],
   );
   const stats = useMemo(() => statsOf(visible), [visible]);
+  /** 有資料才顯示（2026-12 業主）：整批都沒單位／都沒附件 → 整欄隱藏；附件數由列表 API 批次帶回。 */
+  const show = useMemo(
+    () =>
+      visibleColumns(visible, {
+        dept: (row) => lookup.employeeDept(row.employee_id),
+        attachments: (row) => (showAttachmentToggle(row.attachment_count) ? true : null),
+      }),
+    [lookup, visible],
+  );
   const options = useMemo(() => viewOptions(counts), [counts]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -683,12 +695,12 @@ function ApprovalsView() {
                     </th>
                   )}
                   <th className="py-2 pr-4">申請日期</th>
-                  <th className="py-2 pr-4">單位</th>
+                  {show.dept && <th className="py-2 pr-4">單位</th>}
                   <th className="py-2 pr-4">工號 / 姓名</th>
                   <th className="py-2 pr-4">表單類型</th>
                   <th className="py-2 pr-4">內容</th>
                   <th className="py-2 pr-4">狀態</th>
-                  <th className="py-2 pr-4">附件</th>
+                  {show.attachments && <th className="py-2 pr-4">附件</th>}
                   <th className="py-2">操作</th>
                 </tr>
               </thead>
@@ -716,7 +728,7 @@ function ApprovalsView() {
                         </td>
                       )}
                       <td className="whitespace-nowrap py-3 pr-4 text-gray-600">{dateOnly(row.created_at)}</td>
-                      <td className="py-3 pr-4 text-gray-600">{lookup.employeeDept(row.employee_id) ?? "—"}</td>
+                      {show.dept && <td className="py-3 pr-4 text-gray-600">{lookup.employeeDept(row.employee_id) ?? ""}</td>}
                       <td className="py-3 pr-4 font-medium text-gray-800">
                         {lookup.employeeName(row.employee_id) ?? row.employee_id.slice(0, 8)}
                       </td>
@@ -754,16 +766,14 @@ function ApprovalsView() {
                       <td className="py-3 pr-4">
                         <Pill tone={BUCKET_TONE[bucket]}>{BUCKET_LABEL[bucket]}</Pill>
                       </td>
+                      {show.attachments && (
                       <td className="py-3 pr-4">
-                        <button
-                          type="button"
-                          onClick={() => void toggleAttachments(row.id)}
-                          className="text-xs font-medium underline underline-offset-2"
-                          style={{ color: "var(--brand)" }}
-                        >
-                          {expandedAttachmentsId === row.id ? "收合附件" : "查看附件"}
-                        </button>
-                        {expandedAttachmentsId === row.id && (
+                        <AttachmentToggle
+                          count={row.attachment_count}
+                          open={expandedAttachmentsId === row.id}
+                          onToggle={() => void toggleAttachments(row.id)}
+                        />
+                        {expandedAttachmentsId === row.id && showAttachmentToggle(row.attachment_count) && (
                           <div className="mt-1 max-w-[12rem]">
                             {attachmentsLoadingId === row.id ? (
                               <p className="text-xs text-gray-400">載入中…</p>
@@ -792,6 +802,7 @@ function ApprovalsView() {
                           </div>
                         )}
                       </td>
+                      )}
                       <td className="py-3">
                         <div className="flex flex-wrap gap-2">
                           {actions.map((action) => {

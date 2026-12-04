@@ -653,6 +653,8 @@ export interface LeaveRequest {
   beyond_cap_detail?: BeyondCapDetail | null;
   /** 公務車預約摘要（kind vehicle_booking 才有；舊 API 缺席）。 */
   vehicle_booking?: RequestVehicleBooking | null;
+  /** 附件數（API enrichRequestRows 一次批次查回；舊 API 缺席＝未知）。0＝沒附件，列表不顯示「查看附件」。 */
+  attachment_count?: number | null;
 }
 
 export interface RequestQuery {
