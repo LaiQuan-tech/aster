@@ -51,10 +51,10 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className={cx("rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5", className)}>
+    <section className={cx("ios-card rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5", className)}>
       {(title || action) && (
         <div className="mb-3 flex items-center justify-between gap-3">
-          {title ? <h2 className="text-base font-semibold text-gray-800">{title}</h2> : <span />}
+          {title ? <h2 className="text-[17px] font-semibold leading-snug tracking-tight text-gray-900">{title}</h2> : <span />}
           {action && <div className="shrink-0 text-sm">{action}</div>}
         </div>
       )}
@@ -78,10 +78,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: "text-white shadow-sm hover:brightness-95",
-  secondary: "border border-gray-200 bg-white text-gray-700 hover:bg-gray-50",
-  danger: "bg-red-600 text-white hover:bg-red-700",
-  ghost: "text-gray-600 hover:bg-gray-100",
+  primary: "text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:brightness-[1.06] active:brightness-95",
+  secondary:
+    "bg-white text-gray-800 shadow-[0_0_0_0.5px_rgba(60,60,67,0.2),0_1px_2px_rgba(0,0,0,0.05)] hover:bg-gray-50 active:bg-gray-100",
+  danger: "bg-red-600 text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:bg-red-700",
+  ghost: "text-gray-600 hover:bg-[var(--ios-fill)] active:bg-black/[0.08]",
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
@@ -96,7 +97,7 @@ const BUTTON_SIZE: Record<ButtonSize, string> = {
  */
 export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize = "md", block?: boolean): string {
   return cx(
-    "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60",
+    "inline-flex select-none items-center justify-center gap-2 rounded-xl font-medium tracking-tight transition duration-200 ease-out active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
     BUTTON_VARIANT[variant],
     BUTTON_SIZE[size],
     block && "w-full",
@@ -155,7 +156,7 @@ export function Pill({ tone, children, className }: { tone: PillTone; children: 
   return (
     <span
       className={cx(
-        "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium leading-5",
         PILL_TONE[tone],
         className,
       )}
@@ -171,8 +172,8 @@ export function Pill({ tone, children, className }: { tone: PillTone; children: 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center">
-      <p className="text-base font-medium text-gray-700">{title}</p>
-      {hint && <p className="text-sm text-gray-400">{hint}</p>}
+      <p className="text-[17px] font-semibold text-gray-800">{title}</p>
+      {hint && <p className="text-sm text-gray-500">{hint}</p>}
       {action && <div className="mt-3">{action}</div>}
     </div>
   );
@@ -198,7 +199,7 @@ export function Field({
 }) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={htmlFor} className="block text-sm font-medium text-gray-700">
+      <label htmlFor={htmlFor} className="block text-[13px] font-medium text-gray-600">
         {label}
         {required && (
           <span className="ml-0.5 text-red-500" aria-hidden="true">
@@ -212,7 +213,7 @@ export function Field({
           {error}
         </p>
       ) : hint ? (
-        <p className="text-xs text-gray-400">{hint}</p>
+        <p className="text-xs text-gray-500">{hint}</p>
       ) : null}
     </div>
   );
@@ -295,7 +296,7 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
-      className={cx("inline-flex w-full rounded-xl bg-gray-100 p-1", className)}
+      className={cx("inline-flex w-full rounded-[10px] bg-[var(--ios-fill)] p-[3px]", className)}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -308,7 +309,7 @@ export function Segmented<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(opt.value)}
             className={cx(
-              "flex-1 rounded-lg font-medium transition",
+              "flex-1 rounded-[8px] font-medium transition-all duration-200 ease-out",
               // compact 才改 padding 並禁止換行；沒傳時 class 字串與原本逐字相同。
               compact
                 ? size === "sm"
@@ -317,9 +318,10 @@ export function Segmented<T extends string>({
                 : size === "sm"
                   ? "min-h-8 px-2 text-xs"
                   : "min-h-10 px-3 text-sm",
-              active ? "bg-white shadow-sm" : "text-gray-500 hover:text-gray-700",
+              active
+                ? "bg-white font-semibold text-gray-900 shadow-[0_3px_8px_rgba(0,0,0,0.12),0_3px_1px_rgba(0,0,0,0.04)]"
+                : "text-gray-600 hover:text-gray-900",
             )}
-            style={active ? { color: "var(--brand)" } : undefined}
           >
             {opt.label}
           </button>
@@ -378,19 +380,19 @@ export function BottomSheet({
 
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center lg:items-center lg:p-6" role="presentation">
-      <div className="ess-fade-in absolute inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
+      <div className="ess-fade-in absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
-        className="ess-sheet-in safe-b relative flex max-h-[85dvh] w-full flex-col rounded-t-2xl bg-white shadow-2xl outline-none lg:max-h-[80vh] lg:max-w-lg lg:rounded-2xl"
+        className="ess-sheet-in safe-b relative flex max-h-[85dvh] w-full flex-col rounded-t-[22px] bg-white shadow-2xl outline-none lg:max-h-[80vh] lg:max-w-lg lg:rounded-[18px]"
       >
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-gray-300 lg:hidden" aria-hidden="true" />
+        <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-gray-300 lg:hidden" aria-hidden="true" />
         <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-3">
           {title ? (
-            <h2 id={titleId} className="text-base font-semibold text-gray-800">
+            <h2 id={titleId} className="text-[17px] font-semibold tracking-tight text-gray-900">
               {title}
             </h2>
           ) : (
@@ -400,9 +402,11 @@ export function BottomSheet({
             type="button"
             onClick={onClose}
             aria-label="關閉"
-            className="-mr-2 flex h-10 w-10 items-center justify-center rounded-full text-2xl leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+            className="group -mr-2 flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:text-gray-700"
           >
-            ×
+            <span className="flex h-[30px] w-[30px] items-center justify-center rounded-full bg-[var(--ios-fill)] text-xl leading-none transition-colors group-hover:bg-black/[0.1]">
+              ×
+            </span>
           </button>
         </div>
         <div className="overflow-y-auto px-4 pb-4">{children}</div>
@@ -474,9 +478,9 @@ export function useToast(): ToastApi {
 }
 
 const TOAST_TONE: Record<ToastTone, string> = {
-  success: "bg-green-600",
-  error: "bg-red-600",
-  info: "bg-gray-900",
+  success: "bg-green-600/95",
+  error: "bg-red-600/95",
+  info: "bg-gray-900/85",
 };
 
 interface ToastItem {
@@ -523,7 +527,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={toast.id}
             role="status"
             className={cx(
-              "ess-fade-in pointer-events-auto max-w-full rounded-full px-4 py-2.5 text-sm font-medium text-white shadow-lg",
+              "ess-fade-in pointer-events-auto max-w-full rounded-full px-4 py-2.5 text-sm font-medium text-white shadow-lg backdrop-blur-md",
               TOAST_TONE[toast.tone],
             )}
           >
@@ -626,7 +630,7 @@ export function Skeleton({ lines = 3, className }: { lines?: number; className?:
       {Array.from({ length: Math.max(1, lines) }, (_, i) => (
         <div
           key={i}
-          className={cx("h-4 rounded bg-gray-200", lines > 1 && i === lines - 1 ? "w-2/3" : "w-full")}
+          className={cx("h-4 rounded-md bg-gray-200/80", lines > 1 && i === lines - 1 ? "w-2/3" : "w-full")}
         />
       ))}
     </div>
@@ -647,5 +651,5 @@ export function InlineError({ children, className }: { children: ReactNode; clas
 /* ----------------------------------------------------- SectionTitle --- */
 
 export function SectionTitle({ children, className }: { children: ReactNode; className?: string }) {
-  return <h2 className={cx("text-base font-semibold text-gray-800", className)}>{children}</h2>;
+  return <h2 className={cx("text-[17px] font-semibold tracking-tight text-gray-900", className)}>{children}</h2>;
 }

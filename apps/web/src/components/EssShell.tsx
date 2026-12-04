@@ -34,7 +34,7 @@ import {
   type BottomTab,
   type BottomTabKey,
 } from "@/lib/ess-tabs";
-import { Button, Icon, ToastProvider, type IconName } from "@/components/ess-ui";
+import { Button, buttonClass, Icon, ToastProvider, type IconName } from "@/components/ess-ui";
 import { EssPageTitleContext } from "@/components/ess-page-title";
 
 const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
@@ -45,6 +45,12 @@ const TAB_ICON: Partial<Record<BottomTabKey, IconName>> = {
   approvals: "check",
   notifications: "bell",
   more: "more",
+};
+
+/** iOS 的 tinted 按鈕：品牌色字＋12% 品牌色底（取代原本的品牌色外框）。 */
+const TINT_PILL: CSSProperties = {
+  color: "var(--brand)",
+  backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
 };
 
 function fmtBadge(n: number): string {
@@ -80,13 +86,9 @@ export async function essLogout(router: { replace: (href: string) => void }) {
 function GatePanel() {
   return (
     <div className="flex min-h-[50dvh] flex-col items-center justify-center gap-4 p-6 text-center">
-      <h1 className="text-xl font-bold text-gray-800">此帳號未開放此功能</h1>
+      <h1 className="text-[22px] font-bold tracking-tight text-gray-900">此帳號未開放此功能</h1>
       <p className="text-gray-500">請聯絡人資調整可用功能，或返回打卡首頁。</p>
-      <Link
-        href="/ess"
-        className="rounded-xl px-5 py-2.5 text-sm font-medium text-white"
-        style={{ backgroundColor: "var(--brand)" }}
-      >
+      <Link href="/ess" className={buttonClass("primary", "md")} style={{ backgroundColor: "var(--brand)" }}>
         回首頁
       </Link>
     </div>
@@ -152,10 +154,11 @@ export function EssShell({ children }: { children: ReactNode }) {
         key={tab.key}
         href={tab.href}
         aria-current={active ? "page" : undefined}
-        className={`inline-flex items-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${
-          active ? "text-white" : "text-gray-600 hover:bg-gray-100"
+        className={`inline-flex items-center whitespace-nowrap rounded-[8px] px-3.5 py-1.5 text-sm font-medium transition-all duration-200 ease-out ${
+          active
+            ? "bg-white text-gray-900 shadow-[0_1px_3px_rgba(0,0,0,0.12),0_1px_1px_rgba(0,0,0,0.04)]"
+            : "text-gray-600 hover:text-gray-900"
         }`}
-        style={active ? { backgroundColor: "var(--brand)" } : undefined}
       >
         {tab.label}
         {badgeFor(tab.key, true)}
@@ -164,9 +167,9 @@ export function EssShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div style={brandStyle} className="min-h-dvh bg-gray-50">
+    <div style={brandStyle} className="ess-shell min-h-dvh">
       <ToastProvider>
-        <header className="no-print safe-t sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur">
+        <header className="ios-glass no-print safe-t sticky top-0 z-40 border-b border-black/[0.08]">
           {/* 手機頂部列 */}
           <div className="flex h-12 items-center gap-2 px-2 lg:hidden">
             <div className="flex min-w-12 shrink-0 items-center">
@@ -175,15 +178,16 @@ export function EssShell({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => router.push(parentPathFor(pathname))}
                   aria-label="返回"
-                  className="-ml-1 flex h-11 w-11 items-center justify-center rounded-full text-gray-600 active:bg-gray-100"
+                  className="-ml-1 flex h-11 w-11 items-center justify-center rounded-full transition-opacity active:opacity-50"
+                  style={{ color: "var(--brand)" }}
                 >
                   <Icon name="back" className="h-6 w-6" />
                 </button>
               )}
             </div>
             <h1
-              className={`min-w-0 flex-1 truncate text-center text-base font-semibold ${
-                isHomeTitle ? "" : "text-gray-800"
+              className={`min-w-0 flex-1 truncate text-center text-[17px] font-semibold tracking-tight ${
+                isHomeTitle ? "" : "text-gray-900"
               }`}
               style={isHomeTitle ? { color: "var(--brand)" } : undefined}
             >
@@ -202,8 +206,8 @@ export function EssShell({ children }: { children: ReactNode }) {
               {state.isAdmin && (
                 <Link
                   href="/admin"
-                  className="rounded-full border px-2.5 py-1 text-xs font-medium"
-                  style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                  className="rounded-full px-2.5 py-1 text-xs font-semibold"
+                  style={TINT_PILL}
                 >
                   後台
                 </Link>
@@ -212,12 +216,17 @@ export function EssShell({ children }: { children: ReactNode }) {
           </div>
 
           {/* 桌機頂部導覽 */}
-          <div className="mx-auto hidden h-14 max-w-6xl items-center gap-4 px-4 lg:flex">
-            <Link href="/ess" className="min-w-0 shrink-0 truncate text-lg font-bold" style={{ color: "var(--brand)" }}>
+          <div className="mx-auto hidden h-[60px] max-w-6xl items-center gap-4 px-4 lg:flex">
+            <Link href="/ess" className="min-w-0 shrink-0 truncate text-[17px] font-semibold tracking-tight" style={{ color: "var(--brand)" }}>
               {appName}
             </Link>
-            <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" aria-label="員工功能切換">
-              {tabs.map(desktopTab)}
+            <nav
+              className="flex min-w-0 flex-1 justify-center overflow-x-auto"
+              aria-label="員工功能切換"
+            >
+              <div className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] bg-black/[0.06] p-[3px]">
+                {tabs.map(desktopTab)}
+              </div>
             </nav>
             <div className="flex shrink-0 items-center gap-2">
               {userName && (
@@ -232,8 +241,8 @@ export function EssShell({ children }: { children: ReactNode }) {
               {state.isAdmin && (
                 <Link
                   href="/admin"
-                  className="rounded-full border px-3 py-1.5 text-sm font-medium"
-                  style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                  className="rounded-full px-3 py-1.5 text-sm font-semibold transition-[filter] hover:brightness-95"
+                  style={TINT_PILL}
                 >
                   後台
                 </Link>
@@ -255,7 +264,7 @@ export function EssShell({ children }: { children: ReactNode }) {
 
         {/* 手機底部分頁列 */}
         <nav
-          className="no-print safe-b fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white/95 backdrop-blur lg:hidden"
+          className="ios-glass no-print safe-b fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.1] lg:hidden"
           aria-label="員工功能切換"
         >
           <ul className="flex items-stretch">
@@ -266,7 +275,7 @@ export function EssShell({ children }: { children: ReactNode }) {
                   <Link
                     href={tab.href}
                     aria-current={active ? "page" : undefined}
-                    className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 pb-1 pt-1.5 text-[11px] font-medium ${
+                    className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 pb-1 pt-1.5 text-[11px] font-medium transition-colors duration-200 ${
                       active ? "" : "text-gray-500"
                     }`}
                     style={active ? { color: "var(--brand)" } : undefined}

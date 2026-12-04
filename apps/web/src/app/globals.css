@@ -1,61 +1,168 @@
 @import "tailwindcss";
 
+/* ─────────────────────────────────────────────────────────────────────
+ * iOS 設計語言（2026-12-04，全站：後台 /admin 與員工端 /ess）
+ *
+ * 做法：在 Tailwind 的 @theme 把「中性灰、藍、紅、綠」與圓角、陰影、字體換成
+ * iOS（Human Interface Guidelines）系統值——全站幾百處寫死的 bg-gray-50／text-gray-500／
+ * rounded-md／shadow-sm 一次換成 iOS 質感，不必逐頁改 class。
+ *
+ *   • 灰階＝iOS systemGray 系列；文字用的 400／500 刻意比 iOS 原值深一點，白底對比 ≥ 4.5:1（WCAG AA）。
+ *   • 藍／紅／綠＝systemBlue／systemRed／systemGreen；600 以上（文字、按鈕底色）取高對比版本，白字／白底皆 AA。
+ *   • amber／orange／emerald 等其他色不動，避免語意色彼此撞色。
+ *   • 主色仍是租戶品牌色 var(--brand)（iOS 的 app tint color 概念），由 root layout／TenantBranding 注入。
+ *   • 列印樣式（出勤統計表、申請單、薪資單）只受到灰階微調，版面與框線不變。
+ * ───────────────────────────────────────────────────────────────────── */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro TC", "PingFang TC", "Helvetica Neue",
+    "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+
+  /* 中性灰：iOS systemGray6 → systemGray → label */
+  --color-gray-50: #f7f7fa;
+  --color-gray-100: #f2f2f7; /* systemGray6 / systemGroupedBackground */
+  --color-gray-200: #e5e5ea; /* systemGray5 */
+  --color-gray-300: #d1d1d6; /* systemGray4 */
+  --color-gray-400: #757579; /* 提示字：比 systemGray #8e8e93 深，白底 4.6:1 */
+  --color-gray-500: #636366; /* secondaryLabel（高對比）白底 5.9:1 */
+  --color-gray-600: #48484a;
+  --color-gray-700: #3a3a3c;
+  --color-gray-800: #2c2c2e;
+  --color-gray-900: #1c1c1e; /* label */
+  --color-gray-950: #000000;
+
+  /* systemBlue */
+  --color-blue-50: #eef5ff;
+  --color-blue-100: #dcebff;
+  --color-blue-200: #b3d5ff;
+  --color-blue-300: #80baff;
+  --color-blue-400: #4099ff;
+  --color-blue-500: #007aff;
+  --color-blue-600: #0071e3; /* 文字／按鈕：白底 4.7:1 */
+  --color-blue-700: #0058b9;
+  --color-blue-800: #004595;
+  --color-blue-900: #003470;
+
+  /* systemRed */
+  --color-red-50: #fff1f0;
+  --color-red-100: #ffe2e0;
+  --color-red-200: #ffc4c0;
+  --color-red-300: #ff9b94;
+  --color-red-400: #ff6b62;
+  --color-red-500: #ff3b30;
+  --color-red-600: #d70015; /* 高對比 systemRed：白底 5.4:1 */
+  --color-red-700: #b0000f;
+  --color-red-800: #8a000c;
+  --color-red-900: #6b0009;
+
+  /* systemGreen */
+  --color-green-50: #edfaf0;
+  --color-green-100: #d8f5df;
+  --color-green-200: #b0ebbe;
+  --color-green-300: #7fdc95;
+  --color-green-400: #4cd06c;
+  --color-green-500: #34c759;
+  --color-green-600: #1f7a35; /* 白底 5.3:1 */
+  --color-green-700: #1a6b2e;
+  --color-green-800: #145424;
+  --color-green-900: #0f401b;
+
+  /* 圓角：輸入框 10、按鈕 12、卡片 16 */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.375rem;
+
+  /* 陰影：極淡、雙層 */
+  --shadow-xs: 0 1px 1px rgb(0 0 0 / 0.03);
+  --shadow-sm: 0 0 0 0.5px rgb(0 0 0 / 0.03), 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
+  --shadow: 0 0 0 0.5px rgb(0 0 0 / 0.04), 0 2px 4px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 0 0 0.5px rgb(0 0 0 / 0.04), 0 2px 6px rgb(0 0 0 / 0.05), 0 10px 28px rgb(0 0 0 / 0.07);
+  --shadow-lg: 0 0 0 0.5px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.1);
+
+  /* 動效：200ms ease-out */
+  --default-transition-duration: 200ms;
+  --default-transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
 :root {
   /* --brand is injected per-tenant on <html> by the root layout. This is the
      fallback default so styles using var(--brand) still resolve if the inline
      style is ever missing. */
   --brand: #1f4e79;
+
+  /* iOS 語意 token（給 CSS 與 arbitrary value 用：bg-[var(--ios-bg)]） */
+  --ios-bg: #f2f2f7; /* systemGroupedBackground */
+  --ios-card: #ffffff; /* secondarySystemGroupedBackground */
+  --ios-fill: rgba(118, 118, 128, 0.12); /* tertiarySystemFill：分段控制底、灰按鈕 */
+  --ios-label: #1c1c1e;
+  --ios-label-2: #636366; /* secondaryLabel（AA） */
+  --ios-label-3: #8e8e93; /* tertiaryLabel：僅限圖示、placeholder */
+  --ios-separator: rgba(60, 60, 67, 0.29); /* 0.5px hairline 用 */
+  --ios-separator-1px: rgba(60, 60, 67, 0.14); /* 1px 線看起來等同 0.5px hairline */
+  --ios-blue: #007aff;
+  --ios-green: #34c759;
+  --ios-red: #ff3b30;
+  --ios-orange: #ff9500;
+  --ios-yellow: #ffcc00;
+  --ios-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", sans-serif;
-}
-
-/* ─────────────────────────────────────────────────────────────────────
- * 後台 iOS 質感（2026-12-04）。只作用在 .admin-shell（後台），員工端不受影響。
- *
- * 原則：
- *   • 只改「共用的外觀」：底色、字體、卡片、輸入框、表格、捲軸。版面與尺寸不動。
- *   • 不在 @layer 裡的規則會蓋過 Tailwind utilities，所以這裡只鎖定共用元件自帶的 class
- *     （.ios-card、ess-ui 的輸入框樣式），不對所有 input／table 下手——申請單那種
- *     無框格子（cellInput）才不會被改壞。table 的通用樣式放在 @layer base，頁面自己寫的
- *     utility 照樣優先。
- * ───────────────────────────────────────────────────────────────────── */
-.admin-shell {
-  --ios-bg: #f2f2f7;            /* systemGroupedBackground */
-  --ios-separator: rgba(60, 60, 67, 0.12);
-  --ios-label-2: rgba(60, 60, 67, 0.6);
+  font-family: var(--font-sans);
+  color: var(--ios-label);
   background-color: var(--ios-bg);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro TC", "PingFang TC", "Helvetica Neue",
-    "Noto Sans TC", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-/* 毛玻璃：側欄、手機頂欄 */
-.admin-shell .ios-glass {
+/* ─────────────────────────────────────────────────────────────────────
+ * 頁框（後台 .admin-shell、員工端 .ess-shell）共用的 iOS 外觀。
+ *
+ * 原則：
+ *   • 只改「共用的外觀」：底色、卡片、輸入框、表格、捲軸。版面與尺寸不動。
+ *   • 不在 @layer 裡的規則會蓋過 Tailwind utilities，所以這裡只鎖定共用元件自帶的 class
+ *     （.ios-card、ess-ui 的輸入框樣式），不對所有 input／table 下手——申請單那種
+ *     無框格子（cellInput）才不會被改壞。table 的通用樣式放在 @layer base，頁面自己寫的
+ *     utility 照樣優先。
+ * ───────────────────────────────────────────────────────────────────── */
+:is(.admin-shell, .ess-shell) {
+  background-color: var(--ios-bg);
+  font-family: var(--font-sans);
+}
+
+/* 毛玻璃：側欄、頂欄、底部分頁列 */
+.ios-glass {
   background-color: rgba(249, 249, 251, 0.78);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
 }
 
-/* 卡片：無硬邊框、柔和雙層陰影、大圓角 */
-.admin-shell .ios-card {
+/* 卡片：無硬邊框、柔和雙層陰影、大圓角（ess-ui Card 自帶 .ios-card，全站生效） */
+.ios-card {
   border-color: transparent;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04);
 }
 
-/* ess-ui 的輸入框（Input／Select／Textarea 與 inputCls）：淡填色、細邊框、聚焦時柔光圈 */
-.admin-shell :is(input, select, textarea).rounded-xl.border-gray-300 {
+/* ess-ui 的輸入框（Input／Select／Textarea 與 inputCls）：淡填色、細邊框、聚焦時柔光圈。
+   登入／忘記密碼頁也用 inputCls，所以 .ios-auth 一起涵蓋。 */
+:is(.admin-shell, .ess-shell, .ios-auth) :is(input, select, textarea).rounded-xl.border-gray-300 {
+  border-radius: 10px;
   border-color: rgba(60, 60, 67, 0.16);
   background-color: #fbfbfd;
-  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+  transition: border-color 0.2s var(--ios-ease), box-shadow 0.2s var(--ios-ease), background-color 0.2s var(--ios-ease);
 }
-.admin-shell :is(input, select, textarea).rounded-xl.border-gray-300:focus {
+:is(.admin-shell, .ess-shell, .ios-auth) :is(input, select, textarea).rounded-xl.border-gray-300:focus {
   background-color: #fff;
   border-color: transparent;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent), 0 0 0 1px var(--brand);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 18%, transparent), 0 0 0 1px var(--brand);
+}
+:is(.admin-shell, .ess-shell, .ios-auth) :is(input, select, textarea).rounded-xl.border-gray-300:disabled {
+  background-color: var(--ios-bg);
+}
+:is(.admin-shell, .ess-shell, .ios-auth) :is(input, select, textarea).rounded-xl.border-gray-300[aria-invalid="true"] {
+  border-color: var(--color-red-400);
 }
 
 /* 分頁的分段控制：手機版也有底色與圓角 */
@@ -72,31 +179,74 @@ body {
 @layer base {
   /* 表格分隔線改用 iOS 細線色（頁面自己指定 border-gray-* 時照頁面）。
      不改 border-collapse：separate 模式下 <tr> 的框線不會畫，所有列分隔線會消失。 */
-  .admin-shell :is(tr, th, td) {
-    border-color: var(--ios-separator);
+  :is(.admin-shell, .ess-shell) :is(tr, th, td) {
+    border-color: var(--ios-separator-1px);
   }
-  .admin-shell thead th {
+  :is(.admin-shell, .ess-shell) thead th {
     font-weight: 500;
     color: var(--ios-label-2);
   }
-  .admin-shell tbody tr {
-    transition: background-color 0.12s;
+  :is(.admin-shell, .ess-shell) :is(td, th) {
+    font-variant-numeric: tabular-nums;
   }
-  .admin-shell tbody tr:hover {
+  :is(.admin-shell, .ess-shell) tbody tr {
+    transition: background-color 0.15s var(--ios-ease);
+  }
+  :is(.admin-shell, .ess-shell) tbody tr:hover {
     background-color: rgba(0, 0, 0, 0.018);
   }
-  .admin-shell a,
-  .admin-shell button {
+  :is(.admin-shell, .ess-shell, .ios-auth) :is(a, button) {
     -webkit-tap-highlight-color: transparent;
   }
-  .admin-shell ::selection {
+  ::selection {
     background-color: color-mix(in srgb, var(--brand) 22%, transparent);
   }
+  /* 鍵盤焦點：柔和品牌色光圈（滑鼠點擊不出現）。放在 base 層，頁面自己的 focus utility 照樣優先。 */
+  :is(a, button, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"]):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand) 55%, transparent);
+    outline-offset: 2px;
+  }
   /* 細捲軸（macOS 風） */
-  .admin-shell * {
+  :is(.admin-shell, .ess-shell) * {
     scrollbar-width: thin;
     scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
   }
+}
+
+/* iOS 開關（checkbox role="switch" 加 .ios-switch 即可；目前專案沒有開關元件，先備好樣式）。 */
+.ios-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 51px;
+  height: 31px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: rgba(120, 120, 128, 0.16);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ios-ease);
+}
+.ios-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 3px 1px rgba(0, 0, 0, 0.06);
+  transition: transform 0.2s var(--ios-ease);
+}
+.ios-switch:checked {
+  background-color: var(--ios-green);
+}
+.ios-switch:checked::after {
+  transform: translateX(20px);
+}
+.ios-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @media (max-width: 767px) {
@@ -107,6 +257,19 @@ body {
   .admin-shell th,
   .admin-shell td {
     white-space: nowrap;
+  }
+}
+
+/* 尊重「減少動態效果」：transition 縮成瞬間、按壓縮放取消（轉圈 spinner 不受影響）。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  [class*="active:scale-"]:active {
+    transform: none !important;
   }
 }
 
@@ -121,6 +284,18 @@ body {
   @page {
     size: A4 portrait;
     margin: 12mm;
+  }
+
+  /* 列印維持印刷樣式：白底、表頭黑字、不留卡片陰影 */
+  body,
+  :is(.admin-shell, .ess-shell) {
+    background-color: #fff !important;
+  }
+  :is(.admin-shell, .ess-shell) thead th {
+    color: inherit;
+  }
+  .ios-card {
+    box-shadow: none !important;
   }
 
   .admin-shell aside,

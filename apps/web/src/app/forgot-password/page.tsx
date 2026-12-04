@@ -29,9 +29,9 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
-      <form onSubmit={onSubmit} className="w-full max-w-sm rounded-xl bg-white p-8 shadow-sm border border-gray-100">
-        <h1 className="text-2xl font-bold mb-1" style={{ color: "var(--brand)" }}>
+    <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
+      <form onSubmit={onSubmit} className="ios-card w-full max-w-sm rounded-[20px] bg-white p-8 shadow-sm">
+        <h1 className="text-[28px] font-bold leading-tight tracking-tight mb-1" style={{ color: "var(--brand)" }}>
           忘記密碼
         </h1>
         <p className="text-sm text-gray-500 mb-6">輸入您的登入 Email，我們會寄一封重設密碼信給您。</p>
@@ -49,7 +49,7 @@ export default function ForgotPasswordPage() {
           </div>
         ) : (
           <>
-            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="email">
+            <label className="block text-[13px] font-medium text-gray-600 mb-1.5" htmlFor="email">
               Email
             </label>
             <input
@@ -59,7 +59,7 @@ export default function ForgotPasswordPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-md border border-gray-300 px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+              className="block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 mb-4 text-base focus:outline-none sm:text-[15px]"
             />
             {error && (
               <p className="text-sm text-red-600 mb-4" role="alert">
@@ -69,7 +69,7 @@ export default function ForgotPasswordPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-md py-2.5 font-medium text-white disabled:opacity-60"
+              className="w-full min-h-12 rounded-xl py-3 text-base font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition duration-200 ease-out hover:brightness-[1.06] active:scale-[0.98] disabled:opacity-50"
               style={{ backgroundColor: "var(--brand)" }}
             >
               {submitting ? "送出中…" : "寄送重設密碼信"}

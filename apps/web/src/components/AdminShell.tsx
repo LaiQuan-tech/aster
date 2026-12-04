@@ -182,7 +182,12 @@ function Badge({ count, label, className = "" }: { count: number; label: string;
   );
 }
 
-const BRAND_OUTLINE: CSSProperties = { borderColor: "var(--brand)", color: "var(--brand)" };
+/** iOS tinted 按鈕：品牌色字＋12% 品牌色底（原本是品牌色外框；名稱沿用）。 */
+const BRAND_OUTLINE: CSSProperties = {
+  borderColor: "transparent",
+  color: "var(--brand)",
+  backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
+};
 
 /** 分區分頁列（桌機在內容區頁首、手機在頂列）；detail 頁父分頁算 active；未啟用模組標「未啟用」。 */
 /**
@@ -507,7 +512,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
         {/* 手機抽屜：9 個分區＋使用者卡＋員工端＋登出 */}
         <BottomSheet open={drawerOpen} onClose={closeDrawer} title="功能選單">
           <nav aria-label="後台分區">
-            <ul className="divide-y divide-black/[0.06] overflow-hidden rounded-2xl bg-white">
+            <ul className="ios-card divide-y divide-black/[0.08] overflow-hidden rounded-2xl bg-white">
               {sections.map((section) => {
                 const active = section.key === resolved.section;
                 return (
@@ -516,7 +521,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                       href={section.href}
                       onClick={closeDrawer}
                       aria-current={active ? "page" : undefined}
-                      className={`flex min-h-14 items-center gap-3 rounded-lg px-2 py-2 ${active ? "bg-gray-100" : "active:bg-gray-50"}`}
+                      className={`flex min-h-14 items-center gap-3 px-4 py-2 transition-colors ${active ? "bg-gray-100" : "active:bg-gray-100"}`}
                       style={active ? { color: "var(--brand)" } : undefined}
                     >
                       <SectionIcon name={section.icon} className={`h-6 w-6 shrink-0 ${active ? "" : "text-gray-500"}`} />
@@ -527,9 +532,9 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                             <Badge count={state.pendingApprovals} label="張待簽核" className="ml-1.5" />
                           )}
                         </span>
-                        <span className="block truncate text-xs text-gray-400">{section.desc}</span>
+                        <span className="block truncate text-[13px] text-gray-500">{section.desc}</span>
                       </span>
-                      <Icon name="chevron" className="h-5 w-5 shrink-0 text-gray-300" />
+                      <Icon name="chevron" className="h-4 w-4 shrink-0 text-[#c4c4c7]" />
                     </Link>
                   </li>
                 );

@@ -94,21 +94,21 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+    <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
       <form
         onSubmit={onSubmit}
         noValidate
-        className="w-full max-w-sm rounded-xl bg-white p-8 shadow-sm border border-gray-100"
+        className="ios-card w-full max-w-sm rounded-[20px] bg-white p-8 shadow-sm"
       >
         <h1
-          className="text-2xl font-bold mb-1"
+          className="text-[28px] font-bold leading-tight tracking-tight mb-1"
           style={{ color: "var(--brand)" }}
         >
           員工登入
         </h1>
         <p className="text-sm text-gray-500 mb-6">亞斯特設計顧問 數位化系統</p>
 
-        <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="email">
+        <label className="block text-[13px] font-medium text-gray-600 mb-1.5" htmlFor="email">
           Email
         </label>
         <input
@@ -121,11 +121,11 @@ export default function LoginPage() {
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="w-full rounded-md border border-gray-300 px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+          className="block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 mb-4 text-base focus:outline-none sm:text-[15px]"
         />
 
-        <div className="mb-1 flex items-center justify-between">
-          <label className="block text-sm font-medium text-gray-700" htmlFor="password">
+        <div className="mb-1.5 flex items-center justify-between">
+          <label className="block text-[13px] font-medium text-gray-600" htmlFor="password">
             密碼
           </label>
           <Link href="/forgot-password" className="text-xs hover:underline" style={{ color: "var(--brand)" }}>
@@ -139,7 +139,7 @@ export default function LoginPage() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="w-full rounded-md border border-gray-300 px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+          className="block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 mb-4 text-base focus:outline-none sm:text-[15px]"
         />
 
         <label className="mb-4 flex items-center gap-2 text-sm text-gray-600 select-none cursor-pointer">
@@ -161,7 +161,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-md py-2.5 font-medium text-white disabled:opacity-60"
+          className="w-full min-h-12 rounded-xl py-3 text-base font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition duration-200 ease-out hover:brightness-[1.06] active:scale-[0.98] disabled:opacity-50"
           style={{ backgroundColor: "var(--brand)" }}
         >
           {submitting ? "登入中…" : "登入"}

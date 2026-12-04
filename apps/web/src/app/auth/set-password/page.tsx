@@ -21,7 +21,7 @@ import { resetMustChangeCache } from "@/components/AuthGate";
 type Phase = "verifying" | "form" | "saving" | "done" | "invalid" | "need-login";
 
 const inputCls =
-  "w-full rounded-md border border-gray-300 px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]";
+  "block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 mb-4 text-base focus:outline-none sm:text-[15px]";
 
 function SetPasswordInner() {
   const router = useRouter();
@@ -123,12 +123,12 @@ function SetPasswordInner() {
     }
   }
 
-  const card = "w-full max-w-sm rounded-xl bg-white p-8 shadow-sm border border-gray-100";
+  const card = "ios-card w-full max-w-sm rounded-[20px] bg-white p-8 shadow-sm";
   const title = isChange ? "請先設定新密碼" : type === "invite" ? "啟用帳號" : "重設密碼";
 
   if (phase === "verifying") {
     return (
-      <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+      <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
         <p className="text-gray-500">驗證連結中…</p>
       </main>
     );
@@ -136,9 +136,9 @@ function SetPasswordInner() {
 
   if (phase === "need-login") {
     return (
-      <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+      <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
         <div className={card}>
-          <h1 className="text-xl font-bold mb-2" style={{ color: "var(--brand)" }}>
+          <h1 className="text-[22px] font-bold leading-tight tracking-tight mb-2" style={{ color: "var(--brand)" }}>
             請先登入
           </h1>
           <p className="text-sm text-gray-500 mb-6">登入後再回到這一頁設定新密碼。</p>
@@ -152,9 +152,9 @@ function SetPasswordInner() {
 
   if (phase === "invalid") {
     return (
-      <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+      <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
         <div className={card}>
-          <h1 className="text-xl font-bold mb-2" style={{ color: "var(--brand)" }}>
+          <h1 className="text-[22px] font-bold leading-tight tracking-tight mb-2" style={{ color: "var(--brand)" }}>
             連結無效或已過期
           </h1>
           <p className="text-sm text-gray-500 mb-6">
@@ -176,9 +176,9 @@ function SetPasswordInner() {
   }
 
   return (
-    <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+    <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
       <form onSubmit={onSubmit} className={card}>
-        <h1 className="text-2xl font-bold mb-1" style={{ color: "var(--brand)" }}>
+        <h1 className="text-[28px] font-bold leading-tight tracking-tight mb-1" style={{ color: "var(--brand)" }}>
           {title}
         </h1>
         <p className="text-sm text-gray-500 mb-6">
@@ -191,7 +191,7 @@ function SetPasswordInner() {
           )}
         </p>
 
-        <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="new-password">
+        <label className="block text-[13px] font-medium text-gray-600 mb-1.5" htmlFor="new-password">
           新密碼（至少 8 碼）
         </label>
         <input
@@ -205,7 +205,7 @@ function SetPasswordInner() {
           className={inputCls}
         />
 
-        <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="confirm-password">
+        <label className="block text-[13px] font-medium text-gray-600 mb-1.5" htmlFor="confirm-password">
           再輸入一次
         </label>
         <input
@@ -228,7 +228,7 @@ function SetPasswordInner() {
         <button
           type="submit"
           disabled={phase === "saving" || phase === "done"}
-          className="w-full rounded-md py-2.5 font-medium text-white disabled:opacity-60"
+          className="w-full min-h-12 rounded-xl py-3 text-base font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition duration-200 ease-out hover:brightness-[1.06] active:scale-[0.98] disabled:opacity-50"
           style={{ backgroundColor: "var(--brand)" }}
         >
           {phase === "saving" ? "儲存中…" : phase === "done" ? "完成，前往系統…" : passwordSaved ? "重試" : "設定密碼並登入"}
@@ -242,7 +242,7 @@ export default function SetPasswordPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-dvh flex items-center justify-center bg-gray-50 p-4">
+        <main className="ios-auth min-h-dvh flex items-center justify-center bg-[var(--ios-bg)] p-4">
           <p className="text-gray-500">載入中…</p>
         </main>
       }
