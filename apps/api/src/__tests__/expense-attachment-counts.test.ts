@@ -1,8 +1,7 @@
 import type { Server } from "node:http"
 import express, { type NextFunction, type Request, type Response } from "express"
 import request from "supertest"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 純測試：supabase 換成記憶體版（helpers/fake-supabase.ts），不連任何 DB。
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
@@ -54,7 +53,8 @@ const claim = (id: string, employeeId: string): Row => ({
   nature: "reimbursement",
   status: "submitted",
 })
-const att = (claimId: string, tenantId = TENANT_ID): Row => ({ id: `att-${Math.random()}`, tenant_id: tenantId, claim_id: claimId })
+let attSeq = 0
+const att = (claimId: string, tenantId = TENANT_ID): Row => ({ id: `att-${++attSeq}`, tenant_id: tenantId, claim_id: claimId })
 
 beforeEach(() => {
   fake.reset()
@@ -77,10 +77,38 @@ describe("GET /expenses attachment_count", () => {
     expect(countsOf(res.body)).toEqual({ [C1]: 2, [C2]: 0, [C3]: 1 })
   })
 
-  it("一次批次查詢，不是一張單打一次（無 N+1）", async () => {
+  it("批次查詢：讀附件表的次數不隨單數增加（無 N+1）", async () => {
     fake.reads.length = 0
     await get("/expenses?period=2026-11", "user-hr")
-    expect(fake.reads.filter((t) => t === "expense_claim_attachments")).toHaveLength(1)
+    const fewClaims = fake.reads.filter((t) => t === "expense_claim_attachments").length
+    fake.db.expense_claims = Array.from({ length: 60 }, (_, i) =>
+      claim(`cccccccc-0000-4000-8000-${String(100 + i).padStart(12, "0")}`, STAFF_ID),
+    )
+    fake.db.expense_claim_attachments = fake.db.expense_claims.map((c) => att(c.id as string))
+    fake.reads.length = 0
+    await get("/expenses?period=2026-11", "user-hr")
+    // 60 張單（各 1 個附件）與 3 張單讀附件表的次數相同：一頁有資料＋一頁空頁收尾
+    expect(fake.reads.filter((t) => t === "expense_claim_attachments").length).toBe(fewClaims)
+    expect(fewClaims).toBe(2)
+  })
+
+  it("單批附件超過 PostgREST max-rows（1000）仍全部算到（.range() 分頁撈完）", async () => {
+    fake.limits.maxRows = 1000
+    fake.db.expense_claim_attachments = [
+      ...Array.from({ length: 1500 }, (_, i) => ({ id: `att-a-${String(i).padStart(5, "0")}`, tenant_id: TENANT_ID, claim_id: C1 })),
+      ...Array.from({ length: 3 }, (_, i) => ({ id: `att-b-${i}`, tenant_id: TENANT_ID, claim_id: C3 })),
+    ]
+    const res = await get("/expenses?period=2026-11", "user-hr")
+    expect(res.status).toBe(200)
+    expect(countsOf(res.body)).toEqual({ [C1]: 1500, [C2]: 0, [C3]: 3 })
+  })
+
+  it("計數查詢失敗不擋列表：照回單據、不帶 attachment_count（前端退回顯示「憑證」連結）", async () => {
+    fake.injectError({ table: "expense_claim_attachments", action: "select", error: { message: "boom" } })
+    const res = await get("/expenses?period=2026-11", "user-hr")
+    expect(res.status).toBe(200)
+    expect(res.body.claims).toHaveLength(3)
+    for (const c of res.body.claims) expect(c).not.toHaveProperty("attachment_count")
   })
 
   it("一般員工：只看到自己的單與其附件數（權限過濾不變）", async () => {
