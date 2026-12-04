@@ -83,6 +83,7 @@ import { isAdminRole, isHrRole } from "@/lib/roles";
 import { useSession } from "@/lib/use-session";
 import { useEmployeeAccountActions } from "./_components/useEmployeeAccountActions";
 import { IncompleteSalaryNotice } from "./_components/IncompleteSalaryNotice";
+import { hasValue } from "@/lib/visible-columns";
 
 const ROLES: { value: string; label: string }[] = [
   { value: "employee", label: "一般員工" },
@@ -1055,9 +1056,11 @@ export default function EmployeesPage() {
                               密碼僅老闆／平台管理員可重設
                             </p>
                           )}
+                          {/* 有資料才顯示（2026-12 業主）：沒 Email 就整行不畫 */}
+                          {hasValue(employee.email) && (
                           <div className="mt-0.5 flex items-start gap-1.5">
-                            <span className="text-xs text-gray-500 break-all">{employee.email ?? "—"}</span>
-                            {employee.email && (
+                            <span className="text-xs text-gray-500 break-all">{employee.email}</span>
+                            {(
                               <button
                                 type="button"
                                 onClick={() => void copyEmail(employee.email ?? "")}
@@ -1068,9 +1071,10 @@ export default function EmployeesPage() {
                               </button>
                             )}
                           </div>
+                          )}
                         </td>
                         <td className="py-3 pr-3 text-gray-600">
-                          <p>{deptNameMap.get(employee.dept_id ?? "") ?? "—"} / {employmentTypeLabel(employee.employment_type)}</p>
+                          <p>{[deptNameMap.get(employee.dept_id ?? ""), employmentTypeLabel(employee.employment_type)].filter(hasValue).join(" / ")}</p>
                           <p className={`text-xs ${employee.company_id ? "text-gray-500" : "text-amber-700"}`}>{companyLabel(employee, companies)}</p>
                         </td>
                         <td className="py-3 pr-3">

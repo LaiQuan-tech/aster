@@ -6,6 +6,7 @@ import { listClients, deleteClient, PAYMENT_METHOD_LABELS, type Client, type Cli
 import { OPTION_INACTIVE_MARK, optionLabel, useOptionList } from "@/lib/option-lists-api";
 import { useRosterRoles } from "@/components/roster-detail";
 import { CLIENT_EXCEL_COLUMNS, clientCellText, sortClientsByRegion } from "@/lib/roster-columns";
+import { columnHasData } from "@/lib/visible-columns";
 import { NEW_ROSTER_ID, rosterDetailHref } from "@/lib/roster-forms";
 import { buttonClass } from "@/components/ess-ui";
 import {
@@ -16,7 +17,8 @@ import {
 const REGION_COL = "left-0 w-20 min-w-20 max-w-20 pl-2";
 const SHORT_COL = "left-20 whitespace-nowrap border-r border-r-gray-200";
 /** 凍結兩欄之後的第一欄（目前是「編號」）。 */
-const FIRST_SCROLL_KEY = CLIENT_EXCEL_COLUMNS.find((c) => c.key !== "region" && c.key !== "shortName")?.key;
+/** 一定顯示的欄：凍結兩欄＋公司名稱；其餘選填欄整批都沒填就隱藏（畫面用，Excel 匯出欄位不變）。 */
+const ALWAYS_SHOWN_CLIENT_KEYS = new Set<string>(["region", "shortName", "name"]);
 
 /**
  * 客戶名冊（模組五）。建案表單的客戶下拉、專案申請單列印都吃這裡的資料。
@@ -67,6 +69,11 @@ export default function ClientsPage() {
   const [regionSort, setRegionSort] = useState<"asc" | "desc" | null>(null);
   const filtered = categoryFilter ? clients.filter((c) => c.category === categoryFilter) : clients;
   const shown = regionSort ? sortClientsByRegion(filtered, regionSort) : filtered;
+  /** 有資料才顯示（2026-12 業主）：TEL／FAX／窗口／e-mail／統編／備註…這批客戶都沒填 → 整欄隱藏。 */
+  const columns = CLIENT_EXCEL_COLUMNS.filter(
+    (col) => ALWAYS_SHOWN_CLIENT_KEYS.has(col.key) || columnHasData(shown, (c) => clientCellText(c, col.key, PAYMENT_METHOD_LABELS)),
+  );
+  const firstScrollKey = columns.find((c) => c.key !== "region" && c.key !== "shortName")?.key;
 
   async function remove(c: Client) {
     if (!confirm(`刪除客戶「${c.name}」？（軟刪除，往來紀錄仍保留）`)) return;
@@ -85,7 +92,7 @@ export default function ClientsPage() {
   const headClass = (key: string) =>
     key === "region" ? `${ROSTER_TH_FROZEN} left-0 ${REGION_COL}` : key === "shortName" ? `${ROSTER_TH_FROZEN} ${SHORT_COL}` : `${ROSTER_TH} ${afterFrozen(key)}`;
   /** 凍結欄右邊第一欄多一點左內距，不要貼著分隔線。 */
-  const afterFrozen = (key: string) => (key === FIRST_SCROLL_KEY ? "pl-3" : "");
+  const afterFrozen = (key: string) => (key === firstScrollKey ? "pl-3" : "");
 
   return (
     <>
@@ -121,7 +128,7 @@ export default function ClientsPage() {
             <table className={ROSTER_TABLE}>
               <thead>
                 <tr className={ROSTER_HEAD_ROW}>
-                  {CLIENT_EXCEL_COLUMNS.map((col) => (
+                  {columns.map((col) => (
                     <th
                       key={col.key}
                       scope="col"
@@ -151,12 +158,12 @@ export default function ClientsPage() {
                   const href = rosterDetailHref("clients", c.id);
                   return (
                     <tr key={c.id} className={ROSTER_BODY_ROW}>
-                      {CLIENT_EXCEL_COLUMNS.map((col) => {
+                      {columns.map((col) => {
                         const value = clientCellText(c, col.key, PAYMENT_METHOD_LABELS);
                         if (col.key === "region") {
                           return (
                             <td key={col.key} className={`${ROSTER_TD_FROZEN} ${REGION_COL} py-2 pr-3 text-gray-600`} title={value || undefined}>
-                              <div className="w-[3.75rem] truncate">{value || "—"}</div>
+                              <div className="w-[3.75rem] truncate">{value}</div>
                             </td>
                           );
                         }
@@ -185,7 +192,7 @@ export default function ClientsPage() {
                             key={col.key}
                             className={`${ROSTER_TD_HOVER} ${afterFrozen(col.key)} py-2 pr-3 text-gray-600 ${col.multiline ? "min-w-[9rem] max-w-[18rem] whitespace-pre-line break-words" : "whitespace-nowrap"}`}
                           >
-                            {value || "—"}
+                            {value}
                           </td>
                         );
                       })}

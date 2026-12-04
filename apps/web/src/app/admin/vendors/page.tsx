@@ -13,6 +13,7 @@ import {
   VENDOR_EXCEL_COLUMNS, VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS,
   countVendorsByKind, filterVendorsByKind, vendorCellText, vendorRosterKind,
 } from "@/lib/roster-columns";
+import { columnHasData } from "@/lib/visible-columns";
 import { NEW_ROSTER_ID, rosterDetailHref } from "@/lib/roster-forms";
 import {
   ROSTER_BODY_ROW, ROSTER_HEAD_ROW, ROSTER_TABLE, ROSTER_TABLE_WRAP, ROSTER_TD_ACTIONS, ROSTER_TD_FROZEN, ROSTER_TD_HOVER, ROSTER_TH, ROSTER_TH_FROZEN,
@@ -90,6 +91,11 @@ export default function VendorsPage() {
 
   const counts = useMemo(() => countVendorsByKind(vendors), [vendors]);
   const shown = useMemo(() => filterVendorsByKind(vendors, kind), [vendors, kind]);
+  /** 有資料才顯示（2026-12 業主）：簡稱（凍結欄）與公司名稱一定顯示，其餘選填欄這批廠商都沒填就隱藏（Excel 匯出欄位不變）。 */
+  const columns = useMemo(
+    () => VENDOR_EXCEL_COLUMNS.filter((col, i) => i === 0 || col.key === "name" || columnHasData(shown, (v) => vendorCellText(v, col.key))),
+    [shown],
+  );
 
   const newHref = `${rosterDetailHref("vendors", NEW_ROSTER_ID)}${kind === "all" ? "" : `?kind=${kind}`}`;
 
@@ -134,7 +140,7 @@ export default function VendorsPage() {
             <table className={ROSTER_TABLE}>
               <thead>
                 <tr className={ROSTER_HEAD_ROW}>
-                  {VENDOR_EXCEL_COLUMNS.map((col, i) => (
+                  {columns.map((col, i) => (
                     <th key={col.key} scope="col" className={i === 0 ? `${ROSTER_TH_FROZEN} ${FIRST_COL}` : `${ROSTER_TH} ${i === 1 ? "pl-3" : ""}`}>{col.header}</th>
                   ))}
                   <th scope="col" className={`${ROSTER_TH_FROZEN} right-0 border-l border-l-gray-200 pl-3 pr-2`}><span className="sr-only">操作</span></th>
@@ -145,7 +151,7 @@ export default function VendorsPage() {
                   const href = rosterDetailHref("vendors", v.id);
                   return (
                     <tr key={v.id} className={ROSTER_BODY_ROW}>
-                      {VENDOR_EXCEL_COLUMNS.map((col, i) => {
+                      {columns.map((col, i) => {
                         const value = vendorCellText(v, col.key);
                         if (i === 0) {
                           return (
@@ -175,7 +181,7 @@ export default function VendorsPage() {
                         if (col.key === "taxId") {
                           return (
                             <td key={col.key} className={`${ROSTER_TD_HOVER} whitespace-nowrap py-2 pr-3 text-gray-600`}>
-                              {value || "—"}
+                              {value}
                               {v.taxIdValid === false && <span className="ml-1 text-xs text-amber-700" title="統一編號檢查碼不符">⚠</span>}
                             </td>
                           );
@@ -185,7 +191,7 @@ export default function VendorsPage() {
                             key={col.key}
                             className={`${ROSTER_TD_HOVER} ${i === 1 ? "pl-3" : ""} py-2 pr-3 text-gray-600 ${col.multiline ? "min-w-[9rem] max-w-[18rem] whitespace-pre-line break-words" : "whitespace-nowrap"}`}
                           >
-                            {value || "—"}
+                            {value}
                           </td>
                         );
                       })}

@@ -32,6 +32,7 @@ import { taxDependentsHeadline } from "@/lib/payroll-panel-text";
 import { apiErrorMessage } from "@/lib/api-client";
 import { salaryFormError, wageFieldsChanged, type WageFormValues } from "@/lib/salary-completeness";
 import { buildSalaryPutBody, salaryFormFromStructure } from "@/lib/salary-form";
+import { hasValue } from "@/lib/visible-columns";
 
 const inputCls =
   "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
@@ -555,7 +556,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
                       <ListRow
                         key={d.id}
                         main={d.name}
-                        meta={`${d.relationship ?? "—"}｜${d.id_number ?? "無證號"}｜${d.insured ? "投保中" : "未投保"}`}
+                        meta={[d.relationship, d.id_number ?? "無證號", d.insured ? "投保中" : "未投保"].filter(hasValue).join("｜")}
                         actions={
                           <button type="button" onClick={() => deleteNhiDependent(d.id).then(() => loadEmployee(empId))} className={dangerLinkCls}>
                             刪除
@@ -600,7 +601,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
                     <ListRow
                       key={d.id}
                       main={d.name}
-                      meta={`${d.relationship ?? "—"}｜${d.id_number ?? "無證號"}｜出生年 ${d.birth_year ?? "—"}｜${taxStatusLabel(d.support_status)}`}
+                      meta={[d.relationship, d.id_number ?? "無證號", d.birth_year != null ? `出生年 ${d.birth_year}` : null, taxStatusLabel(d.support_status)].filter(hasValue).join("｜")}
                       actions={
                         <button type="button" onClick={() => deleteTaxDependent(d.id).then(() => loadEmployee(empId))} className={dangerLinkCls}>
                           停用扶養

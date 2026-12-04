@@ -19,6 +19,7 @@ import { todayKey } from "@/lib/ess-format";
 import { formatLeaveDuration, formatLeaveRemaining } from "@/lib/leave-duration";
 import { balanceSourceLabel, putLeaveBalance, runAnnualGrant, type AnnualGrantResult } from "@/lib/leave-balances-api";
 import { adjustLeaveBalance, getEmployeeLeaveDetail, leaveDetailHref, type EmployeeLeaveDetail } from "@/lib/leave-overview-api";
+import { columnHasData } from "@/lib/visible-columns";
 import {
   QUOTA_REASON_MAX,
   annualLeaveHint,
@@ -104,6 +105,8 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
 
   const inactive = !!detail?.employee.status && detail.employee.status !== "active";
   const editable = !!detail?.canAdjust && !inactive;
+  /** 有資料才顯示（2026-12 業主）：唯讀時整批都沒調整原因 → 整欄隱藏；可編輯時是輸入欄，一律顯示。 */
+  const showNote = editable || columnHasData(rows, (row) => row.bucket?.note);
 
   const editOf = (row: QuotaRow): QuotaEdit => edits[row.leaveType.id] ?? { ...hoursToDaysHours(row.entitled, perDay), reason: "" };
   const setEdit = (row: QuotaRow, patch: Partial<QuotaEdit>) => {
@@ -230,7 +233,7 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
                 <th className="py-2 pr-3 font-medium">已用</th>
                 <th className="py-2 pr-3 font-medium">簽核中</th>
                 <th className="py-2 pr-3 font-medium">剩餘</th>
-                <th className="py-2 pr-3 font-medium">調整原因</th>
+                {showNote && <th className="py-2 pr-3 font-medium">調整原因</th>}
                 {editable && <th className="py-2 font-medium" aria-label="動作" />}
               </tr>
             </thead>
@@ -333,6 +336,7 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
                         <span className="text-gray-400">不限額</span>
                       )}
                     </td>
+                    {showNote && (
                     <td className="py-3 pr-3">
                       {editable ? (
                         <input
@@ -345,10 +349,11 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
                           onChange={(e) => setEdit(row, { reason: e.target.value })}
                         />
                       ) : (
-                        <span className="text-xs text-gray-500">{row.bucket?.note ?? "—"}</span>
+                        <span className="text-xs text-gray-500">{row.bucket?.note ?? ""}</span>
                       )}
                       {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
                     </td>
+                    )}
                     {editable && (
                       <td className="py-3 whitespace-nowrap">
                         <Button variant="secondary" size="sm" disabled={!dirty || saving} onClick={() => void save([row])}>

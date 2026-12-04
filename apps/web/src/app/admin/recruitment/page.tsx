@@ -32,6 +32,7 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
+import { hasValue } from "@/lib/visible-columns";
 const REQ_STATUS_LABEL: Record<JobRequisition["status"], string> = {
   draft: "草稿",
   pending_approval: "待審核",
@@ -150,7 +151,7 @@ export default function RecruitmentPage() {
     return interviews.filter((interview) => !interviewerFilter || interview.interviewer_emp_id === interviewerFilter);
   }, [interviewerFilter, interviews]);
 
-  const reqTitle = useCallback((id: string | null) => reqs.find((req) => req.id === id)?.title ?? "—", [reqs]);
+  const reqTitle = useCallback((id: string | null) => reqs.find((req) => req.id === id)?.title ?? "", [reqs]);
   const candidateLabel = useCallback((id: string) => cands.find((candidate) => candidate.id === id)?.name ?? id.slice(0, 8), [cands]);
 
   const load = useCallback(async () => {
@@ -518,7 +519,8 @@ export default function RecruitmentPage() {
                 <div>
                   <p className="font-medium text-gray-800">{candidate.name} <span className="text-xs text-gray-400">{candidate.email ?? ""}</span></p>
                   <p className="text-xs text-gray-500">
-                    {reqTitle(candidate.requisition_id)}｜{candidate.phone ?? "無電話"}｜{candidate.source ?? "無來源"}
+                    {/* 有資料才顯示（2026-12 業主）：沒電話／來源就不列，不再寫「無電話／無來源」 */}
+                    {[reqTitle(candidate.requisition_id), candidate.phone, candidate.source].filter(hasValue).join("｜")}
                     {candidate.resume_url && <>｜<a href={candidate.resume_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">履歷</a></>}
                   </p>
                   {candidate.note && <p className="text-xs text-gray-400">{candidate.note}</p>}
@@ -648,7 +650,7 @@ export default function RecruitmentPage() {
               <li key={offer.id} className="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="font-medium text-gray-800">{candidateLabel(offer.candidate_id)} <span className="text-xs text-gray-500">核薪 {offer.salary ?? "—"}</span></p>
-                  <p className="text-xs text-gray-500">到職 {offer.start_date ?? "未定"}｜{offer.note ?? "無備註"}</p>
+                  <p className="text-xs text-gray-500">到職 {offer.start_date ?? "未定"}{hasValue(offer.note) ? `｜${offer.note}` : ""}</p>
                 </div>
                 <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={offer.status} onChange={(event) => void setOfferStatus(offer, event.target.value as Offer["status"])}>
                   {OFFER_STATUSES.map((status) => <option key={status} value={status}>{OFFER_LABEL[status]}</option>)}

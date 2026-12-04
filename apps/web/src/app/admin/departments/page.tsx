@@ -71,7 +71,7 @@ export default function DepartmentsPage() {
     const label = managerLabelOf(department);
     if (label) return label;
     const ids = managerIdsOf(department);
-    return ids.length > 0 ? ids.map((id) => employeeName.get(id) ?? id.slice(0, 8)).join(" → ") : "—";
+    return ids.length > 0 ? ids.map((id) => employeeName.get(id) ?? id.slice(0, 8)).join(" → ") : ""; // 沒主管留白（2026-12 有資料才顯示）
   }
 
   /** 部門、員工、組織圖一起抓；三者共用 loading／error，CRUD 後呼叫即同步重畫右側組織圖。 */
