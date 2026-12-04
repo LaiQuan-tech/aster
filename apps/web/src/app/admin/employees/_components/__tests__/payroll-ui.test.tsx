@@ -46,7 +46,7 @@ describe("payroll-ui", () => {
     expect(html).toContain("健保眷屬：明細 2 筆");
     expect(html).toContain(">修改<");
     expect(html).toMatch(/hidden=""[^>]*><form/);
-    expect(html).toContain("novalidate");
+    expect(html.toLowerCase()).toContain("novalidate");
     expect(html).toContain("明細 2 筆");
   });
 });
