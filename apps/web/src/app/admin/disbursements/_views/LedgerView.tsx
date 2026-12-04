@@ -31,6 +31,7 @@ import {
   type ProjectLedger,
   type VendorRow,
 } from "@/lib/billing-disbursement";
+import { columnHasData } from "@/lib/visible-columns";
 
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
@@ -195,6 +196,8 @@ export default function LedgerView({
     const ids = new Set([...selected, ...Object.keys(results)]);
     return [...ids].map((id) => byId.get(id)).filter((d): d is Disbursement => !!d);
   }, [selected, results, byId]);
+  /** 有資料才顯示（lib/visible-columns）：勾選的放款單都沒分攤 → 「分攤」欄整欄隱藏。 */
+  const showPanelAlloc = useMemo(() => columnHasData(panelRows, (d) => d.allocationLabel), [panelRows]);
 
   return (
     <>
@@ -284,7 +287,7 @@ export default function LedgerView({
                     <tr className="border-b text-left text-xs text-gray-500">
                       <th className={TH}>放款單</th>
                       <th className={TH}>收款方</th>
-                      <th className={TH}>分攤</th>
+                      {showPanelAlloc && <th className={TH}>分攤</th>}
                       <th className={`${TH} text-right`}>代扣</th>
                       <th className={`${TH} text-right`}>核准實付</th>
                       <th className={`${TH} w-36 text-right`}>實付</th>
@@ -311,7 +314,7 @@ export default function LedgerView({
                             {/* 2026-11-17：批次付款前看得到收款帳戶末 4 碼、來源與名冊近期變更警示。 */}
                             <PayeeAccountInfo d={d} className="mt-1" />
                           </td>
-                          <td className="py-1.5 pr-2 text-gray-500">{d.allocationLabel ?? "—"}</td>
+                          {showPanelAlloc && <td className="py-1.5 pr-2 text-gray-500">{d.allocationLabel ?? ""}</td>}
                           <td className="py-1.5 pr-2 text-right tabular-nums text-gray-500">{fmtMoney(d.withheldAmount)}</td>
                           <td className="py-1.5 pr-2 text-right tabular-nums text-gray-700">{fmtMoney(d.amount)}</td>
                           <td className="py-1.5 pr-2 text-right">
@@ -442,7 +445,7 @@ function ProjectBlock({
                       <span className="ml-1 inline-block whitespace-nowrap rounded bg-purple-50 px-1 text-[10px] text-purple-700">{BILLING_KIND_LABELS.guild_advance}</span>
                     )}
                   </td>
-                  <td className="truncate py-1 pr-2 text-gray-600" title={b.milestone ?? undefined}>{b.milestone ?? "—"}</td>
+                  <td className="truncate py-1 pr-2 text-gray-600" title={b.milestone ?? undefined}>{b.milestone ?? ""}</td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-500">{b.percentage ?? "—"}</td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-800">{fmtMoney(b.amount)}</td>
                   <td className="py-1 pr-2 tabular-nums text-gray-500">{b.billedOn ?? "—"}</td>
@@ -520,7 +523,7 @@ function ProjectBlock({
                       {v.item && <div className="truncate text-xs text-gray-400" title={v.item}>{v.item}</div>}
                     </td>
                     <td className="py-1 pr-2 text-gray-600">{v.installmentNo ?? "—"}</td>
-                    <td className="truncate py-1 pr-2 text-gray-500" title={v.dueWhen ?? undefined}>{v.dueWhen ?? "—"}</td>
+                    <td className="truncate py-1 pr-2 text-gray-500" title={v.dueWhen ?? undefined}>{v.dueWhen ?? ""}</td>
                     <td className="py-1 pr-2 text-xs tabular-nums">
                       {v.acceptedOn ? <span className="text-emerald-700">{v.acceptedOn}</span> : v.state === "paid" || !v.subcontractPaymentId ? <span className="text-gray-400">—</span> : <span className="text-orange-700">未驗收</span>}
                     </td>

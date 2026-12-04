@@ -17,6 +17,7 @@ import {
   type BonusWarning,
 } from "@/lib/bonus-api";
 import { buildBonusRegisterRows } from "@/lib/bonus-register";
+import { columnHasData } from "@/lib/visible-columns";
 import { sheet } from "@/lib/sheet-styles";
 
 /**
@@ -43,6 +44,9 @@ export function Stat({ label, value, tone, hint }: { label: string; value: strin
 export function BillingItemsTable({ items }: { items: readonly BonusRunBillingItem[] }) {
   if (items.length === 0) return <Empty>本批沒有每期款獎金。</Empty>;
   const total = Math.round(items.reduce((s, i) => s + Math.round(i.amount * 100), 0)) / 100;
+  /** 有資料才顯示（lib/visible-columns）：整批都沒說明（逾期補發／公式備註）→ 「說明」欄整欄隱藏。 */
+  const noteOf = (i: BonusRunBillingItem) => [i.overdue ? "逾期補發" : null, i.formulaNote].filter(Boolean).join("；");
+  const showNote = columnHasData(items, noteOf);
   return (
     <div className="overflow-x-auto" data-testid="bonus-run-billing-items">
       <table className="w-full min-w-[640px] text-sm">
@@ -53,23 +57,21 @@ export function BillingItemsTable({ items }: { items: readonly BonusRunBillingIt
             <th className="py-1.5 pr-2 font-medium">員工</th>
             <th className="py-1.5 pr-2 font-medium">發獎金日</th>
             <th className="py-1.5 pr-2 text-right font-medium">本次獎金</th>
-            <th className="py-1.5 font-medium">說明</th>
+            {showNote && <th className="py-1.5 font-medium">說明</th>}
           </tr>
         </thead>
         <tbody>
           {items.map((i) => (
             <tr key={`${i.billingId}-${i.employeeId}`} className="border-b border-gray-100">
               <td className="py-1.5 pr-2">{i.sourceLabel}</td>
-              <td className="py-1.5 pr-2">{`${i.installmentNo ? `第${i.installmentNo}期` : ""}${i.milestone ? ` ${i.milestone}` : ""}`.trim() || "—"}</td>
+              <td className="py-1.5 pr-2">{`${i.installmentNo ? `第${i.installmentNo}期` : ""}${i.milestone ? ` ${i.milestone}` : ""}`.trim()}</td>
               <td className="py-1.5 pr-2">
                 {i.employeeName ?? "—"}
                 {i.empNo ? <span className="ml-1 text-xs text-gray-400">{i.empNo}</span> : null}
               </td>
               <td className="py-1.5 pr-2 tabular-nums">{i.bonusPaidOn ?? "—"}</td>
               <td className={`py-1.5 pr-2 text-right tabular-nums ${i.amount < 0 ? "text-red-600" : ""}`}>{fmtMoney(i.amount)}</td>
-              <td className="py-1.5 text-xs text-gray-600">
-                {[i.overdue ? "逾期補發" : null, i.formulaNote].filter(Boolean).join("；") || "—"}
-              </td>
+              {showNote && <td className="py-1.5 text-xs text-gray-600">{noteOf(i)}</td>}
             </tr>
           ))}
         </tbody>
@@ -79,7 +81,7 @@ export function BillingItemsTable({ items }: { items: readonly BonusRunBillingIt
               合計
             </td>
             <td className="py-1.5 pr-2 text-right tabular-nums">{fmtMoney(total)}</td>
-            <td />
+            {showNote && <td />}
           </tr>
         </tfoot>
       </table>

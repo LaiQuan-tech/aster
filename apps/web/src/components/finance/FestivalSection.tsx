@@ -362,7 +362,7 @@ function BonusRow({
       </td>
       <td className="py-2 pr-3">
         {paid ? (
-          <span className="text-gray-500">{row.note ?? "—"}</span>
+          <span className="text-gray-500">{row.note ?? ""}</span>
         ) : (
           <input
             value={note}

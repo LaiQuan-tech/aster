@@ -18,6 +18,7 @@ import {
   type PendingDisbursementApproval,
   payeeSimilarWarningText,
 } from "@/lib/disbursements-api";
+import { hasValue } from "@/lib/visible-columns";
 
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
@@ -169,23 +170,30 @@ export default function DisbursementApprovalsPage() {
                   </span>
                 </div>
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-600 sm:grid-cols-4">
-                  <div>
-                    <dt className="text-xs text-gray-400">付款公司</dt>
-                    <dd>{d.payingCompanyName ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-gray-400">分攤專案</dt>
-                    <dd>{d.allocationLabel || "—"}</dd>
-                  </div>
+                  {/* 有資料才顯示（lib/visible-columns）：付款公司／分攤專案／用途沒填就整格不畫 */}
+                  {hasValue(d.payingCompanyName) && (
+                    <div>
+                      <dt className="text-xs text-gray-400">付款公司</dt>
+                      <dd>{d.payingCompanyName}</dd>
+                    </div>
+                  )}
+                  {hasValue(d.allocationLabel) && (
+                    <div>
+                      <dt className="text-xs text-gray-400">分攤專案</dt>
+                      <dd>{d.allocationLabel}</dd>
+                    </div>
+                  )}
+                  {(hasValue(d.purpose) || d.nonInstallmentConfirmed) && (
                   <div>
                     <dt className="text-xs text-gray-400">用途</dt>
                     <dd>
-                      {d.purpose ?? "—"}
+                      {d.purpose ?? ""}
                       {d.nonInstallmentConfirmed && (
                         <span className="ml-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">已確認為非期款支出</span>
                       )}
                     </dd>
                   </div>
+                  )}
                   <div>
                     <dt className="text-xs text-gray-400">建單／送簽</dt>
                     <dd>

@@ -122,7 +122,7 @@ export default function PayablesView({
                             )}
                           </td>
                           <td className="py-1.5 pr-2 text-gray-600">第 {r.installmentNo} 期</td>
-                          <td className="py-1.5 pr-2 text-gray-500">{r.dueWhen ?? "—"}</td>
+                          <td className="py-1.5 pr-2 text-gray-500">{r.dueWhen ?? ""}</td>
                           <td className="py-1.5 pr-2 text-xs">
                             {!acceptanceTracked ? (
                               <span className="text-gray-400">—</span>

@@ -1,7 +1,7 @@
 "use client";
 
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -22,9 +22,15 @@ import {
   payeeSimilarWarningText,
 } from "@/lib/disbursements-api";
 import { buildRemittanceText, copyText } from "@/lib/remittance";
+import { visibleColumns } from "@/lib/visible-columns";
 
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
+}
+
+/** 分攤專案（去重、頓號串）；沒有分攤回空字串（格子留白）。 */
+function allocationProjectsText(d: Disbursement): string {
+  return Array.from(new Set(d.allocations.map((a) => a.projectCode ?? a.projectName ?? a.projectId))).join("、");
 }
 
 /**
@@ -49,6 +55,15 @@ export default function RecordsView({
   const [records, setRecords] = useState<Disbursement[]>([]);
   const [manualPaid, setManualPaid] = useState<ManualPaidPayment[]>([]);
   const [showManualPaid, setShowManualPaid] = useState(false);
+  /** 有資料才顯示（lib/visible-columns）：付款公司／收據編號／分攤專案整批空 → 整欄隱藏，部分空 → 留白。 */
+  const showManual = useMemo(
+    () => visibleColumns(manualPaid, { company: (r) => r.payingCompanyName, receipt: (r) => r.receiptRef }),
+    [manualPaid],
+  );
+  const showRecords = useMemo(
+    () => visibleColumns(records, { company: (d) => d.payingCompanyName, projects: allocationProjectsText }),
+    [records],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -230,8 +245,8 @@ export default function RecordsView({
                     <th className="py-2 pr-2">放款日</th>
                     <th className="py-2 pr-2 text-right">實付</th>
                     <th className="py-2 pr-2 text-right">代扣</th>
-                    <th className="py-2 pr-2">付款公司</th>
-                    <th className="py-2 pr-2">收據編號</th>
+                    {showManual.company && <th className="py-2 pr-2">付款公司</th>}
+                    {showManual.receipt && <th className="py-2 pr-2">收據編號</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -247,8 +262,8 @@ export default function RecordsView({
                       <td className="py-1.5 pr-2 text-gray-500">{r.paidOn ?? "—"}</td>
                       <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(r.paidAmount)}</td>
                       <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(r.withheldAmount)}</td>
-                      <td className="py-1.5 pr-2 text-gray-500">{r.payingCompanyName ?? "—"}</td>
-                      <td className="py-1.5 pr-2 text-gray-500">{r.receiptRef ?? "—"}</td>
+                      {showManual.company && <td className="py-1.5 pr-2 text-gray-500">{r.payingCompanyName ?? ""}</td>}
+                      {showManual.receipt && <td className="py-1.5 pr-2 text-gray-500">{r.receiptRef ?? ""}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -265,10 +280,10 @@ export default function RecordsView({
                   <th className="py-2 pr-2">單號</th>
                   <th className="py-2 pr-2">日期</th>
                   <th className="py-2 pr-2">收款方</th>
-                  <th className="py-2 pr-2">付款公司</th>
+                  {showRecords.company && <th className="py-2 pr-2">付款公司</th>}
                   <th className="py-2 pr-2 text-right">實付</th>
                   <th className="py-2 pr-2 text-right">代扣</th>
-                  <th className="py-2 pr-2">分攤專案</th>
+                  {showRecords.projects && <th className="py-2 pr-2">分攤專案</th>}
                   <th className="py-2 pr-2 text-center">發票</th>
                   <th className="py-2 pr-2">狀態</th>
                   <th className="py-2 pr-2"></th>
@@ -294,12 +309,12 @@ export default function RecordsView({
                       {/* 2026-11-17：收款帳戶末 4 碼、來源與名冊近期變更警示（「複製帳號」仍是完整帳號，財務專用）。 */}
                       <PayeeAccountInfo d={d} className="mt-1 whitespace-normal" />
                     </td>
-                    <td className="py-1.5 pr-2 text-gray-600">{d.payingCompanyName ?? "—"}</td>
+                    {showRecords.company && <td className="py-1.5 pr-2 text-gray-600">{d.payingCompanyName ?? ""}</td>}
                     <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(d.amount)}</td>
                     <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(d.withheldAmount)}</td>
-                    <td className="py-1.5 pr-2 text-gray-500">
-                      {Array.from(new Set(d.allocations.map((a) => a.projectCode ?? a.projectName ?? a.projectId))).join("、") || "—"}
-                    </td>
+                    {showRecords.projects && (
+                      <td className="py-1.5 pr-2 text-gray-500">{allocationProjectsText(d)}</td>
+                    )}
                     <td className="py-1.5 pr-2 text-center">{d.hasInvoice ? "✓" : "—"}</td>
                     <td className="py-1.5 pr-2">
                       <span className={`rounded-full bg-gray-50 px-2 py-0.5 text-xs ${DISBURSEMENT_STATUS_TONE[d.status]}`}>

@@ -22,6 +22,7 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote } from "@/lib/employee-status";
+import { columnHasData } from "@/lib/visible-columns";
 const inputCls =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
@@ -182,7 +183,7 @@ export function TaxSection() {
                   <th className="py-2 pr-4">員工</th>
                   <th className="py-2 pr-4">生效日</th>
                   <th className="py-2 pr-4">新薪資</th>
-                  <th className="py-2">原因</th>
+                  {columnHasData(adjustments, (a) => a.reason) && <th className="py-2">原因</th>}
                 </tr>
               </thead>
               <tbody>
@@ -191,7 +192,7 @@ export function TaxSection() {
                     <td className="py-2 pr-4 font-medium text-gray-800">{empName(adjustment.employee_id)}</td>
                     <td className="py-2 pr-4">{adjustment.effective_date}</td>
                     <td className="py-2 pr-4">{formatMoney(adjustment.new_salary)}</td>
-                    <td className="py-2">{adjustment.reason ?? "—"}</td>
+                    {columnHasData(adjustments, (a) => a.reason) && <td className="py-2">{adjustment.reason ?? ""}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -252,7 +253,7 @@ export function TaxSection() {
                   <th className="py-2 pr-4">金額</th>
                   <th className="py-2 pr-4">扣繳</th>
                   <th className="py-2 pr-4">補充保費</th>
-                  <th className="py-2">備註</th>
+                  {columnHasData(nei, (r) => r.note) && <th className="py-2">備註</th>}
                 </tr>
               </thead>
               <tbody>
@@ -265,7 +266,7 @@ export function TaxSection() {
                     <td className="py-2 pr-4">{formatMoney(row.amount)}</td>
                     <td className="py-2 pr-4">{formatMoney(row.tax_withheld)}</td>
                     <td className="py-2 pr-4">{formatMoney(row.supplementary_premium)}</td>
-                    <td className="py-2">{row.note ?? "—"}</td>
+                    {columnHasData(nei, (r) => r.note) && <td className="py-2">{row.note ?? ""}</td>}
                   </tr>
                 ))}
               </tbody>

@@ -13,6 +13,7 @@ import {
   type ReceivableState,
 } from "@/lib/projects-ext-api";
 import { matchesKeyword } from "@/lib/billing-disbursement";
+import { columnHasData } from "@/lib/visible-columns";
 
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
@@ -63,6 +64,8 @@ export default function ReceivablesView({ q }: { q: string }) {
     () => (data?.receivables ?? []).filter((r) => matchesKeyword(q, r.code, r.projectNo, r.projectName, r.clientName, r.invoiceNo)),
     [data, q],
   );
+  /** 有資料才顯示（lib/visible-columns）：這批期別都沒填階段 → 「階段」欄整欄隱藏。 */
+  const showMilestone = useMemo(() => columnHasData(rows, (r) => r.milestone), [rows]);
   const shownUnreceived = rows.reduce((s, r) => s + (r.unreceived ?? 0), 0);
   const shownOverdue = rows.filter((r) => r.state === "overdue").length;
 
@@ -130,7 +133,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                   <th className="py-2 pr-2">專案／客戶</th>
                   <th className="whitespace-nowrap py-2 pr-2">狀態</th>
                   <th className="whitespace-nowrap py-2 pr-2">期別</th>
-                  <th className="py-2 pr-2">階段</th>
+                  {showMilestone && <th className="py-2 pr-2">階段</th>}
                   <th className="py-2 pr-2 text-right">%</th>
                   <th className="whitespace-nowrap py-2 pr-2 text-right">金額</th>
                   <th className="whitespace-nowrap py-2 pr-2">請款日</th>
@@ -156,7 +159,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-gray-500">{r.clientName ?? "—"}</div>
+                      {r.clientName && <div className="text-xs text-gray-500">{r.clientName}</div>}
                     </td>
                     <td className="whitespace-nowrap py-1.5 pr-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs ${RECEIVABLE_STATE_BADGE_CLASS[r.state]}`}>
@@ -167,7 +170,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                       {r.installmentNo}
                       {r.kind === "guild_advance" && <span className="ml-1 inline-block whitespace-nowrap rounded bg-purple-50 px-1 text-[10px] text-purple-700">{BILLING_KIND_LABELS.guild_advance}</span>}
                     </td>
-                    <td className="min-w-[4.5rem] py-1.5 pr-2 text-gray-600">{r.milestone ?? "—"}</td>
+                    {showMilestone && <td className="min-w-[4.5rem] py-1.5 pr-2 text-gray-600">{r.milestone ?? ""}</td>}
                     <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-gray-600">{r.percentage ?? "—"}</td>
                     <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-gray-700">{fmtMoney(r.amount)}</td>
                     <td className="whitespace-nowrap py-1.5 pr-2 tabular-nums text-gray-500">{r.billedOn ?? "—"}</td>

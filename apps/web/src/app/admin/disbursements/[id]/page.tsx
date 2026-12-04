@@ -40,6 +40,7 @@ import type { ApiError } from "@/lib/api-client";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeOptionsOf } from "@/lib/employee-combobox";
 import { isEmployeeActive } from "@/lib/employee-status";
+import { columnHasData, hasValue } from "@/lib/visible-columns";
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
 }
@@ -506,23 +507,28 @@ export default function DisbursementDetailPage() {
                 <div><p className="text-xs text-gray-500">狀態</p><p className={`font-medium ${DISBURSEMENT_STATUS_TONE[d.status]}`}>{DISBURSEMENT_STATUS_LABELS[d.status]}{d.status === "pending_approval" && d.currentStep ? `（第 ${d.currentStep} 關）` : ""}</p></div>
                 <div><p className="text-xs text-gray-500">放款日</p><p className="font-medium text-gray-800">{d.paidOn ?? "—"}</p></div>
                 <div><p className="text-xs text-gray-500">方式</p><p className="font-medium text-gray-800">{DISBURSEMENT_METHOD_LABELS[d.method]}</p></div>
-                <div><p className="text-xs text-gray-500">付款公司</p><p className="font-medium text-gray-800">{d.payingCompanyName ?? "—"}</p></div>
+                {/* 有資料才顯示（lib/visible-columns）：付款公司／收據抬頭／收據編號／用途沒填就整格不畫 */}
+                {hasValue(d.payingCompanyName) && <div><p className="text-xs text-gray-500">付款公司</p><p className="font-medium text-gray-800">{d.payingCompanyName}</p></div>}
                 <div><p className="text-xs text-gray-500">收款方</p><p className="font-medium text-gray-800">{d.payeeName}</p></div>
                 <div><p className="text-xs text-gray-500">收款銀行／帳號</p><p className="font-medium text-gray-800">{[d.payeeBankName, d.payeeBankAccount].filter(Boolean).join(" / ") || "—"}</p></div>
                 <div><p className="text-xs text-gray-500">收款銀行代碼</p><p className="font-medium text-gray-800">{d.payeeBankCode ?? "—"}</p></div>
                 <div><p className="text-xs text-gray-500">實付</p><p className="font-medium text-gray-900">{fmtMoney(d.amount)}</p></div>
                 <div><p className="text-xs text-gray-500">代扣</p><p className="font-medium text-gray-700">{fmtMoney(d.withheldAmount)}</p></div>
                 <div><p className="text-xs text-gray-500">毛額</p><p className="font-medium text-gray-900">{fmtMoney(d.grossAmount)}</p></div>
-                <div><p className="text-xs text-gray-500">收據抬頭</p><p className="font-medium text-gray-800">{companies.find((c) => c.id === d.receiptIssuerCompanyId)?.name ?? "—"}</p></div>
-                <div><p className="text-xs text-gray-500">收據編號</p><p className="font-medium text-gray-800">{d.receiptRef ?? "—"}</p></div>
+                {hasValue(companies.find((c) => c.id === d.receiptIssuerCompanyId)?.name) && (
+                  <div><p className="text-xs text-gray-500">收據抬頭</p><p className="font-medium text-gray-800">{companies.find((c) => c.id === d.receiptIssuerCompanyId)?.name}</p></div>
+                )}
+                {hasValue(d.receiptRef) && <div><p className="text-xs text-gray-500">收據編號</p><p className="font-medium text-gray-800">{d.receiptRef}</p></div>}
+                {(hasValue(d.purpose) || d.nonInstallmentConfirmed) && (
                 <div>
                   <p className="text-xs text-gray-500">用途</p>
-                  <p className="font-medium text-gray-800">{d.purpose ?? "—"}</p>
+                  {hasValue(d.purpose) && <p className="font-medium text-gray-800">{d.purpose}</p>}
                   {/* 第六輪：登錄廠商零分攤、建單／改單時已勾確認（廠商仍有未付期款）。 */}
                   {d.nonInstallmentConfirmed && (
                     <span className="mt-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">已確認為非期款支出</span>
                   )}
                 </div>
+                )}
                 <div><p className="text-xs text-gray-500">發票</p><p className="font-medium text-gray-800">{d.hasInvoice ? `已開立${d.invoiceNo ? "・" + d.invoiceNo : ""}` : "未開立"}</p></div>
               </div>
               {/* 2026-11-17：核准畫面帳號只露末 4 碼＋帳戶來源＋名冊近期變更警示（「複製匯款資訊」仍是完整帳號，財務專用）。 */}
@@ -555,7 +561,7 @@ export default function DisbursementDetailPage() {
                     <th className="py-1.5 pr-2">簽核人（候選）</th>
                     <th className="py-1.5 pr-2">結果</th>
                     <th className="py-1.5 pr-2">時間</th>
-                    <th className="py-1.5 pr-2">意見</th>
+                    {columnHasData(d.approvalSteps ?? [], (st) => st.comment) && <th className="py-1.5 pr-2">意見</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -582,7 +588,7 @@ export default function DisbursementDetailPage() {
                           </span>
                         </td>
                         <td className="py-1.5 pr-2 text-gray-500">{st.actedAt ? st.actedAt.slice(0, 16).replace("T", " ") : "—"}</td>
-                        <td className="py-1.5 pr-2 text-gray-600">{st.comment ?? "—"}</td>
+                        {columnHasData(d.approvalSteps ?? [], (x) => x.comment) && <td className="py-1.5 pr-2 text-gray-600">{st.comment ?? ""}</td>}
                       </tr>
                     );
                   })}
@@ -605,7 +611,7 @@ export default function DisbursementDetailPage() {
                     <th className="py-1.5 pr-2">期別</th>
                     <th className="py-1.5 pr-2 text-right">金額</th>
                     <th className="py-1.5 pr-2 text-right">代扣</th>
-                    <th className="py-1.5 pr-2">備註</th>
+                    {columnHasData(d.allocations, (a) => a.note) && <th className="py-1.5 pr-2">備註</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -619,7 +625,7 @@ export default function DisbursementDetailPage() {
                       <td className="py-1.5 pr-2 text-gray-600">{a.installmentNo != null ? `第 ${a.installmentNo} 期` : "—"}</td>
                       <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(a.amount)}</td>
                       <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(a.withheldAmount ?? 0)}</td>
-                      <td className="py-1.5 pr-2 text-gray-500">{a.note ?? "—"}</td>
+                      {columnHasData(d.allocations, (x) => x.note) && <td className="py-1.5 pr-2 text-gray-500">{a.note ?? ""}</td>}
                     </tr>
                   ))}
                 </tbody>

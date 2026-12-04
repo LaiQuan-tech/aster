@@ -41,6 +41,7 @@ import {
   type PayslipAdjustState,
   type PeriodLockState,
 } from "@/lib/payroll-adjustments-api";
+import { columnHasData } from "@/lib/visible-columns";
 
 function currentMonth(): string {
   return new Date().toISOString().slice(0, 7);
@@ -303,6 +304,8 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
           <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
             {visible.map((emp) => {
               const list = byEmployee.get(emp.id) ?? [];
+              /** 有資料才顯示（lib/visible-columns）：這位員工的加減項都沒 HR 備註 → 備註欄整欄隱藏。 */
+              const showNote = columnHasData(list, (row) => row.note);
               const totals = summarizeAdjustments(list);
               const open = openEmpId === emp.id;
               const rowState = list[0]?.payslip ?? null;
@@ -362,7 +365,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                                 <th className="py-1.5 pr-3">名稱（薪資單上的標題）</th>
                                 <th className="py-1.5 pr-3 text-right">金額</th>
                                 <th className="py-1.5 pr-3">歸屬</th>
-                                <th className="py-1.5 pr-3">HR 備註</th>
+                                {showNote && <th className="py-1.5 pr-3">HR 備註</th>}
                                 <th className="py-1.5" />
                               </tr>
                             </thead>
@@ -374,7 +377,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                                     {signedMoney(row.amount)}
                                   </td>
                                   <td className="py-1.5 pr-3 text-xs text-gray-500">{TREATMENT_LABEL[adjustmentTreatment(row)]}</td>
-                                  <td className="py-1.5 pr-3 text-xs text-gray-500">{row.note ?? "—"}</td>
+                                  {showNote && <td className="py-1.5 pr-3 text-xs text-gray-500">{row.note ?? ""}</td>}
                                   <td className="whitespace-nowrap py-1.5 text-right">
                                     <button
                                       type="button"
@@ -402,7 +405,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                                   合計：計入應發 {money(totals.earnings)}、計入應扣 {money(totals.deductions)}、只加實發 {money(totals.nonTaxable)}
                                 </td>
                                 <td className="pt-2 pr-3 text-right font-medium tabular-nums text-gray-700">{signedMoney(totals.netEffect)}</td>
-                                <td colSpan={3} />
+                                <td colSpan={showNote ? 3 : 2} />
                               </tr>
                             </tfoot>
                           </table>
