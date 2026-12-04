@@ -68,6 +68,21 @@ export function useVisibleColumns<T, K extends string>(
   return useMemo(() => visibleColumns(rows, accessors), [rows]);
 }
 
+/**
+ * 先濾掉沒值的項目，再在相鄰項目之間插入分隔符（例如「｜」）。
+ * 保證輸出不會以分隔符開頭／結尾，也不會有連續分隔符。
+ * 「沒值」沿用 `hasValue`，另外把 `false`（`cond && <x/>` 的結果）也視為沒值。
+ */
+export function joinPresent<T, S>(items: readonly T[], separator: S): (T | S)[] {
+  const out: (T | S)[] = [];
+  for (const item of items) {
+    if (item === false || !hasValue(item)) continue;
+    if (out.length > 0) out.push(separator);
+    out.push(item);
+  }
+  return out;
+}
+
 /** 顯示用：有值回原字串（trim 後），沒值回空字串——空格子留白、不畫「—」。 */
 export function blankIfEmpty(value: string | null | undefined): string {
   return hasValue(value) ? String(value).trim() : "";

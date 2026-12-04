@@ -1,6 +1,6 @@
 /** 「有資料才顯示」共用判斷（lib/visible-columns）。假資料。 */
 import { describe, expect, it } from "vitest";
-import { blankIfEmpty, columnHasData, hasCount, hasValue, visibleColumns } from "../visible-columns";
+import { blankIfEmpty, columnHasData, hasCount, hasValue, joinPresent, visibleColumns } from "../visible-columns";
 
 describe("hasValue", () => {
   it("null／undefined／空白字串／佔位符／空陣列＝沒值", () => {
@@ -59,5 +59,33 @@ describe("blankIfEmpty", () => {
     expect(blankIfEmpty(null)).toBe("");
     expect(blankIfEmpty("—")).toBe("");
     expect(blankIfEmpty("  備註 ")).toBe("備註");
+  });
+});
+
+describe("joinPresent（人才庫候選人資訊行）", () => {
+  const RESUME = { link: "履歷" };
+  const noSeparatorProblems = (parts: unknown[]) => {
+    expect(parts[0]).not.toBe("｜");
+    expect(parts[parts.length - 1]).not.toBe("｜");
+    parts.forEach((part, index) => {
+      if (index > 0) expect(part === "｜" && parts[index - 1] === "｜").toBe(false);
+    });
+  };
+  it("職缺／電話／來源都空、只有履歷 → 不會以「｜」開頭", () => {
+    const parts = joinPresent(["", null, "  ", RESUME], "｜");
+    expect(parts).toEqual([RESUME]);
+  });
+  it("中間有空項目也不會出現連續分隔線", () => {
+    const parts = joinPresent(["工程師", null, "104", "", RESUME], "｜");
+    expect(parts).toEqual(["工程師", "｜", "104", "｜", RESUME]);
+    noSeparatorProblems(parts);
+  });
+  it("最後一項空 → 不會以「｜」結尾；false（cond && x）視為沒值", () => {
+    const parts = joinPresent(["工程師", "0900-000-000", false, null], "｜");
+    expect(parts).toEqual(["工程師", "｜", "0900-000-000"]);
+    noSeparatorProblems(parts);
+  });
+  it("全空 → 空陣列", () => {
+    expect(joinPresent([null, undefined, "", "—", false], "｜")).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -32,7 +32,7 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
-import { hasValue } from "@/lib/visible-columns";
+import { hasValue, joinPresent } from "@/lib/visible-columns";
 const REQ_STATUS_LABEL: Record<JobRequisition["status"], string> = {
   draft: "草稿",
   pending_approval: "待審核",
@@ -520,8 +520,13 @@ export default function RecruitmentPage() {
                   <p className="font-medium text-gray-800">{candidate.name} <span className="text-xs text-gray-400">{candidate.email ?? ""}</span></p>
                   <p className="text-xs text-gray-500">
                     {/* 有資料才顯示（2026-12 業主）：沒電話／來源就不列，不再寫「無電話／無來源」 */}
-                    {[reqTitle(candidate.requisition_id), candidate.phone, candidate.source].filter(hasValue).join("｜")}
-                    {candidate.resume_url && <>｜<a href={candidate.resume_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">履歷</a></>}
+                    {/* 先濾空再串「｜」：只有履歷時不會以「｜」開頭，也不會出現連續分隔線 */}
+                    {joinPresent<ReactNode, string>([
+                      reqTitle(candidate.requisition_id),
+                      candidate.phone,
+                      candidate.source,
+                      hasValue(candidate.resume_url) ? <a href={candidate.resume_url ?? undefined} target="_blank" rel="noreferrer" className="text-blue-600 underline">履歷</a> : null,
+                    ], "｜").map((part, index) => <Fragment key={index}>{part}</Fragment>)}
                   </p>
                   {candidate.note && <p className="text-xs text-gray-400">{candidate.note}</p>}
                 </div>
