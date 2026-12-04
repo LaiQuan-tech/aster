@@ -209,6 +209,8 @@ function DrillPanel({ detail }: { detail: DetailState | null }) {
   if (!detail || detail.loading) return <p className="text-sm text-gray-400">載入中…</p>;
   if (detail.error) return <p role="alert" className="text-sm text-red-600">{detail.error}</p>;
   const { revenue, expense } = detail;
+  /** 有資料才顯示（2026-12 業主）：入帳專案都沒掛客戶（也沒有關係企業標記）就隱藏客戶欄。 */
+  const showClient = (revenue?.rows ?? []).some((r) => !!r.clientName || !!r.isAffiliate);
   return (
     <div className="grid gap-5 md:grid-cols-2">
       <div>
@@ -221,7 +223,7 @@ function DrillPanel({ detail }: { detail: DetailState | null }) {
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
                   <th className="py-1.5 pr-2">專案</th>
-                  <th className="py-1.5 pr-2">客戶</th>
+                  {showClient && <th className="py-1.5 pr-2">客戶</th>}
                   <th className="py-1.5 text-right">入帳金額</th>
                 </tr>
               </thead>
@@ -234,10 +236,12 @@ function DrillPanel({ detail }: { detail: DetailState | null }) {
                         {r.name}
                       </Link>
                     </td>
-                    <td className="py-1.5 pr-2 text-gray-600">
-                      {r.clientName ? nameWithShort(r.clientName, r.clientShortName) : "—"}
-                      {r.isAffiliate && <AffiliateBadge />}
-                    </td>
+                    {showClient && (
+                      <td className="py-1.5 pr-2 text-gray-600">
+                        {r.clientName ? nameWithShort(r.clientName, r.clientShortName) : null}
+                        {r.isAffiliate && <AffiliateBadge />}
+                      </td>
+                    )}
                     <td className="py-1.5 text-right text-gray-900">{fmtMoney(r.amount)}</td>
                   </tr>
                 ))}

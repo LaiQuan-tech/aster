@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, InlineError } from "@/components/ess-ui";
 import { getMeCached } from "@/lib/ess-state";
+import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 import {
   getProfile,
   saveProfile,
@@ -233,6 +234,16 @@ export default function MyDataPage() {
   const [data, setData] = useState<ProfileAggregate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("基本資料");
+  /** 職務經歷表：單位／職等／職稱整批沒資料就整欄隱藏，部分有值則空格留白（lib/visible-columns）。 */
+  const jobCols = useMemo(
+    () =>
+      visibleColumns(data?.jobHistory ?? [], {
+        dept: (j) => j.dept_name,
+        grade: (j) => j.grade,
+        title: (j) => j.title,
+      }),
+    [data],
+  );
 
   // 學歷 add-form state
   const [showEduForm, setShowEduForm] = useState(false);
@@ -651,9 +662,9 @@ export default function MyDataPage() {
                   <tr className="border-b border-gray-200 text-xs text-gray-500">
                     <th className="py-2 pr-4">生效日期</th>
                     <th className="py-2 pr-4">異動行為</th>
-                    <th className="py-2 pr-4">直屬單位</th>
-                    <th className="py-2 pr-4">職等</th>
-                    <th className="py-2">職稱</th>
+                    {jobCols.dept && <th className="py-2 pr-4">直屬單位</th>}
+                    {jobCols.grade && <th className="py-2 pr-4">職等</th>}
+                    {jobCols.title && <th className="py-2">職稱</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -661,14 +672,14 @@ export default function MyDataPage() {
                     <tr key={j.id} className="border-b border-gray-50">
                       <td className="py-2 pr-4">{j.effective_date}</td>
                       <td className="py-2 pr-4">{j.action}</td>
-                      <td className="py-2 pr-4">{j.dept_name ?? "—"}</td>
-                      <td className="py-2 pr-4">{j.grade ?? "—"}</td>
-                      <td className="py-2">{j.title ?? "—"}</td>
+                      {jobCols.dept && <td className="py-2 pr-4">{blankIfEmpty(j.dept_name)}</td>}
+                      {jobCols.grade && <td className="py-2 pr-4">{blankIfEmpty(j.grade)}</td>}
+                      {jobCols.title && <td className="py-2">{blankIfEmpty(j.title)}</td>}
                     </tr>
                   ))}
                   {data.jobHistory.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-3 text-gray-400">
+                      <td colSpan={2 + Number(jobCols.dept) + Number(jobCols.grade) + Number(jobCols.title)} className="py-3 text-gray-400">
                         尚無職務異動紀錄
                       </td>
                     </tr>

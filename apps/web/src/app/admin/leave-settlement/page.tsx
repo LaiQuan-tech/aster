@@ -22,6 +22,7 @@ import { Card, PrimaryButton, ErrorText, Empty } from "@/components/admin-ui";
 import { MonthPicker } from "@/components/MonthPicker";
 import { getDepartments, type Department } from "@/lib/admin-api";
 import { formatLeaveDuration } from "@/lib/leave-duration";
+import { hasCount } from "@/lib/visible-columns";
 import {
   listLeaveSettlements,
   settleLeaveRequests,
@@ -113,6 +114,8 @@ export default function LeaveSettlementPage() {
     void load();
   }, [load]);
 
+  /** 整批都沒附件、也沒有「必附卻缺」的單 → 隱藏附件欄（2026-12 業主：有資料才顯示）。 */
+  const showAttachmentCol = items.some((item) => hasCount(item.attachmentCount) || item.requiresAttachment);
   const selectableIds = useMemo(() => items.filter((item) => !item.settledAt).map((item) => item.id), [items]);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selected[id]);
   const hasSelection = Object.values(selected).some(Boolean);
@@ -327,7 +330,7 @@ export default function LeaveSettlementPage() {
                   <th className="py-2 pr-3">期間</th>
                   <th className="py-2 pr-3 text-right">時數</th>
                   <th className="py-2 pr-3 text-right">扣假比率</th>
-                  <th className="py-2 pr-3">附件</th>
+                  {showAttachmentCol && <th className="py-2 pr-3">附件</th>}
                   <th className="py-2">核銷狀態</th>
                 </tr>
               </thead>
@@ -347,8 +350,12 @@ export default function LeaveSettlementPage() {
                       </td>
                       <td className="py-2 pr-3 font-medium text-gray-800">
                         {item.employee.employeeNo ? `${item.employee.employeeNo} · ${item.employee.name}` : item.employee.name}
-                        <br />
-                        <span className="text-xs font-normal text-gray-400">{item.employee.departmentName ?? "—"}</span>
+                        {item.employee.departmentName && (
+                          <>
+                            <br />
+                            <span className="text-xs font-normal text-gray-400">{item.employee.departmentName}</span>
+                          </>
+                        )}
                       </td>
                       <td className="py-2 pr-3 text-gray-700">{item.leaveType.name}</td>
                       <td className="py-2 pr-3 text-gray-600">
@@ -364,17 +371,22 @@ export default function LeaveSettlementPage() {
                       </td>
                       <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{formatLeaveDuration(item.hours, hoursPerDay)}</td>
                       <td className="py-2 pr-3 text-right tabular-nums">{fmtDeductRate(item.leaveType.deductRate)}</td>
+                      {showAttachmentCol && (
                       <td className="py-2 pr-3">
-                        <button
-                          type="button"
-                          onClick={() => void toggleAttachments(item)}
-                          className={`text-xs underline ${
-                            item.requiresAttachment && item.attachmentCount === 0 ? "text-red-600" : "text-blue-600"
-                          }`}
-                        >
-                          {item.attachmentCount} 份{openAttachmentId === item.id ? "（收合）" : ""}
-                        </button>
+                        {/* 有資料才顯示（2026-12 業主）：有附件才給連結；假別必附卻沒附 → 紅字提醒；其餘留白 */}
+                        {hasCount(item.attachmentCount) ? (
+                          <button
+                            type="button"
+                            onClick={() => void toggleAttachments(item)}
+                            className="text-xs text-blue-600 underline"
+                          >
+                            {item.attachmentCount} 份{openAttachmentId === item.id ? "（收合）" : ""}
+                          </button>
+                        ) : item.requiresAttachment ? (
+                          <span className="text-xs text-red-600">缺附件</span>
+                        ) : null}
                       </td>
+                      )}
                       <td className="py-2">
                         {item.settledAt ? (
                           <div className="flex flex-col items-start gap-1">
@@ -400,7 +412,7 @@ export default function LeaveSettlementPage() {
                     </tr>
                     {openAttachmentId === item.id && (
                       <tr className="border-b border-gray-50 bg-gray-50">
-                        <td colSpan={8} className="px-3 py-2">
+                        <td colSpan={showAttachmentCol ? 8 : 7} className="px-3 py-2">
                           {attachmentsLoadingId === item.id ? (
                             <span className="text-xs text-gray-500">載入中…</span>
                           ) : attachmentsError ? (

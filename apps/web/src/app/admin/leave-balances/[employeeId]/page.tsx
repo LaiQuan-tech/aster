@@ -18,6 +18,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { Card, DetailHeading, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { getRequests, type LeaveRequest } from "@/lib/admin-api";
 import { apiErrorMessage } from "@/lib/api-client";
+import { columnHasData } from "@/lib/visible-columns";
 import { fmtHm, localDateKey } from "@/lib/ess-format";
 import {
   ANNUAL_GRANT_SKIP_REASONS,
@@ -281,6 +282,8 @@ function EmployeeLeaveDetailContent() {
   if (loading && !detail) return <Empty>載入中…</Empty>;
   if (loadError && !detail) return <ErrorText>{loadError}</ErrorText>;
   if (!detail) return <Empty>查無員工資料</Empty>;
+  /** 有資料才顯示（2026-12 業主）：這一年請假都沒填原因就隱藏「原因」欄，部分沒填留白。 */
+  const showReason = columnHasData(requests, (r) => r.reason);
 
   const emp = detail.employee;
 
@@ -616,7 +619,7 @@ function EmployeeLeaveDetailContent() {
                   <th className="py-2 pr-4">假別</th>
                   <th className="py-2 pr-4">期間</th>
                   <th className="py-2 pr-4">時數</th>
-                  <th className="py-2 pr-4">原因</th>
+                  {showReason && <th className="py-2 pr-4">原因</th>}
                   <th className="py-2">狀態</th>
                 </tr>
               </thead>
@@ -628,7 +631,7 @@ function EmployeeLeaveDetailContent() {
                       {localDateKey(r.start_at)} {fmtHm(r.start_at)} → {localDateKey(r.end_at)} {fmtHm(r.end_at)}
                     </td>
                     <td className="py-2 pr-4 whitespace-nowrap">{formatLeaveDuration(r.hours, perDay)}</td>
-                    <td className="py-2 pr-4">{r.reason ?? "—"}</td>
+                    {showReason && <td className="py-2 pr-4">{r.reason ?? ""}</td>}
                     <td className="py-2">{STATUS_LABEL[r.status] ?? r.status}</td>
                   </tr>
                 ))}

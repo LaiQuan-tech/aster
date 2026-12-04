@@ -64,7 +64,7 @@ export default function KpiPage() {
                 <button type="button" onClick={() => setOpenId(openId === r.id ? null : r.id)} className="flex w-full items-center justify-between text-left">
                   <span>
                     <span className="font-medium text-gray-900">{name(r.employee_id)}</span>
-                    <span className="ml-2 text-sm text-gray-500">{r.period}・{templateOf(r)?.name ?? "—"}</span>
+                    <span className="ml-2 text-sm text-gray-500">{r.period}{templateOf(r)?.name ? `・${templateOf(r)?.name}` : ""}</span>
                   </span>
                   <Pill tone={r.status === "submitted" ? "blue" : "amber"}>{REVIEW_STATUS_LABEL[r.status]}</Pill>
                 </button>
@@ -91,7 +91,7 @@ export default function KpiPage() {
             {mine.map((r) => (
               <li key={r.id} className="rounded-xl border border-gray-100 bg-gray-50 p-4">
                 <button type="button" onClick={() => setOpenId(openId === r.id ? null : r.id)} className="flex w-full items-center justify-between text-left">
-                  <span className="text-sm text-gray-700">{r.period}・{templateOf(r)?.name ?? "—"}</span>
+                  <span className="text-sm text-gray-700">{r.period}{templateOf(r)?.name ? `・${templateOf(r)?.name}` : ""}</span>
                   <span className="text-lg font-semibold text-gray-900">{r.total_score != null ? Number(r.total_score) : "—"}</span>
                 </button>
                 {openId === r.id && (

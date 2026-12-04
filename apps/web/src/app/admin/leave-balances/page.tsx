@@ -37,6 +37,7 @@ import {
 import { sheet } from "@/lib/sheet-styles";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
+import { columnHasData } from "@/lib/visible-columns";
 import { batchGrantTargets, employedInPeriod, employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
 const yearNow = new Date().getFullYear();
 // 2026-10-27：預設改為「剩餘總覽」（一人一列、欄＝假別）；舊的一桶一列表格保留為「餘額明細」，避免功能消失。
@@ -131,6 +132,8 @@ function LeaveBalancesContent() {
       return !!request.leave_type_id && specialLeaveTypeIds.has(request.leave_type_id);
     });
   }, [employeeId, leaveRequests, specialLeaveTypeIds, year]);
+  /** 有資料才顯示（2026-12 業主）：整批特殊假都沒填原因就隱藏「原因」欄，部分沒填留白。 */
+  const showSpecialReason = columnHasData(specialRequests, (r) => r.reason);
 
   const totals = useMemo(() => {
     return balances.reduce(
@@ -335,7 +338,7 @@ function LeaveBalancesContent() {
                     <th className="py-2 pr-4">假別</th>
                     <th className="py-2 pr-4">期間</th>
                     <th className="py-2 pr-4">時數</th>
-                    <th className="py-2 pr-4">原因</th>
+                    {showSpecialReason && <th className="py-2 pr-4">原因</th>}
                     <th className="py-2">狀態</th>
                   </tr>
                 </thead>
@@ -351,7 +354,7 @@ function LeaveBalancesContent() {
                         {localDateKey(request.start_at)} {fmtHm(request.start_at)} → {localDateKey(request.end_at)} {fmtHm(request.end_at)}
                       </td>
                       <td className="py-2 pr-4 whitespace-nowrap">{formatLeaveDuration(request.hours, hoursPerDay)}</td>
-                      <td className="py-2 pr-4">{request.reason ?? "—"}</td>
+                      {showSpecialReason && <td className="py-2 pr-4">{request.reason ?? ""}</td>}
                       <td className="py-2">{request.status}</td>
                     </tr>
                   ))}

@@ -217,7 +217,7 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
                         {e.empNo && <span className="mr-1.5 tabular-nums text-gray-500">{e.empNo}</span>}
                         {e.name}
                       </div>
-                      <div className="text-xs text-gray-500">{e.deptName ?? "—"}</div>
+                      {e.deptName && <div className="text-xs text-gray-500">{e.deptName}</div>}
                     </td>
                     <td className={`${sheet.td} text-center text-gray-700`}>
                       {d ? (

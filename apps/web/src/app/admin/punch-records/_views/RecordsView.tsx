@@ -18,6 +18,7 @@ import {
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { useEssState } from "@/lib/ess-state";
+import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 const inputCls =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
@@ -140,6 +141,12 @@ export function RecordsView({
     record.lat != null && record.lng != null
       ? `${record.lat.toFixed(5)}, ${record.lng.toFixed(5)}`
       : `—（${punchLocationReason(record)}）`;
+
+  /** 有資料才顯示（2026-12 業主）：整批都沒單位／都沒 IP（舊資料）就整欄隱藏，部分沒有留白；CSV 匯出欄位不變。 */
+  const show = visibleColumns(records, {
+    dept: (r) => deptName(r.employee_id),
+    ip: (r) => r.ipAddress,
+  });
 
   const sourceSummary = useMemo(() => {
     const totals = new Map<string, number>();
@@ -377,28 +384,30 @@ export function RecordsView({
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
-                  <th className="py-2 pr-4">單位</th>
+                  {show.dept && <th className="py-2 pr-4">單位</th>}
                   <th className="py-2 pr-4">工號/姓名</th>
                   <th className="py-2 pr-4">日期</th>
                   <th className="py-2 pr-4">時間</th>
                   <th className="py-2 pr-4">資料類型</th>
                   <th className="py-2 pr-4">地點</th>
-                  <th className="py-2">IP</th>
+                  {show.ip && <th className="py-2">IP</th>}
                 </tr>
               </thead>
               <tbody>
                 {records.map((r) => (
                   <tr key={r.id} className="border-b border-gray-50">
-                    <td className="py-2 pr-4">{deptName(r.employee_id)}</td>
+                    {show.dept && <td className="py-2 pr-4">{blankIfEmpty(deptName(r.employee_id))}</td>}
                     <td className="py-2 pr-4 font-medium text-gray-800">{empLabel(r.employee_id)}</td>
                     <td className="py-2 pr-4">{localDateKey(r.punch_at) || r.punch_at.slice(0, 10)}</td>
                     <td className="py-2 pr-4">{fmtHm(r.punch_at)}</td>
                     <td className="py-2 pr-4">{TYPE_LABEL[r.type]}</td>
                     <td className="py-2 pr-4">{locationText(r)}</td>
-                    <td className="py-2">
-                      {/* IPv4 一行放得下；IPv6 很長，限寬後折行，免得手機版把表格撐得更寬。 */}
-                      <span className="block max-w-[11rem] break-all font-mono text-xs text-gray-600">{r.ipAddress || "—"}</span>
-                    </td>
+                    {show.ip && (
+                      <td className="py-2">
+                        {/* IPv4 一行放得下；IPv6 很長，限寬後折行，免得手機版把表格撐得更寬。 */}
+                        <span className="block max-w-[11rem] break-all font-mono text-xs text-gray-600">{r.ipAddress ?? ""}</span>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

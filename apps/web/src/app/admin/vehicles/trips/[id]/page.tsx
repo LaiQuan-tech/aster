@@ -24,6 +24,7 @@ import { fmtDateTime, localDateKey, todayKey } from "@/lib/ess-format";
 import { CONDITION_LABEL, distanceOf, fmtKm, vehicleErrorMessage } from "@/lib/vehicle-view";
 import { useEssState } from "@/lib/ess-state";
 import { getVehicleTrip, saveTripCosts, updateVehicleTrip, type ConditionStatus, type VehicleTrip } from "@/lib/vehicles-api";
+import { hasValue } from "@/lib/visible-columns";
 
 export default function AdminVehicleTripDetailPage() {
   const params = useParams<{ id: string }>();
@@ -159,10 +160,19 @@ export default function AdminVehicleTripDetailPage() {
           <dd className="tabular-nums">{trip.returnedAt ? `${fmtDateTime(trip.returnedAt)} · ${fmtKm(trip.endOdometer)}` : "—"}</dd>
           <dt className="text-gray-400">行駛</dt>
           <dd>{fmtKm(trip.distanceKm ?? distanceOf(trip.startOdometer, trip.endOdometer))}</dd>
-          <dt className="text-gray-400">用途</dt>
-          <dd className="break-words">{trip.purpose || "—"}</dd>
-          <dt className="text-gray-400">目的地</dt>
-          <dd className="break-words">{trip.destination || "—"}</dd>
+          {/* 有資料才顯示（2026-12 業主）：用途／目的地／備註沒填就整行不畫 */}
+          {hasValue(trip.purpose) && (
+            <>
+              <dt className="text-gray-400">用途</dt>
+              <dd className="break-words">{trip.purpose}</dd>
+            </>
+          )}
+          {hasValue(trip.destination) && (
+            <>
+              <dt className="text-gray-400">目的地</dt>
+              <dd className="break-words">{trip.destination}</dd>
+            </>
+          )}
           <dt className="text-gray-400">車況</dt>
           <dd>
             {trip.conditionStatus ? (
@@ -172,8 +182,12 @@ export default function AdminVehicleTripDetailPage() {
             )}
             {trip.conditionNote && <span className="ml-2 break-words">{trip.conditionNote}</span>}
           </dd>
-          <dt className="text-gray-400">備註</dt>
-          <dd className="whitespace-pre-wrap break-words">{trip.note || "—"}</dd>
+          {hasValue(trip.note) && (
+            <>
+              <dt className="text-gray-400">備註</dt>
+              <dd className="whitespace-pre-wrap break-words">{trip.note}</dd>
+            </>
+          )}
         </dl>
       </Card>
 

@@ -125,7 +125,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
                         {e.empNo && <span className="mr-1 tabular-nums text-gray-500">{e.empNo}</span>}
                         {e.name}
                       </div>
-                      <div className="text-[11px] text-gray-500">{e.deptName ?? "—"}</div>
+                      {e.deptName && <div className="text-[11px] text-gray-500">{e.deptName}</div>}
                     </td>
                     {data.dates.map((date) => {
                       const d = byDate.get(date);

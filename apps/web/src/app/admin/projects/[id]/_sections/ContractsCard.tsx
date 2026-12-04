@@ -21,6 +21,7 @@ import {
 } from "@/lib/projects-api";
 import type { ProjectDetail } from "@/lib/projects-ext-api";
 import { fmtMoney, humanError, type Setter } from "./shared";
+import { columnHasData } from "@/lib/visible-columns";
 
 interface ContractsCardProps {
   projectId: string;
@@ -108,6 +109,8 @@ export function ContractsCard({
   const addPanelId = useId();
   /** 合約金額變動會讓已開票期別金額改變時（409），跳確認視窗、填理由後重送。 */
   const invoicedAck = useInvoicedAck();
+  /** 有資料才顯示（2026-12 業主）：整批文件都沒填「對方」就整欄隱藏，部分沒填留白。 */
+  const showCounterparty = columnHasData(contracts, (c) => c.counterparty);
 
   /** 409 conflict_retry：committed（後端已寫入）或沒存都要重新載入；回 true＝已處理（呼叫端不再顯示其他訊息）。 */
   async function handleConflict(err: unknown): Promise<boolean> {
@@ -286,7 +289,7 @@ export function ContractsCard({
               <tr className="border-b text-left text-gray-500">
                 <th className="py-2 pr-3">類型</th>
                 <th className="py-2 pr-3">名稱</th>
-                <th className="py-2 pr-3">對方</th>
+                {showCounterparty && <th className="py-2 pr-3">對方</th>}
                 <th className="py-2 pr-3 text-right">金額</th>
                 <th className="py-2 pr-3">簽訂日</th>
                 <th className="py-2 pr-3 text-right">印花稅</th>
@@ -307,7 +310,7 @@ export function ContractsCard({
                       {c.version > 1 && <span className="ml-1 text-xs text-gray-400">v{c.version}</span>}
                     </td>
                     <td className="py-2 pr-3 font-medium text-gray-900">{c.title}</td>
-                    <td className="py-2 pr-3 text-gray-600">{c.counterparty ?? "—"}</td>
+                    {showCounterparty && <td className="py-2 pr-3 text-gray-600">{c.counterparty ?? ""}</td>}
                     <td className="py-2 pr-3 text-right text-gray-600">{fmtMoney(c.amount)}</td>
                     <td className="py-2 pr-3 text-gray-600">{c.signedOn ?? "—"}</td>
                     <td className="py-2 pr-3 text-right text-gray-600">
@@ -415,7 +418,7 @@ export function ContractsCard({
                   </tr>
                   {canSeeContractDocs && (
                     <tr className="border-b last:border-0">
-                      <td colSpan={9} className="pb-3 pr-3">
+                      <td colSpan={showCounterparty ? 9 : 8} className="pb-3 pr-3">
                         {noteDrafts[c.id] !== undefined ? (
                           <div className="rounded-lg bg-slate-50 p-2">
                             <label className="mb-1 block text-xs text-gray-500" htmlFor={`contract-note-${c.id}`}>
