@@ -189,6 +189,12 @@ const BRAND_OUTLINE: CSSProperties = {
   backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
 };
 
+/** iPad 側欄選中態：品牌色字／圖示＋12% 品牌色淡底（不再是品牌色實心底＋白字）。 */
+const SIDEBAR_ACTIVE: CSSProperties = {
+  color: "var(--brand)",
+  backgroundColor: "color-mix(in srgb, var(--brand) 12%, transparent)",
+};
+
 /** 分區分頁列（桌機在內容區頁首、手機在頂列）；detail 頁父分頁算 active；未啟用模組標「未啟用」。 */
 /**
  * `allowedTabKeys` null＝不限縮（HR／平台管理員）；有值時不在集合裡的分頁只會因為
@@ -390,10 +396,10 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                   key={section.key}
                   href={section.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[15px] font-medium transition-colors ${
-                    active ? "text-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]" : "text-gray-700 hover:bg-black/[0.05]"
+                  className={`flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[15px] transition-colors ${
+                    active ? "font-semibold" : "font-medium text-gray-700 hover:bg-gray-100"
                   }`}
-                  style={active ? { backgroundColor: "var(--brand)" } : undefined}
+                  style={active ? SIDEBAR_ACTIVE : undefined}
                 >
                   <SectionIcon name={section.icon} className="h-5 w-5 shrink-0" />
                   <span className="truncate">{section.label}</span>
