@@ -233,7 +233,7 @@ function TabBar({
   return (
     <nav
       aria-label="分區分頁"
-      className="-mx-3 flex gap-1 overflow-x-auto px-3 md:mx-0 md:border-b md:border-gray-200 md:px-0"
+      className="ios-segmented -mx-3 flex gap-0.5 overflow-x-auto px-3 md:mx-0 md:inline-flex md:max-w-full md:rounded-[10px] md:bg-black/[0.06] md:p-[3px]"
     >
       {tabs.map((tab) => {
         const active = tab.key === activeKey;
@@ -245,10 +245,9 @@ function TabBar({
             key={tab.key}
             href={tab.href}
             aria-current={active ? "page" : undefined}
-            className={`inline-flex shrink-0 items-center whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium ${
-              active ? "" : "border-transparent text-gray-500 hover:text-gray-800"
+            className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-[8px] px-3.5 py-1.5 text-sm font-medium transition-all ${
+              active ? "bg-white text-gray-900 shadow-[0_1px_3px_rgba(0,0,0,0.12),0_1px_1px_rgba(0,0,0,0.04)]" : "text-gray-600 hover:text-gray-900"
             }`}
-            style={active ? BRAND_OUTLINE : undefined}
           >
             {tab.label}
             {badges?.[tab.key] && (
@@ -278,7 +277,7 @@ function TabBar({
 
 function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: string | null }) {
   return (
-    <nav aria-label="子分頁" className="mt-2 flex gap-2 overflow-x-auto">
+    <nav aria-label="子分頁" className="mt-3 flex gap-2 overflow-x-auto">
       {subTabs.map((sub) => {
         const active = sub.key === activeKey;
         return (
@@ -287,7 +286,7 @@ function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: 
             href={sub.href}
             aria-current={active ? "page" : undefined}
             className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${
-              active ? "text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              active ? "text-white shadow-sm" : "bg-white text-gray-600 shadow-[0_0_0_1px_rgba(0,0,0,0.06)] hover:text-gray-900"
             }`}
             style={active ? { backgroundColor: "var(--brand)" } : undefined}
           >
@@ -370,11 +369,11 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
 
   return (
     <ToastProvider>
-      <div className="admin-shell min-h-dvh bg-gray-50 md:flex" style={brandStyle}>
+      <div className="admin-shell min-h-dvh md:flex" style={brandStyle}>
         {/* 桌機側欄：9 個分區 */}
-        <aside className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-56 md:shrink-0 md:flex-col md:border-r md:border-gray-100 md:bg-white">
-          <div className="px-5 py-4">
-            <Link href="/admin" className="block truncate text-base font-bold leading-snug" style={{ color: "var(--brand)" }}>
+        <aside className="ios-glass hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-black/[0.06]">
+          <div className="px-5 pb-3 pt-5">
+            <Link href="/admin" className="block truncate text-[17px] font-semibold leading-snug tracking-tight" style={{ color: "var(--brand)" }}>
               {appName}
             </Link>
           </div>
@@ -386,8 +385,8 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                   key={section.key}
                   href={section.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium ${
-                    active ? "text-white" : "text-gray-600 hover:bg-gray-100"
+                  className={`flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[15px] font-medium transition-colors ${
+                    active ? "text-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]" : "text-gray-700 hover:bg-black/[0.05]"
                   }`}
                   style={active ? { backgroundColor: "var(--brand)" } : undefined}
                 >
@@ -400,7 +399,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               );
             })}
           </nav>
-          <div className="border-t border-gray-100 px-4 py-4">
+          <div className="border-t border-black/[0.06] px-4 py-4">
             {userCard}
             <Link
               href="/ess"
@@ -426,7 +425,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
 
         <div className="min-w-0 flex-1">
           {/* 手機頂列：漢堡／標題／員工端 ＋ 分頁列 ＋ 子分頁列 */}
-          <header className="no-print sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur md:hidden">
+          <header className="ios-glass no-print sticky top-0 z-40 border-b border-black/[0.06] md:hidden">
             <div className="flex h-12 items-center gap-2 px-2">
               <button
                 type="button"
@@ -478,14 +477,14 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               <>
                 {/* 桌機頁首：返回鍵／h1／desc／分頁列；首頁整塊不畫 */}
                 {!isHome && (
-                  <header className="no-print mb-4 hidden md:block">
+                  <header className="no-print mb-5 hidden md:block">
                     {resolved.parentPath && backLabel !== null && (
                       <div className="mb-2">
                         <BackLink href={resolved.parentPath} label={backLabel} />
                       </div>
                     )}
-                    <h1 className="text-xl font-bold text-gray-900">{resolved.title}</h1>
-                    {resolved.desc && <p className="mt-1 text-sm text-gray-500">{resolved.desc}</p>}
+                    <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{resolved.title}</h1>
+                    {resolved.desc && <p className="mt-1 text-[15px] text-gray-500">{resolved.desc}</p>}
                     {tabs.length >= 2 && (
                       <div className="mt-4">
                         <TabBar tabs={tabs} activeKey={resolved.tab} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
@@ -508,7 +507,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
         {/* 手機抽屜：9 個分區＋使用者卡＋員工端＋登出 */}
         <BottomSheet open={drawerOpen} onClose={closeDrawer} title="功能選單">
           <nav aria-label="後台分區">
-            <ul className="-my-1 divide-y divide-gray-100">
+            <ul className="divide-y divide-black/[0.06] overflow-hidden rounded-2xl bg-white">
               {sections.map((section) => {
                 const active = section.key === resolved.section;
                 return (

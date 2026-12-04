@@ -11,6 +11,94 @@ body {
   font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", sans-serif;
 }
 
+/* ─────────────────────────────────────────────────────────────────────
+ * 後台 iOS 質感（2026-12-04）。只作用在 .admin-shell（後台），員工端不受影響。
+ *
+ * 原則：
+ *   • 只改「共用的外觀」：底色、字體、卡片、輸入框、表格、捲軸。版面與尺寸不動。
+ *   • 不在 @layer 裡的規則會蓋過 Tailwind utilities，所以這裡只鎖定共用元件自帶的 class
+ *     （.ios-card、ess-ui 的輸入框樣式），不對所有 input／table 下手——申請單那種
+ *     無框格子（cellInput）才不會被改壞。table 的通用樣式放在 @layer base，頁面自己寫的
+ *     utility 照樣優先。
+ * ───────────────────────────────────────────────────────────────────── */
+.admin-shell {
+  --ios-bg: #f2f2f7;            /* systemGroupedBackground */
+  --ios-separator: rgba(60, 60, 67, 0.12);
+  --ios-label-2: rgba(60, 60, 67, 0.6);
+  background-color: var(--ios-bg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro TC", "PingFang TC", "Helvetica Neue",
+    "Noto Sans TC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 毛玻璃：側欄、手機頂欄 */
+.admin-shell .ios-glass {
+  background-color: rgba(249, 249, 251, 0.78);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 卡片：無硬邊框、柔和雙層陰影、大圓角 */
+.admin-shell .ios-card {
+  border-color: transparent;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04);
+}
+
+/* ess-ui 的輸入框（Input／Select／Textarea 與 inputCls）：淡填色、細邊框、聚焦時柔光圈 */
+.admin-shell :is(input, select, textarea).rounded-xl.border-gray-300 {
+  border-color: rgba(60, 60, 67, 0.16);
+  background-color: #fbfbfd;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+.admin-shell :is(input, select, textarea).rounded-xl.border-gray-300:focus {
+  background-color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent), 0 0 0 1px var(--brand);
+}
+
+/* 分頁的分段控制：手機版也有底色與圓角 */
+@media (max-width: 767px) {
+  .admin-shell .ios-segmented {
+    margin-left: 0;
+    margin-right: 0;
+    padding: 3px;
+    border-radius: 10px;
+    background-color: rgba(0, 0, 0, 0.06);
+  }
+}
+
+@layer base {
+  /* 表格分隔線改用 iOS 細線色（頁面自己指定 border-gray-* 時照頁面）。
+     不改 border-collapse：separate 模式下 <tr> 的框線不會畫，所有列分隔線會消失。 */
+  .admin-shell :is(tr, th, td) {
+    border-color: var(--ios-separator);
+  }
+  .admin-shell thead th {
+    font-weight: 500;
+    color: var(--ios-label-2);
+  }
+  .admin-shell tbody tr {
+    transition: background-color 0.12s;
+  }
+  .admin-shell tbody tr:hover {
+    background-color: rgba(0, 0, 0, 0.018);
+  }
+  .admin-shell a,
+  .admin-shell button {
+    -webkit-tap-highlight-color: transparent;
+  }
+  .admin-shell ::selection {
+    background-color: color-mix(in srgb, var(--brand) 22%, transparent);
+  }
+  /* 細捲軸（macOS 風） */
+  .admin-shell * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  }
+}
+
 @media (max-width: 767px) {
   .admin-shell table {
     min-width: 720px;

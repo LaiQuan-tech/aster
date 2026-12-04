@@ -46,7 +46,7 @@ export function Card({
   className?: string;
   children: ReactNode;
 }) {
-  return <EssCard {...props} className={["overflow-hidden md:rounded-xl md:p-5", className].filter(Boolean).join(" ")} />;
+  return <EssCard {...props} className={["ios-card overflow-hidden md:rounded-2xl md:p-5", className].filter(Boolean).join(" ")} />;
 }
 
 /** 標題／說明改由 AdminShell 依路由表渲染；保留給尚未遷移的頁，永遠不畫。 */
@@ -59,7 +59,7 @@ export function DetailHeading({ title, desc, children }: { title: ReactNode; des
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
-        <h2 className="text-lg font-bold text-gray-900 md:text-xl">{title}</h2>
+        <h2 className="text-xl font-bold tracking-tight text-gray-900 md:text-[26px] md:leading-tight">{title}</h2>
         {desc ? <p className="mt-1 text-sm text-gray-500">{desc}</p> : null}
       </div>
       {children ? <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div> : null}
