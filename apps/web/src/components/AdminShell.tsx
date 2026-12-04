@@ -189,7 +189,7 @@ const BRAND_OUTLINE: CSSProperties = {
   backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
 };
 
-/** iPad 側欄選中態：品牌色字／圖示＋12% 品牌色淡底（不再是品牌色實心底＋白字）。 */
+/** iPad 側欄／子分頁選中態：品牌色字／圖示＋12% 品牌色淡底（不再是品牌色實心底＋白字）。 */
 const SIDEBAR_ACTIVE: CSSProperties = {
   color: "var(--brand)",
   backgroundColor: "color-mix(in srgb, var(--brand) 12%, transparent)",
@@ -296,10 +296,12 @@ function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: 
             key={sub.key}
             href={sub.href}
             aria-current={active ? "page" : undefined}
-            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${
-              active ? "text-white shadow-sm" : "bg-white text-gray-600 shadow-[0_0_0_1px_rgba(0,0,0,0.06)] hover:text-gray-900"
+            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs transition-colors ${
+              active
+                ? "font-semibold"
+                : "bg-white font-medium text-gray-600 shadow-[0_0_0_1px_rgba(0,0,0,0.06)] hover:bg-gray-100 hover:text-gray-900"
             }`}
-            style={active ? { backgroundColor: "var(--brand)" } : undefined}
+            style={active ? SIDEBAR_ACTIVE : undefined}
           >
             {sub.label}
           </Link>
