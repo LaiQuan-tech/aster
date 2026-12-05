@@ -33,10 +33,11 @@ describe("不給搜尋引擎收錄（2026-12-05）", () => {
     }
   })
 
-  it("GET /robots.txt 全站 Disallow", async () => {
+  it("GET /robots.txt 允許爬取（讓 Google 讀到 noindex 自行下架），不 Disallow", async () => {
     const res = await request(app).get("/robots.txt")
     expect(res.status).toBe(200)
     expect(res.headers["content-type"]).toMatch(/text\/plain/)
-    expect(res.text).toBe("User-agent: *\nDisallow: /\n")
+    expect(res.text).toBe("User-agent: *\nAllow: /\n")
+    expect(res.text).not.toMatch(/Disallow/i)
   })
 })

@@ -48,7 +48,7 @@ const nextConfig: NextConfig = {
     return [
       // 業主要求前後台不再被搜尋引擎收錄（2026-12-05）：全站加 X-Robots-Tag。
       // Next 的 `/:path*` 是「零個以上」路徑段，根路徑 `/` 也涵蓋（已以 next start + curl -I / 實測）。
-      // 另有 app/robots.ts（Disallow: /）與 root layout metadata.robots（<meta name="robots" content="noindex…">）。
+      // app/robots.ts 刻意 Allow（讓 Google 讀得到 noindex 才會下架），另有 root layout metadata.robots（<meta name="robots" content="noindex…">）。
       {
         source: "/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
