@@ -46,6 +46,13 @@ const nextConfig: NextConfig = {
   // AI 連接的 OAuth 同意頁與高風險操作確認頁（2026-11-02）不得被別的網站嵌在 iframe 裡（防點擊劫持騙按「同意／確認執行」）。
   async headers() {
     return [
+      // 業主要求前後台不再被搜尋引擎收錄（2026-12-05）：全站加 X-Robots-Tag。
+      // Next 的 `/:path*` 是「零個以上」路徑段，根路徑 `/` 也涵蓋（已以 next start + curl -I / 實測）。
+      // 另有 app/robots.ts（Disallow: /）與 root layout metadata.robots（<meta name="robots" content="noindex…">）。
+      {
+        source: "/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
+      },
       ...["/oauth/:path*", "/mcp/:path*"].map((source) => ({
         source,
         headers: [

@@ -99,6 +99,16 @@ const WEB_ORIGINS = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
 
 export const app = express()
 
+// API 不給搜尋引擎收錄（2026-12-05 業主要求）：所有回應帶 X-Robots-Tag，並提供 /robots.txt 全站 Disallow。
+// 掛在最前面，MCP 路由與錯誤回應也都會帶到；Vercel 靜態的 public/index.html 由 vercel.json headers 補上。
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow")
+  next()
+})
+app.get("/robots.txt", (_req: Request, res: Response) => {
+  res.type("text/plain").send("User-agent: *\nDisallow: /\n")
+})
+
 // MCP 連接（2026-11-02）：OAuth 中繼資料／DCR／token／撤銷與 /mcp 端點要給 claude.ai、ChatGPT 等外部用戶端打，
 // CORS 與 body parser 自己處理（routes/mcp-oauth.ts、routes/mcp.ts），所以掛在全站 CORS（只放行 WEB_ORIGINS）之前。
 app.use(mcpPublicRouter)

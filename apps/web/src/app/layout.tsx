@@ -27,6 +27,13 @@ export const metadata: Metadata = {
   title: branding.title,
   description: "亞斯特設計顧問 數位化系統 — 資料電子化、獎金自動分配、專案進度追蹤與人事差勤",
   manifest: "/manifest.webmanifest",
+  // 內部系統，不給搜尋引擎收錄（2026-12-05 業主要求）；搭配 app/robots.ts 與 next.config.ts 的 X-Robots-Tag。
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: { index: false, follow: false },
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

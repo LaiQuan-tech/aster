@@ -24,3 +24,19 @@ describe("班表端點已移除（2026-10-11，業主：不需要）", () => {
     expect(res.body.error).toBe("not_found")
   })
 })
+
+describe("不給搜尋引擎收錄（2026-12-05）", () => {
+  it("所有回應帶 X-Robots-Tag: noindex, nofollow（含 404）", async () => {
+    for (const path of ["/health", "/no-such-route"]) {
+      const res = await request(app).get(path)
+      expect(res.headers["x-robots-tag"]).toBe("noindex, nofollow")
+    }
+  })
+
+  it("GET /robots.txt 全站 Disallow", async () => {
+    const res = await request(app).get("/robots.txt")
+    expect(res.status).toBe(200)
+    expect(res.headers["content-type"]).toMatch(/text\/plain/)
+    expect(res.text).toBe("User-agent: *\nDisallow: /\n")
+  })
+})
