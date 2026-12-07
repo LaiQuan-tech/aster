@@ -160,3 +160,25 @@ export {
   NOTIFICATIONS_FALLBACK_PATH,
   type NotificationLinkInput,
 } from "./notification-link.js";
+// 2026-12-07 工作日誌＋每週工作計畫（API 打卡提示與 web 彈窗共用）
+export {
+  promptActions,
+  promptActionLabel,
+  promptTitle,
+  promptMessage,
+  type WorklogPromptKind,
+  type WorklogPrompt,
+  type WorklogPromptAction,
+  type WorkLogItem,
+  type WorkLog,
+  type PlanTask,
+  type PlanProjectItem,
+  type PlanTodo,
+  type WorkPlan,
+  type WeeklyPlanState,
+  type WorklogStatus,
+  type WorklogInterview,
+  type WorklogInterviewKind,
+  type WorklogInterviewTrigger,
+  type WorklogInterviewStatus,
+} from "./worklog.js";
