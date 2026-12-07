@@ -8,7 +8,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { worklogTablesExist } from "../lib/schema-compat.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, diffDaysKey, todayKey, type DateKey } from "../lib/tz.js"
-import { computeWorklogStatus, loadRequiredDates, mondayOf } from "../services/worklog-status.js"
+import { WORKLOG_LOOKBACK_DAYS, computeWorklogStatus, loadLoggedDates, loadRequiredDates, mondayOf } from "../services/worklog-status.js"
 import {
   INTERVIEW_COLS,
   WORK_LOG_COLS,
@@ -39,6 +39,8 @@ import {
  *   GET  /my/work-plans/:weekStart          → { plan: WorkPlan | null }
  *   PUT  /my/work-plans/:weekStart          → WorkPlan（400 invalid_week_start／invalid_project）
  *   POST /my/worklog/office-visit           → { interview }（冪等；新建 201、已存在 200；通知直屬主管＋老闆）
+ *                                             daily 日期要近 14 天內、有上班卡、未寫（否則 400 invalid_dates）；
+ *                                             weekly 只能本週或上週且未交（否則 400 invalid_week）
  * 後台（老闆／HR／platform_admin 全部；主管看所轄部門含子部門；其他 403 forbidden）：
  *   GET   /worklogs?from&to&empId?&deptId?  → { rows }（有打卡的日子＋有寫的日子；log=null＝缺寫）
  *   GET   /work-plans?weekStart&deptId?     → { rows }（範圍內在職員工＋當週有交計畫的人）
@@ -297,17 +299,48 @@ worklogsRouter.post("/my/worklog/office-visit", requireAuth, requireTenant, asyn
       res.status(400).json({ error: "invalid_body", details: body.error.flatten() })
       return
     }
-    if (body.data.kind === "weekly" && mondayOf(body.data.weekStart) !== body.data.weekStart) {
-      res.status(400).json({ error: "invalid_week_start" })
-      return
-    }
     const ctx = await prepare(req, res)
     if (!ctx) return
-    const refDates = body.data.kind === "daily" ? body.data.dates : [body.data.weekStart]
-    if (refDates.some((d) => d > ctx.today)) {
-      res.status(400).json({ error: "future_date" })
-      return
+    // 驗證（2026-12-07 驗收）：daily 每個日期都要在近 14 天內（含今天）、那天有上班卡、還沒寫日誌 → 否則 400 invalid_dates；
+    // weekly 只能是本週或上週、且計畫還沒交 → 否則 400 invalid_week。
+    if (body.data.kind === "daily") {
+      const dates = Array.from(new Set(body.data.dates))
+      const from = addDaysKey(ctx.today, -WORKLOG_LOOKBACK_DAYS)
+      if (dates.some((d) => d < from || d > ctx.today)) {
+        res.status(400).json({ error: "invalid_dates" })
+        return
+      }
+      const [required, logged] = await Promise.all([
+        loadRequiredDates(ctx.tenantId, [ctx.self.id], from, ctx.today, ctx.tz),
+        loadLoggedDates(ctx.tenantId, [ctx.self.id], from, ctx.today),
+      ])
+      const req = required.get(ctx.self.id) ?? new Set<string>()
+      const done = logged.get(ctx.self.id) ?? new Set<string>()
+      if (dates.some((d) => !req.has(d) || done.has(d))) {
+        res.status(400).json({ error: "invalid_dates" })
+        return
+      }
+    } else {
+      const thisWeek = mondayOf(ctx.today)
+      const ws = body.data.weekStart
+      if (ws !== thisWeek && ws !== addDaysKey(thisWeek, -7)) {
+        res.status(400).json({ error: "invalid_week" })
+        return
+      }
+      const { data: plan, error: planErr } = await supabaseAdmin
+        .from("work_plans")
+        .select("id")
+        .eq("tenant_id", ctx.tenantId)
+        .eq("employee_id", ctx.self.id)
+        .eq("week_start", ws)
+        .maybeSingle()
+      if (planErr) throw new Error(`POST /my/worklog/office-visit (plan): ${planErr.message}`)
+      if (plan) {
+        res.status(400).json({ error: "invalid_week" })
+        return
+      }
     }
+    const refDates = body.data.kind === "daily" ? Array.from(new Set(body.data.dates)) : [body.data.weekStart]
     const { interview, created } = await createWorklogInterview({
       tenantId: ctx.tenantId,
       employeeId: ctx.self.id,

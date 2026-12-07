@@ -330,23 +330,57 @@ function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return b.some((d) => set.has(d))
 }
 
-/** 同人、同類、日期有交集、沒取消的面談紀錄（冪等判斷用）。 */
-async function findOverlappingInterview(
+/**
+ * 同人、同類、日期有交集的**未結案**（pending／scheduled）面談紀錄，最早建立的在前（created_at、id 排序）。
+ * done 與 cancelled 都不算：面談完成後若又繼續缺寫，要能再建（2026-12-07 驗收）。
+ */
+async function openOverlappingInterviews(
   tenantId: string,
   employeeId: string,
   kind: WorklogInterviewKind,
   refDates: string[],
-): Promise<Row | null> {
+): Promise<Row[]> {
   const { data, error } = await supabaseAdmin
     .from("worklog_interviews")
     .select(INTERVIEW_COLS)
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
     .eq("kind", kind)
-    .neq("status", "cancelled")
+    .in("status", ["pending", "scheduled"])
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
   if (error) throw new Error(`worklog (find interview): ${error.message}`)
-  return ((data ?? []) as Row[]).find((r) => overlaps(arr<string>(r.ref_dates), refDates)) ?? null
+  return ((data ?? []) as Row[]).filter((r) => overlaps(arr<string>(r.ref_dates), refDates))
+}
+
+/** 冪等判斷用：最早那筆（沒有＝null）。 */
+async function findOverlappingInterview(
+  tenantId: string,
+  employeeId: string,
+  kind: WorklogInterviewKind,
+  refDates: string[],
+): Promise<Row | null> {
+  return (await openOverlappingInterviews(tenantId, employeeId, kind, refDates))[0] ?? null
+}
+
+export const RACE_CANCEL_NOTE = "重複自動取消"
+
+/**
+ * 寫入後再檢查一次（2026-12-07 驗收：office-visit 與 overdue-scan 同時建）：同人同類、日期有交集的未結案面談裡，
+ * 最早建立的（created_at、id 排序）若不是自己 → 把自己改成 cancelled（note「重複自動取消」），回最早那筆。
+ * 兩邊同時跑時看到的是同一組列、排序一致，只有最早那筆會留下。回 null＝自己就是最早那筆。
+ */
+export async function resolveInterviewRace(tenantId: string, mine: WorklogInterview): Promise<WorklogInterview | null> {
+  const open = await openOverlappingInterviews(tenantId, mine.employee_id, mine.kind, mine.ref_dates)
+  const earliest = open[0]
+  if (!earliest || String(earliest.id) === mine.id) return null
+  const { error } = await supabaseAdmin
+    .from("worklog_interviews")
+    .update({ status: "cancelled", note: RACE_CANCEL_NOTE, updated_at: new Date().toISOString() })
+    .eq("tenant_id", tenantId)
+    .eq("id", mine.id)
+  if (error) throw new Error(`worklog (cancel duplicate interview): ${error.message}`)
+  return toInterview(earliest)
 }
 
 /** 通知內文（純函式）。 */
@@ -414,8 +448,9 @@ async function employeeName(tenantId: string, employeeId: string): Promise<strin
 }
 
 /**
- * 建面談紀錄（冪等）：同人同類日期有交集、沒取消的已存在 → 回原本那筆（created=false，不再通知）。
- * 兩個請求同時到時部分唯一索引擋下第二筆（23505）→ 回第一筆。新建才通知主管與老闆（通知失敗只記 log）。
+ * 建面談紀錄（冪等）：同人同類日期有交集、未結案（pending／scheduled）的已存在 → 回原本那筆（created=false，不再通知）。
+ * 同時建立：日期完全相同 → 部分唯一索引擋下第二筆（23505）→ 回第一筆；日期只是有交集 → 寫入後 resolveInterviewRace
+ * 把較晚那筆改成 cancelled、回較早那筆。只有真的留下來的新紀錄才通知主管與老闆（通知失敗只記 log）。
  */
 export async function createWorklogInterview(input: {
   tenantId: string
@@ -447,6 +482,8 @@ export async function createWorklogInterview(input: {
   }
   if (error || !data) throw new Error(`worklog (insert interview): ${error?.message}`)
   const interview = toInterview(data as Row)
+  const earlier = await resolveInterviewRace(input.tenantId, interview)
+  if (earlier) return { interview: earlier, created: false }
   try {
     await notifyWorklogInterview({
       tenantId: input.tenantId,
@@ -501,4 +538,27 @@ export async function deptNames(tenantId: string): Promise<Map<string, string>> 
   const { data, error } = await supabaseAdmin.from("departments").select("id, name").eq("tenant_id", tenantId)
   if (error) throw new Error(`worklog (departments): ${error.message}`)
   return new Map(((data ?? []) as Row[]).map((d) => [String(d.id), String(d.name ?? "")]))
+}
+
+/**
+ * 已完成（done）的 daily 面談涵蓋的日子：employeeId → Set<date>。overdue-scan 用來把「面談過、仍未補寫」的舊日期
+ * 從新一段缺寫裡扣掉（見 services/worklog-jobs.ts）。
+ */
+export async function doneDailyInterviewDates(tenantId: string, employeeIds: string[]): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>()
+  if (employeeIds.length === 0) return out
+  const { data, error } = await supabaseAdmin
+    .from("worklog_interviews")
+    .select("employee_id, ref_dates")
+    .eq("tenant_id", tenantId)
+    .eq("kind", "daily")
+    .eq("status", "done")
+    .in("employee_id", employeeIds)
+  if (error) throw new Error(`worklog (done interviews): ${error.message}`)
+  for (const r of (data ?? []) as Row[]) {
+    const set = out.get(String(r.employee_id)) ?? new Set<string>()
+    for (const d of arr<string>(r.ref_dates)) set.add(d)
+    out.set(String(r.employee_id), set)
+  }
+  return out
 }

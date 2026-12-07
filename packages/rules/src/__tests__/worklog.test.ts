@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isWorklogModuleEnabled, promptActionLabel, promptActions, promptMessage, promptTitle, type WorklogPrompt } from "../worklog"
+import { isWorklogModuleEnabled, sortWorklogPrompts, promptActionLabel, promptActions, promptMessage, promptTitle, type WorklogPrompt } from "../worklog"
 
 const base: WorklogPrompt = { kind: "daily_today", dates: ["2030-03-04"], weekStart: null, mustChoose: false }
 
@@ -43,5 +43,15 @@ describe("isWorklogModuleEnabled（程式預設開）", () => {
     expect(isWorklogModuleEnabled({ adminModules: { worklog: true } })).toBe(true)
     expect(isWorklogModuleEnabled({ adminModules: [] })).toBe(true)
     expect(isWorklogModuleEnabled({ adminModules: { worklog: false } })).toBe(false)
+  })
+})
+
+describe("sortWorklogPrompts", () => {
+  it("last_chance 在前，其餘 weekly_monday → daily_today", () => {
+    const p = (kind: WorklogPrompt["kind"], mustChoose = false): WorklogPrompt => ({ kind, dates: [], weekStart: null, mustChoose })
+    expect(sortWorklogPrompts([p("daily_today"), p("weekly_monday")]).map((x) => x.kind)).toEqual(["weekly_monday", "daily_today"])
+    expect(
+      sortWorklogPrompts([p("daily_today"), p("weekly_last_chance", true), p("daily_last_chance", true)]).map((x) => x.kind),
+    ).toEqual(["daily_last_chance", "weekly_last_chance", "daily_today"])
   })
 })

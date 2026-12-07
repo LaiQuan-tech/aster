@@ -168,6 +168,8 @@ export {
   promptMessage,
   isWorklogModuleEnabled,
   WORKLOG_MODULE_KEY,
+  WORKLOG_PROMPT_PRIORITY,
+  sortWorklogPrompts,
   type WorklogPromptKind,
   type WorklogPrompt,
   type WorklogPromptAction,

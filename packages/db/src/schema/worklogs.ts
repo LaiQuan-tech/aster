@@ -68,6 +68,7 @@ export const workPlans = pgTable(
  * 面談紀錄：員工選「至主管辦公室填寫」（trigger='chose_office'）或每日排程掃到連續缺寫超過 2 日
  * （trigger='overdue_2days'）。kind：daily（ref_dates＝缺寫日）／weekly（ref_dates＝[週一]）。
  * status：pending → scheduled（主管安排時間）→ done（完成）；cancelled 不算數。永久保留。
+ * 防重複索引只看未結案（pending／scheduled，migration 0124）。
  */
 export const worklogInterviews = pgTable(
   "worklog_interviews",
@@ -94,7 +95,7 @@ export const worklogInterviews = pgTable(
   (table) => ({
     openUnique: uniqueIndex("worklog_interviews_open_uq")
       .on(table.tenantId, table.employeeId, table.kind, table.refDates)
-      .where(sql`${table.status} <> 'cancelled'`),
+      .where(sql`${table.status} in ('pending', 'scheduled')`),
     tenantStatusIdx: index("worklog_interviews_tenant_status_idx").on(table.tenantId, table.status),
     tenantEmpIdx: index("worklog_interviews_tenant_emp_idx").on(table.tenantId, table.employeeId),
   }),

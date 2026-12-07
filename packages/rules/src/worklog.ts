@@ -184,3 +184,24 @@ export function isWorklogModuleEnabled(features: Record<string, unknown> | null 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true
   return (raw as Record<string, unknown>)[WORKLOG_MODULE_KEY] !== false
 }
+
+/**
+ * 同一次打卡有多個提示時的顯示順序（2026-12-07 驗收）：所有「最後機會」（mustChoose）在前，其餘依
+ * weekly_monday → daily_today；上班卡只有 daily_overdue。API 的 `worklogPrompts` 依此排序，`worklogPrompt`＝第一個。
+ */
+export const WORKLOG_PROMPT_PRIORITY: readonly WorklogPromptKind[] = [
+  "daily_last_chance",
+  "weekly_last_chance",
+  "daily_overdue",
+  "weekly_monday",
+  "daily_today",
+]
+
+/** 依 WORKLOG_PROMPT_PRIORITY 排序（不改原陣列）。 */
+export function sortWorklogPrompts(prompts: readonly WorklogPrompt[]): WorklogPrompt[] {
+  const rank = (p: WorklogPrompt) => {
+    const i = WORKLOG_PROMPT_PRIORITY.indexOf(p.kind)
+    return i < 0 ? WORKLOG_PROMPT_PRIORITY.length : i
+  }
+  return [...prompts].sort((a, b) => rank(a) - rank(b))
+}

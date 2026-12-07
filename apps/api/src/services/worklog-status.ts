@@ -1,5 +1,6 @@
 import {
   isWorklogModuleEnabled,
+  sortWorklogPrompts,
   type WeeklyPlanState,
   type WorklogPrompt,
   type WorklogStatus,
@@ -24,8 +25,11 @@ import { fetchAllPages } from "../lib/select-all-pages.js"
  *   • 每週計畫：當週（週一起算）有上班打卡就要交。下班卡：週一 → weekly_monday；週二（含之後）仍未交 →
  *     weekly_last_chance（只能「現在填寫」或「明早至主管辦公室」）。
  *   • 已選「至主管辦公室」（有未結案的面談紀錄涵蓋那些日子／那一週）的就不再提示，避免天天追著問。
- *   • 同一張下班卡同時有好幾種提示時只回一個，優先序：daily_last_chance > weekly_last_chance > weekly_monday > daily_today
- *     （週計畫一週只提醒一次、日誌隔天上班還會再補寫提醒，所以週一下班先提醒週計畫）。
+ *   • 同一張卡有好幾種提示時全部回（`worklogPrompts`，@hr/rules sortWorklogPrompts 排序：所有 last_chance 在前，
+ *     其餘 weekly_monday → daily_today）；`worklogPrompt`＝第一個（相容舊前端）。
+ *   • 跨午夜下班（2026-12-07 驗收）：下班卡算的是「它配對的上班卡那天」（workDate；routes/punch.ts 沿用
+ *     services/punch-carry-over.ts 的配對）。D 09:00 上班、D+1 01:00 下班 → 以 D 當「今天」：回 daily_today（D），
+ *     不會把 D 當成缺寫日，也不會替 D+1 產生候選日期。
  *
  * 模組關閉（tenants.features.adminModules.worklog === false）或資料表還沒建（migration 未套）→ 一律不提示、
  * status.enabled=false。所有 IO 失敗由呼叫端（打卡）吞掉，絕不影響打卡本身。
@@ -35,8 +39,6 @@ import { fetchAllPages } from "../lib/select-all-pages.js"
 export const WORKLOG_LOOKBACK_DAYS = 14
 /** 連續缺寫「超過」幾天由排程自動建面談紀錄（> 2，即第 3 個連續缺寫日）。 */
 export const OVERDUE_INTERVIEW_THRESHOLD = 2
-
-const DAILY_PRIORITY = ["daily_last_chance", "weekly_last_chance", "weekly_monday", "daily_today"] as const
 
 /* ── 純函式 ─────────────────────────────────────────────────────────── */
 
@@ -84,9 +86,10 @@ export function weeklyStateOf(input: { today: DateKey; required: boolean; submit
   return "overdue"
 }
 
-/** 打卡提示（見檔頭規則）。`excludeDates`／`weeklyCovered`＝已選「至主管辦公室」而不再追問的。 */
-export function pickWorklogPrompt(input: {
+/** 打卡提示（見檔頭規則），已排序；沒有＝空陣列。`excludeDates`／`weeklyCovered`＝已選「至主管辦公室」而不再追問的。 */
+export function pickWorklogPrompts(input: {
   punchType: "in" | "out"
+  /** 這張卡所屬的工作日（下班卡＝配對上班卡那天）。 */
   today: DateKey
   missingDates: DateKey[]
   todayLogged: boolean
@@ -95,18 +98,17 @@ export function pickWorklogPrompt(input: {
   weeklySubmitted: boolean
   excludeDates?: Iterable<DateKey>
   weeklyCovered?: boolean
-}): WorklogPrompt | null {
+}): WorklogPrompt[] {
   const excluded = new Set(input.excludeDates ?? [])
   const missing = input.missingDates.filter((d) => !excluded.has(d))
   if (input.punchType === "in") {
-    return missing.length > 0 ? { kind: "daily_overdue", dates: missing, weekStart: null, mustChoose: false } : null
+    return missing.length > 0 ? [{ kind: "daily_overdue", dates: missing, weekStart: null, mustChoose: false }] : []
   }
   const candidates: WorklogPrompt[] = []
   if (missing.length > 0) candidates.push({ kind: "daily_last_chance", dates: missing, weekStart: null, mustChoose: true })
   if (input.weeklyRequired && !input.weeklySubmitted && !input.weeklyCovered) {
-    const monday = isMonday(input.today)
     candidates.push(
-      monday
+      isMonday(input.today)
         ? { kind: "weekly_monday", dates: [], weekStart: input.weekStart, mustChoose: false }
         : { kind: "weekly_last_chance", dates: [], weekStart: input.weekStart, mustChoose: true },
     )
@@ -114,11 +116,12 @@ export function pickWorklogPrompt(input: {
   if (!input.todayLogged && !excluded.has(input.today)) {
     candidates.push({ kind: "daily_today", dates: [input.today], weekStart: null, mustChoose: false })
   }
-  for (const kind of DAILY_PRIORITY) {
-    const hit = candidates.find((c) => c.kind === kind)
-    if (hit) return hit
-  }
-  return null
+  return sortWorklogPrompts(candidates)
+}
+
+/** 相容：只要第一個（沒有＝null）。 */
+export function pickWorklogPrompt(input: Parameters<typeof pickWorklogPrompts>[0]): WorklogPrompt | null {
+  return pickWorklogPrompts(input)[0] ?? null
 }
 
 /* ── IO ─────────────────────────────────────────────────────────────── */
@@ -250,9 +253,13 @@ interface WorklogSnapshot {
   open: OpenInterviewRow[]
 }
 
-async function snapshotFor(tenantId: string, employeeId: string, now: Date): Promise<WorklogSnapshot> {
+/**
+ * `workDate`：以哪一天當「今天」算（跨午夜下班＝配對上班卡那天）；省略＝租戶時區的今天。
+ * 打卡與日誌一律只讀到 workDate 為止，所以 workDate 之後（日曆上的今天）的日子不會變成候選日期。
+ */
+async function snapshotFor(tenantId: string, employeeId: string, now: Date, workDate?: DateKey): Promise<WorklogSnapshot> {
   const tz = await getTenantTimezone(tenantId)
-  const today = todayKey(tz, now)
+  const today = workDate ?? todayKey(tz, now)
   const from = addDaysKey(today, -WORKLOG_LOOKBACK_DAYS)
   const weekStart = mondayOf(today)
   const [required, logged, submitted, open] = await Promise.all([
@@ -307,19 +314,21 @@ export async function computeWorklogStatus(tenantId: string, employeeId: string,
 }
 
 /**
- * 打卡後要跳的提示。回 `undefined`＝不帶欄位（模組關閉或表不存在）；`null`＝帶 null（沒有要提示的）。
+ * 打卡後要跳的提示（已排序）。回 `undefined`＝不帶欄位（模組關閉或表不存在）；`[]`＝沒有要提示的。
+ * `workDate`＝這張卡所屬的工作日（下班卡＝配對上班卡那天，見 routes/punch.ts）；省略＝今天。
  * 出錯一律丟出，由打卡路由 try/catch 吞掉。
  */
-export async function worklogPromptForPunch(input: {
+export async function worklogPromptsForPunch(input: {
   tenantId: string
   employeeId: string
   punchType: "in" | "out"
+  workDate?: DateKey
   now?: Date
-}): Promise<WorklogPrompt | null | undefined> {
+}): Promise<WorklogPrompt[] | undefined> {
   if (!(await worklogEnabled(input.tenantId))) return undefined
-  const s = await snapshotFor(input.tenantId, input.employeeId, input.now ?? new Date())
+  const s = await snapshotFor(input.tenantId, input.employeeId, input.now ?? new Date(), input.workDate)
   const covered = coveredByInterviews(s.open)
-  return pickWorklogPrompt({
+  return pickWorklogPrompts({
     punchType: input.punchType,
     today: s.today,
     missingDates: s.missingDates,

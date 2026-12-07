@@ -9,7 +9,7 @@ import { setActor } from "../lib/request-context.js"
 import { clientIpOf } from "../lib/client-ip.js"
 import { writeAuditLog } from "../services/audit.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { dayWindowUtc, localParts, todayKey } from "../lib/tz.js"
+import { dayWindowUtc, localDateKey, localParts, todayKey } from "../lib/tz.js"
 import { logger } from "../lib/logger.js"
 import { checkPunchCooldown, cooldownSeconds, statusFromRecords } from "../services/punch-guard.js"
 import { findCarryOverIn } from "../services/punch-carry-over.js"
@@ -32,7 +32,7 @@ import {
 } from "../services/late-reports.js"
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
-import { worklogPromptForPunch } from "../services/worklog-status.js"
+import { worklogPromptsForPunch } from "../services/worklog-status.js"
 import type { WorklogPrompt } from "@hr/rules"
 
 export const punchRouter = Router()
@@ -169,8 +169,10 @@ async function firstInLateness(tenantId: string, employeeId: string, now: Date):
 }
 
 /**
- * 工作日誌提示（2026-12-07，services/worklog-status.ts）：回 `{ worklogPrompt }` 或 `{}`。
- * 模組關閉、資料表不存在（migration 0123 未套）→ 不帶欄位；沒有要提示 → `worklogPrompt: null`。
+ * 工作日誌提示（2026-12-07，services/worklog-status.ts）：回 `{ worklogPrompt, worklogPrompts }` 或 `{}`。
+ * `worklogPrompts`＝這次該跳的全部提示（last_chance 在前）；`worklogPrompt`＝第一個（沒有＝null，相容舊前端）。
+ * `workDate`＝這張卡所屬的工作日（下班卡＝配對上班卡那天；見 outPunchWorkDate／todayPromptBasis）。
+ * 模組關閉、資料表不存在（migration 0123 未套）→ 不帶欄位。
  * 計算失敗只記 warn、不帶欄位——打卡已經寫進去了，絕不能因為日誌提示回 500。
  */
 async function worklogPromptField(
@@ -178,15 +180,65 @@ async function worklogPromptField(
   employeeId: string,
   punchType: string | null | undefined,
   now: Date,
-): Promise<{ worklogPrompt?: WorklogPrompt | null }> {
+  workDate?: string,
+): Promise<{ worklogPrompt?: WorklogPrompt | null; worklogPrompts?: WorklogPrompt[] }> {
   if (punchType !== "in" && punchType !== "out") return {}
   try {
-    const prompt = await worklogPromptForPunch({ tenantId, employeeId, punchType, now })
-    return prompt === undefined ? {} : { worklogPrompt: prompt }
+    const prompts = await worklogPromptsForPunch({ tenantId, employeeId, punchType, now, ...(workDate ? { workDate } : {}) })
+    return prompts === undefined ? {} : { worklogPrompt: prompts[0] ?? null, worklogPrompts: prompts }
   } catch (err) {
     logger.warn({ err, tenantId, employeeId }, "worklog prompt failed — punch unaffected")
     return {}
   }
+}
+
+/**
+ * 下班卡所屬的工作日（2026-12-07 驗收：跨午夜下班）：今天（租戶時區）在這張卡之前已有 in／out → 今天；
+ * 今天還沒有 → 沿用 services/punch-carry-over.ts 的配對，前一天還開著的上班卡那天；都沒有 → 今天。
+ * 查詢失敗記 warn、退回今天（連今天都算不出來 → undefined＝由提示計算自己取今天）；絕不丟出（打卡已寫入）。
+ */
+async function outPunchWorkDate(tenantId: string, employeeId: string, now: Date): Promise<string | undefined> {
+  let today: string | undefined
+  try {
+    const win = await todayWindow(tenantId)
+    today = win.today
+    const start = win.start
+    const { data: prior, error } = await supabaseAdmin
+      .from("punch_records")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", employeeId)
+      .in("type", ["in", "out"])
+      .gte("punch_at", start)
+      .lt("punch_at", now.toISOString())
+      .limit(1)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (prior) return today
+    const carried = await findCarryOverIn({ tenantId, employeeId, todayStartIso: start, today, now, cols: "id, type, punch_at" })
+    if (carried && typeof carried.punch_at === "string") return localDateKey(carried.punch_at, await getTenantTimezone(tenantId))
+  } catch (err) {
+    logger.warn({ err, tenantId, employeeId }, "worklog: out-punch work date lookup failed — using today")
+  }
+  return today
+}
+
+/**
+ * GET /punch/today 的提示依據：最後一張 in／out（含跨午夜帶過來、標 carry_over 的那張）。
+ * 上班卡 → 它那天；下班卡 → 它前面最近一張上班卡那天（沒有＝今天）。沒有 in／out → null（不算提示）。
+ */
+function todayPromptBasis(
+  records: Array<Record<string, unknown>>,
+  today: string,
+  tz: string,
+): { type: "in" | "out"; workDate: string } | null {
+  const work = records.filter((r) => r.type === "in" || r.type === "out")
+  const last = work[work.length - 1]
+  if (!last) return null
+  const dateOf = (r: Record<string, unknown>) => (typeof r.punch_at === "string" ? localDateKey(r.punch_at, tz) : today)
+  if (last.type === "in") return { type: "in", workDate: dateOf(last) }
+  const pairedIn = [...work.slice(0, -1)].reverse().find((r) => r.type === "in")
+  return { type: "out", workDate: pairedIn ? dateOf(pairedIn) : today }
 }
 
 /** 打卡冪等去重往回找多久（2026-10-26）：逾時重送通常在幾十秒內；唯一索引另外保證同一個 id 永遠只有一筆。 */
@@ -262,7 +314,8 @@ function punchResponseBody(data: Record<string, unknown>, extra: Record<string, 
  * so a double tap on the front page yields exactly one row. HR back-fills
  * (`/punch/manual`, `/punch/manual/import`) are NOT subject to the cooldown.
  *
- * 工作日誌（2026-12-07）：201 多帶 `worklogPrompt: WorklogPrompt | null`（@hr/rules；規則見 services/worklog-status.ts）。
+ * 工作日誌（2026-12-07）：201 多帶 `worklogPrompts: WorklogPrompt[]`（全部該跳的提示，last_chance 在前）與
+ * `worklogPrompt: WorklogPrompt | null`（＝第一個；@hr/rules；規則見 services/worklog-status.ts）。
  * 模組關閉、表不存在或計算失敗 → 不帶這個欄位，打卡照常 201。
  *
  * 加班事前核准制（2026-11-01）：上班卡落在休息日／國定假日且當天沒有已核准加班單 → 201 多帶
@@ -539,7 +592,10 @@ punchRouter.post(
           : null
 
       // 工作日誌提示（2026-12-07）：上班卡→補寫提醒；下班卡→今日日誌／最後機會／每週計畫。失敗＝不帶欄位，照回 201。
-      const worklog = await worklogPromptField(tenantId, self.id, resolvedType, now)
+      const worklog =
+        resolvedType === "out"
+          ? await worklogPromptField(tenantId, self.id, resolvedType, now, await outPunchWorkDate(tenantId, self.id, now))
+          : await worklogPromptField(tenantId, self.id, resolvedType, now)
 
       res.status(201).json(
         punchResponseBody(data, {
@@ -631,10 +687,10 @@ punchRouter.get(
           logger.warn({ err, tenantId, employeeId: self.id }, "GET /punch/today: dinner prompt failed")
         }
       }
-      // 工作日誌提示（2026-12-07）：依今天最後一張 in／out 卡（上班中＝上班卡的提示；已下班＝下班卡的提示），
-      // 讓首頁重新整理後還找得到剛才關掉的提示。今天沒有 in／out（含跨午夜帶過來的那張）→ 不算。失敗＝不帶欄位。
-      const lastWork = [...todayRows].reverse().find((r) => r.type === "in" || r.type === "out")
-      const worklog = lastWork ? await worklogPromptField(tenantId, self.id, lastWork.type as string, new Date()) : {}
+      // 工作日誌提示（2026-12-07）：依最後一張 in／out 卡（含跨午夜帶過來的那張；下班卡算配對上班卡那天），
+      // 讓首頁重新整理後還找得到剛才關掉的提示。沒有 in／out → 不算。失敗＝不帶欄位。
+      const basis = todayPromptBasis(records as Array<Record<string, unknown>>, today, await getTenantTimezone(tenantId))
+      const worklog = basis ? await worklogPromptField(tenantId, self.id, basis.type, new Date(), basis.workDate) : {}
       res.status(200).json({ records, status, dinnerPrompt, ...worklog })
     } catch (err) {
       next(err)

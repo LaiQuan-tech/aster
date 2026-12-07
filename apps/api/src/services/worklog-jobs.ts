@@ -10,7 +10,7 @@ import {
   loadRequiredDates,
   mondayOf,
 } from "./worklog-status.js"
-import { createWorklogInterview } from "./worklog-store.js"
+import { createWorklogInterview, doneDailyInterviewDates } from "./worklog-store.js"
 
 /**
  * 工作日誌排程（2026-12-07；worker 打 routes/internal-cron.ts 的兩支端點）。
@@ -20,8 +20,11 @@ import { createWorklogInterview } from "./worklog-store.js"
  *                             去重：同人同週已有 type='worklog_reminder'、payload {kind:'weekly_plan', weekStart} 的通知就不再發。
  *   runWorklogOverdueScan     每天 07:30 台北：近 14 天（不含今天）從最近一個要寫的日子往回連續缺寫「超過 2 日」→
  *                             自動建面談紀錄（trigger='overdue_2days'）並通知直屬主管＋老闆。
- *                             去重：同人 daily 面談（沒取消的）日期有交集就不再建（含員工自己選的「至主管辦公室」）；
- *                             部分唯一索引 worklog_interviews_open_uq 擋同時重跑。
+ *                             去重：同人 daily **未結案**（pending／scheduled）面談日期有交集就不再建（含員工自己選的
+ *                             「至主管辦公室」）；部分唯一索引 worklog_interviews_open_uq＋寫入後的 race 檢查擋同時建立。
+ *                             面談完成（done）後又繼續缺寫：已被 done 面談涵蓋、仍未補寫的舊日期**不算進新一段**
+ *                             （從連續缺寫裡扣掉後再看是否「超過 2 日」），所以面談完要再缺滿 3 個上班日才會再建一筆，
+ *                             新紀錄的 ref_dates 也只有新缺的日子。
  * 呼叫端（internal-cron）負責：只跑模組開著的 active 租戶、逐租戶 try/catch。
  */
 
@@ -100,17 +103,20 @@ export async function runWorklogOverdueScan(
   const employees = await activeEmployees(tenantId)
   if (employees.length === 0) return { date: today, sent: 0, skipped: 0 }
   const ids = employees.map((e) => e.id)
-  const [required, logged] = await Promise.all([
+  const [required, logged, done] = await Promise.all([
     loadRequiredDates(tenantId, ids, from, yesterday, tz),
     loadLoggedDates(tenantId, ids, from, yesterday),
+    doneDailyInterviewDates(tenantId, ids),
   ])
   let sent = 0
   let skipped = 0
   for (const e of employees) {
     const req = required.get(e.id)
     if (!req || req.size === 0) continue
-    const { consecutiveMissing, streak } = dailyMissing({ today, requiredDates: req, loggedDates: logged.get(e.id) ?? [] })
-    if (consecutiveMissing <= OVERDUE_INTERVIEW_THRESHOLD) continue
+    const { streak } = dailyMissing({ today, requiredDates: req, loggedDates: logged.get(e.id) ?? [] })
+    const interviewed = done.get(e.id)
+    const fresh = interviewed ? streak.filter((d) => !interviewed.has(d)) : streak
+    if (fresh.length <= OVERDUE_INTERVIEW_THRESHOLD) continue
     if (opts.dryRun) {
       sent++
       continue
@@ -120,7 +126,7 @@ export async function runWorklogOverdueScan(
       employeeId: e.id,
       kind: "daily",
       trigger: "overdue_2days",
-      refDates: streak,
+      refDates: fresh,
     })
     if (created) sent++
     else skipped++
