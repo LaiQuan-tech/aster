@@ -51,6 +51,8 @@ def load_config():
     missing = [k for k, v in cfg.items() if not v]
     if missing:
         sys.exit("缺設定：" + "、".join(missing) + "（見 line_nas_sync.example.ini）")
+    if not cfg["token"].isascii() or " " in cfg["token"]:
+        sys.exit("token 格式不對：要填 openssl rand -hex 32 產生的那串英數字（跟 Vercel 的 LINE_FILES_SYNC_TOKEN 同一串）")
     cfg["api_url"] = cfg["api_url"].rstrip("/")
     cfg["dest"] = Path(cfg["dest"]).resolve()
     if not cfg["dest"].is_dir():
