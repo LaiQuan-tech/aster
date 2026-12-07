@@ -17,3 +17,6 @@ coverage/
 
 # 後台測試資料 seed 的執行紀錄（本機產物）
 docs/test/seed-test/last-run.json
+
+# LINE → NAS 同步程式的本機設定（含同步 token）
+tools/line-nas-sync/line_nas_sync.ini

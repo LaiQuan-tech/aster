@@ -92,6 +92,7 @@ import { bearerOf, isInternalToken, isLoopbackAddress, resolveInternalIdentity }
 import { mcpPublicRouter } from "./routes/mcp-oauth.js"
 import { mcpRouter } from "./routes/mcp.js"
 import { mcpKeysRouter } from "./routes/mcp-keys.js"
+import { lineFilesRouter } from "./routes/line-files.js"
 
 const WEB_ORIGINS = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
   .split(",")
@@ -115,6 +116,9 @@ app.get("/robots.txt", (_req: Request, res: Response) => {
 // CORS 與 body parser 自己處理（routes/mcp-oauth.ts、routes/mcp.ts），所以掛在全站 CORS（只放行 WEB_ORIGINS）之前。
 app.use(mcpPublicRouter)
 app.use(mcpRouter)
+// LINE 收檔 → NAS 備份（2026-12-04）：webhook 要原始 body 驗簽、呼叫端是 LINE 與 NAS（不是瀏覽器），
+// 所以同樣掛在全站 CORS 與 express.json 之前（routes/line-files.ts）。
+app.use(lineFilesRouter)
 
 // CORS — restrict to the configured web origins.
 app.use(
