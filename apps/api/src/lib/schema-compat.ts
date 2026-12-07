@@ -115,3 +115,38 @@ export function employeesHaveCompany(): Promise<boolean> {
 export function bonusRunsHaveApproval(): Promise<boolean> {
   return columnsExist("bonus_runs", "submitted_at, approved_fingerprint, return_reason")
 }
+
+/**
+ * 某些資料表是否都已建立（2026-12-07 工作日誌 migration 0123 起）。與 columnsExist 同一份快取規則：
+ * 「有」永久快取、「沒有」快取 60 秒；表不存在（PGRST205／42P01）或欄位不存在都算「沒有」，
+ * 其他錯誤（連線失敗）視為「有」，讓後面真正的查詢把原始錯誤丟出來。
+ */
+export async function tablesExist(...tables: string[]): Promise<boolean> {
+  for (const table of tables) {
+    const key = `table:${table}`
+    const cached = probeCache.get(key)
+    if (cached && (cached.exists || Date.now() - cached.at < NEGATIVE_TTL_MS)) {
+      if (!cached.exists) return false
+      continue
+    }
+    let inflight = probeInflight.get(key)
+    if (!inflight) {
+      inflight = (async () => {
+        const { supabaseAdmin } = await import("./supabase.js")
+        const { error } = await supabaseAdmin.from(table).select("id").limit(1)
+        const exists = !error || (!isMissingTableError(error) && !isMissingColumnError(error))
+        if (!exists) warnSchemaGapOnce(key, error)
+        probeCache.set(key, { exists, at: Date.now() })
+        return exists
+      })().finally(() => probeInflight.delete(key))
+      probeInflight.set(key, inflight)
+    }
+    if (!(await inflight)) return false
+  }
+  return true
+}
+
+/** 工作日誌三張表（migration 0123 ＝ sql/0113）是否都已建立。 */
+export function worklogTablesExist(): Promise<boolean> {
+  return tablesExist("work_logs", "work_plans", "worklog_interviews")
+}

@@ -856,3 +856,24 @@ describe("disbursementApprovalSteps table — 放款簽核關卡（M4）", () =>
     expect(idx).toBeDefined()
   })
 })
+
+describe("worklog tables (migration 0123)", async () => {
+  const { workLogs, workPlans, worklogInterviews } = await import("../index")
+
+  it("work_logs: 一人一天一筆", () => {
+    expect(uniqueIndexColumns(workLogs, "work_logs_tenant_emp_date_uq")).toEqual(["tenant_id", "employee_id", "work_date"])
+    expect(Object.keys(getTableColumns(workLogs))).toEqual(
+      expect.arrayContaining(["tenantId", "employeeId", "workDate", "content", "items", "filledLate", "filledInMeeting", "submittedAt", "updatedAt"]),
+    )
+  })
+
+  it("work_plans: 一人一週一筆", () => {
+    expect(uniqueIndexColumns(workPlans, "work_plans_tenant_emp_week_uq")).toEqual(["tenant_id", "employee_id", "week_start"])
+    expect(Object.keys(getTableColumns(workPlans))).toEqual(expect.arrayContaining(["weekStart", "projectItems", "todos"]))
+  })
+
+  it("worklog_interviews: 同一件事只建一次（部分唯一索引）", () => {
+    expect(uniqueIndexColumns(worklogInterviews, "worklog_interviews_open_uq")).toEqual(["tenant_id", "employee_id", "kind", "ref_dates"])
+    expect(getTableConfig(worklogInterviews).name).toBe("worklog_interviews")
+  })
+})

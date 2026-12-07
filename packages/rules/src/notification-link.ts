@@ -67,6 +67,8 @@ function requestApproverLink(payload: Record<string, unknown>): string {
  *   calendar_import_*   → `/admin/calendar`
  *   payroll_period      → `/admin/payroll?period=YYYY-MM`（月結發薪頁；沒有月份＝`/admin/payroll`）
  *   overtime_unapproved_punch → `/ess/approvals`（主管：請同仁補送加班單後在這裡核准）
+ *   worklog_reminder    → `/ess/worklog`（本人：日誌／每週計畫未填）
+ *   worklog_interview   → `/admin/punch-records?view=worklog`（主管／老闆：安排工作日誌面談）
  *   其他類型／缺 payload → null
  */
 export function notificationLink(n: NotificationLinkInput): string | null {
@@ -164,6 +166,11 @@ export function notificationLink(n: NotificationLinkInput): string | null {
     }
     case "overtime_unapproved_punch":
       return "/ess/approvals"
+    // 2026-12-07 工作日誌：員工提醒 → ESS 工作日誌頁；面談紀錄（給主管＋老闆）→ 後台打卡紀錄的工作日誌分頁。
+    case "worklog_reminder":
+      return "/ess/worklog"
+    case "worklog_interview":
+      return "/admin/punch-records?view=worklog"
     // 2026-11-17 廠商收款帳戶變更雙人覆核：送出 → 覆核者到放款簽核頁上方的待覆核區塊；結果 → 申請人回該廠商頁。
     case "vendor_bank_change_request": {
       // 送出 → 覆核者：後台角色（recipientRole admin，或舊通知沒帶）到後台放款簽核頁；其他（非後台角色的設定老闆）到 ESS 簽核頁。
@@ -193,6 +200,8 @@ export function notificationNeedsAction(n: NotificationLinkInput): boolean {
     case "calendar_import_revision":
     case "calendar_import_fetch_failed":
     case "overtime_unapproved_punch":
+    case "worklog_reminder":
+    case "worklog_interview":
       return true
     case "attendance_sheet":
       return action === "submitted" || action === "manager_reviewed" || action === "returned" || action === "reopened" || action === "beyond_cap_settlement"

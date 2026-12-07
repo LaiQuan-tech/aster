@@ -1,0 +1,129 @@
+import { supabaseAdmin } from "../lib/supabase.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { addDaysKey, todayKey, type DateKey } from "../lib/tz.js"
+import { enqueue } from "./notify.js"
+import {
+  OVERDUE_INTERVIEW_THRESHOLD,
+  WORKLOG_LOOKBACK_DAYS,
+  dailyMissing,
+  loadLoggedDates,
+  loadRequiredDates,
+  mondayOf,
+} from "./worklog-status.js"
+import { createWorklogInterview } from "./worklog-store.js"
+
+/**
+ * 工作日誌排程（2026-12-07；worker 打 routes/internal-cron.ts 的兩支端點）。
+ *
+ *   runWorklogWeeklyReminder  週二 12:00 台北：本週（週一起）有上班打卡、但本週計畫還沒交的在職員工 →
+ *                             站內＋LINE／Email（依 NOTIFICATION_DEFAULT_CHANNELS）提醒。
+ *                             去重：同人同週已有 type='worklog_reminder'、payload {kind:'weekly_plan', weekStart} 的通知就不再發。
+ *   runWorklogOverdueScan     每天 07:30 台北：近 14 天（不含今天）從最近一個要寫的日子往回連續缺寫「超過 2 日」→
+ *                             自動建面談紀錄（trigger='overdue_2days'）並通知直屬主管＋老闆。
+ *                             去重：同人 daily 面談（沒取消的）日期有交集就不再建（含員工自己選的「至主管辦公室」）；
+ *                             部分唯一索引 worklog_interviews_open_uq 擋同時重跑。
+ * 呼叫端（internal-cron）負責：只跑模組開著的 active 租戶、逐租戶 try/catch。
+ */
+
+export interface WorklogJobResult {
+  date: DateKey
+  sent: number
+  skipped: number
+}
+
+async function activeEmployees(tenantId: string): Promise<Array<{ id: string; name: string }>> {
+  const { data, error } = await supabaseAdmin.from("employees").select("id, name, status").eq("tenant_id", tenantId).eq("status", "active")
+  if (error) throw new Error(`worklog job (employees): ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; name: string | null }>).map((e) => ({ id: e.id, name: (e.name ?? "").trim() || "同仁" }))
+}
+
+export async function runWorklogWeeklyReminder(
+  tenantId: string,
+  opts: { date?: DateKey; dryRun?: boolean } = {},
+): Promise<WorklogJobResult> {
+  const tz = await getTenantTimezone(tenantId)
+  const today = opts.date ?? todayKey(tz)
+  const weekStart = mondayOf(today)
+  const employees = await activeEmployees(tenantId)
+  if (employees.length === 0) return { date: today, sent: 0, skipped: 0 }
+  const ids = employees.map((e) => e.id)
+  const required = await loadRequiredDates(tenantId, ids, weekStart, today, tz)
+  const { data: plans, error: pErr } = await supabaseAdmin
+    .from("work_plans")
+    .select("employee_id")
+    .eq("tenant_id", tenantId)
+    .eq("week_start", weekStart)
+  if (pErr) throw new Error(`worklog weekly (plans): ${pErr.message}`)
+  const submitted = new Set((plans ?? []).map((p) => p.employee_id as string))
+  const { data: sentRows, error: nErr } = await supabaseAdmin
+    .from("notifications")
+    .select("employee_id")
+    .eq("tenant_id", tenantId)
+    .eq("type", "worklog_reminder")
+    .contains("payload", { kind: "weekly_plan", weekStart })
+  if (nErr) throw new Error(`worklog weekly (sent): ${nErr.message}`)
+  const already = new Set((sentRows ?? []).map((n) => n.employee_id as string))
+
+  let sent = 0
+  let skipped = 0
+  for (const e of employees) {
+    if (!required.has(e.id) || submitted.has(e.id)) continue
+    if (already.has(e.id)) {
+      skipped++
+      continue
+    }
+    if (opts.dryRun) {
+      sent++
+      continue
+    }
+    const n = await enqueue({
+      tenantId,
+      employeeIds: [e.id],
+      type: "worklog_reminder",
+      title: "請填寫本週工作計畫",
+      body: "本週工作計畫還沒填寫。今天下班前請完成，否則需於明早至主管辦公室填寫。",
+      payload: { kind: "weekly_plan", weekStart, recipientRole: "self" },
+    })
+    sent += n
+  }
+  return { date: today, sent, skipped }
+}
+
+export async function runWorklogOverdueScan(
+  tenantId: string,
+  opts: { date?: DateKey; dryRun?: boolean } = {},
+): Promise<WorklogJobResult> {
+  const tz = await getTenantTimezone(tenantId)
+  const today = opts.date ?? todayKey(tz)
+  const from = addDaysKey(today, -WORKLOG_LOOKBACK_DAYS)
+  const yesterday = addDaysKey(today, -1)
+  const employees = await activeEmployees(tenantId)
+  if (employees.length === 0) return { date: today, sent: 0, skipped: 0 }
+  const ids = employees.map((e) => e.id)
+  const [required, logged] = await Promise.all([
+    loadRequiredDates(tenantId, ids, from, yesterday, tz),
+    loadLoggedDates(tenantId, ids, from, yesterday),
+  ])
+  let sent = 0
+  let skipped = 0
+  for (const e of employees) {
+    const req = required.get(e.id)
+    if (!req || req.size === 0) continue
+    const { consecutiveMissing, streak } = dailyMissing({ today, requiredDates: req, loggedDates: logged.get(e.id) ?? [] })
+    if (consecutiveMissing <= OVERDUE_INTERVIEW_THRESHOLD) continue
+    if (opts.dryRun) {
+      sent++
+      continue
+    }
+    const { created } = await createWorklogInterview({
+      tenantId,
+      employeeId: e.id,
+      kind: "daily",
+      trigger: "overdue_2days",
+      refDates: streak,
+    })
+    if (created) sent++
+    else skipped++
+  }
+  return { date: today, sent, skipped }
+}

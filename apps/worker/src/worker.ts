@@ -28,6 +28,8 @@ const SCHEDULER_IDS = [
   "annual-leave-grant",
   "holiday-calendar-import",
   "vehicle-reminders",
+  "worklog-weekly-reminder",
+  "worklog-overdue-scan",
 ];
 
 /**
@@ -152,6 +154,18 @@ async function registerSchedulers() {
     { pattern: "0 8 * * *", tz: "Asia/Taipei" },
     { name: "vehicle-reminders", data: {} },
   );
+  // 工作日誌（2026-12-07）：每週二 12:00 台北提醒本週工作計畫未交的人（同人同週只發一次）；
+  // 每日 07:30 台北掃日誌連續缺寫超過 2 日 → 建面談紀錄並通知主管（同一段缺寫只建一次）。重跑安全。
+  await attendanceQueue.upsertJobScheduler(
+    "worklog-weekly-reminder",
+    { pattern: "0 12 * * 2", tz: "Asia/Taipei" },
+    { name: "worklog-weekly-reminder", data: {} },
+  );
+  await attendanceQueue.upsertJobScheduler(
+    "worklog-overdue-scan",
+    { pattern: "30 7 * * *", tz: "Asia/Taipei" },
+    { name: "worklog-overdue-scan", data: {} },
+  );
 
   attendanceWorker = new Worker(
     "attendance",
@@ -177,6 +191,8 @@ async function registerSchedulers() {
         "annual-leave-grant": "/internal/leave/annual-grant",
         "holiday-calendar-import": "/internal/calendar/holiday-import",
         "vehicle-reminders": "/internal/vehicles/reminders",
+        "worklog-weekly-reminder": "/internal/worklog/weekly-reminder",
+        "worklog-overdue-scan": "/internal/worklog/overdue-scan",
       };
       const endpoint = endpointByJob[job.name];
       if (!endpoint) {

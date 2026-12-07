@@ -130,7 +130,7 @@ describe("tabForRoute（路由 → ESS 分頁對照表，純函式）", () => {
 describe("essTabsFor（身分類別 → 可用分頁，純函式；與 routes/me.ts 同義）", () => {
   it("有設定就用設定；intern 沒設定用預設清單；其他身分類別 null＝不限縮", () => {
     expect(essTabsFor({ intern: ["home", "requests"] }, "intern")).toEqual(["home", "requests"])
-    expect(essTabsFor(null, "intern")).toEqual(["home", "punches", "requests", "notifications", "mydata"])
+    expect(essTabsFor(null, "intern")).toEqual(["home", "punches", "requests", "notifications", "mydata", "worklog"])
     expect(essTabsFor(null, "regular")).toBeNull()
     expect(essTabsFor({ parttime: ["home"] }, "regular")).toBeNull()
     expect(essTabsFor({}, null)).toBeNull()
@@ -143,6 +143,7 @@ describe("essTabsFor（身分類別 → 可用分頁，純函式；與 routes/me
       "requests",
       "notifications",
       "mydata",
+      "worklog",
     ])
     expect(essTabsFor({ parttime: ["home", 3, null, "requests"] }, "parttime")).toEqual(["home", "requests"])
   })
@@ -210,7 +211,7 @@ describe.skipIf(!ready)("essTabGuard — live（實習生只看得到預設分�
     const res = await as(internToken, request(app).get("/me"))
     expect(res.status).toBe(200)
     expect(res.body.employmentType).toBe("intern")
-    expect(res.body.essTabs).toEqual(["home", "punches", "requests", "notifications", "mydata"])
+    expect(res.body.essTabs).toEqual(["home", "punches", "requests", "notifications", "mydata", "worklog"])
   })
 
   it("實習生打 GET /payslips → 403 ess_tab_disabled；同一支 HR 200", async () => {

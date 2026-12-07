@@ -32,6 +32,8 @@ import {
 } from "../services/late-reports.js"
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
+import { worklogPromptForPunch } from "../services/worklog-status.js"
+import type { WorklogPrompt } from "@hr/rules"
 
 export const punchRouter = Router()
 // 遲到說明 API（GET /late-reports、POST /late-reports/:id/decision）由打卡產生，掛在打卡路由底下。
@@ -166,6 +168,27 @@ async function firstInLateness(tenantId: string, employeeId: string, now: Date):
   }
 }
 
+/**
+ * 工作日誌提示（2026-12-07，services/worklog-status.ts）：回 `{ worklogPrompt }` 或 `{}`。
+ * 模組關閉、資料表不存在（migration 0123 未套）→ 不帶欄位；沒有要提示 → `worklogPrompt: null`。
+ * 計算失敗只記 warn、不帶欄位——打卡已經寫進去了，絕不能因為日誌提示回 500。
+ */
+async function worklogPromptField(
+  tenantId: string,
+  employeeId: string,
+  punchType: string | null | undefined,
+  now: Date,
+): Promise<{ worklogPrompt?: WorklogPrompt | null }> {
+  if (punchType !== "in" && punchType !== "out") return {}
+  try {
+    const prompt = await worklogPromptForPunch({ tenantId, employeeId, punchType, now })
+    return prompt === undefined ? {} : { worklogPrompt: prompt }
+  } catch (err) {
+    logger.warn({ err, tenantId, employeeId }, "worklog prompt failed — punch unaffected")
+    return {}
+  }
+}
+
 /** 打卡冪等去重往回找多久（2026-10-26）：逾時重送通常在幾十秒內；唯一索引另外保證同一個 id 永遠只有一筆。 */
 export const PUNCH_IDEMPOTENCY_WINDOW_MS = 10 * 60_000
 
@@ -238,6 +261,9 @@ function punchResponseBody(data: Record<string, unknown>, extra: Record<string, 
  *   409 { error: "punch_too_soon", retryAfterSeconds, last: { id, type, punchAt } }
  * so a double tap on the front page yields exactly one row. HR back-fills
  * (`/punch/manual`, `/punch/manual/import`) are NOT subject to the cooldown.
+ *
+ * 工作日誌（2026-12-07）：201 多帶 `worklogPrompt: WorklogPrompt | null`（@hr/rules；規則見 services/worklog-status.ts）。
+ * 模組關閉、表不存在或計算失敗 → 不帶這個欄位，打卡照常 201。
  *
  * 加班事前核准制（2026-11-01）：上班卡落在休息日／國定假日且當天沒有已核准加班單 → 201 多帶
  * `overtimeNotice: { kind: "unapproved_overtime_day", dayType, message }`；落在例假 → `kind: "regular_leave_day"`。
@@ -512,10 +538,14 @@ punchRouter.post(
           ? await punchOvertimeNotice({ tenantId, employeeId: self.id, now })
           : null
 
+      // 工作日誌提示（2026-12-07）：上班卡→補寫提醒；下班卡→今日日誌／最後機會／每週計畫。失敗＝不帶欄位，照回 201。
+      const worklog = await worklogPromptField(tenantId, self.id, resolvedType, now)
+
       res.status(201).json(
         punchResponseBody(data, {
           ...(lateReport && lateness ? { lateReport: { id: lateReport.id, lateMinutes: lateness.lateMinutes } } : {}),
           ...(overtimeNotice ? { overtimeNotice } : {}),
+          ...worklog,
         }),
       )
     } catch (err) {
@@ -601,7 +631,11 @@ punchRouter.get(
           logger.warn({ err, tenantId, employeeId: self.id }, "GET /punch/today: dinner prompt failed")
         }
       }
-      res.status(200).json({ records, status, dinnerPrompt })
+      // 工作日誌提示（2026-12-07）：依今天最後一張 in／out 卡（上班中＝上班卡的提示；已下班＝下班卡的提示），
+      // 讓首頁重新整理後還找得到剛才關掉的提示。今天沒有 in／out（含跨午夜帶過來的那張）→ 不算。失敗＝不帶欄位。
+      const lastWork = [...todayRows].reverse().find((r) => r.type === "in" || r.type === "out")
+      const worklog = lastWork ? await worklogPromptField(tenantId, self.id, lastWork.type as string, new Date()) : {}
+      res.status(200).json({ records, status, dinnerPrompt, ...worklog })
     } catch (err) {
       next(err)
     }

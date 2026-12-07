@@ -38,8 +38,9 @@ import { isFinanceRole, isHrRole } from "./scope.js"
 /**
  * intern 沒另外設定時的 ESS 分頁清單（與 routes/me.ts INTERN_DEFAULT_ESS_TABS 同一份）。
  * 「個人班表」（schedule）2026-10-11 隨班表功能移除；租戶設定裡還存著也只是沒有路由對得上。
+ * 「工作日誌」（worklog）2026-12-07 起預設開（業主：打卡要結合工作日誌，實習生也要寫）。
  */
-const INTERN_DEFAULT_ESS_TABS = ["home", "punches", "requests", "notifications", "mydata"]
+const INTERN_DEFAULT_ESS_TABS = ["home", "punches", "requests", "notifications", "mydata", "worklog"]
 
 /**
  * 路由 → ESS 分頁 key 的對照表（順序就是比對順序，**前綴長的排前面**）。
@@ -103,6 +104,11 @@ const ROUTE_TABS: readonly RouteTabRule[] = [
   { path: "/vehicle-trips", tab: "vehicles" },
   { path: "/vehicle-settings", tab: "vehicles" },
   { path: "/vehicles", tab: "vehicles" },
+  // 工作日誌＋每週計畫（2026-12-07）：員工端「工作日誌」分頁。後台列表（/worklogs、/work-plans、/worklog-interviews）
+  // 是主管／HR 端點，不在此擋（權限在 routes/worklogs.ts）。
+  { path: "/my/worklog", tab: "worklog" },
+  { path: "/my/worklogs", tab: "worklog" },
+  { path: "/my/work-plans", tab: "worklog" },
   // /schedules（個人班表）2026-10-11 隨班表功能移除：端點已取消註冊（404），不再列在對照表。
 ]
 

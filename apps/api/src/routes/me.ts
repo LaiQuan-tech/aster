@@ -17,8 +17,9 @@ export const meRouter = Router()
  * intern 沒另外設定時的 ESS 分頁清單；其他身分類別預設全部（null）。
  * 「個人班表」（schedule）2026-10-11 隨班表功能移除（與 middleware/ess-tab-guard.ts、web ess-tabs.ts 同步）。
  * 「公務車」（vehicles，2026-11-05）刻意不在預設清單：實習生預設看不到，HR 在「員工端功能開放」勾選才開。
+ * 「工作日誌」（worklog，2026-12-07）在預設清單：打卡結合工作日誌，實習生也要寫（與 middleware/ess-tab-guard.ts 同步）。
  */
-const INTERN_DEFAULT_ESS_TABS = ["home", "punches", "requests", "notifications", "mydata"]
+const INTERN_DEFAULT_ESS_TABS = ["home", "punches", "requests", "notifications", "mydata", "worklog"]
 
 async function resolveEssTabs(tenantId: string, employmentType: string | null): Promise<string[] | null> {
   const { data } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()

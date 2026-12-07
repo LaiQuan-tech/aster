@@ -126,3 +126,14 @@ describe("vendor_bank_change_request（2026-11-17 廠商收款帳戶變更覆核
     expect(notificationNeedsAction({ type: "vendor_bank_change_request", payload: { event: "approved" } })).toBe(false)
   })
 })
+
+describe("工作日誌（2026-12-07）", () => {
+  it("員工提醒 → /ess/worklog；面談紀錄 → 後台工作日誌分頁；兩者都是待辦", () => {
+    const reminder = { type: "worklog_reminder", payload: { kind: "weekly_plan", weekStart: "2030-03-04" } }
+    const interview = { type: "worklog_interview", payload: { interviewId: "x", kind: "daily", trigger: "chose_office" } }
+    expect(notificationLink(reminder)).toBe("/ess/worklog")
+    expect(notificationLink(interview)).toBe("/admin/punch-records?view=worklog")
+    expect(notificationNeedsAction(reminder)).toBe(true)
+    expect(notificationNeedsAction(interview)).toBe(true)
+  })
+})

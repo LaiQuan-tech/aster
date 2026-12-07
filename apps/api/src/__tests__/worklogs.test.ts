@@ -1,0 +1,660 @@
+import type { Server } from "node:http"
+import express, { type NextFunction, type Request, type Response } from "express"
+import request from "supertest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+// 純測試：supabase 換成記憶體版（helpers/fake-supabase.ts），不連任何 DB。
+vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
+
+import { punchRouter } from "../routes/punch.js"
+import { worklogsRouter } from "../routes/worklogs.js"
+import { internalCronRouter } from "../routes/internal-cron.js"
+import { tabsForRoute, essTabsFor } from "../middleware/ess-tab-guard.js"
+import { resetColumnProbeCache } from "../lib/schema-compat.js"
+import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
+import { dailyMissing, mondayOf, pickWorklogPrompt, weeklyStateOf } from "../services/worklog-status.js"
+import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+
+/**
+ * 工作日誌＋每週計畫＋面談紀錄（2026-12-07）——走真的路由與服務，資料在記憶體版 supabase。
+ * 日期：2026-11-30（一）、12-01（二）、12-02（三）、12-03（四）、12-04（五）、12-07（一）、12-08（二）；台北 UTC+8。
+ * ⚠️ 識別碼、名稱都是明顯的假值（repo 是公開的）。
+ */
+
+const app = express()
+app.use(express.json())
+app.use(punchRouter)
+app.use(worklogsRouter)
+app.use(internalCronRouter)
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+})
+
+let server: Server
+const saved: Record<string, string | undefined> = {}
+const ENV_KEYS = ["PUNCH_COOLDOWN_SECONDS", "INTERNAL_JOB_TOKEN", "ENABLE_INTERNAL_JOBS", "NOTIFICATION_DEFAULT_CHANNELS"]
+const JOB_TOKEN = "test-job-token-not-real"
+beforeAll(async () => {
+  for (const k of ENV_KEYS) saved[k] = process.env[k]
+  process.env.PUNCH_COOLDOWN_SECONDS = "0"
+  process.env.INTERNAL_JOB_TOKEN = JOB_TOKEN
+  process.env.ENABLE_INTERNAL_JOBS = "true"
+  delete process.env.NOTIFICATION_DEFAULT_CHANNELS
+  server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s))
+  })
+})
+afterAll(async () => {
+  for (const k of ENV_KEYS) {
+    if (saved[k] === undefined) delete process.env[k]
+    else process.env[k] = saved[k]
+  }
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+})
+
+const EMP = "e2000000-0000-4000-8000-000000000001"
+const MGR = "e2000000-0000-4000-8000-000000000002"
+const BOSS = "e2000000-0000-4000-8000-000000000003"
+const HR = "e2000000-0000-4000-8000-000000000004"
+const OTHER = "e2000000-0000-4000-8000-000000000005" // 別部門（主管看不到）
+const SUB = "e2000000-0000-4000-8000-000000000006" // 子部門（主管看得到）
+const FOREIGN = "e2000000-0000-4000-8000-000000000009" // 別租戶
+const DEPT = "d2000000-0000-4000-8000-000000000001"
+const DEPT2 = "d2000000-0000-4000-8000-000000000002"
+const SUBDEPT = "d2000000-0000-4000-8000-000000000003"
+const PROJ = "a2000000-0000-4000-8000-000000000001"
+const PROJ_LED = "a2000000-0000-4000-8000-000000000002"
+const PROJ_ARCHIVED = "a2000000-0000-4000-8000-000000000003"
+const PROJ_FOREIGN = "a2000000-0000-4000-8000-000000000009"
+
+const TOKENS = { emp: "u-emp", mgr: "u-mgr", boss: "u-boss", hr: "u-hr", other: "u-other", sub: "u-sub" } as const
+const as = (token: string) => ({
+  get: (path: string) => request(server).get(path).set("Authorization", `Bearer ${token}`),
+  post: (path: string) => request(server).post(path).set("Authorization", `Bearer ${token}`),
+  put: (path: string) => request(server).put(path).set("Authorization", `Bearer ${token}`),
+  patch: (path: string) => request(server).patch(path).set("Authorization", `Bearer ${token}`),
+})
+const cron = (path: string, body: Record<string, unknown> = {}) =>
+  request(server).post(path).set("x-internal-job-token", JOB_TOKEN).send(body)
+
+const tpe = (date: string, hms: string) => new Date(`${date}T${hms.length === 5 ? `${hms}:00` : hms}+08:00`).toISOString()
+const setNow = (date: string, hms: string) => vi.setSystemTime(new Date(tpe(date, hms)))
+
+let punchSeq = 0
+/** 直接放一張打卡（不走 API）。 */
+function seedPunch(employeeId: string, date: string, type: "in" | "out", hms = type === "in" ? "09:00" : "18:00", tenantId = TENANT_ID) {
+  ;(fake.db.punch_records ??= []).push({
+    id: `p-${++punchSeq}`,
+    tenant_id: tenantId,
+    employee_id: employeeId,
+    type,
+    source: "web",
+    punch_at: tpe(date, hms),
+  })
+}
+/** 一整天上班（in＋out）。 */
+function seedDay(employeeId: string, date: string, tenantId = TENANT_ID) {
+  seedPunch(employeeId, date, "in", "09:00", tenantId)
+  seedPunch(employeeId, date, "out", "18:00", tenantId)
+}
+function seedLog(employeeId: string, date: string, tenantId = TENANT_ID) {
+  ;(fake.db.work_logs ??= []).push({
+    id: `l-${date}-${employeeId}`,
+    tenant_id: tenantId,
+    employee_id: employeeId,
+    work_date: date,
+    content: "寫了",
+    items: [],
+    filled_late: false,
+    filled_in_meeting: false,
+    submitted_at: tpe(date, "18:00"),
+    updated_at: tpe(date, "18:00"),
+  })
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  fake.reset()
+  resetColumnProbeCache()
+  clearTenantTimezoneCache()
+  punchSeq = 0
+  fake.db.tenants = [
+    { id: TENANT_ID, status: "active", timezone: "Asia/Taipei", features: { approval: { fallbackApproverEmpId: BOSS } } },
+    { id: OTHER_TENANT_ID, status: "active", timezone: "Asia/Taipei", features: {} },
+  ]
+  const emp = (id: string, user: string | null, role: string, name: string, dept: string | null, tenant = TENANT_ID) => ({
+    id,
+    tenant_id: tenant,
+    user_id: user,
+    role,
+    name,
+    emp_no: name.slice(-1),
+    dept_id: dept,
+    status: "active",
+    employment_type: "regular",
+    hire_date: "2026-01-05",
+    terminated_at: null,
+  })
+  fake.db.employees = [
+    emp(EMP, TOKENS.emp, "employee", "員工A", DEPT),
+    emp(MGR, TOKENS.mgr, "manager", "主管B", DEPT),
+    emp(BOSS, TOKENS.boss, "employee", "老闆C", null),
+    emp(HR, TOKENS.hr, "hr_admin", "人資D", null),
+    emp(OTHER, TOKENS.other, "employee", "員工E", DEPT2),
+    emp(SUB, TOKENS.sub, "employee", "員工F", SUBDEPT),
+    emp(FOREIGN, "u-foreign", "employee", "外人G", null, OTHER_TENANT_ID),
+  ]
+  fake.db.departments = [
+    { id: DEPT, tenant_id: TENANT_ID, parent_id: null, name: "工程部", manager_emp_id: MGR, manager_emp_ids: [MGR], created_at: "2026-01-01T00:00:00Z" },
+    { id: DEPT2, tenant_id: TENANT_ID, parent_id: null, name: "業務部", manager_emp_id: null, manager_emp_ids: [], created_at: "2026-01-02T00:00:00Z" },
+    { id: SUBDEPT, tenant_id: TENANT_ID, parent_id: DEPT, name: "工程一課", manager_emp_id: null, manager_emp_ids: [], created_at: "2026-01-03T00:00:00Z" },
+  ]
+  fake.db.projects = [
+    { id: PROJ, tenant_id: TENANT_ID, code: "P-001", name: "測試案一", status: "active", archived_at: null, deleted_at: null, reserved_at: null, lead_emp_id: MGR },
+    { id: PROJ_LED, tenant_id: TENANT_ID, code: "P-002", name: "測試案二", status: "active", archived_at: null, deleted_at: null, reserved_at: null, lead_emp_id: EMP },
+    { id: PROJ_ARCHIVED, tenant_id: TENANT_ID, code: "P-003", name: "封存案", status: "active", archived_at: "2026-06-01T00:00:00Z", deleted_at: null, reserved_at: null, lead_emp_id: EMP },
+    { id: PROJ_FOREIGN, tenant_id: OTHER_TENANT_ID, code: "X-001", name: "別家案", status: "active", archived_at: null, deleted_at: null, reserved_at: null, lead_emp_id: FOREIGN },
+  ]
+  fake.db.project_members = [
+    { id: "pm1", tenant_id: TENANT_ID, project_id: PROJ, employee_id: EMP },
+    { id: "pm2", tenant_id: TENANT_ID, project_id: PROJ_ARCHIVED, employee_id: EMP },
+  ]
+  fake.db.shifts = []
+  fake.db.leave_types = []
+  fake.db.work_logs = []
+  fake.db.work_plans = []
+  fake.db.worklog_interviews = []
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const interviews = () => fake.db.worklog_interviews ?? []
+const notes = (type?: string) => (fake.db.notifications ?? []).filter((n) => !type || n.type === type)
+
+/* ── 純函式 ─────────────────────────────────────────────────────────── */
+
+describe("worklog-status 純函式", () => {
+  it("mondayOf：週日算前一週", () => {
+    expect(mondayOf("2026-12-07")).toBe("2026-12-07")
+    expect(mondayOf("2026-12-09")).toBe("2026-12-07")
+    expect(mondayOf("2026-12-13")).toBe("2026-12-07")
+  })
+
+  it("沒打卡的日子不要求寫：缺寫只看有上班打卡的日子，連續數跳過沒打卡的日子", () => {
+    const r = dailyMissing({
+      today: "2026-12-08",
+      requiredDates: ["2026-12-01", "2026-12-03", "2026-12-07", "2026-12-08"],
+      loggedDates: ["2026-12-01"],
+    })
+    expect(r.missingDates).toEqual(["2026-12-07", "2026-12-03"]) // 12-02、12-04 沒打卡＝不算；今天不算
+    expect(r.consecutiveMissing).toBe(2)
+  })
+
+  it("weeklyStateOf：週一 monday、週二 last_chance、之後 overdue、沒打卡 not_due、交了 done", () => {
+    expect(weeklyStateOf({ today: "2026-12-07", required: true, submitted: false })).toBe("monday")
+    expect(weeklyStateOf({ today: "2026-12-08", required: true, submitted: false })).toBe("last_chance")
+    expect(weeklyStateOf({ today: "2026-12-09", required: true, submitted: false })).toBe("overdue")
+    expect(weeklyStateOf({ today: "2026-12-09", required: false, submitted: false })).toBe("not_due")
+    expect(weeklyStateOf({ today: "2026-12-09", required: true, submitted: true })).toBe("done")
+  })
+
+  it("pickWorklogPrompt：已選至主管辦公室的日子不再追問", () => {
+    const p = pickWorklogPrompt({
+      punchType: "out",
+      today: "2026-12-03",
+      missingDates: ["2026-12-02"],
+      todayLogged: true,
+      weekStart: "2026-11-30",
+      weeklyRequired: true,
+      weeklySubmitted: true,
+      excludeDates: ["2026-12-02"],
+    })
+    expect(p).toBeNull()
+  })
+})
+
+/* ── 打卡提示 ───────────────────────────────────────────────────────── */
+
+describe("POST /punch → worklogPrompt（三個時點）", () => {
+  beforeEach(() => {
+    // 本週計畫已交，專心看日誌提示。
+    fake.db.work_plans = [{ id: "wp", tenant_id: TENANT_ID, employee_id: EMP, week_start: "2026-11-30", project_items: [], todos: [] }]
+  })
+
+  it("D 下班：今天還沒寫 → daily_today（可稍後）", async () => {
+    setNow("2026-12-02", "09:00")
+    seedPunch(EMP, "2026-12-02", "in")
+    setNow("2026-12-02", "18:05")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toEqual({ kind: "daily_today", dates: ["2026-12-02"], weekStart: null, mustChoose: false })
+  })
+
+  it("D 下班前已寫 → worklogPrompt null", async () => {
+    seedPunch(EMP, "2026-12-02", "in")
+    seedLog(EMP, "2026-12-02")
+    setNow("2026-12-02", "18:05")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body).toHaveProperty("worklogPrompt", null)
+  })
+
+  it("D+1 上班：D 沒寫 → daily_overdue（補寫提醒）", async () => {
+    seedDay(EMP, "2026-12-02")
+    setNow("2026-12-03", "08:55")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "in" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toEqual({ kind: "daily_overdue", dates: ["2026-12-02"], weekStart: null, mustChoose: false })
+  })
+
+  it("D+1 下班：D 仍沒寫 → daily_last_chance（只能現在填或至主管辦公室）", async () => {
+    seedDay(EMP, "2026-12-02")
+    seedPunch(EMP, "2026-12-03", "in")
+    setNow("2026-12-03", "18:10")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toEqual({ kind: "daily_last_chance", dates: ["2026-12-02"], weekStart: null, mustChoose: true })
+  })
+
+  it("沒打卡的日子不要求寫：週五沒來，週一上班不追問週五", async () => {
+    seedDay(EMP, "2026-12-03")
+    seedLog(EMP, "2026-12-03")
+    setNow("2026-12-07", "08:55")
+    fake.db.work_plans = [{ id: "wp2", tenant_id: TENANT_ID, employee_id: EMP, week_start: "2026-12-07", project_items: [], todos: [] }]
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "in" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toBeNull()
+  })
+
+  it("GET /punch/today 也帶同一欄（依今天最後一張 in／out）", async () => {
+    seedDay(EMP, "2026-12-02")
+    seedPunch(EMP, "2026-12-03", "in")
+    setNow("2026-12-03", "10:00")
+    const res = await as(TOKENS.emp).get("/punch/today")
+    expect(res.status).toBe(200)
+    expect(res.body.worklogPrompt).toMatchObject({ kind: "daily_overdue", dates: ["2026-12-02"] })
+  })
+
+  it("worklog 計算失敗 → 打卡照回 201、不帶 worklogPrompt", async () => {
+    seedPunch(EMP, "2026-12-02", "in")
+    setNow("2026-12-02", "18:05")
+    // skip:1＝放過資料表探測（schema-compat），讓真正讀日誌那次失敗。
+    fake.injectError({ table: "work_logs", action: "select", error: { message: "boom", code: "XX000" }, skip: 1 })
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body).not.toHaveProperty("worklogPrompt")
+    expect(fake.db.punch_records?.filter((p) => p.type === "out")).toHaveLength(1)
+  })
+
+  it("資料表不存在（migration 未套）→ 不帶欄位；模組關閉 → 不帶欄位", async () => {
+    seedPunch(EMP, "2026-12-02", "in")
+    setNow("2026-12-02", "18:05")
+    fake.injectError({ table: "work_logs", action: "select", error: { message: "relation does not exist", code: "42P01" } })
+    const missing = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(missing.status).toBe(201)
+    expect(missing.body).not.toHaveProperty("worklogPrompt")
+
+    resetColumnProbeCache()
+    fake.db.tenants![0]!.features = { approval: { fallbackApproverEmpId: BOSS }, adminModules: { worklog: false } }
+    setNow("2026-12-02", "18:30")
+    const off = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(off.status).toBe(201)
+    expect(off.body).not.toHaveProperty("worklogPrompt")
+  })
+})
+
+describe("POST /punch → 每週計畫提示（週一、週二）", () => {
+  it("週一下班：本週有打卡、計畫未交 → weekly_monday（優先於 daily_today）", async () => {
+    seedPunch(EMP, "2026-12-07", "in")
+    setNow("2026-12-07", "18:00")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toEqual({ kind: "weekly_monday", dates: [], weekStart: "2026-12-07", mustChoose: false })
+  })
+
+  it("週二下班：仍未交 → weekly_last_chance（mustChoose）", async () => {
+    seedDay(EMP, "2026-12-07")
+    seedLog(EMP, "2026-12-07")
+    seedPunch(EMP, "2026-12-08", "in")
+    setNow("2026-12-08", "18:00")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompt).toEqual({ kind: "weekly_last_chance", dates: [], weekStart: "2026-12-07", mustChoose: true })
+  })
+
+  it("週二下班：計畫交了 → 回到日誌提示", async () => {
+    seedDay(EMP, "2026-12-07")
+    seedLog(EMP, "2026-12-07")
+    seedPunch(EMP, "2026-12-08", "in")
+    fake.db.work_plans = [{ id: "wp", tenant_id: TENANT_ID, employee_id: EMP, week_start: "2026-12-07", project_items: [], todos: [] }]
+    setNow("2026-12-08", "18:00")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.body.worklogPrompt).toMatchObject({ kind: "daily_today", dates: ["2026-12-08"] })
+  })
+
+  it("週二中午排程：本週有打卡、未交的人收到提醒；交了的、沒打卡的不收；重跑不重發", async () => {
+    seedDay(EMP, "2026-12-07")
+    seedDay(OTHER, "2026-12-07")
+    fake.db.work_plans = [{ id: "wp", tenant_id: TENANT_ID, employee_id: OTHER, week_start: "2026-12-07", project_items: [], todos: [] }]
+    setNow("2026-12-08", "12:00")
+    const first = await cron("/internal/worklog/weekly-reminder")
+    expect(first.status).toBe(200)
+    expect(first.body).toMatchObject({ sent: 1, failed: 0 })
+    expect(notes("worklog_reminder").map((n) => n.employee_id)).toEqual([EMP])
+    expect(notes("worklog_reminder")[0].payload).toMatchObject({ kind: "weekly_plan", weekStart: "2026-12-07" })
+    const again = await cron("/internal/worklog/weekly-reminder")
+    expect(again.body).toMatchObject({ sent: 0, skipped: 1 })
+    expect(notes("worklog_reminder")).toHaveLength(1)
+  })
+})
+
+/* ── 員工端 ─────────────────────────────────────────────────────────── */
+
+describe("員工端 /my/*", () => {
+  it("GET /my/worklog/status：缺寫日、連續數、週狀態、待面談數", async () => {
+    seedDay(EMP, "2026-12-03")
+    seedDay(EMP, "2026-12-04")
+    seedPunch(EMP, "2026-12-07", "in")
+    setNow("2026-12-07", "10:00")
+    const res = await as(TOKENS.emp).get("/my/worklog/status")
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({
+      enabled: true,
+      missingDates: ["2026-12-04", "2026-12-03"],
+      consecutiveMissing: 2,
+      weekStart: "2026-12-07",
+      weeklyPlanRequired: true,
+      weeklyPlanSubmitted: false,
+      weeklyState: "monday",
+      pendingInterviews: 0,
+    })
+  })
+
+  it("PUT /my/worklogs/:date：不能寫未來、不能全空；補寫標 filled_late；專案代號名稱以 DB 為準；別租戶專案 400", async () => {
+    setNow("2026-12-03", "10:00")
+    const future = await as(TOKENS.emp).put("/my/worklogs/2026-12-04").send({ content: "x", items: [] })
+    expect(future.status).toBe(400)
+    expect(future.body.error).toBe("future_date")
+    const empty = await as(TOKENS.emp).put("/my/worklogs/2026-12-02").send({ content: "  ", items: [] })
+    expect(empty.body.error).toBe("empty")
+    const foreign = await as(TOKENS.emp)
+      .put("/my/worklogs/2026-12-02")
+      .send({ content: "", items: [{ project_id: PROJ_FOREIGN, project_code: null, project_name: null, note: "偷看" }] })
+    expect(foreign.status).toBe(400)
+    expect(foreign.body.error).toBe("invalid_project")
+
+    const ok = await as(TOKENS.emp)
+      .put("/my/worklogs/2026-12-02")
+      .send({ content: "補寫", items: [{ project_id: PROJ, project_code: "假的", project_name: "假的", note: "畫圖", hours: 3 }] })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toMatchObject({
+      work_date: "2026-12-02",
+      content: "補寫",
+      filled_late: true,
+      filled_in_meeting: false,
+      items: [{ project_id: PROJ, project_code: "P-001", project_name: "測試案一", note: "畫圖", hours: 3 }],
+    })
+    expect(fake.db.work_logs?.[0]).toMatchObject({ tenant_id: TENANT_ID, employee_id: EMP })
+
+    const today = await as(TOKENS.emp).put("/my/worklogs/2026-12-03").send({ content: "今天", items: [] })
+    expect(today.body.filled_late).toBe(false)
+  })
+
+  it("GET /my/worklogs 只回本人，requiredDates＝有上班打卡的日子", async () => {
+    seedDay(EMP, "2026-12-02")
+    seedDay(OTHER, "2026-12-01")
+    seedLog(EMP, "2026-12-02")
+    seedLog(OTHER, "2026-12-01")
+    setNow("2026-12-03", "10:00")
+    const res = await as(TOKENS.emp).get("/my/worklogs?from=2026-11-25&to=2026-12-03")
+    expect(res.status).toBe(200)
+    expect(res.body.logs.map((l: Row) => l.work_date)).toEqual(["2026-12-02"])
+    expect(res.body.requiredDates).toEqual(["2026-12-02"])
+  })
+
+  it("GET /my/worklog/projects：成員或負責人、進行中、未封存；不含別租戶", async () => {
+    setNow("2026-12-03", "10:00")
+    const res = await as(TOKENS.emp).get("/my/worklog/projects")
+    expect(res.status).toBe(200)
+    expect(res.body.projects).toEqual([
+      { id: PROJ, code: "P-001", name: "測試案一" },
+      { id: PROJ_LED, code: "P-002", name: "測試案二" },
+    ])
+  })
+
+  it("PUT /my/work-plans/:weekStart：不是週一 400；週三補交標 filled_late", async () => {
+    setNow("2026-12-09", "10:00")
+    const bad = await as(TOKENS.emp).put("/my/work-plans/2026-12-08").send({ project_items: [], todos: [] })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toBe("invalid_week_start")
+    const ok = await as(TOKENS.emp)
+      .put("/my/work-plans/2026-12-07")
+      .send({ project_items: [{ project_id: PROJ_LED, code: "?", name: "?", tasks: [{ text: "出圖", done: false }] }], todos: [{ text: "回信", done: true }] })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toMatchObject({
+      week_start: "2026-12-07",
+      filled_late: true,
+      project_items: [{ project_id: PROJ_LED, code: "P-002", name: "測試案二", tasks: [{ text: "出圖", done: false }] }],
+      todos: [{ text: "回信", done: true }],
+    })
+    const got = await as(TOKENS.emp).get("/my/work-plans/2026-12-07")
+    expect(got.body.plan.week_start).toBe("2026-12-07")
+    const none = await as(TOKENS.other).get("/my/work-plans/2026-12-07")
+    expect(none.body.plan).toBeNull()
+  })
+
+  it("office-visit：建面談紀錄並通知直屬主管＋老闆；重按冪等（同一筆、不再通知）；之後補寫標 filled_in_meeting", async () => {
+    setNow("2026-12-03", "18:15")
+    const first = await as(TOKENS.emp).post("/my/worklog/office-visit").send({ kind: "daily", dates: ["2026-12-02"] })
+    expect(first.status).toBe(201)
+    expect(first.body.interview).toMatchObject({
+      employee_id: EMP,
+      kind: "daily",
+      ref_dates: ["2026-12-02"],
+      trigger: "chose_office",
+      status: "pending",
+      manager_emp_id: MGR,
+    })
+    expect(notes("worklog_interview").map((n) => n.employee_id).sort()).toEqual([MGR, BOSS].map((x) => x.toLowerCase()).sort())
+
+    const again = await as(TOKENS.emp).post("/my/worklog/office-visit").send({ kind: "daily", dates: ["2026-12-02"] })
+    expect(again.status).toBe(200)
+    expect(again.body.interview.id).toBe(first.body.interview.id)
+    expect(interviews()).toHaveLength(1)
+    expect(notes("worklog_interview")).toHaveLength(2)
+
+    setNow("2026-12-04", "09:10")
+    const filled = await as(TOKENS.emp).put("/my/worklogs/2026-12-02").send({ content: "在主管辦公室寫", items: [] })
+    expect(filled.body).toMatchObject({ filled_late: true, filled_in_meeting: true })
+
+    const weekly = await as(TOKENS.emp).post("/my/worklog/office-visit").send({ kind: "weekly", weekStart: "2026-11-30" })
+    expect(weekly.status).toBe(201)
+    expect(weekly.body.interview).toMatchObject({ kind: "weekly", ref_dates: ["2026-11-30"] })
+    const status = await as(TOKENS.emp).get("/my/worklog/status")
+    expect(status.body.pendingInterviews).toBe(2)
+  })
+})
+
+/* ── 排程：連續缺寫 ─────────────────────────────────────────────────── */
+
+describe("POST /internal/worklog/overdue-scan", () => {
+  it("連續缺寫 2 日不建；超過 2 日才建＋通知主管；重跑與隔天都不重複", async () => {
+    seedDay(EMP, "2026-12-01")
+    seedDay(EMP, "2026-12-02")
+    setNow("2026-12-03", "07:30")
+    const two = await cron("/internal/worklog/overdue-scan")
+    expect(two.status).toBe(200)
+    expect(two.body).toMatchObject({ sent: 0 })
+    expect(interviews()).toHaveLength(0)
+
+    seedDay(EMP, "2026-12-03")
+    setNow("2026-12-04", "07:30")
+    const three = await cron("/internal/worklog/overdue-scan")
+    expect(three.body).toMatchObject({ sent: 1, failed: 0 })
+    expect(interviews()).toHaveLength(1)
+    expect(interviews()[0]).toMatchObject({
+      employee_id: EMP,
+      kind: "daily",
+      trigger: "overdue_2days",
+      status: "pending",
+      manager_emp_id: MGR,
+      ref_dates: ["2026-12-01", "2026-12-02", "2026-12-03"],
+    })
+    expect(notes("worklog_interview").map((n) => n.employee_id).sort()).toEqual([MGR, BOSS].map((x) => x.toLowerCase()).sort())
+
+    const rerun = await cron("/internal/worklog/overdue-scan")
+    expect(rerun.body).toMatchObject({ sent: 0, skipped: 1 })
+    seedDay(EMP, "2026-12-04")
+    setNow("2026-12-07", "07:30")
+    const nextDay = await cron("/internal/worklog/overdue-scan")
+    expect(nextDay.body).toMatchObject({ sent: 0, skipped: 1 })
+    expect(interviews()).toHaveLength(1)
+    expect(notes("worklog_interview")).toHaveLength(2)
+  })
+
+  it("中間有寫就斷：缺 3 天但不連續 → 不建；員工已選至主管辦公室的同一段 → 不重複建", async () => {
+    seedDay(EMP, "2026-12-01")
+    seedDay(EMP, "2026-12-02")
+    seedLog(EMP, "2026-12-02")
+    seedDay(EMP, "2026-12-03")
+    seedDay(EMP, "2026-12-04")
+    setNow("2026-12-07", "07:30")
+    expect((await cron("/internal/worklog/overdue-scan")).body).toMatchObject({ sent: 0 })
+
+    seedDay(EMP, "2026-12-07")
+    fake.db.worklog_interviews = [
+      { id: "iv1", tenant_id: TENANT_ID, employee_id: EMP, kind: "daily", ref_dates: ["2026-12-03", "2026-12-04"], trigger: "chose_office", status: "pending", created_at: "2026-12-04T10:00:00Z" },
+    ]
+    setNow("2026-12-08", "07:30")
+    const res = await cron("/internal/worklog/overdue-scan")
+    expect(res.body).toMatchObject({ sent: 0, skipped: 1 })
+    expect(interviews()).toHaveLength(1)
+  })
+
+  it("沒帶 token → 401；模組關閉的租戶不跑", async () => {
+    const unauth = await request(server).post("/internal/worklog/overdue-scan").send({})
+    expect(unauth.status).toBe(401)
+    fake.db.tenants![0]!.features = { adminModules: { worklog: false } }
+    seedDay(EMP, "2026-12-01")
+    seedDay(EMP, "2026-12-02")
+    seedDay(EMP, "2026-12-03")
+    setNow("2026-12-04", "07:30")
+    const res = await cron("/internal/worklog/overdue-scan")
+    expect(res.body.results.map((r: Row) => r.tenantId)).toEqual([OTHER_TENANT_ID])
+    expect(interviews()).toHaveLength(0)
+  })
+})
+
+/* ── 權限範圍與跨租戶 ───────────────────────────────────────────────── */
+
+describe("後台權限範圍", () => {
+  beforeEach(() => {
+    seedDay(EMP, "2026-12-02")
+    seedDay(OTHER, "2026-12-02")
+    seedDay(SUB, "2026-12-02")
+    seedLog(OTHER, "2026-12-02")
+    seedDay(FOREIGN, "2026-12-02", OTHER_TENANT_ID)
+    seedLog(FOREIGN, "2026-12-02", OTHER_TENANT_ID)
+    fake.db.worklog_interviews = [
+      { id: "c3000000-0000-4000-8000-000000000001", tenant_id: TENANT_ID, employee_id: EMP, kind: "daily", ref_dates: ["2026-12-02"], trigger: "chose_office", status: "pending", manager_emp_id: MGR, created_at: "2026-12-03T10:00:00Z" },
+      { id: "c3000000-0000-4000-8000-000000000002", tenant_id: TENANT_ID, employee_id: OTHER, kind: "daily", ref_dates: ["2026-12-01"], trigger: "overdue_2days", status: "pending", manager_emp_id: null, created_at: "2026-12-03T10:00:00Z" },
+      { id: "c3000000-0000-4000-8000-000000000009", tenant_id: OTHER_TENANT_ID, employee_id: FOREIGN, kind: "daily", ref_dates: ["2026-12-01"], trigger: "overdue_2days", status: "pending", manager_emp_id: null, created_at: "2026-12-03T10:00:00Z" },
+    ]
+    setNow("2026-12-03", "10:00")
+  })
+
+  it("主管只看得到所轄部門（含子部門）：日誌列表、面談紀錄", async () => {
+    const logs = await as(TOKENS.mgr).get("/worklogs?from=2026-12-01&to=2026-12-03")
+    expect(logs.status).toBe(200)
+    const who = new Set(logs.body.rows.map((r: Row) => r.employee_id))
+    expect(who.has(EMP)).toBe(true)
+    expect(who.has(SUB)).toBe(true)
+    expect(who.has(OTHER)).toBe(false)
+    const missing = logs.body.rows.find((r: Row) => r.employee_id === EMP)
+    expect(missing).toMatchObject({ work_date: "2026-12-02", required: true, log: null, dept_name: "工程部", employee_name: "員工A" })
+
+    const ivs = await as(TOKENS.mgr).get("/worklog-interviews")
+    expect(ivs.body.interviews.map((i: Row) => i.employee_id)).toEqual([EMP])
+    expect(ivs.body.interviews[0]).toMatchObject({ employee_name: "員工A", employee_code: "A" })
+
+    const deptFilter = await as(TOKENS.mgr).get(`/worklogs?from=2026-12-01&to=2026-12-03&deptId=${DEPT2}`)
+    expect(deptFilter.body.rows).toEqual([])
+  })
+
+  it("老闆／HR 看全部（但只有本租戶）；一般員工 403", async () => {
+    for (const token of [TOKENS.boss, TOKENS.hr]) {
+      const logs = await as(token).get("/worklogs?from=2026-12-01&to=2026-12-03")
+      expect(logs.status).toBe(200)
+      const who = new Set(logs.body.rows.map((r: Row) => r.employee_id))
+      expect(who.has(OTHER)).toBe(true)
+      expect(who.has(FOREIGN)).toBe(false)
+      const ivs = await as(token).get("/worklog-interviews?status=pending")
+      expect(ivs.body.interviews.map((i: Row) => i.employee_id).sort()).toEqual([EMP, OTHER].sort())
+    }
+    const plain = await as(TOKENS.other).get("/worklogs")
+    expect(plain.status).toBe(403)
+    expect((await as(TOKENS.emp).get("/worklog-interviews")).status).toBe(403)
+    expect((await as(TOKENS.emp).get("/work-plans")).status).toBe(403)
+  })
+
+  it("GET /work-plans：範圍內員工＋required（當週有打卡）", async () => {
+    const res = await as(TOKENS.mgr).get("/work-plans?weekStart=2026-11-30")
+    expect(res.status).toBe(200)
+    const byEmp = new Map(res.body.rows.map((r: Row) => [r.employee_id, r]))
+    expect(byEmp.get(EMP)).toMatchObject({ required: true, plan: null })
+    expect(byEmp.has(OTHER)).toBe(false)
+    expect((await as(TOKENS.mgr).get("/work-plans?weekStart=2026-12-01")).body.error).toBe("invalid_week_start")
+  })
+
+  it("PATCH 面談：主管排時間 → scheduled、完成 → done＋completed_by；別部門／別租戶 404；處理自己的 403；結案後不能改狀態", async () => {
+    const id = "c3000000-0000-4000-8000-000000000001"
+    const sched = await as(TOKENS.mgr).patch(`/worklog-interviews/${id}`).send({ scheduled_at: "2026-12-04T09:00:00+08:00", note: "週四早上" })
+    expect(sched.status).toBe(200)
+    expect(sched.body.interview).toMatchObject({ status: "scheduled", note: "週四早上" })
+    const done = await as(TOKENS.mgr).patch(`/worklog-interviews/${id}`).send({ status: "done" })
+    expect(done.body.interview.status).toBe("done")
+    expect(interviews().find((i) => i.id === id)).toMatchObject({ completed_by: MGR })
+    expect((await as(TOKENS.mgr).patch(`/worklog-interviews/${id}`).send({ status: "pending" })).status).toBe(409)
+
+    expect((await as(TOKENS.mgr).patch("/worklog-interviews/c3000000-0000-4000-8000-000000000002").send({ note: "x" })).status).toBe(404)
+    expect((await as(TOKENS.boss).patch("/worklog-interviews/c3000000-0000-4000-8000-000000000009").send({ note: "x" })).status).toBe(404)
+    expect(interviews().find((i) => i.id === "c3000000-0000-4000-8000-000000000009")?.note).toBeUndefined()
+
+    fake.db.worklog_interviews!.push({ id: "c3000000-0000-4000-8000-000000000003", tenant_id: TENANT_ID, employee_id: MGR, kind: "daily", ref_dates: ["2026-12-02"], trigger: "chose_office", status: "pending", created_at: "2026-12-03T10:00:00Z" })
+    expect((await as(TOKENS.mgr).patch("/worklog-interviews/c3000000-0000-4000-8000-000000000003").send({ status: "done" })).status).toBe(403)
+  })
+
+  it("員工端只碰本人：別人的日誌改不到（寫入一律掛在 token 本人身上）", async () => {
+    const res = await as(TOKENS.other).put("/my/worklogs/2026-12-02").send({ content: "改寫", items: [], employee_id: EMP })
+    expect(res.status).toBe(200)
+    const own = fake.db.work_logs!.filter((l) => l.tenant_id === TENANT_ID && l.work_date === "2026-12-02")
+    expect(own.map((l) => l.employee_id).sort()).toEqual([OTHER])
+    expect(own[0]!.content).toBe("改寫")
+  })
+
+  it("別租戶的人（token 對不到本租戶員工）→ 403 not_an_employee", async () => {
+    const res = await as("u-foreign").get("/my/worklogs")
+    expect(res.status).toBe(403)
+    expect(res.body.error).toBe("not_an_employee")
+  })
+})
+
+/* ── ESS 分頁 ───────────────────────────────────────────────────────── */
+
+describe("ESS 分頁 worklog", () => {
+  it("/my/worklog*、/my/worklogs*、/my/work-plans* 對應 worklog 分頁；後台端點不擋", () => {
+    expect(tabsForRoute("GET", "/my/worklog/status")).toEqual(["worklog"])
+    expect(tabsForRoute("POST", "/my/worklog/office-visit")).toEqual(["worklog"])
+    expect(tabsForRoute("PUT", "/my/worklogs/2026-12-02")).toEqual(["worklog"])
+    expect(tabsForRoute("GET", "/my/work-plans/2026-12-07")).toEqual(["worklog"])
+    expect(tabsForRoute("GET", "/worklogs")).toEqual([])
+    expect(tabsForRoute("GET", "/worklog-interviews")).toEqual([])
+  })
+
+  it("實習生預設看得到 worklog（沒另外設定時）；租戶有設定且沒勾 → 看不到", () => {
+    expect(essTabsFor(null, "intern")).toContain("worklog")
+    expect(essTabsFor({ intern: ["home", "punches"] }, "intern")).not.toContain("worklog")
+  })
+})

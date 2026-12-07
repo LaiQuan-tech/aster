@@ -5,6 +5,9 @@ import { AnnualLeaveError, grantAnnualLeave } from "../services/annual-leave.js"
 import { CalendarImportNotMigratedError, runHolidayImportJob } from "../services/holiday-import.js"
 import { runVehicleReminders } from "../services/vehicle-reminders.js"
 import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
+import { isWorklogModuleEnabled } from "@hr/rules"
+import { worklogTablesExist } from "../lib/schema-compat.js"
+import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult } from "../services/worklog-jobs.js"
 
 /**
  * 排程端點（worker 呼叫；W1 年度給假、國定假日匯入）——2026-09-23 WP9。
@@ -12,6 +15,8 @@ import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
  *   POST /internal/leave/annual-grant        body {asOf?, dryRun?}   worker 每日 01:30 台北
  *   POST /internal/calendar/holiday-import   body {date?, force?}    worker 每日 07:30 台北（國定假日年度匯入草稿，2026-10-17）
  *   POST /internal/vehicles/reminders        body {date?, dryRun?}   worker 每日 08:00 台北（公務車到期提醒，2026-11-05）
+ *   POST /internal/worklog/weekly-reminder   body {date?, dryRun?}   worker 每週二 12:00 台北（本週工作計畫未交提醒，2026-12-07）
+ *   POST /internal/worklog/overdue-scan      body {date?, dryRun?}   worker 每日 07:30 台北（日誌連續缺寫 > 2 日建面談紀錄，2026-12-07）
  *
  * 兩支都是「迴圈所有 `tenants.status='active'` 租戶、逐租戶 try/catch、一個租戶失敗
  * 不影響其他租戶」。日期一律**用租戶自己的時區**算今天（不是伺服器時區也不是寫死台北）：
@@ -254,3 +259,74 @@ internalCronRouter.post(
     }
   },
 )
+
+// ── 工作日誌（2026-12-07）──────────────────────────────────────────────
+
+const worklogJobSchema = z.object({
+  /** 基準日；省略＝各租戶自己時區的今天。 */
+  date: z.string().regex(dateRe).optional(),
+  /** 只算不寫（不發通知、不建面談紀錄）。 */
+  dryRun: z.boolean().optional(),
+})
+
+type WorklogJobRow = ({ tenantId: string; ok: true } & Omit<WorklogJobResult, "date">) | { tenantId: string; ok: false; error: string }
+
+/** 工作日誌模組開著（程式預設開，只有 adminModules.worklog === false 才關）的 active 租戶。 */
+async function worklogTenantIds(context: string): Promise<string[]> {
+  const { data, error } = await supabaseAdmin.from("tenants").select("id, features").eq("status", "active")
+  if (error) throw new Error(`${context} (tenants): ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; features: unknown }>)
+    .filter((t) => isWorklogModuleEnabled((t.features as Record<string, unknown> | null) ?? null))
+    .map((t) => t.id)
+}
+
+function worklogJobHandler(path: string, run: typeof runWorklogWeeklyReminder) {
+  internalCronRouter.post(path, async (req: Request, res: Response, next: NextFunction) => {
+    if (!requireInternalToken(req, res)) return
+    if (!requireInternalJobsEnabled(res)) return
+    const parsed = worklogJobSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      // 表還沒建（migration 0123 未套）：整批略過，不讓排程失敗重試。
+      if (!(await worklogTablesExist())) {
+        res.status(200).json({ skipped: "worklog_not_migrated" })
+        return
+      }
+      const tenantIds = await worklogTenantIds(`POST ${path}`)
+      const results: WorklogJobRow[] = []
+      for (const tenantId of tenantIds) {
+        try {
+          const r = await run(tenantId, {
+            ...(parsed.data.date ? { date: parsed.data.date } : {}),
+            ...(parsed.data.dryRun === true ? { dryRun: true } : {}),
+          })
+          results.push({ tenantId, ok: true, sent: r.sent, skipped: r.skipped })
+        } catch (err) {
+          results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : "worklog_job_failed" })
+        }
+      }
+      res.status(200).json({
+        ...(parsed.data.date ? { date: parsed.data.date } : {}),
+        dryRun: parsed.data.dryRun === true,
+        tenants: results.length,
+        sent: results.reduce((sum, r) => sum + (r.ok ? r.sent : 0), 0),
+        skipped: results.reduce((sum, r) => sum + (r.ok ? r.skipped : 0), 0),
+        failed: results.filter((r) => !r.ok).length,
+        results,
+      })
+    } catch (err) {
+      next(err)
+    }
+  })
+}
+
+/**
+ * POST /internal/worklog/weekly-reminder — 週二中午：本週有上班打卡、計畫還沒交的人 → 提醒（同人同週只發一次）。
+ * POST /internal/worklog/overdue-scan    — 每天早上：日誌連續缺寫超過 2 日 → 建面談紀錄並通知主管（同一段缺寫只建一次）。
+ * 規則見 services/worklog-jobs.ts。
+ */
+worklogJobHandler("/internal/worklog/weekly-reminder", runWorklogWeeklyReminder)
+worklogJobHandler("/internal/worklog/overdue-scan", runWorklogOverdueScan)
