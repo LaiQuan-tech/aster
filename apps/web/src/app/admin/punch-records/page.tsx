@@ -1,16 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Segmented } from "@/components/ess-ui";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Segmented, Skeleton } from "@/components/ess-ui";
 import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
 import { RecordsView } from "./_views/RecordsView";
 import { DayView } from "./_views/DayView";
 import { WeekView } from "./_views/WeekView";
 import { LateReportsView } from "./_views/LateReportsView";
+import { WorklogView } from "./_views/WorklogView";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote, todayTaipei } from "@/lib/employee-status";
 
 type Tab = "day" | "week" | "records" | "late";
+/** ?view= 的全部值：worklog（2026-12-07 工作日誌）是後台導覽的獨立分頁，不在上面的分段切換裡。 */
+type View = Tab | "worklog";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "day", label: "當日總覽" },
@@ -19,9 +23,9 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "late", label: "遲到說明" },
 ];
 
-/** 網址 ?view=（week／records／late；當日總覽＝預設、不寫）。舊網址 /admin/late-reports 轉到 ?view=late。 */
-function parseTab(v: string | null): Tab {
-  return v === "week" || v === "records" || v === "late" ? v : "day";
+/** 網址 ?view=（week／records／late／worklog；當日總覽＝預設、不寫）。舊網址 /admin/late-reports 轉到 ?view=late。 */
+function parseView(v: string | null): View {
+  return v === "week" || v === "records" || v === "late" || v === "worklog" ? v : "day";
 }
 
 const inputCls = "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
@@ -34,12 +38,27 @@ const labelCls = "mb-1 block text-xs font-medium text-gray-500";
  * 單位、員工篩選前三個檢視共用（打卡紀錄分頁沿用它原本那一排篩選，綁同一份狀態）。
  */
 export default function PunchRecordsPage() {
-  const [tab, setTabState] = useState<Tab>("day");
-  useEffect(() => {
-    setTabState(parseTab(new URLSearchParams(window.location.search).get("view")));
-  }, []);
+  // useSearchParams 需要 Suspense 邊界（next build 的 CSR bailout 規則）。
+  return (
+    <Suspense fallback={<Skeleton lines={4} />}>
+      <PunchRecordsContent />
+    </Suspense>
+  );
+}
+
+/**
+ * 檢視跟著網址 ?view= 走（useSearchParams）：從分頁列點「工作日誌」（同一頁、只換 query）也會切過去。
+ * 切換用 history.replaceState，Next 會同步到 useSearchParams。
+ */
+function PunchRecordsContent() {
+  const searchParams = useSearchParams();
+  const view = parseView(searchParams.get("view"));
+  if (view === "worklog") return <WorklogView />;
+  return <PunchViews tab={view} />;
+}
+
+function PunchViews({ tab }: { tab: Tab }) {
   const setTab = (next: Tab) => {
-    setTabState(next);
     const url = new URL(window.location.href);
     if (next === "day") url.searchParams.delete("view");
     else url.searchParams.set("view", next);

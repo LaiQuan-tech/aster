@@ -30,7 +30,8 @@ export type EssTabKey =
   | "notifications"
   | "mydata"
   | "announcements"
-  | "vehicles";
+  | "vehicles"
+  | "worklog";
 
 export interface EssTab {
   key: EssTabKey;
@@ -64,6 +65,8 @@ export const ESS_TABS: readonly EssTab[] = [
   { key: "announcements", label: "公告", short: "公告", href: "/ess/announcements" },
   // 2026-11-05 公務車（追加在最後，key 不可改名）：另受後台模組開關 features.adminModules.vehicles 控制（見 tabsWithModules）。
   { key: "vehicles", label: "公務車", short: "用車", href: "/ess/vehicles" },
+  // 2026-12-07 工作日誌＋每週工作計畫（追加在最後，key 不可改名）：另受後台模組開關 features.adminModules.worklog 控制。
+  { key: "worklog", label: "工作日誌", short: "日誌", href: "/ess/worklog" },
 ];
 
 /**
@@ -103,17 +106,32 @@ export function visibleTabs<T extends EssTabLike>(
 /**
  * 需要後台模組開關（tenants.features.adminModules[module] === true）才顯示的分頁 → 模組 key。
  * 2026-11-05 公務車：模組關閉時員工端「更多」不列、直開 /ess/vehicles* 由 EssShell 顯示 GatePanel。
+ * 2026-12-07 工作日誌（/ess/worklog）：同上，模組 key `worklog`。
  * （不 import admin-nav，避免員工端 bundle 拉進整份後台路由表；讀法與 adminModulesOf／isModuleEnabled 相同：必須明確 true。）
  */
-export const MODULE_GATED_TABS: Readonly<Partial<Record<EssTabKey, string>>> = { vehicles: "vehicles" };
+export const MODULE_GATED_TABS: Readonly<Partial<Record<EssTabKey, string>>> = { vehicles: "vehicles", worklog: "worklog" };
+
+/**
+ * 預設開啟的模組（2026-12-07 工作日誌：業主要求正式租戶預設開）：adminModules 沒有這個 key ＝開，
+ * 只有明確 false 才關——與 API（apps/api/src/services/worklog-status.ts：`adminModules.worklog === false` 才關）一致。
+ * 其他模組維持「必須明確 true」。後台 lib/admin-nav.ts 的 isModuleEnabled 共用這份清單。
+ */
+export const DEFAULT_ON_MODULES: ReadonlySet<string> = new Set<string>(["worklog"]);
+
+/** 模組值 → 是否開啟（明確 true；或預設開的模組沒設定）。 */
+export function moduleValueEnabled(moduleKey: string, value: unknown): boolean {
+  if (value === true) return true;
+  return value === undefined && DEFAULT_ON_MODULES.has(moduleKey);
+}
 
 /** 這個分頁的模組開關是否開啟；不需要模組的分頁永遠 true。features 為 null（尚未載入）→ 需要模組的分頁視為關閉。 */
 export function isEssTabModuleEnabled(key: string, features: Record<string, unknown> | null | undefined): boolean {
   const moduleKey = MODULE_GATED_TABS[key as EssTabKey];
   if (!moduleKey) return true;
-  const raw = features?.adminModules;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  return (raw as Record<string, unknown>)[moduleKey] === true;
+  if (!features) return false;
+  const raw = features.adminModules;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return moduleValueEnabled(moduleKey, undefined);
+  return moduleValueEnabled(moduleKey, (raw as Record<string, unknown>)[moduleKey]);
 }
 
 /** 依模組開關過濾分頁（順序不變）；與 visibleTabs（essTabs 限縮）疊加使用。 */
@@ -179,7 +197,7 @@ export interface EssMoreGroupDef {
  * 由頁面自己接在後面。
  */
 export const MORE_GROUPS: readonly EssMoreGroupDef[] = [
-  { title: "差勤", keys: ["punches", "sheet", "balances"] },
+  { title: "差勤", keys: ["punches", "sheet", "balances", "worklog"] },
   { title: "薪資與費用", keys: ["payslips", "expenses", "bonus"] },
   { title: "公司", keys: ["announcements", "company", "jobs", "projects", "vehicles"] },
   { title: "個人", keys: ["kpi", "mydata"] },
@@ -317,4 +335,6 @@ export const INTERN_DEFAULT_ESS_TABS: readonly string[] = [
   "requests",
   "notifications",
   "mydata",
+  // 2026-12-07 工作日誌：實習生預設也開（同步 apps/api/src/routes/me.ts）。
+  "worklog",
 ];

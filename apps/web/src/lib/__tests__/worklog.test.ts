@@ -1,0 +1,207 @@
+/**
+ * 工作日誌（2026-12-07）前端純函式：提示 kind → 按鈕、首頁提醒卡顯示條件、日誌清單、表單轉換、缺寫統計。假資料。
+ */
+import { describe, expect, it } from "vitest";
+import {
+  buildDailyRows,
+  cleanPlan,
+  formToLogBody,
+  isDailyPrompt,
+  isLogBodyEmpty,
+  itemProjectLabel,
+  logFlags,
+  logToForm,
+  missingStats,
+  mondayOf,
+  OTHER_PROJECT_VALUE,
+  promptActionLabel,
+  promptActions,
+  worklogCardLines,
+  worklogPromptOf,
+  type WorkLog,
+  type WorklogPrompt,
+  type WorklogStatus,
+} from "../worklog";
+
+const prompt = (over: Partial<WorklogPrompt>): WorklogPrompt => ({ kind: "daily_today", dates: ["2026-12-07"], weekStart: null, mustChoose: false, ...over });
+
+describe("promptActions（提示 kind → 按鈕）", () => {
+  it("一般提示：現在填寫／稍後", () => {
+    for (const kind of ["daily_today", "daily_overdue", "weekly_monday"] as const) {
+      const actions = promptActions(prompt({ kind, mustChoose: false }));
+      expect(actions).toEqual(["fill_now", "later"]);
+      expect(actions.map(promptActionLabel)).toEqual(["現在填寫", "稍後"]);
+    }
+  });
+  it("mustChoose（最後機會）：現在填寫／明早至主管辦公室填寫，沒有稍後", () => {
+    for (const kind of ["daily_last_chance", "weekly_last_chance"] as const) {
+      const actions = promptActions(prompt({ kind, mustChoose: true, weekStart: "2026-12-07" }));
+      expect(actions).toEqual(["fill_now", "office"]);
+      expect(actions).not.toContain("later");
+      expect(actions.map(promptActionLabel)).toEqual(["現在填寫", "明早至主管辦公室填寫"]);
+    }
+  });
+  it("isDailyPrompt：daily_* 在彈窗內寫，weekly_* 導到計畫頁", () => {
+    expect(isDailyPrompt({ kind: "daily_overdue" })).toBe(true);
+    expect(isDailyPrompt({ kind: "weekly_monday" })).toBe(false);
+  });
+});
+
+describe("worklogPromptOf（打卡回應容錯）", () => {
+  it("舊 API 沒欄位／null／kind 不認得 → null", () => {
+    expect(worklogPromptOf({})).toBeNull();
+    expect(worklogPromptOf({ worklogPrompt: null })).toBeNull();
+    expect(worklogPromptOf({ worklogPrompt: { kind: "nope", dates: [] } })).toBeNull();
+    expect(worklogPromptOf(null)).toBeNull();
+  });
+  it("每日提示沒有日期 → null；日期排序、過濾不合法值；mustChoose 只認 true", () => {
+    expect(worklogPromptOf({ worklogPrompt: { kind: "daily_overdue", dates: [] } })).toBeNull();
+    expect(
+      worklogPromptOf({ worklogPrompt: { kind: "daily_last_chance", dates: ["2026-12-05", "bad", "2026-12-04"], weekStart: null, mustChoose: "yes" } }),
+    ).toEqual({ kind: "daily_last_chance", dates: ["2026-12-04", "2026-12-05"], weekStart: null, mustChoose: false });
+    expect(worklogPromptOf({ worklogPrompt: { kind: "weekly_last_chance", dates: [], weekStart: "2026-12-07", mustChoose: true } })).toEqual({
+      kind: "weekly_last_chance",
+      dates: [],
+      weekStart: "2026-12-07",
+      mustChoose: true,
+    });
+  });
+});
+
+const status = (over: Partial<WorklogStatus>): WorklogStatus => ({
+  enabled: true,
+  missingDates: [],
+  consecutiveMissing: 0,
+  weekStart: "2026-12-07",
+  weeklyPlanRequired: false,
+  weeklyPlanSubmitted: false,
+  weeklyState: "not_due",
+  pendingInterviews: 0,
+  ...over,
+});
+
+describe("worklogCardLines（首頁提醒卡顯示條件）", () => {
+  it("沒資料（404／失敗）或 enabled=false → 不顯示", () => {
+    expect(worklogCardLines(null)).toEqual([]);
+    expect(worklogCardLines(undefined)).toEqual([]);
+    expect(worklogCardLines(status({ enabled: false, missingDates: ["2026-12-05"], weeklyPlanRequired: true, weeklyState: "overdue" }))).toEqual([]);
+  });
+  it("沒有缺漏 → 不顯示", () => {
+    expect(worklogCardLines(status({}))).toEqual([]);
+    expect(worklogCardLines(status({ weeklyPlanRequired: true, weeklyPlanSubmitted: true, weeklyState: "done" }))).toEqual([]);
+    // 週一下班前（not_due）還不算未交
+    expect(worklogCardLines(status({ weeklyPlanRequired: true, weeklyState: "not_due" }))).toEqual([]);
+  });
+  it("缺寫日 →「N 天工作日誌未寫」；計畫該交未交 →「本週工作計畫未交」", () => {
+    expect(worklogCardLines(status({ missingDates: ["2026-12-05", "2026-12-04"] }))).toEqual(["2 天工作日誌未寫"]);
+    for (const weeklyState of ["monday", "last_chance", "overdue"] as const) {
+      expect(worklogCardLines(status({ weeklyPlanRequired: true, weeklyState }))).toEqual(["本週工作計畫未交"]);
+    }
+    expect(worklogCardLines(status({ missingDates: ["2026-12-05"], weeklyPlanRequired: true, weeklyState: "overdue" }))).toEqual([
+      "1 天工作日誌未寫",
+      "本週工作計畫未交",
+    ]);
+    // 本週不用交（沒上班打卡）就不提
+    expect(worklogCardLines(status({ weeklyPlanRequired: false, weeklyState: "overdue" }))).toEqual([]);
+  });
+});
+
+const log = (over: Partial<WorkLog>): WorkLog => ({
+  work_date: "2026-12-04",
+  content: "",
+  items: [],
+  filled_late: false,
+  filled_in_meeting: false,
+  submitted_at: null,
+  updated_at: null,
+  ...over,
+});
+
+describe("buildDailyRows／logFlags", () => {
+  it("只列 requiredDates（＋已有日誌的日子），新到舊；已寫／未寫", () => {
+    const rows = buildDailyRows([log({ work_date: "2026-12-04", content: "做完了", filled_late: true })], ["2026-12-03", "2026-12-04", "2026-12-07"]);
+    expect(rows.map((r) => [r.date, r.state])).toEqual([
+      ["2026-12-07", "missing"],
+      ["2026-12-04", "done"],
+      ["2026-12-03", "missing"],
+    ]);
+    expect(logFlags(rows[1]?.log)).toEqual(["逾期補填"]);
+    expect(logFlags(log({ filled_late: true, filled_in_meeting: true }))).toEqual(["面談時填寫", "逾期補填"]);
+    expect(logFlags(null)).toEqual([]);
+  });
+  it("不需要寫的日子（不在 requiredDates、也沒日誌）不列", () => {
+    expect(buildDailyRows([], [])).toEqual([]);
+  });
+});
+
+describe("日誌表單 ↔ API body", () => {
+  const projects = [{ id: "p1", code: "A-01", name: "示範專案" }];
+  it("空列丟掉；沒選專案但有內容 → 其他／非專案；選專案帶代號名稱", () => {
+    const body = formToLogBody(
+      {
+        content: "  總述  ",
+        rows: [
+          { project: "", note: "" },
+          { project: "p1", note: "畫圖 " },
+          { project: "", note: "開會" },
+          { project: OTHER_PROJECT_VALUE, note: "" },
+        ],
+      },
+      projects,
+    );
+    expect(body).toEqual({
+      content: "總述",
+      items: [
+        { project_id: "p1", project_code: "A-01", project_name: "示範專案", note: "畫圖" },
+        { project_id: null, project_code: null, project_name: null, note: "開會" },
+      ],
+    });
+    expect(isLogBodyEmpty(body)).toBe(false);
+    expect(isLogBodyEmpty(formToLogBody({ content: " ", rows: [{ project: "", note: "" }] }, projects))).toBe(true);
+  });
+  it("已離開的專案沿用原本的代號名稱；logToForm 還原列", () => {
+    const prev = [{ project_id: "old", project_code: "Z-9", project_name: "舊案", note: "x" }];
+    expect(formToLogBody({ content: "", rows: [{ project: "old", note: "x" }] }, projects, prev).items[0]).toMatchObject({ project_code: "Z-9", project_name: "舊案" });
+    expect(logToForm(log({ items: [...prev, { project_id: null, project_code: null, project_name: null, note: "y" }] })).rows).toEqual([
+      { project: "old", note: "x" },
+      { project: OTHER_PROJECT_VALUE, note: "y" },
+    ]);
+    expect(itemProjectLabel({ project_id: null, project_code: null, project_name: null })).toBe("其他／非專案");
+    expect(itemProjectLabel(prev[0]!)).toBe("Z-9 舊案");
+  });
+});
+
+describe("mondayOf／cleanPlan", () => {
+  it("週一回自己、週日回前一週週一", () => {
+    expect(mondayOf("2026-12-07")).toBe("2026-12-07");
+    expect(mondayOf("2026-12-10")).toBe("2026-12-07");
+    expect(mondayOf("2026-12-13")).toBe("2026-12-07");
+  });
+  it("清掉空白工作事項與待辦、到期日格式不對 → null", () => {
+    expect(
+      cleanPlan(
+        [{ project_id: "p1", code: "A", name: "案", tasks: [{ text: " 做 ", done: true }, { text: " ", done: false }] }],
+        [{ text: "買", done: false, due: "bad" }, { text: "", done: false }],
+      ),
+    ).toEqual({
+      project_items: [{ project_id: "p1", code: "A", name: "案", tasks: [{ text: "做", done: true }] }],
+      todos: [{ text: "買", done: false, due: null }],
+    });
+  });
+});
+
+describe("missingStats（後台缺寫統計）", () => {
+  it("只算應寫日、缺寫多的在前", () => {
+    const base = { employee_code: null, dept_name: null };
+    const stats = missingStats([
+      { ...base, employee_id: "a", employee_name: "甲", required: true, log: log({ content: "ok" }) },
+      { ...base, employee_id: "b", employee_name: "乙", required: true, log: null },
+      { ...base, employee_id: "b", employee_name: "乙", required: true, log: log({}) },
+      { ...base, employee_id: "b", employee_name: "乙", required: false, log: null },
+    ]);
+    expect(stats.map((s) => [s.employee_id, s.required, s.missing])).toEqual([
+      ["b", 2, 2],
+      ["a", 1, 0],
+    ]);
+  });
+});

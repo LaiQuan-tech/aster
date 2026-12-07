@@ -6,6 +6,17 @@ import { apiFetch } from "./api-client";
 import { prepareUploadFile } from "./upload-prep";
 import type { DinnerPrompt } from "./dinner-prompt";
 import type { RequestVehicleBooking } from "./admin-api";
+import type {
+  PlanProjectItem,
+  PlanTodo,
+  WorkLog,
+  WorkLogItem,
+  WorkPlan,
+  WorklogInterview,
+  WorklogProject,
+  WorklogPrompt,
+  WorklogStatus,
+} from "./worklog";
 
 export interface Branding {
   primaryColor?: string;
@@ -77,6 +88,8 @@ export interface PunchTodayResponse {
   status: "working" | "off";
   /** 2026-10-17 晚餐勾選提示（上班中才有；舊 API 沒有這欄）。見 lib/dinner-prompt.ts。 */
   dinnerPrompt?: DinnerPrompt | null;
+  /** 2026-12-07 工作日誌／每週計畫提示（舊 API 沒有這欄）；讀取經 lib/worklog.ts 的 worklogPromptOf。 */
+  worklogPrompt?: WorklogPrompt | null;
 }
 
 export interface PunchResult {
@@ -103,6 +116,11 @@ export interface PunchResult {
    * 舊 API 沒有這欄；讀取一律經 lib/overtime-approval.ts 的 overtimeNoticeOf（容忍缺欄位／kind 不認得）。
    */
   overtimeNotice?: { kind: "unapproved_overtime_day" | "regular_leave_day"; dayType: string; message: string };
+  /**
+   * 2026-12-07 工作日誌／每週計畫提示（打卡已成功才有；舊 API 或計算失敗＝沒這欄）。
+   * 讀取一律經 lib/worklog.ts 的 worklogPromptOf（容忍缺欄位／kind 不認得）。
+   */
+  worklogPrompt?: WorklogPrompt | null;
 }
 
 /**
@@ -1138,4 +1156,42 @@ export function getExpenseSettingsForMe() {
   return apiFetch<{
     settings: { advanceThreshold: number; advanceOverdueDays: number };
   }>("/expense-settings");
+}
+
+/* ------------------------------------------------ 工作日誌（2026-12-07） --- */
+
+/** GET /my/worklog/status：首頁提醒卡用；模組關閉或資料表不存在時 enabled=false。 */
+export function getMyWorklogStatus() {
+  return apiFetch<WorklogStatus>("/my/worklog/status");
+}
+
+/** GET /my/worklogs?from&to：區間內我的日誌＋應寫日（有上班打卡的日子）。 */
+export function getMyWorklogs(from: string, to: string) {
+  const qs = new URLSearchParams({ from, to });
+  return apiFetch<{ logs: WorkLog[]; requiredDates: string[] }>(`/my/worklogs?${qs.toString()}`);
+}
+
+/** PUT /my/worklogs/:date：寫／改某天日誌。400 future_date／empty。 */
+export function saveMyWorklog(date: string, body: { content: string; items: WorkLogItem[] }) {
+  return apiFetch<WorkLog>(`/my/worklogs/${encodeURIComponent(date)}`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+/** GET /my/worklog/projects：我參與／負責、進行中的專案（代號＋名稱）。 */
+export function getMyWorklogProjects() {
+  return apiFetch<{ projects: WorklogProject[] }>("/my/worklog/projects");
+}
+
+/** GET /my/work-plans/:weekStart（週一）。 */
+export function getMyWorkPlan(weekStart: string) {
+  return apiFetch<{ plan: WorkPlan | null }>(`/my/work-plans/${encodeURIComponent(weekStart)}`);
+}
+
+/** PUT /my/work-plans/:weekStart。400 invalid_week_start（不是週一）。 */
+export function saveMyWorkPlan(weekStart: string, body: { project_items: PlanProjectItem[]; todos: PlanTodo[] }) {
+  return apiFetch<WorkPlan>(`/my/work-plans/${encodeURIComponent(weekStart)}`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+/** POST /my/worklog/office-visit：選「明早至主管辦公室填寫」→ 建面談紀錄並通知主管（冪等）。 */
+export function postWorklogOfficeVisit(body: { kind: "daily"; dates: string[] } | { kind: "weekly"; weekStart: string }) {
+  return apiFetch<{ interview: WorklogInterview }>("/my/worklog/office-visit", { method: "POST", body: JSON.stringify(body) });
 }

@@ -20,6 +20,7 @@ import {
   normalizeAdminPath,
   offLimitsCopy,
   parentPathFor,
+  queryTabFor,
   resolveAdminPath,
   roleNavOf,
   sectionForPath,
@@ -461,8 +462,8 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(tabsForSection("announce", { knowledge: true }).map((t) => t.key)).toEqual(["announcements", "companyInfo", "knowledge"]);
     // 班表（/admin/schedules）2026-10-11 移除；班別在設定區、值日／總機保留。
     // 2026-11-09：出勤月表與月結（sheets）併入出勤統計表（statements）；遲到說明（lateReports）併入打卡紀錄（punches）。
-    // 2026-11-17：最右邊新增特殊假別（special）。
-    expect(tabsForSection("attendance", null).map((t) => t.key)).toEqual(["punches", "statements", "duty", "special"]);
+    // 2026-11-17：最右邊新增特殊假別（special）。2026-12-07：工作日誌（worklog，預設開的模組）接在最後。
+    expect(tabsForSection("attendance", null).map((t) => t.key)).toEqual(["punches", "statements", "duty", "special", "worklog"]);
   });
 
   it("subTabsFor：有 children 回子分頁（含 href）、沒有回 []、null 回 []", () => {
@@ -693,8 +694,8 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
 });
 
 describe("ADMIN_MODULES／isModuleEnabled／adminModulesOf", () => {
-  it("8 個隱藏模組，每個對到一條帶 module 的路由（href／section 一致）", () => {
-    expect(ADMIN_MODULES).toHaveLength(8);
+  it("9 個隱藏模組，每個對到一條帶 module 的路由（href／section 一致）", () => {
+    expect(ADMIN_MODULES).toHaveLength(9);
     expect(ADMIN_MODULES.map((m) => m.key)).toEqual([
       "recruitment",
       "kpi",
@@ -704,6 +705,7 @@ describe("ADMIN_MODULES／isModuleEnabled／adminModulesOf", () => {
       "employeeMail",
       "attendanceSettlement",
       "vehicles",
+      "worklog",
     ]);
     for (const mod of ADMIN_MODULES) {
       const routes = ADMIN_ROUTES.filter((r) => r.module === mod.key && r.prefix === mod.href);
@@ -712,9 +714,9 @@ describe("ADMIN_MODULES／isModuleEnabled／adminModulesOf", () => {
       expect(mod.label.length).toBeGreaterThan(0);
       expect(mod.desc.length).toBeGreaterThan(0);
     }
-    // 帶 module 的路由只會是這 8 個模組（knowledge 有 docs／ask 兩條；vehicles 有車輛／預約／紀錄／設定四條）
+    // 帶 module 的路由只會是這 9 個模組（knowledge 有 docs／ask 兩條；vehicles 有車輛／預約／紀錄／設定四條）
     const moduleRoutes = ADMIN_ROUTES.filter((r) => r.module);
-    expect(moduleRoutes).toHaveLength(12);
+    expect(moduleRoutes).toHaveLength(13);
     expect(new Set(moduleRoutes.map((r) => r.module))).toEqual(new Set(ADMIN_MODULES.map((m) => m.key)));
   });
 
@@ -833,7 +835,8 @@ describe("檔案系統覆蓋（app/admin/**/page.tsx）", () => {
       "/admin/settings/advanced",
       "/admin/module-settings/ess-tabs",
     ]);
-    const orphan = ADMIN_ROUTES.filter((r) => !r.pattern && !pages.has(r.prefix) && !pending.has(r.prefix)).map((r) => r.prefix);
+    // 帶 query 的分頁（工作日誌 /admin/punch-records?view=worklog）以去掉 query 的路徑比對頁面。
+    const orphan = ADMIN_ROUTES.filter((r) => !r.pattern && !pages.has(normalizeAdminPath(r.prefix)) && !pending.has(r.prefix)).map((r) => r.prefix);
     expect(orphan).toEqual([]);
   });
 });
@@ -1031,5 +1034,36 @@ describe("公務車模組（2026-11-05）", () => {
     expect(tabsForSection("settings", { vehicles: true }, { roleNav: ACCOUNTANT_DEFAULT_NAV }).map((t) => t.key)).not.toContain("vehicles");
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles/trips/x", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);
+  });
+});
+
+describe("帶 query 的分頁：工作日誌（2026-12-07）", () => {
+  it("出勤區有「工作日誌」分頁，href＝/admin/punch-records?view=worklog、受 worklog 模組控制", () => {
+    expect(ADMIN_TABS.attendance.find((t) => t.key === "worklog")).toMatchObject({
+      label: "工作日誌",
+      href: "/admin/punch-records?view=worklog",
+      module: "worklog",
+    });
+    expect(ADMIN_MODULES.find((m) => m.key === "worklog")).toMatchObject({ href: "/admin/punch-records?view=worklog", section: "attendance" });
+  });
+
+  it("queryTabFor：?view=worklog 才亮工作日誌；其他 view 或沒 query → null（照路由表＝打卡紀錄）", () => {
+    expect(queryTabFor("attendance", "/admin/punch-records", "?view=worklog")?.key).toBe("worklog");
+    expect(queryTabFor("attendance", "/admin/punch-records/", "view=worklog&x=1")?.key).toBe("worklog");
+    expect(queryTabFor("attendance", "/admin/punch-records", new URLSearchParams("view=worklog"))?.key).toBe("worklog");
+    expect(queryTabFor("attendance", "/admin/punch-records", "?view=late")).toBeNull();
+    expect(queryTabFor("attendance", "/admin/punch-records", "")).toBeNull();
+    expect(queryTabFor("attendance", "/admin/punch-records", null)).toBeNull();
+    expect(queryTabFor("attendance", "/admin/attendance-statements", "?view=worklog")).toBeNull();
+    expect(resolveAdminPath("/admin/punch-records?view=worklog")).toMatchObject({ section: "attendance", tab: "punches" });
+  });
+
+  it("工作日誌模組預設開（沒設定＝列）；明確 false 才不列；其他模組照舊要明確 true", () => {
+    expect(tabsForSection("attendance", {}).map((t) => t.key)).toContain("worklog");
+    expect(tabsForSection("attendance", { worklog: true }).map((t) => t.key)).toContain("worklog");
+    expect(tabsForSection("attendance", { worklog: false }).map((t) => t.key)).not.toContain("worklog");
+    expect(isModuleEnabled({}, "worklog")).toBe(true);
+    expect(isModuleEnabled({ worklog: false }, "worklog")).toBe(false);
+    expect(isModuleEnabled({}, "vehicles")).toBe(false);
   });
 });

@@ -8,6 +8,8 @@ import {
   ESS_TABS,
   INTERN_DEFAULT_ESS_TABS,
   MORE_GROUPS,
+  MODULE_GATED_TABS,
+  DEFAULT_ON_MODULES,
   bottomTabs,
   isBottomRootPath,
   isEssTabModuleEnabled,
@@ -85,7 +87,7 @@ describe("visibleTabs（ESS 分頁限縮純函式）", () => {
 });
 
 describe("ESS_TABS（key 順序與新分頁）", () => {
-  it("舊 key 順序不變、announcements 之後追加 vehicles（2026-11-05）、請假／打卡短標", () => {
+  it("舊 key 順序不變、announcements 之後追加 vehicles（2026-11-05）、worklog（2026-12-07）、請假／打卡短標", () => {
     const keys = ESS_TABS.map((t) => t.key);
     expect(keys.slice(0, 15)).toEqual([
       "home",
@@ -104,7 +106,7 @@ describe("ESS_TABS（key 順序與新分頁）", () => {
       "notifications",
       "mydata",
     ]);
-    expect(keys.slice(15)).toEqual(["announcements", "vehicles"]);
+    expect(keys.slice(15)).toEqual(["announcements", "vehicles", "worklog"]);
     expect(ESS_TABS.find((t) => t.key === "announcements")?.href).toBe("/ess/announcements");
     expect(ESS_TABS.find((t) => t.key === "requests")).toMatchObject({ label: "請假申請", short: "請假" });
     expect(ESS_TABS.find((t) => t.key === "home")?.short).toBe("打卡");
@@ -208,16 +210,16 @@ describe("moreGroups（更多頁分組）", () => {
 
   it("分組內順序照 MORE_GROUPS 定義，項目是完整的 EssTab（含 href／label）", () => {
     const groups = moreGroups(null);
-    expect(groups[0]?.items.map((i) => i.key)).toEqual(["punches", "sheet", "balances"]);
+    expect(groups[0]?.items.map((i) => i.key)).toEqual(["punches", "sheet", "balances", "worklog"]);
     expect(groups[0]?.items[0]).toMatchObject({ key: "punches", label: "打卡紀錄", href: "/ess/punches" });
     expect(MORE_GROUPS.flatMap((g) => g.keys)).not.toContain("home");
   });
 
   it("essTabs 限縮：空組整組消失、公告永遠在公司組", () => {
-    // intern 預設：punches／mydata 可見；薪資組整組沒有
+    // intern 預設：punches／worklog（2026-12-07）／mydata 可見；薪資組整組沒有
     const groups = moreGroups(INTERN_DEFAULT_ESS_TABS);
     expect(groups.map((g) => g.title)).toEqual(["差勤", "公司", "個人"]);
-    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches"]);
+    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "worklog"]);
     expect(groups.find((g) => g.title === "公司")?.items.map((i) => i.key)).toEqual(["announcements"]);
     expect(groups.find((g) => g.title === "個人")?.items.map((i) => i.key)).toEqual(["mydata"]);
     // 什麼都不開：只剩公告
@@ -314,5 +316,34 @@ describe("公務車分頁與模組開關（2026-11-05）", () => {
     expect(routeForPath("/ess/vehicles/trips/abc").key).toBe("vehicles");
     expect(parentPathFor("/ess/vehicles/trips/abc")).toBe("/ess/vehicles");
     expect(bottomTabs({ essTabs: null, isManager: false, pendingApprovals: 0 }).map((t) => t.key)).not.toContain("vehicles");
+  });
+});
+
+describe("工作日誌分頁與模組開關（2026-12-07）", () => {
+  const OFF = { adminModules: { worklog: false } };
+  it("ESS_TABS 有 worklog（/ess/worklog，標籤「工作日誌」）；模組預設開，明確 false 才關（與 API 一致）", () => {
+    expect(ESS_TABS.find((t) => t.key === "worklog")).toMatchObject({ label: "工作日誌", href: "/ess/worklog" });
+    expect(MODULE_GATED_TABS.worklog).toBe("worklog");
+    expect(DEFAULT_ON_MODULES.has("worklog")).toBe(true);
+    expect(isEssTabModuleEnabled("worklog", { adminModules: { worklog: true } })).toBe(true);
+    expect(isEssTabModuleEnabled("worklog", {})).toBe(true);
+    expect(isEssTabModuleEnabled("worklog", { adminModules: { vehicles: true } })).toBe(true);
+    expect(isEssTabModuleEnabled("worklog", OFF)).toBe(false);
+    // features 尚未載入 → 一律視為關閉（不閃現）
+    expect(isEssTabModuleEnabled("worklog", null)).toBe(false);
+    // 公務車維持「必須明確 true」
+    expect(isEssTabModuleEnabled("vehicles", {})).toBe(false);
+  });
+
+  it("放在「差勤」群組；模組明確關閉才不列", () => {
+    const attendance = (groups: ReturnType<typeof moreGroups>) => groups.find((g) => g.title === "差勤")?.items.map((i) => i.key);
+    expect(attendance(moreGroups(null, {}))).toEqual(["punches", "sheet", "balances", "worklog"]);
+    expect(attendance(moreGroups(null, OFF))).not.toContain("worklog");
+  });
+
+  it("實習生預設也開（同步 apps/api/src/routes/me.ts）；路由 /ess/worklog → worklog", () => {
+    expect(INTERN_DEFAULT_ESS_TABS).toContain("worklog");
+    expect(routeForPath("/ess/worklog")).toMatchObject({ key: "worklog", title: "工作日誌" });
+    expect(bottomTabs({ essTabs: null, isManager: false, pendingApprovals: 0 }).map((t) => t.key)).not.toContain("worklog");
   });
 });

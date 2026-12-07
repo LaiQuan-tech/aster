@@ -33,6 +33,8 @@
  *     /admin/group-overview 走 ADMIN_REDIRECTS 導到首頁那一區。API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
+import { moduleValueEnabled } from "./ess-tabs";
+
 export type AdminSectionKey =
   | "home"
   | "finance"
@@ -52,7 +54,8 @@ export type AdminModuleKey =
   | "dashboard"
   | "employeeMail"
   | "attendanceSettlement"
-  | "vehicles";
+  | "vehicles"
+  | "worklog";
 
 /** tenants.features.adminModules：module key → 是否列在導覽；缺席＝隱藏。 */
 export type AdminModulesConfig = Partial<Record<AdminModuleKey, boolean>>;
@@ -319,6 +322,15 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       title: "特殊假別",
       desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
       hrOnly: true,
+    },
+    {
+      // 2026-12-07 工作日誌＋每週計畫：頁面是打卡紀錄頁的 ?view=worklog 檢視（帶 query 的分頁，見 queryTabFor）。
+      key: "worklog",
+      label: "工作日誌",
+      href: "/admin/punch-records?view=worklog",
+      title: "工作日誌",
+      desc: "員工每日工作日誌、每週工作計畫與缺寫面談紀錄：看誰沒寫、安排面談並記錄結果",
+      module: "worklog",
     },
   ],
   payroll: [
@@ -592,7 +604,7 @@ export interface AdminModuleDef {
   section: AdminSectionKey;
 }
 
-/** 8 個預設隱藏的模組（「設定 → 進階功能」勾回；2026-11-05 加公務車）；每個都對到 ADMIN_ROUTES 裡一條帶 module 的路由。 */
+/** 9 個預設隱藏的模組（「設定 → 進階功能」勾回；2026-11-05 加公務車、2026-12-07 加工作日誌）；每個都對到 ADMIN_ROUTES 裡一條帶 module 的路由。 */
 export const ADMIN_MODULES: readonly AdminModuleDef[] = [
   {
     key: "recruitment",
@@ -649,6 +661,13 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
     desc: "車輛主檔、預約、取還車紀錄、保養與到期提醒；關閉時後台與員工端的公務車頁面一併隱藏",
     href: "/admin/vehicles",
     section: "settings",
+  },
+  {
+    key: "worklog",
+    label: "工作日誌",
+    desc: "員工下班打卡時提醒寫工作日誌、週一提醒填每週計畫；缺寫連續逾 2 日自動建面談紀錄。關閉時後台與員工端的工作日誌一併隱藏",
+    href: "/admin/punch-records?view=worklog",
+    section: "attendance",
   },
 ];
 
@@ -802,6 +821,28 @@ export function resolveAdminPath(pathname: string): ResolvedAdminRoute {
   };
 }
 
+/**
+ * 帶 query 的分頁（href 含「?」，例如工作日誌 /admin/punch-records?view=worklog）：pathname 相同、
+ * 而且 href 的每個 query 參數都與目前網址相符時，回傳那個分頁；否則 null（照 resolveAdminPath 的結果）。
+ * AdminShell 用它決定分頁列哪個亮、頁首標題與說明。路由表本身只比 pathname，所以這類分頁的路由永遠解析成同路徑的主分頁。
+ */
+export function queryTabFor(section: AdminSectionKey, pathname: string, search: string | URLSearchParams | null | undefined): AdminTab | null {
+  const path = normalizeAdminPath(pathname);
+  const current = search instanceof URLSearchParams ? search : new URLSearchParams(search ?? "");
+  for (const tab of ADMIN_TABS[section] ?? []) {
+    const q = tab.href.indexOf("?");
+    if (q < 0) continue;
+    if (normalizeAdminPath(tab.href.slice(0, q)) !== path) continue;
+    const want = new URLSearchParams(tab.href.slice(q + 1));
+    let ok = true;
+    want.forEach((value, key) => {
+      if (current.get(key) !== value) ok = false;
+    });
+    if (ok) return tab;
+  }
+  return null;
+}
+
 /** pathname 所屬分區（未知路徑＝首頁）。 */
 export function sectionForPath(pathname: string): AdminSection {
   const key = resolveAdminPath(pathname).section;
@@ -815,10 +856,11 @@ export function parentPathFor(pathname: string): string | null {
 
 /* ---------------------------------------------------------- 模組開關 --- */
 
-/** 沒有 module key（一般分頁）→ 永遠啟用；有 key → 必須明確為 true。 */
+/** 沒有 module key（一般分頁）→ 永遠啟用；有 key → 必須明確為 true（預設開的模組例外：沒設定＝開）。 */
 export function isModuleEnabled(modules: AdminModulesConfig | null | undefined, key?: AdminModuleKey): boolean {
   if (!key) return true;
-  return modules?.[key] === true;
+  // 預設開的模組（工作日誌，2026-12-07）：沒設定＝開，明確 false 才關（lib/ess-tabs.ts DEFAULT_ON_MODULES）。
+  return moduleValueEnabled(key, modules?.[key]);
 }
 
 /** 從 tenants.features 讀 adminModules：只收認得的 key 且值是 boolean，其餘忽略；沒有／格式不對 → {}。 */

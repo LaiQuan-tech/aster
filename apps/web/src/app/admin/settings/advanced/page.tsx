@@ -36,6 +36,7 @@ import {
   ADMIN_MODULES,
   ADMIN_SECTIONS,
   adminModulesOf,
+  isModuleEnabled,
   configurableTabsForRole,
   nextRoleTabs,
   roleNavOf,
@@ -183,7 +184,8 @@ export default function AdvancedFeaturesPage() {
           <ul className="mt-2 divide-y divide-gray-100">
             {ADMIN_MODULES.map((m) => {
               const id = `advanced-module-${m.key}`;
-              const checked = modules?.[m.key] === true;
+              // 預設開的模組（工作日誌）沒設定＝勾著；見 isModuleEnabled。
+              const checked = isModuleEnabled(modules, m.key);
               return (
                 <li key={m.key} className="flex items-start gap-3 py-3">
                   <input

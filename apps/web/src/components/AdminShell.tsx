@@ -29,7 +29,7 @@
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Me } from "@/lib/admin-api";
 import { useEssState } from "@/lib/ess-state";
 import {
@@ -39,6 +39,7 @@ import {
   canSeeGroupFinancialsOf,
   isModuleEnabled,
   offLimitsCopy,
+  queryTabFor,
   resolveAdminPath,
   roleNavOf,
   sectionsForRole,
@@ -340,6 +341,13 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const resolved = resolveAdminPath(pathname);
+  // 帶 query 的分頁（工作日誌 /admin/punch-records?view=worklog，2026-12-07）：分頁列亮它、頁首用它的標題與說明。
+  // AdminShell 只在 AdminGate 拿到 /me 之後才渲染（不會在預渲染時呼叫），不需另包 Suspense。
+  const searchParams = useSearchParams();
+  const queryTab = queryTabFor(resolved.section, pathname, searchParams?.toString() ?? "");
+  const activeTabKey = queryTab?.key ?? resolved.tab;
+  const pageTitle = queryTab ? (queryTab.title ?? queryTab.label) : resolved.title;
+  const pageDesc = queryTab ? queryTab.desc : resolved.desc;
   const modules = adminModulesOf(state.features);
   // W4：角色範圍。roleNav 為 null＝不限縮（HR／平台管理員與其他角色）。
   const roleNav = roleNavOf(me.role, state.features);
@@ -347,7 +355,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   // 集團財務頁（獎金分潤）只給老闆／platform_admin／授權 HR（/me.canSeeGroupFinancials，2026-10-26）。
   // 集團總覽 2026-10-27 起移到首頁、只給在職 platform_admin（/me.canSeeGroupOverview），不在導覽裡。
   const canSeeGroupFinancials = canSeeGroupFinancialsOf(me);
-  const tabs = tabsForSection(resolved.section, modules, { includeTab: resolved.tab, roleNav, canSeeGroupFinancials });
+  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials });
   const allowedTabKeys = roleNav?.tabs[resolved.section]
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
     : null;
@@ -453,7 +461,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                 className={`min-w-0 flex-1 truncate text-center text-base font-semibold ${isHome ? "" : "text-gray-800"}`}
                 style={isHome ? { color: "var(--brand)" } : undefined}
               >
-                {isHome ? appName : resolved.title}
+                {isHome ? appName : pageTitle}
               </h1>
               <Link href="/ess" className="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium" style={BRAND_OUTLINE}>
                 員工端
@@ -461,7 +469,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
             </div>
             {tabs.length >= 2 && (
               <div className="px-3 pb-2">
-                <TabBar tabs={tabs} activeKey={resolved.tab} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
+                <TabBar tabs={tabs} activeKey={activeTabKey} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
               </div>
             )}
             {subTabs.length > 0 && (
@@ -496,11 +504,11 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                         <BackLink href={resolved.parentPath} label={backLabel} />
                       </div>
                     )}
-                    <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{resolved.title}</h1>
-                    {resolved.desc && <p className="mt-1 text-[15px] text-gray-500">{resolved.desc}</p>}
+                    <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{pageTitle}</h1>
+                    {pageDesc && <p className="mt-1 text-[15px] text-gray-500">{pageDesc}</p>}
                     {tabs.length >= 2 && (
                       <div className="mt-4">
-                        <TabBar tabs={tabs} activeKey={resolved.tab} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
+                        <TabBar tabs={tabs} activeKey={activeTabKey} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
                       </div>
                     )}
                     {subTabs.length > 0 && <SubTabBar subTabs={subTabs} activeKey={resolved.sub} />}
