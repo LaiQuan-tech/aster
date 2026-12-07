@@ -8,6 +8,8 @@ import {
   formToLogBody,
   isDailyPrompt,
   isLogBodyEmpty,
+  isWorklogUnavailable,
+  worklogSaveErrorText,
   itemProjectLabel,
   logFlags,
   logToForm,
@@ -203,5 +205,28 @@ describe("missingStats（後台缺寫統計）", () => {
       ["b", 2, 2],
       ["a", 1, 0],
     ]);
+  });
+});
+
+describe("isWorklogUnavailable／worklogSaveErrorText（錯誤碼）", () => {
+  const err = (status: number, code?: string) => Object.assign(new Error(`[${status}] ${code ?? ""}`), { status, code });
+  it("404、403 module_disabled、503 worklog_not_migrated → 尚未開放（安靜處理）；其他不算", () => {
+    expect(isWorklogUnavailable(err(404))).toBe(true);
+    expect(isWorklogUnavailable(err(403, "module_disabled"))).toBe(true);
+    expect(isWorklogUnavailable(err(503, "worklog_not_migrated"))).toBe(true);
+    expect(isWorklogUnavailable(err(403, "forbidden"))).toBe(false);
+    expect(isWorklogUnavailable(err(503, "service_unavailable"))).toBe(false);
+    expect(isWorklogUnavailable(err(500))).toBe(false);
+    expect(isWorklogUnavailable(null)).toBe(false);
+  });
+  it("新錯誤碼轉中文；不認得 → fallback", () => {
+    expect(worklogSaveErrorText("invalid_project", "x")).toContain("專案");
+    expect(worklogSaveErrorText("invalid_range", "x")).toContain("區間");
+    expect(worklogSaveErrorText("interview_closed", "x")).toContain("已結案");
+    expect(worklogSaveErrorText("own_interview", "x")).toContain("自己");
+    expect(worklogSaveErrorText("module_disabled", "x")).toBe("工作日誌功能尚未開放");
+    expect(worklogSaveErrorText("worklog_not_migrated", "x")).toBe("工作日誌功能尚未開放");
+    expect(worklogSaveErrorText("what", "fallback")).toBe("fallback");
+    expect(worklogSaveErrorText(undefined, "fallback")).toBe("fallback");
   });
 });

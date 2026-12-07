@@ -96,7 +96,7 @@ export function WorklogPromptPanel({
       onNotify("已記錄：明早請至主管辦公室填寫，主管會收到通知");
       onClose();
     } catch (err) {
-      fail(apiErrorMessage(err, "送出失敗，請稍後再試"));
+      fail(worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "送出失敗，請稍後再試")));
     } finally {
       setBusy(false);
     }

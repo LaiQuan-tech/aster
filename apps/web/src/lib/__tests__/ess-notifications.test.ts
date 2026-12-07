@@ -223,3 +223,13 @@ describe("notificationLink — 公務車（2026-11-05）", () => {
     expect(TYPE_LABEL.vehicle_booking_cancelled).toBe("用車取消");
   });
 });
+
+describe("工作日誌通知類型（2026-12-07）", () => {
+  it("worklog_reminder／worklog_interview 有中文標籤與連結", () => {
+    expect(typeLabel("worklog_reminder")).toBe("工作日誌提醒");
+    expect(typeLabel("worklog_interview")).toBe("工作日誌面談");
+    expect(TYPE_LABEL.worklog_reminder).toBe("工作日誌提醒");
+    expect(notificationLink({ type: "worklog_reminder", payload: {} } as unknown as NotificationItem)).toBe("/ess/worklog");
+    expect(notificationLink({ type: "worklog_interview", payload: {} } as unknown as NotificationItem)).toBe("/admin/punch-records?view=worklog");
+  });
+});

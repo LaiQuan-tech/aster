@@ -7,7 +7,8 @@
  *   分頁「每週計畫」：可切換週；專案列從「我的專案」選（代號＋名稱），每列多條工作事項（可勾完成）；
  *     另有待辦清單（文字＋可選到期日＋勾選）；儲存走 PUT /my/work-plans/:weekStart。
  * 網址：`?tab=plan` 直接開每週計畫（打卡提示的「現在填寫」）、`&week=YYYY-MM-DD` 指定週；`?date=YYYY-MM-DD` 直接開那天的補寫。
- * 模組未開時 EssShell 直接顯示 GatePanel（lib/ess-tabs.ts）；API 404（後端未上線）時頁面只顯示「尚未開放」。
+ * 模組未開時 EssShell 直接顯示 GatePanel（lib/ess-tabs.ts）；API 404（後端未上線）、403 module_disabled、
+ * 503 worklog_not_migrated 時頁面只顯示「尚未開放」（isWorklogUnavailable）。
  */
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -32,6 +33,7 @@ import {
   cleanPlan,
   formToLogBody,
   isDateKey,
+  isWorklogUnavailable,
   isLogBodyEmpty,
   itemProjectLabel,
   logFlags,
@@ -57,9 +59,6 @@ const TABS: { value: Tab; label: string }[] = [
 ];
 const DAYS = 30;
 
-function isNotFound(err: unknown): boolean {
-  return (err as ApiError)?.status === 404;
-}
 
 export default function WorklogPage() {
   return (
@@ -122,8 +121,8 @@ function DailyTab({ projects, openDate }: { projects: WorklogProject[]; openDate
       const res = await getMyWorklogs(from, today);
       setRows(buildDailyRows(res.logs ?? [], res.requiredDates ?? []));
     } catch (err) {
-      if (isNotFound(err)) setUnavailable(true);
-      else setError(apiErrorMessage(err, "載入失敗"));
+      if (isWorklogUnavailable(err)) setUnavailable(true);
+      else setError(worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "載入失敗")));
     }
   }, [from, today]);
 
@@ -317,8 +316,8 @@ function PlanTab({ projects, initialWeek }: { projects: WorklogProject[]; initia
       setItems(res.plan?.project_items ?? []);
       setTodos(res.plan?.todos ?? []);
     } catch (err) {
-      if (isNotFound(err)) setUnavailable(true);
-      else setError(apiErrorMessage(err, "載入失敗"));
+      if (isWorklogUnavailable(err)) setUnavailable(true);
+      else setError(worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "載入失敗")));
       setPlan(null);
       setItems([]);
       setTodos([]);

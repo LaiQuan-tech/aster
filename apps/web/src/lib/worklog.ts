@@ -229,7 +229,7 @@ export function isLogBodyEmpty(body: { content: string; items: readonly WorkLogI
   return !body.content.trim() && body.items.length === 0;
 }
 
-/** PUT 失敗的錯誤碼 → 中文。 */
+/** 工作日誌 API 的錯誤碼 → 中文（PUT／PATCH／查詢失敗共用）。不認得的碼 → fallback。 */
 export function worklogSaveErrorText(code: string | undefined | null, fallback: string): string {
   switch (code) {
     case "future_date":
@@ -238,9 +238,36 @@ export function worklogSaveErrorText(code: string | undefined | null, fallback: 
       return "請至少寫一項工作內容";
     case "invalid_week_start":
       return "週次不正確，請重新選擇";
+    case "invalid_project":
+      return "選的專案不在你的專案清單裡，請重新選擇";
+    case "invalid_range":
+      return "日期區間不正確或太長，請縮短區間";
+    case "interview_closed":
+      return "這筆面談已結案，不能再修改";
+    case "own_interview":
+      return "不能處理自己的面談紀錄，請由其他主管處理";
+    case "module_disabled":
+    case "worklog_not_migrated":
+      return "工作日誌功能尚未開放";
     default:
       return fallback;
   }
+}
+
+/**
+ * 「功能尚未開放」類的錯誤：一律安靜處理（頁面顯示「尚未開放」、首頁卡不顯示），不當成載入失敗。
+ *   - 404：後端還沒有這支端點；
+ *   - 403 module_disabled：租戶把工作日誌模組關了；
+ *   - 503 worklog_not_migrated：資料表還沒建（migration 未套）。
+ * 其他 403（例如非主管看後台）不算，照常顯示權限錯誤。
+ */
+export function isWorklogUnavailable(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const { status, code } = err as { status?: number; code?: string };
+  if (status === 404) return true;
+  if (status === 403 && code === "module_disabled") return true;
+  if (status === 503 && code === "worklog_not_migrated") return true;
+  return false;
 }
 
 /* -------------------------------------------------------- 每週計畫 --- */

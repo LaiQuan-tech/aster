@@ -14,6 +14,7 @@ import {
   INTERVIEW_TRIGGER_LABEL,
   fromDateTimeLocal,
   hasLogContent,
+  isWorklogUnavailable,
   itemProjectLabel,
   logFlags,
   logSummary,
@@ -21,6 +22,7 @@ import {
   mondayOf,
   projectLabel,
   toDateTimeLocal,
+  worklogSaveErrorText,
   type WorkLog,
   type WorkPlan,
   type WorklogInterview,
@@ -50,10 +52,16 @@ const SUBS: { value: Sub; label: string }[] = [
   { value: "interviews", label: "面談紀錄" },
 ];
 
-function errText(err: unknown): string {
-  if ((err as ApiError)?.status === 404) return "工作日誌功能尚未開放（後端尚未上線）";
-  if ((err as ApiError)?.status === 403) return "你沒有權限查看工作日誌";
-  return apiErrorMessage(err, "載入失敗");
+/** 「尚未開放」（404／403 module_disabled／503 worklog_not_migrated）安靜顯示，不當錯誤；其他錯誤碼轉中文。 */
+function errText(err: unknown): { text: string; quiet: boolean } {
+  if (isWorklogUnavailable(err)) return { text: "工作日誌功能尚未開放", quiet: true };
+  if ((err as ApiError)?.status === 403 && (err as ApiError)?.code !== "own_interview") return { text: "你沒有權限查看工作日誌", quiet: false };
+  return { text: worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "載入失敗")), quiet: false };
+}
+
+/** 錯誤區塊：尚未開放用灰字 Empty，其他用紅字 ErrorText。 */
+function LoadError({ error }: { error: { text: string; quiet: boolean } }) {
+  return error.quiet ? <Empty>{error.text}</Empty> : <ErrorText>{error.text}</ErrorText>;
 }
 
 function empLabel(r: { employee_code?: string | null; employee_name?: string | null }): string {
@@ -96,7 +104,7 @@ function LogsPanel({ employees, departments }: { employees: Employee[]; departme
   const [empId, setEmpId] = useState("");
   const [rows, setRows] = useState<AdminWorklogRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -164,7 +172,7 @@ function LogsPanel({ employees, departments }: { employees: Employee[]; departme
 
       {error ? (
         <Card>
-          <ErrorText>{error}</ErrorText>
+          <LoadError error={error} />
         </Card>
       ) : loading ? (
         <Card>
@@ -289,7 +297,7 @@ function PlansPanel({ departments }: { departments: Department[] }) {
   const [deptId, setDeptId] = useState("");
   const [rows, setRows] = useState<AdminWorkPlanRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -348,7 +356,7 @@ function PlansPanel({ departments }: { departments: Department[] }) {
       </Card>
       <Card>
         {error ? (
-          <ErrorText>{error}</ErrorText>
+          <LoadError error={error} />
         ) : loading ? (
           <Empty>載入中…</Empty>
         ) : listed.length === 0 ? (
@@ -485,7 +493,7 @@ function InterviewsPanel({ employees }: { employees: Employee[] }) {
   const [status, setStatus] = useState<"" | WorklogInterview["status"]>("pending");
   const [items, setItems] = useState<WorklogInterview[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [editing, setEditing] = useState<WorklogInterview | null>(null);
 
   const load = useCallback(async () => {
@@ -527,7 +535,7 @@ function InterviewsPanel({ employees }: { employees: Employee[] }) {
       </Card>
       <Card>
         {error ? (
-          <ErrorText>{error}</ErrorText>
+          <LoadError error={error} />
         ) : loading ? (
           <Empty>載入中…</Empty>
         ) : items.length === 0 ? (
@@ -623,7 +631,7 @@ function InterviewSheet({
       toast.show("面談紀錄已更新", "success");
       onSaved(res.interview);
     } catch (err) {
-      setError(apiErrorMessage(err, "儲存失敗"));
+      setError(worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "儲存失敗")));
     } finally {
       setBusy(false);
     }
