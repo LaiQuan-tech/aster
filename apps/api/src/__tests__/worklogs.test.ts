@@ -12,7 +12,7 @@ import { internalCronRouter } from "../routes/internal-cron.js"
 import { tabsForRoute, essTabsFor } from "../middleware/ess-tab-guard.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
-import { dailyMissing, mondayOf, pickWorklogPrompt, weeklyStateOf } from "../services/worklog-status.js"
+import { dailyMissing, mondayOf, pairOutWorkDate, pickWorklogPrompt, weeklyStateOf } from "../services/worklog-status.js"
 import { RACE_CANCEL_NOTE, resolveInterviewRace, toInterview } from "../services/worklog-store.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -698,6 +698,66 @@ describe("跨午夜下班：日誌日期＝配對的上班卡那天", () => {
     const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
     expect(res.body.worklogPrompt).toBeNull()
     expect(res.body.worklogPrompts).toEqual([])
+  })
+})
+
+describe("跨午夜下班：日誌專用 24 小時配對（不受打卡 16 小時／06:00 規則影響）", () => {
+  beforeEach(() => {
+    fake.db.work_plans = [{ id: "wp", tenant_id: TENANT_ID, employee_id: EMP, week_start: "2026-11-30", project_items: [], todos: [] }]
+    seedDay(EMP, "2026-12-02")
+    seedLog(EMP, "2026-12-02")
+  })
+  const TODAY_D = [{ kind: "daily_today", dates: ["2026-12-03"], weekStart: null, mustChoose: false }]
+
+  for (const [inAt, outAt, getAt] of [
+    ["09:00:10", "01:00:30", "06:30"],
+    ["08:30", "01:00", "07:00"],
+    ["23:00", "07:00", "07:30"],
+  ] as const) {
+    it(`D ${inAt} 上班、D+1 ${outAt} 下班 → 只有 D 的 daily_today；GET /punch/today（D+1 ${getAt}）一致`, async () => {
+      seedPunch(EMP, "2026-12-03", "in", inAt)
+      setNow("2026-12-04", outAt)
+      const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+      expect(res.status).toBe(201)
+      expect(res.body.worklogPrompts).toEqual(TODAY_D)
+      expect(res.body.worklogPrompt).toEqual(TODAY_D[0])
+
+      setNow("2026-12-04", getAt)
+      const today = await as(TOKENS.emp).get("/punch/today")
+      expect(today.status).toBe(200)
+      expect(today.body.worklogPrompts).toEqual(TODAY_D)
+    })
+  }
+
+  it("工作日當天沒有上班卡（忘打上班卡就下班）→ 不產生 daily_today", async () => {
+    seedDay(EMP, "2026-12-03")
+    seedLog(EMP, "2026-12-03")
+    setNow("2026-12-04", "17:00")
+    const res = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(res.status).toBe(201)
+    expect(res.body.worklogPrompts).toEqual([])
+  })
+
+  it("pickWorklogPrompt：todayRequired=false → 不給 daily_today", () => {
+    const base = { punchType: "out" as const, today: "2026-12-04", missingDates: [], todayLogged: false, weekStart: "2026-11-30", weeklyRequired: false, weeklySubmitted: false }
+    expect(pickWorklogPrompt({ ...base, todayRequired: false })).toBeNull()
+    expect(pickWorklogPrompt(base)?.kind).toBe("daily_today")
+  })
+
+  it("pairOutWorkDate：最後一張是未配對上班卡才算它那天；超過 24 小時或最後是下班卡 → 下班卡那天", () => {
+    const out = new Date(tpe("2026-12-04", "01:00:30"))
+    expect(pairOutWorkDate([{ type: "in", punch_at: tpe("2026-12-03", "09:00:10") }], out, "Asia/Taipei")).toBe("2026-12-03")
+    expect(pairOutWorkDate([{ type: "in", punch_at: tpe("2026-12-03", "01:00") }], out, "Asia/Taipei")).toBe("2026-12-04")
+    expect(
+      pairOutWorkDate(
+        [
+          { type: "in", punch_at: tpe("2026-12-03", "20:00") },
+          { type: "out", punch_at: tpe("2026-12-03", "23:00") },
+        ],
+        out,
+        "Asia/Taipei",
+      ),
+    ).toBe("2026-12-04")
   })
 })
 

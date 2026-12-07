@@ -32,7 +32,7 @@ import {
 } from "../services/late-reports.js"
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
-import { worklogPromptsForPunch } from "../services/worklog-status.js"
+import { worklogOutWorkDate, worklogPromptsForPunch } from "../services/worklog-status.js"
 import type { WorklogPrompt } from "@hr/rules"
 
 export const punchRouter = Router()
@@ -193,52 +193,47 @@ async function worklogPromptField(
 }
 
 /**
- * 下班卡所屬的工作日（2026-12-07 驗收：跨午夜下班）：今天（租戶時區）在這張卡之前已有 in／out → 今天；
- * 今天還沒有 → 沿用 services/punch-carry-over.ts 的配對，前一天還開著的上班卡那天；都沒有 → 今天。
- * 查詢失敗記 warn、退回今天（連今天都算不出來 → undefined＝由提示計算自己取今天）；絕不丟出（打卡已寫入）。
+ * 下班卡所屬的工作日（2026-12-07 驗收：跨午夜下班）：日誌專用配對（services/worklog-status.ts
+ * worklogOutWorkDate）——24 小時內最後一張還沒配到下班卡的上班卡那天；沒有 → 下班卡自己那天。
+ * 不用 punch-carry-over 的 16 小時／06:00 規則（那是管打卡本身的）。查詢失敗記 warn、回 undefined
+ * （＝提示計算自己取今天）；絕不丟出（打卡已寫入）。
  */
-async function outPunchWorkDate(tenantId: string, employeeId: string, now: Date): Promise<string | undefined> {
-  let today: string | undefined
+async function outPunchWorkDate(tenantId: string, employeeId: string, outAt: Date): Promise<string | undefined> {
   try {
-    const win = await todayWindow(tenantId)
-    today = win.today
-    const start = win.start
-    const { data: prior, error } = await supabaseAdmin
-      .from("punch_records")
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .eq("employee_id", employeeId)
-      .in("type", ["in", "out"])
-      .gte("punch_at", start)
-      .lt("punch_at", now.toISOString())
-      .limit(1)
-      .maybeSingle()
-    if (error) throw new Error(error.message)
-    if (prior) return today
-    const carried = await findCarryOverIn({ tenantId, employeeId, todayStartIso: start, today, now, cols: "id, type, punch_at" })
-    if (carried && typeof carried.punch_at === "string") return localDateKey(carried.punch_at, await getTenantTimezone(tenantId))
+    return await worklogOutWorkDate({ tenantId, employeeId, outAt })
   } catch (err) {
     logger.warn({ err, tenantId, employeeId }, "worklog: out-punch work date lookup failed — using today")
+    return undefined
   }
-  return today
+}
+
+/** 剛寫入那張卡的時間（DB 預設 now()，可能跟伺服器時鐘差幾毫秒）；取不到 → `fallback`。用它配對才不會配到自己。 */
+function punchAtOf(row: unknown, fallback: Date): Date {
+  const at = row && typeof row === "object" ? (row as { punch_at?: unknown }).punch_at : undefined
+  const d = typeof at === "string" ? new Date(at) : null
+  return d && !Number.isNaN(d.getTime()) ? d : fallback
 }
 
 /**
  * GET /punch/today 的提示依據：最後一張 in／out（含跨午夜帶過來、標 carry_over 的那張）。
- * 上班卡 → 它那天；下班卡 → 它前面最近一張上班卡那天（沒有＝今天）。沒有 in／out → null（不算提示）。
+ * 上班卡 → 它那天；下班卡 → 跟 POST 同一套配對（outPunchWorkDate，以那張下班卡的時間配）。
+ * 沒有 in／out → null（不算提示）。
  */
-function todayPromptBasis(
+async function todayPromptBasis(
+  tenantId: string,
+  employeeId: string,
   records: Array<Record<string, unknown>>,
   today: string,
-  tz: string,
-): { type: "in" | "out"; workDate: string } | null {
+): Promise<{ type: "in" | "out"; workDate: string | undefined } | null> {
   const work = records.filter((r) => r.type === "in" || r.type === "out")
   const last = work[work.length - 1]
   if (!last) return null
-  const dateOf = (r: Record<string, unknown>) => (typeof r.punch_at === "string" ? localDateKey(r.punch_at, tz) : today)
-  if (last.type === "in") return { type: "in", workDate: dateOf(last) }
-  const pairedIn = [...work.slice(0, -1)].reverse().find((r) => r.type === "in")
-  return { type: "out", workDate: pairedIn ? dateOf(pairedIn) : today }
+  const at = typeof last.punch_at === "string" ? new Date(last.punch_at) : null
+  if (last.type === "in") {
+    return { type: "in", workDate: at && !Number.isNaN(at.getTime()) ? localDateKey(last.punch_at as string, await getTenantTimezone(tenantId)) : today }
+  }
+  if (!at || Number.isNaN(at.getTime())) return { type: "out", workDate: today }
+  return { type: "out", workDate: await outPunchWorkDate(tenantId, employeeId, at) }
 }
 
 /** 打卡冪等去重往回找多久（2026-10-26）：逾時重送通常在幾十秒內；唯一索引另外保證同一個 id 永遠只有一筆。 */
@@ -594,7 +589,7 @@ punchRouter.post(
       // 工作日誌提示（2026-12-07）：上班卡→補寫提醒；下班卡→今日日誌／最後機會／每週計畫。失敗＝不帶欄位，照回 201。
       const worklog =
         resolvedType === "out"
-          ? await worklogPromptField(tenantId, self.id, resolvedType, now, await outPunchWorkDate(tenantId, self.id, now))
+          ? await worklogPromptField(tenantId, self.id, resolvedType, now, await outPunchWorkDate(tenantId, self.id, punchAtOf(data, now)))
           : await worklogPromptField(tenantId, self.id, resolvedType, now)
 
       res.status(201).json(
@@ -689,7 +684,7 @@ punchRouter.get(
       }
       // 工作日誌提示（2026-12-07）：依最後一張 in／out 卡（含跨午夜帶過來的那張；下班卡算配對上班卡那天），
       // 讓首頁重新整理後還找得到剛才關掉的提示。沒有 in／out → 不算。失敗＝不帶欄位。
-      const basis = todayPromptBasis(records as Array<Record<string, unknown>>, today, await getTenantTimezone(tenantId))
+      const basis = await todayPromptBasis(tenantId, self.id, records as Array<Record<string, unknown>>, today)
       const worklog = basis ? await worklogPromptField(tenantId, self.id, basis.type, new Date(), basis.workDate) : {}
       res.status(200).json({ records, status, dinnerPrompt, ...worklog })
     } catch (err) {

@@ -98,6 +98,11 @@ export function pickWorklogPrompts(input: {
   weeklySubmitted: boolean
   excludeDates?: Iterable<DateKey>
   weeklyCovered?: boolean
+  /**
+   * 工作日當天有沒有上班卡（2026-12-07 驗收）：false → 不產生 daily_today（例如忘了打上班卡、
+   * 或跨午夜的重複下班卡落到隔天）。省略＝true（相容）。
+   */
+  todayRequired?: boolean
 }): WorklogPrompt[] {
   const excluded = new Set(input.excludeDates ?? [])
   const missing = input.missingDates.filter((d) => !excluded.has(d))
@@ -113,7 +118,7 @@ export function pickWorklogPrompts(input: {
         : { kind: "weekly_last_chance", dates: [], weekStart: input.weekStart, mustChoose: true },
     )
   }
-  if (!input.todayLogged && !excluded.has(input.today)) {
+  if (input.todayRequired !== false && !input.todayLogged && !excluded.has(input.today)) {
     candidates.push({ kind: "daily_today", dates: [input.today], weekStart: null, mustChoose: false })
   }
   return sortWorklogPrompts(candidates)
@@ -248,6 +253,8 @@ interface WorklogSnapshot {
   missingDates: DateKey[]
   consecutiveMissing: number
   todayLogged: boolean
+  /** 工作日當天有上班卡。 */
+  todayRequired: boolean
   weeklyRequired: boolean
   weeklySubmitted: boolean
   open: OpenInterviewRow[]
@@ -277,6 +284,7 @@ async function snapshotFor(tenantId: string, employeeId: string, now: Date, work
     missingDates,
     consecutiveMissing,
     todayLogged: loggedDates.has(today),
+    todayRequired: requiredDates.has(today),
     weeklyRequired: Array.from(requiredDates).some((d) => d >= weekStart && d <= today),
     weeklySubmitted: submitted,
     open,
@@ -333,10 +341,56 @@ export async function worklogPromptsForPunch(input: {
     today: s.today,
     missingDates: s.missingDates,
     todayLogged: s.todayLogged,
+    todayRequired: s.todayRequired,
     weekStart: s.weekStart,
     weeklyRequired: s.weeklyRequired,
     weeklySubmitted: s.weeklySubmitted,
     excludeDates: covered.dates,
     weeklyCovered: covered.weeks.has(s.weekStart),
   })
+}
+
+/**
+ * 日誌專用的下班卡配對上限（2026-12-07 驗收）：往回最多找 24 小時。刻意不共用 punch-guard 的
+ * CARRY_OVER_MAX_MS（16 小時，管打卡本身能不能接著打下班卡）——日誌只是要知道這張下班卡算哪一天，
+ * 09:00 上班、隔天 01:00 下班這種長班也要算回上班那天。
+ */
+export const WORKLOG_OUT_PAIR_MAX_MS = 24 * 60 * 60_000
+
+/**
+ * 純函式：`outAt` 這張下班卡所屬的工作日。`prior`＝同員工在 (outAt − 24h, outAt) 的 in／out 卡（順序不拘、
+ * 不含這張下班卡本身）。最後一張若是上班卡（＝還沒配到下班卡）→ 它那天；最後一張是下班卡、或 24 小時內沒有卡
+ * → 下班卡自己那天（工作日當天沒有上班卡 → pickWorklogPrompts 不會產生 daily_today）。
+ */
+export function pairOutWorkDate(
+  prior: ReadonlyArray<{ type: string; punch_at: string }>,
+  outAt: Date,
+  tz: string,
+): DateKey {
+  const outMs = outAt.getTime()
+  let last: { type: string; ms: number; punch_at: string } | null = null
+  for (const r of prior) {
+    if (r.type !== "in" && r.type !== "out") continue
+    const ms = Date.parse(r.punch_at)
+    if (!Number.isFinite(ms) || ms >= outMs || outMs - ms > WORKLOG_OUT_PAIR_MAX_MS) continue
+    if (!last || ms > last.ms || (ms === last.ms && r.type === "out")) last = { type: r.type, ms, punch_at: r.punch_at }
+  }
+  if (last && last.type === "in") return localDateKey(last.punch_at, tz)
+  return localDateKey(outAt.toISOString(), tz)
+}
+
+/** 查 DB 版：撈 outAt 前 24 小時的 in／out，交給 pairOutWorkDate。查詢失敗丟出（呼叫端吞掉）。 */
+export async function worklogOutWorkDate(input: { tenantId: string; employeeId: string; outAt: Date }): Promise<DateKey> {
+  const tz = await getTenantTimezone(input.tenantId)
+  const { data, error } = await supabaseAdmin
+    .from("punch_records")
+    .select("type, punch_at")
+    .eq("tenant_id", input.tenantId)
+    .eq("employee_id", input.employeeId)
+    .in("type", ["in", "out"])
+    .gte("punch_at", new Date(input.outAt.getTime() - WORKLOG_OUT_PAIR_MAX_MS).toISOString())
+    .lt("punch_at", input.outAt.toISOString())
+    .order("punch_at", { ascending: true })
+  if (error) throw new Error(`worklog (pair out): ${error.message}`)
+  return pairOutWorkDate((data ?? []) as Array<{ type: string; punch_at: string }>, input.outAt, tz)
 }
