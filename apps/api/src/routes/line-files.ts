@@ -11,6 +11,7 @@ import {
   retryPending,
   SyncAckMismatchError,
   SyncAckNotFoundError,
+  tokenFingerprint,
   tokenMatches,
   verifyLineSignature,
   type LineFilesConfig,
@@ -83,7 +84,9 @@ function syncAuth(req: Request, res: Response): LineFilesConfig | null {
   }
   const given = req.header("authorization")?.replace(/^Bearer\s+/i, "")
   if (!tokenMatches(given, expected)) {
-    res.status(401).json({ error: "unauthorized" })
+    // 排錯用（2026-12-08）：回伺服器端 token 的長度與指紋（sha256 前 8 碼），同步程式印出自己那串的，兩邊對照就知道
+    // 是沒重新部署、多貼了引號／空白，還是根本不同串。token 是 256 bit 亂數，8 碼雜湊前綴推不回原文，也幫不了暴力猜測。
+    res.status(401).json({ error: "unauthorized", expectedLength: expected.length, expectedFingerprint: tokenFingerprint(expected) })
     return null
   }
   return config

@@ -73,6 +73,11 @@ export function tokenMatches(given: string | undefined, expected: string): boole
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/** token 的指紋（sha256 前 8 碼）：排錯時兩邊對照用，不洩漏 token 本身。 */
+export function tokenFingerprint(token: string): string {
+  return createHash("sha256").update(token).digest("hex").slice(0, 8)
+}
+
 export interface LineFileEvent {
   messageId: string
   webhookEventId: string | null

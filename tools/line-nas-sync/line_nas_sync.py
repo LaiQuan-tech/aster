@@ -166,7 +166,18 @@ def main():
             if dry_run:
                 break
     except urllib.error.HTTPError as e:
-        log(f"aster 回 {e.code}：{e.read().decode('utf-8', 'replace')[:200]}")
+        body = e.read().decode("utf-8", "replace")
+        log(f"aster 回 {e.code}：{body[:200]}")
+        if e.code == 401:
+            # 兩邊 token 對照（只印長度與 sha256 前 8 碼，不印 token 本身）
+            mine = hashlib.sha256(cfg["token"].encode()).hexdigest()[:8]
+            log(f"這台的 token：長度 {len(cfg['token'])}、指紋 {mine}")
+            try:
+                server = json.loads(body)
+                log(f"伺服器的 token：長度 {server.get('expectedLength')}、指紋 {server.get('expectedFingerprint')}")
+            except ValueError:
+                pass
+            log("長度或指紋不一樣 ＝ 兩邊不是同一串（或 Vercel 還沒用新值重新部署）")
         return 1
     except urllib.error.URLError as e:
         log(f"連不到 aster：{e.reason}")
