@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { BottomSheet, Button, InlineError, Select, useToast } from "@/components/ess-ui";
 import { apiErrorMessage, type ApiError } from "@/lib/api-client";
 import { fmtDateWithWeekday } from "@/lib/ess-format";
@@ -216,8 +215,20 @@ export function WorklogPromptPanel({
   );
 }
 
-export function WorklogPromptSheet({ prompt, onClose }: { prompt: WorklogPrompt | null; onClose: () => void }) {
-  const router = useRouter();
+/**
+ * `onClose(opts)`：這個提示處理完。週計畫選「現在填寫」帶 `{ goPlan: true }`——導頁由首頁決定
+ * （lib/worklog.ts advancePromptQueue：佇列裡還有其他提示就先處理完，最後才導到週計畫頁）。
+ */
+export function WorklogPromptSheet({
+  prompt,
+  onClose,
+  hasMore = false,
+}: {
+  prompt: WorklogPrompt | null;
+  onClose: (opts?: { goPlan?: boolean }) => void;
+  /** 佇列裡還有其他提示（週計畫「現在填寫」時提示會先處理完其他提醒）。 */
+  hasMore?: boolean;
+}) {
   const toast = useToast();
   const [projects, setProjects] = useState<WorklogProject[]>([]);
   const [failed, setFailed] = useState(false);
@@ -245,18 +256,17 @@ export function WorklogPromptSheet({ prompt, onClose }: { prompt: WorklogPrompt 
 
   const closable = !prompt?.mustChoose || failed;
   return (
-    <BottomSheet open={prompt !== null} onClose={closable ? onClose : () => undefined} title={prompt ? promptTitle(prompt) : undefined}>
+    <BottomSheet open={prompt !== null} onClose={closable ? () => onClose() : () => undefined} title={prompt ? promptTitle(prompt) : undefined}>
       {prompt && (
         <WorklogPromptPanel
           // 換一個提示就重置對話框狀態
           key={`${prompt.kind}:${prompt.dates.join(",")}:${prompt.weekStart ?? ""}`}
           prompt={prompt}
           projects={projects}
-          onClose={onClose}
+          onClose={() => onClose()}
           onGoPlan={() => {
-            onClose();
-            const week = prompt.weekStart ? `&week=${prompt.weekStart}` : "";
-            router.push(`/ess/worklog?tab=plan${week}`);
+            if (hasMore) toast.show("先處理完其他提醒，接著會帶你去填每週計畫", "info");
+            onClose({ goPlan: true });
           }}
           onNotify={(msg) => toast.show(msg, "success")}
           onFailedChange={setFailed}

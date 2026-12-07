@@ -65,7 +65,7 @@ import { OvertimeCapCard } from "./_components/OvertimeCapCard";
 import { DutyTodayCard } from "./_components/DutyTodayCard";
 import { WorklogStatusCard } from "./_components/WorklogStatusCard";
 import { WorklogPromptSheet } from "./_components/WorklogPromptSheet";
-import { worklogPromptsOf, type WorklogPrompt } from "@/lib/worklog";
+import { advancePromptQueue, initialPromptQueue, worklogPromptsOf, type PromptQueueState } from "@/lib/worklog";
 
 /**
  * 打卡首頁 `/ess`：日期時鐘、大打卡鈕、今日上下班時間、本月加班累計（M1，WP1 填）、
@@ -692,7 +692,7 @@ export default function EssHome() {
    * 2026-12-07 打卡成功後的工作日誌／每週計畫提示佇列（POST /punch 201 的 worklogPrompts，最後機會在前；
    * 舊 API 只有 worklogPrompt）。一次顯示第一個，處理完換下一個；空＝不跳。
    */
-  const [worklogQueue, setWorklogQueue] = useState<WorklogPrompt[]>([]);
+  const [worklogQueue, setWorklogQueue] = useState<PromptQueueState>(() => initialPromptQueue([]));
   /** 寫完／選了主管辦公室後讓首頁提醒卡重抓。 */
   const [worklogRefresh, setWorklogRefresh] = useState(0);
   /** 今天的打卡紀錄；有待核准的上班補卡時多一張暫定上班卡（withPendingFixPunch，沒有 id）。 */
@@ -1024,9 +1024,9 @@ export default function EssHome() {
       setDinner(false);
       // 工作日誌提示（2026-12-07）：打卡已成功，這裡只是加跳一個對話框；解析不了就不跳，絕不影響上面的成功顯示。
       try {
-        setWorklogQueue(worklogPromptsOf(res));
+        setWorklogQueue(initialPromptQueue(worklogPromptsOf(res)));
       } catch {
-        setWorklogQueue([]);
+        setWorklogQueue(initialPromptQueue([]));
       }
       // 背景對齊不等它（2026-10-26）：以前在這裡 await，送出中（「打卡中…」disabled）要一直撐到這次重抓回來；
       // 打完卡馬上鎖螢幕、請求卡住，回到前景按鈕還是「打卡中…」，而回前景的對齊又因為送出中被跳過——
@@ -1312,10 +1312,14 @@ export default function EssHome() {
       <DutyTodayCard />
       <AnnouncementHint count={hintCount} />
       <WorklogPromptSheet
-        prompt={worklogQueue[0] ?? null}
-        onClose={() => {
-          setWorklogQueue((q) => q.slice(1));
+        prompt={worklogQueue.queue[0] ?? null}
+        hasMore={worklogQueue.queue.length > 1}
+        onClose={(opts) => {
+          // 週計畫「現在填寫」不馬上導頁：剩下的提示（含 mustChoose）先處理完，佇列空了才導到週計畫頁。
+          const next = advancePromptQueue(worklogQueue, opts);
+          setWorklogQueue(next.state);
           setWorklogRefresh((n) => n + 1);
+          if (next.navigate) router.push(next.navigate);
         }}
       />
       <LateReasonSheet

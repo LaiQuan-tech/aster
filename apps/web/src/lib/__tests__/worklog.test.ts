@@ -21,6 +21,9 @@ import {
   worklogCardLines,
   worklogPromptOf,
   worklogPromptsOf,
+  advancePromptQueue,
+  initialPromptQueue,
+  planHref,
   type WorkLog,
   type WorklogPrompt,
   type WorklogStatus,
@@ -250,5 +253,41 @@ describe("worklogPromptsOf（多個提示依序顯示）", () => {
   it("新錯誤碼 invalid_dates／invalid_week", () => {
     expect(worklogSaveErrorText("invalid_dates", "x")).toBe("選的日期不需要或已填寫日誌");
     expect(worklogSaveErrorText("invalid_week", "x")).toBe("只能為本週或上週申請");
+  });
+});
+
+describe("advancePromptQueue（週計畫「現在填寫」排到最後才導頁）", () => {
+  const weeklyLast: WorklogPrompt = { kind: "weekly_last_chance", dates: [], weekStart: "2026-12-07", mustChoose: true };
+  const dailyLast: WorklogPrompt = { kind: "daily_last_chance", dates: ["2026-12-07"], weekStart: null, mustChoose: true };
+  const dailyToday: WorklogPrompt = { kind: "daily_today", dates: ["2026-12-08"], weekStart: null, mustChoose: false };
+
+  it("週計畫選「現在填寫」但後面還有提示 → 不導頁、先顯示下一個；處理完最後一個才導到週計畫頁", () => {
+    let r = advancePromptQueue(initialPromptQueue([weeklyLast, dailyToday]), { goPlan: true });
+    expect(r.navigate).toBeNull();
+    expect(r.state.queue).toEqual([dailyToday]);
+    r = advancePromptQueue(r.state); // 稍後／送出
+    expect(r.navigate).toBe("/ess/worklog?tab=plan&week=2026-12-07");
+    expect(r.state).toEqual({ queue: [], planWeek: null });
+  });
+
+  it("週二：週計畫最後機會選「現在填寫」，daily_last_chance（mustChoose）必須先處理完才導頁", () => {
+    let r = advancePromptQueue(initialPromptQueue([dailyLast, weeklyLast]));
+    expect(r.navigate).toBeNull();
+    expect(r.state.queue[0]?.kind).toBe("weekly_last_chance");
+    // 順序反過來（週計畫先）也一樣：先留在首頁處理 daily_last_chance
+    r = advancePromptQueue(initialPromptQueue([weeklyLast, dailyLast]), { goPlan: true });
+    expect(r.navigate).toBeNull();
+    expect(r.state.queue).toEqual([dailyLast]);
+    expect(r.state.queue[0]?.mustChoose).toBe(true);
+    r = advancePromptQueue(r.state);
+    expect(r.navigate).toBe(planHref("2026-12-07"));
+  });
+
+  it("只有週計畫一個 → 馬上導頁；沒選現在填寫 → 不導頁", () => {
+    expect(advancePromptQueue(initialPromptQueue([weeklyLast]), { goPlan: true }).navigate).toBe("/ess/worklog?tab=plan&week=2026-12-07");
+    expect(advancePromptQueue(initialPromptQueue([weeklyLast, dailyToday])).state.planWeek).toBeNull();
+    expect(advancePromptQueue(initialPromptQueue([dailyToday])).navigate).toBeNull();
+    expect(advancePromptQueue(initialPromptQueue([])).navigate).toBeNull();
+    expect(planHref(null)).toBe("/ess/worklog?tab=plan");
   });
 });

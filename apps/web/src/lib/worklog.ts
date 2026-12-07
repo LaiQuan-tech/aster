@@ -396,3 +396,42 @@ export function fromDateTimeLocal(value: string): string | null {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
+
+/* ------------------------------------------------------ 提示佇列 --- */
+
+/**
+ * 打卡後提示佇列（首頁）：queue[0] 是正在顯示的提示；planWeek 非 null＝有週計畫選了「現在填寫」、
+ * 等其他提示處理完再導頁（值是 weekStart，未知時為 ""）。
+ *
+ * 2026-12-07 複驗：週計畫按「現在填寫」若馬上導到 /ess/worklog?tab=plan，佇列裡剩下的提示（daily_today、
+ * 週二的 daily_last_chance 這種 mustChoose）就不見了。所以改成把導頁排到最後：剩下的提示一個一個處理完，
+ * 佇列空了才導頁。
+ */
+export interface PromptQueueState {
+  queue: WorklogPrompt[];
+  planWeek: string | null;
+}
+
+export function initialPromptQueue(prompts: WorklogPrompt[]): PromptQueueState {
+  return { queue: prompts, planWeek: null };
+}
+
+/** 週計畫頁網址（帶週）。 */
+export function planHref(weekStart: string | null | undefined): string {
+  return `/ess/worklog?tab=plan${weekStart ? `&week=${weekStart}` : ""}`;
+}
+
+/**
+ * 目前顯示的提示處理完（送出／稍後／至主管辦公室；週計畫選「現在填寫」時 goPlan=true）→ 下一個狀態，
+ * 以及佇列清空時要導去的頁（只有之前有週計畫選了「現在填寫」才導）。
+ */
+export function advancePromptQueue(
+  state: PromptQueueState,
+  opts?: { goPlan?: boolean },
+): { state: PromptQueueState; navigate: string | null } {
+  const [head, ...rest] = state.queue;
+  let planWeek = state.planWeek;
+  if (opts?.goPlan && head) planWeek = head.weekStart ?? "";
+  if (rest.length > 0) return { state: { queue: rest, planWeek }, navigate: null };
+  return { state: { queue: [], planWeek: null }, navigate: planWeek !== null ? planHref(planWeek) : null };
+}
