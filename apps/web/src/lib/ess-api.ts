@@ -90,6 +90,8 @@ export interface PunchTodayResponse {
   dinnerPrompt?: DinnerPrompt | null;
   /** 2026-12-07 工作日誌／每週計畫提示（舊 API 沒有這欄）；讀取經 lib/worklog.ts 的 worklogPromptOf。 */
   worklogPrompt?: WorklogPrompt | null;
+  /** 依優先序的全部提示（最後機會在前；worklogPrompt＝第一個）。舊 API 沒有；讀取經 worklogPromptsOf。 */
+  worklogPrompts?: WorklogPrompt[];
 }
 
 export interface PunchResult {
@@ -121,6 +123,8 @@ export interface PunchResult {
    * 讀取一律經 lib/worklog.ts 的 worklogPromptOf（容忍缺欄位／kind 不認得）。
    */
   worklogPrompt?: WorklogPrompt | null;
+  /** 依優先序的全部提示（最後機會在前；worklogPrompt＝第一個）。舊 API 沒有；讀取經 worklogPromptsOf。 */
+  worklogPrompts?: WorklogPrompt[];
 }
 
 /**

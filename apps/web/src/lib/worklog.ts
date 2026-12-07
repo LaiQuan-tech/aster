@@ -57,7 +57,31 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function worklogPromptOf(res: unknown): WorklogPrompt | null {
   if (!res || typeof res !== "object") return null;
-  const raw = (res as { worklogPrompt?: unknown }).worklogPrompt;
+  return parsePrompt((res as { worklogPrompt?: unknown }).worklogPrompt);
+}
+
+/**
+ * 這次打卡要依序跳的提示（2026-12-07 追加）：新 API 帶 `worklogPrompts`（陣列，依優先序、最後機會在前）；
+ * 沒有這個陣列（舊 API）→ 退回只用 `worklogPrompt`。不合法的項目丟掉、重複的（同 kind＋日期＋週）只留第一個。
+ */
+export function worklogPromptsOf(res: unknown): WorklogPrompt[] {
+  if (!res || typeof res !== "object") return [];
+  const list = (res as { worklogPrompts?: unknown }).worklogPrompts;
+  const raw: unknown[] = Array.isArray(list) ? list : [(res as { worklogPrompt?: unknown }).worklogPrompt];
+  const seen = new Set<string>();
+  const out: WorklogPrompt[] = [];
+  for (const item of raw) {
+    const p = parsePrompt(item);
+    if (!p) continue;
+    const key = `${p.kind}|${p.dates.join(",")}|${p.weekStart ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+function parsePrompt(raw: unknown): WorklogPrompt | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Partial<WorklogPrompt>;
   if (typeof p.kind !== "string" || !PROMPT_KINDS.has(p.kind)) return null;
@@ -246,6 +270,10 @@ export function worklogSaveErrorText(code: string | undefined | null, fallback: 
       return "這筆面談已結案，不能再修改";
     case "own_interview":
       return "不能處理自己的面談紀錄，請由其他主管處理";
+    case "invalid_dates":
+      return "選的日期不需要或已填寫日誌";
+    case "invalid_week":
+      return "只能為本週或上週申請";
     case "module_disabled":
     case "worklog_not_migrated":
       return "工作日誌功能尚未開放";

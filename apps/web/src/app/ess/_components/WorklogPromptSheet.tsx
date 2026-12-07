@@ -33,6 +33,8 @@ import { WorkLogEditor } from "./WorkLogEditor";
  * 「現在填寫」：每日日誌在彈窗內直接寫（多列專案＋內容、總述），每週計畫導到 /ess/worklog?tab=plan。
  *
  * 打卡本身早已成功；這裡任何失敗只顯示在對話框內，不影響打卡結果的顯示。
+ * 一次打卡可能有好幾個提示（`worklogPrompts`，最後機會在前）：首頁排成佇列，這個對話框一次顯示一個，
+ * 處理完（送出／稍後／至主管辦公室）由 onClose 讓首頁換下一個。
  */
 
 export interface WorklogPromptApi {
@@ -47,6 +49,29 @@ const DEFAULT_API: WorklogPromptApi = {
       ? postWorklogOfficeVisit({ kind: "daily", dates: p.dates })
       : postWorklogOfficeVisit({ kind: "weekly", weekStart: p.weekStart ?? "" }),
 };
+
+export type SubmitDailyLogResult = { ok: true } | { ok: false; error: string; apiFailure: boolean };
+
+/**
+ * 彈窗「送出日誌」：先做本機檢查（沒有內容 → apiFailure=false，不呼叫 API），再 PUT。
+ * apiFailure=true 只有網路或 API 失敗——mustChoose 對話框只有這時才放行用 × 關閉（本機檢查失敗不算，
+ * 不然「最後機會」彈窗按一下空白送出就能直接關掉）。
+ */
+export async function submitDailyLog(input: {
+  form: LogFormValue;
+  projects: readonly WorklogProject[];
+  date: string;
+  save: WorklogPromptApi["save"];
+}): Promise<SubmitDailyLogResult> {
+  const body = formToLogBody(input.form, input.projects);
+  if (isLogBodyEmpty(body)) return { ok: false, error: "請至少寫一項工作內容", apiFailure: false };
+  try {
+    await input.save(input.date, body);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "送出失敗，請稍後再試")), apiFailure: true };
+  }
+}
 
 /** 對話框本體（不含 BottomSheet 外框；渲染測試直接畫這個）。 */
 export function WorklogPromptPanel({
@@ -103,12 +128,16 @@ export function WorklogPromptPanel({
   };
 
   const onSave = async () => {
-    const body = formToLogBody(form, projects);
-    if (isLogBodyEmpty(body)) return fail("請至少寫一項工作內容");
     setBusy(true);
     setError(null);
     try {
-      await api.save(date, body);
+      const res = await submitDailyLog({ form, projects, date, save: api.save });
+      if (!res.ok) {
+        // 本機欄位檢查失敗只顯示錯誤；只有網路／API 失敗才放行 mustChoose 對話框關閉。
+        if (res.apiFailure) fail(res.error);
+        else setError(res.error);
+        return;
+      }
       const left = remaining.filter((d) => d !== date);
       if (left.length === 0) {
         onNotify("工作日誌已送出");
@@ -119,8 +148,6 @@ export function WorklogPromptPanel({
       setRemaining(left);
       setDate(left[0] ?? "");
       setForm(emptyLogForm());
-    } catch (err) {
-      fail(worklogSaveErrorText((err as ApiError)?.code, apiErrorMessage(err, "送出失敗，請稍後再試")));
     } finally {
       setBusy(false);
     }
@@ -195,10 +222,14 @@ export function WorklogPromptSheet({ prompt, onClose }: { prompt: WorklogPrompt 
   const [projects, setProjects] = useState<WorklogProject[]>([]);
   const [failed, setFailed] = useState(false);
 
+  // 換下一個提示就重新鎖住（上一個提示的失敗不能放行下一個 mustChoose）。
+  useEffect(() => {
+    setFailed(false);
+  }, [prompt]);
+
   useEffect(() => {
     if (!prompt || !isDailyPrompt(prompt)) return;
     let active = true;
-    setFailed(false);
     void getMyWorklogProjects()
       .then((res) => {
         if (active) setProjects(Array.isArray(res?.projects) ? res.projects : []);

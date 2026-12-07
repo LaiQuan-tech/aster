@@ -11,7 +11,7 @@ vi.mock("@/lib/api-client", () => ({
   apiErrorMessage: (_e: unknown, f: string) => f,
 }));
 
-import { WorklogPromptPanel } from "../WorklogPromptSheet";
+import { WorklogPromptPanel, submitDailyLog } from "../WorklogPromptSheet";
 import type { WorklogPrompt } from "@/lib/worklog";
 
 const noop = () => undefined;
@@ -39,5 +39,25 @@ describe("WorklogPromptPanel", () => {
     const out = html({ kind: "weekly_last_chance", dates: [], weekStart: "2026-12-07", mustChoose: true });
     expect(out).not.toContain("稍後");
     expect(out).toContain("明早至主管辦公室填寫");
+  });
+});
+
+describe("submitDailyLog（最後機會彈窗：本機檢查失敗不可放行關閉）", () => {
+  const empty = { content: " ", rows: [{ project: "", note: "" }] };
+  it("沒填內容 → 本機錯誤、apiFailure=false、不呼叫 API", async () => {
+    const save = vi.fn(() => Promise.resolve());
+    const res = await submitDailyLog({ form: empty, projects: [], date: "2026-12-04", save });
+    expect(res).toEqual({ ok: false, error: "請至少寫一項工作內容", apiFailure: false });
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("API／網路失敗 → apiFailure=true（才放行關閉），錯誤碼轉中文", async () => {
+    const save = vi.fn(() => Promise.reject(Object.assign(new Error("[400] invalid_dates"), { status: 400, code: "invalid_dates" })));
+    const res = await submitDailyLog({ form: { content: "做事", rows: [] }, projects: [], date: "2026-12-04", save });
+    expect(res).toEqual({ ok: false, error: "選的日期不需要或已填寫日誌", apiFailure: true });
+  });
+  it("成功 → ok，body 帶總述", async () => {
+    const save = vi.fn((_date: string, _body: unknown) => Promise.resolve());
+    expect(await submitDailyLog({ form: { content: "做事", rows: [] }, projects: [], date: "2026-12-04", save })).toEqual({ ok: true });
+    expect(save).toHaveBeenCalledWith("2026-12-04", { content: "做事", items: [] });
   });
 });

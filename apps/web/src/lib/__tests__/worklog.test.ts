@@ -20,6 +20,7 @@ import {
   promptActions,
   worklogCardLines,
   worklogPromptOf,
+  worklogPromptsOf,
   type WorkLog,
   type WorklogPrompt,
   type WorklogStatus,
@@ -228,5 +229,26 @@ describe("isWorklogUnavailable／worklogSaveErrorText（錯誤碼）", () => {
     expect(worklogSaveErrorText("worklog_not_migrated", "x")).toBe("工作日誌功能尚未開放");
     expect(worklogSaveErrorText("what", "fallback")).toBe("fallback");
     expect(worklogSaveErrorText(undefined, "fallback")).toBe("fallback");
+  });
+});
+
+describe("worklogPromptsOf（多個提示依序顯示）", () => {
+  const last = { kind: "daily_last_chance", dates: ["2026-12-03"], weekStart: null, mustChoose: true };
+  const weekly = { kind: "weekly_monday", dates: [], weekStart: "2026-12-07", mustChoose: false };
+  it("有 worklogPrompts → 照陣列順序（最後機會在前）、丟掉不合法與重複的", () => {
+    expect(worklogPromptsOf({ worklogPrompt: last, worklogPrompts: [last, { kind: "x" }, weekly, last] }).map((p) => p.kind)).toEqual([
+      "daily_last_chance",
+      "weekly_monday",
+    ]);
+  });
+  it("沒有陣列（舊 API）→ 退回 worklogPrompt；都沒有 → 空", () => {
+    expect(worklogPromptsOf({ worklogPrompt: weekly }).map((p) => p.kind)).toEqual(["weekly_monday"]);
+    expect(worklogPromptsOf({})).toEqual([]);
+    expect(worklogPromptsOf({ worklogPrompt: null, worklogPrompts: [] })).toEqual([]);
+    expect(worklogPromptsOf(null)).toEqual([]);
+  });
+  it("新錯誤碼 invalid_dates／invalid_week", () => {
+    expect(worklogSaveErrorText("invalid_dates", "x")).toBe("選的日期不需要或已填寫日誌");
+    expect(worklogSaveErrorText("invalid_week", "x")).toBe("只能為本週或上週申請");
   });
 });
