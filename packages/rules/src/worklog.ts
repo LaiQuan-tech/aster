@@ -169,3 +169,18 @@ export function promptMessage(p: WorklogPrompt): string {
       return "本週工作計畫仍未填寫。請現在填寫，或明早至主管辦公室填寫。"
   }
 }
+
+/** 模組開關 key（tenants.features.adminModules.worklog）與 ESS 分頁 key。 */
+export const WORKLOG_MODULE_KEY = "worklog"
+
+/**
+ * 工作日誌模組是否開啟（API 與 web 共用同一個讀法）。
+ *
+ * 與公務車（必須明確 true）不同：工作日誌**預設開**——`adminModules.worklog` 沒設＝開，只有明確 `false` 才關。
+ * 這是「程式預設」，不需要在 tenants.features 寫資料列（業主要求亞斯特正式租戶預設開）。
+ */
+export function isWorklogModuleEnabled(features: Record<string, unknown> | null | undefined): boolean {
+  const raw = features?.adminModules
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true
+  return (raw as Record<string, unknown>)[WORKLOG_MODULE_KEY] !== false
+}

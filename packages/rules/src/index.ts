@@ -166,6 +166,8 @@ export {
   promptActionLabel,
   promptTitle,
   promptMessage,
+  isWorklogModuleEnabled,
+  WORKLOG_MODULE_KEY,
   type WorklogPromptKind,
   type WorklogPrompt,
   type WorklogPromptAction,
