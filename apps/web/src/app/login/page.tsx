@@ -166,6 +166,16 @@ export default function LoginPage() {
         >
           {submitting ? "登入中…" : "登入"}
         </button>
+
+        <p className="mt-6 text-center text-xs text-gray-400">
+          <Link href="/privacy" className="hover:underline">
+            隱私權政策
+          </Link>
+          <span className="mx-2">·</span>
+          <Link href="/terms" className="hover:underline">
+            服務條款
+          </Link>
+        </p>
       </form>
     </main>
   );
