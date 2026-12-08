@@ -34,6 +34,13 @@ import {
 import { formatLeaveDuration } from "@/lib/leave-duration";
 import { buildCreateBody, describeBody, isBuildError } from "@/lib/request-forms";
 import { MENSTRUAL_MONTHLY_CAP_MESSAGE, isCompLeaveType, isMenstrualLeaveType, quotaRemainingHours } from "@/lib/leave-balance-cap";
+import {
+  PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE,
+  isWholeDayLeave,
+  statutoryCapKindOf,
+  statutoryOverText,
+  statutoryQuotaFor,
+} from "@/lib/statutory-leave-cap";
 import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, type FormCommonProps } from "./form-shared";
 import { useLeaveCalendar } from "./use-leave-calendar";
 import { specialDayHint, useMySpecialDays } from "./use-my-special-days";
@@ -147,6 +154,17 @@ export function LeaveForm({
     remaining != null
       ? `此假別剩餘 ${formatLeaveDuration(Math.max(0, remaining), hoursPerDay)}，申請 ${formatLeaveDuration(totalHours, hoursPerDay)}，超過額度無法送出`
       : "";
+  // 法定額度（2026-12-08，lib/statutory-leave-cap.ts）：事假 14 日（含家庭照顧假）、家庭照顧假 7 日、育嬰假、婚假——
+  // 沒有 HR 額度桶時顯示法定剩餘；超過只提示、不擋（法規允許勞資協商、特休抵充）。只看已核准，簽核中以簽核卡為準。
+  const statQuota =
+    leaveTypeId && remaining == null ? statutoryQuotaFor(balances, leaveTypes ?? [], leaveTypeId, bucketDate, hoursPerDay) : null;
+  const overStatutory = statQuota != null && !formError && totalHours > statQuota.remainingHours + 0.001;
+  // 育嬰假以日計：非整日 → 擋（API 同樣回 400 parental_leave_whole_days）。
+  const parentalNotWhole =
+    statutoryCapKindOf(selectedType) === "parental" &&
+    !formError &&
+    totalHours > 0 &&
+    !isWholeDayLeave({ hours: totalHours, segments: isRange ? list.segments : result.segments }, hoursPerDay ?? 8);
 
   // 生理假（2026-11-17）：顯示本月／今年已用（已核准＋簽核中，GET /leave-balances/menstrual-usage）；
   // 本單都在同一個月且加上去超過 1 日 → 紅字並停用送出（跨月的單交給 API 按月切開檢查）。讀不到就不顯示、不擋。
@@ -223,6 +241,7 @@ export function LeaveForm({
     if (leaveTypes && leaveTypes.length > 0 && !leaveTypeId) return setLocalError("請選擇假別");
     if (formError) return setLocalError(formError);
     if (overBalance) return setLocalError(overBalanceText);
+    if (parentalNotWhole) return setLocalError(PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE);
     if (requiresAttachment && files.length === 0) return setLocalError("此假別需要附上憑證");
     const fileError = validateFiles(files);
     if (fileError) return setLocalError(fileError);
@@ -462,10 +481,22 @@ export function LeaveForm({
           : result.warning && <SummaryLine tone="amber">{result.warning}</SummaryLine>}
         {leaveTypeId && (
           <SummaryLine>
-            {remaining == null ? "此假別尚未設定額度" : `剩餘 ${formatLeaveDuration(Math.max(0, remaining), hoursPerDay)}`}
+            {remaining != null
+              ? `剩餘 ${formatLeaveDuration(Math.max(0, remaining), hoursPerDay)}`
+              : statQuota
+                ? `${statQuota.label}：已請 ${formatLeaveDuration(statQuota.usedHours, hoursPerDay)}，${
+                    statQuota.remainingHours < 0
+                      ? `已超過額度 ${formatLeaveDuration(-statQuota.remainingHours, hoursPerDay)}`
+                      : `剩 ${formatLeaveDuration(statQuota.remainingHours, hoursPerDay)}`
+                  }`
+                : "此假別尚未設定額度"}
           </SummaryLine>
         )}
         {overBalance && <SummaryLine tone="red">{overBalanceText}</SummaryLine>}
+        {overStatutory && statQuota && (
+          <SummaryLine tone="amber">{`${statutoryOverText(statQuota.kind, bucketDate)}（仍可送出）`}</SummaryLine>
+        )}
+        {parentalNotWhole && <SummaryLine tone="red">{PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE}</SummaryLine>}
         {isMenstrual && menstrualUsage && (
           <SummaryLine>
             本月已用 {formatLeaveDuration(menstrualUsage.monthUsedHours, menstrualUsage.hoursPerDay)}／1 日、今年已用{" "}
@@ -497,8 +528,12 @@ export function LeaveForm({
 
       <SubmitBar
         submitting={submitting}
-        disabled={overBalance || menstrualOverMonth}
-        error={localError === "此假別需要附上憑證" || localError === overBalanceText ? submitError : (localError ?? submitError)}
+        disabled={overBalance || menstrualOverMonth || parentalNotWhole}
+        error={
+          localError === "此假別需要附上憑證" || localError === overBalanceText || localError === PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE
+            ? submitError
+            : (localError ?? submitError)
+        }
       />
     </form>
   );

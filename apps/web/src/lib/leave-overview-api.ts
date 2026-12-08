@@ -31,6 +31,8 @@ export interface OverviewCell {
   noActivePeriod?: boolean;
   /** 另有幾個期間也包含參考日（沒算進來；與扣假挑同一桶）。 */
   overlapCount?: number;
+  /** 法定額度（事假／家庭照顧假／育嬰假／婚假沒有 HR 額度時，API services/leave-overview.applyStatutoryCaps）。只提示不擋。 */
+  statutory?: { kind: "personal" | "family_care" | "parental" | "marriage"; capHours: number; label: string; familyCareHours?: number };
 }
 
 export interface OverviewRow {

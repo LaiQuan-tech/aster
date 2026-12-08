@@ -702,3 +702,28 @@ describe("簽核清單附剩餘假摘要 leaveBalance（2026-11-09）", () => {
     expect((own.body.requests as Row[])[0].leaveBalance).toBeUndefined()
   })
 })
+
+describe("法定額度（2026-12-08）：事假超過 14 日不擋；育嬰假須以日申請", () => {
+  const LT_PARENTAL_T = "cccccccc-0000-4000-8000-0000000000f1"
+  beforeEach(() => {
+    fake.db.leave_types = [
+      ...(fake.db.leave_types ?? []),
+      { id: LT_PARENTAL_T, tenant_id: TENANT_ID, code: "parental", name: "育嬰假", requires_attachment: false },
+    ]
+  })
+
+  it("事假已超過 14 日（記帳桶 used=120）→ 仍可送出（只提示，不擋）", async () => {
+    fake.db.leave_balances = [bucket({ leave_type_id: LT_PERSONAL, entitled: 0, deferred: 0, used: 120 })]
+    await file(leaveOn("2027-06-03", 8, LT_PERSONAL))
+  })
+
+  it("育嬰假非整日 → 400 parental_leave_whole_days，不建單；整日 → 201", async () => {
+    const before = requestCount()
+    const res = await post("/requests", STAFF_TOKEN).send({ ...leaveOn("2027-06-03", 4, LT_PARENTAL_T), endAt: "2027-06-03T05:00:00.000Z" })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe("parental_leave_whole_days")
+    expect(res.body.message).toBe("育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）")
+    expect(requestCount()).toBe(before)
+    await file(leaveDays("2027-06-07", 2, LT_PARENTAL_T))
+  })
+})

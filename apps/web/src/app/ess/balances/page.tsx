@@ -6,6 +6,8 @@ import { getLeaveBalances, getLeaveTypes, type LeaveBalance, type LeaveType } fr
 import { balancePeriodLabel } from "@/lib/leave-balances-api";
 import { formatLeaveDuration, formatLeaveRemaining } from "@/lib/leave-duration";
 import { menstrualMergedNote } from "@/lib/leave-balance-summary";
+import { statutoryQuotaFor } from "@/lib/statutory-leave-cap";
+import { todayKey } from "@/lib/ess-format";
 
 /**
  * 我的假別額度：`leave_balances` 一列一個「期間桶」。特休週年制（W1，2026-09-23）後
@@ -14,6 +16,9 @@ import { menstrualMergedNote } from "@/lib/leave-balance-summary";
  *
  * 時數顯示成「天＋時」（2026-10-11 業主決定，例：剩 6 天、可用 7 天、已用 1 天；13 天 4 時），
  * 1 天 ＝ `dailyRegularHours` 小時（API 隨 /leave-balances 回，缺席用 8）。**只改顯示**：餘額桶與 API 欄位仍是小時。
+ *
+ * 法定額度（2026-12-08，lib/statutory-leave-cap.ts）：事假／家庭照顧假／育嬰假／婚假沒有 HR 額度（entitled＝0 的記帳桶）時，
+ * 可用改顯示法定額度（事假 14 日含家庭照顧假），剩餘＝法定額度−已請；超過顯示「超過額度」（只提示，不擋送單）。
  */
 
 export default function BalancesPage() {
@@ -40,6 +45,28 @@ export default function BalancesPage() {
   // 剩餘照實顯示：負數（超用，例如 HR 手動減少後）不夾成 0，寫「超用 …」並標紅。
   const fmtRemaining = (hours: number) => formatLeaveRemaining(hours, hoursPerDay);
   const isOverused = (hours: number) => Math.round(hours * 60) < 0;
+  const today = todayKey();
+  /** 每個桶要顯示的數字：一般＝entitled＋deferred／used；法定假別（無 HR 額度）＝法定額度／已請（事假含家庭照顧假）。 */
+  const view = (b: LeaveBalance) => {
+    const start = b.period_start ?? `${b.year}-01-01`;
+    const end = b.period_end ?? `${b.year}-12-31`;
+    const ref = today < start ? start : today > end ? end : today;
+    const stat = statutoryQuotaFor(balances, types, b.leave_type_id, ref, hoursPerDay);
+    if (stat) {
+      return {
+        entitled: stat.capHours,
+        used: stat.usedHours,
+        remaining: stat.remainingHours,
+        note: `${stat.label}${stat.familyCareHours > 0 ? `；已用含家庭照顧假 ${fmt(stat.familyCareHours)}` : ""}`,
+        statutory: true,
+      };
+    }
+    const entitled = Number(b.entitled) + Number(b.deferred);
+    const used = Number(b.used);
+    return { entitled, used, remaining: entitled - used, note: null as string | null, statutory: false };
+  };
+  // 法定額度超過：寫「超過額度 …」（不是「超用」，因為不擋、可協商／特休抵充）。
+  const fmtStatRemaining = (hours: number) => (isOverused(hours) ? `超過額度 ${fmt(-hours)}` : fmtRemaining(hours));
 
   return (
     <div className="space-y-4">
@@ -47,9 +74,8 @@ export default function BalancesPage() {
         {error && <InlineError className="mb-3">{error}</InlineError>}
         <div className="space-y-3 md:hidden">
           {balances.map((b) => {
-            const entitled = Number(b.entitled) + Number(b.deferred);
-            const used = Number(b.used);
-            const remaining = entitled - used;
+            const v = view(b);
+            const { entitled, used, remaining } = v;
             const overused = isOverused(remaining);
             const percent = entitled > 0 ? Math.min(100, Math.round((used / entitled) * 100)) : 0;
             return (
@@ -63,7 +89,7 @@ export default function BalancesPage() {
                     className={`rounded-full bg-white px-3 py-1 text-sm font-semibold ${overused ? "text-red-600" : ""}`}
                     style={overused ? undefined : { color: "var(--brand)" }}
                   >
-                    {overused ? fmtRemaining(remaining) : `剩 ${fmtRemaining(remaining)}`}
+                    {v.statutory ? (overused ? fmtStatRemaining(remaining) : `剩 ${fmtRemaining(remaining)}`) : overused ? fmtRemaining(remaining) : `剩 ${fmtRemaining(remaining)}`}
                   </span>
                 </div>
                 <div className="mt-4 h-2 overflow-hidden rounded-full bg-white">
@@ -76,6 +102,7 @@ export default function BalancesPage() {
                 {menstrualMergedNote(merged[b.id]) && (
                   <p className="mt-2 text-xs text-gray-500">{menstrualMergedNote(merged[b.id])}</p>
                 )}
+                {v.note && <p className="mt-2 text-xs text-gray-500">{v.note}</p>}
               </article>
             );
           })}
@@ -93,21 +120,24 @@ export default function BalancesPage() {
           </thead>
           <tbody>
             {balances.map((b) => {
-              const entitled = Number(b.entitled) + Number(b.deferred);
-              const used = Number(b.used);
+              const v = view(b);
+              const { entitled, used } = v;
               return (
                 <tr key={b.id} className="border-b border-gray-50">
                   <td className="py-2 pr-4 font-medium text-gray-800">{typeName(b.leave_type_id)}</td>
                   <td className="py-2 pr-4 whitespace-nowrap text-xs text-gray-500">{balancePeriodLabel(b)}</td>
-                  <td className="py-2 pr-4">{fmt(entitled)}</td>
+                  <td className="py-2 pr-4">
+                    {fmt(entitled)}
+                    {v.note && <span className="block text-xs text-gray-500">{v.note}</span>}
+                  </td>
                   <td className="py-2 pr-4">
                     {fmt(used)}
                     {menstrualMergedNote(merged[b.id]) && (
                       <span className="block text-xs text-gray-500">{menstrualMergedNote(merged[b.id])}</span>
                     )}
                   </td>
-                  <td className={`py-2 font-medium ${isOverused(entitled - used) ? "text-red-600" : ""}`}>
-                    {fmtRemaining(entitled - used)}
+                  <td className={`py-2 font-medium ${isOverused(v.remaining) ? "text-red-600" : ""}`}>
+                    {v.statutory ? fmtStatRemaining(v.remaining) : fmtRemaining(v.remaining)}
                   </td>
                 </tr>
               );

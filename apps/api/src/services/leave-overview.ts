@@ -18,6 +18,7 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { diffDaysKey } from "../lib/tz.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
+import { statutoryCapHours, statutoryCapKindOf, statutoryCapLabel, type StatutoryCapKind } from "./statutory-leave-cap.js"
 
 export const EXPIRING_DAYS = 30
 
@@ -64,6 +65,11 @@ export interface OverviewCell {
   noActivePeriod?: boolean
   /** 包含參考日的桶不只一個時，另外（沒算進來）的重疊桶數；0＝沒有重疊。 */
   overlapCount?: number
+  /**
+   * 法定額度（2026-12-08，services/statutory-leave-cap.ts）：事假／家庭照顧假／育嬰假／婚假沒有 HR 額度（total ≤ 0）時，
+   * total 改為法定額度、remaining＝法定額度−已請（事假含家庭照顧假；家庭照顧假取自身 7 日與事假 14 日較緊者）。只提示不擋。
+   */
+  statutory?: { kind: StatutoryCapKind; capHours: number; label: string; familyCareHours?: number }
 }
 
 export interface OverviewRow {
@@ -172,6 +178,52 @@ export function summarizeBuckets(buckets: OverviewBalanceRow[], today: string): 
   }
 }
 
+/**
+ * 把某員的格子套上法定額度（就地修改；只動 total ≤ 0 的法定假別格子）。純函式。
+ * 事假的 used 改為「事假＋家庭照顧假」合計（併入計算），familyCareHours 標出其中家庭照顧假的部分。
+ */
+export function applyStatutoryCaps(
+  cells: Record<string, OverviewCell>,
+  leaveTypes: OverviewLeaveType[],
+  refDate: string,
+  hoursPerDay: number,
+): void {
+  const kinds = new Map<string, StatutoryCapKind>()
+  for (const t of leaveTypes) {
+    const k = statutoryCapKindOf(t)
+    if (k) kinds.set(t.id, k)
+  }
+  let poolUsed = 0
+  let famUsed = 0
+  for (const [id, k] of kinds) {
+    const c = cells[id]
+    if (!c || (k !== "personal" && k !== "family_care")) continue
+    poolUsed += c.used
+    if (k === "family_care") famUsed += c.used
+  }
+  const poolCap = statutoryCapHours("personal", refDate, hoursPerDay)
+  for (const [id, kind] of kinds) {
+    const c = cells[id]
+    if (!c || c.total > 0.001) continue
+    const capHours = statutoryCapHours(kind, refDate, hoursPerDay)
+    const label = statutoryCapLabel(kind, refDate)
+    if (kind === "personal") {
+      c.total = poolCap
+      c.used = round2(poolUsed)
+      c.remaining = round2(poolCap - poolUsed)
+      c.statutory = { kind, capHours: poolCap, label, ...(famUsed > 0 ? { familyCareHours: round2(famUsed) } : {}) }
+    } else if (kind === "family_care") {
+      c.total = capHours
+      c.remaining = round2(Math.min(capHours - c.used, poolCap - poolUsed))
+      c.statutory = { kind, capHours, label }
+    } else {
+      c.total = capHours
+      c.remaining = round2(capHours - c.used)
+      c.statutory = { kind, capHours, label }
+    }
+  }
+}
+
 export interface BuildOverviewInput {
   year: number
   today: string
@@ -181,6 +233,8 @@ export interface BuildOverviewInput {
   departments?: Array<{ id: string; name: string }>
   deptId?: string
   q?: string
+  /** 每日工時（法定額度換算）；省略 → 不套法定額度（舊行為）。 */
+  hoursPerDay?: number
 }
 
 export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
@@ -214,12 +268,18 @@ export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
   const totals = { total: 0, used: 0, remaining: 0 }
   const rows: OverviewRow[] = employees.map((e) => {
     const cells: Record<string, OverviewCell> = {}
+    const rawUsed: Record<string, number> = {}
     for (const [typeId, buckets] of grouped.get(e.id) ?? []) {
       const cell = effectiveCell(buckets, refDate, today)
       cells[typeId] = cell
+      rawUsed[typeId] = cell.used
       usedTypes.add(typeId)
+    }
+    if (input.hoursPerDay != null) applyStatutoryCaps(cells, input.leaveTypes, refDate, input.hoursPerDay)
+    for (const [typeId, cell] of Object.entries(cells)) {
       totals.total += cell.total
-      totals.used += cell.used
+      // 已用合計用各假別自己的已用（事假格的已用含家庭照顧假，合計不重複算）。
+      totals.used += rawUsed[typeId] ?? cell.used
       totals.remaining += cell.remaining
     }
     return {

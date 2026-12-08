@@ -14,6 +14,9 @@ const EMP_B = "bbbbbbbb-0000-4000-8000-0000000000b2"
 const LT_ANNUAL = "cccccccc-0000-4000-8000-000000000001"
 const LT_PERSONAL = "cccccccc-0000-4000-8000-000000000002"
 const LT_COMP = "cccccccc-0000-4000-8000-000000000003"
+/** 不是法定額度假別的「不限額」例子（事假自 2026-12-08 起改有法定 14 日額度）。 */
+const LT_OTHER = "cccccccc-0000-4000-8000-0000000000e4"
+const LT_FAMILY = "cccccccc-0000-4000-8000-0000000000e5"
 
 /** 台北 09:00–17:00（8 小時）。 */
 const req = (id: string, over: Partial<SummarizableRow> = {}): SummarizableRow & Row => ({
@@ -55,6 +58,8 @@ beforeEach(() => {
     { id: LT_ANNUAL, tenant_id: TENANT_ID, code: "annual", name: "特休" },
     { id: LT_PERSONAL, tenant_id: TENANT_ID, code: "personal", name: "事假" },
     { id: LT_COMP, tenant_id: TENANT_ID, code: "comp", name: "補休" },
+    { id: LT_OTHER, tenant_id: TENANT_ID, code: "official", name: "公假" },
+    { id: LT_FAMILY, tenant_id: TENANT_ID, code: "family_care", name: "家庭照顧假" },
   ]
   fake.db.leave_balances = []
   fake.db.comp_time_ledger = []
@@ -78,18 +83,61 @@ describe("loadLeaveBalanceSummaries", () => {
   })
 
   it("無額度（只有 entitled=0 的自動記帳桶）：capped=false，回今年已請", async () => {
-    fake.db.leave_balances = [bucket({ leave_type_id: LT_PERSONAL, entitled: 0, used: 24 })]
-    const self = req("r-p", { leave_type_id: LT_PERSONAL })
+    fake.db.leave_balances = [bucket({ leave_type_id: LT_OTHER, entitled: 0, used: 24 })]
+    const self = req("r-p", { leave_type_id: LT_OTHER })
     fake.db.leave_requests = [self]
     const map = await loadLeaveBalanceSummaries(TENANT_ID, [self])
     expect(map.get("r-p")).toEqual({ capped: false, source: null, remainingHours: null, pendingHours: 0, usedHours: 24, hoursPerDay: 8 })
   })
 
   it("沒有任何桶：capped=false、已請 0", async () => {
-    const self = req("r-none", { leave_type_id: LT_PERSONAL })
+    const self = req("r-none", { leave_type_id: LT_OTHER })
     const map = await loadLeaveBalanceSummaries(TENANT_ID, [self])
     expect(map.get("r-none")?.capped).toBe(false)
     expect(map.get("r-none")?.usedHours).toBe(0)
+  })
+
+  it("事假（無 HR 額度）：法定 14 日＝112 小時，已請／簽核中含家庭照顧假（併入），超過不擋只回負數", async () => {
+    fake.db.leave_balances = [
+      bucket({ leave_type_id: LT_PERSONAL, entitled: 0, used: 7.5 }),
+      bucket({ leave_type_id: LT_FAMILY, entitled: 0, used: 4 }),
+    ]
+    const self = req("r-p", { leave_type_id: LT_PERSONAL })
+    fake.db.leave_requests = [self, req("r-f", { leave_type_id: LT_FAMILY, hours: 2, end_at: "2027-06-03T03:00:00.000Z" })]
+    const { summaries, byType } = await loadLeaveBalanceDetails(TENANT_ID, [self])
+    expect(summaries.get("r-p")).toEqual({
+      capped: true,
+      source: "statutory",
+      remainingHours: 100.5,
+      pendingHours: 2,
+      usedHours: 11.5,
+      hoursPerDay: 8,
+      statutory: { kind: "personal", capHours: 112, label: "法定事假一年 14 日，含家庭照顧假", familyCareHours: 4 },
+    })
+    // 家庭照顧假：自身 7 日（56−4＝52）與事假池（112−11.5＝100.5）取較緊者 → 52；簽核中 2（自身）
+    const fam = byType.get("r-p")!.find((e) => e.leaveTypeId === LT_FAMILY)!
+    expect(fam).toMatchObject({ source: "statutory", usedHours: 4, remainingHours: 52, pendingHours: 2 })
+  })
+
+  it("事假超過 14 日：remainingHours 為負（只提示）；HR 有設額度 → 照 HR 的桶", async () => {
+    fake.db.leave_balances = [bucket({ leave_type_id: LT_PERSONAL, entitled: 0, used: 120 })]
+    const self = req("r-p", { leave_type_id: LT_PERSONAL })
+    fake.db.leave_requests = [self]
+    let map = await loadLeaveBalanceSummaries(TENANT_ID, [self])
+    expect(map.get("r-p")).toMatchObject({ source: "statutory", remainingHours: -8, usedHours: 120 })
+    fake.db.leave_balances = [bucket({ leave_type_id: LT_PERSONAL, entitled: 40, used: 8 })]
+    map = await loadLeaveBalanceSummaries(TENANT_ID, [self])
+    expect(map.get("r-p")).toMatchObject({ source: "balance", remainingHours: 32 })
+  })
+
+  it("育嬰假非整日 → unitNonCompliant；整日不標", async () => {
+    fake.db.leave_types = [...fake.db.leave_types, { id: "cccccccc-0000-4000-8000-0000000000aa", tenant_id: TENANT_ID, code: "parental", name: "育嬰假" }]
+    const half = req("r-half", { leave_type_id: "cccccccc-0000-4000-8000-0000000000aa", hours: 4, end_at: "2027-06-03T05:00:00.000Z" })
+    const whole = req("r-whole", { leave_type_id: "cccccccc-0000-4000-8000-0000000000aa", start_at: "2027-06-04T01:00:00.000Z", end_at: "2027-06-04T09:00:00.000Z" })
+    fake.db.leave_requests = [half, whole]
+    const map = await loadLeaveBalanceSummaries(TENANT_ID, [half, whole])
+    expect(map.get("r-half")).toMatchObject({ source: "statutory", unitNonCompliant: true, statutory: { kind: "parental", capHours: 480, label: "育兒假 60 日" } })
+    expect(map.get("r-whole")?.unitNonCompliant).toBeUndefined()
   })
 
   it("補休：沒有額度桶 → 用補休帳（earned−used），簽核中排除本單", async () => {
@@ -185,7 +233,8 @@ describe("loadLeaveBalanceSummaries", () => {
       expect(by["病假"]).toMatchObject({ current: true, capped: true, usedHours: 8, remainingHours: 232, pendingHours: 0 })
       expect(by["特休"]).toMatchObject({ current: false, capped: true, usedHours: 16, remainingHours: 40, pendingHours: 4 })
       expect(by["事假"]).toMatchObject({ capped: true, usedHours: 0, remainingHours: 112 })
-      expect(by["育嬰假"]).toMatchObject({ capped: false, usedHours: 12, remainingHours: null })
+      // 育嬰假（2027 起育兒假 60 日＝480 小時，法定額度只提示）
+      expect(by["育嬰假"]).toMatchObject({ capped: true, source: "statutory", usedHours: 12, remainingHours: 468 })
       expect(by["補休"]).toMatchObject({ capped: true, source: "comp", remainingHours: 8, usedHours: 2 })
       expect(list.filter((e) => e.current)).toHaveLength(1)
       // 本單那筆與 leaveBalance 同一份數字
@@ -211,7 +260,8 @@ describe("loadLeaveBalanceSummaries", () => {
           const pend = await pendingHoursInBucket({ tenantId: TENANT_ID, employeeId: EMP_A, leaveTypeId: e.leaveTypeId }, b!, "Asia/Taipei", e.current ? "r-a" : undefined)
           expect(e.pendingHours, e.name).toBe(pend)
         } else {
-          expect(e.capped).toBe(false)
+          // 沒有 HR 額度：不限額，或法定額度（事假等，只提示不擋）。
+          expect(e.capped === false || e.source === "statutory", e.name).toBe(true)
         }
       }
     })

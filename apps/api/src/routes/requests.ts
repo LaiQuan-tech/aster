@@ -56,6 +56,12 @@ import {
 } from "../lib/boss.js"
 import { enqueue } from "../services/notify.js"
 import { loadDailyRegularHours } from "../services/daily-regular-hours.js"
+import {
+  isWholeDayLeave,
+  PARENTAL_LEAVE_WHOLE_DAYS,
+  PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE,
+  statutoryCapKindOf,
+} from "../services/statutory-leave-cap.js"
 import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
 import { tripClaimWithdrawalNote, withdrawClaimsOfTrip, type TripClaimWithdrawal } from "../services/trip-claim-withdrawal.js"
 import { assertRequestOpen, closedPeriodsOfRequest, isRealDateKey } from "../services/period-lock.js"
@@ -883,6 +889,26 @@ requestsRouter.post(
       // 本單＋同桶簽核中假單 > 剩餘 → 400 leave_balance_insufficient，不建單。沒有桶／entitled=0 的記帳桶（事假等）不擋。
       // 檢查本身失敗 → 503 leave_balance_check_failed（可重試），不默默放行。
       if (kind === "leave" && leaveTypeId) {
+        // 育嬰假以日計（2026-12-08，services/statutory-leave-cap.ts）：非整日 → 400 parental_leave_whole_days。
+        // 假別讀不到只記 warn、不擋（前端同樣會擋；這是單位檢查，不是額度）。
+        try {
+          const { data: lt, error: ltErr } = await supabaseAdmin
+            .from("leave_types")
+            .select("code, name")
+            .eq("tenant_id", tenantId)
+            .eq("id", leaveTypeId)
+            .maybeSingle()
+          if (ltErr) throw new Error(ltErr.message)
+          if (lt && statutoryCapKindOf(lt as { code?: string | null; name?: string | null }) === "parental") {
+            const hpd = await loadDailyRegularHours(tenantId)
+            if (!isWholeDayLeave({ hours: hours ?? null, segments: segments ?? null }, hpd)) {
+              res.status(400).json({ error: PARENTAL_LEAVE_WHOLE_DAYS, message: PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE })
+              return
+            }
+          }
+        } catch (ltErr) {
+          logger.warn({ err: ltErr, tenantId, employeeId: self.id }, "POST /requests: parental whole-day check skipped")
+        }
         let insufficient: LeaveBalanceInsufficient | null = null
         try {
           insufficient = await checkLeaveBalanceForCreate({ tenantId, employeeId: self.id, leaveTypeId, startAt, endAt, hours })

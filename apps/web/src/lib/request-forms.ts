@@ -197,6 +197,8 @@ export const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   // 這條只是保底（舊版頁面還開著時走的是舊程式碼，看不到這句）。
   filing_on_behalf_removed: "代為申請功能已移除，申請單只能以本人身分送出，請重新整理頁面後再試",
   attachment_required: "此假別需要附上憑證",
+  // 2026-12-08 育嬰假以日計（API services/statutory-leave-cap.ts）；表單已先擋，這條是保底。
+  parental_leave_whole_days: "育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）",
   // 2026-11-08 請假時數伺服器端驗證（API services/leave-hours-validate.ts）；表單正常操作不會遇到。
   invalid_leave_range: "請假結束時間必須晚於開始時間",
   invalid_leave_hours: "請假時數不正確（須大於 0、不超過起訖時間，且等於各日時段加總），請重新選擇日期與時段",

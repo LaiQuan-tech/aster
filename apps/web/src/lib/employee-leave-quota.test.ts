@@ -155,7 +155,9 @@ describe("提示文字", () => {
     expect(unlimitedLabel({ ...MENS, statutoryKind: "menstrual" })).toContain("每月 1 日");
     expect(unlimitedLabel({ ...SICK, statutoryKind: "sick" })).toContain("30 日");
     expect(unlimitedLabel({ code: "comp_time", name: "補休" })).toContain("補休帳");
-    expect(unlimitedLabel(PERSONAL)).toBe("不限額");
+    // 2026-12-08 事假改為法定 14 日（只提示不擋）；一般假別仍是不限額。
+    expect(unlimitedLabel(PERSONAL)).toBe("依法：全年 14 日（含家庭照顧假），超過只提示不擋");
+    expect(unlimitedLabel({ code: "official", name: "公假" })).toBe("不限額");
   });
 
   const grantBase: AnnualGrantResult = {

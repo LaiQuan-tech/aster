@@ -14,6 +14,7 @@ import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import type { Department } from "@/lib/admin-api";
 import { apiErrorMessage } from "@/lib/api-client";
 import { formatLeaveDuration, formatLeaveRemaining } from "@/lib/leave-duration";
+import { statutoryRemainingText } from "@/lib/statutory-leave-cap";
 import {
   cellTone,
   downloadLeaveOverview,
@@ -185,11 +186,16 @@ export function LeaveOverviewPanel({
                         {cell ? (
                           <>
                             <p className={`text-base font-semibold tabular-nums whitespace-nowrap ${TONE_CLS[tone]}`}>
-                              {formatLeaveRemaining(cell.remaining, perDay)}
+                              {cell.statutory ? statutoryRemainingText(cell.remaining, perDay) : formatLeaveRemaining(cell.remaining, perDay)}
                             </p>
                             <p className="text-[11px] tabular-nums whitespace-nowrap text-gray-400">
                               {formatLeaveDuration(cell.used, perDay)}／{formatLeaveDuration(cell.total, perDay)}
                             </p>
+                            {cell.statutory && (
+                              <p className="text-[10px] whitespace-nowrap text-gray-400" title={cell.statutory.label}>
+                                法定額度（不擋）
+                              </p>
+                            )}
                             {cell.noActivePeriod && (
                               <p className="text-[10px] whitespace-nowrap text-gray-400" title="這個假別沒有任何餘額桶的期間包含基準日">
                                 無有效期間

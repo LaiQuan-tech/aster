@@ -29,6 +29,7 @@ import {
   type AnnualGrantResult,
 } from "@/lib/leave-balances-api";
 import { formatLeaveDuration, formatLeaveRemaining } from "@/lib/leave-duration";
+import { statutoryRemainingText } from "@/lib/statutory-leave-cap";
 import {
   adjustLeaveBalance,
   daysHoursToHours,
@@ -366,11 +367,18 @@ function EmployeeLeaveDetailContent() {
                   {exp && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">{exp}</span>}
                 </div>
                 <p className={`mt-2 text-2xl font-semibold tabular-nums ${card.remaining < 0 ? "text-red-600" : card.remaining === 0 ? "text-gray-400" : "text-gray-900"}`}>
-                  {formatLeaveRemaining(card.remaining, perDay)}
+                  {card.statutory ? statutoryRemainingText(card.remaining, perDay) : formatLeaveRemaining(card.remaining, perDay)}
                 </p>
                 <p className="mt-1 text-xs tabular-nums text-gray-500">
-                  已用 {formatLeaveDuration(card.used, perDay)}／總額 {formatLeaveDuration(card.total, perDay)}
+                  已用 {formatLeaveDuration(card.used, perDay)}／{card.statutory ? "法定" : "總額"} {formatLeaveDuration(card.total, perDay)}
                 </p>
+                {card.statutory && (
+                  <p className="mt-1 text-[11px] text-gray-500">
+                    {card.statutory.label}
+                    {(card.statutory.familyCareHours ?? 0) > 0 ? `；含家庭照顧假 ${formatLeaveDuration(card.statutory.familyCareHours!, perDay)}` : ""}
+                    （超過只提示不擋）
+                  </p>
+                )}
                 <p className="mt-1 text-[11px] text-gray-400">
                   {card.noActivePeriod
                     ? "無有效期間"

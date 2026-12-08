@@ -7,10 +7,29 @@
  *   • 無額度 →「今年已請 X 小時（約 Y）」。
  */
 import { formatLeaveDuration, formatLeaveRemaining } from "./leave-duration";
+import type { StatutoryCapKind } from "./statutory-leave-cap";
+
+/** 法定額度資訊（API source='statutory'；事假／家庭照顧假／育嬰假／婚假沒有 HR 額度時）。只提示不擋。 */
+export interface StatutoryCapInfo {
+  kind: StatutoryCapKind;
+  capHours: number;
+  label: string;
+  /** 事假：已請裡屬家庭照顧假（併入）的時數。 */
+  familyCareHours?: number;
+}
+
+/** 育嬰假非整日的標示（既有資料不改，供 HR 人工更正）。 */
+export const UNIT_NON_COMPLIANT_TEXT = "單位不合規（應以日計）";
+
+/** 「（含家庭照顧假 8 小時）」；沒有 → 空字串。 */
+function familyCareNote(info: StatutoryCapInfo | undefined): string {
+  const h = round2(num(info?.familyCareHours));
+  return h > 0 ? `（含家庭照顧假 ${h} 小時）` : "";
+}
 
 export interface LeaveBalanceSummary {
   capped: boolean;
-  source: "balance" | "comp" | null;
+  source: "balance" | "comp" | "statutory" | null;
   remainingHours: number | null;
   pendingHours: number;
   usedHours: number;
@@ -21,6 +40,9 @@ export interface LeaveBalanceSummary {
   menstrualPendingMergeHours?: number;
   /** 本單（生理假）核准後預估併入病假的時數。 */
   estimatedSickMergeHours?: number;
+  statutory?: StatutoryCapInfo;
+  /** 本單是育嬰假且不是整日。 */
+  unitNonCompliant?: boolean;
 }
 
 /** 「核准後約有 8 小時併入病假」；不會併入 → 空字串。 */
@@ -70,9 +92,26 @@ export function leaveBalanceSummaryView(
   const name = (leaveTypeName ?? "").trim();
   const estimate = estimatedSickMergeNote(lb.estimatedSickMergeHours);
   const withEstimate = (t: string) => (estimate ? `${t} · ${estimate}` : t);
+  const unitWarn = lb.unitNonCompliant ? UNIT_NON_COMPLIANT_TEXT : null;
+  if (lb.source === "statutory" && lb.statutory && lb.remainingHours != null) {
+    // 法定額度（只提示不擋）：「事假已請 7.5 小時（約 7 時 30 分）（含家庭照顧假 4 小時）／剩 104.5 小時（約 …）（法定事假一年 14 日，含家庭照顧假）」
+    const info = lb.statutory;
+    const used = round2(num(lb.usedHours));
+    const remaining = round2(num(lb.remainingHours));
+    const pending = round2(num(lb.pendingHours));
+    const remainText =
+      remaining < 0 ? `超過額度 ${round2(-remaining)} 小時` : `剩 ${remaining} 小時（約 ${formatLeaveRemaining(remaining, hpd)}）`;
+    const text = `${name}已請 ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）${familyCareNote(info)}／${remainText}（${info.label}）${pendingNote(pending, null, " · ")}`;
+    const after = round2(remaining - round2(num(requestHours)));
+    let over: string | null = null;
+    if (after < -0.001) over = `超過額度：本單核准後超出 ${round2(-after)} 小時（${info.kind === "personal" || info.kind === "family_care" ? "超出部分需主管同意或改請特休" : "請 HR 確認"}；不擋）`;
+    else if (round2(after - pending) < -0.001) over = `超過額度：本單＋其他簽核中合計超出 ${round2(pending - after)} 小時（不擋）`;
+    const warning = [over, unitWarn].filter(Boolean).join(" · ") || null;
+    return { text, warning };
+  }
   if (!lb.capped || lb.remainingHours == null) {
     const used = round2(num(lb.usedHours));
-    return { text: withEstimate(`今年已請${name ? name : ""} ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）${menstrualMergedNote(lb.menstrualMergedHours)}`), warning: null };
+    return { text: withEstimate(`今年已請${name ? name : ""} ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）${menstrualMergedNote(lb.menstrualMergedHours)}`), warning: unitWarn };
   }
   const remaining = round2(num(lb.remainingHours));
   const pending = round2(num(lb.pendingHours));
@@ -88,6 +127,7 @@ export function leaveBalanceSummaryView(
   let warning: string | null = null;
   if (after < -0.001) warning = `本單核准後將超額 ${round2(-after)} 小時`;
   else if (round2(after - pending) < -0.001) warning = `本單＋其他簽核中合計將超額 ${round2(pending - after)} 小時`;
+  if (unitWarn) warning = warning ? `${warning} · ${unitWarn}` : unitWarn;
   return { text, warning };
 }
 
@@ -101,7 +141,7 @@ export interface LeaveTypeBalanceEntry {
   /** 本張申請的假別。 */
   current: boolean;
   capped: boolean;
-  source: "balance" | "comp" | null;
+  source: "balance" | "comp" | "statutory" | null;
   remainingHours: number | null;
   pendingHours: number;
   usedHours: number;
@@ -111,6 +151,7 @@ export interface LeaveTypeBalanceEntry {
   menstrualPendingMergeHours?: number;
   /** 本單（生理假）核准後預估併入病假的時數。 */
   estimatedSickMergeHours?: number;
+  statutory?: StatutoryCapInfo;
 }
 
 export interface LeaveTypeBalanceItem {
@@ -141,6 +182,19 @@ export function leaveTypeBalanceItems(
     const usedText = `${e.source === "comp" ? "累計已用" : "已請"} ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）`;
     const estimate = e.current ? estimatedSickMergeNote(e.estimatedSickMergeHours) : "";
     const estimateText = estimate ? `・${estimate}` : "";
+    if (e.source === "statutory" && e.statutory && e.remainingHours != null) {
+      // 法定額度：「已請 7.5 小時（約 …）／剩 104.5 小時（約 …）（法定事假一年 14 日，含家庭照顧假）」；超過 →「／超過額度 X 小時」紅字。
+      const remaining = round2(num(e.remainingHours));
+      const remainText =
+        remaining < 0 ? `超過額度 ${round2(-remaining)} 小時` : `剩 ${remaining} 小時（約 ${formatLeaveRemaining(remaining, hpd)}）`;
+      return {
+        leaveTypeId: e.leaveTypeId,
+        name: e.name,
+        current: e.current,
+        text: `${usedText}${familyCareNote(e.statutory)}／${remainText}（${e.statutory.label}）${pendingText}`,
+        overused: remaining < 0,
+      };
+    }
     if (!e.capped || e.remainingHours == null) {
       return { leaveTypeId: e.leaveTypeId, name: e.name, current: e.current, text: `${usedText}（無額度）${merged}${pendingText}${estimateText}`, overused: false };
     }

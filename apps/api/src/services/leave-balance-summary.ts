@@ -27,6 +27,12 @@
  * 本單為生理假時：以同年已核准生理假為已用，其他簽核中生理假依日期先後、本單排最後吃 3 日門檻，
  * 超過的部分依「那一天」所屬的病假桶算進病假列的簽核中（menstrualPendingMergeHours 是其中屬生理假預估的部分）；
  * 本單自己的預估併入量另回在本單摘要的 estimatedSickMergeHours（畫面顯示「核准後約有 X 小時併入病假」）。
+ *
+ * ── 法定額度（2026-12-08，services/statutory-leave-cap.ts）────────────────────────────
+ * 事假／家庭照顧假／育嬰假／婚假在「沒有 HR 額度桶」時改回 source='statutory'、capped=true：remaining＝法定額度
+ * （日 × 每日工時）−曆年已請；事假的已請／簽核中含家庭照顧假（併入計算），家庭照顧假取自身 7 日與事假 14 日較緊者。
+ * 只是顯示與提示，送單／核准不擋（leave-balance-cap 只看 leave_balances 的額度桶，這裡不影響它）。
+ * 育嬰假本單非整日 → unitNonCompliant=true（簽核卡標「單位不合規（應以日計）」）。
  */
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
@@ -37,6 +43,13 @@ import { loadDailyRegularHours } from "./daily-regular-hours.js"
 import { resolveHours, type BalanceBucket } from "./ledger.js"
 import { bucketHasQuota, bucketRemaining, isCompLeaveType } from "./leave-balance-cap.js"
 import { sortLeaveTypes } from "./leave-overview.js"
+import {
+  isWholeDayLeave,
+  statutoryCapHours,
+  statutoryCapKindOf,
+  statutoryCapLabel,
+  type StatutoryCapKind,
+} from "./statutory-leave-cap.js"
 import {
   estimatePendingMergeFrom,
   hoursByDate,
@@ -50,9 +63,9 @@ import {
 } from "./menstrual-leave.js"
 
 export interface LeaveBalanceSummary {
-  /** 有額度上限（balance 桶有額度，或補休帳）。 */
+  /** 有額度上限（balance 桶有額度、補休帳，或法定額度〔只提示不擋〕）。 */
   capped: boolean
-  source: "balance" | "comp" | null
+  source: "balance" | "comp" | "statutory" | null
   /** 剩餘（capped=false 時為 null）。已核准的已扣；簽核中的不扣（見 pendingHours）。 */
   remainingHours: number | null
   /** 同桶其他簽核中假單（不含本單）。 */
@@ -67,6 +80,20 @@ export interface LeaveBalanceSummary {
   menstrualPendingMergeHours?: number
   /** 本單（生理假）核准後預估併入病假的時數；不是生理假或不會併入＝缺席。 */
   estimatedSickMergeHours?: number
+  /** source='statutory' 時的法定額度資訊（超過只提示不擋）。 */
+  statutory?: StatutoryCapInfo
+  /** 本單是育嬰假且不是整日（法定以日計）→ true；後台／簽核卡標「單位不合規（應以日計）」。 */
+  unitNonCompliant?: boolean
+}
+
+export interface StatutoryCapInfo {
+  kind: StatutoryCapKind
+  /** 法定額度（小時）：事假＝14 日；家庭照顧假＝自身 7 日；育嬰假 30／60 日；婚假 8／14 日。 */
+  capHours: number
+  /** 說明文字（「法定事假一年 14 日，含家庭照顧假」等）。 */
+  label: string
+  /** 事假：已請裡屬家庭照顧假（併入）的時數；沒有＝缺席。 */
+  familyCareHours?: number
 }
 
 /**
@@ -222,6 +249,13 @@ export async function loadLeaveBalanceDetails(
     else if (kind === "sick" && !sickTypeId) sickTypeId = t.id
   }
   const menstrualTargets = targets.filter((r) => menstrualIds.has(r.leave_type_id))
+  // 法定額度假別（事假／家庭照顧假／育嬰假／婚假）。事假與家庭照顧假共用事假 14 日（pool）。
+  const statKindById = new Map<string, StatutoryCapKind>()
+  for (const t of typeRows) {
+    const k = statutoryCapKindOf(t)
+    if (k && !compTypeIds.has(t.id)) statKindById.set(t.id, k)
+  }
+  const personalPoolIds = [...statKindById].filter(([, k]) => k === "personal" || k === "family_care").map(([id]) => id)
 
   // 補休帳：租戶有補休假別才查（一次，涵蓋所有申請人）。
   const compByEmp = new Map<string, { available: number; used: number }>()
@@ -307,6 +341,76 @@ export async function loadLeaveBalanceDetails(
     return merged > 0 ? { ...s, menstrualMergedHours: round2(merged) } : s
   }
 
+  /** 法定額度用：某員某假別 dateKey 所屬桶的已請＋同曆年簽核中（排除 excludeId）。 */
+  const usedPendingYear = (employeeId: string, leaveTypeId: string, dateKey: string, excludeId: string | null) => {
+    const bucket = pickBucket(bucketsByKey.get(key(employeeId, leaveTypeId)) ?? [], dateKey, havePeriod)
+    let pending = 0
+    for (const p of pendingByKey.get(key(employeeId, leaveTypeId)) ?? []) {
+      if (p.id === excludeId) continue
+      if (localDateKey(p.start_at, tz).slice(0, 4) !== dateKey.slice(0, 4)) continue
+      pending += resolveHours(p)
+    }
+    return { used: bucket?.used ?? 0, pending }
+  }
+
+  /** 沒有 HR 額度桶的法定假別 → 法定額度摘要（規則見檔頭與 statutory-leave-cap.ts）。 */
+  const statutorySummary = (
+    employeeId: string,
+    leaveTypeId: string,
+    kind: StatutoryCapKind,
+    dateKey: string,
+    excludeId: string | null,
+  ): LeaveBalanceSummary => {
+    const own = usedPendingYear(employeeId, leaveTypeId, dateKey, excludeId)
+    const capOwn = statutoryCapHours(kind, dateKey, dayHours)
+    const label = statutoryCapLabel(kind, dateKey)
+    if (kind === "personal" || kind === "family_care") {
+      let poolUsed = 0
+      let poolPending = 0
+      let famUsed = 0
+      for (const id of personalPoolIds) {
+        const x = usedPendingYear(employeeId, id, dateKey, excludeId)
+        poolUsed += x.used
+        poolPending += x.pending
+        if (statKindById.get(id) === "family_care") famUsed += x.used
+      }
+      const poolCap = statutoryCapHours("personal", dateKey, dayHours)
+      if (kind === "personal") {
+        return {
+          capped: true,
+          source: "statutory",
+          remainingHours: round2(poolCap - poolUsed),
+          pendingHours: round2(poolPending),
+          usedHours: round2(poolUsed),
+          hoursPerDay,
+          statutory: { kind, capHours: poolCap, label, ...(famUsed > 0 ? { familyCareHours: round2(famUsed) } : {}) },
+        }
+      }
+      // 家庭照顧假：自身 7 日與事假 14 日（含事假已請）取較緊的那一個。
+      const ownRem = capOwn - own.used
+      const poolRem = poolCap - poolUsed
+      const usePool = poolRem - poolPending < ownRem - own.pending
+      return {
+        capped: true,
+        source: "statutory",
+        remainingHours: round2(usePool ? poolRem : ownRem),
+        pendingHours: round2(usePool ? poolPending : own.pending),
+        usedHours: round2(own.used),
+        hoursPerDay,
+        statutory: { kind, capHours: capOwn, label },
+      }
+    }
+    return {
+      capped: true,
+      source: "statutory",
+      remainingHours: round2(capOwn - own.used),
+      pendingHours: round2(own.pending),
+      usedHours: round2(own.used),
+      hoursPerDay,
+      statutory: { kind, capHours: capOwn, label },
+    }
+  }
+
   /** 某員某假別在 dateKey 的摘要（規則見檔頭）；excludeId＝不算進簽核中的那張（本單）。 */
   const summarizeOne = (employeeId: string, leaveTypeId: string, dateKey: string, excludeId: string | null): LeaveBalanceSummary => {
     const bucket = pickBucket(bucketsByKey.get(key(employeeId, leaveTypeId)) ?? [], dateKey, havePeriod)
@@ -327,6 +431,8 @@ export async function loadLeaveBalanceDetails(
     if (source === "balance" && bucket) {
       return withMerged({ capped: true, source, remainingHours: bucketRemaining(bucket), pendingHours: round2(pending), usedHours: round2(bucket.used), hoursPerDay }, bucket)
     }
+    const statKind = statKindById.get(leaveTypeId)
+    if (statKind) return statutorySummary(employeeId, leaveTypeId, statKind, dateKey, excludeId)
     return withMerged({ capped: false, source: null, remainingHours: null, pendingHours: round2(pending), usedHours: round2(bucket?.used ?? 0), hoursPerDay }, bucket)
   }
 
@@ -373,6 +479,10 @@ export async function loadLeaveBalanceDetails(
     } else if (!isMenstrual) {
       own = stripMenstrual(own)
     }
+    // 育嬰假以日計：本單非整日 → 標單位不合規（既有資料不改，供 HR 人工更正）。
+    if (statKindById.get(r.leave_type_id) === "parental" && !isWholeDayLeave({ hours: r.hours ?? null, segments: r.segments }, dayHours)) {
+      own = { ...own, unitNonCompliant: true }
+    }
     const byType: LeaveTypeBalanceEntry[] = []
     for (const e of allFor(r.employee_id, dateKey)) {
       const current = e.leaveTypeId === r.leave_type_id
@@ -384,8 +494,9 @@ export async function loadLeaveBalanceDetails(
         s = { ...s, pendingHours: round2(s.pendingHours + sickPendingMerge), menstrualPendingMergeHours: sickPendingMerge }
       }
       // 沒額度、沒請過、沒有簽核中的假別不列（避免一長串 0）；本單假別一定列。
-      if (!current && !s.capped && s.usedHours === 0 && s.pendingHours === 0) continue
-      const { hoursPerDay: _hpd, ...rest } = s
+      // 法定額度假別（事假、婚假…）也一樣：沒請過、沒簽核中就不列。
+      if (!current && (!s.capped || s.source === "statutory") && s.usedHours === 0 && s.pendingHours === 0) continue
+      const { hoursPerDay: _hpd, unitNonCompliant: _u, ...rest } = s
       byType.push({ leaveTypeId: e.leaveTypeId, name: e.name, current, ...rest })
     }
     out.set(r.id, own)

@@ -21,6 +21,7 @@ import {
   buildLeaveOverview,
   loadBalancesForYear,
   loadOverviewRefs,
+  applyStatutoryCaps,
   effectiveCell,
   referenceDate,
   sortLeaveTypes,
@@ -437,6 +438,7 @@ async function buildOverviewFor(req: Request, res: Response): Promise<{ overview
     departments: refs.departments,
     deptId: parsed.data.deptId,
     q: parsed.data.q,
+    hoursPerDay: dailyRegularHours,
   })
   return { overview, dailyRegularHours, isHr }
 }
@@ -541,13 +543,15 @@ leaveBalancesRouter.get(
       ])
       const refDate = referenceDate(year, today)
       const typeIds = new Set(balances.map((b) => b.leave_type_id))
+      const cellsByType: Record<string, ReturnType<typeof effectiveCell>> = {}
+      for (const t of refs.leaveTypes) {
+        if (typeIds.has(t.id)) cellsByType[t.id] = effectiveCell(balances.filter((b) => b.leave_type_id === t.id), refDate, today)
+      }
+      // 法定額度（事假／家庭照顧假／育嬰假／婚假，沒有 HR 額度時）：與總覽、簽核卡同一套（services/leave-overview.applyStatutoryCaps）。
+      applyStatutoryCaps(cellsByType, refs.leaveTypes, refDate, dailyRegularHours)
       const cards = sortLeaveTypes(refs.leaveTypes.filter((t) => typeIds.has(t.id))).map((t) => ({
         leaveType: t,
-        ...effectiveCell(
-          balances.filter((b) => b.leave_type_id === t.id),
-          refDate,
-          today,
-        ),
+        ...cellsByType[t.id]!,
       }))
       const empRow = emp as { dept_id: string | null }
       res.status(200).json({

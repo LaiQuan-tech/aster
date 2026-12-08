@@ -19,6 +19,7 @@ import type { LeaveBalance, LeaveRequest, LeaveType } from "./admin-api";
 import type { AnnualGrantResult } from "./leave-balances-api";
 import { formatLeaveDuration } from "./leave-duration";
 import { localDateKey } from "./ess-format";
+import { statutoryCapKindOf } from "./statutory-leave-cap";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => {
@@ -63,6 +64,17 @@ export function approxDays(hours: number, hoursPerDay?: number): number {
 export function unlimitedLabel(type: Pick<LeaveType, "code" | "name"> & { statutoryKind?: LeaveType["statutoryKind"] }): string {
   if (type.statutoryKind === "menstrual" || /生理/.test(type.name)) return "依法：每月 1 日，全年超過 3 日併入病假";
   if (type.statutoryKind === "sick") return "依法：未住院全年 30 日（未設額度不擋）";
+  // 2026-12-08 法定額度（lib/statutory-leave-cap.ts）：未設額度時簽核卡／假勤餘額以法定額度顯示剩餘，超過只提示不擋。
+  switch (statutoryCapKindOf(type)) {
+    case "personal":
+      return "依法：全年 14 日（含家庭照顧假），超過只提示不擋";
+    case "family_care":
+      return "依法：全年 7 日、併入事假 14 日，可按小時，超過只提示不擋";
+    case "parental":
+      return "依法：以日申請，2026 年上限 30 日、2027 起育兒假 60 日，超過只提示不擋";
+    case "marriage":
+      return "依法：14 日（2026-10-01 起；之前 8 日），超過只提示不擋";
+  }
   if (type.name.replace(/\s+/g, "") === "補休" || /^comp(_time)?$/i.test(type.code.trim())) return "依補休帳（加班換補休）";
   return "不限額";
 }
