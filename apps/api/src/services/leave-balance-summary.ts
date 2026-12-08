@@ -32,7 +32,7 @@
  * 事假／家庭照顧假／育嬰假／婚假在「沒有 HR 額度桶」時改回 source='statutory'、capped=true：remaining＝法定額度
  * （日 × 每日工時）−曆年已請；事假的已請／簽核中含家庭照顧假（併入計算），家庭照顧假取自身 7 日與事假 14 日較緊者。
  * 只是顯示與提示，送單／核准不擋（leave-balance-cap 只看 leave_balances 的額度桶，這裡不影響它）。
- * 育嬰假本單非整日 → unitNonCompliant=true（簽核卡標「單位不合規（應以日計）」）。
+ * 育嬰假本單非整日（以班別整天工時判斷，services/full-day-hours.ts）→ unitNonCompliant=true（簽核卡標「單位不合規（應以日計）」）。
  */
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
@@ -50,6 +50,7 @@ import {
   statutoryCapLabel,
   type StatutoryCapKind,
 } from "./statutory-leave-cap.js"
+import { loadFullDayHours } from "./full-day-hours.js"
 import {
   estimatePendingMergeFrom,
   hoursByDate,
@@ -255,6 +256,10 @@ export async function loadLeaveBalanceDetails(
     const k = statutoryCapKindOf(t)
     if (k && !compTypeIds.has(t.id)) statKindById.set(t.id, k)
   }
+  // 育嬰假整日判斷用班別整天工時（與 ESS 表單、POST /requests 同一來源）；只有本單是育嬰假時才讀。
+  const parentalFullDay = targets.some((r) => statKindById.get(r.leave_type_id) === "parental")
+    ? await loadFullDayHours(tenantId)
+    : null
   const personalPoolIds = [...statKindById].filter(([, k]) => k === "personal" || k === "family_care").map(([id]) => id)
 
   // 補休帳：租戶有補休假別才查（一次，涵蓋所有申請人）。
@@ -480,7 +485,11 @@ export async function loadLeaveBalanceDetails(
       own = stripMenstrual(own)
     }
     // 育嬰假以日計：本單非整日 → 標單位不合規（既有資料不改，供 HR 人工更正）。
-    if (statKindById.get(r.leave_type_id) === "parental" && !isWholeDayLeave({ hours: r.hours ?? null, segments: r.segments }, dayHours)) {
+    if (
+      parentalFullDay != null &&
+      statKindById.get(r.leave_type_id) === "parental" &&
+      !isWholeDayLeave({ hours: r.hours ?? null, segments: r.segments }, parentalFullDay)
+    ) {
       own = { ...own, unitNonCompliant: true }
     }
     const byType: LeaveTypeBalanceEntry[] = []

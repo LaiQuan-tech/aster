@@ -140,6 +140,20 @@ describe("loadLeaveBalanceSummaries", () => {
     expect(map.get("r-whole")?.unitNonCompliant).toBeUndefined()
   })
 
+  it("育嬰假整日以班別整天工時判斷：7.5h 班請 7.5h 不標；9h 班請 8h 標", async () => {
+    const LT_P = "cccccccc-0000-4000-8000-0000000000ab"
+    fake.db.leave_types = [...fake.db.leave_types, { id: LT_P, tenant_id: TENANT_ID, code: "parental", name: "育嬰假" }]
+    const shiftRow = (start: string, end: string) => ({ id: "99999999-0000-4000-8000-000000000001", tenant_id: TENANT_ID, start_time: start, end_time: end, break_minutes: 60, created_at: "2026-01-01T00:00:00.000Z" })
+    const r75 = req("r-75", { leave_type_id: LT_P, hours: 7.5, start_at: "2027-06-03T00:30:00.000Z", end_at: "2027-06-03T09:00:00.000Z" })
+    fake.db.leave_requests = [r75]
+    fake.db.shifts = [shiftRow("08:30", "17:00")]
+    expect((await loadLeaveBalanceSummaries(TENANT_ID, [r75])).get("r-75")?.unitNonCompliant).toBeUndefined()
+    const r8 = req("r-8", { leave_type_id: LT_P, hours: 8 })
+    fake.db.leave_requests = [r8]
+    fake.db.shifts = [shiftRow("09:00", "19:00")]
+    expect((await loadLeaveBalanceSummaries(TENANT_ID, [r8])).get("r-8")?.unitNonCompliant).toBe(true)
+  })
+
   it("補休：沒有額度桶 → 用補休帳（earned−used），簽核中排除本單", async () => {
     fake.db.comp_time_ledger = [
       { id: "ct1", tenant_id: TENANT_ID, employee_id: EMP_A, hours_earned: 12, hours_used: 0 },

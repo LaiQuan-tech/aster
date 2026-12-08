@@ -107,3 +107,21 @@ describe("簽核卡（source=statutory）", () => {
     expect(over!.overused).toBe(true);
   });
 });
+
+describe("假別辨識（statutoryKind 優先、名稱 fallback）與班別整日", () => {
+  it("statutoryKind 有值優先；sick → null", () => {
+    expect(statutoryCapKindOf({ code: "x", name: "事假", statutoryKind: "sick" })).toBeNull();
+    expect(statutoryCapKindOf({ code: "x", name: "特別假", statutoryKind: "personal" as never })).toBe("personal");
+    expect(statutoryCapKindOf({ code: "x", name: "事假", statutoryKind: null })).toBe("personal");
+  });
+  it("排除留職停薪／留停／津貼；family／家庭日不算；事假＋家庭照顧 → 家庭照顧假", () => {
+    expect(statutoryCapKindOf({ code: "x", name: "育嬰留職停薪" })).toBeNull();
+    expect(statutoryCapKindOf({ code: "x", name: "育嬰津貼" })).toBeNull();
+    expect(statutoryCapKindOf({ code: "family", name: "家庭日" })).toBeNull();
+    expect(statutoryCapKindOf({ code: "x", name: "事假-家庭照顧" })).toBe("family_care");
+  });
+  it("7.5h 班請 7.5h＝整日；9h 班請 8h＝不是", () => {
+    expect(isWholeDayLeave({ hours: 7.5, segments: [{ hours: 7.5 }] }, 7.5)).toBe(true);
+    expect(isWholeDayLeave({ hours: 8, segments: [{ hours: 8 }] }, 9)).toBe(false);
+  });
+});

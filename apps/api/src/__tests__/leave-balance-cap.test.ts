@@ -726,4 +726,42 @@ describe("法定額度（2026-12-08）：事假超過 14 日不擋；育嬰假�
     expect(requestCount()).toBe(before)
     await file(leaveDays("2027-06-07", 2, LT_PARENTAL_T))
   })
+
+  const shift = (start: string, end: string, brk: number) => ({
+    id: "99999999-0000-4000-8000-000000000001",
+    tenant_id: TENANT_ID,
+    name: "測試班",
+    start_time: start,
+    end_time: end,
+    break_minutes: brk,
+    created_at: "2026-01-01T00:00:00.000Z",
+  })
+  /** day 台北 08:30 起 hours 小時（帶一段 segment）。 */
+  const parentalOn = (day: string, hours: number) => ({
+    kind: "leave",
+    leaveTypeId: LT_PARENTAL_T,
+    startAt: `${day}T00:30:00.000Z`,
+    endAt: new Date(Date.parse(`${day}T00:30:00.000Z`) + (hours + 1) * 3600_000).toISOString(),
+    hours,
+    segments: [{ date: day, startTime: "08:30", endTime: "17:00", hours }],
+  })
+
+  it("整日以班別整天工時為準：08:30–17:00 休 60 分（7.5h）請 7.5h → 201（每日工時 8 也不擋）", async () => {
+    fake.db.shifts = [shift("08:30", "17:00", 60)]
+    await file(parentalOn("2027-06-03", 7.5))
+  })
+
+  it("9h 班（09:00–19:00 休 60 分）請 8h → 400 parental_leave_whole_days", async () => {
+    fake.db.shifts = [shift("09:00", "19:00", 60)]
+    const res = await post("/requests", STAFF_TOKEN).send({
+      kind: "leave",
+      leaveTypeId: LT_PARENTAL_T,
+      startAt: "2027-06-03T01:00:00.000Z",
+      endAt: "2027-06-03T10:00:00.000Z",
+      hours: 8,
+      segments: [{ date: "2027-06-03", startTime: "09:00", endTime: "18:00", hours: 8 }],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.error).toBe("parental_leave_whole_days")
+  })
 })

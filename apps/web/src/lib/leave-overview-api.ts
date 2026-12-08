@@ -33,6 +33,8 @@ export interface OverviewCell {
   overlapCount?: number;
   /** 法定額度（事假／家庭照顧假／育嬰假／婚假沒有 HR 額度時，API services/leave-overview.applyStatutoryCaps）。只提示不擋。 */
   statutory?: { kind: "personal" | "family_care" | "parental" | "marriage"; capHours: number; label: string; familyCareHours?: number };
+  /** 育嬰假：該年非整日（以班別整天工時判斷）的假單筆數；> 0 標「單位不合規（應以日計）」。 */
+  unitNonCompliantCount?: number;
 }
 
 export interface OverviewRow {

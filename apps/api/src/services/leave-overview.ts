@@ -18,6 +18,7 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { diffDaysKey } from "../lib/tz.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
+import { isMissingColumnError } from "../lib/schema-compat.js"
 import { statutoryCapHours, statutoryCapKindOf, statutoryCapLabel, type StatutoryCapKind } from "./statutory-leave-cap.js"
 
 export const EXPIRING_DAYS = 30
@@ -48,6 +49,8 @@ export interface OverviewLeaveType {
   id: string
   code: string
   name: string
+  /** 法定假別語意（migration 0102；未套的庫缺席）。法定額度判斷優先用它。 */
+  statutory_kind?: string | null
 }
 
 export interface OverviewCell {
@@ -70,6 +73,8 @@ export interface OverviewCell {
    * total 改為法定額度、remaining＝法定額度−已請（事假含家庭照顧假；家庭照顧假取自身 7 日與事假 14 日較緊者）。只提示不擋。
    */
   statutory?: { kind: StatutoryCapKind; capHours: number; label: string; familyCareHours?: number }
+  /** 育嬰假：該年非整日（以班別整天工時判斷）的假單筆數（已核准＋簽核中）；> 0 標「單位不合規（應以日計）」。 */
+  unitNonCompliantCount?: number
 }
 
 export interface OverviewRow {
@@ -235,6 +240,8 @@ export interface BuildOverviewInput {
   q?: string
   /** 每日工時（法定額度換算）；省略 → 不套法定額度（舊行為）。 */
   hoursPerDay?: number
+  /** 員工 id → 該年非整日育嬰假筆數（services/full-day-hours.loadParentalNonCompliantCounts）。 */
+  parentalNonCompliant?: Map<string, number>
 }
 
 export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
@@ -268,19 +275,24 @@ export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
   const totals = { total: 0, used: 0, remaining: 0 }
   const rows: OverviewRow[] = employees.map((e) => {
     const cells: Record<string, OverviewCell> = {}
-    const rawUsed: Record<string, number> = {}
     for (const [typeId, buckets] of grouped.get(e.id) ?? []) {
       const cell = effectiveCell(buckets, refDate, today)
       cells[typeId] = cell
-      rawUsed[typeId] = cell.used
       usedTypes.add(typeId)
+      // 合計只算 HR 實際給的額度（套法定額度之前的數字）：法定額度不計入總給假／剩餘，
+      // 事假格的已用（含家庭照顧假）也不重複算。
+      totals.total += cell.total
+      totals.used += cell.used
+      totals.remaining += cell.remaining
     }
     if (input.hoursPerDay != null) applyStatutoryCaps(cells, input.leaveTypes, refDate, input.hoursPerDay)
-    for (const [typeId, cell] of Object.entries(cells)) {
-      totals.total += cell.total
-      // 已用合計用各假別自己的已用（事假格的已用含家庭照顧假，合計不重複算）。
-      totals.used += rawUsed[typeId] ?? cell.used
-      totals.remaining += cell.remaining
+    const flagged = input.parentalNonCompliant?.get(e.id) ?? 0
+    if (flagged > 0) {
+      for (const t of input.leaveTypes) {
+        if (statutoryCapKindOf(t) !== "parental") continue
+        const c = cells[t.id]
+        if (c) c.unitNonCompliantCount = flagged
+      }
     }
     return {
       employeeId: e.id,
@@ -332,7 +344,11 @@ export async function loadBalancesForYear(
 export async function loadOverviewRefs(tenantId: string) {
   const [emp, types, depts] = await Promise.all([
     supabaseAdmin.from("employees").select("id, name, emp_no, dept_id, status").eq("tenant_id", tenantId),
-    supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId),
+    (async () => {
+      // statutory_kind（migration 0102）未套的庫退回不帶這欄（法定額度改用名稱推斷）。
+      const withKind = await supabaseAdmin.from("leave_types").select("id, code, name, statutory_kind").eq("tenant_id", tenantId)
+      return withKind.error && isMissingColumnError(withKind.error) ? supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId) : withKind
+    })(),
     supabaseAdmin.from("departments").select("id, name").eq("tenant_id", tenantId),
   ])
   if (emp.error) throw new Error(`leave overview employees: ${emp.error.message}`)

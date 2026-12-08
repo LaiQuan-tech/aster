@@ -28,6 +28,7 @@ import {
   describeHalfDays,
   hoursCountOptions,
   resolveLeavePick,
+  shiftWorkHours,
   type LeavePeriod,
   type ShiftLike,
 } from "@/lib/leave-hours";
@@ -159,12 +160,13 @@ export function LeaveForm({
   const statQuota =
     leaveTypeId && remaining == null ? statutoryQuotaFor(balances, leaveTypes ?? [], leaveTypeId, bucketDate, hoursPerDay) : null;
   const overStatutory = statQuota != null && !formError && totalHours > statQuota.remainingHours + 0.001;
-  // 育嬰假以日計：非整日 → 擋（API 同樣回 400 parental_leave_whole_days）。
+  // 育嬰假以日計：非整日 → 擋（API 同樣回 400 parental_leave_whole_days）。整天＝表單「整天」用的班別整天工時
+  // （shiftWorkHours(defaultShift)，與 API services/full-day-hours.ts 同一來源），不是 payroll 的每日工時。
   const parentalNotWhole =
     statutoryCapKindOf(selectedType) === "parental" &&
     !formError &&
     totalHours > 0 &&
-    !isWholeDayLeave({ hours: totalHours, segments: isRange ? list.segments : result.segments }, hoursPerDay ?? 8);
+    !isWholeDayLeave({ hours: totalHours, segments: isRange ? list.segments : result.segments }, shiftWorkHours(defaultShift) || hoursPerDay || 8);
 
   // 生理假（2026-11-17）：顯示本月／今年已用（已核准＋簽核中，GET /leave-balances/menstrual-usage）；
   // 本單都在同一個月且加上去超過 1 日 → 紅字並停用送出（跨月的單交給 API 按月切開檢查）。讀不到就不顯示、不擋。

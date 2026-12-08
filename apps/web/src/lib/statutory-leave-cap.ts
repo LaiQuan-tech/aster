@@ -7,11 +7,20 @@
  * HR 若已在 leave_balances 給了額度（entitled > 0），沿用既有「有額度一律擋」的規則（HR 明確設定為準）。
  * 法定額度**只提示不擋**：送單／核准都不回 400／409（法規允許勞資協商、以特休抵充等）。
  *
- * ── 假別判斷（系統沒有「法定假別」設定欄可標這幾種，依名稱／code 推斷，同 isCompLeaveType 的做法）──
- *   • 事假 personal：名稱（去空白）以「事假」開頭，或 code＝personal／personal_leave。
- *   • 家庭照顧假 family_care：名稱含「家庭照顧」，或 code＝family／family_care（_leave）。
- *   • 育嬰假 parental：名稱含「育嬰」或「育兒」，或 code＝parental／childcare（_leave）。
- *   • 婚假 marriage：名稱含「婚假」，或 code＝marriage（_leave）。
+ * ── 假別判斷 ────────────────────────────────────────────────────────
+ *   1. 先看 leave_types.statutory_kind（migration 0102）：有值就以它為準——是本檔四種之一 → 該種；
+ *      是其他值（sick／menstrual）→ 不是法定額度假別，不再比對名稱。
+ *   2. 沒有值才用名稱／code 推斷（fallback）。名稱含「留職停薪」「留停」「津貼」→ 不算（育嬰留停、津貼不是請假額度）。
+ *      • 家庭照顧假 family_care：名稱含「家庭照顧」，或 code＝family_care（不認 code family、「家庭日」）。
+ *        名稱同時含「事假」與「家庭照顧」→ 判為家庭照顧假。
+ *      • 事假 personal：名稱（去空白）以「事假」開頭，或 code＝personal／personal_leave。
+ *      • 育嬰假 parental：名稱含「育嬰」或「育兒」，或 code＝parental／childcare（_leave）。
+ *      • 婚假 marriage：名稱含「婚假」，或 code＝marriage（_leave）。
+ *
+ * ── 育嬰假「整日」──────────────────────────────────────────────────────
+ * 以**班別整天工時**為準（與 ESS 請假表單「整天」同一來源：租戶最早建立的班別的 (下班−上班−休息)/60，
+ * 見 API services/full-day-hours.ts；web 用 lib/leave-hours.shiftWorkHours(defaultShift)）；取不到班別才退回 payroll.dailyRegularHours。
+ * 每一段時數 ≥ 整天工時才算整日（7.5h 班請 7.5h ＝整日；9h 班請 8h ＝不是）。
  *
  * ── 額度（日 × 每日工時 payroll.dailyRegularHours；年度＝曆年，與事假等記帳桶的曆年桶一致）──
  *   • 事假：勞工請假規則第 7 條，一年 14 日；家庭照顧假（性平法第 20 條）併入事假計算——事假的已請／簽核中
@@ -42,16 +51,26 @@ export const MARRIAGE_LEAVE_NEW_FROM = "2026-10-01";
 export const PARENTAL_LEAVE_WHOLE_DAYS = "parental_leave_whole_days";
 export const PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE = "育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）";
 
-/** 假別 → 法定額度種類；不是這四種 → null。 */
-export function statutoryCapKindOf(type: { code?: string | null; name?: string | null } | null | undefined): StatutoryCapKind | null {
-  if (!type) return null
-  const name = (type.name ?? "").replace(/\s+/g, "")
-  const code = (type.code ?? "").trim()
-  if (/^事假/.test(name) || /^personal(_leave)?$/i.test(code)) return "personal"
-  if (/家庭照顧/.test(name) || /^family(_care)?(_leave)?$/i.test(code)) return "family_care"
-  if (/育嬰|育兒/.test(name) || /^(parental|childcare)(_leave)?$/i.test(code)) return "parental"
-  if (/婚假/.test(name) || /^marriage(_leave)?$/i.test(code)) return "marriage"
-  return null
+const KINDS: ReadonlySet<string> = new Set(["personal", "family_care", "parental", "marriage"]);
+
+/** 假別 → 法定額度種類；不是這四種 → null（規則見檔頭「假別判斷」）。 */
+export function statutoryCapKindOf(
+  type:
+    | { code?: string | null; name?: string | null; statutory_kind?: string | null; statutoryKind?: string | null }
+    | null
+    | undefined,
+): StatutoryCapKind | null {
+  if (!type) return null;
+  const declared = (type.statutory_kind ?? type.statutoryKind ?? "").trim();
+  if (declared) return KINDS.has(declared) ? (declared as StatutoryCapKind) : null;
+  const name = (type.name ?? "").replace(/\s+/g, "");
+  const code = (type.code ?? "").trim();
+  if (/留職停薪|留停|津貼/.test(name)) return null;
+  if (/家庭照顧/.test(name) || /^family_care$/i.test(code)) return "family_care";
+  if (/^事假/.test(name) || /^personal(_leave)?$/i.test(code)) return "personal";
+  if (/育嬰|育兒/.test(name) || /^(parental|childcare)(_leave)?$/i.test(code)) return "parental";
+  if (/婚假/.test(name) || /^marriage(_leave)?$/i.test(code)) return "marriage";
+  return null;
 }
 
 /** 法定日數（dateKey＝請假起日 YYYY-MM-DD）。 */
@@ -89,14 +108,14 @@ export function statutoryCapHours(kind: StatutoryCapKind, dateKey: string, hours
 }
 
 /**
- * 是否「以日」請（育嬰假用）：有 segments → 每一段時數都 ≥ 1 日（每日工時）；沒有 segments → 總時數是正的整日倍數。
- * 0.01 小時容差。
+ * 是否「以日」請（育嬰假用）：有 segments → 每一段時數都 ≥ 整天工時；沒有 segments → 總時數是正的整日倍數。
+ * fullDayHours＝班別整天工時（ESS：shiftWorkHours(defaultShift)；取不到班別才用每日工時）。0.01 小時容差。
  */
 export function isWholeDayLeave(
   input: { hours?: number | string | null; segments?: unknown },
-  hoursPerDay: number,
+  fullDayHours: number,
 ): boolean {
-  const hpd = hoursPerDay > 0 ? hoursPerDay : 8
+  const hpd = fullDayHours > 0 ? fullDayHours : 8
   const EPS = 0.01
   if (Array.isArray(input.segments) && input.segments.length > 0) {
     return input.segments.every((s) => {

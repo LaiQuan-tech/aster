@@ -28,6 +28,8 @@ import {
   type LeaveOverview,
 } from "../services/leave-overview.js"
 import { loadMenstrualUsage, menstrualMergedByBucket } from "../services/menstrual-leave.js"
+import { loadParentalNonCompliantCounts } from "../services/full-day-hours.js"
+import { statutoryCapKindOf } from "../services/statutory-leave-cap.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { LeaveAdjustmentError, MAX_DELTA_HOURS, adjustLeaveBalance, listAdjustments } from "../services/leave-adjustments.js"
@@ -429,6 +431,13 @@ async function buildOverviewFor(req: Request, res: Response): Promise<{ overview
     loadDailyRegularHours(tenantId),
   ])
   const employees = isHr ? refs.employees : refs.employees.filter((e) => e.id === self?.id)
+  // 育嬰假非整日筆數（標「單位不合規」）；讀不到只是少一個標示，不擋總覽。
+  const parentalNonCompliant = await loadParentalNonCompliantCounts(tenantId, year, refs.leaveTypes, isHr ? undefined : (self?.id ?? NIL_UUID)).catch(
+    (err) => {
+      logger.warn({ err, tenantId }, "leave overview: parental non-compliant read failed")
+      return new Map<string, number>()
+    },
+  )
   const overview = buildLeaveOverview({
     year,
     today,
@@ -439,6 +448,7 @@ async function buildOverviewFor(req: Request, res: Response): Promise<{ overview
     deptId: parsed.data.deptId,
     q: parsed.data.q,
     hoursPerDay: dailyRegularHours,
+    parentalNonCompliant,
   })
   return { overview, dailyRegularHours, isHr }
 }
@@ -549,6 +559,18 @@ leaveBalancesRouter.get(
       }
       // 法定額度（事假／家庭照顧假／育嬰假／婚假，沒有 HR 額度時）：與總覽、簽核卡同一套（services/leave-overview.applyStatutoryCaps）。
       applyStatutoryCaps(cellsByType, refs.leaveTypes, refDate, dailyRegularHours)
+      // 育嬰假非整日（已核准＋簽核中）筆數 → 卡片標「單位不合規（應以日計）」；讀不到只少一個標示。
+      const flagged = (
+        await loadParentalNonCompliantCounts(tenantId, year, refs.leaveTypes, employeeId).catch((err) => {
+          logger.warn({ err, tenantId }, "leave detail: parental non-compliant read failed")
+          return new Map<string, number>()
+        })
+      ).get(employeeId) ?? 0
+      if (flagged > 0) {
+        for (const t of refs.leaveTypes) {
+          if (statutoryCapKindOf(t) === "parental" && cellsByType[t.id]) cellsByType[t.id]!.unitNonCompliantCount = flagged
+        }
+      }
       const cards = sortLeaveTypes(refs.leaveTypes.filter((t) => typeIds.has(t.id))).map((t) => ({
         leaveType: t,
         ...cellsByType[t.id]!,

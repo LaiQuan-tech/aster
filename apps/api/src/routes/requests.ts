@@ -20,6 +20,7 @@ import {
   applyMenstrualOnFinalApproval,
   checkMenstrualForApproval,
   checkMenstrualForCreate,
+  leaveTypesHaveStatutoryKind,
   reverseMenstrualSickMerge,
   type MenstrualViolation,
 } from "../services/menstrual-leave.js"
@@ -62,6 +63,7 @@ import {
   PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE,
   statutoryCapKindOf,
 } from "../services/statutory-leave-cap.js"
+import { loadFullDayHours } from "../services/full-day-hours.js"
 import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
 import { tripClaimWithdrawalNote, withdrawClaimsOfTrip, type TripClaimWithdrawal } from "../services/trip-claim-withdrawal.js"
 import { assertRequestOpen, closedPeriodsOfRequest, isRealDateKey } from "../services/period-lock.js"
@@ -894,14 +896,15 @@ requestsRouter.post(
         try {
           const { data: lt, error: ltErr } = await supabaseAdmin
             .from("leave_types")
-            .select("code, name")
+            .select((await leaveTypesHaveStatutoryKind()) ? "code, name, statutory_kind" : "code, name")
             .eq("tenant_id", tenantId)
             .eq("id", leaveTypeId)
             .maybeSingle()
           if (ltErr) throw new Error(ltErr.message)
-          if (lt && statutoryCapKindOf(lt as { code?: string | null; name?: string | null }) === "parental") {
-            const hpd = await loadDailyRegularHours(tenantId)
-            if (!isWholeDayLeave({ hours: hours ?? null, segments: segments ?? null }, hpd)) {
+          if (lt && statutoryCapKindOf(lt as { code?: string | null; name?: string | null; statutory_kind?: string | null }) === "parental") {
+            // 整天＝班別整天工時（與 ESS 表單同一來源），取不到班別才用每日工時（services/full-day-hours.ts）。
+            const fullDay = await loadFullDayHours(tenantId)
+            if (!isWholeDayLeave({ hours: hours ?? null, segments: segments ?? null }, fullDay)) {
               res.status(400).json({ error: PARENTAL_LEAVE_WHOLE_DAYS, message: PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE })
               return
             }
