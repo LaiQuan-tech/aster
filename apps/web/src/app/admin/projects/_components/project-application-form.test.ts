@@ -9,6 +9,7 @@ import {
   projectApplicationErrors,
   projectApplicationSchedule,
   projectApplicationVisibility,
+  projectApplicationWarnings,
   createAndOpenProject,
   parentProjectChoices,
   parentProjectPatch,
@@ -406,6 +407,7 @@ describe("2026-11-18 新建專案：合約編號與付款階段期數不限", ()
     let draft = emptyProjectApplicationDraft("2026-10-01", []);
     draft.name = "測試案";
     draft.contractAmount = "1000000";
+    draft.orderDocType = "contract";
     draft = addProjectApplicationBilling(addProjectApplicationBilling(draft));
     draft.billings[5] = { ...draft.billings[5], percentage: "5" }; // 施工驗收 10 → 5
     draft.billings[7] = { ...draft.billings[7], milestone: "追加設計", percentage: "3" };
@@ -484,3 +486,52 @@ describe("指定理由：% 沒填只填金額時不必填（2026-12-03）", () =
     expect(overrideReasonRequired({ overrideAmount: "", percentage: "20" })).toBe(false)
   })
 })
+
+describe("2026-12-10 新增頁比照編輯頁：訂單類型、尾差不擋、審迄還款", () => {
+  const base = () => {
+    const draft = emptyProjectApplicationDraft("2026-10-01", []);
+    draft.name = "測試案";
+    draft.contractAmount = "100000";
+    return draft;
+  };
+
+  it("填了銷售金額沒選訂單類型擋下（訊息同編輯頁）；勾合約書沒填金額擋下；報價單可不填金額", () => {
+    const draft = base();
+    expect(projectApplicationErrors(draft).join()).toContain("請先在「訂單」格勾選「報價單」");
+    expect(projectApplicationErrors({ ...draft, orderDocType: "contract" })).toEqual([]);
+    expect(projectApplicationErrors({ ...draft, contractAmount: "", orderDocType: "contract" }).join()).toContain("勾選「合約書」要一併填銷售金額");
+    expect(projectApplicationErrors({ ...draft, contractAmount: "", orderDocType: "quotation" })).toEqual([]);
+    expect(projectApplicationErrors({ ...draft, name: " " })).toContain("工程名稱不可空白。");
+  });
+
+  it("報價單：試算總額當 null（不依 % 算）、提示不試算；body 帶 contractDocType", () => {
+    const draft = { ...base(), orderDocType: "quotation" as const };
+    const schedule = projectApplicationSchedule(draft);
+    expect(schedule.rows.filter((r) => r.kind === "installment").every((r) => r.effectiveAmount === null)).toBe(true);
+    expect(projectApplicationWarnings(draft).join()).toContain("只有報價單時付款階段不會依 % 試算");
+    expect(toCreateProjectBody(draft)).toMatchObject({ contractAmount: 100000, contractDocType: "quotation" });
+    expect(toCreateProjectBody({ ...draft, orderDocType: "" }).contractDocType).toBeUndefined();
+  });
+
+  it("每期都指定金額、合計與銷售金額不一致：不擋，只提醒", () => {
+    const draft = { ...base(), orderDocType: "contract" as const };
+    draft.billings = [
+      { ...draft.billings[0], installmentNo: 1, percentage: "", overrideAmount: "60000", overrideReason: "" },
+      { ...draft.billings[1], installmentNo: 2, percentage: "", overrideAmount: "30000", overrideReason: "" },
+    ];
+    expect(projectApplicationSchedule(draft).unallocatedResidue).toBe(10000);
+    expect(projectApplicationErrors(draft)).toEqual([]);
+    expect(projectApplicationWarnings(draft).join()).toContain("差 10,000");
+  });
+
+  it("審迄還款：有填才送、超過 200 字擋下；沒有財務權限不送訂單類型與審迄還款", () => {
+    const draft = { ...base(), orderDocType: "contract" as const, guildRepaymentNote: " 115.9.30 還款 " };
+    expect(toCreateProjectBody(draft).guildRepaymentNote).toBe("115.9.30 還款");
+    expect(toCreateProjectBody({ ...draft, guildRepaymentNote: "  " }).guildRepaymentNote).toBeUndefined();
+    expect(projectApplicationErrors({ ...draft, guildRepaymentNote: "字".repeat(201) }).join()).toContain("審迄還款最多 200 字");
+    const noFinance = toAuthorizedCreateProjectBody(draft, { canFinance: false, canBonus: false });
+    expect(noFinance.contractDocType).toBeUndefined();
+    expect(noFinance.guildRepaymentNote).toBeUndefined();
+  });
+});
+

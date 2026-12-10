@@ -22,6 +22,7 @@
  */
 import { isOurContract, type Contract } from "./projects-api";
 import { formatMoney } from "./money";
+import { CONTRACT_AMOUNT_REQUIRED_MESSAGE, ORDER_DOC_REQUIRED_MESSAGE } from "./project-application-copy";
 import { vendorIdForTypedName } from "./vendor-name-binding";
 import { amountFromPct, formatStagePct, pctFromAmount, savedOverrideOf, stageAmountDisplay, stageScheduleSummary } from "./project-application-stage-amounts";
 import {
@@ -220,7 +221,7 @@ export function contractPlan(
   const changeOrders = changeOrderTotal(ctx.contracts);
   const toMain = (amount: number | null, created: boolean): ContractStep | null => {
     if (amount === null) {
-      errors.push({ field: "amountUntaxed", message: created ? "勾選「合約書」要一併填銷售金額（未稅）。" : "合約金額不能清空（要作廢合約請到下方「合約與報價單」）。" });
+      errors.push({ field: "amountUntaxed", message: created ? CONTRACT_AMOUNT_REQUIRED_MESSAGE : "合約金額不能清空（要作廢合約請到下方「合約與報價單」）。" });
       return null;
     }
     const main = amount - changeOrders;
@@ -237,7 +238,7 @@ export function contractPlan(
   else if (orderDoc?.docType === "quotation") step = { kind: "quotation-update", id: orderDoc.id, amount: parsed };
   else if (pending === "quotation") step = { kind: "quotation-create", amount: parsed };
   else {
-    const message = "本案還沒有訂單文件，銷售金額無處可存：請先在「訂單」格勾選「報價單」（還沒簽約）或「合約書」（已簽約；付款階段才會依 % 算出各期金額），再按儲存。";
+    const message = ORDER_DOC_REQUIRED_MESSAGE;
     errors.push({ field: "orderDocType", message }, { field: "amountUntaxed", message });
   }
   return { step, changes, errors, warnings };
@@ -456,7 +457,7 @@ function shellKeepsForShares(ctx: SheetSaveContext, draft: ApplicationSheetDraft
 /** 這次的修改有沒有在該列填進任何內容（說明／%／金額／發票／日期）。 */
 function stageEditFills(edit: StageEdit | undefined): boolean {
   if (!edit) return false;
-  return (["milestone", "percentage", "amount", "receivedOn", "invoiceNo", "invoicedOn", "note"] as const).some((f) => trimmed(edit[f]) !== "");
+  return (["milestone", "percentage", "amount", "receivedOn", "invoiceNo", "invoicedOn", "note", "plannedOn"] as const).some((f) => trimmed(edit[f]) !== "");
 }
 
 /** 金額為主模式：有合約總額，且未稅變了或任一可編輯期別改了金額／%。 */
@@ -674,6 +675,12 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       }
     }
     const noteChanged = e.note !== undefined && trimmed(e.note) !== trimmed(base.note);
+    // 預計日（2026-12-10）：比對已存的 planned_on（列資料沒帶，從期別本身取）。
+    const savedPlanned = row.id ? (byId.get(row.id)?.plannedOn ?? "") : "";
+    const plannedChanged = e.plannedOn !== undefined && trimmed(e.plannedOn) !== trimmed(savedPlanned);
+    if (plannedChanged && trimmed(e.plannedOn) && !dateRe.test(trimmed(e.plannedOn))) {
+      out.errors.push({ field: `stage:${key}:plannedOn`, message: `付款階段${label}的預計日格式不對（請用日期選擇器選日期）。` });
+    }
     const receivedOn = !locks.receivedOn && e.receivedOn !== undefined ? trimmed(e.receivedOn) : "";
     const invoiceNo = !locks.invoiceNo && e.invoiceNo !== undefined ? trimmed(e.invoiceNo) : "";
     const invoicedOn = !locks.invoicedOn && e.invoicedOn !== undefined ? trimmed(e.invoicedOn) : "";
@@ -681,7 +688,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
     if (invoicedOn && !dateRe.test(invoicedOn)) out.errors.push({ field: `stage:${key}:invoicedOn`, message: `付款階段${label}的發票日期格式不對。` });
     if (invoiceNo.length > 40) out.errors.push({ field: `stage:${key}:invoiceNo`, message: `付款階段${label}的發票號碼最多 40 字。` });
 
-    const rowScheduleChanges = (milestoneChanged ? 1 : 0) + (percentage !== undefined ? 1 : 0) + (amount !== undefined ? 1 : 0) + (noteChanged ? 1 : 0);
+    const rowScheduleChanges = (milestoneChanged ? 1 : 0) + (percentage !== undefined ? 1 : 0) + (amount !== undefined ? 1 : 0) + (noteChanged ? 1 : 0) + (plannedChanged ? 1 : 0);
     out.changes += rowScheduleChanges + (receivedOn ? 1 : 0) + (invoiceNo ? 1 : 0);
 
     // 人工指定金額要理由（後端 override_reason_required）：沿用既有理由，否則要使用者自己填，不代填。
@@ -728,7 +735,9 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       const milestoneAfter = milestoneChanged ? trimmed(e.milestone) : trimmed(base.milestone);
       const noteAfter = noteChanged ? trimmed(e.note) : trimmed(base.note);
       const overrideAfter = amount !== undefined ? amount : saved.overrideAmount;
-      const cleared = milestoneAfter === "" && noteAfter === "" && pctAfter == null && overrideAfter == null && !receivedOn && !invoiceNo && !invoicedOn;
+      // 預計日：舊值不算「有內容」（原本整列清空就移除，預計日只是隨列帶著）；這次新填的預計日才算。
+      const plannedTyped = plannedChanged && trimmed(e.plannedOn) !== "";
+      const cleared = milestoneAfter === "" && noteAfter === "" && !plannedTyped && pctAfter == null && overrideAfter == null && !receivedOn && !invoiceNo && !invoicedOn;
       if (cleared) {
         if (!saved.billedOn && !saved.invoiceNo && !saved.invoicedOn && !saved.receivedOn) {
           payload.splice(payload.indexOf(target), 1);
@@ -740,6 +749,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       }
       if (milestoneChanged) target.milestone = textOrNull(e.milestone);
       if (noteChanged) target.note = textOrNull(e.note);
+      if (plannedChanged) target.plannedOn = textOrNull(e.plannedOn);
       if (percentage !== undefined) target.percentage = percentage;
       if (amount !== undefined) {
         target.overrideAmount = amount;
@@ -755,7 +765,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
         kind: row.kind,
         percentage: percentage ?? null,
         milestone: milestoneChanged ? textOrNull(e.milestone) : null,
-        plannedOn: null,
+        plannedOn: plannedChanged ? textOrNull(e.plannedOn) : null,
         overrideAmount: amount ?? null,
         overrideReason: amount != null ? overrideReason : null,
         note: noteChanged ? textOrNull(e.note) : null,
@@ -1459,7 +1469,7 @@ export async function runApplicationSheetSave(
           next[key] = edit;
           continue;
         }
-        const rest = withoutKeys(edit, ["milestone", "percentage", "amount", "overrideReason", "note"]);
+        const rest = withoutKeys(edit, ["milestone", "percentage", "amount", "overrideReason", "note", "plannedOn"]);
         if (Object.keys(rest).length === 0) continue;
         next[idOf.get(key) ?? key] = rest;
       }

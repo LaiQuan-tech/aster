@@ -10,6 +10,7 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { AddDisciplineOptionButton, DesignDisciplineDatalist } from "@/components/DesignDisciplineInput";
 import { ProjectCodeField } from "./ProjectCodeField";
 import { ReinvoiceDialog, type ReinvoiceTarget } from "./ReinvoiceDialog";
+import { CLOSING_DAY_PLACEHOLDER, GUILD_REPAYMENT_NOTE_PLACEHOLDER, PAYMENT_DAY_PLACEHOLDER, PROJECT_NO_PLACEHOLDER, SITE_AREA_UNIT } from "@/lib/project-application-copy";
 import { useInvoicedAck } from "@/components/InvoicedAckDialog";
 import { billingScheduleVersion } from "@/lib/billing-version";
 import { COMMITTED_CONFLICT_MESSAGE, conflictKindOf, type InvoicedAckBody } from "@/lib/invoiced-ack";
@@ -699,7 +700,7 @@ export function ApplicationSheet({
             ) : (
               <span className="min-w-[4rem] text-right">{draft.siteAreaM2 || "　"}</span>
             )}
-            <span className="shrink-0">m2(以實際設計結果為準)</span>
+            <span className="shrink-0">{SITE_AREA_UNIT}</span>
           </span>
         );
       case "designScope":
@@ -941,11 +942,11 @@ export function ApplicationSheet({
         return moneyText(sales.amountTotal);
       case "closingDay":
         return editable ? (
-          <input aria-label="結帳日" className={cellInput} value={draft.closingDay} placeholder={client?.closingDay ?? ""} onChange={(e) => set("closingDay", e.target.value)} />
+          <input aria-label="結帳日" className={cellInput} value={draft.closingDay} placeholder={client?.closingDay ?? CLOSING_DAY_PLACEHOLDER} onChange={(e) => set("closingDay", e.target.value)} />
         ) : (draft.closingDay || client?.closingDay || "");
       case "paymentDay":
         return editable ? (
-          <input aria-label="付款日" className={cellInput} value={draft.paymentDay} placeholder={client?.paymentDay ?? ""} onChange={(e) => set("paymentDay", e.target.value)} />
+          <input aria-label="付款日" className={cellInput} value={draft.paymentDay} placeholder={client?.paymentDay ?? PAYMENT_DAY_PLACEHOLDER} onChange={(e) => set("paymentDay", e.target.value)} />
         ) : (draft.paymentDay || client?.paymentDay || "");
     }
   }
@@ -1053,7 +1054,10 @@ export function ApplicationSheet({
     const locks = stageLocks(s);
     /** 金額格顯示：已有金額照用；只有報價單（後端算不出期別金額）→ 銷售金額 × % 試算（灰字）。 */
     const stageEstimate = estimatedStageAmount(s.amount, s.percentage, money?.amountUntaxed);
-    const val = (f: Exclude<keyof StageEdit, "overrideReason">) => edit[f] ?? base[f];
+    const val = (f: Exclude<keyof StageEdit, "overrideReason" | "plannedOn">) => edit[f] ?? base[f];
+    /** 預計日（2026-12-10 編輯頁補上）：草稿 > 已存的期別 planned_on。 */
+    const savedPlannedOn = s.id ? (billings.find((b) => b.id === s.id)?.plannedOn ?? "") : "";
+    const plannedOnVal = edit.plannedOn ?? savedPlannedOn;
     const rowEdit = editable ? draft.stageEdits[key] : undefined;
     const patchStage = (next: StageEdit) => setDraft((d) => ({ ...d, stageEdits: { ...d.stageEdits, [key]: next } }));
     const pctText = stagePctDisplay(s, rowEdit, stageTotal);
@@ -1251,7 +1255,7 @@ export function ApplicationSheet({
               aria-label="審迄還款"
               className={cellInput}
               maxLength={GUILD_REPAYMENT_NOTE_MAX}
-              placeholder="例：115.9.30 還款"
+              placeholder={GUILD_REPAYMENT_NOTE_PLACEHOLDER}
               value={draft.guildRepaymentNote}
               onChange={(e) => set("guildRepaymentNote", e.target.value)}
             />
@@ -1344,7 +1348,19 @@ export function ApplicationSheet({
       <Cell className={blankCls("payment")} key={`stage-${s.no}-6`} col={stageCols[NOTE]} span={S[NOTE]} row={r} kind="value" testId={`sheet-stage-${s.no}-note`} editable={editable} {...errAttr(`stage:${key}:note`)}>
         {mLabel("備註")}
         {editable ? (
-          <input aria-label={`${rowLabel}備註`} className={cellInput} maxLength={1000} value={val("note")} onChange={(e) => setStage(key, "note", e.target.value)} />
+          <span className="flex w-full min-w-0 flex-col gap-0.5">
+            <input aria-label={`${rowLabel}備註`} className={cellInput} maxLength={1000} value={val("note")} onChange={(e) => setStage(key, "note", e.target.value)} />
+            <label className="flex min-w-0 items-center gap-1 text-[11px] text-gray-500 print:hidden" data-err-field={`stage:${key}:plannedOn`}>
+              <span className="shrink-0">預計日</span>
+              <input
+                aria-label={`${rowLabel}預計日`}
+                type="date"
+                className={`${cellInput} text-xs ${isBad(`stage:${key}:plannedOn`) ? INVALID_INPUT_CLS : ""}`}
+                value={plannedOnVal}
+                onChange={(e) => setStage(key, "plannedOn", e.target.value)}
+              />
+            </label>
+          </span>
         ) : (
           <span className="min-w-0 whitespace-normal break-words">{s.note}</span>
         )}
@@ -1775,7 +1791,7 @@ export function ApplicationSheet({
           <label className="flex min-w-0 items-center gap-1" data-testid="sheet-project-no">
             <span className="shrink-0 text-gray-600">合約編號：</span>
             {editable ? (
-              <input aria-label="合約編號" data-err-field="projectNo" className={`${cellInput} w-48 text-sm ${isBad("projectNo") ? INVALID_INPUT_CLS : ""}`} maxLength={PROJECT_NO_MAX} placeholder="選填" value={draft.projectNo ?? ""} onChange={(e) => set("projectNo", e.target.value)} />
+              <input aria-label="合約編號" data-err-field="projectNo" className={`${cellInput} w-48 text-sm ${isBad("projectNo") ? INVALID_INPUT_CLS : ""}`} maxLength={PROJECT_NO_MAX} placeholder={PROJECT_NO_PLACEHOLDER} value={draft.projectNo ?? ""} onChange={(e) => set("projectNo", e.target.value)} />
             ) : (
               <span className="font-medium text-gray-900">{draft.projectNo || "—"}</span>
             )}

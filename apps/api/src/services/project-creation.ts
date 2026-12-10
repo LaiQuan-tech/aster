@@ -110,6 +110,69 @@ export async function createProjectApplicationAtomic(
   return { id: data.id as string, code: (data.code as string | null) ?? null }
 }
 
+/** 建案後的補充步驟（補建報價單、審迄還款）失敗；compensated＝已把剛建的專案軟刪除。 */
+export class ProjectFollowupError extends Error {
+  constructor(
+    message: string,
+    readonly step: "quotation" | "guild_repayment_note",
+    readonly projectId: string,
+    readonly code: string | null,
+    public compensated = false,
+  ) {
+    super(message)
+  }
+}
+
+export type InitialQuotationInput = {
+  amount: number | null
+  title?: string | null
+  counterparty?: string | null
+  signedOn?: string | null
+  copies?: number
+}
+
+/**
+ * 建案時訂單選「報價單」（2026-12-10）：專案建好後補一張報價單，欄位同 POST /projects/:id/contracts 建報價單
+ * （is_primary=false、承攬方、報價單不課印花稅 → 不存費率與稅額）。分母只認合約，所以不必重算期程。
+ * create_project_application_atomic 的主合約固定寫 doc_type='contract'，報價單不能走它（要改得另寫 migration）。
+ */
+export async function insertInitialQuotation(
+  tenantId: string,
+  createdByEmpId: string,
+  projectId: string,
+  input: InitialQuotationInput,
+): Promise<void> {
+  const { error } = await supabaseAdmin.from("contracts").insert({
+    tenant_id: tenantId,
+    project_id: projectId,
+    doc_type: "quotation",
+    our_role: "contractor",
+    title: input.title?.trim() || "報價單",
+    counterparty: input.counterparty ?? null,
+    amount: input.amount,
+    is_primary: false,
+    signed_on: input.signedOn ?? null,
+    copies: input.copies ?? 1,
+    version: 1,
+    supersedes_id: null,
+    stamp_duty_required: "auto",
+    stamp_duty_rate: null,
+    stamp_duty_amount: null,
+    created_by_emp_id: createdByEmpId,
+  })
+  if (error) throw new Error(`insertInitialQuotation: ${error.message}`)
+}
+
+/** 建案時一併填的審迄還款（建案函式不認得 guild_repayment_note，建好後補寫）。 */
+export async function writeInitialGuildRepaymentNote(tenantId: string, projectId: string, note: string): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from("projects")
+    .update({ guild_repayment_note: note })
+    .eq("tenant_id", tenantId)
+    .eq("id", projectId)
+  if (error) throw new Error(`writeInitialGuildRepaymentNote: ${error.message}`)
+}
+
 /** 建案後讀回的副委託列（對應 mapInitialSubcontractRows 用）。 */
 export type InitialSubcontractRow = {
   id: string

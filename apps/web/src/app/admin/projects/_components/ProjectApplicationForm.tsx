@@ -34,6 +34,8 @@ import {
   projectApplicationErrors,
   projectApplicationSchedule,
   projectApplicationVisibility,
+  projectApplicationWarnings,
+  GUILD_REPAYMENT_NOTE_MAX,
   selectedCompanyId,
   toAuthorizedCreateProjectBody,
   type ProjectApplicationDraft,
@@ -43,6 +45,14 @@ import { RoleSharePctInputs, RoleShareReadOnlyBadge } from "./RoleSharePctCard";
 import { STAGE_HEADER_HINTS } from "@/lib/project-application-sheet";
 import { roleSharePctDraftOf, type RoleSharePct } from "@/lib/project-share-calculation";
 import { sheet } from "@/lib/sheet-styles";
+import {
+  CLOSING_DAY_PLACEHOLDER,
+  FISCAL_YEAR_HINT,
+  GUILD_REPAYMENT_NOTE_PLACEHOLDER,
+  PAYMENT_DAY_PLACEHOLDER,
+  PROJECT_NO_PLACEHOLDER,
+  SITE_AREA_UNIT,
+} from "@/lib/project-application-copy";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -138,6 +148,7 @@ export function ProjectApplicationForm({
   const companyChoices = companyOptions(selectableCompanies, null, { markDefault: true });
   const amounts = useMemo(() => projectApplicationAmounts(draft, vatRate), [draft, vatRate]);
   const schedule = useMemo(() => projectApplicationSchedule(draft), [draft]);
+  const warnings = useMemo(() => (canFinance ? projectApplicationWarnings(draft) : []), [draft, canFinance]);
   const visibility = projectApplicationVisibility({ canFinance, canBonus });
 
   function patch<K extends keyof ProjectApplicationDraft>(key: K, value: ProjectApplicationDraft[K]) {
@@ -149,7 +160,9 @@ export function ProjectApplicationForm({
     const errors = projectApplicationErrors(draft);
     setFormErrors(errors);
     if (errors.length > 0) return;
-    await onSubmit(toAuthorizedCreateProjectBody({ ...draft, companyId }, { canFinance, canBonus }));
+    // 承接公司：使用者沒選（或選的已不在名冊）＝送 null，由後端補租戶預設公司（同編輯頁）。
+    const chosenCompany = draft.companyId && selectableCompanies.some((company) => company.id === draft.companyId) ? draft.companyId : "";
+    await onSubmit(toAuthorizedCreateProjectBody({ ...draft, companyId: chosenCompany }, { canFinance, canBonus }));
   }
 
   return (
@@ -193,7 +206,7 @@ export function ProjectApplicationForm({
           </div>
           <div>
             <label className={labelCls} htmlFor="project-no">合約編號</label>
-            <input id="project-no" className={inputCls} value={draft.projectNo} maxLength={PROJECT_NO_MAX} onChange={(event) => patch("projectNo", event.target.value)} placeholder="選填（業主／客戶或內部編號）" />
+            <input id="project-no" className={inputCls} value={draft.projectNo} maxLength={PROJECT_NO_MAX} onChange={(event) => patch("projectNo", event.target.value)} placeholder={PROJECT_NO_PLACEHOLDER} />
           </div>
         </div>
       </div>
@@ -206,7 +219,7 @@ export function ProjectApplicationForm({
           </div>
           <div>
             <label className={labelCls}>設計面積</label>
-            <div className="flex items-center gap-2"><input className={inputCls} type="number" min="0" step="any" value={draft.siteAreaM2} onChange={(event) => patch("siteAreaM2", event.target.value)} /><span className="text-sm text-slate-500">m²</span></div>
+            <div className="flex items-center gap-2"><input className={inputCls} type="number" min="0" step="any" value={draft.siteAreaM2} onChange={(event) => patch("siteAreaM2", event.target.value)} /><span className="shrink-0 text-sm text-slate-500">{SITE_AREA_UNIT}</span></div>
           </div>
         </div>
         <div className="mt-4">
@@ -259,15 +272,32 @@ export function ProjectApplicationForm({
           <div><label className={labelCls}>統一編號</label><div className={`${inputCls} min-h-10 bg-slate-50 text-slate-600`}>{selectedClient?.taxId || "—"}</div></div>
           <div><label className={labelCls}>發票聯式</label><select className={inputCls} value={draft.invoiceType} onChange={(event) => patch("invoiceType", event.target.value as InvoiceType | "")}><option value="">沿用客戶預設{selectedClient?.invoiceType ? `（${INVOICE_TYPE_LABELS[selectedClient.invoiceType]}）` : ""}</option>{(Object.keys(INVOICE_TYPE_LABELS) as InvoiceType[]).map((value) => <option key={value} value={value}>{INVOICE_TYPE_LABELS[value]}</option>)}</select></div>
           <div><label className={labelCls}>付款方式</label><select className={inputCls} value={draft.paymentMethod} onChange={(event) => patch("paymentMethod", event.target.value as PaymentMethod | "")}><option value="">沿用客戶預設{selectedClient?.paymentMethod ? `（${PAYMENT_METHOD_LABELS[selectedClient.paymentMethod]}）` : ""}</option>{(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((value) => <option key={value} value={value}>{PAYMENT_METHOD_LABELS[value]}</option>)}</select></div>
-          <div><label className={labelCls}>結帳日</label><input className={inputCls} value={draft.closingDay} onChange={(event) => patch("closingDay", event.target.value)} placeholder={selectedClient?.closingDay ?? "例：每月 5 日"} /></div>
-          <div><label className={labelCls}>付款日</label><input className={inputCls} value={draft.paymentDay} onChange={(event) => patch("paymentDay", event.target.value)} placeholder={selectedClient?.paymentDay ?? "例：次月 10 日"} /></div>
+          <div><label className={labelCls}>結帳日</label><input className={inputCls} value={draft.closingDay} onChange={(event) => patch("closingDay", event.target.value)} placeholder={selectedClient?.closingDay ?? CLOSING_DAY_PLACEHOLDER} /></div>
+          <div><label className={labelCls}>付款日</label><input className={inputCls} value={draft.paymentDay} onChange={(event) => patch("paymentDay", event.target.value)} placeholder={selectedClient?.paymentDay ?? PAYMENT_DAY_PLACEHOLDER} /></div>
         </div>
       </Section>
 
       {visibility.showFinanceFields ? (
-        <Section title="銷售金額">
+        <Section title="銷售金額（未稅）">
+          {/* 訂單類型（2026-12-10，比照編輯頁「訂單」格）：填了金額就要選；再點一次＝取消勾選。 */}
+          <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" role="radiogroup" aria-label="訂單" data-testid="new-project-order-document">
+            <span className="text-gray-600">訂單：</span>
+            {([["contract", "合約書"], ["quotation", "報價單"]] as const).map(([type, label]) => (
+              <button
+                key={type}
+                type="button"
+                role="radio"
+                aria-checked={draft.orderDocType === type}
+                className="rounded-md border border-gray-300 bg-white px-1 hover:border-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+                onClick={() => patch("orderDocType", draft.orderDocType === type ? "" : type)}
+              >
+                <span aria-hidden="true">{draft.orderDocType === type ? "■" : "□"}</span>{label}
+              </button>
+            ))}
+            <span className="text-xs text-slate-500">合約書＝已簽約（付款階段依 % 算各期金額）；報價單＝還沒簽約（不試算、不課印花稅）。</span>
+          </div>
           <div className="grid grid-cols-1 overflow-hidden rounded-lg border border-gray-300 text-center text-[13px] sm:grid-cols-3">
-            <label className="border-b border-gray-200 sm:border-b-0 sm:border-r"><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">合約金額（未稅）</span><MoneyInput className="w-full border-t border-gray-200 px-3 py-3 text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--brand)]" value={draft.contractAmount} onValueChange={(v) => patch("contractAmount", v)} placeholder="可直接輸入" /></label>
+            <label className="border-b border-gray-200 sm:border-b-0 sm:border-r"><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">銷售金額（未稅）</span><MoneyInput className="w-full border-t border-gray-200 px-3 py-3 text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--brand)]" value={draft.contractAmount} onValueChange={(v) => patch("contractAmount", v)} placeholder="可直接輸入" /></label>
             <div className="border-b border-gray-200 sm:border-b-0 sm:border-r"><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">營業稅（{vatRate * 100}%）</span><p className="px-3 py-3 text-right tabular-nums">{money(amounts.taxAmount)}</p></div>
             <div><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">含稅總額</span><p className="px-3 py-3 text-right font-semibold tabular-nums">{money(amounts.amountTotal)}</p></div>
           </div>
@@ -295,6 +325,11 @@ export function ProjectApplicationForm({
             <p className="text-xs text-slate-500">期數不限：新增的期別排在技師公會代墊之前，期別自動編號；移除後其餘期別重新編號。完全沒填的新增列建立時會略過。</p>
             <Button type="button" variant="secondary" size="sm" onClick={() => setDraft((current) => addProjectApplicationBilling(current))}>＋ 新增一期</Button>
           </div>
+          <div className="mt-3 max-w-md">
+            <label className={labelCls} htmlFor="new-project-guild-repayment">審迄還款（技師公會代墊）</label>
+            <input id="new-project-guild-repayment" className={inputCls} maxLength={GUILD_REPAYMENT_NOTE_MAX} value={draft.guildRepaymentNote} placeholder={GUILD_REPAYMENT_NOTE_PLACEHOLDER} onChange={(event) => patch("guildRepaymentNote", event.target.value)} />
+          </div>
+          {warnings.length > 0 ? <ul className="mt-3 list-disc space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-7 text-sm text-amber-800" data-testid="new-project-warnings">{warnings.map((message) => <li key={message}>{message}</li>)}</ul> : null}
         </Section>
       ) : null}
 
@@ -317,7 +352,7 @@ export function ProjectApplicationForm({
 
       <Section title="內部專案設定">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div><label className={labelCls}>歸屬年度</label><input className={inputCls} type="number" min="1" max="2100" value={draft.fiscalYear} onChange={(event) => patch("fiscalYear", event.target.value)} placeholder="可填西元年或民國年" /></div>
+          <div><label className={labelCls}>歸屬年度</label><input className={inputCls} type="number" min="1" max="2100" value={draft.fiscalYear} onChange={(event) => patch("fiscalYear", event.target.value)} placeholder={FISCAL_YEAR_HINT} /></div>
           <div><label className={labelCls}>案件類型</label><select className={inputCls} value={draft.kind} onChange={(event) => patch("kind", event.target.value as ProjectApplicationDraft["kind"])}>{PROJECT_KIND_ORDER.map((kind) => <option key={kind} value={kind}>{PROJECT_KIND_LABELS[kind]}</option>)}</select></div>
           {draft.kind !== "main" ? <div><label className={labelCls}>母案</label><select className={inputCls} value={draft.parentProjectId} onChange={(event) => patch("parentProjectId", event.target.value)}><option value="">先不選（之後可在專案明細補）</option>{mainProjects.map((project) => <option key={project.id} value={project.id}>{project.code ? `${project.code}　` : ""}{project.name}</option>)}</select></div> : null}
           <div><label className={labelCls}>所屬部門</label><select className={inputCls} value={draft.deptId} onChange={(event) => patch("deptId", event.target.value)}><option value="">不指定</option>{departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></div>

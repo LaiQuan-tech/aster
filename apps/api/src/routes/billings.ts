@@ -72,7 +72,11 @@ const installmentSchema = z.object({
   percentage: z.number().min(0).max(100).nullish(),
   milestone: z.string().trim().max(200).nullish(),
   plannedOn: z.string().regex(dateRe).nullish(),
-  overrideAmount: z.number().nullish(),
+  /**
+   * 人工指定金額不可為負（2026-12-10，同 POST /projects 的 initialBillingSchema）。負數尾差列是 calculated_amount
+   * 吸收超額配置的結果（computeInstallments），不靠 override_amount，所以這裡收緊不影響那個機制。
+   */
+  overrideAmount: z.number().finite().nonnegative().max(1e15).nullish(),
   overrideReason: z.string().trim().max(1000).nullish(),
   note: z.string().trim().max(1000).nullish(),
 })

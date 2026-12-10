@@ -1265,3 +1265,16 @@ describe("部分存檔：失敗步驟帶畫面欄位（2026-12-10）", () => {
   })
 })
 
+describe("編輯頁預計日（2026-12-10）", () => {
+  it("改預計日送 plannedOn；格式錯擋下；只清名稱等欄位時舊預計日不妨礙整列移除", () => {
+    const ctx = ctxOf({ billings: [fakeBilling({}), fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, milestone: "完工款" })], contracts: [fakeContract({})], money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }) })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { plannedOn: "2026-12-31" } } }))
+    expect(plan.errors).toEqual([])
+    expect(plan.stages.installments?.find((i) => i.id === "b1")).toMatchObject({ plannedOn: "2026-12-31", percentage: 30 })
+    const bad = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { plannedOn: "12/31" } } }))
+    expect(bad.errors[0]).toMatchObject({ field: "stage:b1:plannedOn" })
+    const same = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { plannedOn: "2026-11-01" } } }))
+    expect(same.stages.installments).toBeNull()
+  })
+})
+

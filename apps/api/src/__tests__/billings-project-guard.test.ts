@@ -244,6 +244,13 @@ describe("2026-11-11 補強：id 驗證與提早返回前重算", () => {
     expect(fake.writes).toHaveLength(0)
   })
 
+  it("人工指定金額為負 → 400 invalid_body（2026-12-10，同 POST /projects），任何寫入都沒發生", async () => {
+    const res = await put(T.accountant, PROJECT, [item(billing(B1), { overrideAmount: -1, overrideReason: "測試" }), item(billing(B2))])
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.error).toBe("invalid_body")
+    expect(fake.writes).toHaveLength(0)
+  })
+
   it("同一期別 id 出現兩次（大小寫不同也算）→ 400 duplicate_billing_id，任何寫入都沒發生", async () => {
     const before = JSON.stringify(fake.db.project_billings)
     for (const dup of [B1, B1.toUpperCase()]) {

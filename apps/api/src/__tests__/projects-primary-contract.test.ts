@@ -11,6 +11,7 @@ const h = vi.hoisted(() => {
   let failPrimaryContractInsert = false
   let failBillingInsert = false
   let failSubcontractInsert = false
+  let failQuotationInsert = false
   let idSeq = 0
 
   function fakeFrom(table: string) {
@@ -22,6 +23,9 @@ const h = vi.hoisted(() => {
     const execute = async (single: boolean) => {
       if (action === "insert") {
         operations.push(`insert:${table}`)
+        if (table === "contracts" && failQuotationInsert && (payload as Row | null)?.doc_type === "quotation") {
+          return { data: null, error: { message: "quotation insert failed", code: "XX000" } }
+        }
         if (table === "contracts" && failPrimaryContractInsert) {
           return { data: null, error: { message: "contract insert failed", code: "XX000" } }
         }
@@ -80,6 +84,12 @@ const h = vi.hoisted(() => {
 
   async function fakeRpc(name: string, args: Row) {
     operations.push(`rpc:${name}`)
+    if (name === "soft_delete_project") {
+      const target = (db.projects ?? []).filter((row) => row.id === args.p_project_id).at(-1)
+      if (!target) return { data: { status: "not_found" }, error: null }
+      target.deleted_at = "2026-10-01T00:00:00.000Z"
+      return { data: { status: "deleted", id: target.id, code: target.code ?? null, cascade: {}, restored: [], unverified: [] }, error: null }
+    }
     if (name !== "create_project_application_atomic") return { data: null, error: { message: "unknown rpc" } }
     if (failPrimaryContractInsert) return { data: null, error: { message: "contract insert failed", code: "XX000" } }
     if (failBillingInsert) return { data: null, error: { message: "billing insert failed", code: "XX000" } }
@@ -145,6 +155,9 @@ const h = vi.hoisted(() => {
     setFailSubcontractInsert(value: boolean) {
       failSubcontractInsert = value
     },
+    setFailQuotationInsert(value: boolean) {
+      failQuotationInsert = value
+    },
   }
 })
 
@@ -179,6 +192,7 @@ beforeEach(() => {
   h.setFailPrimaryContractInsert(false)
   h.setFailBillingInsert(false)
   h.setFailSubcontractInsert(false)
+  h.setFailQuotationInsert(false)
   h.operations.length = 0
   h.db.tenants = [{ id: h.tenantId, timezone: "Asia/Taipei" }]
   h.db.employees = [
@@ -728,12 +742,12 @@ describe("POST /projects primary contract", () => {
 
   it.each([
     [[{ installmentNo: 1, percentage: 101 }], "invalid_body"],
-    [[{ installmentNo: 1, overrideAmount: 10, overrideReason: "   " }], "override_reason_required"],
+    // 2026-12-03 起只填金額（沒填 %）不必理由；有填 % 又指定金額才要理由。
+    [[{ installmentNo: 1, percentage: 10, overrideAmount: 10, overrideReason: "   " }], "override_reason_required"],
     [[{ installmentNo: 1, percentage: 50 }, { installmentNo: 1, percentage: 50 }], "duplicate_installment_no"],
     [[{ installmentNo: 1, kind: "guild_advance" }, { installmentNo: 2, kind: "guild_advance" }], "multiple_guild_advances"],
     [[{ installmentNo: 1, percentage: 80 }, { installmentNo: 2, percentage: 30 }], "billing_percentage_total_exceeded"],
     [[{ installmentNo: 1, overrideAmount: 120, overrideReason: "議價" }, { installmentNo: 2, percentage: 0 }], "negative_installment_amount"],
-    [[{ installmentNo: 1, overrideAmount: 60, overrideReason: "議價" }, { installmentNo: 2, overrideAmount: 30, overrideReason: "議價" }], "invalid_billing_total"],
   ])("rejects invalid creation billings %o", async (billings, error) => {
     h.db.projects = []
     const response = await request(app)
@@ -794,3 +808,65 @@ describe("generic contract routes protect the primary record", () => {
     expect(h.db.contracts).toHaveLength(1)
   })
 })
+
+describe("POST /projects 訂單類型與尾差（2026-12-10）", () => {
+  const created = () => (h.db.projects ?? []).filter((row) => row.code === "NEW-Q").at(-1)
+
+  it("各期都指定金額、合計與合約金額不一致：不再回 invalid_billing_total，照存", async () => {
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "尾差", code: "NEW-R", contractAmount: 100, billings: [{ installmentNo: 1, overrideAmount: 60, overrideReason: "議價" }, { installmentNo: 2, overrideAmount: 30, overrideReason: "議價" }] })
+    expect(response.status).toBe(201)
+  })
+
+  it("contractDocType=quotation：不建主合約、期程不試算，補一張報價單（不課印花稅）", async () => {
+    const before = h.db.contracts.length
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "報價單案", code: "NEW-Q", contractAmount: 159000, contractDocType: "quotation", billings: [{ installmentNo: 1, percentage: 20 }, { installmentNo: 2, percentage: 80 }] })
+    expect(response.status).toBe(201)
+    const rpcIdx = h.operations.indexOf("rpc:create_project_application_atomic")
+    expect(rpcIdx).toBeGreaterThanOrEqual(0)
+    const added = h.db.contracts.slice(before)
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ doc_type: "quotation", is_primary: false, title: "報價單", amount: 159000, stamp_duty_rate: null, stamp_duty_amount: null })
+    const rows = h.db.project_billings.filter((row) => row.project_id === h.projectId && [1, 2].includes(row.installment_no)).slice(-2)
+    expect(rows.map((row) => row.calculated_amount)).toEqual([null, null])
+    expect(created()?.deleted_at ?? null).toBeNull()
+  })
+
+  it("省略 contractDocType：舊行為（建主合約）", async () => {
+    const before = h.db.contracts.length
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "合約案", code: "NEW-C", contractAmount: 100000, billings: [{ installmentNo: 1, percentage: 100 }] })
+    expect(response.status).toBe(201)
+    expect(h.db.contracts.slice(before)).toEqual([expect.objectContaining({ doc_type: "contract", is_primary: true, amount: 100000 })])
+  })
+
+  it("補建報價單失敗：專案自動撤銷（軟刪），回 500 project_followup_failed，不回成功", async () => {
+    h.setFailQuotationInsert(true)
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "報價單案", code: "NEW-Q", contractAmount: 159000, contractDocType: "quotation" })
+    expect(response.status).toBe(500)
+    expect(response.body).toMatchObject({ error: "project_followup_failed", step: "quotation", compensated: true })
+    expect(h.operations).toContain("rpc:soft_delete_project")
+    expect(created()?.deleted_at).toBeTruthy()
+  })
+
+  it("審迄還款：欄位還沒 migration → 409 migration_required，建案前就擋", async () => {
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "審迄", code: "NEW-G", guildRepaymentNote: "115.9.30 還款" })
+    expect(response.status).toBe(409)
+    expect(response.body).toMatchObject({ error: "migration_required", column: "guild_repayment_note" })
+    expect(h.operations).not.toContain("rpc:create_project_application_atomic")
+  })
+})
+

@@ -7,6 +7,7 @@ import { parentProjectPatch } from "../../_components/project-application-form";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote } from "@/lib/employee-status";
+import { FISCAL_YEAR_HINT } from "@/lib/project-application-copy";
 interface ProjectSettingsCardProps {
   project: ProjectDetail;
   depts: Department[];
@@ -89,8 +90,9 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
             id="project-fiscal-year"
             className={inputCls}
             type="number"
-            min="2000"
+            min="1"
             max="2100"
+            placeholder={FISCAL_YEAR_HINT}
             disabled={!canEdit}
             title={lockedTitle}
             defaultValue={project.fiscalYear ?? ""}
@@ -102,6 +104,23 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
           <p className="mt-1 text-xs text-gray-400">
             獎金歸在哪一年。編號裡的年度是建立年，已印在合約上，不隨這裡改動。
           </p>
+        </div>
+        {/* 說明（2026-12-10：新增頁有、編輯頁原本沒有）：離開欄位即存。 */}
+        <div className="sm:col-span-2">
+          <label className={labelCls} htmlFor="project-description">說明</label>
+          <textarea
+            id="project-description"
+            className={inputCls}
+            rows={3}
+            maxLength={4000}
+            disabled={!canEdit}
+            title={lockedTitle}
+            defaultValue={project.description ?? ""}
+            onBlur={(e) => {
+              const v = e.target.value.trim() === "" ? null : e.target.value.trim();
+              if (v !== (project.description ?? null)) saveProjectField({ description: v });
+            }}
+          />
         </div>
       </div>
 

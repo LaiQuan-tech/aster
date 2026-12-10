@@ -20,6 +20,7 @@ import type {
 } from "./projects-ext-api";
 import type { ShareEdit } from "./project-billing-shares";
 import { PROJECT_NO_MAX } from "./project-no";
+import { PROJECT_NAME_REQUIRED_MESSAGE } from "./project-application-copy";
 
 /* ============================================================ 版面 == */
 
@@ -313,6 +314,8 @@ export interface StageEdit {
   invoicedOn?: string;
   /** 備註（期別 note）。 */
   note?: string;
+  /** 預計日（期別 planned_on，YYYY-MM-DD；2026-12-10 編輯頁補上）。 */
+  plannedOn?: string;
 }
 
 /** 發包單位一欄可直接改的格子。 */
@@ -398,7 +401,7 @@ export interface SheetError {
 /** 存檔前的檢查，回人看得懂的訊息；空陣列＝可以存。 */
 export function applicationSheetErrors(draft: ApplicationSheetDraft, opts: { canFinance: boolean }): SheetError[] {
   const errors: SheetError[] = [];
-  if (!draft.name.trim()) errors.push({ field: "name", message: "工程名稱不可空白。" });
+  if (!draft.name.trim()) errors.push({ field: "name", message: PROJECT_NAME_REQUIRED_MESSAGE });
   if ([...(draft.projectNo ?? "").trim()].length > PROJECT_NO_MAX) errors.push({ field: "projectNo", message: `合約編號最多 ${PROJECT_NO_MAX} 字。` });
   if (parseOptionalNumber(draft.siteAreaM2) === "invalid") errors.push({ field: "siteAreaM2", message: "設計面積必須是 0 以上的數字。" });
   if (opts.canFinance && parseOptionalNumber(draft.otherExpenses) === "invalid") errors.push({ field: "otherExpenses", message: "其他支出必須是 0 以上的數字。" });

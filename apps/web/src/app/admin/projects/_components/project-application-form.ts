@@ -2,6 +2,12 @@ import type { ProjectMemberRole, ShareMode } from "@/lib/projects-api";
 // 相對路徑：vitest 沒設 `@/` 別名，純函式測試要能直接載入這支檔案。
 import { defaultActiveCompanyId } from "../../../../lib/company-options";
 import { PROJECT_NO_MAX } from "../../../../lib/project-no";
+import {
+  CONTRACT_AMOUNT_REQUIRED_MESSAGE,
+  ORDER_DOC_REQUIRED_MESSAGE,
+  PROJECT_NAME_REQUIRED_MESSAGE,
+  QUOTATION_NO_ESTIMATE_NOTICE,
+} from "../../../../lib/project-application-copy";
 import { parseRoleSharePctDraft, roleSharePctDraftOf, type RoleSharePct } from "../../../../lib/project-share-calculation";
 import type {
   BillingKind,
@@ -61,7 +67,14 @@ export interface ProjectApplicationDraft {
   closingDay: string;
   paymentDay: string;
   contractAmount: string;
+  /**
+   * 訂單類型（2026-12-10，比照編輯頁「訂單」格）：""＝還沒選。填了銷售金額就要選；
+   * contract＝建主合約（付款階段依 % 試算）；quotation＝建報價單（不試算、不課印花稅）。
+   */
+  orderDocType: "contract" | "quotation" | "";
   billings: ProjectApplicationBillingDraft[];
+  /** 審迄還款（技師公會代墊；projects.guild_repayment_note，最多 200 字）。 */
+  guildRepaymentNote: string;
   engineers: Record<string, ProjectApplicationEngineerDraft>;
   otherExpenses: string;
   deptId: string;
@@ -171,6 +184,8 @@ export function emptyProjectApplicationDraft(
     closingDay: "",
     paymentDay: "",
     contractAmount: "",
+    orderDocType: "",
+    guildRepaymentNote: "",
     billings: DEFAULT_STAGES.map((stage, index) => ({
       key: `stage-${index + 1}`,
       installmentNo: index + 1,
@@ -292,11 +307,15 @@ function invalidNonnegative(value: string): boolean {
 
 export function projectApplicationErrors(draft: ProjectApplicationDraft): string[] {
   const errors: string[] = [];
-  if (!draft.name.trim()) errors.push("請輸入專案名稱");
+  if (!draft.name.trim()) errors.push(PROJECT_NAME_REQUIRED_MESSAGE);
   if ([...draft.projectNo.trim()].length > PROJECT_NO_MAX) errors.push(`合約編號最多 ${PROJECT_NO_MAX} 字`);
   // 母案是選填（業主 2026-09-30 會議）：變更設計／追加／代墊可以先開案、之後在專案明細補母案。
   if (invalidNonnegative(draft.siteAreaM2)) errors.push("設計面積須為 0 以上的數字");
-  if (invalidNonnegative(draft.contractAmount)) errors.push("合約金額須為 0 以上的數字");
+  if (invalidNonnegative(draft.contractAmount)) errors.push("銷售金額（未稅）須為 0 以上的數字");
+  // 訂單類型（同編輯頁 contractPlan）：填了金額沒選類型擋下；勾合約書要有金額；報價單可先不填金額。
+  if (draft.contractAmount.trim() !== "" && !invalidNonnegative(draft.contractAmount) && !draft.orderDocType) errors.push(ORDER_DOC_REQUIRED_MESSAGE);
+  if (draft.orderDocType === "contract" && draft.contractAmount.trim() === "") errors.push(CONTRACT_AMOUNT_REQUIRED_MESSAGE);
+  if ([...draft.guildRepaymentNote.trim()].length > GUILD_REPAYMENT_NOTE_MAX) errors.push(`審迄還款最多 ${GUILD_REPAYMENT_NOTE_MAX} 字。`);
   if (invalidNonnegative(draft.otherExpenses)) errors.push("其他支出須為 0 以上的數字");
   if (invalidNonnegative(draft.bonusPool)) errors.push("獎金池須為 0 以上的數字");
   const roleShare = parseRoleSharePctDraft(draft.sharePctByRole, { allowUnset: true });
@@ -330,8 +349,27 @@ export function projectApplicationErrors(draft: ProjectApplicationDraft): string
   if (schedule.rows.some((row) => row.kind === "installment" && (row.effectiveAmount ?? 0) < 0)) {
     errors.push("期款設定會使末期金額小於 0，請降低前期百分比或指定金額");
   }
-  if (schedule.unallocatedResidue !== 0) errors.push("期款有效金額合計與合約金額不一致");
+  // 合計與銷售金額不一致不擋（2026-12-10，同編輯頁）：尾差由最後一個未指定金額的一般期款吸收；
+  // 沒有可吸收的期別（每期都指定金額）時照存，由 projectApplicationWarnings 提醒。
   return errors;
+}
+
+/** 審迄還款字數上限（同編輯頁 GUILD_REPAYMENT_NOTE_MAX、API zod）。 */
+export const GUILD_REPAYMENT_NOTE_MAX = 200;
+
+/** 不擋存的提醒（顯示在付款階段與送出鈕旁）。 */
+export function projectApplicationWarnings(draft: ProjectApplicationDraft): string[] {
+  const warnings: string[] = [];
+  if (draft.orderDocType === "quotation") warnings.push(QUOTATION_NO_ESTIMATE_NOTICE);
+  const schedule = projectApplicationSchedule(draft);
+  if (schedule.unallocatedResidue !== 0) {
+    const total = optionalNumber(draft.contractAmount) ?? 0;
+    warnings.push(
+      `付款階段各期金額合計 ${schedule.effectiveTotal.toLocaleString()} 與銷售金額（未稅）${total.toLocaleString()} 差 ${schedule.unallocatedResidue.toLocaleString()}：` +
+        "每一期都是指定金額，沒有期別可吸收尾差，建立後差額不會自動分配（可清掉某一期的指定金額讓它吸收尾差）。",
+    );
+  }
+  return warnings;
 }
 
 export function toCreateProjectBody(draft: ProjectApplicationDraft): CreateProjectExtBody {
@@ -380,6 +418,8 @@ export function toCreateProjectBody(draft: ProjectApplicationDraft): CreateProje
     closingDay: optionalText(draft.closingDay),
     paymentDay: optionalText(draft.paymentDay),
     ...(contractAmount === null ? {} : { contractAmount }),
+    ...(draft.orderDocType ? { contractDocType: draft.orderDocType } : {}),
+    ...(optionalText(draft.guildRepaymentNote) ? { guildRepaymentNote: optionalText(draft.guildRepaymentNote) } : {}),
     billings: effectiveProjectApplicationBillings(draft.billings).map((row) => ({
       installmentNo: row.installmentNo,
       kind: row.kind,
@@ -427,7 +467,8 @@ export function projectApplicationSchedule(draft: ProjectApplicationDraft): {
   unallocatedResidue: number;
   guildAdvanceTotal: number;
 } {
-  const contractTotal = optionalNumber(draft.contractAmount);
+  // 只有報價單：後端不依 % 試算（分母只認合約），畫面同樣不試算（2026-12-10）。
+  const contractTotal = draft.orderDocType === "quotation" ? null : optionalNumber(draft.contractAmount);
   // 完全沒填的新增列送出時會略過：試算也不算它（免得畫面上由空白列吸收尾差、存後卻落在別列）。
   const filled = draft.billings.filter((row) => !isBlankAddedBilling(row));
   const installments = filled.filter((row) => row.kind !== "guild_advance");
@@ -504,6 +545,8 @@ export function toAuthorizedCreateProjectBody(
     : {
         ...body,
         contractAmount: undefined,
+        contractDocType: undefined,
+        guildRepaymentNote: undefined,
         billings: undefined,
         initialSubcontracts: undefined,
         otherExpenses: undefined,

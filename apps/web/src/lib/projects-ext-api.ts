@@ -278,6 +278,13 @@ export interface CreateProjectExtBody {
   engineers?: ProjectEngineers
   /** 主合約金額簡寫；不可與 primaryContract 同時帶。 */
   contractAmount?: number
+  /**
+   * 訂單類型（2026-12-10）：省略＝contract（舊行為）。quotation＝金額記成報價單（不建主合約、付款階段不依 % 試算、
+   * 不課印花稅）。
+   */
+  contractDocType?: "contract" | "quotation"
+  /** 審迄還款（技師公會代墊）。 */
+  guildRepaymentNote?: string | null
   primaryContract?: MainContractInput | null
   billings?: InstallmentInputExt[]
   initialSubcontracts?: InitialSubcontractInput[]
@@ -1186,6 +1193,15 @@ export function humanizeBonusEditError(msg: string): string {
   return msg
 }
 
+/** 建案後補建報價單／審迄還款失敗（2026-12-10）：專案已自動撤銷就請重試；撤銷不成功要告知序號去處理。 */
+function projectFollowupFailedText(err: unknown): string {
+  const body = (err as { body?: { compensated?: boolean; code?: string | null } } | null)?.body;
+  if (body && body.compensated === false) {
+    return `專案已建立${body.code ? `（${body.code}）` : ""}，但報價單／審迄還款沒存成，且系統無法自動撤銷：請到該專案的申請單補勾「報價單」與審迄還款，或刪除該專案後重建。`;
+  }
+  return "建立失敗：報價單／審迄還款沒存成，系統已撤銷這次建立的專案，請再按一次「建立專案」。";
+}
+
 /** 建立／編輯專案共用的錯誤碼人性化（P3 案型與客戶）。 */
 export function humanizeProjectExtError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
@@ -1205,6 +1221,7 @@ export function humanizeProjectExtError(err: unknown, fallback: string): string 
   if (msg.includes("billing_percentage_total_exceeded")) return "一般期款百分比合計不可超過 100%。"
   if (msg.includes("negative_installment_amount")) return "期款設定會使末期金額小於 0，請降低前期百分比或指定金額。"
   if (msg.includes("invalid_billing_total")) return "期款有效金額合計與合約金額不一致。"
+  if (msg.includes("project_followup_failed")) return projectFollowupFailedText(err)
   if (msg.includes("migration_required")) return "這個欄位需要先套用資料庫遷移才能儲存（各角色預設趴數 0050、本案各角色分潤趴數 0075、審迄還款 0077）。"
   return msg
 }

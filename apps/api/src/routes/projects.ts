@@ -86,7 +86,16 @@ import {
 import { projectHasReviewedBonus } from "../services/bonus-run-store.js"
 import type { MainContractInput } from "../services/main-contract.js"
 import type { NewBillingInput } from "../services/billing-store.js"
-import { AtomicProjectCreationError, createProjectApplicationAtomic, mapInitialSubcontractRows, type InitialSubcontractRow } from "../services/project-creation.js"
+import {
+  AtomicProjectCreationError,
+  ProjectFollowupError,
+  createProjectApplicationAtomic,
+  insertInitialQuotation,
+  mapInitialSubcontractRows,
+  writeInitialGuildRepaymentNote,
+  type InitialQuotationInput,
+  type InitialSubcontractRow,
+} from "../services/project-creation.js"
 import {
   checkProjectCompany,
   defaultCompanyOf,
@@ -258,6 +267,13 @@ const createSchema = z.object({
   /** 建案表單簡寫；正式金額只寫 contracts.amount，不寫 projects。 */
   contractAmount: z.number().finite().nonnegative().max(1e15).optional(),
   primaryContract: primaryContractSchema.nullish(),
+  /**
+   * 訂單類型（2026-12-10，比照申請單編輯頁「訂單」格）：省略＝contract（舊行為：金額建成主合約）。
+   * quotation＝金額記成報價單（is_primary=false、不課印花稅）；不建主合約，付款階段不依 % 試算（分母只認合約）。
+   */
+  contractDocType: z.enum(["contract", "quotation"]).optional(),
+  /** 審迄還款（技師公會代墊；projects.guild_repayment_note，migration 0077）。 */
+  guildRepaymentNote: z.string().trim().max(200).nullish(),
   billings: z.array(initialBillingSchema).max(100).optional(),
   initialSubcontracts: z.array(initialSubcontractSchema).max(100).optional(),
   /** 承接公司（申請單左上角）。省略／null＝租戶預設公司；不屬於本租戶回 400 invalid_company。 */
@@ -1048,8 +1064,22 @@ projectsRouter.post(
         return
       }
     }
-    const primaryContract: MainContractInput | null =
+    const orderInput: MainContractInput | null =
       b.primaryContract ?? (b.contractAmount !== undefined ? { amount: b.contractAmount } : null)
+    const asQuotation = b.contractDocType === "quotation"
+    /** 主合約（期程分母）：選報價單時沒有。 */
+    const primaryContract: MainContractInput | null = asQuotation ? null : orderInput
+    /** 選報價單：建案後補建的報價單（沒帶金額＝金額空白的報價單）。 */
+    const quotation: InitialQuotationInput | null = asQuotation
+      ? {
+          amount: orderInput?.amount ?? null,
+          title: orderInput?.title ?? null,
+          counterparty: orderInput?.counterparty ?? null,
+          signedOn: orderInput?.signedOn ?? null,
+          copies: orderInput?.copies,
+        }
+      : null
+    const guildRepaymentNote = b.guildRepaymentNote ? b.guildRepaymentNote : null
     const billings: NewBillingInput[] = b.billings ?? []
     // vendorId 大小寫不敏感（2026-11-16）：uuid 一律轉小寫再比對名冊／寫入。
     const initialSubcontracts = (b.initialSubcontracts ?? []).map((item) =>
@@ -1093,8 +1123,10 @@ projectsRouter.post(
       res.status(400).json({ error: "negative_installment_amount" })
       return
     }
-    if (billings.length > 0 && schedule.unallocatedResidue !== 0) {
-      res.status(400).json({ error: "invalid_billing_total", unallocatedResidue: schedule.unallocatedResidue })
+    // 各期合計與合約金額不一致不擋（2026-12-10，同 PUT /projects/:id/billings）：尾差由最後一個未請款、未指定金額的
+    // 一般期款吸收（computeSchedule）；每期都指定金額、沒有可吸收的期別時照存（前端事先提醒），不再回 invalid_billing_total。
+    if (guildRepaymentNote !== null && !(await columnsExist("projects", "guild_repayment_note"))) {
+      res.status(409).json({ error: "migration_required", column: "guild_repayment_note" })
       return
     }
     try {
@@ -1369,9 +1401,40 @@ projectsRouter.post(
             sortOrder: item.sortOrder ?? index,
           })),
         )
+        await runCreateFollowups(created)
         await auditSimilarAfterCreate(created.id)
         return created
       }
+
+      /**
+       * 建案後的補充步驟（報價單、審迄還款；建案函式不支援）。任一步失敗 → 把剛建的專案軟刪除（補償），
+       * 丟 ProjectFollowupError，不回成功——不留「專案建了、報價單沒建」的半成品。補償也失敗時回報序號讓人處理。
+       */
+      const runCreateFollowups = async (created: { id: string; code: string | null }) => {
+        let step: "quotation" | "guild_repayment_note" = "quotation"
+        try {
+          if (quotation) await insertInitialQuotation(tenantId, self.id, created.id, quotation)
+          step = "guild_repayment_note"
+          if (guildRepaymentNote !== null) await writeInitialGuildRepaymentNote(tenantId, created.id, guildRepaymentNote)
+        } catch (err) {
+          const failure = new ProjectFollowupError(err instanceof Error ? err.message : String(err), step, created.id, created.code)
+          try {
+            const undone = await softDeleteProject(tenantId, created.id, self.id, "建案時補建報價單／審迄還款失敗，系統自動撤銷這次建立的專案")
+            failure.compensated = undone.status === "deleted"
+          } catch (undoErr) {
+            logger.error({ err: undoErr instanceof Error ? undoErr.message : String(undoErr), projectId: created.id }, "POST /projects: follow-up compensation failed")
+          }
+          logger.error({ err: failure.message, step, projectId: created.id, compensated: failure.compensated }, "POST /projects: follow-up failed")
+          throw failure
+        }
+      }
+      const followupFailedBody = (error: ProjectFollowupError) => ({
+        error: "project_followup_failed",
+        step: error.step,
+        compensated: error.compensated,
+        // 沒撤銷成功才帶專案 id／序號（撤銷成功＝專案已軟刪，不必再去找）。
+        ...(error.compensated ? {} : { projectId: error.projectId, code: error.code }),
+      })
 
       // 人工指定編號：只試一次。撞號回 409——人工指定代表那個號有意義，
       // 不該被系統自動換掉。
@@ -1382,6 +1445,10 @@ projectsRouter.post(
         } catch (error) {
           if (error instanceof AtomicProjectCreationError && isUniqueViolation(error)) {
             res.status(409).json({ error: "code_taken", code: manualCode })
+            return
+          }
+          if (error instanceof ProjectFollowupError) {
+            res.status(500).json(followupFailedBody(error))
             return
           }
           res.status(500).json({ error: "project_application_create_failed" })
@@ -1400,6 +1467,10 @@ projectsRouter.post(
           return
         } catch (error) {
           if (error instanceof AtomicProjectCreationError && isUniqueViolation(error)) continue
+          if (error instanceof ProjectFollowupError) {
+            res.status(500).json(followupFailedBody(error))
+            return
+          }
           res.status(500).json({ error: "project_application_create_failed" })
           return
         }
