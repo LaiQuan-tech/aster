@@ -129,7 +129,10 @@ export function stageScheduleSummary(
   let amountTotal = 0;
   for (const r of rows) {
     if (r.kind !== "installment") continue;
-    const a = parseStageNumber(stageAmountDisplay(r, stageEdits[keyOf(r)]));
+    const e = stageEdits[keyOf(r)];
+    let a = parseStageNumber(stageAmountDisplay(r, e));
+    // 後端還沒算出金額（例：只有報價單、這次才勾合約書）、使用者也沒動金額：存後＝已存 % × 總額。
+    if (a === null && e?.amount === undefined && r.percentage != null && total !== null && total > 0) a = amountFromPct(r.percentage, total);
     if (typeof a === "number") amountTotal += Math.round(a);
   }
   const pctTotal = total !== null && total > 0 ? Math.round((amountTotal / total) * 10000) / 100 : 0;

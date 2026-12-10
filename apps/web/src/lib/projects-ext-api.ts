@@ -564,7 +564,7 @@ export const BILLING_ERRORS: Record<string, string> = {
   installment_no_taken: "期別編號已存在。",
   stale_schedule: "付款階段在別處被更動（有期別已刪除），請重新整理後再排序。",
   reorder_unavailable: "付款階段排序需要先套用資料庫更新（docs/套用-2026-12-03-付款階段排序.sql），目前只能照原順序存檔。",
-  amount_unknown: "算不出金額（還沒有合約，或這期沒有百分比也沒有人工金額）。",
+  amount_unknown: "算不出這期金額：本案還沒有合約金額（只有報價單時 % 不會換算成金額），或這期沒有 % 也沒有金額。請在「訂單」勾選合約書並填銷售金額（未稅），或在這期金額欄直接填金額（人工指定，要填理由）。",
   already_billed: "這期已經標記請款過了。",
   not_billed: "這期還沒標記請款，無法開票。",
   already_invoiced: "這期已經開過票了。",

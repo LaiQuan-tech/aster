@@ -30,7 +30,7 @@ export const STATUS_ERRORS: Record<string, string> = {
   duplicate_installment_no: "期別編號重複。",
   duplicate_billing_id: "同一期別在期程裡出現兩次，請重新整理後再存。",
   installment_no_taken: "期別編號已存在。",
-  amount_unknown: "算不出金額（還沒有合約，或這期沒有百分比也沒有人工金額）。",
+  amount_unknown: "算不出這期金額：本案還沒有合約金額（只有報價單時 % 不會換算成金額），或這期沒有 % 也沒有金額。請在「訂單」勾選合約書並填銷售金額（未稅），或在這期金額欄直接填金額（人工指定，要填理由）。",
   already_billed: "這期已經標記請款過了。",
   not_billed: "這期還沒標記請款。",
   forbidden_contract_content: "合約內容／說明只有該案經理、承辦與 HR 能填寫。",

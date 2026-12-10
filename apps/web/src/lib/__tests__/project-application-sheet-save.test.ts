@@ -390,7 +390,7 @@ describe("付款階段", () => {
     const ctx = ctxOf({ billings })
     expect(applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { percentage: "120" } } })).errors[0].message).toMatch(/0～100/)
     expect(applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { percentage: "120" } } })).errors[0].field).toBe("stage:b1:percentage")
-    expect(applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { "new-installment-3": { receivedOn: "2026-10-28" } } })).errors[0].message).toMatch(/要先有金額或百分比/)
+    expect(applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { "new-installment-3": { receivedOn: "2026-10-28" } } })).errors[0].message).toMatch(/還沒有金額也沒有 %/)
   })
 })
 
@@ -1193,5 +1193,58 @@ describe("指定理由：% 沒填只填金額不必填（2026-12-03）", () => {
     expect(plan.errors).toEqual([])
     const created = (plan.stages.installments ?? []).find((p) => !p.id)
     expect(created).toMatchObject({ overrideAmount: 15000, overrideReason: "依金額直接指定（未填 %）" })
+  })
+})
+
+describe("只有報價單、各期只有 %：登記入帳（2026-12-10 業主回報存不了）", () => {
+  // 假資料：報價單 159,000；第 1 期 20%、第 2 期 80%，都已開票、後端算不出金額（沒有合約）。
+  const quotation = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, amount: 159000, title: "報價單" })
+  const billings = [
+    fakeBilling({ id: "b1", installmentNo: 1, milestone: "預付款", percentage: 20, calculatedAmount: null, effectiveAmount: null, invoiceNo: "ZZ00000001", invoicedOn: "2026-06-17" }),
+    fakeBilling({ id: "b2", installmentNo: 2, milestone: "簽證完成", percentage: 80, calculatedAmount: null, effectiveAmount: null, invoiceNo: "ZZ00000002", invoicedOn: "2026-07-17" }),
+  ]
+  const ctx = ctxOf({ billings, contracts: [quotation], money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }) })
+  const receipts = { b1: { receivedOn: "2026-07-10" }, b2: { receivedOn: "2026-08-10" } }
+
+  it("沒勾合約書：存檔前就擋，訊息講清楚要先有合約金額（或直接填這期金額），不說「要先有金額或百分比」", () => {
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: receipts }))
+    const msgs = plan.errors.filter((e) => e.field === "stage:b1:receivedOn").map((e) => e.message)
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0]).toMatch(/合約書/)
+    expect(msgs[0]).toMatch(/31,800/)
+    expect(msgs[0]).not.toMatch(/要先有金額或百分比/)
+    expect(plan.errors.some((e) => e.field === "stage:b2:receivedOn")).toBe(true)
+  })
+
+  it("沒勾合約書、在金額格直接填金額（人工指定＋理由）：可以存、入帳照送", () => {
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { receivedOn: "2026-07-10", amount: "31800", overrideReason: "依報價單金額" } } }))
+    expect(plan.errors).toEqual([])
+    expect(plan.stages.installments?.find((i) => i.id === "b1")).toMatchObject({ percentage: 20, overrideAmount: 31800 })
+    expect(plan.stages.receipts.map((r) => r.key)).toEqual(["b1"])
+  })
+
+  it("勾合約書（銷售金額 159,000 成為合約金額）同時填入帳日：% 不被清掉、不擋存、不誤報合計差額", () => {
+    const draft = draftOf(ctx, { orderDocType: "contract", stageEdits: receipts })
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    for (const i of plan.stages.installments ?? []) expect([20, 80]).toContain(i.percentage)
+    expect(plan.stages.receipts.map((r) => r.key)).toEqual(["b1", "b2"])
+    expect(plan.warnings.join("")).not.toMatch(/差 159,000/)
+  })
+
+  it("勾合約書＋入帳日整份存檔：先建合約、再登記兩期入帳；期程 % 不變", async () => {
+    const draft = draftOf(ctx, { orderDocType: "contract", stageEdits: receipts })
+    const plan = applicationSheetPlan(ctx, draft)
+    const fresh = [
+      { ...billings[0], calculatedAmount: 31800, effectiveAmount: 31800 },
+      { ...billings[1], calculatedAmount: 127200, effectiveAmount: 127200 },
+    ]
+    const api = fakeApi({ fetchBillings: vi.fn(async () => fresh) })
+    const res = await runApplicationSheetSave(plan, draft, api, ctx)
+    expect(api.calls.filter((c) => c !== "billings")).toEqual(["main", "receive:b1", "receive:b2"])
+    for (const [inst] of (api.saveBillingSchedule as ReturnType<typeof vi.fn>).mock.calls) {
+      for (const i of inst as InstallmentInputExt[]) expect([20, 80]).toContain(i.percentage)
+    }
+    expect(res.steps.every((st) => st.status === "ok")).toBe(true)
   })
 })

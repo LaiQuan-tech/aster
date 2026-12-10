@@ -643,7 +643,11 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       else if (e.percentage !== undefined) {
         const p = parseNumber(e.percentage, { min: 0, max: 100 });
         target = p === "invalid" ? "invalid" : p === null ? null : amountFromPct(p, total);
-      } else target = row.amount;
+      } else {
+        // 原金額；還沒有合約（這次才勾合約書）時後端金額是空的 → 以已存 % × 新總額為準（= 存後後端算出的金額）。
+        // 原本直接拿空金額換算，會把已存的 % 清掉（2026-12-10 業主：勾了合約書＋填入帳日卻說「要先有金額或百分比」）。
+        target = row.amount ?? (row.percentage != null ? amountFromPct(row.percentage, total) : null);
+      }
       if (target === "invalid") {
         const field = e.amount !== undefined ? "amount" : "percentage";
         out.errors.push({ field: `stage:${key}:${field}`, message: field === "amount" ? `付款階段${label}的金額必須是 0 以上的數字。` : `付款階段${label}的百分比必須是 0～100 的數字。` });
@@ -697,7 +701,17 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
     const amountAfter = amount !== undefined ? amount : row.amount;
     const pctAfter = percentage !== undefined ? percentage : row.percentage;
     if (receivedOn && amountAfter == null && pctAfter == null) {
-      out.errors.push({ field: `stage:${key}:receivedOn`, message: `付款階段${label}要先有金額或百分比，才能登記入帳日期。` });
+      out.errors.push({ field: `stage:${key}:receivedOn`, message: `付款階段${label}還沒有金額也沒有 %：請先填這期的金額或 %，再登記入帳日期。` });
+    } else if (receivedOn && amountAfter == null && total === null && row.kind === "installment") {
+      // 只有 %、沒有合約金額（只有報價單）：後端不依 % 換算金額，入帳會回 amount_unknown——存檔前就講清楚怎麼做。
+      const sales = ctx.money?.amountUntaxed ?? null;
+      const est = pctAfter != null && sales !== null && sales > 0 ? `（${formatMoney(sales)} × ${formatStagePct(pctAfter)}% = ${formatMoney(amountFromPct(pctAfter, sales))}）` : "";
+      out.errors.push({
+        field: `stage:${key}:receivedOn`,
+        message:
+          `付款階段${label}算不出金額、不能登記入帳：本案只有報價單、還沒有合約金額，% 不會換算成金額。` +
+          `請在「訂單」勾選「合約書」並確認銷售金額（未稅），這期就會依 % 算出金額${est}；或在這列金額欄直接填入這期金額（人工指定，要填理由）。`,
+      });
     }
 
     if (row.id) {
