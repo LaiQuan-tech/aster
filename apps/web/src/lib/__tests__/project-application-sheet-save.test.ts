@@ -1248,3 +1248,20 @@ describe("只有報價單、各期只有 %：登記入帳（2026-12-10 業主回
     expect(res.steps.every((st) => st.status === "ok")).toBe(true)
   })
 })
+
+describe("部分存檔：失敗步驟帶畫面欄位（2026-12-10）", () => {
+  it("入帳失敗／未送出的步驟帶 stage:key:receivedOn；銷售金額失敗帶 amountUntaxed", async () => {
+    const ctx = ctxOf({ billings: [fakeBilling({})], contracts: [fakeContract({})], money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }) })
+    const draft = draftOf(ctx, { stageEdits: { b1: { receivedOn: "2026-10-28" } } })
+    const api = fakeApi({ receiveBilling: vi.fn(async () => { throw new Error("[400] amount_unknown") }) })
+    const res = await runApplicationSheetSave(applicationSheetPlan(ctx, draft), draft, api)
+    expect(res.steps.find((st) => st.section === "receipt")).toMatchObject({ status: "failed", field: "stage:b1:receivedOn" })
+
+    const withTotal = draftOf(ctx, { amountUntaxed: "120000", stageEdits: { b1: { receivedOn: "2026-10-28" } } })
+    const api2 = fakeApi({ upsertMainContract: vi.fn(async () => { throw new Error("[500] boom") }) })
+    const res2 = await runApplicationSheetSave(applicationSheetPlan(ctx, withTotal), withTotal, api2)
+    expect(res2.steps.find((st) => st.section === "contract")).toMatchObject({ status: "failed", field: "amountUntaxed" })
+    expect(res2.steps.find((st) => st.section === "receipt")).toMatchObject({ status: "skipped", field: "stage:b1:receivedOn" })
+  })
+})
+

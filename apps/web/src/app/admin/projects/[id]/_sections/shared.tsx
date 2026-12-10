@@ -34,6 +34,15 @@ export const STATUS_ERRORS: Record<string, string> = {
   already_billed: "這期已經標記請款過了。",
   not_billed: "這期還沒標記請款。",
   forbidden_contract_content: "合約內容／說明只有該案經理、承辦與 HR 能填寫。",
+  primary_contract_requires_main_endpoint: "主合約要在申請單的「銷售金額（未稅）」格修改（或到下方「合約與報價單」改主合約），不能用一般合約的方式改。",
+  already_deleted: "這份合約／報價單已經被作廢或刪除，請重新整理後再操作。",
+  reason_required: "這個動作要填理由，請填寫後再存。",
+  already_received: "這期已經登記入帳過了（可能別人剛存過），請重新整理確認。",
+  // 比對是子字串、依序比：received 要排在 already_received 後面。
+  received: "這期已入帳，金額與 % 已凍結、也不能移除；要改請先到下方「分期請款期程」撤銷入帳（要填理由）。",
+  already_invoiced: "這期已經開過發票了（可能別人剛存過），請重新整理確認；要換發票請用發票格旁的「修正」。",
+  reorder_unavailable: "系統尚未開通期別拖曳排序（資料庫待更新）：請先把期別順序改回原樣再存，其他修改不受影響。",
+  stale_schedule: "期程已被別人改過，請按「還原」重新整理後再改一次。",
 };
 
 export function fmtMoney(n: number | null | undefined): string {

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ApplicationSheet, NEW_CLIENT_LOCKED_NOTE, mergeCreatedClients } from "../ApplicationSheet"
+import { ApplicationSheet, NEW_CLIENT_LOCKED_NOTE, mergeCreatedClients, type ApplicationSheetSaveReport } from "../ApplicationSheet"
 import { applicationSheetDraftOf, type ApplicationSheetDraft } from "@/lib/project-application-sheet"
 import type { Contract } from "@/lib/projects-api"
 import type { ApplicationData, BillingExt, Client, ProjectDetail, ProjectMoney, Subcontract } from "@/lib/projects-ext-api"
@@ -52,7 +52,7 @@ const subcontracts: Subcontract[] = [{
   amount: 20000, billingBasis: "完工", orderType: null, withholdingRate: 0.1, withholdingThreshold: 20000, note: null,
 }]
 
-function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "edit" | "print"; draft?: Partial<ApplicationSheetDraft>; money?: ProjectMoney; load?: () => Promise<void>; readOnly?: boolean; billings?: BillingExt[] } = {}) {
+function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "edit" | "print"; draft?: Partial<ApplicationSheetDraft>; money?: ProjectMoney; load?: () => Promise<void>; readOnly?: boolean; billings?: BillingExt[]; saveReport?: ApplicationSheetSaveReport | null } = {}) {
   const draft = { ...applicationSheetDraftOf(project, []), ...opts.draft }
   return renderToStaticMarkup(
     <ApplicationSheet
@@ -73,6 +73,7 @@ function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "
       onDraftChange={() => {}}
       load={opts.load}
       readOnly={opts.readOnly}
+      saveReport={opts.saveReport}
     />,
   )
 }
@@ -478,3 +479,23 @@ describe("專案序號手動調整（2026-11-12）", () => {
     }
   })
 })
+
+describe("部分存檔：沒存成的格子標紅、可前往（2026-12-10）", () => {
+  it("入帳日期沒存成：該格紅框，結果清單有「前往該格」", () => {
+    const html = render({
+      draft: { stageEdits: { b1: { receivedOn: "2026-10-28" } } },
+      saveReport: { steps: [{ section: "receipt", label: "付款階段第 1 列入帳日期", status: "failed", message: "算不出這期金額", field: "stage:b1:receivedOn" }], notices: [] },
+    })
+    const i = html.indexOf('data-err-field="stage:b1:receivedOn"')
+    expect(i).toBeGreaterThan(-1)
+    const tagStart = html.lastIndexOf("<div", i)
+    expect(html.slice(tagStart, html.indexOf(">", i))).toContain('data-invalid="true"')
+    expect(cell(html, "sheet-save-report")).toContain("前往該格")
+  })
+
+  it("項目說明格可被錯誤定位（移除被擋時 field＝stage:key:milestone）", () => {
+    const html = render()
+    expect(html).toMatch(/data-err-field="stage:b1:milestone"/)
+  })
+})
+

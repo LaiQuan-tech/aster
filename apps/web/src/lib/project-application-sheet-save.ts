@@ -237,7 +237,7 @@ export function contractPlan(
   else if (orderDoc?.docType === "quotation") step = { kind: "quotation-update", id: orderDoc.id, amount: parsed };
   else if (pending === "quotation") step = { kind: "quotation-create", amount: parsed };
   else {
-    const message = "本案還沒有合約或報價單：請先在「訂單」格勾選合約書或報價單，再填銷售金額。";
+    const message = "本案還沒有訂單文件，銷售金額無處可存：請先在「訂單」格勾選「報價單」（還沒簽約）或「合約書」（已簽約；付款階段才會依 % 算出各期金額），再按儲存。";
     errors.push({ field: "orderDocType", message }, { field: "amountUntaxed", message });
   }
   return { step, changes, errors, warnings };
@@ -1187,6 +1187,8 @@ export interface SheetSaveStep {
   /** warning＝已送出、但有部分內容沒寫進去（例如期別在讀取後被刪除，row_gone）：黃色提示，不算失敗也不算全部成功。 */
   status: "ok" | "failed" | "skipped" | "warning";
   message?: string;
+  /** 對應畫面上的格子（data-err-field）：沒存成時在那一格標紅、可捲動過去（2026-12-10）。 */
+  field?: string;
 }
 
 export interface SheetSaveApi {
@@ -1321,13 +1323,13 @@ export async function runApplicationSheetSave(
   const notices: string[] = [];
   let residual: ApplicationSheetDraft = { ...draft, stageEdits: { ...draft.stageEdits } };
 
-  async function attempt(section: SheetSaveSection, label: string, fn: () => Promise<void>): Promise<boolean> {
+  async function attempt(section: SheetSaveSection, label: string, fn: () => Promise<void>, field?: string): Promise<boolean> {
     try {
       await fn();
       steps.push({ section, label, status: "ok" });
       return true;
     } catch (err) {
-      steps.push({ section, label, status: "failed", message: api.humanize(section, err) });
+      steps.push({ section, label, status: "failed", message: api.humanize(section, err), ...(field ? { field } : {}) });
       return false;
     }
   }
@@ -1363,7 +1365,7 @@ export async function runApplicationSheetSave(
       } else if (step.kind === "main") await api.upsertMainContract({ amount: step.amount });
       else if (step.kind === "quotation-update") await api.updateContract(step.id, { amount: step.amount });
       else await api.createQuotation({ amount: step.amount });
-    });
+    }, "amountUntaxed");
     if (ok) residual = { ...residual, orderDocType: "", orderSwitchReason: "", amountUntaxed: null };
     contractOk = ok;
   }
@@ -1385,8 +1387,8 @@ export async function runApplicationSheetSave(
     } catch (err) {
       steps.push({ section: "billings", label: "付款階段（重抓最新期程）", status: "failed", message: api.humanize("billings", err) });
       stages = { ...stages, installments: null, invoices: [], receipts: [], created: [] };
-      for (const inv of plan.stages.invoices) steps.push({ section: "invoice", label: `付款階段${inv.label}發票號碼`, status: "skipped", message: "付款階段沒存成，這格未送出。" });
-      for (const rc of plan.stages.receipts) steps.push({ section: "receipt", label: `付款階段${rc.label}入帳日期`, status: "skipped", message: "付款階段沒存成，這格未送出。" });
+      for (const inv of plan.stages.invoices) steps.push({ section: "invoice", label: `付款階段${inv.label}發票號碼`, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${inv.key}:invoiceNo` });
+      for (const rc of plan.stages.receipts) steps.push({ section: "receipt", label: `付款階段${rc.label}入帳日期`, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${rc.key}:receivedOn` });
     }
   }
   // 要刪的期別若已有獎金分潤：草稿已清空的，先送分潤清除、再送期程（刪期別）；清除沒成功 → 期程不送（後端也會 409）。
@@ -1487,29 +1489,29 @@ export async function runApplicationSheetSave(
     const label = `付款階段${inv.label}發票號碼`;
     const id = scheduleOk ? idOf.get(inv.key) : undefined;
     if (!id) {
-      steps.push({ section: "invoice", label, status: "skipped", message: "付款階段沒存成，這格未送出。" });
+      steps.push({ section: "invoice", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${inv.key}:invoiceNo` });
       continue;
     }
     if (!contractOk) {
-      steps.push({ section: "invoice", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。" });
+      steps.push({ section: "invoice", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${inv.key}:invoiceNo` });
       continue;
     }
     // 這次存檔沒動期程、也沒改銷售金額時才帶畫面金額比對（有動的話金額本來就會照新期程變）。
     const expectedAmount = !stages.installments && draft.amountUntaxed === null && inv.amount !== undefined ? inv.amount : undefined;
-    if (await attempt("invoice", label, () => api.invoiceBilling(id, inv.invoiceNo, inv.invoicedOn || undefined, expectedAmount).then(() => undefined))) { dropStageField(inv.key, "invoiceNo"); dropStageField(inv.key, "invoicedOn"); }
+    if (await attempt("invoice", label, () => api.invoiceBilling(id, inv.invoiceNo, inv.invoicedOn || undefined, expectedAmount).then(() => undefined), `stage:${inv.key}:invoiceNo`)) { dropStageField(inv.key, "invoiceNo"); dropStageField(inv.key, "invoicedOn"); }
   }
   for (const rc of stages.receipts) {
     const label = `付款階段${rc.label}入帳日期`;
     const id = scheduleOk ? idOf.get(rc.key) : undefined;
     if (!id) {
-      steps.push({ section: "receipt", label, status: "skipped", message: "付款階段沒存成，這格未送出。" });
+      steps.push({ section: "receipt", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${rc.key}:receivedOn` });
       continue;
     }
     if (!contractOk) {
-      steps.push({ section: "receipt", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。" });
+      steps.push({ section: "receipt", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${rc.key}:receivedOn` });
       continue;
     }
-    if (await attempt("receipt", label, () => api.receiveBilling(id, rc.receivedOn).then(() => undefined))) dropStageField(rc.key, "receivedOn");
+    if (await attempt("receipt", label, () => api.receiveBilling(id, rc.receivedOn).then(() => undefined), `stage:${rc.key}:receivedOn`)) dropStageField(rc.key, "receivedOn");
   }
 
   const shareItems = (plan.shares?.items ?? []).filter((i) => !i.beforeSchedule);
@@ -1518,7 +1520,7 @@ export async function runApplicationSheetSave(
     for (const item of shareItems) {
       const id = item.billingId ?? (scheduleOk ? idOf.get(item.key) : undefined);
       if (!id) {
-        steps.push({ section: "shares", label: `付款階段${item.label}獎金分潤`, status: "skipped", message: "付款階段沒存成，這格未送出。" });
+        steps.push({ section: "shares", label: `付款階段${item.label}獎金分潤`, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${item.key}:shares` });
         continue;
       }
       ready.push({

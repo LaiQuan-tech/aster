@@ -433,21 +433,29 @@ export function ApplicationSheet({
   const validationErrors = [...applicationSheetErrors(draft, { canFinance }), ...plan.errors];
   const validation = [...new Set(validationErrors.map((e) => e.message))];
   const errFields = new Set(validationErrors.map((e) => e.field));
-  const isBad = (...fields: string[]) => editable && fields.some((f) => errFields.has(f));
+  /** 上次存檔沒存成／未送出的格子（2026-12-10）：在那一格標紅，結果清單可點「前往」捲過去。 */
+  const failedSaveFields = new Set(
+    (report?.steps ?? []).filter((st) => (st.status === "failed" || st.status === "skipped") && st.field).map((st) => st.field as string),
+  );
+  const isBad = (...fields: string[]) => editable && fields.some((f) => errFields.has(f) || failedSaveFields.has(f));
   const errAttr = (...fields: string[]) => ({ errField: fields.join(" "), invalid: isBad(...fields) });
   const blockedHint = validation.length > 0
     ? `無法儲存：${validation[0]}${validation.length > 1 ? `（還有 ${validation.length - 1} 項，見下方）` : ""}`
     : null;
   const blockedTitle = validation.length > 0 ? validation.join("\n") : undefined;
-  /** 捲到第一個有錯的格子並 focus（點按鈕旁的紅字提示）。 */
-  const focusFirstError = () => {
-    const first = validationErrors[0];
-    if (!first) return;
+  /** 捲到某個欄位（data-err-field）並 focus；畫面上找不到回 false。 */
+  const focusField = (field: string): boolean => {
     const root = document.querySelector('[data-testid="application-sheet"]');
-    const target = [...(root?.querySelectorAll<HTMLElement>("[data-err-field]") ?? [])].find((el) => el.dataset.errField?.split(" ").includes(first.field));
-    if (!target) return;
+    const target = [...(root?.querySelectorAll<HTMLElement>("[data-err-field]") ?? [])].find((el) => el.dataset.errField?.split(" ").includes(field));
+    if (!target) return false;
     target.scrollIntoView({ block: "center", behavior: "smooth" });
     (target.matches("input,button,select,textarea") ? target : target.querySelector<HTMLElement>("input,button,select,textarea"))?.focus({ preventScroll: true });
+    return true;
+  };
+  /** 捲到第一個「畫面上找得到」的錯誤格並 focus（點按鈕旁的紅字提示）；第一筆對不到格子時往下一筆找，不會點了沒反應。 */
+  const focusFirstError = () => {
+    for (const e of validationErrors) if (focusField(e.field)) return;
+    document.querySelector('[data-testid="sheet-validation"]')?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
   const set = <K extends keyof ApplicationSheetDraft>(key: K, value: ApplicationSheetDraft[K]) =>
@@ -554,6 +562,10 @@ export function ApplicationSheet({
         if (/advance_billing_no_shares/.test(msg)) return "技師公會代墊（代墊款）不能設定獎金分潤。";
         if (/bonus_edit_boss_only|boss_not_configured/.test(msg)) return "只有老闆（或平台管理員）可以改獎金分潤。";
         if (/migration_required/.test(msg)) return "系統尚未開通每期獎金分潤（資料庫待更新），請稍後再試。";
+        if (/billing_bonus_paid/.test(msg)) return "這一期的獎金已隨季獎金發放，分潤不能再改；要更正請找老闆處理已發放的獎金批次。";
+        if (/shares_exceed_bonus_amount/.test(msg)) return "某一期分給成員的合計超過該期「本期獎金」，請調低分潤或調高本期獎金後再存。";
+        if (/duplicate_employee/.test(msg)) return "同一期的獎金分潤裡有同一位員工出現兩次，請合併成一筆後再存。";
+        if (/invalid_shares|duplicate_billing/.test(msg)) return "獎金分潤資料不完整或重複（可能別人剛改過），請按「還原」重新整理後再填一次。";
         return humanError(err, "儲存失敗");
       }
       if (/\[403\]/.test(msg) && section === "client") return "沒有權限修改客戶名冊（限 HR／會計），請請他們改，或到客戶名冊頁處理。";
@@ -1078,7 +1090,7 @@ export function ApplicationSheet({
         : sharesOverLimit(shareLinesTotal(filledShareLines(shareLines)), shareLimit)) ||
         (!shareEdit?.lines && shareEdit?.bonusAmount === undefined && !!shareSet?.overLimit));
     stageCells.push(
-      <Cell key={`stage-${s.no}-0`} col={stageCols[0]} span={S[0]} row={r} kind="label" shade testId={`sheet-stage-${s.no}`}>
+      <Cell key={`stage-${s.no}-0`} col={stageCols[0]} span={S[0]} row={r} kind="label" shade testId={`sheet-stage-${s.no}`} {...errAttr(`stage:${key}:milestone`)}>
         {editable && markedRemoved ? (
           <span className="flex w-full min-w-0 items-center gap-1" data-testid={`sheet-stage-${s.no}-removed`}>
             <span className="min-w-0 truncate text-gray-400 line-through">{`${s.no}.${s.milestone}`}</span>
@@ -1830,7 +1842,7 @@ export function ApplicationSheet({
           <ul className="text-sm text-amber-700">{plan.warnings.map((m) => <li key={m}>{m}</li>)}</ul>
         )}
         {validation.length > 0 && editable && (
-          <ul className="text-sm text-red-600">{validation.map((m) => <li key={m}>{m}</li>)}</ul>
+          <ul className="text-sm text-red-600" data-testid="sheet-validation">{validation.map((m) => <li key={m}>{m}</li>)}</ul>
         )}
         {report && (
           <div role="status" className="space-y-1 text-sm" data-testid="sheet-save-report">
@@ -1839,7 +1851,14 @@ export function ApplicationSheet({
                 <p className="font-medium">以下部分沒有存成（其餘已儲存，修正後再按一次「儲存申請單」只會送這些）：</p>
                 <ul className="mt-1 list-disc pl-5">
                   {failedSteps.map((st, i) => (
-                    <li key={`${st.section}-${i}`}>{st.label}：{st.status === "skipped" ? "未送出，" : ""}{st.message}</li>
+                    <li key={`${st.section}-${i}`}>
+                      {st.label}：{st.status === "skipped" ? "未送出，" : ""}{st.message}
+                      {st.field ? (
+                        <button type="button" className="ml-1 text-xs text-[var(--brand)] underline print:hidden" onClick={() => focusField(st.field as string)}>
+                          前往該格
+                        </button>
+                      ) : null}
+                    </li>
                   ))}
                 </ul>
               </div>
