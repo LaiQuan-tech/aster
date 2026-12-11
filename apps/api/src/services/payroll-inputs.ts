@@ -96,7 +96,7 @@ export const ATTENDANCE_BASE_COLS =
 export const ATTENDANCE_P0_COLS = `${ATTENDANCE_BASE_COLS}, leave_minutes, leave_breakdown, outing_minutes, early_leave_minutes`
 
 /** The engine ignores fields it does not know; outingMinutes rides along for audit. */
-export type AttendanceDayInput = AttendanceDay & { outingMinutes?: number }
+export type AttendanceDayInput = AttendanceDay & { outingMinutes?: number; earlyMorningMinutes?: number }
 
 /**
  * Map a stored salary_structures row → the engine's SalaryStructure (numerics
@@ -183,6 +183,8 @@ export function toAttendanceDay(
     outingMinutes: row.outing_minutes ?? 0,
     ...flags,
     ...(paidDayOff ? { paidDayOff: true } : {}),
+    // 凌晨 ×2（個人開關）的凌晨分鐘：只有結算記了才帶（employee-features.applyNightPolicy 用）。
+    ...(dayFlagsOf(row.anomaly).earlyMorningMinutes ? { earlyMorningMinutes: dayFlagsOf(row.anomaly).earlyMorningMinutes } : {}),
   }
 }
 

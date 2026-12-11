@@ -749,6 +749,13 @@ export default function EmployeeDetailPage() {
                 onChange={(checked) => set("employerPaysInsurance", checked)}
               />
             )}
+            <Toggle
+              id="emp-early-morning-double"
+              label="凌晨 00–06 全額 ×2（取代加班倍率）"
+              hint="平日加班落在凌晨 00:00–06:00 的時數改以 2 倍計（不再套 1.34／1.67 加班倍率、也不另加夜間加給）。開關後要重新結算該月出勤才會生效。出勤統計表「凌晨加班」欄只顯示時數。"
+              checked={form.earlyMorningDouble}
+              onChange={(checked) => set("earlyMorningDouble", checked)}
+            />
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"

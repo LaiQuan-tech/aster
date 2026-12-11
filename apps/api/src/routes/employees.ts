@@ -63,6 +63,8 @@ const updateSchema = z
         noNightPremium: z.boolean().optional(),
         // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
         employerPaysInsurance: z.boolean().optional(),
+        // 2026-12-11 凌晨 00–06 全額 ×2、取代加班倍率（預設關；services/employee-features.ts applyNightPolicy）。
+        earlyMorningDouble: z.boolean().optional(),
         // 一例一休個人例假／休息日（0＝週日…6＝週六）；null＝清除、回到公司設定（services/day-type.ts）。
         regularLeaveWeekday: z.number().int().min(0).max(6).nullable().optional(),
         restDayWeekday: z.number().int().min(0).max(6).nullable().optional(),

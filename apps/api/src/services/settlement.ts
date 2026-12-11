@@ -33,6 +33,7 @@ import { loadDayTypeResolver } from "./day-type.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { assertDateRangeOpen } from "./period-lock.js"
 import { loadShiftResolver } from "./employee-shifts.js"
+import { earlyMorningMinutesOfPairs, loadEmployeeFeaturesMap } from "./employee-features.js"
 import { specialDayLabel } from "./special-leave-days.js"
 import { coveredMinutesOn, loadApprovedAbsences } from "./absence-cover.js"
 import { dinnerPunchByDate, effectiveDinnerTaken, pairPunchesTz, type PairedDay } from "./punch-pairing.js"
@@ -843,6 +844,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   const dailyCap = resolveOvertimeDailyCapMinutes(rules)
   // 時薪制出勤口徑（2026-12-11）：選項沒開＝空集合，以下 hourlyPay 一律 false。
   const hourlyEmpIds = await loadHourlyEmployeeIds(tenantId, rules, employeeId ? [employeeId] : undefined)
+  // 員工個人開關（employees.features）：凌晨 ×2（earlyMorningDouble）要在結算記下凌晨分鐘（anomaly.flags）。
+  const featuresByEmp = await loadEmployeeFeaturesMap(tenantId, employeeId ? [employeeId] : undefined)
   // W9：加班起算基準（法定 8 小時 vs 班表淨工時）。規則依「結算的是哪個月」選版，
   // 所以改成 'shift' 只對新版生效日之後的月份生效（重跑舊月份仍用當時的設定）。
   const basis = resolveOvertimeBasis(rules)
@@ -1137,6 +1140,11 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     }
     const compTimeMinutes = compTimeByKey.get(key) ?? 0
     if (compTimeMinutes > 0) flags.compTimeMinutes = compTimeMinutes
+    // 凌晨 ×2（2026-12-11 個人開關，預設關）：記當天出勤段落在 00–06 的分鐘，薪資引擎入口 applyNightPolicy 用。
+    if (featuresByEmp.get(empId)?.earlyMorningDouble && day && day.pairs.length > 0) {
+      const early = earlyMorningMinutesOfPairs(day.pairs, workDate)
+      if (early > 0) flags.earlyMorningMinutes = early
+    }
     // 特殊假日（2026-11-17）：計薪旗標。無薪＝當日約定工時中沒做到的分鐘（payroll-inputs 依時薪 × 1 扣，同事假）；
     // 有薪＝不扣。worked＝當天有出勤（「特殊假日出勤」，加給由 HR 以加減項處理）。不影響全勤（全勤只看遲到）。
     // 應到工時＝當天班表淨工時（排班／個人預設班別），沒有班表才用每日正常工時（與月表「應到」同口徑）；

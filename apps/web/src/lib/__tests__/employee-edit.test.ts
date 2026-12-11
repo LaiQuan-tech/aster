@@ -53,6 +53,7 @@ describe("employeeFormFrom", () => {
       noNightPremium: false,
       seeGroupFinancials: false,
       employerPaysInsurance: false,
+      earlyMorningDouble: false,
     });
   });
 
@@ -216,5 +217,17 @@ describe("勞健保自付額由公司負擔（2026-12-11）", () => {
     expect(form.employerPaysInsurance).toBe(true);
     expect(employeePatch(emp, form).features).toBeUndefined();
     expect(employeePatch(emp, { ...form, employerPaysInsurance: false }).features).toEqual({ employerPaysInsurance: false });
+  });
+});
+
+describe("凌晨 00–06 全額 ×2（2026-12-11）", () => {
+  it("預設關；只有改動時才送 features.earlyMorningDouble", () => {
+    const off = { features: null } as unknown as Parameters<typeof employeeFormFrom>[0];
+    expect(employeeFormFrom(off).earlyMorningDouble).toBe(false);
+    const emp = { features: { earlyMorningDouble: true } } as unknown as Parameters<typeof employeeFormFrom>[0];
+    const form = employeeFormFrom(emp);
+    expect(form.earlyMorningDouble).toBe(true);
+    expect(employeePatch(emp, form).features).toBeUndefined();
+    expect(employeePatch(emp, { ...form, earlyMorningDouble: false }).features).toEqual({ earlyMorningDouble: false });
   });
 });
