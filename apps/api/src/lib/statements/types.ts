@@ -1,4 +1,4 @@
-import type { OvertimeSegment } from "@hr/rules"
+import type { OvertimeSegment, RuleConfig } from "@hr/rules"
 import type { MoneyPreviewError, SheetView } from "../../services/attendance-sheet-types.js"
 
 /**
@@ -33,6 +33,8 @@ export interface StatementMoney {
   hourlyWage: number
   /** 加班類給付的時薪基數（2026-11-08；月薪制含計入的固定津貼）；沒有＝同 hourlyWage。 */
   overtimeHourlyBase?: number
+  /** 時薪制本俸逐日取整有開時：計薪正常工時分鐘合計（薪資單 breakdown／月表試算）。沒有＝不帶。 */
+  hourlyRegularMinutes?: number
   overtimeBaseIncludesAllowances?: boolean
   overtimeBaseIncludesAttendanceBonus?: boolean
   overtimePay: number
@@ -151,4 +153,14 @@ export interface StatementData {
   calendar?: Record<string, StatementCalendarDay> | null
   /** 該月核准假單逐日明細（日期 → 假單）；讀不到＝null。 */
   leaveDays?: Record<string, StatementLeaveDay[]> | null
+  /**
+   * 2026-12-11：該月份規則（表尾加班時段標題與倍率、時薪制「1-8」欄的逐日取整都照它）；讀不到＝null
+   *（倍率退回舊的固定值、時薪制版型照分鐘計）。
+   */
+  rules?: RuleConfig | null
+  /**
+   * 2026-12-11：員工薪資制度（salary_structures.method，沒設定＝規則預設）。'hourly'＝出勤統計表改用時薪 Excel 版型；
+   * 讀不到＝null（月薪版型）。與看不看得到金額無關。
+   */
+  payMethod?: string | null
 }

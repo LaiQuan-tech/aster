@@ -1,5 +1,9 @@
 import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
 import type ExcelJS from "exceljs"
+import { buildHourlyAttendanceStatementGrid } from "../statements/hourly-attendance-statement.js"
+import { moneyFromPreview } from "../statements/preview-money.js"
+import type { StatementData } from "../statements/types.js"
+import { writeStatementSheet } from "./statement-grid.js"
 import type {
   SheetAnomaly,
   SheetDayView,
@@ -461,7 +465,8 @@ function writeMoneySection(
 
   const sections = [
     { header: "應發項目", labelCol: 15, valueCol: 16, rows: [
-      ["本薪", money.base],
+      // 時薪制本俸逐日取整有開（2026-12-11）：標出計薪正常工時（本薪＝工時 × 時薪）；沒開照舊「本薪」。
+      [money.hourlyRegularMinutes !== undefined ? `本薪(${Math.round((money.hourlyRegularMinutes / 60) * 100) / 100}h)` : "本薪", money.base],
       [`加班費(${tierLabels[0]})`, money.otPayByTier.tier1],
       [`加班費(${tierLabels[1]})`, money.otPayByTier.tier2],
       [`加班費(${tierLabels[2]})`, money.otPayByTier.tier3],
@@ -555,6 +560,11 @@ export async function buildAttendanceWorkbook(
   const usedNames = new Set<string>()
   for (const view of views) {
     const ws = wb.addWorksheet(uniqueSheetName(usedNames, view.employeeName))
+    // 2026-12-11 業主：時薪制員工（view.hourlyLayout）匯出時薪 Excel 版型，與後台出勤統計表、員工端同一份格線。
+    if (view.hourlyLayout) {
+      writeStatementSheet(ws, buildHourlyAttendanceStatementGrid(hourlyStatementDataOf(view, opts)))
+      continue
+    }
     ws.columns = COLUMN_WIDTHS.map((width) => ({ width }))
     ws.views = [{ state: "frozen", ySplit: 5 }]
     ws.pageSetup = {
@@ -576,6 +586,25 @@ export async function buildAttendanceWorkbook(
   }
 
   return wb
+}
+
+/** 月表 → 時薪制出勤統計表的輸入（沒有報銷、投保資料：支出區顯示「—」）。 */
+function hourlyStatementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions): StatementData {
+  return {
+    period: view.period,
+    tz: opts.tz,
+    employee: { id: view.employeeId, name: view.employeeName, empNo: view.employeeNo, title: view.title, hireDate: view.hireDate ?? null },
+    company: { name: opts.companyName, address: opts.address, phone: opts.phone },
+    attendance: view,
+    money: view.money ? moneyFromPreview(view.money) : null,
+    expenses: null,
+    salary: null,
+    leaveNames: {},
+    mealNote: "",
+    payDate: null,
+    insuredSince: null,
+    payMethod: "hourly",
+  }
 }
 
 /** Workbook → Buffer（可直接當 HTTP body 送出，或存檔）。 */

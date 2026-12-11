@@ -207,6 +207,8 @@ export interface SheetMoney {
   fixedAllowancesTaxFree?: number;
   /** 加班類給付的時薪基數（月薪制含計入加班基數的固定津貼；2026-11-08）；與 hourlyWage 相同時沒有。 */
   overtimeHourlyBase?: number;
+  /** 時薪制本俸逐日取整有開時：計薪正常工時分鐘合計（本俸＝÷60×時薪）。 */
+  hourlyRegularMinutes?: number;
   overtimeBaseIncludesAllowances?: boolean;
   overtimeBaseIncludesAttendanceBonus?: boolean;
 }
@@ -245,6 +247,32 @@ export interface SheetView {
    * 哪版」，回填生效日等情境下會跟這張月表實際算出來的數字對不上。
    */
   ruleConfigVersion: number | null;
+  /** 2026-12-11：時薪制員工的月表版型（後台看得到金額時才有；月薪制／舊版 API 沒有）。 */
+  hourlyLayout?: SheetHourlyLayout;
+}
+
+/**
+ * 時薪制月表版型（業主時薪 Excel：日期｜星期｜起｜迄｜1-8｜9-10｜凌晨加班｜11-12｜金額｜備註）。
+ * 「1-8」＝薪資引擎時薪制本俸的逐日正常工時；「9-10」「11-12」＝加班第 1／2 段；「凌晨加班」＝00:00–06:00 工時（只顯示）。
+ */
+export interface SheetHourlyLayout {
+  labels: [string, string, string];
+  multipliers: [number, number | null, number | null];
+  days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>;
+  /** 備註列的加班認定說明（依規則）。 */
+  note?: string;
+}
+
+/** 時薪制費率列「1-8小時｜200」「9-10小時｜268」…：時薪（加班列用加班時薪基數）× 倍率；欄名「—」或沒有倍率的略過。 */
+export function hourlyRateRows(layout: SheetHourlyLayout, money: Pick<SheetMoney, "hourlyWage" | "overtimeHourlyBase"> | null): Array<{ label: string; multiplier: number; amount: number | null }> {
+  const out: Array<{ label: string; multiplier: number; amount: number | null }> = [];
+  layout.labels.forEach((label, i) => {
+    const m = layout.multipliers[i];
+    if (label === "—" || m == null) return;
+    const base = money ? (i === 0 ? money.hourlyWage : (money.overtimeHourlyBase ?? money.hourlyWage)) : null;
+    out.push({ label: `${label}小時`, multiplier: m, amount: base == null ? null : Math.round(base * m * 100) / 100 });
+  });
+  return out;
 }
 
 /** 合法狀態轉移（用來決定按鈕 disabled，不是本檔案唯一真相——後端仍會再擋一次）。 */

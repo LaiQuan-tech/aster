@@ -1,5 +1,6 @@
 import { nhiEmployeePremium, resolveOvertimeMealBreak, type OvertimeSegment, type RuleConfig } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { moneyFromPreview, salaryRaiseOf } from "../lib/statements/preview-money.js"
 import { logger } from "../lib/logger.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -66,18 +67,7 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0
 }
 
-/** breakdown.salaryRaise／SheetMoney.salaryRaise（調薪中，2026-11-17）→ StatementMoney.salaryRaise；沒有或格式不對＝undefined。 */
-export function salaryRaiseOf(v: unknown): StatementMoney["salaryRaise"] {
-  if (!v || typeof v !== "object") return undefined
-  const r = v as Record<string, unknown>
-  if (typeof r.prevBase !== "number" || typeof r.newBase !== "number") return undefined
-  return {
-    prevBase: r.prevBase,
-    newBase: r.newBase,
-    diff: typeof r.diff === "number" ? r.diff : Math.round((r.newBase - r.prevBase) * 100) / 100,
-    ...(typeof r.since === "string" ? { since: r.since } : {}),
-  }
-}
+export { salaryRaiseOf }
 
 /** payslips.breakdown（引擎 PayslipBreakdown）→ StatementMoney。缺欄位一律當 0（舊薪資單可能是 {}）。 */
 export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: string | null): StatementMoney | null {
@@ -103,6 +93,7 @@ export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: s
     ...(salaryRaiseOf(breakdown.salaryRaise) ? { salaryRaise: salaryRaiseOf(breakdown.salaryRaise) } : {}),
     hourlyWage: num(breakdown.hourlyWage),
     ...(typeof breakdown.overtimeHourlyBase === "number" ? { overtimeHourlyBase: breakdown.overtimeHourlyBase } : {}),
+    ...(typeof breakdown.hourlyRegularMinutes === "number" ? { hourlyRegularMinutes: breakdown.hourlyRegularMinutes } : {}),
     ...(typeof breakdown.overtimeBaseIncludesAllowances === "boolean" ? { overtimeBaseIncludesAllowances: breakdown.overtimeBaseIncludesAllowances } : {}),
     ...(typeof breakdown.overtimeBaseIncludesAttendanceBonus === "boolean" ? { overtimeBaseIncludesAttendanceBonus: breakdown.overtimeBaseIncludesAttendanceBonus } : {}),
     overtimePay: num(breakdown.overtimePay),
@@ -136,41 +127,8 @@ export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: s
   }
 }
 
-/** 月表試算（SheetView.money）→ StatementMoney：沒有逐段加班費與逐假別扣款。 */
-export function moneyFromPreview(m: SheetMoney): StatementMoney {
-  return {
-    source: "preview",
-    payslipStatus: null,
-    base: num(m.base),
-    ...(salaryRaiseOf(m.salaryRaise) ? { salaryRaise: salaryRaiseOf(m.salaryRaise) } : {}),
-    hourlyWage: num(m.hourlyWage),
-    ...(typeof m.overtimeHourlyBase === "number" ? { overtimeHourlyBase: m.overtimeHourlyBase } : {}),
-    ...(typeof m.overtimeBaseIncludesAllowances === "boolean" ? { overtimeBaseIncludesAllowances: m.overtimeBaseIncludesAllowances } : {}),
-    ...(typeof m.overtimeBaseIncludesAttendanceBonus === "boolean" ? { overtimeBaseIncludesAttendanceBonus: m.overtimeBaseIncludesAttendanceBonus } : {}),
-    overtimePay: num(m.otPay),
-    nightPay: num(m.nightPay),
-    attendanceBonus: num(m.attendanceBonus),
-    attendanceDeduction: 0,
-    allowances: num(m.allowances),
-    adjustmentEarnings: 0,
-    adjustmentDeductions: 0,
-    adjustmentNonTaxable: 0,
-    laborInsurance: num(m.laborInsurance),
-    healthInsurance: num(m.healthInsurance),
-    pensionVoluntary: num(m.pensionVoluntary),
-    advance: num(m.advance),
-    leaveDeduction: num(m.leaveDeduction),
-    leaveByCode: null,
-    lateEarlyDeduction: num(m.lateEarlyDeduction),
-    gross: num(m.gross),
-    totalDeductions: num(m.totalDeductions),
-    expenses: num(m.expenses),
-    netWithExpenses: num(m.netPlusExpenses),
-    segments: null,
-    // 月表試算的 allowances 已含固定津貼應稅部分（attendance-sheets toMoney），免稅部分另帶，實領／支出才算得對。
-    fixedAllowancesTaxFree: num(m.fixedAllowancesTaxFree),
-  }
-}
+/** 月表試算（SheetView.money）→ StatementMoney（實作搬到 lib/statements/preview-money.ts，月表 xlsx 也用）。 */
+export { moneyFromPreview }
 
 async function safe<T>(label: string, fn: () => Promise<T>, fallback: T, ctx: Record<string, unknown>): Promise<T> {
   try {
@@ -340,6 +298,19 @@ async function loadSalaryInfo(tenantId: string, employeeId: string, period: stri
   }
 }
 
+/** 員工薪資制度（salary_structures.method；沒有薪資結構或沒填＝null，呼叫端退回規則預設）。 */
+async function loadPayMethod(tenantId: string, employeeId: string): Promise<string | null> {
+  const { data, error } = await supabaseAdmin
+    .from("salary_structures")
+    .select("method")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .limit(1)
+  if (error) throw new Error(error.message)
+  const row = ((data ?? []) as Array<{ method: string | null }>)[0]
+  return row?.method ?? null
+}
+
 /** 該月行事曆覆寫（假日名稱、日別）；表不存在＝空。 */
 async function loadCalendar(tenantId: string, period: string): Promise<Record<string, StatementCalendarDay>> {
   const { from, to } = monthRangeKeys(period)
@@ -461,6 +432,11 @@ export async function loadStatementData(
         safe("calendar", () => loadCalendar(tenantId, period), null, ctx),
         tzPromise.then((tz) => safe("leave days", () => loadLeaveDays(tenantId, employeeId, period, tz), null, ctx)),
       ])
+  // 薪資制度只決定出勤統計表版型（時薪制＝時薪 Excel 版型）。看不到金額的角色（會計）不查薪資結構
+  //（既有原則），版型退回規則預設；員工端只畫薪資明細表 → 不查。
+  const payMethodPromise = finalizedOnly || !includeMoney
+    ? Promise.resolve(null)
+    : safe("pay method", () => loadPayMethod(tenantId, employeeId), null, ctx)
   const [tz, attendance, company, rules, leaveNames, expenses, title, payslipMoney, salary] = await Promise.all([
     tzPromise,
     safe("attendance", () => loadAttendance(tenantId, employeeId, period, includeMoney && !finalizedOnly), null, ctx),
@@ -475,6 +451,8 @@ export async function loadStatementData(
   ])
 
   const [calendar, leaveDays] = await extrasPromise
+  const payMethodRow = await payMethodPromise
+  const payMethod = payMethodRow ?? (finalizedOnly ? null : (rules?.payroll.method ?? null))
   let money: StatementMoney | null = null
   if (includeMoney) {
     money = payslipMoney ?? (!finalizedOnly && attendance?.money ? moneyFromPreview(attendance.money) : null)
@@ -501,6 +479,8 @@ export async function loadStatementData(
     insuredSince: null,
     calendar,
     leaveDays,
+    rules,
+    payMethod,
   }
 }
 

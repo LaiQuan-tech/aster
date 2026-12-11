@@ -1,6 +1,9 @@
 import {
   computeAttendanceDay,
   flexShiftDef,
+  hourlyAttendanceOptionsEnabled,
+  excelCalcAppliesToMethod,
+  resolveExcelCalcAppliesTo,
   hhmmToMinutesOrNull,
   lunchWindowOf,
   overtimeMealDeductionMinutes,
@@ -582,6 +585,8 @@ export async function dinnerPromptForOpenShift(input: {
     Math.round(rules.payroll.dailyRegularHours * 60),
   )
 
+  // Excel 出勤口徑（2026-12-11）：與結算同一個判斷（選項沒開＝不查、false）。
+  const hourlyPay = (await loadHourlyEmployeeIds(tenantId, rules, [employeeId])).has(employeeId)
   const inMs = new Date(last.punch_at).getTime()
   const deductsAt = (minutesAfterIn: number): boolean => {
     const outIso = new Date(inMs + minutesAfterIn * 60_000).toISOString()
@@ -592,6 +597,7 @@ export async function dinnerPromptForOpenShift(input: {
       dayType,
       regularMinutes: regular,
       punchedBreaks: day.breaks.length > 0,
+      ...(hourlyPay ? { hourlyPay: true } : {}),
     })
     const raw = dayType === "workday" ? Math.max(0, result.workedMinutes - regular) : result.workedMinutes
     return overtimeMealDeductionMinutes(raw, rules, dayType, regular, { dinnerTaken: true }) > 0
@@ -651,6 +657,29 @@ export function leaveDeductRate(lt: LeaveTypeRow | undefined): number {
 }
 
 const P0_ATTENDANCE_COLUMNS = ["leave_minutes", "leave_breakdown", "outing_minutes", "early_leave_minutes"] as const
+
+/**
+ * 套用 Excel 計算口徑的員工（2026-12-11）。範圍 payroll.excelCalcAppliesTo：'hourly'（省略）＝薪資結構
+ * method='hourly'（沒填 method 依租戶 payroll.method）；'all'＝全部員工。只有租戶開了出勤口徑選項
+ *（attendance.hourlyLunchDeductMode／hourlyIgnoreFlexStartCutoff）才判斷，沒開＝一律 false、不多查（與改版前相同）。
+ */
+async function loadHourlyEmployeeIds(
+  tenantId: string,
+  rules: RuleConfigLike,
+  employeeIds?: string[],
+): Promise<{ has: (employeeId: string) => boolean }> {
+  if (!hourlyAttendanceOptionsEnabled(rules)) return { has: () => false }
+  if (resolveExcelCalcAppliesTo(rules) === "all") return { has: () => true }
+  const out = new Set<string>()
+  let q = supabaseAdmin.from("salary_structures").select("employee_id, method").eq("tenant_id", tenantId)
+  if (employeeIds && employeeIds.length > 0) q = q.in("employee_id", employeeIds)
+  const { data, error } = await q
+  if (error) throw new Error(`settlement (salary_structures method): ${error.message}`)
+  for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) {
+    if (excelCalcAppliesToMethod(rules, r.method ?? rules.payroll.method)) out.add(r.employee_id)
+  }
+  return out
+}
 
 export async function settleAttendance({ tenantId, from, to, employeeId, specialCleanup }: SettleInput): Promise<SettleResult> {
   if (!dateRe.test(from) || !dateRe.test(to)) {
@@ -813,6 +842,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   const { rules } = await loadRuleConfigFor(tenantId, to.slice(0, 7))
   const regularMinutes = Math.round(rules.payroll.dailyRegularHours * 60)
   const dailyCap = resolveOvertimeDailyCapMinutes(rules)
+  // 時薪制出勤口徑（2026-12-11）：選項沒開＝空集合，以下 hourlyPay 一律 false。
+  const hourlyEmpIds = await loadHourlyEmployeeIds(tenantId, rules, employeeId ? [employeeId] : undefined)
   // W9：加班起算基準（法定 8 小時 vs 班表淨工時）。規則依「結算的是哪個月」選版，
   // 所以改成 'shift' 只對新版生效日之後的月份生效（重跑舊月份仍用當時的設定）。
   const basis = resolveOvertimeBasis(rules)
@@ -1061,6 +1092,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
       punchedBreaks: !!day && day.breaks.length > 0,
       dinnerTaken: dinner.taken,
       ptoWork: ptoWork || undefined,
+      ...(hourlyEmpIds.has(empId) ? { hourlyPay: true } : {}),
     })
     let workedMinutes = result.workedMinutes
     // 特殊假日沒有應上下班時間：遲到／早退歸零（工時、加班照一般工作日算）。

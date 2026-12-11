@@ -1,6 +1,12 @@
+import { excelCalcAppliesToMethod } from "@hr/rules"
 import type { SheetDayView } from "../../services/attendance-sheet-types.js"
 import { localParts } from "../tz.js"
-import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
+import {
+  hourlyStatementColumnsFor,
+  modernizeOtTierLabels,
+  monthlyStatementRateRows,
+  type StatementRateRow,
+} from "../../services/attendance-sheet-notes.js"
 import {
   GridBuilder,
   MISSING_TEXT,
@@ -13,6 +19,7 @@ import {
   type StatementGrid,
 } from "./grid.js"
 import { expenseTotals, type StatementData, type StatementMoney } from "./types.js"
+import { buildHourlyAttendanceStatementGrid } from "./hourly-attendance-statement.js"
 
 const HEADER_FILL = "#D6E3BC"
 const YELLOW = "#FFFF00"
@@ -191,6 +198,24 @@ export function statementDays(data: StatementData): { infos: Array<StatementDayI
   return { infos, hiddenRows }
 }
 
+/** 倍率顯示：照規則存的值（最多 6 位小數、去掉尾零），例 1.334、1.34、1.666667。 */
+export function rateText(m: number): string {
+  return String(Math.round(m * 1e6) / 1e6)
+}
+
+/** 月薪制表尾加班費率列：依規則（前2小時／超過2小時／超過8小時 × 倍率）；沒有規則退回原檔固定倍率。 */
+export function statementRateRows(data: Pick<StatementData, "rules">): StatementRateRow[] {
+  if (data.rules) {
+    const rows = monthlyStatementRateRows(data.rules)
+    if (rows.length > 0) return rows
+  }
+  return [
+    { label: "前2小時", multiplier: OT_RATE_FIRST },
+    { label: "超過2小時", multiplier: OT_RATE_NEXT },
+    { label: "超過8小時", multiplier: OT_RATE_THIRD },
+  ]
+}
+
 /**
  * 出勤統計表（客戶 Excel「115-10 出勤統計表」工作表「出勤」，列印範圍 A1:N47）的格線。純函式。
  *
@@ -203,6 +228,11 @@ export function statementDays(data: StatementData): { infos: Array<StatementDayI
  * 不做（系統沒有來源）：跨檔累計（O–R 欄、各月育嬰假時數）、手寫說明（N37–N40、I43、列 46 加給歷程）、給付日期。
  */
 export function buildAttendanceStatementGrid(data: StatementData): StatementGrid {
+  // 2026-12-11 業主：時薪制員工改用時薪 Excel 版型（1-8／9-10／凌晨加班／11-12）。
+  // 套用範圍依規則 payroll.excelCalcAppliesTo（'hourly'＝時薪制、'all'＝全部；之後月薪制也用同一版型）。
+  const excelLayout =
+    !!data.attendance?.hourlyLayout || (data.rules ? excelCalcAppliesToMethod(data.rules, data.payMethod) : data.payMethod === "hourly")
+  if (excelLayout) return buildHourlyAttendanceStatementGrid(data)
   const g = new GridBuilder()
   const money = data.money
   const name = data.employee.name
@@ -292,9 +322,12 @@ export function buildAttendanceStatementGrid(data: StatementData): StatementGrid
   g.set(T + 1, 7, { value: rocPeriodShort(data.period), align: "left" })
   g.set(T + 2, 0, { value: "給付日期:", ...center })
   g.set(T + 2, 1, { value: rocDate(data.payDate, { padDay: true, padMonth: true }), align: "left" })
-  ;[OT_RATE_FIRST, OT_RATE_NEXT, OT_RATE_THIRD].forEach((rate, i) => {
-    g.set(T + 1 + i, 12, moneyCell(otBase != null ? otBase * rate : null, { format: "num0", ...center }))
-    g.set(T + 1 + i, 13, { value: `加班時薪 ×${rate.toFixed(2)}`, align: "left" })
+  // 2026-12-11：每列「時段標題｜金額｜加班時薪 ×倍率」，標題與倍率依該月份規則（倍率完整顯示，例 ×1.334）；
+  // 讀不到規則才退回原檔固定倍率。
+  statementRateRows(data).forEach(({ label, multiplier }, i) => {
+    g.set(T + 1 + i, 9, { value: label, colSpan: 3, align: "right" })
+    g.set(T + 1 + i, 12, moneyCell(otBase != null ? otBase * multiplier : null, { format: "num0", ...center }))
+    g.set(T + 1 + i, 13, { value: `加班時薪 ×${rateText(multiplier)}`, align: "left" })
   })
 
   // 列 41–42：小結

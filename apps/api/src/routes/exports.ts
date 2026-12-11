@@ -89,7 +89,7 @@ exportsRouter.get(
       const canSeeAll = isFinanceRole(self?.role)
       const canSeeMoney = isHrRole(self?.role)
 
-      const view = await getSheetView(tenantId, id, { includeMoney: canSeeMoney })
+      const view = await getSheetView(tenantId, id, { includeMoney: canSeeMoney, hourlyLayout: true })
       if (!canSeeAll && view.employeeId !== self?.id) {
         res.status(404).json({ error: "not_found" })
         return
@@ -144,7 +144,7 @@ exportsRouter.get(
       const items = await listSheets(tenantId, { period, status })
       const views: SheetView[] = []
       for (const item of items) {
-        views.push(await getSheetView(tenantId, item.id, { includeMoney: canSeeMoney }))
+        views.push(await getSheetView(tenantId, item.id, { includeMoney: canSeeMoney, hourlyLayout: true }))
       }
 
       const letterhead = await resolveLetterhead(tenantId)

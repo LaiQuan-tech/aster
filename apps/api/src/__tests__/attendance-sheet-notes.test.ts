@@ -104,4 +104,16 @@ describe("sheetColumnNotes — 依規則參數產生說明", () => {
     expect(Object.keys(n)).not.toContain("earlyLeave")
     expect(Object.keys(n)).not.toContain("holidayWork")
   })
+  it("時薪制計薪口徑開啟 → 時數與基準時薪說明寫出午休整段、08:00 前計入、本俸 30 分捨去", () => {
+    const rules = parseRuleConfig({
+      ...DEFAULT_RULE_CONFIG,
+      payroll: { ...DEFAULT_RULE_CONFIG.payroll, hourlyDailyRounding: { unitMinutes: 30, mode: "floor" } },
+      attendance: { hourlyLunchDeductMode: "full_span_only", hourlyIgnoreFlexStartCutoff: true },
+    })
+    const n = sheetColumnNotes(rules)
+    expect(n.workedHours).toContain("時薪制員工：午休只在整段跨過 12:00–13:00 時扣 60 分")
+    expect(n.workedHours).toContain("08:00 前的打卡照實計入工時（午休照扣）")
+    expect(n.hourlyWage).toContain("以 30 分為單位無條件捨去，每天最多 8 小時")
+    expect(sheetColumnNotes(DEFAULT_RULE_CONFIG).workedHours).not.toContain("時薪制員工")
+  })
 })

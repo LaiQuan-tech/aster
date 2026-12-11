@@ -60,6 +60,8 @@ import { overtimeMinutesBeforeMinCharge } from "./worktime-engine.js";
 import {
   resolveFixedHolidayPay,
   resolveOvertimeIncludeAttendanceBonus,
+  resolveHourlyDailyRounding,
+  excelCalcAppliesToMethod,
   resolveHourlyWageDivisor,
   resolveLateEarlyDeductionEnabled,
   resolveOvertimeRule,
@@ -221,6 +223,26 @@ export function overtimeBaseAllowanceTotal(fixedAllowances: readonly FixedAllowa
     const amount = Math.round(Number(a.amount));
     return acc + (a.overtimeBase !== false && Number.isFinite(amount) && amount > 0 ? amount : 0);
   }, 0);
+}
+
+/** 分鐘依單位取整 (時薪制本俸逐日取整用)。 */
+function roundToUnit(minutes: number, unit: number, mode: "floor" | "ceil" | "round"): number {
+  const q = minutes / unit;
+  const n = mode === "floor" ? Math.floor(q + 1e-9) : mode === "ceil" ? Math.ceil(q - 1e-9) : Math.round(q);
+  return n * unit;
+}
+
+/**
+ * 時薪制某一天的「計薪正常工時」分鐘 (本俸用;出勤統計表「1-8」欄也用這支,確保顯示 = 實際計薪)。
+ * 有開 payroll.hourlyDailyRounding:min(每日正常工時, 取整(工時 − 加班));沒開:max(0, 工時 − 加班) 照分鐘。
+ * 不檢查薪資制度 (呼叫端負責只對時薪制呼叫)。
+ */
+export function hourlyRegularMinutesOfDay(workedMinutes: number, overtimeMinutes: number, rules: RuleConfig): number {
+  const raw = Math.max(0, workedMinutes - overtimeMinutes);
+  const rounding = resolveHourlyDailyRounding(rules);
+  if (!rounding) return raw;
+  const cap = Math.round(rules.payroll.dailyRegularHours * 60);
+  return Math.min(cap, roundToUnit(raw, rounding.unitMinutes, rounding.mode));
 }
 
 /** 時薪專用:四捨五入到小數 4 位 (客戶薪資表「平日每小時工資額」的精度)。 */
@@ -502,10 +524,15 @@ export function computePayslip(
   // overtimeMinutes:加班段 (平日超時、例假/固定假整天) 只在下面加班費那條以倍率
   // 付一次,不可再以 1 倍算進本俸 (否則 10h 平日 = 10h×1 + 2h×1.34,雙重給付)。
   // overtimeMinutes 經最低分鐘/保底管線後可能大於 workedMinutes → 下限 0。
-  const totalRegularMinutes = days.reduce(
-    (acc, d) => acc + Math.max(0, d.workedMinutes - d.overtimeMinutes),
-    0,
-  );
+  // 時薪制本俸逐日取整 (payroll.hourlyDailyRounding,2026-12-11 對齊時薪 Excel;只有時薪制讀):每天正常工時 =
+  // min(每日正常工時, 取整(workedMinutes − overtimeMinutes))。沒設定 = 照分鐘計 (下面原式,輸出與改版前相同)。
+  // 套用範圍 payroll.excelCalcAppliesTo (省略 = 只有時薪制);本俸公式只有時薪制用到正常工時分鐘,其他制度只多帶 hourlyRegularMinutes。
+  const hourlyRounding = excelCalcAppliesToMethod(rules, method) ? resolveHourlyDailyRounding(rules) : null;
+  const regularMinutesOf = (d: AttendanceDay): number =>
+    hourlyRounding
+      ? hourlyRegularMinutesOfDay(d.workedMinutes, d.overtimeMinutes, rules)
+      : Math.max(0, d.workedMinutes - d.overtimeMinutes);
+  const totalRegularMinutes = days.reduce((acc, d) => acc + regularMinutesOf(d), 0);
   const base =
     method === "by_attendance_days"
       ? round(attendanceDays * (salary.dailyWage ?? 0))
@@ -761,6 +788,8 @@ export function computePayslip(
     ...(raise ? { salaryRaise: raise } : {}),
     regularPay: base,
     hourlyWage,
+    // 時薪制本俸逐日取整有開才帶 (2026-12-11):計薪的正常工時分鐘合計 (本俸 = 這個 ÷ 60 × 時薪)。沒開 = 不帶,輸出與以前相同。
+    ...(hourlyRounding ? { hourlyRegularMinutes: totalRegularMinutes } : {}),
     // 只有月薪制且有計入加班基數的固定津貼時才帶（加班費／夜間加給用這個時薪；沒有就與以前相同）。
     ...(overtimeHourly !== hourlyWage
       ? {

@@ -34,7 +34,14 @@ export {
   // 2026-10-11 午休：未排班日的預設午休；彈性上班時窗
   DEFAULT_LUNCH,
   resolveDefaultLunch,
+  resolveHourlyDailyRounding,
+  resolveHourlyLunchDeductMode,
+  resolveHourlyIgnoreFlexStartCutoff,
+  hourlyAttendanceOptionsEnabled,
+  excelCalcAppliesToMethod,
+  resolveExcelCalcAppliesTo,
   type DefaultLunch,
+  type HourlyDailyRounding,
   DEFAULT_FLEX_WINDOW,
   resolveFlexWindow,
   type FlexWindow,
@@ -115,6 +122,7 @@ export {
 export {
   adjustmentDisplayLabel,
   computePayslip,
+  hourlyRegularMinutesOfDay,
   employerPensionOf,
   resolveAttendanceDeduction,
   resolvePensionWage,

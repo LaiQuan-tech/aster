@@ -98,6 +98,12 @@ export interface DayContext {
    * 不論 dayType 是什麼。呼叫端負責把那天的特休假單撤掉/不扣假。
    */
   ptoWork?: boolean;
+  /**
+   * 這位員工套用 Excel 計算口徑 (呼叫端以 excelCalcAppliesToMethod 判斷:範圍 'hourly' = 時薪制、'all' = 全部)。
+   * 只在租戶開了出勤口徑選項時有作用 (attendance.hourlyLunchDeductMode / hourlyIgnoreFlexStartCutoff,2026-12-11);
+   * 省略或 false = 現行算法。欄名沿用 hourlyPay (歷史名稱)。
+   */
+  hourlyPay?: boolean;
 }
 
 /**
@@ -351,6 +357,11 @@ export interface PayslipBreakdown {
    * 只有與 hourlyWage 不同時才有;請假／遲到早退扣款仍用 hourlyWage。
    */
   overtimeHourlyBase?: number;
+  /**
+   * 時薪制本俸逐日取整 (payroll.hourlyDailyRounding) 有開時才帶:計薪的正常工時分鐘合計
+   * (逐日 min(每日正常工時, 取整(工時 − 加班)) 加總;本俸 = 這個 ÷ 60 × 時薪)。
+   */
+  hourlyRegularMinutes?: number;
   /** overtimeHourlyBase 實際含固定津貼／全勤獎金 (供顯示文字區分來源;只在 overtimeHourlyBase 出現時帶)。 */
   overtimeBaseIncludesAllowances?: boolean;
   overtimeBaseIncludesAttendanceBonus?: boolean;

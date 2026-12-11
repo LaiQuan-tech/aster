@@ -135,6 +135,12 @@ interface OvertimeParamsForm {
   requirePreApproval: boolean;
   /* 2026-11-11 全勤獎金計入加班費基數：overtime.includeAttendanceBonus（省略＝false，未設定顯示關閉）。 */
   includeAttendanceBonus: boolean;
+  /* 2026-12-11 時薪制計薪口徑（只對薪資結構為時薪制的員工生效；預設全關＝現行算法）。 */
+  hourlyDailyRoundingEnabled: boolean;
+  /** 套用範圍：'hourly'＝只有時薪制（預設）、'all'＝全部員工（月薪制套用前請業主確認）。 */
+  excelCalcAppliesTo: "hourly" | "all";
+  hourlyLunchFullSpanOnly: boolean;
+  hourlyIgnoreFlexStartCutoff: boolean;
 }
 
 const DEFAULT_OT_FORM: OvertimeParamsForm = {
@@ -161,6 +167,10 @@ const DEFAULT_OT_FORM: OvertimeParamsForm = {
   fixedHolidayPay: "statutory",
   requirePreApproval: false,
   includeAttendanceBonus: false,
+  hourlyDailyRoundingEnabled: false,
+  excelCalcAppliesTo: "hourly",
+  hourlyLunchFullSpanOnly: false,
+  hourlyIgnoreFlexStartCutoff: false,
 };
 
 function tiersToForm(tiers: OvertimeTier[] | undefined): [TierFormRow, TierFormRow, TierFormRow] {
@@ -174,8 +184,8 @@ function tiersToForm(tiers: OvertimeTier[] | undefined): [TierFormRow, TierFormR
 }
 
 function alertHoursToForm(hours: number[] | undefined): [string, string, string] {
-  // 與 API 預設一致（2026-11 起 [30, 36, 40]）。
-  const source = hours && hours.length > 0 ? hours : [30, 36, 40];
+  // 與 API 預設一致（2026-12-11 起 [36, 40, 46]）。
+  const source = hours && hours.length > 0 ? hours : [36, 40, 46];
   const at = (i: number) => (source[i] !== undefined ? String(source[i]) : "");
   return [at(0), at(1), at(2)];
 }
@@ -216,6 +226,11 @@ function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
     requirePreApproval: ot.requirePreApproval === true,
     // 與 @hr/rules resolveOvertimeIncludeAttendanceBonus 同一組預設（省略＝true）。
     includeAttendanceBonus: ot.includeAttendanceBonus === true,
+    // 時薪制計薪口徑（2026-12-11）：省略＝關（現行算法）。
+    hourlyDailyRoundingEnabled: asExtConfig(config).payroll.hourlyDailyRounding !== undefined,
+    excelCalcAppliesTo: asExtConfig(config).payroll.excelCalcAppliesTo === "all" ? "all" : "hourly",
+    hourlyLunchFullSpanOnly: asExtConfig(config).attendance?.hourlyLunchDeductMode === "full_span_only",
+    hourlyIgnoreFlexStartCutoff: asExtConfig(config).attendance?.hourlyIgnoreFlexStartCutoff === true,
   };
 }
 
@@ -807,8 +822,20 @@ export default function ModuleSettingsPage() {
           requirePreApproval: otForm.requirePreApproval,
           includeAttendanceBonus: otForm.includeAttendanceBonus,
         },
+        // 時薪制出勤口徑（2026-12-11）：其餘 attendance 鍵（defaultLunch／flex）原樣保留；關閉＝不寫這個鍵（＝現行算法）。
+        attendance: {
+          ...asExtConfig(base).attendance,
+          hourlyLunchDeductMode: otForm.hourlyLunchFullSpanOnly ? "full_span_only" : undefined,
+          hourlyIgnoreFlexStartCutoff: otForm.hourlyIgnoreFlexStartCutoff ? true : undefined,
+        },
         payroll: {
           ...base.payroll,
+          // 時薪制本俸逐日取整（2026-12-11）：開＝30 分無條件捨去（對齊時薪 Excel）；關＝不寫（照分鐘計）。
+          hourlyDailyRounding: otForm.hourlyDailyRoundingEnabled
+            ? (asExtConfig(base).payroll.hourlyDailyRounding ?? { unitMinutes: 30, mode: "floor" })
+            : undefined,
+          // 套用範圍：預設（時薪制）不寫這個鍵；全部員工＝'all'。
+          excelCalcAppliesTo: otForm.excelCalcAppliesTo === "all" ? "all" : undefined,
           hourlyWageDivisor:
             otForm.hourlyWageDivisor.trim() === "" ? undefined : Number(otForm.hourlyWageDivisor) || undefined,
           requireApprovedSheet: otForm.requireApprovedSheet,
@@ -1419,6 +1446,68 @@ export default function ModuleSettingsPage() {
                     全勤獎金計入加班費基數
                     <span className="text-xs text-gray-500">（月薪制：當月實際發放的全勤獎金淨額併入加班／夜間加給時薪基數）</span>
                   </label>
+                </div>
+
+                <div className="rounded-md border border-gray-200 p-3">
+                  <p className="text-sm font-medium text-gray-800">Excel 計算口徑（出勤統計表）</p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    對齊公司出勤統計表 Excel 的工時算法；套用範圍內的員工，出勤統計表也改用 Excel 版型。全部不勾＝現行算法。改完要重算月表（已核准／鎖定的不會變）。
+                  </p>
+                  <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                    套用範圍
+                    <select
+                      className="rounded border border-gray-300 px-2 py-1 text-sm"
+                      value={otForm.excelCalcAppliesTo}
+                      onChange={(e) => patchOt({ excelCalcAppliesTo: e.target.value === "all" ? "all" : "hourly" })}
+                    >
+                      <option value="hourly">只有時薪制員工</option>
+                      <option value="all">全部員工（月薪制套用前請先確認）</option>
+                    </select>
+                  </label>
+                  <div className="mt-2 grid grid-cols-1 gap-2">
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={otForm.hourlyDailyRoundingEnabled}
+                        onChange={(e) => patchOt({ hourlyDailyRoundingEnabled: e.target.checked })}
+                      />
+                      <span>
+                        本俸逐日取整
+                        <span className="block text-xs text-gray-500">
+                          每天正常工時＝（當天工時－加班）以 30 分無條件捨去，每天最多 8 小時；本俸＝合計 × 時薪。不勾＝照分鐘計。
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={otForm.hourlyLunchFullSpanOnly}
+                        onChange={(e) => patchOt({ hourlyLunchFullSpanOnly: e.target.checked })}
+                      />
+                      <span>
+                        午休跨過整段才扣
+                        <span className="block text-xs text-gray-500">
+                          整段跨過午休（例 12:00–13:00）才扣 60 分；中午 12:07 下班、12:30 才到都不扣。不勾＝扣在班時間與午休重疊的分鐘。
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={otForm.hourlyIgnoreFlexStartCutoff}
+                        onChange={(e) => patchOt({ hourlyIgnoreFlexStartCutoff: e.target.checked })}
+                      />
+                      <span>
+                        彈性上班 08:00 前的打卡照實計入
+                        <span className="block text-xs text-gray-500">
+                          從實際上班卡開始算工時（午休照扣，遲到判斷不變）。不勾＝08:00 前不算工時。
+                        </span>
+                      </span>
+                    </label>
+                  </div>
                 </div>
 
                 <EffectiveDateFields

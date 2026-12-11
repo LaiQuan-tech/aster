@@ -323,7 +323,7 @@ attendanceSheetsRouter.get(
         }
       }
       // 本人不回 money（薪資由薪資單呈現，月表只給出勤數字）。本人月表是員工端：不回表頭計算說明。
-      const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: caller.canSeeMoney })
+      const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: caller.canSeeMoney, hourlyLayout: true })
       res.status(200).json({ sheet: withoutColumnNotes(view) })
     } catch (err) {
       sendSheetError(res, err, next)
@@ -350,7 +350,7 @@ attendanceSheetsRouter.get(
         res.status(404).json({ error: "not_found" })
         return
       }
-      const view = await getSheetView(tenantId, id, { includeMoney: caller.canSeeMoney })
+      const view = await getSheetView(tenantId, id, { includeMoney: caller.canSeeMoney, hourlyLayout: true })
       // 表頭計算說明只給後台（HR／會計）；主管審核、本人查詢都是員工端，不回。
       res.status(200).json({ sheet: caller.isHr ? view : withoutColumnNotes(view) })
     } catch (err) {

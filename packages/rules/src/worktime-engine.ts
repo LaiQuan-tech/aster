@@ -16,6 +16,8 @@
 import {
   resolveDefaultLunch,
   resolveFlexWindow,
+  resolveHourlyIgnoreFlexStartCutoff,
+  resolveHourlyLunchDeductMode,
   resolveOvertimeMealBreak,
   resolveOvertimeRounding,
   resolveOvertimeRule,
@@ -339,8 +341,11 @@ export function computeAttendanceDay(
   // 彈性上班 (未排班的工作日):startFrom 之前的打卡不算工時 → 把各段裁到 startFrom 之後。
   const flex = shift.flex ?? null;
   const flexFromMs = flex ? dayBase + hhmmToMinutes(flex.startFrom) * MS_PER_MIN : null;
+  // 時薪制員工 + attendance.hourlyIgnoreFlexStartCutoff (2026-12-11):startFrom 前的打卡照實計入工時
+  // (午休照扣;遲到/早退的基準不變)。只看 ctx.hourlyPay,月薪/日薪員工不受影響。
+  const keepEarlyPunches = ctx.hourlyPay === true && resolveHourlyIgnoreFlexStartCutoff(rules);
   const workIntervals: Interval[] =
-    flexFromMs === null
+    flexFromMs === null || keepEarlyPunches
       ? intervals
       : intervals.map((iv) => ({ start: Math.max(iv.start, flexFromMs), end: Math.max(iv.end, flexFromMs) }));
 
@@ -359,7 +364,12 @@ export function computeAttendanceDay(
   const grossMinutes =
     workIntervals.reduce((acc, iv) => acc + (iv.end - iv.start) / MS_PER_MIN, 0);
   let breakDeduct: number;
-  if (explicitLunch && lunchIv) {
+  if (explicitLunch && lunchIv && ctx.hourlyPay === true && resolveHourlyLunchDeductMode(rules) === "full_span_only") {
+    // 時薪制 + attendance.hourlyLunchDeductMode='full_span_only' (2026-12-11,對齊時薪 Excel):某一段在班區間涵蓋
+    // 整段午休才扣整段;沒跨過整段 (例 12:07 下班、12:30 到班) 一律不扣。
+    const coversLunch = workIntervals.some((iv) => iv.start <= lunchIv.start && iv.end >= lunchIv.end);
+    breakDeduct = coversLunch ? (lunchIv.end - lunchIv.start) / MS_PER_MIN : 0;
+  } else if (explicitLunch && lunchIv) {
     breakDeduct =
       workIntervals.reduce(
         (acc, iv) => acc + Math.max(0, Math.min(iv.end, lunchIv.end) - Math.max(iv.start, lunchIv.start)),

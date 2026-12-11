@@ -94,8 +94,33 @@ export interface RuleConfigAllowance {
   mealTaxFreeMonthly?: number;
 }
 
-export interface RuleConfigExt extends Omit<RuleConfig, "overtime" | "insurance"> {
+/**
+ * 出勤設定（attendance）。表單只編「時薪制出勤口徑」兩個鍵（2026-12-11），其餘（defaultLunch／flex）原樣保留。
+ * 兩個鍵都只對薪資結構為時薪制的員工生效。
+ */
+export interface RuleConfigAttendance {
+  defaultLunch?: { start: string; minutes: number };
+  flex?: unknown;
+  /** 省略＝overlap（扣在班區間與午休的重疊）；full_span_only＝跨過整段午休才扣整段。 */
+  hourlyLunchDeductMode?: "overlap" | "full_span_only";
+  /** true＝彈性上班 08:00 前的打卡照實計入工時（午休照扣）；省略＝false。 */
+  hourlyIgnoreFlexStartCutoff?: boolean;
+}
+
+/** 時薪制本俸逐日取整（payroll.hourlyDailyRounding，2026-12-11）；省略＝照分鐘計。 */
+export interface RuleConfigHourlyDailyRounding {
+  unitMinutes: number;
+  mode: "floor" | "ceil" | "round";
+}
+
+export interface RuleConfigExt extends Omit<RuleConfig, "overtime" | "insurance" | "payroll"> {
   overtime: RuleConfigOvertimeExt;
+  payroll: RuleConfig["payroll"] & {
+    hourlyDailyRounding?: RuleConfigHourlyDailyRounding;
+    /** Excel 計算口徑與出勤統計表版型的套用範圍：'hourly'（省略）＝時薪制、'all'＝全部員工。 */
+    excelCalcAppliesTo?: "hourly" | "all";
+  };
+  attendance?: RuleConfigAttendance;
   insurance?: RuleConfigInsurance;
   leave?: RuleConfigLeave;
   pension?: RuleConfigPension;

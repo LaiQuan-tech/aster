@@ -156,6 +156,21 @@ export interface SheetTotals {
   columnNotes?: Record<string, string>
 }
 
+/**
+ * 時薪制員工的月表版型（2026-12-11 業主時薪 Excel：1-8｜9-10｜凌晨加班｜11-12）。只有薪資結構為時薪制、
+ * 且呼叫端看得到金額（後台）時才帶；月薪制／舊版 API 沒有這欄。services/hourly-sheet-layout.ts 產生。
+ */
+export interface SheetHourlyLayout {
+  /** 三個時數欄名（例 ["1-8", "9-10", "11-12"]；第三欄沒有＝"—"）。 */
+  labels: [string, string, string]
+  /** 費率倍率：[1, 平日加班第 1 段, 第 2 段]（沒有＝null）。 */
+  multipliers: [number, number | null, number | null]
+  /** 日期 → 「1-8」正常工時分鐘（＝薪資引擎計薪口徑）、「凌晨加班」00:00–06:00 分鐘（只顯示）。 */
+  days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>
+  /** 備註列的加班認定說明（依規則 overtime.rounding；例「上班超過8小時且加班滿30分鐘才算加班…」）。 */
+  note: string
+}
+
 /** Money breakdown for the sheet (payroll-adjacent, but this module only carries the shape). */
 export interface SheetMoney {
   /** Missing in pre-parity approval snapshots; do not infer from gross. */
@@ -181,6 +196,8 @@ export interface SheetMoney {
   fixedAllowancesTaxFree?: number
   /** 加班類給付的時薪基數（月薪制含計入加班基數的固定津貼）；與 hourlyWage 相同時沒有。 */
   overtimeHourlyBase?: number
+  /** 時薪制本俸逐日取整有開時：計薪正常工時分鐘合計（本俸＝÷60×時薪）。沒開／非時薪制＝沒有。 */
+  hourlyRegularMinutes?: number
   overtimeBaseIncludesAllowances?: boolean
   overtimeBaseIncludesAttendanceBonus?: boolean
   /**
@@ -216,6 +233,8 @@ export interface SheetView {
   computedAt: string | null
   days: SheetDayView[]
   monthAnomalies: SheetAnomaly[]
+  /** 2026-12-11：時薪制員工的月表版型（後台）；月薪制／看不到金額／舊版 API 沒有。 */
+  hourlyLayout?: SheetHourlyLayout
   totals: SheetTotals
   money: SheetMoney | null
   /**

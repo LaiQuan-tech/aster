@@ -194,6 +194,18 @@ const NightSchema = z.object({
 //                       ('hourly' 制不適用此推算,見 payroll-engine 的丟錯規則。)
 //   requireApprovedSheet 結算薪資前是否要求出勤表已核准 (API 用;省略 = false)。
 //   requireAnomalyAck   結算薪資前是否要求異常已確認 (API 用;省略 = true)。
+//   hourlyDailyRounding 時薪制本俸逐日取整 (2026-12-11 業主,對齊時薪 Excel;**只對 method='hourly' 的員工生效**,
+//                       月薪/日薪完全不讀):每天正常工時 = min(每日正常工時, 取整(workedMinutes − overtimeMinutes)),
+//                       取整單位 unitMinutes、方向 mode。加班仍走既有 overtime.rounding。省略 = 照分鐘計 (現行)。
+//   excelCalcAppliesTo  上面這個與 attendance.hourlyLunchDeductMode / hourlyIgnoreFlexStartCutoff (「Excel 計算口徑」三選項)
+//                       以及出勤統計表時薪 Excel 版型的套用範圍 (2026-12-11 業主:之後月薪制也要用同一套):
+//                       'hourly' (省略) = 只有薪資結構為時薪制的員工;'all' = 全部員工 (月薪制套用前須業主確認)。
+const HourlyDailyRoundingSchema = z.object({
+  unitMinutes: z.number().int().positive().max(240),
+  mode: z.enum(["floor", "ceil", "round"]),
+});
+export type HourlyDailyRounding = z.infer<typeof HourlyDailyRoundingSchema>;
+
 const PayrollSchema = z.object({
   method: z.enum(["monthly", "by_attendance_days", "hourly"]),
   overtimeFlatHourly: z.number().optional(),
@@ -201,6 +213,8 @@ const PayrollSchema = z.object({
   hourlyWageDivisor: z.number().positive().optional(),
   requireApprovedSheet: z.boolean().optional(),
   requireAnomalyAck: z.boolean().optional(),
+  hourlyDailyRounding: HourlyDailyRoundingSchema.optional(),
+  excelCalcAppliesTo: z.enum(["hourly", "all"]).optional(),
 });
 
 // 勞健保投保級距表 (M12,2026-09-23):一組級距含生效日,勞保與健保各一串**由小到大**的
@@ -307,10 +321,21 @@ const FlexWindowSchema = z
   .refine((v) => v.startFrom <= v.startUntil, { message: "startFrom must not be later than startUntil" });
 export type FlexWindow = z.infer<typeof FlexWindowSchema>;
 
+// 時薪制員工的出勤口徑 (2026-12-11 業主,對齊時薪 Excel;**只對薪資結構 method='hourly' 的員工生效**,
+// 月薪/日薪員工的工時、加班、遲到早退完全不變):
+//   hourlyLunchDeductMode       'overlap' (省略,現行) 扣在班區間與午休的重疊;'full_span_only' 只有某一段在班區間
+//                               涵蓋整段午休 (例 12:00–13:00) 才扣整段,否則不扣 (中午 12:07 下班不扣 7 分)。
+//                               只影響明確的午休 (預設午休/班別 break_start);舊推算班別不變。
+//   hourlyIgnoreFlexStartCutoff true = 彈性上班 startFrom (08:00) 之前的打卡照實計入工時 (午休照扣;遲到/早退
+//                               判斷不變)。省略 = false (現行:08:00 前不計)。
+// 為什麼只對時薪制:工時同時決定月薪員工的加班分鐘與遲到早退,改全域會動到月薪員工的加班費;業主的 Excel
+// 差異只出現在時薪制本俸,所以限縮在時薪制。
 const AttendanceSchema = z
   .object({
     defaultLunch: DefaultLunchSchema.optional(),
     flex: FlexWindowSchema.nullable().optional(),
+    hourlyLunchDeductMode: z.enum(["overlap", "full_span_only"]).optional(),
+    hourlyIgnoreFlexStartCutoff: z.boolean().optional(),
   })
   .optional();
 
@@ -580,6 +605,39 @@ export const DEFAULT_LUNCH: DefaultLunch = { start: "12:00", minutes: 60 };
 /** 未排班工作日的預設午休 (省略 → 12:00、60 分)。 */
 export function resolveDefaultLunch(rules: RuleConfig): DefaultLunch {
   return rules.attendance?.defaultLunch ?? DEFAULT_LUNCH;
+}
+
+/** 時薪制本俸逐日取整 (省略 → null = 照分鐘計,現行)。只對 method='hourly' 生效 (payroll-engine)。 */
+export function resolveHourlyDailyRounding(rules: RuleConfig): HourlyDailyRounding | null {
+  return rules.payroll.hourlyDailyRounding ?? null;
+}
+
+/** 時薪制員工的午休扣法 (省略 → 'overlap',現行)。只對時薪制員工生效 (worktime-engine 的 DayContext.hourlyPay)。 */
+export function resolveHourlyLunchDeductMode(rules: RuleConfig): "overlap" | "full_span_only" {
+  return rules.attendance?.hourlyLunchDeductMode ?? "overlap";
+}
+
+/** 時薪制員工忽略彈性上班 startFrom 的工時裁切 (省略 → false,現行)。 */
+export function resolveHourlyIgnoreFlexStartCutoff(rules: RuleConfig): boolean {
+  return rules.attendance?.hourlyIgnoreFlexStartCutoff === true;
+}
+
+/** 任一個「時薪制出勤口徑」選項有開 → 結算要知道誰是時薪制 (settlement 才去查薪資結構)。 */
+/** Excel 計算口徑的套用範圍 (payroll.excelCalcAppliesTo;省略 → 'hourly' 只有時薪制)。 */
+export function resolveExcelCalcAppliesTo(rules: RuleConfig): "hourly" | "all" {
+  return rules.payroll.excelCalcAppliesTo ?? "hourly";
+}
+
+/**
+ * 這位員工 (薪資制度 method;沒有薪資結構 = null) 是否套用 Excel 計算口徑與時薪 Excel 版型:
+ * 範圍 'all' → 一律是;'hourly' → 只有 method='hourly'。三個選項各自還要有開才有作用。
+ */
+export function excelCalcAppliesToMethod(rules: RuleConfig, method: string | null | undefined): boolean {
+  return resolveExcelCalcAppliesTo(rules) === "all" || method === "hourly";
+}
+
+export function hourlyAttendanceOptionsEnabled(rules: RuleConfig): boolean {
+  return resolveHourlyLunchDeductMode(rules) !== "overlap" || resolveHourlyIgnoreFlexStartCutoff(rules);
 }
 
 /**

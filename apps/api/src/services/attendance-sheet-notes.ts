@@ -2,6 +2,10 @@ import {
   resolveDefaultLunch,
   resolveFixedHolidayPay,
   resolveFlexWindow,
+  resolveExcelCalcAppliesTo,
+  resolveHourlyDailyRounding,
+  resolveHourlyIgnoreFlexStartCutoff,
+  resolveHourlyLunchDeductMode,
   resolveHourlyWageDivisor,
   resolveOvertimeBasis,
   resolveOvertimeBeyondCap,
@@ -80,6 +84,63 @@ export function otTierLabelsFor(rules: RuleConfig): [string, string, string] {
     tiers.length >= 2 ? `超過${h(first)}小時` : "—",
     second != null ? `超過${h(second)}小時` : "—",
   ]
+}
+
+/**
+ * 三個加班欄各自的倍率（與 otTierLabelsFor 同一套對應）：平日規則各段倍率；平日只有兩段時第三欄取休息日第三段
+ *（前提同欄名：兩條規則第一段界線相同）。規則沒有 tiers → [單一倍率, null, null]。出勤表表尾「加班時薪 ×倍率」用。
+ */
+export function otTierMultipliersFor(rules: RuleConfig): [number | null, number | null, number | null] {
+  const weekday = rules.overtime.rules.find((r) => r.when === "weekday_ot")
+  const tiers: ReadonlyArray<{ uptoHours?: number; multiplier: number }> = weekday?.tiers ?? []
+  if (tiers.length === 0) return [weekday?.multiplier ?? null, null, null]
+  const restTiers = rules.overtime.rules.find((r) => r.when === "rest_day")?.tiers ?? []
+  const third = tiers[2]?.multiplier ?? (restTiers[0]?.uptoHours === tiers[0]?.uptoHours ? restTiers[2]?.multiplier : undefined)
+  return [tiers[0].multiplier, tiers[1]?.multiplier ?? null, third ?? null]
+}
+
+/** 出勤表表尾費率列：「時段標題｜時薪×倍率」。 */
+export interface StatementRateRow {
+  label: string
+  multiplier: number
+}
+
+/** 月薪制出勤表表尾「加班時薪」三列：前2小時／超過2小時／超過8小時 × 規則倍率（欄名「—」或沒有倍率的段略過）。 */
+export function monthlyStatementRateRows(rules: RuleConfig): StatementRateRow[] {
+  const labels = otTierLabelsFor(rules)
+  const mults = otTierMultipliersFor(rules)
+  const out: StatementRateRow[] = []
+  labels.forEach((label, i) => {
+    const m = mults[i]
+    if (label !== "—" && m != null) out.push({ label, multiplier: m })
+  })
+  return out
+}
+
+/** 勞基法第 32 條：正常工時連同延長工時一日不得超過 12 小時（時薪制出勤統計表欄名的上限）。 */
+const DAILY_MAX_HOURS = 12
+
+/**
+ * 時薪制出勤統計表（業主時薪 Excel 版型）的三個時數欄：「1-8」（正常工時）、「9-10」（平日加班第 1 段）、
+ * 「11-12」（第 2 段），欄名由每日正常工時與平日加班段位換算（8h、段位 2／8 → 1-8／9-10／11-12，一日上限 12 小時）；
+ * 費率＝時薪 × [1, 第 1 段倍率, 第 2 段倍率]。規則沒有 tiers → 第 1 段＝單一倍率、第 2 段 null。
+ */
+export function hourlyStatementColumnsFor(rules: RuleConfig): { labels: [string, string, string]; multipliers: [number, number | null, number | null] } {
+  const reg = rules.payroll.dailyRegularHours
+  const weekday = rules.overtime.rules.find((r) => r.when === "weekday_ot")
+  const tiers: ReadonlyArray<{ uptoHours?: number; multiplier: number }> = weekday?.tiers ?? []
+  const first = tiers[0]?.uptoHours
+  const span = (a: number, b: number) => (b > a ? `${h(a)}-${h(b)}` : h(a))
+  if (first == null) {
+    return { labels: [`1-${h(reg)}`, span(reg + 1, DAILY_MAX_HOURS), "—"], multipliers: [1, weekday?.multiplier ?? null, null] }
+  }
+  const firstEnd = Math.min(reg + first, DAILY_MAX_HOURS)
+  const secondUpto = tiers[1]?.uptoHours
+  const secondEnd = Math.min(secondUpto != null ? reg + secondUpto : DAILY_MAX_HOURS, DAILY_MAX_HOURS)
+  return {
+    labels: [`1-${h(reg)}`, span(reg + 1, firstEnd), tiers.length >= 2 && firstEnd < DAILY_MAX_HOURS ? span(firstEnd + 1, secondEnd) : "—"],
+    multipliers: [1, tiers[0].multiplier, tiers[1]?.multiplier ?? null],
+  }
 }
 
 /**
@@ -267,7 +328,19 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
         (beyondMode === "settle_separately" ? "這些時數不計入薪資單加班費，改列「加班超額另計」另行給付。" : "僅提示，照常計入薪資單加班費。")
       : "未設定月加班上限。"
 
-  const hourlyText = `基準時薪：員工有設定時薪就用設定值；月薪制＝本薪 ÷ ${h(divisor)}。請假扣款、遲到早退扣款用這個時薪。`
+  // 時薪制出勤口徑／本俸取整（2026-12-11；只對時薪制員工生效）。
+  const hourlyRounding = resolveHourlyDailyRounding(rules)
+  const hourlyWorkedParts: string[] = []
+  if (resolveHourlyLunchDeductMode(rules) === "full_span_only")
+    hourlyWorkedParts.push(`午休只在整段跨過 ${lunchText} 時扣 ${h(lunch.minutes)} 分，沒跨過整段（例中午 12:07 下班）不扣`)
+  if (flex && resolveHourlyIgnoreFlexStartCutoff(rules)) hourlyWorkedParts.push(`${flex.startFrom} 前的打卡照實計入工時（午休照扣）`)
+  const scopeText = resolveExcelCalcAppliesTo(rules) === "all" ? "全部員工" : "時薪制員工"
+  const hourlyWorkedText = hourlyWorkedParts.length > 0 ? `${scopeText}：${hourlyWorkedParts.join("；")}。` : ""
+  const roundingModeText = (m: "floor" | "ceil" | "round") => (m === "floor" ? "無條件捨去" : m === "ceil" ? "無條件進位" : "四捨五入")
+  const hourlyBaseText = hourlyRounding
+    ? `時薪制本俸＝逐日正常工時（當天工時扣掉加班分鐘後，以 ${hourlyRounding.unitMinutes} 分為單位${roundingModeText(hourlyRounding.mode)}，每天最多 ${h(regularH)} 小時）合計 × 時薪；加班另依加班規則計。`
+    : "時薪制本俸＝逐日正常工時（當天工時扣掉加班分鐘，照分鐘計）合計 × 時薪；加班另依加班規則計。"
+  const hourlyText = `基準時薪：員工有設定時薪就用設定值；月薪制＝本薪 ÷ ${h(divisor)}。請假扣款、遲到早退扣款用這個時薪。${hourlyBaseText}`
   const extras = `計入加班基數的固定津貼${resolveOvertimeIncludeAttendanceBonus(rules) ? "＋當月全勤獎金淨額" : ""}`
   const otBaseText =
     `加班時薪基數：月薪制且有${extras}時，沒設定時薪＝(本薪＋${extras}) ÷ ${h(divisor)}；` +
@@ -286,7 +359,7 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
   return {
     firstIn: "起：當天第一張上班卡的時間。跨午夜的一對卡歸在上班那天；只有一張卡時照樣顯示（異常欄會標缺卡）。",
     lastOut: "迄：當天最後一張下班卡的時間（跨午夜時是隔天的時間）。",
-    workedHours: `時數：上班卡到下班卡的在班時間，扣午休（未排班工作日預設 ${lunchText} 的重疊部分；有排班依班表午休；休息日／例假／國定假日未排班不扣午休）與打卡的休息段。${flexText}。`,
+    workedHours: `時數：上班卡到下班卡的在班時間，扣午休（未排班工作日預設 ${lunchText} 的重疊部分；有排班依班表午休；休息日／例假／國定假日未排班不扣午休）與打卡的休息段。${flexText}。${hourlyWorkedText}`,
     late: `遲到：應上班時間（班表上班時間；彈性上班為 ${flex ? flex.startUntil : "—"}）到第一張上班卡（秒數捨去）之間的分鐘，已核准請假與午休時段不算。`,
     leave: "請假：當天已核准假單覆蓋的時數，後面列出假別。",
     otTier1: `${tierNote(0)}${pipelineText}${choiceTexts.length > 0 ? choiceTexts.join("；") + "。" : ""}`,

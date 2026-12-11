@@ -3,7 +3,7 @@
 import { SHEET_MONEY_STRONG, sheetMoneySections } from "@/lib/attendance-sheet-money";
 import { formatMoney } from "@/lib/money";
 import { hourlyRateText, overtimeBaseNote } from "@/lib/fixed-allowances-api";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ess-ui";
 import { fmtHm } from "@/lib/ess-format";
 import { formatLeaveDurationMinutes, reformatLeaveSummary } from "@/lib/leave-duration";
@@ -19,6 +19,7 @@ import {
 import {
   dayAnomalyText,
   friendlyError,
+  hourlyRateRows,
   otTierLabelsOf,
   visibleMonthAnomalies,
   type AnomalySeverity,
@@ -26,6 +27,7 @@ import {
   type SheetAnomaly,
   type SheetDayPatch,
   type SheetDayView,
+  type SheetHourlyLayout,
   type SheetMoney,
   type SheetTotals,
   type SheetView,
@@ -218,6 +220,10 @@ export function AttendanceSheetTable({
   const notes = showColumnNotes ? (sheet.totals.columnNotes ?? null) : null;
   const [overrideOpenFor, setOverrideOpenFor] = useState<string | null>(null);
   const tierLabels = otTierLabelsOf(sheet.totals);
+  // 2026-12-11 業主：時薪制員工改用時薪 Excel 欄位（1-8｜9-10｜凌晨加班｜11-12）；後台功能欄放最右邊。
+  const hourly = sheet.hourlyLayout ?? null;
+  const showTier3 = (sheet.totals.otTier3 ?? 0) > 0;
+  const columnCount = hourly ? HOURLY_COLUMNS.length + 5 + (showTier3 ? 1 : 0) : 13;
 
   // 「顯示全月」：初始一律關；掛載後才讀 localStorage（不在 useState 初始值讀，避免 SSR 與掛載後內容對不上）。
   // 只在使用者按開關時寫回，不在 effect 裡寫——避免 StrictMode 重複執行時用預設值蓋掉原本的記憶。
@@ -280,6 +286,9 @@ export function AttendanceSheetTable({
         {/* 最小寬 900px（原 1180px）：內容／外出／備註欄可換行，1280px 桌機後台不需左右捲動；手機仍可橫捲。 */}
         <table className="w-full min-w-[900px] text-left text-[13px] leading-[1.4] text-gray-900">
           <thead>
+            {hourly ? (
+              <HourlyHeader layout={hourly} tierLabels={tierLabels} showTier3={showTier3} notes={notes} />
+            ) : (
             <tr className="border-b border-gray-200 bg-gray-50 text-xs font-medium text-gray-600">
               <th className="py-2 pl-3 pr-2">日期</th>
               <th className="py-2 pr-2">星期</th>
@@ -297,11 +306,14 @@ export function AttendanceSheetTable({
               <th className="py-2 pr-2">備註</th>
               <th className="py-2 pr-3">異常<ColumnNote text={notes?.anomalies} /></th>
             </tr>
+            )}
           </thead>
           <tbody>
             {partition.entries.map(({ item: day, hidden }) => (
               <DayRow
                 key={day.date}
+                hourly={hourly}
+                showTier3={showTier3}
                 day={day}
                 hidden={hidden}
                 noPunch={noPunchDates?.has(day.date) ?? false}
@@ -316,14 +328,14 @@ export function AttendanceSheetTable({
             ))}
             {partition.total === 0 && (
               <tr>
-                <td colSpan={13} className="py-6 text-center text-gray-400">
+                <td colSpan={columnCount} className="py-6 text-center text-gray-400">
                   本期尚無資料
                 </td>
               </tr>
             )}
             {partition.total > 0 && partition.visibleCount === 0 && (
               <tr className="print:hidden">
-                <td colSpan={13} className="px-4 py-8 text-center">
+                <td colSpan={columnCount} className="px-4 py-8 text-center">
                   <p className="text-sm font-medium text-gray-600">{SHEET_FILTER_TEXT.emptyTitle}</p>
                   <p className="mt-1 text-xs text-gray-400">{SHEET_FILTER_TEXT.emptyHint(partition.total)}</p>
                 </td>
@@ -340,6 +352,10 @@ export function AttendanceSheetTable({
         outingMinutes={sheet.days.reduce((sum, day) => sum + day.outingMinutes, 0)}
       />
 
+      {hourly && (
+        <HourlyTotals layout={hourly} days={sheet.days} money={showMoney ? sheet.money : null} showMoney={showMoney} />
+      )}
+
       {showMoney &&
         (sheet.money ? (
           <MoneyCard money={sheet.money} tierLabels={tierLabels} notes={notes} />
@@ -352,7 +368,105 @@ export function AttendanceSheetTable({
   );
 }
 
+/** 時薪制版型的主欄（業主時薪 Excel 順序）；後台功能欄（請假、超過8小時、超額、外出、備註、異常）接在右邊。 */
+export const HOURLY_COLUMNS = ["日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註"] as const;
+
+/** 時薪制版型表頭：三個時數欄名依規則（layout.labels），其餘照 HOURLY_COLUMNS。 */
+function HourlyHeader({
+  layout,
+  tierLabels,
+  showTier3,
+  notes,
+}: {
+  layout: SheetHourlyLayout;
+  tierLabels: [string, string, string];
+  showTier3: boolean;
+  notes: ColumnNotes;
+}) {
+  const [l1, l2, l3] = layout.labels;
+  const th = "py-2 pr-2";
+  return (
+    <tr className="border-b border-gray-200 bg-gray-50 text-xs font-medium text-gray-600">
+      <th className="py-2 pl-3 pr-2">日期</th>
+      <th className={th}>星期</th>
+      <th className={th}>起<ColumnNote text={notes?.firstIn} /></th>
+      <th className={th}>迄<ColumnNote text={notes?.lastOut} /></th>
+      <th className={`${th} text-right`}>{l1}<ColumnNote text={notes?.hourlyWage} /></th>
+      <th className={`${th} text-right`}>{l2}<ColumnNote text={notes?.otTier1} /></th>
+      <th className={`${th} text-right`} title={notes ? undefined : "00:00–06:00 的工時（只顯示，計價照既有規則）"}>
+        凌晨加班<ColumnNote text={notes ? "當天 00:00–06:00 之間的工時；跨午夜的班算在上班那天。只顯示時數，計價照既有規則（夜間加給、加班分段），不另加倍率。" : undefined} />
+      </th>
+      <th className={`${th} text-right`}>{l3 === "—" ? "" : l3}<ColumnNote text={notes?.otTier2} /></th>
+      <th className={`${th} text-right`}>金額</th>
+      <th className={th}>備註<ColumnNote text={notes?.dinner} /></th>
+      <th className={`${th} border-l border-gray-200`}>請假／假別<ColumnNote text={notes?.leave} /></th>
+      {showTier3 && <th className={`${th} text-right`}>{tierLabels[2]}<ColumnNote text={notes?.otTier3} /></th>}
+      <th className={`${th} text-right`} title={notes ? undefined : "超過月加班上限、改為另行給付的時數"}>
+        超額(另計)<ColumnNote text={notes?.beyondCap} />
+      </th>
+      <th className={th}>外出／專案</th>
+      <th className={th}>附註</th>
+      <th className="py-2 pr-3">異常<ColumnNote text={notes?.anomalies} /></th>
+    </tr>
+  );
+}
+
+/** 時薪制版型的總時數與費率列（「1-8小時｜200」「9-10小時｜268」…；金額只在看得到金額時顯示）。 */
+function HourlyTotals({
+  layout,
+  days,
+  money: m,
+  showMoney,
+}: {
+  layout: SheetHourlyLayout;
+  days: SheetDayView[];
+  money: SheetMoney | null;
+  showMoney: boolean;
+}) {
+  const sum = (f: (d: SheetDayView) => number) => days.reduce((acc, d) => acc + f(d), 0);
+  const totals: Array<[string, number]> = [
+    [layout.labels[0], sum((d) => layout.days[d.date]?.regularMinutes ?? 0)],
+    [layout.labels[1], sum((d) => d.overtime.tier1)],
+    ["凌晨加班", sum((d) => layout.days[d.date]?.earlyMorningMinutes ?? 0)],
+    ...(layout.labels[2] !== "—" ? [[layout.labels[2], sum((d) => d.overtime.tier2)] as [string, number]] : []),
+  ];
+  const rates = hourlyRateRows(layout, m);
+  return (
+    <div className="grid gap-3 md:grid-cols-2" aria-label="時薪制總時數與費率">
+      <div className="rounded-xl bg-slate-50 p-4">
+        <p className="text-xs text-slate-500">總時數</p>
+        <dl className="mt-1 grid grid-cols-4 gap-2 text-sm">
+          {totals.map(([label, minutes]) => (
+            <div key={label}>
+              <dt className="text-xs text-slate-500">{label}</dt>
+              <dd className="font-semibold tabular-nums text-slate-900">{Number((minutes / 60).toFixed(2))}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="rounded-xl bg-slate-50 p-4">
+        <p className="text-xs text-slate-500">費率（時薪 × 倍率）</p>
+        <table className="mt-1 text-sm">
+          <tbody>
+            {rates.map((r) => (
+              <tr key={r.label}>
+                <th scope="row" className="pr-4 text-left font-normal text-slate-600">{r.label}</th>
+                <td className="pr-3 text-right font-semibold tabular-nums text-slate-900">
+                  {showMoney && r.amount != null ? money(r.amount) : "—"}
+                </td>
+                <td className="text-xs text-slate-500">×{r.multiplier}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function DayRow({
+  hourly,
+  showTier3,
   day,
   hidden,
   noPunch,
@@ -363,6 +477,10 @@ function DayRow({
   onCloseOverride,
   onPatch,
 }: {
+  /** 時薪制版型（有＝照時薪 Excel 欄位排）。 */
+  hourly?: SheetHourlyLayout | null;
+  /** 時薪制版型：本月有第 3 段加班時才多一欄（功能欄區）。 */
+  showTier3?: boolean;
   day: SheetDayView;
   /** 晚餐切換（approved／locked 不能改）。 */
   dinnerEditable: boolean;
@@ -378,6 +496,112 @@ function DayRow({
 }) {
   const hasOverride = day.overtime.override != null;
   const beyondCap = day.overtime.beyondCap ?? 0;
+  const rowClass = `scroll-mt-24 border-b border-gray-100 align-top ${rowTone(day, noPunch) || "hover:bg-gray-50"}${hidden ? " hidden print:table-row" : ""}`;
+  const overtimeExtras = (
+    <>
+      {hasOverride && (
+        <div className="mt-0.5 text-[11px] font-normal text-blue-600" title={day.overtime.overrideReason ?? ""}>
+          系統 {hours(day.overtime.computed)}→{hours(day.overtime.effective)}
+        </div>
+      )}
+      {day.overtime.pricing && (
+        <div
+          className={`mt-0.5 whitespace-nowrap text-[11px] font-normal ${day.overtime.pricing.basis === "alternative" ? "text-violet-600" : "text-gray-500"}`}
+          title="例假／國定假日出勤：薪資取「法定一日工資」與分段計價較高者，三欄顯示實際計價的時數"
+        >
+          {day.overtime.pricing.label}
+        </div>
+      )}
+      {editable && (
+        <button
+          type="button"
+          onClick={overridePopoverOpen ? onCloseOverride : onOpenOverride}
+          className="ml-1 align-top text-xs text-gray-400 hover:text-gray-700"
+          title="覆寫加班時數"
+        >
+          ✎
+        </button>
+      )}
+      {overridePopoverOpen && <OverridePopover day={day} onClose={onCloseOverride} onPatch={onPatch} />}
+    </>
+  );
+  const leaveCell = (
+    <td className="py-2 pr-2">
+      {day.leaveMinutes > 0 ? (
+        <span>
+          <span className="whitespace-nowrap">{formatLeaveDurationMinutes(day.leaveMinutes)}</span>
+          {day.leaveSummary && <span className="ml-1 text-gray-500">{reformatLeaveSummary(day.leaveSummary)}</span>}
+        </span>
+      ) : (
+        <span className="text-gray-300">—</span>
+      )}
+    </td>
+  );
+  const beyondCapCell = (
+    <td
+      className={`py-2 pr-2 text-right tabular-nums ${beyondCap > 0 ? "font-medium text-orange-600" : "text-gray-300"}`}
+      title={beyondCap > 0 ? "超過月加班上限，這些時數不計加班費，改另行給付" : undefined}
+    >
+      {beyondCap > 0 ? hours(beyondCap) : "—"}
+    </td>
+  );
+  const contentCell = (
+    <td className="py-2 pr-2">
+      {day.wfh && (
+        <span className="mr-1 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[11px] text-sky-700">
+          在家
+        </span>
+      )}
+      <DinnerToggle day={day} editable={dinnerEditable} onPatch={onPatch} />
+      <InlineTextCell value={day.content} editable={editable} placeholder="內容" onSave={(v) => onPatch({ content: v })} />
+    </td>
+  );
+  const outingCell = (
+    <td className="py-2 pr-2">
+      <InlineTextCell value={day.outingNote} editable={editable} placeholder="外出地點" onSave={(v) => onPatch({ outingNote: v })} />
+      {day.projectName && <div className="mt-0.5 text-xs text-gray-400">專案：{day.projectName}</div>}
+    </td>
+  );
+  const noteCell = (
+    <td className="py-2 pr-2">
+      <InlineTextCell value={day.note} editable={editable} placeholder="備註" onSave={(v) => onPatch({ note: v })} />
+    </td>
+  );
+  const anomalyCell = (
+    <td className="py-2 pr-3">
+      <AnomalyCell day={day} noPunch={noPunch} editable={editable} onPatch={onPatch} />
+    </td>
+  );
+  if (hourly) {
+    const fig = hourly.days[day.date];
+    const hourCell = (minutes: number, extra?: ReactNode) => (
+      <td className="relative py-2 pr-2 text-right tabular-nums">
+        {minutes > 0 ? hours(minutes, 2).replace(/\.?0+$/, "") : <span className="text-gray-300">—</span>}
+        {extra}
+      </td>
+    );
+    // 欄位順序＝時薪 Excel：日期｜星期｜起｜迄｜1-8｜9-10｜凌晨加班｜11-12｜金額｜備註；之後是後台功能欄。
+    return (
+      <tr id={sheetDayRowId(day.date)} className={rowClass}>
+        <td className="whitespace-nowrap py-2 pl-3 pr-2 tabular-nums">{day.date}</td>
+        <td className="py-2 pr-2">{weekdayLabel(day.date)}</td>
+        <td className="py-2 pr-2 tabular-nums">{hhmm(day.firstIn)}</td>
+        <td className="py-2 pr-2 tabular-nums">{hhmm(day.lastOut)}</td>
+        {hourCell(fig?.regularMinutes ?? 0)}
+        {hourCell(day.overtime.tier1, overtimeExtras)}
+        {hourCell(fig?.earlyMorningMinutes ?? 0)}
+        {hourCell(day.overtime.tier2)}
+        <td className="py-2 pr-2 text-right text-gray-300">—</td>
+        {contentCell}
+        {leaveCell}
+        {showTier3 && hourCell(day.overtime.tier3)}
+        {beyondCapCell}
+        {outingCell}
+        {noteCell}
+        {anomalyCell}
+      </tr>
+    );
+  }
   return (
     <tr
       id={sheetDayRowId(day.date)}
@@ -829,6 +1053,7 @@ function MoneyCard({ money: m, tierLabels, notes }: { money: SheetMoney; tierLab
       <p className="mb-3 text-xs text-gray-500">
         基準時薪 {hourlyRateText(m.hourlyWage)}
         <ColumnNote text={notes?.hourlyWage} />
+        {m.hourlyRegularMinutes !== undefined && <>　計薪正常工時 {hours(m.hourlyRegularMinutes)} 小時</>}
         {m.overtimeHourlyBase !== undefined && (
           <>
             　加班時薪基數 {hourlyRateText(m.overtimeHourlyBase)}
