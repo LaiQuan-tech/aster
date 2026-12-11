@@ -199,7 +199,7 @@ describe.skipIf(!migrated)("P1 attendance sheets — live", () => {
     expect(sheet.totals).toMatchObject({ attendanceDays: 2, workedMinutes: 1200, otTotal: 210, otTier1: 120, otTier2: 90, overtimeMonthlyAlert: "none" })
     // M1／M24：加班遠低於月上限 → 逐日與合計的超額都是 0；欄名由規則產出（預設同手工 Excel）。
     expect(sheet.totals.overtimeBeyondCapMinutes).toBe(0)
-    expect(sheet.totals.otTierLabels).toEqual(["≤2h", "3-8h", "9-12h"])
+    expect(sheet.totals.otTierLabels).toEqual(["前2小時", "超過2小時", "超過8小時"])
     expect(d4.overtime.beyondCap).toBe(0)
     expect(sheet.money).not.toBeNull()
     expect(sheet.money.hourlyWage).toBe(200) // 48000 ÷ 240

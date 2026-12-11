@@ -285,9 +285,9 @@ describe("buildAttendanceWorkbook — 余裕哲 115-06 fixture", () => {
       "起",
       "迄",
       "請假",
-      "加班(≤2h)",
-      "3-8h",
-      "9-12h",
+      "前2小時",
+      "超過2小時",
+      "超過8小時",
       "超額(另計)",
       "內容",
       "外出／專案",
@@ -296,7 +296,7 @@ describe("buildAttendanceWorkbook — 余裕哲 115-06 fixture", () => {
     ])
   })
 
-  it("M24：totals.otTierLabels 帶什麼，表頭與彙總／薪資欄名就跟著換", async () => {
+  it("M24：totals.otTierLabels 帶什麼，表頭與彙總／薪資欄名就跟著換（舊格式 ≤Nh／a-bh 轉成「前N小時／超過N小時」）", async () => {
     const custom: SheetView = {
       ...view,
       totals: { ...view.totals, otTierLabels: ["≤1h", "2-4h", "5h 以上"] },
@@ -309,12 +309,12 @@ describe("buildAttendanceWorkbook — 余裕哲 115-06 fixture", () => {
     const sheet = reloaded.getWorksheet("余裕哲")!
     const header = sheet.getRow(5)
     expect([header.getCell(6).value, header.getCell(7).value, header.getCell(8).value]).toEqual([
-      "加班(≤1h)",
-      "2-4h",
+      "前1小時",
+      "超過1小時",
       "5h 以上",
     ])
-    expect(sheet.getRow(37).getCell(2).value).toBe("加班≤1h 合計")
-    expect(sheet.getCell("O11").value).toBe("加班費(≤1h)")
+    expect(sheet.getRow(37).getCell(2).value).toBe("前1小時 合計")
+    expect(sheet.getCell("O11").value).toBe("加班費(前1小時)")
   })
 
   it("第 6 列（6/1）日期／星期／起迄／加班值", () => {
@@ -403,7 +403,7 @@ describe("buildAttendanceWorkbook — 余裕哲 115-06 fixture", () => {
     expect(ws.getCell("P6").value).toBe(fixture.employee.title)
     expect(ws.getCell("O10").value).toBe("本薪")
     expect(ws.getCell("P10").value).toBe(fixture.employee.baseSalary)
-    expect(ws.getCell("O11").value).toBe("加班費(≤2h)")
+    expect(ws.getCell("O11").value).toBe("加班費(前2小時)")
     expect(ws.getCell("P11").value).toBeCloseTo(money.otPayByTier.tier1, 2)
     expect(ws.getCell("P17").value).toBeCloseTo(money.gross, 2)
     expect(ws.getCell("R10").value).toBe("勞保自付")

@@ -121,7 +121,7 @@ export function SheetSnapshots({ sheetId, reloadKey }: { sheetId: string; reload
           </div>
           <div className="overflow-x-auto">
             {/* 快照本體就是當時的 SheetView（後端 SheetSnapshot extends SheetView）。 */}
-            <AttendanceSheetTable sheet={openSnapshot.snapshot as SheetView} editable={false} showMoney preferenceScope="admin" />
+            <AttendanceSheetTable sheet={openSnapshot.snapshot as SheetView} editable={false} showMoney preferenceScope="admin" showColumnNotes />
           </div>
         </div>
       ) : null}

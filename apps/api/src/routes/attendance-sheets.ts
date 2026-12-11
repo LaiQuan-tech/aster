@@ -17,6 +17,7 @@ import {
   listSheets,
   loadSheet,
   patchSheetDay,
+  patchedDayOvertime,
   recomputeSheet,
   reopenSheet,
   returnSheet,
@@ -403,15 +404,18 @@ attendanceSheetsRouter.patch(
         return
       }
       const day = await patchSheetDay(tenantId, sheet, date, parsed.data)
+      // 分欄與計價說明照月表畫面同一套即時算法（存檔的 ot_tier* 可能是舊算法；2026-12-11）。
+      const ot = await patchedDayOvertime(tenantId, sheet, day)
       res.status(200).json({
         day: {
           date: day.work_date,
           overtimeMinutesComputed: day.overtime_minutes_computed,
           overtimeMinutesOverride: day.overtime_minutes_override,
           overrideReason: day.override_reason,
-          otTier1: day.ot_tier1_minutes ?? 0,
-          otTier2: day.ot_tier2_minutes ?? 0,
-          otTier3: day.ot_tier3_minutes ?? 0,
+          otTier1: ot.tier1,
+          otTier2: ot.tier2,
+          otTier3: ot.tier3,
+          otPricing: ot.pricing ?? null,
           content: day.content,
           outingNote: day.outing_note,
           projectId: day.project_id,

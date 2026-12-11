@@ -53,10 +53,25 @@ const patch = (over: Partial<SheetDayPatchResult>): SheetDayPatchResult => ({
 });
 
 describe("mergeDayPatch — 計價基準說明", () => {
-  it("只改備註（分欄沒變）→ 沿用「依休息日分段計價」", () => {
+  it("舊草稿只改備註：API 回即時分欄＋說明 → 畫面維持 2h／3.5h 與「依休息日分段計價」", () => {
+    const merged = mergeDayPatch(day, patch({ otPricing: { basis: "alternative", label: "依休息日分段計價" } }));
+    expect([merged.overtime.tier1, merged.overtime.tier2, merged.overtime.tier3]).toEqual([120, 210, 0]);
+    expect(merged.overtime.pricing).toEqual({ basis: "alternative", label: "依休息日分段計價" });
+  });
+  it("API 回 otPricing: null（這天沒有取高者比較）→ 拿掉說明", () => {
+    expect(mergeDayPatch(day, patch({ otPricing: null })).overtime.pricing).toBeUndefined();
+  });
+  it("覆寫後 API 回新說明 → 換成新說明（分欄改變也不拿掉）", () => {
+    const merged = mergeDayPatch(
+      day,
+      patch({ overtimeMinutesOverride: 240, overrideReason: "r", otTier1: 480, otTier2: 0, otPricing: { basis: "statutory", label: "例假：給一日工資" } }),
+    );
+    expect(merged.overtime.pricing).toEqual({ basis: "statutory", label: "例假：給一日工資" });
+  });
+  it("舊版 API（沒帶 otPricing）只改備註、分欄沒變 → 沿用「依休息日分段計價」", () => {
     expect(mergeDayPatch(day, patch({})).overtime.pricing).toEqual({ basis: "alternative", label: "依休息日分段計價" });
   });
-  it("覆寫時數使分欄改變 → 先拿掉說明（重新 GET 才帶回正確的）", () => {
+  it("舊版 API（沒帶 otPricing）覆寫使分欄改變 → 先拿掉說明（重新 GET 才帶回正確的）", () => {
     const merged = mergeDayPatch(day, patch({ overtimeMinutesOverride: 240, overrideReason: "r", otTier1: 480, otTier2: 0 }));
     expect(merged.overtime.tier1).toBe(480);
     expect(merged.overtime.pricing).toBeUndefined();

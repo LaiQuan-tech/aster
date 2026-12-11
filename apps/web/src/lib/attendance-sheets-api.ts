@@ -141,13 +141,15 @@ export interface SheetTotals {
   overtimeMonthlyAlert: "none" | "36" | "40" | "46";
   /**
    * M24：三個加班級距的欄名（後端依規則的 tiers 產生，預設
-   * `["≤2h", "3-8h", "9-12h"]`）。舊版 API 沒有這欄 → 用 DEFAULT_OT_TIER_LABELS。
+   * `["前2小時", "超過2小時", "超過8小時"]`；2026-12-11 前為 ≤2h／3-8h／9-12h）。舊版 API 沒有這欄 → 用 DEFAULT_OT_TIER_LABELS。
    */
   otTierLabels?: string[];
+  /** 各欄「計算備註＋計算邏輯」（API 依租戶規則產生；後台月表表頭 ⓘ 用，員工端不顯示）。 */
+  columnNotes?: Record<string, string>;
 }
 
 /** `totals.otTierLabels` 缺漏時的預設欄名（＝亞斯特手工 Excel 的三欄）。 */
-export const DEFAULT_OT_TIER_LABELS: [string, string, string] = ["≤2h", "3-8h", "9-12h"];
+export const DEFAULT_OT_TIER_LABELS: [string, string, string] = ["前2小時", "超過2小時", "超過8小時"];
 
 /** 從 totals 取三個加班級距欄名（缺漏或不足三個 → 預設值）。 */
 export function otTierLabelsOf(totals: Pick<SheetTotals, "otTierLabels">): [string, string, string] {
@@ -271,6 +273,11 @@ export interface SheetDayPatchResult {
   otTier1: number;
   otTier2: number;
   otTier3: number;
+  /**
+   * 例假／國定假日「取高者」的計價說明（2026-12-11 起 API 帶；null＝這天沒有比較）。
+   * 舊版 API 沒這欄（undefined）→ 前端照分欄有沒有變決定沿用或拿掉。
+   */
+  otPricing?: SheetDayView["overtime"]["pricing"] | null;
   content: string | null;
   outingNote: string | null;
   projectId: string | null;
@@ -301,11 +308,14 @@ export function mergeDayPatch(day: SheetDayView, raw: SheetDayPatchResult): Shee
       // PATCH day 不回 beyondCap（超額是「整個月的分配」，改一天要整月重算）：
       // 先留著舊值，呼叫端重新 GET 整張表時才會更新。
       beyondCap: day.overtime.beyondCap,
-      // PATCH day 也不回計價基準說明：分欄沒變就沿用；變了（例：覆寫時數）先拿掉，重新 GET 時才會帶回正確的。
+      // 計價說明：API 有帶（含 null＝沒有比較）就用 API 的（與分欄同一套即時算法）；
+      // 舊版 API 沒帶 → 分欄沒變就沿用，變了先拿掉，重新 GET 時才會帶回正確的。
       pricing:
-        raw.otTier1 === day.overtime.tier1 && raw.otTier2 === day.overtime.tier2 && raw.otTier3 === day.overtime.tier3
-          ? day.overtime.pricing
-          : undefined,
+        raw.otPricing !== undefined
+          ? (raw.otPricing ?? undefined)
+          : raw.otTier1 === day.overtime.tier1 && raw.otTier2 === day.overtime.tier2 && raw.otTier3 === day.overtime.tier3
+            ? day.overtime.pricing
+            : undefined,
     },
   };
 }

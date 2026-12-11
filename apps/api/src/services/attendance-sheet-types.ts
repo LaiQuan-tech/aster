@@ -145,10 +145,15 @@ export interface SheetTotals {
   overtimeMonthlyAlert: "none" | "36" | "40" | "46"
   /**
    * M24：三個加班級距的欄名（由 `overtime.rules[when='weekday_ot'].tiers` 產生，
-   * 預設規則＝`["≤2h", "3-8h", "9-12h"]`）。匯出 xlsx 與前端表頭都讀這裡，規則改了
+   * 預設規則＝`["前2小時", "超過2小時", "超過8小時"]`；2026-12-11 前為 ≤2h／3-8h／9-12h）。匯出 xlsx 與前端表頭都讀這裡，規則改了
    * 欄名就跟著改。舊快照／舊版 API 沒有這欄 → 讀取端退回預設字串。
    */
   otTierLabels?: string[]
+  /**
+   * 2026-12-11：各欄表頭的「計算備註＋計算邏輯」（依該月份規則參數產生；attendance-sheet-notes.ts）。
+   * 後台月表的表頭 ⓘ 顯示；舊快照沒有這欄時，讀取時依該月份規則補上。
+   */
+  columnNotes?: Record<string, string>
 }
 
 /** Money breakdown for the sheet (payroll-adjacent, but this module only carries the shape). */

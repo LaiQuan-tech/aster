@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { computePayslip, parseRuleConfig, type AttendanceDay, type DayType, type RuleConfig } from "@hr/rules"
 import { DEFAULT_RULE_CONFIG, LEGACY_RULE_CONFIG_2026_09 } from "../lib/default-rule-config.js"
-import { sheetOvertimeTiers } from "../services/attendance-sheets.js"
+import { otPayByTierFromDays, otPayByTierFromSegments, sheetOvertimeTiers } from "../services/attendance-sheets.js"
 import { toAttendanceDay, type AttendanceDayRow } from "../services/payroll-inputs.js"
 import { statementDayContent } from "../lib/statements/attendance-statement.js"
 import { attendanceOtHours } from "../lib/statements/payslip-statement.js"
@@ -212,5 +212,68 @@ describe("列印／匯出帶出計價說明", () => {
     expect(attendanceOtHours(view).regular).toEqual([0, 2, 3.5])
     const statutory = { days: [dayView({ tier1: 480, pricing: { basis: "statutory", label: "例假：給一日工資" } })] } as unknown as SheetView
     expect(attendanceOtHours(statutory).regular).toEqual([8, 0, 0])
+  })
+})
+
+describe("三級加班費（otPayByTierFromDays）：依時數段位分格，三格加總 = 加班費", () => {
+  const tiersOf = (rows: AttendanceDayRow[], rules: RuleConfig, salary: { method: "monthly"; baseSalary: number } = SALARY) => {
+    const days = rows.map((r) => toAttendanceDay(r, new Map()))
+    const slip = computePayslip(days, salary, rules)
+    const out = otPayByTierFromDays(days, rules, slip.overtimeHourlyBase ?? slip.hourlyWage, slip.overtimePay)
+    return { slip, out, sum: Math.round((out.tier1 + out.tier2 + out.tier3) * 100) / 100 }
+  }
+
+  it("例假 5.5h 選中休息日分段 → ≤2h 格 2h×1.334、3-8h 格 3.5h×1.666667（舊的倍率反推會錯放到 3-8h／9-12h）", () => {
+    const { slip, out, sum } = tiersOf([adRow("regular_leave", 330, 480)], DEFAULT_RULE_CONFIG)
+    expect(out).toEqual({
+      tier1: Math.round(HOURLY * 2 * 1.334 * 100) / 100,
+      tier2: Math.round(HOURLY * 3.5 * 1.666667 * 100) / 100,
+      tier3: 0,
+    })
+    expect(sum).toBe(slip.overtimePay)
+    expect(sum).toBe(1771.11)
+    // 舊算法：×1.334 對到例假規則的第 2 段（9–10h）→ 歸錯格。
+    const old = otPayByTierFromSegments(slip.overtimeSegments, DEFAULT_RULE_CONFIG)
+    expect(old.tier1).toBe(0)
+  })
+
+  it("例假法定（regularLeavePay='statutory'）10h → 8h×1 在第一格、9–10h ×1.334 在第二格", () => {
+    const rules = withOvertime(DEFAULT_RULE_CONFIG, { regularLeavePay: "statutory" })
+    const { slip, out, sum } = tiersOf([adRow("regular_leave", 600, 600)], rules)
+    expect(out).toEqual({
+      tier1: Math.round(HOURLY * 8 * 100) / 100,
+      tier2: Math.round(HOURLY * 2 * 1.334 * 100) / 100,
+      tier3: 0,
+    })
+    expect(sum).toBe(slip.overtimePay)
+  })
+
+  it("整月混合（平日、休息日、例假兩種、國定假日、補休）：三格加總 = computePayslip 加班費，尾差在最後一格", () => {
+    const rows: AttendanceDayRow[] = [
+      { ...adRow("workday", 690, 210), work_date: "2026-11-03" },
+      { ...adRow("workday", 617, 137), work_date: "2026-11-04" },
+      { ...adRow("rest_day", 540, 540), work_date: "2026-11-07" },
+      { ...adRow("regular_leave", 330, 480), work_date: "2026-11-08" },
+      { ...adRow("regular_leave", 240, 480), work_date: "2026-11-15" },
+      { ...adRow("rest_day", 300, 300, { flags: { compTimeMinutes: 90 } }), work_date: "2026-11-14" },
+      adRow("fixed_holiday", 420, 480),
+    ]
+    for (const rules of [DEFAULT_RULE_CONFIG, LEGACY_RULE_CONFIG_2026_09, withOvertime(DEFAULT_RULE_CONFIG, { fixedHolidayPay: "max_weekday" })]) {
+      for (const baseSalary of [50000, 33333, 47123]) {
+        const { slip, out, sum } = tiersOf(rows, rules, { method: "monthly", baseSalary })
+        expect(sum).toBe(slip.overtimePay)
+        expect(out.tier1).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it("尾差：三格各自四捨五入加起來差一分時，差額補進最後一格", () => {
+    // 三天各 1 分鐘平日加班 ×1.334、時薪 208.333… → 每天 4.6297 元；三格只有第一格，四捨五入 13.89 vs 總額 13.89。
+    // 直接構造：總額比三格四捨五入和多 0.01 → 補進 tier3。
+    const days = [toAttendanceDay(adRow("workday", 481, 1), new Map())]
+    const out = otPayByTierFromDays(days, DEFAULT_RULE_CONFIG, HOURLY, 4.64)
+    expect(out.tier1).toBe(4.63)
+    expect(out.tier3).toBe(0.01)
+    expect(Math.round((out.tier1 + out.tier2 + out.tier3) * 100) / 100).toBe(4.64)
   })
 })

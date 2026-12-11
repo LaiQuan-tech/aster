@@ -179,7 +179,7 @@ describe("buildTotals — overtimeBeyondCapMinutes 是逐日超額合計", () =>
     const totals = buildTotals(views, new Map(), new Map(), RULES)
     expect(totals.overtimeBeyondCapMinutes).toBe(4 * 60)
     expect(totals.otTotal).toBe(44 * 60)
-    expect(totals.otTierLabels).toEqual(["≤2h", "3-8h", "9-12h"])
+    expect(totals.otTierLabels).toEqual(["前2小時", "超過2小時", "超過8小時"])
   })
 
   it("不帶 rules 時省略 otTierLabels（讀取端退回預設字串）", () => {
@@ -188,11 +188,11 @@ describe("buildTotals — overtimeBeyondCapMinutes 是逐日超額合計", () =>
 })
 
 describe("otTierLabels（M24）— 欄名由規則的 tiers 產生", () => {
-  it("預設規則產出的字串與手工 Excel 相同", () => {
-    expect(otTierLabels(RULES)).toEqual(["≤2h", "3-8h", "9-12h"])
+  it("預設規則 → 前2小時／超過2小時／超過8小時（2026-12-11 業主統一欄名）", () => {
+    expect(otTierLabels(RULES)).toEqual(["前2小時", "超過2小時", "超過8小時"])
   })
 
-  it("改 tiers 上限 → 欄名跟著改；最後一段無上限 → 收在正常工時＋單日加班上限", () => {
+  it("改 tiers 上限 → 欄名跟著改（前N小時／超過N小時／超過M小時）", () => {
     const custom: RuleConfig = {
       ...RULES,
       overtime: {
@@ -207,14 +207,14 @@ describe("otTierLabels（M24）— 欄名由規則的 tiers 產生", () => {
         ],
       },
     }
-    expect(otTierLabels(custom)).toEqual(["≤1h", "2-4h", "5-11h"])
+    expect(otTierLabels(custom)).toEqual(["前1小時", "超過1小時", "超過4小時"])
   })
 
-  it("規則沒有 tiers（單一倍率）→ 後兩欄標「—」", () => {
+  it("規則沒有 tiers（單一倍率）→「加班」，後兩欄標「—」", () => {
     const flat: RuleConfig = {
       ...RULES,
       overtime: { ...RULES.overtime, rules: [{ when: "weekday_ot", multiplier: 1.334 }] },
     }
-    expect(otTierLabels(flat)).toEqual(["—", "—", "—"])
+    expect(otTierLabels(flat)).toEqual(["加班", "—", "—"])
   })
 })

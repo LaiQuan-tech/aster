@@ -274,7 +274,7 @@ export function resolveAttendanceDeduction(
  * 已轉補休的分鐘 (加班單選補休且核准) 不發現金:從倍率最低的段先扣 (同倍率先扣較早的段),最多扣到
  * 當日加班時數。對員工最有利——高倍率的段留著發現金。
  */
-function priceOvertimeDay(
+export function priceOvertimeDay(
   rule: { multiplier: number; tiers?: { uptoHours?: number; multiplier: number }[] },
   minutes: number,
   compTimeMinutesWanted: number | undefined,

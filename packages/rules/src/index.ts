@@ -122,6 +122,7 @@ export {
   overtimeBaseAllowanceTotal,
   splitFixedAllowances,
   overtimeDayPricingBasis,
+  priceOvertimeDay,
   type OvertimeDayPricingBasis,
 } from "./payroll-engine.js";
 export {

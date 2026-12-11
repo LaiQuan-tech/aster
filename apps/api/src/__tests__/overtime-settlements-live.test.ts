@@ -186,7 +186,7 @@ describe.skipIf(!ready)("加班超額另計（M1）— live", () => {
     expect(byDate.get(OT_DAYS[0])!.overtime.effective).toBe(330)
     expect(view.body.sheet.totals.otTotal).toBe(8 * 330)
     expect(view.body.sheet.totals.overtimeBeyondCapMinutes).toBe(EXPECTED_BEYOND_MINUTES)
-    expect(view.body.sheet.totals.otTierLabels).toEqual(["≤2h", "3-8h", "9-12h"])
+    expect(view.body.sheet.totals.otTierLabels).toEqual(["前2小時", "超過2小時", "超過8小時"])
 
     const last = byDate.get(BEYOND_DAY)!
     expect(last.overtime.beyondCap).toBe(EXPECTED_BEYOND_MINUTES)

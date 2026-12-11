@@ -516,6 +516,7 @@ export function SheetReviewBar({
               onPatchDay={handlePatchDay}
               preferenceScope="admin"
               showMonthAnomalies="admin"
+              showColumnNotes
             />
           </div>
           <div className="no-print">

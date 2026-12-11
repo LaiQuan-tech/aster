@@ -1,6 +1,7 @@
 import {
   computePayslip,
   overtimeDayPricingBasis,
+  priceOvertimeDay,
   resolveOvertimeBasis,
   resolveOvertimeBeyondCap,
   resolveOvertimeDailyCapMinutes,
@@ -14,6 +15,7 @@ import {
   capCountableMinutes,
   normalizeLateDecision,
   undecidedLateWarning,
+  type AttendanceDay,
   type DayType,
   type LateDecision,
   type OvertimeBeyondCap,
@@ -84,6 +86,7 @@ import {
   type SheetView,
 } from "./attendance-sheet-types.js"
 import { engineRejects } from "./salary-completeness.js"
+import { modernizeOtTierLabels, otTierLabelsFor, sheetColumnNotes } from "./attendance-sheet-notes.js"
 
 /**
  * Attendance sheets — 亞斯特 P1 出勤月表 的月結流程核心（DB ↔ SheetView）。
@@ -362,31 +365,12 @@ export function overtimeMonthlyAlert(totalMinutes: number): SheetTotals["overtim
 }
 
 /**
- * M24：三個加班級距的欄名，由規則的平日加班 tiers 產生（月表畫面、xlsx 表頭與
- * 彙總列共用同一份）。tier 界線是「累計加班小時」：
- *   第 1 段 → `≤{upto}h`；中間段 → `{前一段上限+1}-{本段上限}h`；
- *   最後一段沒有上限 → 收在「當日工時法定上限」= 正常工時 + 單日加班上限。
- * 預設規則（tiers 2h / 8h / 無上限、正常工時 8h、單日上限 4h）產出
- * `["≤2h", "3-8h", "9-12h"]`——與手工 Excel 完全相同。規則沒有 tiers（單一倍率）
- * 時只有第一欄有意義，後兩欄標「—」。
+ * 三個加班欄的欄名（2026-12-11 業主統一）：依平日加班規則的段位產生「前N小時／超過N小時／超過M小時」，
+ * 預設規則（2h／8h）＝「前2小時／超過2小時／超過8小時」。月表畫面、xlsx、出勤表列印共用。
+ * 實作在 attendance-sheet-notes.ts（與表頭說明同一處）。
  */
 export function otTierLabels(rules: RuleConfig): [string, string, string] {
-  const rule = rules.overtime.rules.find((r) => r.when === "weekday_ot")
-  const tiers = rule?.tiers ?? []
-  const openEndHours = Math.round(rules.payroll.dailyRegularHours + resolveOvertimeDailyCapMinutes(rules) / 60)
-  const labels: string[] = []
-  let prev = 0
-  for (let i = 0; i < 3; i += 1) {
-    const tier = tiers[i]
-    if (!tier) {
-      labels.push("—")
-      continue
-    }
-    const upto = tier.uptoHours != null ? tier.uptoHours : Math.max(openEndHours, prev + 1)
-    labels.push(i === 0 ? `≤${trimHours(upto)}h` : `${trimHours(prev + 1)}-${trimHours(upto)}h`)
-    prev = upto
-  }
-  return [labels[0], labels[1], labels[2]]
+  return otTierLabelsFor(rules)
 }
 
 /**
@@ -1864,7 +1848,7 @@ export function buildTotals(
     otTotal: 0,
     overtimeBeyondCapMinutes: 0,
     overtimeMonthlyAlert: "none",
-    ...(rules ? { otTierLabels: otTierLabels(rules) } : {}),
+    ...(rules ? { otTierLabels: otTierLabels(rules), columnNotes: sheetColumnNotes(rules) } : {}),
   }
   // 月累計警示（36/40/46）用 capCountableMinutes 口徑（2026-10-17，與月表異常 monthly_ot_threshold／
   // monthly_ot_over_46h 同口徑）：例假 0、國定假日與特休出勤只計 8h 以外。特休出勤由日異常 pto_work 認。
@@ -1913,6 +1897,71 @@ export function otPayByTierFromSegments(segments: OvertimeSegment[], rules: Rule
     out[slot] += seg.amount
   }
   return { tier1: round2(out.tier1), tier2: round2(out.tier2), tier3: round2(out.tier3) }
+}
+
+/**
+ * 三級加班費（2026-12-11）：逐日照引擎實際選中的計價基準（overtimeDayPricingBasis）與同一支
+ * priceOvertimeDay 算出每段金額，依「時數段位」（該規則 tiers 的第 1／2／3 段）歸格——不用倍率反推
+ * （例假選中休息日分段的 ×1.334 是前 2h，不是法定的 9–10h）。分欄口徑與 sheetOvertimeTiers 一致。
+ * 三格四捨五入後的尾差（與 totalOtPay 的差）放進最後一格，保證三格加總 = 薪資單的加班費。
+ * 只是顯示：金額總數取自 computePayslip，不重算薪資。
+ */
+export function otPayByTierFromDays(
+  days: AttendanceDay[],
+  rules: RuleConfig,
+  overtimeHourly: number,
+  totalOtPay: number,
+): SheetMoney["otPayByTier"] {
+  const raw = [0, 0, 0]
+  const flatHourly = rules.payroll.overtimeFlatHourly
+  for (const day of days) {
+    const basis = overtimeDayPricingBasis(day, rules, overtimeHourly)
+    if (!basis) continue
+    const priced = priceOvertimeDay(basis.rule, basis.minutes, day.compTimeMinutes, overtimeHourly, flatHourly)
+    const tiers = basis.rule.tiers ?? []
+    if (tiers.length === 0) {
+      raw[0] += priced.amount
+      continue
+    }
+    if (flatHourly !== undefined) {
+      // 固定時薪制：引擎一段計價（單價相同），金額照分欄時數比例分到三格。
+      const split = splitMinutesByRule(basis.minutes, basis.rule)
+      const total = split.tier1 + split.tier2 + split.tier3
+      if (total <= 0) {
+        raw[0] += priced.amount
+        continue
+      }
+      raw[0] += (priced.amount * split.tier1) / total
+      raw[1] += (priced.amount * split.tier2) / total
+      raw[2] += (priced.amount * split.tier3) / total
+      continue
+    }
+    // 補休前的切段（與 priceOvertimeDay 同一個算法）：記下每段的段位與倍率；priceOvertimeDay 的輸出保持
+    // 段的順序（補休只扣時數、扣光的段拿掉），依序對回同倍率的段位。
+    const slots: { idx: number; multiplier: number }[] = []
+    let remaining = Math.max(0, basis.minutes) / 60
+    let consumed = 0
+    tiers.forEach((tier, idx) => {
+      if (remaining <= 0) return
+      const segHours = Math.min(remaining, (tier.uptoHours ?? Infinity) - consumed)
+      if (segHours <= 0) return
+      slots.push({ idx, multiplier: tier.multiplier })
+      remaining -= segHours
+      consumed += segHours
+    })
+    let cursor = 0
+    for (const seg of priced.segs) {
+      let k = cursor
+      while (k < slots.length && Math.abs(slots[k].multiplier - seg.multiplier) > 1e-9) k += 1
+      const idx = k < slots.length ? slots[k].idx : (slots[slots.length - 1]?.idx ?? 0)
+      if (k < slots.length) cursor = k + 1
+      raw[Math.min(idx, 2)] += seg.amount
+    }
+  }
+  const out = { tier1: round2(raw[0]), tier2: round2(raw[1]), tier3: round2(raw[2]) }
+  const diff = round2(totalOtPay - (out.tier1 + out.tier2 + out.tier3))
+  if (diff !== 0) out.tier3 = round2(out.tier3 + diff)
+  return out
 }
 
 function round2(n: number): number {
@@ -1991,7 +2040,12 @@ export function beyondCapSettlementAmount(
   }
 }
 
-function toMoney(breakdown: ReturnType<typeof computePayslip>, rules: RuleConfig): SheetMoney {
+function toMoney(
+  breakdown: ReturnType<typeof computePayslip>,
+  rules: RuleConfig,
+  /** 2026-12-11：餵給 computePayslip 的同一份 days／rules → 三級加班費照逐日計價段位分格；沒帶 → 舊的倍率反推。 */
+  priced?: { days: AttendanceDay[]; rules: RuleConfig },
+): SheetMoney {
   return {
     base: breakdown.base,
     // 調薪中（2026-11-17）：base 已是新本薪，另帶調薪前本薪與差額（出勤統計表「薪資」欄顯示舊數字＋差額行）。
@@ -2006,7 +2060,9 @@ function toMoney(breakdown: ReturnType<typeof computePayslip>, rules: RuleConfig
         }
       : {}),
     otPay: breakdown.overtimePay,
-    otPayByTier: otPayByTierFromSegments(breakdown.overtimeSegments, rules),
+    otPayByTier: priced
+      ? otPayByTierFromDays(priced.days, priced.rules, breakdown.overtimeHourlyBase ?? breakdown.hourlyWage, breakdown.overtimePay)
+      : otPayByTierFromSegments(breakdown.overtimeSegments, rules),
     nightPay: breakdown.nightPay,
     attendanceBonus: breakdown.attendanceBonus,
     // 補貼欄 = 定額補貼 ＋ 固定津貼的應稅部分（兩者都已在 gross 裡，月表「應發」才對得上）。
@@ -2212,6 +2268,7 @@ async function composeLiveView(
           period: sheet.period,
         }),
         inputs.rules,
+        { days: policy.days, rules: policy.rules },
       )
     } catch (err) {
       // 其他試算錯誤 → money 留 null，月表其餘照常；畫面顯示「試算失敗」。
@@ -2265,6 +2322,20 @@ export async function sheetViewFromRow(
 ): Promise<SheetView> {
   if (isFrozenStatus(sheet.status) && sheet.snapshot && Array.isArray(sheet.snapshot.days)) {
     const snap = sheet.snapshot
+    // 快照數字不動；只把舊欄名（≤2h／3-8h／9-12h）換成新格式，並補上表頭說明（依該月份的規則；讀不到就不帶）。
+    let columnNotes = snap.totals.columnNotes
+    if (!columnNotes) {
+      try {
+        columnNotes = sheetColumnNotes((await loadRuleConfigFor(tenantId, sheet.period)).rules)
+      } catch (err) {
+        logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: column notes for snapshot unavailable")
+      }
+    }
+    const totals = {
+      ...snap.totals,
+      ...(snap.totals.otTierLabels ? { otTierLabels: modernizeOtTierLabels(snap.totals.otTierLabels) } : {}),
+      ...(columnNotes ? { columnNotes } : {}),
+    }
     return {
       id: sheet.id,
       employeeId: sheet.employee_id,
@@ -2278,7 +2349,7 @@ export async function sheetViewFromRow(
       managerName: snap.managerName ?? null,
       days: snap.days,
       monthAnomalies: snap.monthAnomalies ?? [],
-      totals: snap.totals,
+      totals,
       money: opts.includeMoney ? (snap.money ?? null) : null,
       anomalyCount: snap.anomalyCount ?? countAnomalies(snap.days, snap.monthAnomalies ?? []),
     }
@@ -2521,6 +2592,57 @@ export async function patchSheetDay(tenantId: string, sheet: SheetRow, date: str
     return reloadDay(tenantId, row.id as string)
   }
   return updated as unknown as SheetDayRow
+}
+
+/**
+ * PATCH day 回應用的加班分欄（2026-12-11）：與月表畫面（composeLiveView）同一套 sheetOvertimeTiers，
+ * 帶計價基準說明。存檔的 ot_tier*_minutes 可能是本次修正前算的（舊草稿例假 8h/0/0），直接回會把前端
+ * 正確的即時分欄蓋掉。已核准／鎖定 → 用快照裡那天的分欄（數字凍結，不即時重算）。
+ * 讀不到規則或出勤列 → 退回存檔欄位（不讓 PATCH 因顯示用的查詢失敗）。
+ */
+export async function patchedDayOvertime(
+  tenantId: string,
+  sheet: SheetRow,
+  row: SheetDayRow,
+): Promise<SheetOvertimeTiers> {
+  const stored: SheetOvertimeTiers = {
+    tier1: row.ot_tier1_minutes ?? 0,
+    tier2: row.ot_tier2_minutes ?? 0,
+    tier3: row.ot_tier3_minutes ?? 0,
+  }
+  if (isFrozenStatus(sheet.status)) {
+    const snapDay = Array.isArray(sheet.snapshot?.days) ? sheet.snapshot.days.find((d) => d.date === row.work_date) : undefined
+    if (!snapDay) return stored
+    const ot = snapDay.overtime
+    return { tier1: ot.tier1, tier2: ot.tier2, tier3: ot.tier3, ...(ot.pricing ? { pricing: ot.pricing } : {}) }
+  }
+  try {
+    const [ruleConfig, attendance] = await Promise.all([
+      loadRuleConfigFor(tenantId, sheet.period),
+      loadAttendanceRowForDay(tenantId, sheet.employee_id, row.work_date),
+    ])
+    return sheetOvertimeTiers(effectiveOvertime(row), asDayType(row.day_type), ruleConfig.rules, attendance)
+  } catch (err) {
+    logger.warn({ err, tenantId, sheetId: sheet.id, date: row.work_date }, "attendance-sheets: live tiers for PATCH unavailable")
+    return stored
+  }
+}
+
+async function loadAttendanceRowForDay(tenantId: string, employeeId: string, date: string): Promise<AttendanceDayRow | undefined> {
+  const load = (cols: string) =>
+    supabaseAdmin
+      .from("attendance_days")
+      .select(cols)
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", employeeId)
+      .eq("work_date", date)
+      .maybeSingle()
+  const P0 = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly, leave_minutes, leave_breakdown, outing_minutes, early_leave_minutes"
+  const BASE = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly"
+  let res = await load(P0)
+  if (res.error && isMissingColumnError(res.error)) res = await load(BASE)
+  if (res.error) throw new Error(`attendance-sheets (attendance_days day): ${res.error.message}`)
+  return (res.data ?? undefined) as unknown as AttendanceDayRow | undefined
 }
 
 async function reloadDay(tenantId: string, dayId: string): Promise<SheetDayRow> {

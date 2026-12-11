@@ -132,7 +132,7 @@ describe("出勤統計表格線", () => {
     expect([2, 3, 7, 8].map((c) => cellAt(grid, 3, c)?.text)).toEqual(["115年", "6月", "出勤表", "測試員工甲"])
     expect(cellAt(grid, 3, 0)?.border?.bottom).toBe("thin")
     expect(Array.from({ length: 14 }, (_, c) => cellAt(grid, 4, c)?.text)).toEqual([
-      "日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", "加班", "超過2", "超過8", "國定假日", "內容", "外出",
+      "日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", "前2小時", "超過2小時", "超過8小時", "國定假日", "內容", "外出",
     ])
     expect(cellAt(grid, 4, 0)?.fill).toBe("#D6E3BC")
     // 逐日：6/1（一）在第 5 列；日期 m月d日、星期全寫、時間 h:mm

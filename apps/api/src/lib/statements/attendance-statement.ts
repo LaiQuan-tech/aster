@@ -1,5 +1,6 @@
 import type { SheetDayView } from "../../services/attendance-sheet-types.js"
 import { localParts } from "../tz.js"
+import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
 import {
   GridBuilder,
   MISSING_TEXT,
@@ -218,7 +219,11 @@ export function buildAttendanceStatementGrid(data: StatementData): StatementGrid
   g.set(3, 8, { value: name, size: 14, ...center })
   for (let c = 0; c <= LAST; c += 1) g.border(3, c, { bottom: "thin" })
   // 列 5：表頭
-  ;["日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", "加班", "超過2", "超過8", "國定假日", "內容", "外出"].forEach((label, c) =>
+    // 三個加班欄名與月表同一份（2026-12-11 統一「前2小時／超過2小時／超過8小時」；依規則段位產生）。
+  const otLabels = modernizeOtTierLabels(data.attendance?.totals?.otTierLabels)
+  const [ot1Label, ot2Label, ot3Label] =
+    Array.isArray(otLabels) && otLabels.length >= 3 ? otLabels : ["前2小時", "超過2小時", "超過8小時"]
+  ;["日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", ot1Label, ot2Label, ot3Label, "國定假日", "內容", "外出"].forEach((label, c) =>
     g.set(4, c, { value: label, bold: true, fill: HEADER_FILL, ...center }),
   )
   g.thinGrid(4, 0, 4, LAST)

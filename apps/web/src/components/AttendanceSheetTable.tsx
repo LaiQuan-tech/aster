@@ -37,7 +37,7 @@ import { sheetDayRowId } from "@/lib/sheet-focus";
  * 出勤月表共用表格：ESS 自助填報頁與 Admin 審核頁共用同一份版面，靠 `editable`／
  * `showMoney` 兩個 flag 決定是否可編輯、是否顯示薪資試算卡。欄位順序對齊
  * docs/test/fixtures/attendance-115-06/README.md 描述的 Excel 版面（日期｜星期｜
- * 起｜迄｜請假｜加班≤2h｜3-8h｜9-12h｜內容｜外出／專案｜備註），異常欄是新增的。
+ * 起｜迄｜請假｜前2小時｜超過2小時｜超過8小時｜內容｜外出／專案｜備註），異常欄是新增的。
  *
  * 2026-09-23：三個加班欄名改吃 `totals.otTierLabels`（M24，後端依規則的 tiers 產生）；
  * 多一欄「超額(另計)」（M1 月加班上限之外、改為另行給付的分鐘）；在家工作的日子
@@ -184,6 +184,7 @@ export function AttendanceSheetTable({
   preferenceScope,
   showMonthAnomalies,
   noPunchDates,
+  showColumnNotes,
 }: {
   sheet: SheetView;
   editable: boolean;
@@ -204,8 +205,14 @@ export function AttendanceSheetTable({
    * （後台、主管審核頁、核准快照）。標了的日子異常欄顯示琥珀色標籤、預設顯示，不需要說明、不擋送出。
    */
   noPunchDates?: ReadonlySet<string> | null;
+  /**
+   * 表頭與合計／金額卡的 ⓘ 計算說明（`totals.columnNotes`，API 依租戶規則產生）。
+   * 2026-12-11 業主：只在後台月表開啟；員工端（/ess）不帶＝不顯示。
+   */
+  showColumnNotes?: boolean;
 }) {
   const { year, month } = minguoPeriod(sheet.period);
+  const notes = showColumnNotes ? (sheet.totals.columnNotes ?? null) : null;
   const [overrideOpenFor, setOverrideOpenFor] = useState<string | null>(null);
   const tierLabels = otTierLabelsOf(sheet.totals);
 
@@ -273,19 +280,19 @@ export function AttendanceSheetTable({
             <tr className="border-b border-gray-200 bg-gray-50 text-xs font-medium text-gray-600">
               <th className="py-2 pl-3 pr-2">日期</th>
               <th className="py-2 pr-2">星期</th>
-              <th className="py-2 pr-2">起</th>
-              <th className="py-2 pr-2">迄</th>
-              <th className="py-2 pr-2">請假／假別</th>
-              <th className="py-2 pr-2 text-right">加班 {tierLabels[0]}</th>
-              <th className="py-2 pr-2 text-right">{tierLabels[1]}</th>
-              <th className="py-2 pr-2 text-right">{tierLabels[2]}</th>
-              <th className="py-2 pr-2 text-right" title="超過月加班上限、改為另行給付的時數">
-                超額(另計)
+              <th className="py-2 pr-2">起<ColumnNote text={notes?.firstIn} /></th>
+              <th className="py-2 pr-2">迄<ColumnNote text={notes?.lastOut} /></th>
+              <th className="py-2 pr-2">請假／假別<ColumnNote text={notes?.leave} /></th>
+              <th className="py-2 pr-2 text-right">{tierLabels[0]}<ColumnNote text={notes?.otTier1} /></th>
+              <th className="py-2 pr-2 text-right">{tierLabels[1]}<ColumnNote text={notes?.otTier2} /></th>
+              <th className="py-2 pr-2 text-right">{tierLabels[2]}<ColumnNote text={notes?.otTier3} /></th>
+              <th className="py-2 pr-2 text-right" title={notes ? undefined : "超過月加班上限、改為另行給付的時數"}>
+                超額(另計)<ColumnNote text={notes?.beyondCap} />
               </th>
-              <th className="py-2 pr-2">內容</th>
+              <th className="py-2 pr-2">內容<ColumnNote text={notes?.dinner} /></th>
               <th className="py-2 pr-2">外出／專案</th>
               <th className="py-2 pr-2">備註</th>
-              <th className="py-2 pr-3">異常</th>
+              <th className="py-2 pr-3">異常<ColumnNote text={notes?.anomalies} /></th>
             </tr>
           </thead>
           <tbody>
@@ -326,12 +333,13 @@ export function AttendanceSheetTable({
       <SummaryRow
         totals={sheet.totals}
         tierLabels={tierLabels}
+        notes={notes}
         outingMinutes={sheet.days.reduce((sum, day) => sum + day.outingMinutes, 0)}
       />
 
       {showMoney &&
         (sheet.money ? (
-          <MoneyCard money={sheet.money} tierLabels={tierLabels} />
+          <MoneyCard money={sheet.money} tierLabels={tierLabels} notes={notes} />
         ) : (
           <div className="rounded-xl border border-gray-100 bg-gray-50 p-4 text-sm text-gray-400">
             此帳號無薪資試算權限，或本表尚未計算薪資
@@ -701,29 +709,72 @@ function AnomalyCell({
   );
 }
 
-function SummaryRow({ totals, tierLabels, outingMinutes }: { totals: SheetTotals; tierLabels: [string, string, string]; outingMinutes: number }) {
+/**
+ * 表頭／卡片的 ⓘ 計算說明：桌機滑鼠移過去看 title；手機點一下展開說明文字（再點收起）。
+ * text 沒帶（員工端、舊 API）→ 不顯示。列印時隱藏。
+ */
+function ColumnNote({ text }: { text?: string }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <span className="no-print relative inline-block align-middle">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={text}
+        aria-label="計算說明"
+        aria-expanded={open}
+        className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-[11px] leading-none text-gray-400 hover:text-gray-700"
+      >
+        ⓘ
+      </button>
+      {open && (
+        <span
+          role="note"
+          className="absolute left-0 top-5 z-20 block w-72 whitespace-normal rounded-md border border-gray-200 bg-white p-2 text-left text-[11px] font-normal leading-relaxed text-gray-700 shadow-lg"
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+type ColumnNotes = Record<string, string> | null;
+
+function SummaryRow({
+  totals,
+  tierLabels,
+  outingMinutes,
+  notes,
+}: {
+  totals: SheetTotals;
+  tierLabels: [string, string, string];
+  outingMinutes: number;
+  notes?: ColumnNotes;
+}) {
   const leaveTypeEntries = Object.entries(totals.leaveByType).filter(([, minutes]) => minutes > 0);
   const beyondCap = totals.overtimeBeyondCapMinutes ?? 0;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-8">
       <div className="rounded-xl bg-slate-50 p-4">
-        <p className="text-xs text-slate-500">出勤天數</p>
+        <p className="text-xs text-slate-500">出勤天數<ColumnNote text={notes?.attendanceDays} /></p>
         <p className="mt-1 text-xl font-semibold text-slate-900">{totals.attendanceDays} 天</p>
       </div>
       <div className="rounded-xl bg-slate-50 p-4">
-        <p className="text-xs text-slate-500">出勤工時</p>
+        <p className="text-xs text-slate-500">出勤工時<ColumnNote text={notes ? `${notes.workedTotal ?? ""}${notes.workedHours ? `\n${notes.workedHours}` : ""}` : undefined} /></p>
         <p className="mt-1 text-xl font-semibold text-slate-900">{hours(totals.workedMinutes)} 小時</p>
       </div>
       <div className="rounded-xl bg-slate-50 p-4">
-        <p className="text-xs text-slate-500">外出時數</p>
+        <p className="text-xs text-slate-500">外出時數<ColumnNote text={notes?.outingTotal} /></p>
         <p className="mt-1 text-xl font-semibold text-slate-900">{hours(outingMinutes)} 小時</p>
       </div>
       <div className="rounded-xl bg-red-50 p-4">
-        <p className="text-xs text-red-600">遲到</p>
+        <p className="text-xs text-red-600">遲到<ColumnNote text={notes ? `${notes.lateTotal ?? ""}${notes.late ? `\n${notes.late}` : ""}` : undefined} /></p>
         <p className="mt-1 text-xl font-semibold text-red-700">{longMinutes(totals.lateMinutes)}</p>
       </div>
       <div className="rounded-xl bg-purple-50 p-4">
-        <p className="text-xs text-purple-600">請假合計</p>
+        <p className="text-xs text-purple-600">請假合計<ColumnNote text={notes?.leaveTotal} /></p>
         <p className="mt-1 text-xl font-semibold text-purple-700">{formatLeaveDurationMinutes(totals.leaveMinutes)}</p>
         {leaveTypeEntries.length > 0 && (
           <p className="mt-1 flex flex-wrap gap-1 text-[11px] text-purple-500">
@@ -738,6 +789,7 @@ function SummaryRow({ totals, tierLabels, outingMinutes }: { totals: SheetTotals
       <div className="rounded-xl bg-blue-50 p-4">
         <p className="text-xs text-blue-600">
           加班（{tierLabels[0]}／{tierLabels[1]}／{tierLabels[2]}）與總計
+          <ColumnNote text={notes?.otTotal} />
         </p>
         <p className="mt-1 text-xl font-semibold text-blue-700">
           {hours(totals.otTier1)} / {hours(totals.otTier2)} / {hours(totals.otTier3)}
@@ -745,21 +797,27 @@ function SummaryRow({ totals, tierLabels, outingMinutes }: { totals: SheetTotals
         <p className="mt-1 text-xs text-blue-500">總計 {hours(totals.otTotal)} 小時</p>
       </div>
       <div className={`rounded-xl p-4 ${beyondCap > 0 ? "bg-orange-50" : "bg-gray-50"}`}>
-        <p className={`text-xs ${beyondCap > 0 ? "text-orange-600" : "text-gray-500"}`}>超額（另行給付）</p>
+        <p className={`text-xs ${beyondCap > 0 ? "text-orange-600" : "text-gray-500"}`}>超額（另行給付）<ColumnNote text={notes?.beyondCapTotal} /></p>
         <p className={`mt-1 text-xl font-semibold ${beyondCap > 0 ? "text-orange-700" : "text-gray-400"}`}>
           {hours(beyondCap)} 小時
         </p>
         {beyondCap > 0 && <p className="mt-1 text-[11px] text-orange-500">超過月上限，不計加班費</p>}
       </div>
       <div className={`rounded-xl p-4 ${ALERT_STYLE[totals.overtimeMonthlyAlert]}`}>
-        <p className="text-xs opacity-80">月累計加班警示</p>
+        <p className="text-xs opacity-80">月累計加班警示<ColumnNote text={notes?.monthlyAlert} /></p>
         <p className="mt-1 text-xl font-semibold">{ALERT_LABEL[totals.overtimeMonthlyAlert]}</p>
       </div>
     </div>
   );
 }
 
-function MoneyCard({ money: m, tierLabels }: { money: SheetMoney; tierLabels: [string, string, string] }) {
+function MoneyCard({ money: m, tierLabels, notes }: { money: SheetMoney; tierLabels: [string, string, string]; notes?: ColumnNotes }) {
+  // 加班費三格的 ⓘ：列名與 sheetMoneySections 同一份（`加班費 ${tierLabels[i]}`）。
+  const rowNotes: Record<string, string | undefined> = {
+    [`加班費 ${tierLabels[0]}`]: notes?.otPayTier1,
+    [`加班費 ${tierLabels[1]}`]: notes?.otPayTier2,
+    [`加班費 ${tierLabels[2]}`]: notes?.otPayTier3,
+  };
   // 三段資料列（含 2026-11-08 的「免稅津貼（不計應發）」）在 lib/attendance-sheet-money.ts，有單元測試。
   const sections = sheetMoneySections(m, tierLabels);
   return (
@@ -767,7 +825,14 @@ function MoneyCard({ money: m, tierLabels }: { money: SheetMoney; tierLabels: [s
       <p className="mb-3 text-sm font-semibold text-gray-700">薪資試算</p>
       <p className="mb-3 text-xs text-gray-500">
         基準時薪 {hourlyRateText(m.hourlyWage)}
-        {m.overtimeHourlyBase !== undefined && <>　加班時薪基數 {hourlyRateText(m.overtimeHourlyBase)}{overtimeBaseNote(m)}</>}
+        <ColumnNote text={notes?.hourlyWage} />
+        {m.overtimeHourlyBase !== undefined && (
+          <>
+            　加班時薪基數 {hourlyRateText(m.overtimeHourlyBase)}
+            {overtimeBaseNote(m)}
+            <ColumnNote text={notes?.overtimeHourlyBase} />
+          </>
+        )}
       </p>
       <div className="grid gap-4 text-sm md:grid-cols-3">
         {sections.map((section) => (
@@ -776,7 +841,7 @@ function MoneyCard({ money: m, tierLabels }: { money: SheetMoney; tierLabels: [s
             <div className="space-y-2">
               {section.rows.map(([label, value]) => {
                 const strong = SHEET_MONEY_STRONG.includes(label);
-                return <MoneyRow key={label} label={label} value={moneyIfAvailable(value)} strong={strong} />;
+                return <MoneyRow key={label} label={label} value={moneyIfAvailable(value)} strong={strong} note={rowNotes[label]} />;
               })}
             </div>
           </section>
@@ -790,14 +855,19 @@ function MoneyRow({
   label,
   value,
   strong,
+  note,
 }: {
   label: string;
   value: string;
   strong?: boolean;
+  note?: string;
 }) {
   return (
     <div>
-      <p className="text-xs text-gray-400">{label}</p>
+      <p className="text-xs text-gray-400">
+        {label}
+        <ColumnNote text={note} />
+      </p>
       <p className={`mt-0.5 tabular-nums ${strong ? "font-semibold text-gray-900" : "text-gray-700"}`}>
         {value}
       </p>

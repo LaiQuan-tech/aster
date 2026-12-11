@@ -1,3 +1,4 @@
+import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
 import type ExcelJS from "exceljs"
 import type {
   SheetAnomaly,
@@ -95,10 +96,11 @@ const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"] // week
  * （後端依規則的 `overtime.rules[weekday_ot].tiers` 產生）。舊快照／舊版 API 沒有
  * 這欄時退回預設值，輸出與手工 Excel 完全相同。
  */
-const DEFAULT_OT_TIER_LABELS: [string, string, string] = ["≤2h", "3-8h", "9-12h"]
+const DEFAULT_OT_TIER_LABELS: [string, string, string] = ["前2小時", "超過2小時", "超過8小時"]
 
 function otTierLabelsOf(view: SheetView): [string, string, string] {
-  const raw = view.totals.otTierLabels
+  // 舊快照的「≤2h／3-8h／9-12h」換成新欄名格式（2026-12-11）。
+  const raw = modernizeOtTierLabels(view.totals.otTierLabels)
   if (!Array.isArray(raw) || raw.length < 3) return DEFAULT_OT_TIER_LABELS
   return [
     String(raw[0] ?? DEFAULT_OT_TIER_LABELS[0]),
@@ -115,7 +117,7 @@ function headersFor(labels: [string, string, string]): string[] {
     "起",
     "迄",
     "請假",
-    `加班(${labels[0]})`,
+    labels[0],
     labels[1],
     labels[2],
     "超額(另計)",
@@ -376,7 +378,7 @@ function writeSummarySection(
 ): number {
   const headerLabels = [
     "請假合計",
-    `加班${labels[0]} 合計`,
+    `${labels[0]} 合計`,
     `${labels[1]} 合計`,
     `${labels[2]} 合計`,
     "加班總時數",
