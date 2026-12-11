@@ -512,9 +512,10 @@ export function resolveOvertimeRule(rules: RuleConfig, when: OvertimeWhen): Over
   return when === "regular_leave" ? DEFAULT_REGULAR_LEAVE_RULE : undefined;
 }
 export const DEFAULT_OVERTIME_DAILY_CAP_MINUTES = 240;
-// 2026-11-01 加班事前核准制：達月上限（monthlyCapHours 預設 40）前提醒——30、36 提醒，40 為上限（原 36/40/46）。
-// 只供 API 判月級提醒異常（monthly_ot_threshold）與首頁卡顯示，引擎不讀，不影響任何金額。
-export const DEFAULT_OVERTIME_MONTHLY_ALERT_HOURS: readonly number[] = [30, 36, 40];
+// 2026-12-11 業主：月加班警示門檻統一 36／40／46 小時（46＝勞基法單月上限）；月表「月累計加班警示」與
+// 月級提醒異常（monthly_ot_threshold）同一個來源（11/01–12/10 曾為 30/36/40）。
+// 只供 API 判警示／異常與畫面顯示，引擎不讀，不影響任何金額。
+export const DEFAULT_OVERTIME_MONTHLY_ALERT_HOURS: readonly number[] = [36, 40, 46];
 export const DEFAULT_HOURLY_WAGE_DIVISOR = 240;
 export const DEFAULT_REQUIRE_APPROVED_SHEET = false;
 export const DEFAULT_REQUIRE_ANOMALY_ACK = true;

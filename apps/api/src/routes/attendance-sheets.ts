@@ -139,6 +139,13 @@ interface Caller {
   canSeeMoney: boolean
 }
 
+/** 員工端回應拿掉 totals.columnNotes（2026-12-11 業主：ⓘ 計算說明只在後台）。 */
+function withoutColumnNotes<T extends { totals: { columnNotes?: unknown } }>(view: T): T {
+  if (view.totals.columnNotes === undefined) return view
+  const { columnNotes: _omit, ...totals } = view.totals
+  return { ...view, totals: totals as T["totals"] }
+}
+
 /** Resolve the caller's employee row; 403 not_an_employee when none. */
 async function requireCaller(req: Request, res: Response): Promise<Caller | null> {
   const tenantId = res.locals.tenantId as string
@@ -315,9 +322,9 @@ attendanceSheetsRouter.get(
           return
         }
       }
-      // 本人不回 money（薪資由薪資單呈現，月表只給出勤數字）。
+      // 本人不回 money（薪資由薪資單呈現，月表只給出勤數字）。本人月表是員工端：不回表頭計算說明。
       const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: caller.canSeeMoney })
-      res.status(200).json({ sheet: view })
+      res.status(200).json({ sheet: withoutColumnNotes(view) })
     } catch (err) {
       sendSheetError(res, err, next)
     }
@@ -344,7 +351,8 @@ attendanceSheetsRouter.get(
         return
       }
       const view = await getSheetView(tenantId, id, { includeMoney: caller.canSeeMoney })
-      res.status(200).json({ sheet: view })
+      // 表頭計算說明只給後台（HR／會計）；主管審核、本人查詢都是員工端，不回。
+      res.status(200).json({ sheet: caller.isHr ? view : withoutColumnNotes(view) })
     } catch (err) {
       sendSheetError(res, err, next)
     }
@@ -415,7 +423,8 @@ attendanceSheetsRouter.patch(
           otTier1: ot.tier1,
           otTier2: ot.tier2,
           otTier3: ot.tier3,
-          otPricing: ot.pricing ?? null,
+          // 讀取失敗退回存檔欄位時不帶 otPricing（undefined＝前端保留原本的說明）；即時算出沒有說明才回 null。
+          ...(ot.fromStored ? {} : { otPricing: ot.pricing ?? null }),
           content: day.content,
           outingNote: day.outing_note,
           projectId: day.project_id,

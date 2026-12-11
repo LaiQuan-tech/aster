@@ -41,7 +41,8 @@ export const DEFAULT_RULE_CONFIG: RuleConfig = {
     rounding: { ...NEW_TENANT_OVERTIME_ROUNDING },
     mealBreak: { ...NEW_TENANT_OVERTIME_MEAL_BREAK },
     dailyCapMinutes: 240,
-    monthlyAlertHours: [30, 36, 40],
+    // 2026-12-11 業主：月加班警示統一 36／40／46（月累計警示與月級提醒異常同一來源）。
+    monthlyAlertHours: [36, 40, 46],
   },
   night: { window: { from: "22:00", to: "06:00" }, multiplier: 1.34 },
   payroll: { method: "monthly", dailyRegularHours: 8, hourlyWageDivisor: 240 },

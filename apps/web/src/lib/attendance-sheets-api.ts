@@ -138,7 +138,7 @@ export interface SheetTotals {
   otTotal: number;
   /** M1：本月落在月加班上限之外的分鐘合計；舊版 API 沒有這欄 → 當 0。 */
   overtimeBeyondCapMinutes?: number;
-  overtimeMonthlyAlert: "none" | "36" | "40" | "46";
+  overtimeMonthlyAlert: "none" | `${number}`;
   /**
    * M24：三個加班級距的欄名（後端依規則的 tiers 產生，預設
    * `["前2小時", "超過2小時", "超過8小時"]`；2026-12-11 前為 ≤2h／3-8h／9-12h）。舊版 API 沒有這欄 → 用 DEFAULT_OT_TIER_LABELS。
@@ -151,9 +151,27 @@ export interface SheetTotals {
 /** `totals.otTierLabels` 缺漏時的預設欄名（＝亞斯特手工 Excel 的三欄）。 */
 export const DEFAULT_OT_TIER_LABELS: [string, string, string] = ["前2小時", "超過2小時", "超過8小時"];
 
-/** 從 totals 取三個加班級距欄名（缺漏或不足三個 → 預設值）。 */
+/**
+ * 舊版欄名（2026-12-11 前的快照：「≤2h／3-8h／9-12h」）換成「前2小時／超過2小時／超過8小時」格式；
+ * 看不懂的原樣保留，但第一欄若不是「前…／加班…」就補「加班」前綴（表頭已不再自己加「加班」）。
+ * 與後端 services/attendance-sheet-notes.ts modernizeOtTierLabels 同一套規則。
+ */
+export function modernizeOtTierLabels(labels: readonly string[]): string[] {
+  const fmt = (n: number) => String(Math.round(n * 100) / 100);
+  const out = labels.map((label) => label);
+  const first = /^≤(\d+(?:\.\d+)?)h$/.exec(labels[0] ?? "");
+  if (first) out[0] = `前${first[1]}小時`;
+  for (let i = 1; i < labels.length; i += 1) {
+    const m = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)h$/.exec(labels[i] ?? "");
+    if (m) out[i] = `超過${fmt(Number(m[1]) - 1)}小時`;
+  }
+  if (out[0] && !out[0].startsWith("前") && !out[0].startsWith("加班") && out[0] !== "—") out[0] = `加班${out[0]}`;
+  return out;
+}
+
+/** 從 totals 取三個加班級距欄名（缺漏或不足三個 → 預設值；舊快照欄名轉新格式）。 */
 export function otTierLabelsOf(totals: Pick<SheetTotals, "otTierLabels">): [string, string, string] {
-  const raw = totals.otTierLabels;
+  const raw = Array.isArray(totals.otTierLabels) ? modernizeOtTierLabels(totals.otTierLabels.map(String)) : undefined;
   if (!Array.isArray(raw) || raw.length < 3) return DEFAULT_OT_TIER_LABELS;
   return [
     String(raw[0] ?? DEFAULT_OT_TIER_LABELS[0]),
@@ -252,7 +270,7 @@ export interface SheetListItem {
   managerEmpId: string | null;
   anomalyCount: { error: number; warn: number; info: number };
   otTotalMinutes: number;
-  overtimeMonthlyAlert: "none" | "36" | "40" | "46";
+  overtimeMonthlyAlert: "none" | `${number}`;
   submittedAt: string | null;
   approvedAt: string | null;
   computedAt: string | null;

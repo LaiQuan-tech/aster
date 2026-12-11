@@ -114,6 +114,6 @@ describe("patchedDayOvertime — PATCH day 回應的分欄", () => {
 
   it("讀出勤列失敗 → 退回存檔欄位（PATCH 不因顯示查詢失敗）", async () => {
     fake.injectError({ table: "attendance_days", action: "select", error: { message: "boom", code: "XX000" } })
-    expect(await patchedDayOvertime(TENANT_ID, sheet(), oldDraftRow)).toEqual({ tier1: 480, tier2: 0, tier3: 0 })
+    expect(await patchedDayOvertime(TENANT_ID, sheet(), oldDraftRow)).toEqual({ tier1: 480, tier2: 0, tier3: 0, fromStored: true })
   })
 })

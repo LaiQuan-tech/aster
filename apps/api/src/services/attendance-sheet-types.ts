@@ -142,7 +142,7 @@ export interface SheetTotals {
    */
   overtimeBeyondCapMinutes: number
   /** Which statutory monthly OT cap threshold this sheet is at/over, if any. */
-  overtimeMonthlyAlert: "none" | "36" | "40" | "46"
+  overtimeMonthlyAlert: "none" | `${number}`
   /**
    * M24：三個加班級距的欄名（由 `overtime.rules[when='weekday_ot'].tiers` 產生，
    * 預設規則＝`["前2小時", "超過2小時", "超過8小時"]`；2026-12-11 前為 ≤2h／3-8h／9-12h）。匯出 xlsx 與前端表頭都讀這裡，規則改了

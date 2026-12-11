@@ -146,7 +146,7 @@ const DEFAULT_OT_FORM: OvertimeParamsForm = {
   mealAfterMinutes: "180",
   mealDeductMinutes: "30",
   dailyCapMinutes: "240",
-  monthlyAlertHours: ["30", "36", "40"],
+  monthlyAlertHours: ["36", "40", "46"],
   hourlyWageDivisor: "240",
   fixedHolidayMinChargeHours: "8",
   weekdayTiers: ASTER_STATUTORY_TIERS,
@@ -1259,7 +1259,7 @@ export default function ModuleSettingsPage() {
                         />
                       ))}
                     </div>
-                    <p className="mt-1 text-xs text-gray-400">預設 30 / 36 / 40 小時，供結算頁分級提醒</p>
+                    <p className="mt-1 text-xs text-gray-400">預設 36 / 40 / 46 小時（46＝法定單月上限）；月表「月累計加班警示」與月加班提醒異常都用這組</p>
                   </div>
                 </div>
 

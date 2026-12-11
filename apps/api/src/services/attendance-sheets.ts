@@ -248,7 +248,8 @@ export interface SheetSnapshot extends SheetView {
 const periodRe = /^\d{4}-(0[1-9]|1[0-2])$/
 
 /** 法定月加班警示門檻（小時）——SheetTotals.overtimeMonthlyAlert 的三個字面值。 */
-const STATUTORY_MONTHLY_ALERT_HOURS = [36, 40, 46] as const
+/** 規則讀不到時的月加班警示門檻（＝@hr/rules 預設 36／40／46）。 */
+const FALLBACK_MONTHLY_ALERT_HOURS: readonly number[] = [36, 40, 46]
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pure helpers (exported for the unit tests)
@@ -354,12 +355,18 @@ function overtimePricingLabel(basis: "statutory" | "alternative", pricedWhen: st
   return dayType === "regular_leave" ? "例假：給一日工資" : "國定假日：給一日工資"
 }
 
-/** 有效加班合計（分）→ SheetTotals.overtimeMonthlyAlert（法定 36/40/46 小時）。 */
-export function overtimeMonthlyAlert(totalMinutes: number): SheetTotals["overtimeMonthlyAlert"] {
+/**
+ * 有效加班合計（分）→ SheetTotals.overtimeMonthlyAlert：已達的最高門檻（小時字串），未達 "none"。
+ * 2026-12-11 業主：門檻與月級提醒異常同一個來源＝規則 monthlyAlertHours（預設 36／40／46），不再寫死。
+ */
+export function overtimeMonthlyAlert(
+  totalMinutes: number,
+  thresholds: readonly number[] = FALLBACK_MONTHLY_ALERT_HOURS,
+): SheetTotals["overtimeMonthlyAlert"] {
   const hours = totalMinutes / 60
   let level: SheetTotals["overtimeMonthlyAlert"] = "none"
-  for (const t of STATUTORY_MONTHLY_ALERT_HOURS) {
-    if (hours >= t) level = String(t) as "36" | "40" | "46"
+  for (const t of [...thresholds].sort((a, b) => a - b)) {
+    if (hours >= t) level = `${t}`
   }
   return level
 }
@@ -1879,7 +1886,10 @@ export function buildTotals(
       }
     }
   }
-  totals.overtimeMonthlyAlert = overtimeMonthlyAlert(countableTotal)
+  totals.overtimeMonthlyAlert = overtimeMonthlyAlert(
+    countableTotal,
+    rules ? resolveOvertimeMonthlyAlertHours(rules) : FALLBACK_MONTHLY_ALERT_HOURS,
+  )
   return totals
 }
 
@@ -2426,6 +2436,13 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
     a.ot += d.overtime_minutes_override ?? d.overtime_minutes_computed ?? 0
   }
 
+  // 月加班警示門檻與月表同一來源（該月份規則）；讀不到就用預設 36／40／46，列表不因此失敗。
+  let alertHours: readonly number[] = FALLBACK_MONTHLY_ALERT_HOURS
+  try {
+    alertHours = resolveOvertimeMonthlyAlertHours((await loadRuleConfigFor(tenantId, filter.period)).rules)
+  } catch (err) {
+    logger.warn({ err, tenantId, period: filter.period }, "attendance-sheets: alert thresholds unavailable for list")
+  }
   const items: SheetListItem[] = sheets.map((s) => {
     const a = agg.get(s.id) ?? { error: 0, warn: 0, info: 0, ot: 0 }
     const count = { error: a.error, warn: a.warn, info: a.info }
@@ -2443,7 +2460,7 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
       managerEmpId: s.manager_emp_id,
       anomalyCount: count,
       otTotalMinutes: a.ot,
-      overtimeMonthlyAlert: overtimeMonthlyAlert(a.ot),
+      overtimeMonthlyAlert: overtimeMonthlyAlert(a.ot, alertHours),
       submittedAt: s.submitted_at,
       approvedAt: s.approved_at,
       computedAt: s.computed_at,
@@ -2604,11 +2621,13 @@ export async function patchedDayOvertime(
   tenantId: string,
   sheet: SheetRow,
   row: SheetDayRow,
-): Promise<SheetOvertimeTiers> {
-  const stored: SheetOvertimeTiers = {
+): Promise<SheetOvertimeTiers & { fromStored?: true }> {
+  // fromStored：退回存檔欄位（算不出即時值）→ 路由不回 otPricing，前端保留畫面上原本的計價說明。
+  const stored: SheetOvertimeTiers & { fromStored: true } = {
     tier1: row.ot_tier1_minutes ?? 0,
     tier2: row.ot_tier2_minutes ?? 0,
     tier3: row.ot_tier3_minutes ?? 0,
+    fromStored: true,
   }
   if (isFrozenStatus(sheet.status)) {
     const snapDay = Array.isArray(sheet.snapshot?.days) ? sheet.snapshot.days.find((d) => d.date === row.work_date) : undefined

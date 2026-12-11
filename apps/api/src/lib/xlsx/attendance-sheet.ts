@@ -78,11 +78,11 @@ export const SHEET_STATUS_LABELS: Record<SheetStatus, string> = {
   returned: "已退回",
 }
 
-const OT_ALERT_LABELS: Record<SheetView["totals"]["overtimeMonthlyAlert"], string> = {
-  none: "無",
-  "36": "已達 36 小時（第一階預警）",
-  "40": "已達 40 小時",
-  "46": "已達 46 小時（法定單月上限）",
+/** 月累計加班警示文字（值＝已達的門檻小時數；門檻來自規則，預設 36／40／46）。 */
+function otAlertLabel(alert: SheetView["totals"]["overtimeMonthlyAlert"]): string {
+  if (alert === "none") return "無"
+  if (alert === "36") return "已達 36 小時（第一階預警）"
+  return Number(alert) >= 46 ? `已達 ${alert} 小時（法定單月上限）` : `已達 ${alert} 小時`
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -418,7 +418,7 @@ function writeSummarySection(
   const earlyCell = valueRow.getCell(9)
   earlyCell.value = totals.earlyLeaveMinutes
   earlyCell.numFmt = "0"
-  valueRow.getCell(10).value = OT_ALERT_LABELS[totals.overtimeMonthlyAlert]
+  valueRow.getCell(10).value = otAlertLabel(totals.overtimeMonthlyAlert)
   valueRow.getCell(11).value = minutesToHours(totals.workedMinutes)
   valueRow.getCell(11).numFmt = "0.0"
   valueRow.getCell(12).value = minutesToHours(outingMinutes)

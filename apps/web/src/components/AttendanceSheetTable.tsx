@@ -109,19 +109,22 @@ const SEVERITY_TEXT: Record<SheetAnomaly["severity"], string> = {
   info: "資訊",
 };
 
-const ALERT_STYLE: Record<SheetTotals["overtimeMonthlyAlert"], string> = {
-  none: "bg-gray-100 text-gray-500",
-  "36": "bg-amber-100 text-amber-700",
-  "40": "bg-orange-100 text-orange-700",
-  "46": "bg-red-100 text-red-700",
-};
+/**
+ * 月累計加班警示（totals.overtimeMonthlyAlert＝已達的門檻小時數；門檻來自規則 monthlyAlertHours，
+ * 預設 36／40／46）。顏色依小時數：≥46 紅（勞基法單月上限）、≥40 橘、其餘琥珀。
+ */
+function alertStyle(alert: SheetTotals["overtimeMonthlyAlert"]): string {
+  if (alert === "none") return "bg-gray-100 text-gray-500";
+  const hours = Number(alert);
+  if (hours >= 46) return "bg-red-100 text-red-700";
+  if (hours >= 40) return "bg-orange-100 text-orange-700";
+  return "bg-amber-100 text-amber-700";
+}
 
-const ALERT_LABEL: Record<SheetTotals["overtimeMonthlyAlert"], string> = {
-  none: "未達門檻",
-  "36": "已達 36 小時",
-  "40": "已達 40 小時",
-  "46": "已達 46 小時上限",
-};
+function alertLabel(alert: SheetTotals["overtimeMonthlyAlert"]): string {
+  if (alert === "none") return "未達門檻";
+  return Number(alert) >= 46 ? `已達 ${alert} 小時上限` : `已達 ${alert} 小時`;
+}
 
 function rowTone(day: SheetDayView, noPunch = false): string {
   if (day.anomalies.some((a) => a.severity === "error")) return "bg-red-50/70";
@@ -803,9 +806,9 @@ function SummaryRow({
         </p>
         {beyondCap > 0 && <p className="mt-1 text-[11px] text-orange-500">超過月上限，不計加班費</p>}
       </div>
-      <div className={`rounded-xl p-4 ${ALERT_STYLE[totals.overtimeMonthlyAlert]}`}>
+      <div className={`rounded-xl p-4 ${alertStyle(totals.overtimeMonthlyAlert)}`}>
         <p className="text-xs opacity-80">月累計加班警示<ColumnNote text={notes?.monthlyAlert} /></p>
-        <p className="mt-1 text-xl font-semibold">{ALERT_LABEL[totals.overtimeMonthlyAlert]}</p>
+        <p className="mt-1 text-xl font-semibold">{alertLabel(totals.overtimeMonthlyAlert)}</p>
       </div>
     </div>
   );

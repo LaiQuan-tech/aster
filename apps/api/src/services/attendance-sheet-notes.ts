@@ -27,7 +27,7 @@ import {
  *   • 加班分鐘：worktime-engine applyOvertimePipeline（晚餐扣除 → 取整 → 最低分鐘 → 保底）
  *   • 三欄分段：attendance-sheets sheetOvertimeTiers（＝payroll-engine 選中的計價段）
  *   • 超額：attendance-sheets allocateBeyondCap ＋ capCountableMinutes
- *   • 月累計警示：attendance-sheets overtimeMonthlyAlert（固定 36／40／46 小時）
+ *   • 月累計警示：attendance-sheets overtimeMonthlyAlert（規則 monthlyAlertHours，與月級提醒異常同一組門檻）
  *   • 加班費三格：attendance-sheets otPayByTierFromDays；時薪：payroll-engine resolveHourlyWage／resolveOvertimeHourlyBase
  */
 
@@ -36,9 +36,17 @@ function h(n: number): string {
   return String(Math.round(n * 100) / 100)
 }
 
-/** 倍率顯示到三位小數（1.666667 → 1.667）。 */
-function x(m: number): string {
-  return `×${String(Math.round(m * 1000) / 1000)}`
+/**
+ * 倍率照規則存的值完整顯示（＝引擎計算用的數字，業主可照著驗算）；接近「整數又 1/3、2/3」時
+ * 附上分數，例 1.666667 → 「×1.666667（1又2/3）」、2.666667 → 「×2.666667（2又2/3）」。
+ */
+export function x(m: number): string {
+  const whole = Math.floor(m)
+  const frac = m - whole
+  for (const k of [1, 2]) {
+    if (Math.abs(frac - k / 3) < 1e-5) return `×${String(m)}（${whole > 0 ? `${whole}又` : ""}${k}/3）`
+  }
+  return `×${String(m)}`
 }
 
 function hm(minutes: number): string {
@@ -74,7 +82,11 @@ export function otTierLabelsFor(rules: RuleConfig): [string, string, string] {
   ]
 }
 
-/** 舊版欄名（快照裡的「≤2h／3-8h／9-12h」）換成新的欄名格式；看不懂的原樣回傳。 */
+/**
+ * 舊版欄名（快照裡的「≤2h／3-8h／9-12h」）換成新的欄名格式；看不懂的原樣回傳。第一欄若轉換後仍不是
+ * 「前…」或「加班…」（表頭已拿掉「加班」前綴），補回「加班」前綴，避免表頭只剩「≤1.5h」這類看不出是加班的字。
+ * 前端 lib/attendance-sheets-api.ts 有同一份實作（核准快照歷史直接讀快照 JSON）。
+ */
 export function modernizeOtTierLabels(labels: readonly string[] | undefined): string[] | undefined {
   if (!labels) return labels
   const out = labels.map((label) => label)
@@ -88,6 +100,7 @@ export function modernizeOtTierLabels(labels: readonly string[] | undefined): st
       out[i] = `超過${h(prevUpto)}小時`
     }
   }
+  if (out[0] && !out[0].startsWith("前") && !out[0].startsWith("加班") && out[0] !== "—") out[0] = `加班${out[0]}`
   return out
 }
 
@@ -97,10 +110,12 @@ function ruleSlotText(
   slot: 0 | 1 | 2,
   flatHourly: number | undefined,
 ): string | null {
-  if (rule.compTime) return slot === 0 ? "轉補休、不發現金" : null
-  if (flatHourly !== undefined) return slot === 0 ? `固定時薪 ${h(flatHourly)} 元（不套倍率）` : null
+  // 每段後面接的計價文字：一般＝倍率；固定時薪制＝「× 固定時薪 N 元」（引擎不套倍率，照同一套段位切欄）；
+  // 整條轉補休＝只切欄、不發現金（引擎 compTime：時數全數轉補休）。
+  const priceText = (multiplier: number) =>
+    rule.compTime ? "轉補休、不發現金" : flatHourly !== undefined ? `× 固定時薪 ${h(flatHourly)} 元（不套倍率）` : x(multiplier)
   const tiers = rule.tiers ?? []
-  if (tiers.length === 0) return slot === 0 ? `全部 ${x(rule.multiplier)}` : null
+  if (tiers.length === 0) return slot === 0 ? `全部 ${priceText(rule.multiplier)}` : null
   const parts: string[] = []
   let prev = 0
   tiers.forEach((tier, idx) => {
@@ -118,7 +133,7 @@ function ruleSlotText(
               ? `第${h(prev + 1)}–${h(upto)}小時`
               : `超過${h(prev)}至${h(upto)}小時`
             : `超過${h(prev)}小時`
-      parts.push(`${range} ${x(tier.multiplier)}`)
+      parts.push(`${range} ${priceText(tier.multiplier)}`)
     }
     if (upto != null) prev = upto
   })
@@ -138,13 +153,11 @@ export type SheetColumnNoteKey =
   | "lastOut"
   | "workedHours"
   | "late"
-  | "earlyLeave"
   | "leave"
   | "otTier1"
   | "otTier2"
   | "otTier3"
   | "beyondCap"
-  | "holidayWork"
   | "dinner"
   | "anomalies"
   | "attendanceDays"
@@ -199,12 +212,20 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
   const divisor = resolveHourlyWageDivisor(rules)
   const gates = resolvePayrollGates(rules)
 
-  const minChargeOf = (when: OvertimeWhen) => resolveOvertimeRule(rules, when)?.minChargeHours ?? 0
+  // 保底只列有設定（>0）的日別；沒設規則或沒有保底的日別不出現「保底 0 小時」。
+  const minCharges = (
+    [
+      { when: "fixed_holiday", name: "國定假日／特休出勤" },
+      { when: "regular_leave", name: "例假" },
+    ] as const
+  )
+    .map(({ when, name }) => ({ name, hours: resolveOvertimeRule(rules, when)?.minChargeHours ?? 0 }))
+    .filter((m) => m.hours > 0)
   const pipelineText =
     `加班分鐘：平日＝當天工時超過${regularText}的部分；休息日／例假／國定假日／特休出勤＝當天全部工時。` +
     `再依序：晚餐（${mealText}）→ 取整（${roundingText}）` +
-    (minChargeOf("fixed_holiday") > 0 || minChargeOf("regular_leave") > 0
-      ? `→ 保底（國定假日／特休出勤 ${h(minChargeOf("fixed_holiday"))} 小時、例假 ${h(minChargeOf("regular_leave"))} 小時，做 1 給 ${h(Math.max(minChargeOf("fixed_holiday"), minChargeOf("regular_leave")))}）。`
+    (minCharges.length > 0
+      ? `→ 保底（${minCharges.map((m) => `${m.name}做不滿 ${h(m.hours)} 小時以 ${h(m.hours)} 小時計`).join("、")}）。`
       : "。")
 
   const choiceTexts: string[] = []
@@ -247,12 +268,19 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
       : "未設定月加班上限。"
 
   const hourlyText = `基準時薪：員工有設定時薪就用設定值；月薪制＝本薪 ÷ ${h(divisor)}。請假扣款、遲到早退扣款用這個時薪。`
+  const extras = `計入加班基數的固定津貼${resolveOvertimeIncludeAttendanceBonus(rules) ? "＋當月全勤獎金淨額" : ""}`
   const otBaseText =
-    `加班時薪基數：月薪制＝(本薪＋計入加班基數的固定津貼${resolveOvertimeIncludeAttendanceBonus(rules) ? "＋當月全勤獎金淨額" : ""}) ÷ ${h(divisor)}；` +
-    "時薪制／日薪制同基準時薪。加班費與夜間加給用這個基數。"
+    `加班時薪基數：月薪制且有${extras}時，沒設定時薪＝(本薪＋${extras}) ÷ ${h(divisor)}；` +
+    `有設定時薪＝時薪＋(${extras}) ÷ ${h(divisor)}；沒有這些津貼＝基準時薪。時薪制／日薪制同基準時薪。` +
+    "加班費與夜間加給用這個基數（四捨五入到小數 4 位）。"
+  const compTimeDays = DAY_RULES.filter(({ when }) => resolveOvertimeRule(rules, when)?.compTime).map(({ name }) => name)
   const payTierNote = (slot: 0 | 1 | 2) =>
-    `加班費 ${labels[slot]}：逐日依實際計價段（${slot === 0 ? "第一段" : slot === 1 ? "第二段" : "第三段以後"}）的時數 × 加班時薪基數 × 該段倍率加總` +
-    `${choiceTexts.length > 0 ? "（例假／國定假日取高者時照選中的分段歸格）" : ""}；已轉補休的時數從最低倍率段先扣、不計錢。` +
+    `加班費 ${labels[slot]}：逐日把落在「${labels[slot]}」欄的時數` +
+    (flatHourly !== undefined
+      ? ` × 固定時薪 ${h(flatHourly)} 元（不套倍率）加總`
+      : ` × 加班時薪基數 × 該段倍率加總`) +
+    `${choiceTexts.length > 0 ? "（例假／國定假日取高者時照選中的分段歸格）" : ""}；個別申請轉補休的時數從最低倍率段先扣、不計錢。` +
+    (compTimeDays.length > 0 ? `${compTimeDays.join("、")}整天轉補休，不計入這一格。` : "") +
     (slot === 2 ? "三格各自四捨五入到元以下兩位，與薪資單加班費的尾差放在這一格，三格合計＝薪資單加班費。" : "")
 
   return {
@@ -260,13 +288,11 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     lastOut: "迄：當天最後一張下班卡的時間（跨午夜時是隔天的時間）。",
     workedHours: `時數：上班卡到下班卡的在班時間，扣午休（未排班工作日預設 ${lunchText} 的重疊部分；有排班依班表午休；休息日／例假／國定假日未排班不扣午休）與打卡的休息段。${flexText}。`,
     late: `遲到：應上班時間（班表上班時間；彈性上班為 ${flex ? flex.startUntil : "—"}）到第一張上班卡（秒數捨去）之間的分鐘，已核准請假與午休時段不算。`,
-    earlyLeave: "早退：最後一張下班卡到應下班時間之間的分鐘（只算平日；彈性上班的應下班＝上班時間＋應做工時＋午休重疊），已核准請假與午休時段不算。",
     leave: "請假：當天已核准假單覆蓋的時數，後面列出假別。",
     otTier1: `${tierNote(0)}${pipelineText}${choiceTexts.length > 0 ? choiceTexts.join("；") + "。" : ""}`,
     otTier2: tierNote(1),
     otTier3: tierNote(2),
     beyondCap: `超額（另計）：${capText}`,
-    holidayWork: "國定假日：國定假日當天的工時（出勤表列印用）。",
     dinner: `晚餐：${mealText}（從加班分鐘扣）。`,
     anomalies:
       `異常：系統自動檢查缺卡、遲到、早退、單日加班超過 ${h(dailyCapH)} 小時、單日總工時超過 12 小時、` +
@@ -279,7 +305,7 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     leaveTotal: "請假合計：逐日請假時數加總，依假別分列。",
     otTotal: `加班合計：三欄（${labels.join("／")}）各自加總；總計＝逐日有效加班分鐘（人工覆寫後的值）加總。例假／國定假日選中分段計價時，三欄合計可能小於總計（保底時數不分欄）。`,
     beyondCapTotal: `超額（另行給付）：${capText}`,
-    monthlyAlert: `月累計加班警示：當月延長工時（例假不計；國定假日、特休出勤只計 ${h(regularH)} 小時以外）累計達 36／40／46 小時時顯示對應等級。`,
+    monthlyAlert: `月累計加班警示：當月延長工時（例假不計；國定假日、特休出勤只計 ${h(regularH)} 小時以外）累計達 ${alertHours.map(h).join("／")} 小時時顯示對應等級（與異常欄的月加班提醒同一組門檻${alertHours.some((t) => t >= 46) ? "；46 小時＝勞基法單月上限" : ""}）。`,
     otPayTier1: payTierNote(0),
     otPayTier2: payTierNote(1),
     otPayTier3: payTierNote(2),

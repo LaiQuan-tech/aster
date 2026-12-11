@@ -165,10 +165,12 @@ export function sheetActions(status: SheetStatus): { approve: boolean; return: b
   };
 }
 
-/** 加班累計警示的字色（36／40／46 小時門檻）。 */
+/** 加班累計警示的字色（值＝已達的門檻小時數，門檻來自規則，預設 36／40／46）。 */
 export function otAlertClass(alert: SheetListItem["overtimeMonthlyAlert"]): string {
-  if (alert === "46") return "text-red-700 font-semibold";
-  if (alert === "40") return "text-orange-600 font-semibold";
-  if (alert === "36") return "text-amber-600 font-semibold";
+  if (alert === "none") return "text-gray-500";
+  const hours = Number(alert);
+  if (hours >= 46) return "text-red-700 font-semibold";
+  if (hours >= 40) return "text-orange-600 font-semibold";
+  if (hours > 0) return "text-amber-600 font-semibold";
   return "text-gray-500";
 }
