@@ -80,6 +80,19 @@ const KINDS: ReadonlySet<string> = new Set([
   "paternity",
 ]);
 
+
+/**
+ * 喪假名稱看得出哪一種親屬關係 → 8／6／3；泛用「喪假」（看不出來）→ null。
+ * 法定假別一鍵補齊（API statutory-leave-presets）用同一套判斷：null 的泛用喪假視為三項都已存在、不再新增；
+ * 上限提醒對泛用喪假用最寬的 8 日（只提醒、不擋）。
+ */
+export function bereavementDaysOfName(name: string): 8 | 6 | 3 | null {
+  if (!/喪假/.test(name)) return null
+  if (/曾祖|兄弟|姊妹|姐妹|(^|[^0-9])3\s*日|三日/.test(name)) return 3
+  if (/祖父母|子女|配偶之父母|(^|[^0-9])6\s*日|六日/.test(name)) return 6
+  if (/父母|配偶|(^|[^0-9])8\s*日|八日/.test(name)) return 8
+  return null
+}
 /** 假別 → 法定額度種類；不是這四種 → null（規則見檔頭「假別判斷」）。 */
 export function statutoryCapKindOf(
   type:
@@ -99,11 +112,7 @@ export function statutoryCapKindOf(
   if (/婚假/.test(name) || /^marriage(_leave)?$/i.test(code)) return "marriage";
   const bereavementCode = /^bereavement_([863])$/i.exec(code);
   if (bereavementCode) return `bereavement_${bereavementCode[1]}` as StatutoryCapKind;
-  if (/喪假/.test(name)) {
-    if (/曾祖|兄弟|姊妹|姐妹|(^|[^0-9])3日|三日/.test(name)) return "bereavement_3";
-    if (/祖父母|子女|配偶之父母|(^|[^0-9])6日|六日/.test(name)) return "bereavement_6";
-    return "bereavement_8";
-  }
+  if (/喪假/.test(name)) return `bereavement_${bereavementDaysOfName(name) ?? 8}` as StatutoryCapKind
   if (/陪產/.test(name) || /^paternity(_leave)?$/i.test(code)) return "paternity";
   if (/^產檢/.test(name) || /^prenatal(_leave)?$/i.test(code)) return "prenatal";
   return null;

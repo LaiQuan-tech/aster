@@ -399,6 +399,10 @@ export interface PayrollInputs {
    * 只收需要覆寫的人；沒有的人用 deductRateByCode。
    */
   deductRateByEmployee?: Map<string, Map<string, number>>
+  /** 本期有產假類假單、但讀不到到職日（沒填或欄位不存在）的員工：無法判斷年資 → 照給，薪資執行 warnings 提醒。 */
+  maternityHireDateMissing?: string[]
+  /** 假別 code → 中文名稱（薪資單明細「請假扣款(…)」「給薪假工資(…)」顯示用）。 */
+  leaveNameByCode?: Map<string, string>
   /** 健保眷屬人數：有直接輸入值（employees.nhi_dependents_override）用它，否則明細 insured=true 的筆數。 */
   dependentsByEmployee: Map<string, number>
   /** 本期加在實發的非所得項：已核銷實報實銷 ＋ 預支差額為正（公司補給員工）。 */
@@ -477,7 +481,10 @@ export async function loadPayrollInputs(
   // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
   // （NULL 時 paid→0、unpaid→1）。
   const deductRateByCode = await loadDeductRateByCode(tenantId)
-  const deductRateByEmployee = await loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateByCode)
+  const maternity = await loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateByCode)
+  const deductRateByEmployee = maternity.overrides
+  const maternityHireDateMissing = maternity.hireDateMissing
+  const leaveNameByCode = maternity.nameByCode
 
   // --- 健保眷屬人數（僅計 insured = true）--------------------------------
   // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
@@ -578,6 +585,8 @@ export async function loadPayrollInputs(
     salaryByEmployee,
     deductRateByCode,
     deductRateByEmployee,
+    maternityHireDateMissing,
+    leaveNameByCode,
     dependentsByEmployee,
     expensesByEmployee,
     allowancesByEmployee,
@@ -597,22 +606,17 @@ async function loadMaternityDeductOverrides(
   period: string,
   scopeIds: string[],
   deductRateByCode: Map<string, number>,
-): Promise<Map<string, Map<string, number>>> {
+): Promise<{ overrides: Map<string, Map<string, number>>; hireDateMissing: string[]; nameByCode: Map<string, string> }> {
   const out = new Map<string, Map<string, number>>()
+  const hireDateMissing: string[] = []
+  const nameByCode = new Map<string, string>()
+  const done = () => ({ overrides: out, hireDateMissing, nameByCode })
   const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId)
   if (ltErr) throw new Error(`loadPayrollInputs (maternity leave types): ${ltErr.message}`)
+  for (const t of (ltData ?? []) as Array<{ code: string; name: string }>) if (t.code && t.name) nameByCode.set(t.code, t.name)
   const maternityTypes = ((ltData ?? []) as Array<{ id: string; code: string; name: string }>).filter((t) => isMaternityLeaveType(t))
   const maternityCodes = new Set(maternityTypes.map((t) => t.code))
-  if (maternityCodes.size === 0 || scopeIds.length === 0) return out
-  const { data: empData, error: empErr } = await supabaseAdmin
-    .from("employees")
-    .select("id, hire_date")
-    .eq("tenant_id", tenantId)
-    .in("id", scopeIds)
-  if (empErr) {
-    if (isMissingColumnError(empErr)) return out
-    throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
-  }
+  if (maternityCodes.size === 0 || scopeIds.length === 0) return done()
   const [y, m] = period.split("-").map(Number)
   const lastDay = `${period}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, "0")}`
   const nextFirst = m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`
@@ -636,12 +640,27 @@ async function loadMaternityDeductOverrides(
       if (!prev || d < prev) startByEmployee.set(r.employee_id, d)
     }
   }
+  const { data: empData, error: empErr } = await supabaseAdmin
+    .from("employees")
+    .select("id, hire_date")
+    .eq("tenant_id", tenantId)
+    .in("id", scopeIds)
+  if (empErr) {
+    // hire_date 欄位不存在（42703）：無法判斷年資 → 照給，並提醒本期有產假的人（warnings maternity_hire_date_missing）。
+    if (isMissingColumnError(empErr)) return { overrides: out, hireDateMissing: [...startByEmployee.keys()], nameByCode }
+    throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
+  }
   for (const e of (empData ?? []) as Array<{ id: string; hire_date: string | null }>) {
+    if (!e.hire_date) {
+      // 沒填到職日：無法判斷是否未滿 6 個月 → 照給；本期有產假單的人列入提醒。
+      if (startByEmployee.has(e.id)) hireDateMissing.push(e.id)
+      continue
+    }
     const asOf = startByEmployee.get(e.id) ?? lastDay
     const rates = deductRatesForEmployee(deductRateByCode, maternityCodes, e.hire_date, asOf)
     if (rates !== deductRateByCode) out.set(e.id, rates)
   }
-  return out
+  return done()
 }
 
 /** One employee's engine-ready inputs (the attendance-sheet money preview). */
@@ -663,6 +682,8 @@ export interface EmployeePayrollInputs {
   features: EmployeeFeatures | null
   /** 本期有效的固定津貼（試算與薪資執行用同一份）。 */
   fixedAllowances?: FixedAllowanceInput[]
+  /** 假別 code → 中文名稱（明細顯示用）。 */
+  leaveNameByCode?: Map<string, string>
 }
 
 export async function buildPayrollInputs(
@@ -690,7 +711,22 @@ export async function buildPayrollInputs(
     adjustments: batch.adjustmentsByEmployee.get(employeeId) ?? [],
     features: batch.featuresByEmployee?.get(employeeId) ?? null,
     fixedAllowances: batch.fixedAllowancesByEmployee?.get(employeeId) ?? [],
+    leaveNameByCode: batch.leaveNameByCode,
   }
+}
+
+/**
+ * 薪資單明細的「請假扣款(code)」「給薪假工資(code)」改顯示假別中文名稱（2026-12-11 驗收）。就地改 lines 的 label；
+ * 對不到名稱（特殊假日、已刪的假別）保留原字。
+ */
+export function relabelLeaveLines<T extends { lines: Array<{ label: string }> }>(breakdown: T, nameByCode: Map<string, string> | undefined): T {
+  if (!nameByCode || nameByCode.size === 0) return breakdown
+  for (const line of breakdown.lines) {
+    const m = /^(請假扣款|給薪假工資)\((.+)\)$/.exec(line.label)
+    const name = m ? nameByCode.get(m[2]!) : undefined
+    if (m && name) line.label = `${m[1]}(${name})`
+  }
+  return breakdown
 }
 
 /** Convenience: run the engine on one employee's inputs (throws like computePayslip). */
@@ -700,8 +736,11 @@ export function computeFromInputs(
 ): ReturnType<typeof computePayslip> | null {
   if (!inputs.salary) return null
   const policy = applyNightPolicy(inputs.features, days, inputs.rules)
-  return computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
-    fixedAllowances: inputs.fixedAllowances ?? [],
-    period: inputs.period,
-  })
+  return relabelLeaveLines(
+    computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
+      fixedAllowances: inputs.fixedAllowances ?? [],
+      period: inputs.period,
+    }),
+    inputs.leaveNameByCode,
+  )
 }

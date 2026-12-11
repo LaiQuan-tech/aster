@@ -33,6 +33,7 @@ import {
 import {
   loadAttendanceDays,
   loadPayrollInputs,
+  relabelLeaveLines,
   toAttendanceDay,
   toSalaryStructure,
 } from "../services/payroll-inputs.js"
@@ -351,7 +352,19 @@ payrollRouter.post(
       const missingPensionWage: string[] = []
       const rows: Array<Record<string, unknown>> = []
       let adjustmentCount = 0 // 這次併進薪資單的一次性加減項（前期更正）筆數，回給畫面核對
-      const negativeNetWarnings: Array<{ employeeId: string; code: "negative_net" | "unknown_leave_type"; message: string }> = []
+      const negativeNetWarnings: Array<{
+        employeeId: string
+        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing"
+        message: string
+      }> = []
+      // 產假年資（2026-12-11 驗收）：本期有產假單但沒有到職日 → 無法判斷是否未滿 6 個月，照給並提醒 HR 補到職日。
+      for (const id of inputs.maternityHireDateMissing ?? []) {
+        negativeNetWarnings.push({
+          employeeId: id,
+          code: "maternity_hire_date_missing",
+          message: "本期有產假／流產假，但員工資料沒有到職日：無法判斷是否到職未滿 6 個月（未滿應減半），已先照全薪計，請補到職日後重算",
+        })
+      }
       const now = new Date().toISOString()
       for (const sal of salaries) {
         if (finalized.has(sal.employee_id)) {
@@ -405,6 +418,8 @@ payrollRouter.post(
           skippedDetails.push({ employeeId: sal.employee_id, reason: "hourly_wage_missing" })
           continue
         }
+        // 明細「請假扣款(code)」「給薪假工資(code)」改顯示假別中文名稱（2026-12-11 驗收）。
+        relabelLeaveLines(breakdown, inputs.leaveNameByCode)
         adjustmentCount += breakdown.adjustments?.length ?? 0
         if (breakdown.pensionWageMissing) missingPensionWage.push(sal.employee_id)
         // 實發為負（例如扣回比當月薪資還大）：薪資單照算，但提醒 HR 確認金額。

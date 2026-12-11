@@ -135,3 +135,35 @@ describe("MCP 分級：一鍵補齊法定假別", () => {
     expect(dangerOf("GET", "/leave-types/statutory-presets")).toBeNull()
   })
 })
+
+describe("既有假別比對放寬與疑似重複（2026-12-11 第二次驗收）", () => {
+  const T = (code: string, name: string) => ({ id: `t-${code}`, code, name, paid: true, deduct_rate: null })
+  it("泛用「喪假」視為三項喪假都已存在，不新增 bereavement_8/6/3，預覽附註保留", () => {
+    const plan = planStatutoryPresets([T("funeral", "喪假")])
+    const b = plan.filter((i) => /^bereavement_/.test(i.code))
+    expect(b.every((i) => i.existing?.code === "funeral" && i.suspectedDuplicate)).toBe(true)
+    expect(b[0]!.note).toBe("既有「喪假」將保留，如需分 8/6/3 日請自行改名或停用")
+    expect(presetRowsToInsert("tenant", [T("funeral", "喪假")], undefined, false).some((r) => /^bereavement_/.test(String(r.code)))).toBe(false)
+  })
+  it("寫了親屬關係的喪假只對應到該項；上限判斷用同一套規則", () => {
+    const plan = planStatutoryPresets([T("funeral_gp", "喪假（祖父母）")])
+    expect(plan.find((i) => i.code === "bereavement_6")?.existing?.code).toBe("funeral_gp")
+    expect(plan.find((i) => i.code === "bereavement_8")?.existing).toBeNull()
+    expect(plan.find((i) => i.code === "bereavement_3")?.existing).toBeNull()
+    expect(statutoryCapKindOf({ code: "funeral_gp", name: "喪假（祖父母）" })).toBe("bereavement_6")
+    expect(statutoryCapKindOf({ code: "funeral", name: "喪假" })).toBe("bereavement_8")
+  })
+  it("特休比對年假／annual／pto；病假(半薪) 視為病假；皆列疑似重複", () => {
+    const plan = planStatutoryPresets([T("leave_y", "年假"), T("pto", "Paid time off"), T("sick_half", "病假(半薪)")])
+    const annual = plan.find((i) => i.code === "annual")!
+    expect(annual.existing?.code).toBe("leave_y")
+    expect(annual.suspectedDuplicate).toBe(true)
+    expect(planStatutoryPresets([T("pto", "PTO")]).find((i) => i.code === "annual")?.existing?.code).toBe("pto")
+    const sick = plan.find((i) => i.code === "sick")!
+    expect(sick.existing?.code).toBe("sick_half")
+    expect(sick.suspectedDuplicate).toBe(true)
+  })
+  it("同 code 的既有假別不算疑似重複", () => {
+    expect(planStatutoryPresets(EXISTING).some((i) => i.suspectedDuplicate)).toBe(false)
+  })
+})

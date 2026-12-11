@@ -23,6 +23,8 @@
  *   • 公傷病假：勞基法 §59 雇主按原領工資補償 → 0（不扣薪）。
  */
 
+import { bereavementDaysOfName } from "./statutory-leave-cap.js"
+
 export interface StatutoryLeavePreset {
   code: string
   name: string
@@ -54,7 +56,7 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     statutoryKind: null,
     rule: "依年資 3～30 日，工資照給；年度終結未休發給工資",
     law: "勞基法 §38",
-    matches: (n, c) => /^特休|特別休假/.test(n) || /^annual(_leave)?$/i.test(c),
+    matches: (n, c) => /^特休|特別休假|年假/.test(n) || /^(annual(_leave)?|pto)$/i.test(c),
   },
   {
     code: "sick",
@@ -66,7 +68,7 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     statutoryKind: "sick",
     rule: "未住院一年 30 日；住院二年內合計 1 年；一年內 30 日內工資折半",
     law: "勞工請假規則 §4",
-    matches: (n, c) => /^(普通)?(傷)?病假$/.test(n) || /^sick$/i.test(c),
+    matches: (n, c) => /^(普通)?(傷)?病假/.test(n) || /^sick$/i.test(c),
   },
   {
     code: "menstrual",
@@ -126,7 +128,7 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     statutoryKind: null,
     rule: "8 日，工資照給",
     law: "勞工請假規則 §3 第 1 款",
-    matches: (n, c) => /^bereavement_8$/i.test(c) || (/喪假/.test(n) && /8\s*日|八日/.test(n)),
+    matches: (n, c) => /^bereavement_8$/i.test(c) || bereavementDaysOfName(n) === 8,
   },
   {
     code: "bereavement_6",
@@ -138,7 +140,7 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     statutoryKind: null,
     rule: "6 日，工資照給",
     law: "勞工請假規則 §3 第 2 款",
-    matches: (n, c) => /^bereavement_6$/i.test(c) || (/喪假/.test(n) && /6\s*日|六日/.test(n)),
+    matches: (n, c) => /^bereavement_6$/i.test(c) || bereavementDaysOfName(n) === 6,
   },
   {
     code: "bereavement_3",
@@ -150,7 +152,7 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     statutoryKind: null,
     rule: "3 日，工資照給",
     law: "勞工請假規則 §3 第 3 款",
-    matches: (n, c) => /^bereavement_3$/i.test(c) || (/喪假/.test(n) && /3\s*日|三日/.test(n)),
+    matches: (n, c) => /^bereavement_3$/i.test(c) || bereavementDaysOfName(n) === 3,
   },
   {
     code: "official",
@@ -281,6 +283,10 @@ export interface PresetPlanItem {
   law: string
   /** 已存在 → 既有假別的 id／名稱（不新增、不覆寫）。 */
   existing: { id: string; code: string; name: string } | null
+  /** 既有假別是用「名稱／代碼相近」比對到的（不是同 code、同名）→ 預覽列為「疑似重複」，請業主確認。 */
+  suspectedDuplicate?: boolean
+  /** 預覽附註（例如既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
+  note?: string
 }
 
 /** 既有假別的扣薪比例與法定給薪不符（只回報，不改；交給業主在 UI 改）。 */
@@ -304,18 +310,54 @@ export function effectiveRate(t: ExistingLeaveTypeLike): number {
   return t.paid === false ? 1 : 0
 }
 
-function findExisting(preset: StatutoryLeavePreset, existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
+const isBereavementPreset = (code: string) => /^bereavement_[863]$/.test(code)
+
+/** 名稱含「喪假」、但看不出是哪一種親屬關係（8/6/3 日）的既有假別，例如公司自建的「喪假」。 */
+function genericBereavement(existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
+  return (
+    existing.find((t) => {
+      const n = norm(t.name)
+      return /喪假/.test(n) && !/^bereavement_[863]$/i.test(t.code.trim()) && bereavementDaysOfName(n) === null
+    }) ?? null
+  )
+}
+
+interface ExistingHit {
+  type: ExistingLeaveTypeLike
+  /** 用名稱／代碼相近比對到（不是同 code、同名）。 */
+  fuzzy: boolean
+  note?: string
+}
+
+function findExistingHit(preset: StatutoryLeavePreset, existing: readonly ExistingLeaveTypeLike[]): ExistingHit | null {
   const byCode = existing.find((t) => t.code.trim().toLowerCase() === preset.code)
-  if (byCode) return byCode
+  if (byCode) return { type: byCode, fuzzy: false }
   const byName = existing.find((t) => norm(t.name) === norm(preset.name))
-  if (byName) return byName
-  return existing.find((t) => preset.matches(norm(t.name), t.code.trim())) ?? null
+  if (byName) return { type: byName, fuzzy: false }
+  const similar = existing.find((t) => preset.matches(norm(t.name), t.code.trim()))
+  if (similar) return { type: similar, fuzzy: true }
+  // 泛用「喪假」：視為三項喪假都已存在（保留既有、不再新增 8/6/3 日三項）。
+  if (isBereavementPreset(preset.code)) {
+    const generic = genericBereavement(existing)
+    if (generic) {
+      return {
+        type: generic,
+        fuzzy: true,
+        note: `既有「${generic.name}」將保留，如需分 8/6/3 日請自行改名或停用`,
+      }
+    }
+  }
+  return null
+}
+
+function findExisting(preset: StatutoryLeavePreset, existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
+  return findExistingHit(preset, existing)?.type ?? null
 }
 
 /** 預覽：每個法定假別是否已存在；existing＝null 的就是按下確認後會新增的。 */
 export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[]): PresetPlanItem[] {
   return STATUTORY_LEAVE_PRESETS.map((p) => {
-    const hit = findExisting(p, existing)
+    const hit = findExistingHit(p, existing)
     return {
       code: p.code,
       name: p.name,
@@ -325,7 +367,9 @@ export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[])
       requiresAttachment: p.requiresAttachment,
       rule: p.rule,
       law: p.law,
-      existing: hit ? { id: hit.id, code: hit.code, name: hit.name } : null,
+      existing: hit ? { id: hit.type.id, code: hit.type.code, name: hit.type.name } : null,
+      ...(hit?.fuzzy ? { suspectedDuplicate: true } : {}),
+      ...(hit?.note ? { note: hit.note } : {}),
     }
   })
 }

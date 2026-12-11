@@ -100,3 +100,18 @@ describe("時薪制給薪假：不重複給付（2026-12-11 驗收）", () => {
     expect(slip.hourlyLeavePay).toBe(800);
   });
 });
+
+describe("P7 時薪制勞退基數含給薪假工資（2026-12-11 驗收）", () => {
+  it("上班 10 天＋喪假 8 天 與 上班 18 天 的勞退基數相同", () => {
+    const pRules = parseRuleConfig({ ...rules, pension: { employerRate: 0.06 } });
+    const dates = Array.from({ length: 18 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+    const worked = dates.map((d) => day(d, 480));
+    const mixed = dates.map((d, i) => (i < 10 ? day(d, 480) : day(d, 0, [{ code: "bereavement_8", minutes: 480, deductRate: 0 }])));
+    const a = computePayslip(worked, hourly, pRules, 0, 0, [], { period: "2026-12" });
+    const b = computePayslip(mixed, hourly, pRules, 0, 0, [], { period: "2026-12" });
+    expect(b.gross).toBe(a.gross);
+    expect(a.pensionWage).toBeGreaterThan(0);
+    expect(b.pensionWage).toBe(a.pensionWage);
+    expect(b.employerPension).toBe(a.employerPension);
+  });
+});

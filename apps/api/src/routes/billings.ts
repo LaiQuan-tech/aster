@@ -278,8 +278,17 @@ async function refreshStaleBilling(
     res.status(409).json(invoicedChangeConflictBody(plan.changes))
     return null
   }
-  await recomputeBillings(tenantId, row.project_id, { allowInvoicedIds: covered ? plan.changes.map((c) => c.billingId) : [] })
+  const allowed = covered ? plan.changes : []
+  const skipped = await recomputeBillings(tenantId, row.project_id, { allowInvoicedIds: allowed.map((c) => c.billingId) })
   if (covered && ack.reason) await recordInvoicedChanges(tenantId, plan.changes, ack.reason, actorEmpId, `${context}（確認已開票期別金額變動）`)
+  // 重算時有已開票期別被跳過（預測之後才開票、未經確認）→ 競態檢查：已重算的部分無法回滾，回 409 committed 讓使用者重新整理後再確認（2026-12-11 驗收）。
+  if (skipped.length > 0) {
+    const raced = await verifyInvoicedAfterWrite(tenantId, row.project_id, plan, allowed, actorEmpId, context)
+    if (raced.length > 0) {
+      res.status(409).json(invoicedRaceBody(raced))
+      return null
+    }
+  }
   const { data, error } = await supabaseAdmin
     .from("project_billings")
     .select(BILLING_COLS)

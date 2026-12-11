@@ -826,7 +826,8 @@ export function computePayslip(
   // 勞退:雇主提撥與勞工自提同一個基數 (月提繳工資);不適用新制 → 都 0。
   const pensionNewSystem = salary.pensionNewSystem !== false;
   const pension = pensionNewSystem
-    ? resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: base })
+    ? // 時薪制給薪假工資也是當月工資 (2026-12-11 驗收):勞退自動算的基數 = 本俸 + 給薪假工資 (月薪制不受影響)。
+      resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: base + hourlyLeavePay })
     : null;
   const pensionWage = pension?.wage ?? 0;
   // 勞工自提基數 (rules.pension.selfContribBase;省略 = 月提繳工資)。

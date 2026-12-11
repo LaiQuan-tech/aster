@@ -15,6 +15,13 @@ import {
   type DeductRateIssue,
   type StatutoryPresetItem,
 } from "@/lib/admin-api";
+import { friendlyError } from "@/lib/attendance-sheets-api";
+
+/** API 錯誤轉中文（friendlyError 對照表；認不出來的英文代碼一律用中文 fallback，不把代碼丟給業主）。 */
+function presetErrorText(err: unknown, fallback: string): string {
+  const text = friendlyError(err, fallback);
+  return /[\u4e00-\u9fff]/.test(text) ? text : fallback;
+}
 
 const payText = (rate: number) => (rate <= 0 ? "全薪" : rate >= 1 ? "不給薪" : rate === 0.5 ? "半薪" : `扣 ${rate}`);
 
@@ -38,7 +45,7 @@ export function StatutoryPresetsCard({ onApplied }: { onApplied: () => void | Pr
       setItems(res.items);
       setIssues(res.deductRateIssues);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "讀取法定假別失敗");
+      setError(presetErrorText(err, "讀取法定假別失敗，請稍後再試"));
     } finally {
       setLoading(false);
     }
@@ -54,7 +61,7 @@ export function StatutoryPresetsCard({ onApplied }: { onApplied: () => void | Pr
       setItems(null);
       await onApplied();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "新增法定假別失敗");
+      setError(presetErrorText(err, "新增法定假別失敗，請稍後再試；已存在的假別不會被修改"));
     } finally {
       setApplying(false);
     }
@@ -111,6 +118,22 @@ export function StatutoryPresetsCard({ onApplied }: { onApplied: () => void | Pr
                     取消
                   </Button>
                 </div>
+              </div>
+            )}
+            {existing.some((i) => i.suspectedDuplicate) && (
+              <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <p className="font-medium">疑似重複（名稱相近，視為已存在、不新增；如果其實是不同假別，請先改名再按一次）：</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {[
+                    ...new Set(
+                      existing
+                        .filter((i) => i.suspectedDuplicate)
+                        .map((i) => i.note ?? `法定「${i.name}」↔ 既有「${i.existing?.name ?? ""}」`),
+                    ),
+                  ].map((text) => (
+                    <li key={text}>{text}</li>
+                  ))}
+                </ul>
               </div>
             )}
             {existing.length > 0 && (

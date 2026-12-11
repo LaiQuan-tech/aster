@@ -17,3 +17,14 @@ describe("ESS 法定假別說明", () => {
     expect(isBereavementLeaveType({ code: "annual", name: "特休" })).toBe(false);
   });
 });
+
+describe("ESS 說明依假別實際扣薪比例組字（2026-12-11 驗收）", () => {
+  it("婚假設 0 → 工資照給；公司改成 0.5 → 工資減半；沒設比例且不支薪 → 不給薪", () => {
+    expect(statutoryLeaveHint({ code: "marriage", name: "婚假", deduct_rate: "0.00" })?.text).toContain("工資照給");
+    expect(statutoryLeaveHint({ code: "marriage", name: "婚假", deduct_rate: "0.50" })?.text).toContain("工資減半");
+    expect(statutoryLeaveHint({ code: "official", name: "公假", deduct_rate: null, paid: false })?.text).toContain("不給薪");
+  });
+  it("讀不到扣薪設定時用法定說法", () => {
+    expect(statutoryLeaveHint({ code: "sick", name: "病假(半薪)" })?.text).toContain("30 日內工資減半");
+  });
+});

@@ -151,8 +151,8 @@ describe("POST /payroll/run — 時薪制給薪假不重複給付", () => {
     const b = bd(PT)
     // 婚假 12/02 整天 1600 ＋ 12/04 只補 4 小時 800；特休日出勤 0；假別不明 0
     expect(b.hourlyLeavePay).toBe(2400)
-    expect(b.lines.find((l: { label: string }) => l.label === "給薪假工資(marriage)")?.amount).toBe(2400)
-    expect(b.lines.some((l: { label: string }) => l.label === "給薪假工資(annual)")).toBe(false)
+    expect(b.lines.find((l: { label: string }) => l.label === "給薪假工資(婚假)")?.amount).toBe(2400)
+    expect(b.lines.some((l: { label: string }) => l.label === "給薪假工資(特休)")).toBe(false)
     expect(b.unknownLeaveCodes).toEqual(["unspecified"])
     expect(res.body.warnings).toEqual(
       expect.arrayContaining([expect.objectContaining({ employeeId: PT, code: "unknown_leave_type" })]),
@@ -209,5 +209,19 @@ describe("POST /payroll/run — 產假年資未滿 6 個月減半（以產假起
     const res = await runPayroll(MOM)
     expect(res.status, JSON.stringify(res.body)).toBe(201)
     expect(bd(MOM).leaveDeduction).toBe(0)
+  })
+
+  it("沒有到職日 → 照給，warnings 帶 maternity_hire_date_missing（2026-12-11 第二次驗收）", async () => {
+    fake.db.employees = fake.db.employees!.map((e) => (e.id === MOM ? { ...e, hire_date: null } : e))
+    fake.db.leave_requests = [
+      { id: "lr-3", tenant_id: TENANT_ID, employee_id: MOM, kind: "leave", leave_type_id: "lt-maternity", status: "approved", deleted_at: null, start_at: "2026-12-01T00:00:00+08:00", end_at: "2027-01-25T23:59:59+08:00" },
+    ]
+    fake.db.attendance_days = [maternityDay("2026-12-01")]
+    const res = await runPayroll(MOM)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(bd(MOM).leaveDeduction).toBe(0)
+    expect(res.body.warnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ employeeId: MOM, code: "maternity_hire_date_missing" })]),
+    )
   })
 })

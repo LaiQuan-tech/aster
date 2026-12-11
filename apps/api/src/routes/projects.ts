@@ -270,7 +270,7 @@ const createSchema = z.object({
   primaryContract: primaryContractSchema.nullish(),
   /**
    * 訂單類型（2026-12-10，比照申請單編輯頁「訂單」格）：省略＝contract（舊行為：金額建成主合約）。
-   * quotation＝金額記成報價單（is_primary=false、不課印花稅）；不建主合約，付款階段不依 % 試算（分母只認合約）。
+   * quotation＝金額記成報價單（is_primary=false、不課印花稅）；不建主合約。付款階段仍依 % 試算（2026-12-11 起沒有合約時分母用最新報價單金額）。
    */
   contractDocType: z.enum(["contract", "quotation"]).optional(),
   /** 審迄還款（技師公會代墊；projects.guild_repayment_note，migration 0077）。 */

@@ -901,6 +901,10 @@ export interface StatutoryPresetItem {
   law: string;
   /** 已存在的假別（不新增、不覆寫）；null＝確認後會新增。 */
   existing: { id: string; code: string; name: string } | null;
+  /** 名稱／代碼相近比對到的既有假別（預覽列「疑似重複」）。 */
+  suspectedDuplicate?: boolean;
+  /** 預覽附註（例：既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
+  note?: string;
 }
 
 export interface DeductRateIssue {
@@ -1435,8 +1439,9 @@ export interface PayrollRunWarning {
    * late_reports_undecided：這人本期有遲到說明老闆還沒決定（視為影響全勤）。
    * negative_net：實發為負數（例如前期更正的扣回比當月薪資還大），薪資單照算，請 HR 確認金額。
    * unknown_leave_type：時薪制有假別代碼查不到的請假（2026-12-11），以不給薪計，請 HR 確認假別。
+   * maternity_hire_date_missing：本期有產假但沒有到職日，無法判斷年資未滿 6 個月減半，先照全薪計。
    */
-  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type";
+  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing";
   count: number;
   message: string;
 }
