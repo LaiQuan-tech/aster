@@ -37,6 +37,8 @@ export const STATUS_ERRORS: Record<string, string> = {
   not_billed: "這期還沒標記請款。",
   forbidden_contract_content: "合約內容／說明只有該案經理、承辦與 HR 能填寫。",
   primary_contract_requires_main_endpoint: "主合約要在申請單的「銷售金額（未稅）」格修改（或到下方「合約與報價單」改主合約），不能用一般合約的方式改。",
+  stamp_duty_paid: "這份合約已登記貼印花稅，不能直接改成報價單；請先到下方「合約與報價單」處理。",
+  not_a_contract: "這份文件不是合約書，不能「改成報價單」；請重新整理後再操作。",
   already_deleted: "這份合約／報價單已經被作廢或刪除，請重新整理後再操作。",
   reason_required: "這個動作要填理由，請填寫後再存。",
   already_received: "這期已經登記入帳過了（可能別人剛存過），請重新整理確認。",

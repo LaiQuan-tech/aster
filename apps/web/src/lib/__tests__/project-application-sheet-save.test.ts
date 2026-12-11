@@ -8,6 +8,7 @@ import {
   salesAmounts,
   stageRowKey,
   moveStageRow,
+  quotationNotLatestHint,
   type ApplicationSheetDraft,
 } from "../project-application-sheet"
 import {
@@ -31,7 +32,7 @@ import type { Contract } from "../projects-api"
 // 後端尾差規則本尊（純函式、無 import）：前端預警要跟它算出的結果一致。
 import { computeInstallments } from "../../../../api/src/services/billing-schedule"
 // 後端分母規則本尊（summarizeContracts：主約＋追加減／報價單＋追加減／只有報價單＝null）。
-import { summarizeContracts } from "../../../../api/src/services/project-money"
+import { summarizeContracts, switchQuotationSignedOn } from "../../../../api/src/services/project-money"
 import type { BillingExt, Client, InstallmentInputExt, ProjectDetail, ProjectMoney, Subcontract } from "../projects-ext-api"
 
 /* 假資料：與任何真實客戶、廠商、金額無關。 */
@@ -1154,11 +1155,13 @@ describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
     expect(plan.errors).toEqual([])
     expect(plan.contract).toMatchObject({ kind: "switch", voidId: "k1", from: "contract", to: "quotation", reason: "業主尚未用印，先回報價單" })
     expect(plan.warnings.join()).toContain("不再依合約金額")
-    const voidContract = vi.fn(async () => { api.calls.push("void") })
-    const api = fakeApi({ voidContract })
+    // 單一端點（2026-12-11）：後端一個請求建報價單＋作廢合約，主約也可以、失敗會撤銷剛建的報價單。
+    const switchToQuotation = vi.fn(async () => { api.calls.push("switch") })
+    const api = fakeApi({ switchToQuotation })
     const res = await runApplicationSheetSave(plan, draft, api)
-    expect(api.calls.slice(0, 2)).toEqual(["quotation-create", "void"])
-    expect(voidContract).toHaveBeenCalledWith("k1", "業主尚未用印，先回報價單")
+    expect(api.calls[0]).toBe("switch")
+    expect(api.calls).not.toContain("quotation-create")
+    expect(switchToQuotation).toHaveBeenCalledWith("k1", { reason: "業主尚未用印，先回報價單", amount: (plan.contract as { amount: number | null }).amount })
     expect(res.residual).toMatchObject({ orderDocType: "", orderSwitchReason: "" })
   })
 
@@ -1168,11 +1171,11 @@ describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
     const plan = applicationSheetPlan(ctx, draft)
     expect(plan.errors).toEqual([])
     expect(plan.contract).toMatchObject({ kind: "main", created: true })
-    const voidContract = vi.fn(async () => {})
-    const api = fakeApi({ voidContract })
+    const switchToQuotation = vi.fn(async () => {})
+    const api = fakeApi({ switchToQuotation })
     await runApplicationSheetSave(plan, draft, api)
     expect(api.calls[0]).toBe("main")
-    expect(voidContract).not.toHaveBeenCalled()
+    expect(switchToQuotation).not.toHaveBeenCalled()
   })
 
   it("已登記貼印花稅的合約不能直接改成報價單", () => {
@@ -1532,8 +1535,14 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
       const primary = list.find((c) => c.docType === "contract" && c.isPrimary)
       list = primary ? list.map((c) => (c === primary ? { ...c, amount: step.amount } : c)) : [...list, fakeContract({ id: "new-main", docType: "contract", isPrimary: true, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
     } else if (step.kind === "quotation-update") list = list.map((c) => (c.id === step.id ? { ...c, amount: step.amount } : c))
-    else if (step.kind === "quotation-create") list = [...list, fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
-    else if (step.kind === "switch") list = [...list.filter((c) => c.id !== step.voidId), fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
+    // 跟真實 API 一樣：申請單建報價單（POST /projects/:id/contracts）不帶簽訂日；
+    // 合約書改報價單（POST /contracts/:id/switch-to-quotation）簽訂日＝switchQuotationSignedOn（後端同一個函式）。
+    else if (step.kind === "quotation-create") list = [...list, fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, signedOn: null, createdAt: "2026-12-31T00:00:00Z" })]
+    else if (step.kind === "switch") {
+      const voided = list.find((c) => c.id === step.voidId)!
+      const signedOn = switchQuotationSignedOn(voided.signedOn ?? null, list.filter((c) => c.docType === "quotation").map((c) => c.signedOn ?? null), "2026-12-11")
+      list = [...list.filter((c) => c.id !== step.voidId), fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, signedOn, createdAt: "2026-12-31T00:00:00Z" })]
+    }
     return list
   }
   function backendTotalOf(list: Contract[]): number | null {
@@ -1651,6 +1660,25 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     expect(plan.warnings.join()).toContain("報價單＋追加減")
   })
 
+  it("驗收重現：舊報價單 10 萬（有簽訂日）＋非主約合約 18 萬＋追加 2 萬 → 改報價單：新報價單是最新，前端分母＝後端 20 萬", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 50, calculatedAmount: 100000, effectiveAmount: 100000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 50, calculatedAmount: 100000, effectiveAmount: 100000 }),
+      ],
+      contracts: [
+        fakeContract({ id: "q-old", docType: "quotation", isPrimary: false, amount: 100000, signedOn: "2026-05-01", createdAt: "2026-05-01T00:00:00Z" }),
+        fakeContract({ id: "k9", docType: "contract", isPrimary: false, amount: 180000, signedOn: "2026-03-01" }),
+        fakeContract({ id: "co9", docType: "change_order", isPrimary: false, amount: 20000 }),
+      ],
+      money: fakeMoney({ amountUntaxed: 200000, amountSource: "contract" }),
+    })
+    const { plan, backendTotal, res } = check(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印" }))
+    expect(plan.contract).toMatchObject({ kind: "switch", voidId: "k9", amount: 180000 })
+    expect(backendTotal).toBe(200000)
+    expect(res.changes).toEqual([])
+  })
+
   it("有主約、沒有追加減改成報價單：存後分母 null（不再用舊合約額預警）", () => {
     const ctx = ctxOf({
       billings: [fakeBilling({ id: "b1", installmentNo: 1, percentage: 100, calculatedAmount: 100000, effectiveAmount: 100000 })],
@@ -1659,5 +1687,21 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     })
     const { backendTotal } = check(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "改回報價" }))
     expect(backendTotal).toBeNull()
+  })
+})
+
+describe("合約卡新增報價單沒填簽訂日的提示（2026-12-11）", () => {
+  const signedQ = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, title: "報價單甲", amount: 100000, signedOn: "2026-05-01" })
+  it("已有一張有簽訂日的報價單、沒有合約書 → 提示不會成為最新、金額仍以那張計", () => {
+    const hint = quotationNotLatestHint([signedQ], "quotation", "")
+    expect(hint).toContain("不會被當成最新報價單")
+    expect(hint).toContain("報價單甲")
+    expect(hint).toContain("100,000")
+  })
+  it("填了簽訂日、不是報價單、已有合約書、或現有報價單都沒簽訂日 → 不提示", () => {
+    expect(quotationNotLatestHint([signedQ], "quotation", "2026-06-01")).toBeNull()
+    expect(quotationNotLatestHint([signedQ], "change_order", "")).toBeNull()
+    expect(quotationNotLatestHint([signedQ, fakeContract({ id: "k1" })], "quotation", "")).toBeNull()
+    expect(quotationNotLatestHint([{ ...signedQ, signedOn: null }], "quotation", "")).toBeNull()
   })
 })

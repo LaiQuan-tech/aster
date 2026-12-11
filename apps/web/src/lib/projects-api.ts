@@ -415,6 +415,17 @@ export function deleteContract(id: string, reason: string, ack?: InvoicedAckBody
   })
 }
 
+/**
+ * 訂單由合約書改成報價單（主約也可以）：後端同一個請求裡建報價單＋作廢合約，作廢失敗會撤銷剛建的報價單；
+ * 新報價單簽訂日＝原合約簽訂日（沒有＝今天、且不早於現有報價單），保證是「最新報價單」。
+ */
+export function switchContractToQuotation(id: string, body: { reason: string; amount: number | null }, ack?: InvoicedAckBody) {
+  return apiFetch<{ voidedId: string; quotationId: string; signedOn: string }>(`/contracts/${id}/switch-to-quotation`, {
+    method: "POST",
+    body: JSON.stringify({ reason: body.reason, amount: body.amount, ...(ack ?? {}) }),
+  })
+}
+
 /* --------------------------------------------------------------- billings -- */
 
 export interface Installment {

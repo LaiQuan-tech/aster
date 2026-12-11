@@ -22,6 +22,7 @@ import {
 import type { ProjectDetail } from "@/lib/projects-ext-api";
 import { fmtMoney, humanError, type Setter } from "./shared";
 import { columnHasData } from "@/lib/visible-columns";
+import { quotationNotLatestHint } from "@/lib/project-application-sheet";
 
 interface ContractsCardProps {
   projectId: string;
@@ -111,6 +112,8 @@ export function ContractsCard({
   const invoicedAck = useInvoicedAck();
   /** 有資料才顯示（2026-12 業主）：整批文件都沒填「對方」就整欄隱藏，部分沒填留白。 */
   const showCounterparty = columnHasData(contracts, (c) => c.counterparty);
+  /** 新增報價單沒填簽訂日、已有一張有簽訂日的報價單 → 提示它不會成為最新（銷售金額仍以那張計）。 */
+  const quotationHint = quotationNotLatestHint(contracts, cDocType, cSignedOn);
 
   /** 409 conflict_retry：committed（後端已寫入）或沒存都要重新載入；回 true＝已處理（呼叫端不再顯示其他訊息）。 */
   async function handleConflict(err: unknown): Promise<boolean> {
@@ -516,6 +519,11 @@ export function ContractsCard({
             <div>
               <label className={labelCls}>簽訂日</label>
               <input className={inputCls} type="date" value={cSignedOn} onChange={(e) => setCSignedOn(e.target.value)} title="沒有簽訂日就不算已簽約，也不會進印花稅清單" />
+              {quotationHint && (
+                <p className="mt-1 text-xs text-amber-700" data-testid="quotation-not-latest-hint">
+                  {quotationHint}
+                </p>
+              )}
             </div>
             <div>
               <label className={labelCls}>份數</label>

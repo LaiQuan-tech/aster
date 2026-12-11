@@ -151,12 +151,12 @@ export function clientSheetPatch(
 
 /* ================================================ 訂單／銷售金額 == */
 
-/** 我方承攬的追加減帳合計（同後端 summarizeContracts 的 changeOrders）。 */
 /** 本案有我方承攬、未作廢的追加減帳（不論金額）。 */
 export function hasChangeOrders(contracts: readonly Contract[]): boolean {
   return contracts.some((c) => c.docType === "change_order" && isOurContract(c.ourRole));
 }
 
+/** 我方承攬的追加減帳合計（同後端 summarizeContracts 的 changeOrders）。 */
 export function changeOrderTotal(contracts: readonly Contract[]): number {
   return contracts
     .filter((c) => c.docType === "change_order" && isOurContract(c.ourRole))
@@ -1323,8 +1323,11 @@ export interface SheetSaveApi {
   upsertMainContract(body: { amount: number }): Promise<unknown>;
   updateContract(id: string, body: { amount: number | null }): Promise<unknown>;
   createQuotation(body: { amount: number | null }): Promise<unknown>;
-  /** 作廢訂單文件（訂單改類型時用；要理由）。 */
-  voidContract?(id: string, reason: string): Promise<unknown>;
+  /**
+   * 訂單由合約書改報價單（要理由）：後端一個請求建報價單＋作廢合約（主約也可以；失敗會撤銷剛建的報價單），
+   * 新報價單一定是「最新報價單」（POST /contracts/:id/switch-to-quotation）。
+   */
+  switchToQuotation?(contractId: string, body: { reason: string; amount: number | null }): Promise<unknown>;
   saveBillingSchedule(
     installments: InstallmentInputExt[],
   ): Promise<{ installments: Array<{ id: string; installmentNo: number; kind?: string | null }>; warnings?: ReadonlyArray<BillingScheduleWarning> }>;
@@ -1483,10 +1486,9 @@ export async function runApplicationSheetSave(
         : step.kind === "main" ? (step.created ? "訂單（建立合約書）／銷售金額" : "銷售金額（主合約）") : step.kind === "quotation-create" ? "訂單（建立報價單）" : "銷售金額（報價單）";
     const ok = await attempt("contract", label, async () => {
       if (step.kind === "switch") {
-        if (!api.voidContract) throw new Error("無法作廢舊訂單文件");
-        // 先建新文件、再作廢舊的：作廢失敗時至少新文件在（最新一份就是新類型），不會兩頭落空。
-        await api.createQuotation({ amount: step.amount });
-        await api.voidContract(step.voidId, step.reason);
+        if (!api.switchToQuotation) throw new Error("無法改訂單類型");
+        // 單一端點：主約也能改；作廢失敗後端會撤銷剛建的報價單，不會留下多餘的報價單（2026-12-11 驗收）。
+        await api.switchToQuotation(step.voidId, { reason: step.reason, amount: step.amount });
       } else if (step.kind === "main") await api.upsertMainContract({ amount: step.amount });
       else if (step.kind === "quotation-update") await api.updateContract(step.id, { amount: step.amount });
       else await api.createQuotation({ amount: step.amount });

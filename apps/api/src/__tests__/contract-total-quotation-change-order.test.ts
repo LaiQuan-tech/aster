@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest"
-import { summarizeContracts, resolveAmountUntaxed, computeSchedule, type ContractLite } from "../services/project-money.js"
+import { describe, expect, it, vi } from "vitest"
+
+// 佔位 env：避免本機有 .env 時建出連正式庫的 client（比照 invoiced-amount-guard.test.ts）。
+vi.hoisted(() => {
+  process.env.SUPABASE_URL = "http://127.0.0.1:9"
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "placeholder"
+  process.env.SUPABASE_ANON_KEY = "placeholder"
+  process.env.DATABASE_URL = "postgres://x@127.0.0.1:9/x"
+})
+import { summarizeContracts, resolveAmountUntaxed, computeSchedule, switchQuotationSignedOn, type ContractLite } from "../services/project-money.js"
 import { sumContractTotal } from "../services/invoiced-guard.js"
 
 /** 假資料：與任何真實專案無關。 */
@@ -59,5 +67,18 @@ describe("合約總額：沒有主約、只有報價單＋追加減（2026-12-11
       total,
     )
     expect(result.rows.map((r) => r.effectiveAmount)).toEqual([50700, 118300])
+  })
+
+  it("合約書改報價單的新報價單簽訂日：原合約日（沒有＝今天），且不早於現有報價單 → 一定是最新報價單", () => {
+    expect(switchQuotationSignedOn("2026-03-01", ["2026-01-01", null], "2026-12-11")).toBe("2026-03-01")
+    expect(switchQuotationSignedOn(null, [], "2026-12-11")).toBe("2026-12-11")
+    expect(switchQuotationSignedOn("2026-03-01", ["2026-05-01"], "2026-12-11")).toBe("2026-05-01")
+    const signed = switchQuotationSignedOn("2026-03-01", ["2026-05-01"], "2026-12-11")
+    const s = summarizeContracts([
+      doc({ id: "q-old", doc_type: "quotation", amount: 100000, signed_on: "2026-05-01", created_at: "2026-05-01T00:00:00Z" }),
+      doc({ id: "q-new", doc_type: "quotation", amount: 180000, signed_on: signed, created_at: "2026-12-11T00:00:00Z" }),
+      doc({ doc_type: "change_order", amount: 20000 }),
+    ])
+    expect(s.total).toBe(200000)
   })
 })

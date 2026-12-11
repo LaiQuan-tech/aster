@@ -35,6 +35,10 @@ import {
   MainContractGoneError,
 } from "../services/main-contract.js"
 import { withApplicationVersioning } from "../services/application-versions.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
+import { switchQuotationSignedOn } from "../services/project-money.js"
+import { todayKey } from "../lib/tz.js"
 
 export const contractsRouter = Router()
 
@@ -457,6 +461,21 @@ async function loadSupersededContract(
   return data ? { version: Number(data.version), isPrimary: data.is_primary === true } : null
 }
 
+/** 本案有未作廢、我方承攬的合約書（有主約時報價單不進分母）。 */
+async function projectHasContractDoc(tenantId: string, projectId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("contracts")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("project_id", projectId)
+    .eq("doc_type", "contract")
+    .in("our_role", OUR_CONTRACT_ROLES)
+    .is("deleted_at", null)
+    .limit(1)
+  if (error) throw new Error(`projectHasContractDoc: ${error.message}`)
+  return (data ?? []).length > 0
+}
+
 // ── PATCH /contracts/:id ──────────────────────────────────────────────
 contractsRouter.patch(
   "/contracts/:id",
@@ -562,7 +581,12 @@ contractsRouter.patch(
       // project_billings.calculated_amount 停在舊值（驗收抓到的 B 批次問題 1）。
       // docType 也是分母條件，但 PATCH 刻意不開放改（見 updateSchema），不必列。
       // 2026-12-11：沒有主約、有追加減時分母＝「最新報價單」＋追加減——報價單改簽訂日可能換掉哪一張是最新，也要守門＋重算。
-      const amountTouched = b.amount !== undefined || b.ourRole !== undefined || (row.doc_type === "quotation" && b.signedOn !== undefined)
+      // 有主約（合約書）時報價單不進分母，只改簽訂日不必守門／重算。
+      const quotationDateMatters =
+        row.doc_type === "quotation" && b.signedOn !== undefined && b.amount === undefined && b.ourRole === undefined
+          ? !(await projectHasContractDoc(tenantId, row.project_id))
+          : false
+      const amountTouched = b.amount !== undefined || b.ourRole !== undefined || quotationDateMatters
       // 已開票期別守門：金額或我方角色變了，分母可能跟著變。
       const guard = amountTouched
         ? await guardInvoicedByContract(req, res, tenantId, row.project_id, (rows) =>
@@ -714,6 +738,167 @@ contractsRouter.delete(
       if (!(await afterInvoicedWrite(res, tenantId, guard, scope.self.id, "DELETE /contracts/:id"))) return
       await recomputeDraftRunsAfterWrite(tenantId, [current.project_id as string], "DELETE /contracts/:id")
       res.status(200).json({ id: req.params.id, applicationVersion: versioning })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ── POST /contracts/:id/switch-to-quotation ───────────────────────────
+//
+// 訂單由合約書改成報價單（2026-12-03 申請單「訂單」格；2026-12-11 驗收改成單一端點）：
+// 建一張報價單＋作廢這份合約，兩步在同一個請求裡做，**主約也可以**（DELETE /contracts/:id 對主約回
+// primary_contract_requires_main_endpoint，舊流程「先建報價單、再作廢」主約必失敗、還留下多餘的報價單）。
+//   • 新報價單的簽訂日＝原合約簽訂日（沒有就用今天），若已有更晚簽訂日的報價單就取那個日期——
+//     「最新報價單」以簽訂日優先（summarizeContracts newer()），這樣新建的這張一定是最新，分母與前端預測一致。
+//   • 已開票期別守門：預測「作廢這份＋新增這張報價單」後的分母，會改到已開票未請款期別 → 409 確認。
+//   • 作廢失敗 → 把剛建的報價單軟刪（回滾），回錯誤；不留下多餘的報價單。
+//   • 已登記貼印花稅的合約不能改（409 stamp_duty_paid）：已貼花的憑證要到合約卡處理。
+const switchSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+  amount: z.number().finite().nonnegative().max(1e15).nullish(),
+  title: z.string().trim().min(1).max(200).optional(),
+})
+
+
+contractsRouter.post(
+  "/contracts/:id/switch-to-quotation",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    const parsed = switchSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      const reasonMissing = parsed.error.issues.some((i) => i.path[0] === "reason")
+      res.status(400).json(reasonMissing ? { error: "reason_required" } : { error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const { data: current } = await supabaseAdmin
+        .from("contracts")
+        .select("id, project_id, doc_type, our_role, signed_on, deleted_at, is_primary, stamp_duty_paid_on")
+        .eq("tenant_id", tenantId)
+        .eq("id", req.params.id as string)
+        .maybeSingle()
+      if (!current) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      if (current.deleted_at) {
+        res.status(409).json({ error: "already_deleted" })
+        return
+      }
+      if (current.doc_type !== "contract") {
+        res.status(409).json({ error: "not_a_contract" })
+        return
+      }
+      const projectId = current.project_id as string
+      const scope = await loadProjectScope(tenantId, userId, projectId)
+      if (!scope.ok) {
+        res.status(scope.status).json({ error: scope.error })
+        return
+      }
+      if (!scope.finance) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      if (current.stamp_duty_paid_on) {
+        res.status(409).json({ error: "stamp_duty_paid" })
+        return
+      }
+      const b = parsed.data
+      const ourRole = (current.our_role as string) ?? "contractor"
+      const { data: quotes, error: qErr } = await supabaseAdmin
+        .from("contracts")
+        .select("signed_on")
+        .eq("tenant_id", tenantId)
+        .eq("project_id", projectId)
+        .eq("doc_type", "quotation")
+        .is("deleted_at", null)
+      if (qErr) throw new Error(`switch-to-quotation (quotations): ${qErr.message}`)
+      let tz = "Asia/Taipei"
+      try {
+        tz = await getTenantTimezone(tenantId)
+      } catch {
+        // 讀不到租戶時區：用預設
+      }
+      const signedOn = switchQuotationSignedOn((current.signed_on as string | null) ?? null, ((quotes ?? []) as Array<{ signed_on: string | null }>).map((q) => q.signed_on), todayKey(tz))
+
+      const guard = await guardInvoicedByContract(req, res, tenantId, projectId, (rows) => [
+        ...rows.filter((r) => r.id !== current.id),
+        { id: "__new__", doc_type: "quotation", our_role: ourRole, amount: b.amount ?? null, is_primary: false, signed_on: signedOn },
+      ])
+      if (!guard) return
+
+      const flag = "auto" as const
+      const dutiable = resolveStampDutyRequired({ docType: "quotation", ourRole, flag })
+      const defaults = dutiable ? await tenantStampDutyDefaults(tenantId) : null
+      const { result, versioning } = await withApplicationVersioning(
+        { tenantId, projectId, empId: scope.self.id, source: "POST /contracts/:id/switch-to-quotation" },
+        async (): Promise<{ error: Error } | { quotationId: string }> => {
+          const { data: inserted, error: insErr } = await supabaseAdmin
+            .from("contracts")
+            .insert({
+              tenant_id: tenantId,
+              project_id: projectId,
+              doc_type: "quotation",
+              our_role: ourRole,
+              title: b.title ?? "報價單",
+              counterparty: null,
+              amount: b.amount ?? null,
+              signed_on: signedOn,
+              copies: 1,
+              supersedes_id: null,
+              version: 1,
+              stamp_duty_required: flag,
+              stamp_duty_rate: dutiable && defaults ? defaults.rate : null,
+              stamp_duty_amount: dutiable && defaults ? computeStampDuty({ amount: b.amount ?? null, rate: defaults.rate, copies: 1 }) : null,
+              stamp_duty_paid_on: null,
+              stamp_duty_note: null,
+              content_note: null,
+              created_by_emp_id: scope.self.id,
+            })
+            .select("id")
+            .single()
+          if (insErr || !inserted) return { error: new Error(`switch-to-quotation (insert): ${insErr?.message}`) }
+          const quotationId = (inserted as { id: string }).id
+          const { data: voided, error: delErr } = await supabaseAdmin
+            .from("contracts")
+            .update({ deleted_at: new Date().toISOString(), deleted_by_emp_id: scope.self.id, delete_reason: b.reason })
+            .eq("tenant_id", tenantId)
+            .eq("id", current.id as string)
+            .is("deleted_at", null)
+            .select("id")
+          if (delErr || !voided || (voided as unknown[]).length === 0) {
+            // 回滾：剛建的報價單軟刪（實體刪除被 no_hard_delete 擋），不留多餘的報價單。
+            await supabaseAdmin
+              .from("contracts")
+              .update({ deleted_at: new Date().toISOString(), deleted_by_emp_id: scope.self.id, delete_reason: "訂單改報價單失敗，自動撤銷" })
+              .eq("tenant_id", tenantId)
+              .eq("id", quotationId)
+            return { error: new Error(delErr ? `switch-to-quotation (void): ${delErr.message}` : "contract_already_deleted") }
+          }
+          await recomputeBillings(tenantId, projectId)
+          return { quotationId }
+        },
+        (r) => !("error" in r),
+      )
+      if ("error" in result) {
+        if (result.error.message === "contract_already_deleted") {
+          res.status(409).json({ error: "already_deleted" })
+          return
+        }
+        next(result.error)
+        return
+      }
+      if (!(await afterInvoicedWrite(res, tenantId, guard, scope.self.id, "POST /contracts/:id/switch-to-quotation"))) return
+      await recomputeDraftRunsAfterWrite(tenantId, [projectId], "POST /contracts/:id/switch-to-quotation")
+      res.status(200).json({ voidedId: current.id, quotationId: result.quotationId, signedOn, applicationVersion: versioning })
     } catch (err) {
       next(err)
     }

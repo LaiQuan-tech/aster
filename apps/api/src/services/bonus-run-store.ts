@@ -568,7 +568,8 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     if (c.doc_type === "contract") hasMainContract.add(c.project_id)
     contractTotal.set(c.project_id, (contractTotal.get(c.project_id) ?? 0) + (num(c.amount) ?? 0))
   }
-  // 2026-12-11 業主：沒有主約、只有報價單＋追加減 → 合約總額＝最新報價單＋追加減（同 summarizeContracts／期程分母）。
+  // 獎金用的合約總額＝本案所有我方承攬合約書（不只主約；與 summarizeContracts「有主約只算主約」不同，沿用既有口徑）＋追加減。
+  // 2026-12-11 業主：沒有任何合約書、只有報價單＋追加減 → 再加最新報價單（「最新」判斷同 summarizeContracts）。
   // 只有報價單（沒有追加減）維持 null。
   for (const [projectId, total] of contractTotal) {
     if (hasMainContract.has(projectId)) continue

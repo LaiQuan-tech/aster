@@ -522,3 +522,78 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     expect(patch.body.changes).toEqual([expect.objectContaining({ billingId: B2, after: 50000 })])
   })
 })
+
+describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026-12-11 驗收）", () => {
+  const sw = (id: string, body: Row) => request(app).post(`/contracts/${id}/switch-to-quotation`).set("Authorization", `Bearer ${T.accountant}`).send(body)
+  const liveQuotations = () => fake.db.contracts.filter((c: Row) => c.doc_type === "quotation" && !c.deleted_at)
+
+  it("驗收重現：舊報價單 10 萬（有簽訂日）＋非主約合約 18 萬＋追加 2 萬 → 改報價單 18 萬：新報價單是最新、分母仍 20 萬、期別不被默默改掉", async () => {
+    const K = "cccccccc-0000-4000-8000-000000000571"
+    fake.db.contracts = [
+      contractRow({ id: "q-old", doc_type: "quotation", title: "舊報價單", amount: "100000", signed_on: "2026-05-01", created_at: "2026-05-01T00:00:00.000Z", stamp_duty_amount: null }),
+      contractRow({ id: K, doc_type: "contract", is_primary: false, amount: "180000", signed_on: "2026-03-01" }),
+      contractRow({ id: C2, doc_type: "change_order", title: "追加", amount: "20000" }),
+    ]
+    const res = await sw(K, { reason: "業主尚未用印", amount: 180000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    // 新報價單簽訂日不早於舊報價單 → 它就是「最新報價單」。
+    expect(res.body.signedOn >= "2026-05-01").toBe(true)
+    const created = fake.db.contracts.find((c: Row) => c.id === res.body.quotationId)!
+    expect(created).toMatchObject({ doc_type: "quotation", amount: 180000, signed_on: res.body.signedOn })
+    expect(created.deleted_at ?? null).toBeNull()
+    expect(fake.db.contracts.find((c: Row) => c.id === K)!.deleted_at).not.toBeNull()
+    expect(Number(billing(B1).calculated_amount)).toBe(100000)
+    expect(Number(billing(B2).calculated_amount)).toBe(100000)
+  })
+
+  it("主約也能改（舊流程 DELETE 對主約一定 409）；不留多餘報價單", async () => {
+    const res = await sw("c-1", { reason: "改回報價", amount: 200000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!).toMatchObject({ delete_reason: "改回報價" })
+    expect(liveQuotations()).toHaveLength(1)
+  })
+
+  it("沒填理由 → 400 reason_required，不寫", async () => {
+    const res = await sw("c-1", { amount: 200000 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe("reason_required")
+    expect(liveQuotations()).toHaveLength(0)
+  })
+
+  it("已開票期別會變 → 409 確認、不建報價單也不作廢；ack 後放行", async () => {
+    invoiceB2()
+    const res = await sw("c-1", { reason: "改回報價", amount: 300000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.error).toBe("invoiced_amount_would_change")
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: 100000, after: 150000 })])
+    expect(liveQuotations()).toHaveLength(0)
+    expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).toBeNull()
+    const ok = await sw("c-1", { reason: "改回報價", amount: 300000, ...ackOf(res.body.changes) })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(Number(billing(B2).calculated_amount)).toBe(150000)
+  })
+
+  it("作廢失敗 → 剛建的報價單撤銷（軟刪），合約不動、回錯誤", async () => {
+    fake.injectError({ table: "contracts", action: "update", error: { message: "boom" } })
+    const res = await sw("c-1", { reason: "改回報價", amount: 200000 })
+    expect(res.status).toBe(500)
+    expect(liveQuotations()).toHaveLength(0)
+    expect(fake.db.contracts.filter((c: Row) => c.doc_type === "quotation")).toHaveLength(1)
+    expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).toBeNull()
+  })
+
+  it("已貼印花稅 → 409 stamp_duty_paid；報價單或追加減 → 409 not_a_contract", async () => {
+    Object.assign(fake.db.contracts.find((c: Row) => c.id === "c-1")!, { stamp_duty_paid_on: "2026-01-10" })
+    expect((await sw("c-1", { reason: "x", amount: 1 })).body.error).toBe("stamp_duty_paid")
+    expect((await sw(C2, { reason: "x", amount: 1 })).body.error).toBe("not_a_contract")
+  })
+
+  it("有主約時只改報價單簽訂日：不守門、不重算", async () => {
+    fake.db.contracts.push(contractRow({ id: "q-x", doc_type: "quotation", title: "報價單", amount: "50000", stamp_duty_amount: null }))
+    invoiceB2()
+    const before = billingWrites().length
+    const res = await request(app).patch(`/contracts/q-x`).set("Authorization", `Bearer ${T.accountant}`).send({ signedOn: "2027-01-01" })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(billingWrites().length).toBe(before)
+  })
+})

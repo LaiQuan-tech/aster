@@ -18,7 +18,7 @@ import { INVOICED_AMOUNT_CHANGED_NOTICE, isBillingInvoiced } from "@/lib/billing
 import { PROJECT_NO_MAX } from "@/lib/project-no";
 import type { Vendor } from "@/lib/company-api";
 import { companyOptions } from "@/lib/company-options";
-import { createContract, deleteContract, updateContract, type Contract } from "@/lib/projects-api";
+import { createContract, switchContractToQuotation, updateContract, type Contract } from "@/lib/projects-api";
 import {
   INVOICE_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -531,7 +531,7 @@ export function ApplicationSheet({
     upsertMainContract: (body) => withInvoicedAck((ack) => upsertMainContract(project.id, body, ack)),
     updateContract: (id, body) => withInvoicedAck((ack) => updateContract(id, body, ack)),
     createQuotation: (body) => withInvoicedAck((ack) => createContract(project.id, { docType: "quotation", title: "報價單", amount: body.amount }, ack)),
-    voidContract: (id, reason) => withInvoicedAck((ack) => deleteContract(id, reason, ack)),
+    switchToQuotation: (id, body) => withInvoicedAck((ack) => switchContractToQuotation(id, body, ack)),
     saveBillingSchedule: async (installments) => {
       let acked = false;
       const res = await toleratingCommitted(

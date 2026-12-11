@@ -504,6 +504,17 @@ function newer(a: ContractLite, b: ContractLite): boolean {
   return a.created_at > b.created_at
 }
 
+/**
+ * 合約書改報價單（POST /contracts/:id/switch-to-quotation）新建報價單的簽訂日：原合約簽訂日（沒有＝今天），
+ * 且不早於任何現有報價單的簽訂日——「最新報價單」簽訂日優先（newer()），同日再比建立時間（新建的最晚），
+ * 這樣新建的這張一定是最新，前端預測的分母（報價單＋追加減）才會跟後端一致。
+ */
+export function switchQuotationSignedOn(contractSignedOn: string | null, quotationSignedOns: readonly (string | null)[], today: string): string {
+  let d = contractSignedOn ?? today
+  for (const q of quotationSignedOns) if (q && q > d) d = q
+  return d
+}
+
 export function summarizeContracts(rows: ContractLite[]): ContractSummary {
   const hasPrimary = rows.some(
     (row) => !row.deleted_at && isOurContract(row.our_role) && row.doc_type === "contract" && row.is_primary === true,
