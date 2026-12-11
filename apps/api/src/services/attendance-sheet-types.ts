@@ -102,6 +102,12 @@ export interface SheetDayView {
      * overtime_settlements 另行給付。核准前的舊快照沒有這欄，讀取端請當 0。
      */
     beyondCap: number
+    /**
+     * 2026-12-10：例假／國定假日「取高者」的計價基準（只有引擎有比較時才帶）。
+     * basis='alternative'＝選中休息日／平日分段（tier1-3 照那條規則與實際分鐘切）；'statutory'＝給一日工資。
+     * label 是畫面／匯出直接顯示的說明（例「依休息日分段計價」「例假：給一日工資」）。舊快照沒有這欄。
+     */
+    pricing?: { basis: "statutory" | "alternative"; label: string }
   }
   content: string | null
   outingNote: string | null

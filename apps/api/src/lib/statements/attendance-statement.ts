@@ -146,6 +146,8 @@ export function statementDayContent(info: Pick<StatementDayInfo, "label" | "day"
     const leave = leaveNamesOf(day.leaveSummary)
     if (leave) parts.push(leave)
     if (day.wfh) parts.push("在家工作")
+    // 例假／國定假日「取高者」的計價基準（2026-12-10）：說明加班三欄照哪一種算法切。
+    if (day.overtime?.pricing?.label) parts.push(day.overtime.pricing.label)
     if (day.content) parts.push(day.content)
   }
   return parts.join("／")

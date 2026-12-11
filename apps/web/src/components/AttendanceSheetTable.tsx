@@ -394,6 +394,14 @@ function DayRow({
             系統 {hours(day.overtime.computed)}→{hours(day.overtime.effective)}
           </div>
         )}
+        {day.overtime.pricing && (
+          <div
+            className={`mt-0.5 whitespace-nowrap text-[11px] font-normal ${day.overtime.pricing.basis === "alternative" ? "text-violet-600" : "text-gray-500"}`}
+            title="例假／國定假日出勤：薪資取「法定一日工資」與分段計價較高者，三欄顯示實際計價的時數"
+          >
+            {day.overtime.pricing.label}
+          </div>
+        )}
         {editable && (
           <button
             type="button"

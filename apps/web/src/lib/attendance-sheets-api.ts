@@ -104,6 +104,11 @@ export interface SheetDayView {
      * 「加班超額另計」帳上另行給付。舊版 API／舊快照沒有這欄 → 讀取端請當 0。
      */
     beyondCap?: number;
+    /**
+     * 例假／國定假日「取高者」的計價基準（API 只在引擎有比較時帶；舊快照沒有）。
+     * alternative＝依休息日／平日分段計價（三欄照實際計價段切）；statutory＝給一日工資。
+     */
+    pricing?: { basis: "statutory" | "alternative"; label: string };
   };
   content: string | null;
   outingNote: string | null;
@@ -296,6 +301,11 @@ export function mergeDayPatch(day: SheetDayView, raw: SheetDayPatchResult): Shee
       // PATCH day 不回 beyondCap（超額是「整個月的分配」，改一天要整月重算）：
       // 先留著舊值，呼叫端重新 GET 整張表時才會更新。
       beyondCap: day.overtime.beyondCap,
+      // PATCH day 也不回計價基準說明：分欄沒變就沿用；變了（例：覆寫時數）先拿掉，重新 GET 時才會帶回正確的。
+      pricing:
+        raw.otTier1 === day.overtime.tier1 && raw.otTier2 === day.overtime.tier2 && raw.otTier3 === day.overtime.tier3
+          ? day.overtime.pricing
+          : undefined,
     },
   };
 }

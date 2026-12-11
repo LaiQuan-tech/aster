@@ -1,5 +1,6 @@
 import {
   computePayslip,
+  overtimeDayPricingBasis,
   resolveOvertimeBasis,
   resolveOvertimeBeyondCap,
   resolveOvertimeDailyCapMinutes,
@@ -259,6 +260,8 @@ export function effectiveOvertime(day: Pick<SheetDayRow, "overtime_minutes_compu
  * 3-8小時／9-12小時」三欄）。`uptoHours` 是累計上限：120 分鐘走 tier1、之後
  * 到 480 分鐘走 tier2、再之後 tier3。規則沒有 tiers（單一倍率，如預設的
  * fixed_holiday ×1）→ 全部記在 tier1；超過三段的規則，第三段起併入 tier3。
+ *
+ * 只看該日的法定規則；例假／國定假日「取高者」要用 sheetOvertimeTiers（帶出勤列）。
  */
 export function splitOvertimeTiers(
   effectiveMinutes: number,
@@ -267,11 +270,18 @@ export function splitOvertimeTiers(
   /** 特休日出勤：級距照國定假日規則（@hr/rules overtimeWhenFor）。 */
   ptoWork?: boolean,
 ): { tier1: number; tier2: number; tier3: number } {
+  // resolveOvertimeRule：例假沒設定規則時採法定預設，不退回休息日（與引擎同一支）。
+  return splitMinutesByRule(effectiveMinutes, resolveOvertimeRule(rules, overtimeWhenFor(dayType, ptoWork)))
+}
+
+/** 依一條加班規則的 tiers 累進切三欄（與引擎 priceOvertimeDay 的切段同一個算法：uptoHours 為累計上限）。 */
+function splitMinutesByRule(
+  effectiveMinutes: number,
+  rule: { tiers?: { uptoHours?: number; multiplier: number }[] } | undefined,
+): { tier1: number; tier2: number; tier3: number } {
   const out = { tier1: 0, tier2: 0, tier3: 0 }
   const minutes = Math.max(0, Math.round(effectiveMinutes))
   if (minutes === 0) return out
-  // resolveOvertimeRule：例假沒設定規則時採法定預設，不退回休息日（與引擎同一支）。
-  const rule = resolveOvertimeRule(rules, overtimeWhenFor(dayType, ptoWork))
   if (!rule?.tiers || rule.tiers.length === 0) {
     out.tier1 = minutes
     return out
@@ -294,6 +304,51 @@ export function splitOvertimeTiers(
     out[slot] += remaining
   }
   return out
+}
+
+/** 月表一天的加班分欄＋計價基準說明（SheetDayView.overtime 的 tier1-3 與 pricing）。 */
+export interface SheetOvertimeTiers {
+  tier1: number
+  tier2: number
+  tier3: number
+  pricing?: NonNullable<SheetDayView["overtime"]["pricing"]>
+}
+
+/**
+ * 月表加班分欄（2026-12-10）：照薪資引擎「實際選中的計價段」切三欄。
+ *
+ * 例假（regularLeavePay='max_rest_day'，預設）／國定假日（fixedHolidayPay='max_weekday'）出勤，引擎會拿
+ * 法定（8h×1）和休息日／平日分段比，取金額高者（@hr/rules overtimeDayPricingBasis，與 computePayslip 同一組
+ * 函式）。選中休息日／平日分段時，分欄改用那條規則的 tiers 與實際分鐘數切（例：例假實做 5.5h → 2h／3.5h），
+ * 並標「依休息日分段計價」；選中法定時維持原本切法，標「例假：給一日工資」。
+ * 平日／休息日沒有「取高者」，與引擎一樣照該日規則逐日累進切段。只影響顯示，金額一律由引擎算。
+ *
+ * `attendance`：當天的 attendance_days 列（引擎吃的 workedMinutes／晚餐／特休出勤／補休旗標都從這裡來）。
+ * 沒有出勤列 → 該日不進薪資引擎，退回只看法定規則。
+ */
+export function sheetOvertimeTiers(
+  effectiveMinutes: number,
+  dayType: DayType,
+  rules: RuleConfig,
+  attendance: AttendanceDayRow | undefined,
+): SheetOvertimeTiers {
+  const ptoWork = dayFlagsOf(attendance?.anomaly).ptoWork === true
+  const minutes = Math.max(0, Math.round(effectiveMinutes))
+  if (!attendance || minutes === 0) return splitOvertimeTiers(minutes, dayType, rules, ptoWork)
+  const basis = overtimeDayPricingBasis(
+    { ...toAttendanceDay(attendance, new Map()), dayType, overtimeMinutes: minutes },
+    rules,
+  )
+  if (!basis) return splitOvertimeTiers(minutes, dayType, rules, ptoWork)
+  const tiers = splitMinutesByRule(basis.minutes, basis.rule)
+  if (!basis.compared) return tiers
+  return { ...tiers, pricing: { basis: basis.basis, label: overtimePricingLabel(basis.basis, basis.pricedWhen, dayType, ptoWork) } }
+}
+
+function overtimePricingLabel(basis: "statutory" | "alternative", pricedWhen: string, dayType: DayType, ptoWork: boolean): string {
+  if (basis === "alternative") return pricedWhen === "rest_day" ? "依休息日分段計價" : "依平日加班分段計價"
+  if (ptoWork) return "特休出勤：給一日工資"
+  return dayType === "regular_leave" ? "例假：給一日工資" : "國定假日：給一日工資"
 }
 
 /** 有效加班合計（分）→ SheetTotals.overtimeMonthlyAlert（法定 36/40/46 小時）。 */
@@ -1326,7 +1381,8 @@ function buildDayRows(
     const dayType: DayType = ad ? asDayType(ad.day_type) : fallbackType
     const computed = ad?.overtime_minutes ?? 0
     const override = prev?.overtime_minutes_override ?? null
-    const tiers = splitOvertimeTiers(override ?? computed, dayType, facts.rules, dayFlagsOf(ad?.anomaly).ptoWork === true)
+    // 分欄照引擎實際選中的計價段（例假／國定假日取高者；sheetOvertimeTiers）。
+    const tiers = sheetOvertimeTiers(override ?? computed, dayType, facts.rules, ad)
     rows.push({
       sheet_id: sheetId,
       work_date: d,
@@ -1744,6 +1800,8 @@ function toDayView(
   projectName: string | null,
   beyondCapMinutes = 0,
   dinner?: SheetDayView["dinner"],
+  /** 即時重算的分欄（composeLiveView 帶入，與引擎選中的計價段一致）；沒帶 → 用存檔的 ot_tier*_minutes。 */
+  liveTiers?: SheetOvertimeTiers,
 ): SheetDayView {
   const computed = row.overtime_minutes_computed ?? 0
   const override = row.overtime_minutes_override ?? null
@@ -1765,10 +1823,11 @@ function toDayView(
       override,
       overrideReason: row.override_reason,
       effective: override ?? computed,
-      tier1: row.ot_tier1_minutes ?? 0,
-      tier2: row.ot_tier2_minutes ?? 0,
-      tier3: row.ot_tier3_minutes ?? 0,
+      tier1: liveTiers ? liveTiers.tier1 : (row.ot_tier1_minutes ?? 0),
+      tier2: liveTiers ? liveTiers.tier2 : (row.ot_tier2_minutes ?? 0),
+      tier3: liveTiers ? liveTiers.tier3 : (row.ot_tier3_minutes ?? 0),
       beyondCap: beyondCapMinutes,
+      ...(liveTiers?.pricing ? { pricing: liveTiers.pricing } : {}),
     },
     content: row.content,
     outingNote: row.outing_note,
@@ -2100,12 +2159,15 @@ async function composeLiveView(
   const dinnerOptIn = resolveOvertimeMealBreak(rules)?.mode === "opt_in"
   const attendanceByDate = new Map(attendanceRows.map((r) => [r.work_date, r] as const))
   const days = dayRows.map((r) => {
-    const d = dinnerOf(attendanceByDate.get(r.work_date) as AttendanceRowWithAnomaly | undefined)
+    const ad = attendanceByDate.get(r.work_date)
+    const d = dinnerOf(ad as AttendanceRowWithAnomaly | undefined)
     return toDayView(
       r,
       r.project_id ? (projectNames.get(r.project_id) ?? null) : null,
       beyondCapByDate.get(r.work_date) ?? 0,
       { taken: d.taken ?? null, source: d.source, optIn: dinnerOptIn },
+      // 即時照引擎選中的計價段分欄：本次修正前算好、尚未重算的草稿月表也會顯示正確分欄。
+      sheetOvertimeTiers(effectiveOvertime(r), asDayType(r.day_type), rules, ad),
     )
   })
   const breakdownByDate = new Map<string, Record<string, number>>()

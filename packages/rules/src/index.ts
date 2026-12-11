@@ -121,6 +121,8 @@ export {
   resolveOvertimeHourlyBase,
   overtimeBaseAllowanceTotal,
   splitFixedAllowances,
+  overtimeDayPricingBasis,
+  type OvertimeDayPricingBasis,
 } from "./payroll-engine.js";
 export {
   FIXED_ALLOWANCE_TAX_TYPES,

@@ -98,6 +98,13 @@ export function attendanceOtHours(view: SheetView | null): Record<OtBlockKey, [n
           : day.dayType === "regular_leave"
             ? "regular"
             : "weekday"
+    if (ot.pricing?.basis === "alternative" && key !== "weekday" && key !== "rest") {
+      // 例假／國定假日選中休息日／平日分段（2026-12-10）：三欄是「前 2h／之後」的分段，不是「加發一日」——
+      // 對到本區塊的 ×1.334／×1.666667 兩列（與薪資單分段依倍率歸列一致）。
+      out[key][1] += (ot.tier1 ?? 0) / 60
+      out[key][2] += ((ot.tier2 ?? 0) + (ot.tier3 ?? 0)) / 60
+      continue
+    }
     out[key][0] += (ot.tier1 ?? 0) / 60
     out[key][1] += (ot.tier2 ?? 0) / 60
     out[key][2] += (ot.tier3 ?? 0) / 60

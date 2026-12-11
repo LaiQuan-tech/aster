@@ -371,6 +371,60 @@ function alternativeOvertimeBasis(
   return { rule: altRule, minutes };
 }
 
+/** 某天加班「實際被選中的計價基準」(月表分欄顯示用;見 overtimeDayPricingBasis)。 */
+export interface OvertimeDayPricingBasis {
+  /** 該日的法定規則 (overtimeWhenFor)。 */
+  when: OvertimeWhen;
+  /**
+   * statutory = 用該日規則計價;alternative = 例假 max_rest_day 選中休息日分段、
+   * 國定假日 max_weekday 選中平日加班分段 (取高者勝出)。
+   */
+  basis: "statutory" | "alternative";
+  /** 有「取高者」比較時 = true (選中哪一邊都算);沒有比較 = false。 */
+  compared: boolean;
+  /** 實際計價那條規則的 when (alternative 時為 rest_day / weekday_ot)。 */
+  pricedWhen: OvertimeWhen;
+  /** 實際計價那條規則 (分欄照它的 tiers 切)。 */
+  rule: NonNullable<ReturnType<typeof resolveOvertimeRule>>;
+  /** 實際計價的分鐘數 (alternative 時是實際做的分鐘數,不含法定保底)。 */
+  minutes: number;
+}
+
+/**
+ * 月表分欄共用:這天的加班「computePayslip 實際會選哪條規則、算幾分鐘」。
+ * 與 computePayslip 逐日迴圈用同一組 (未匯出的) priceOvertimeDay／alternativeOvertimeBasis,
+ * 判斷「取高者」的條件也一樣;只回傳選擇結果,不算錢、不影響薪資。
+ * 金額比較與時薪成正比,呼叫端沒給時薪時用 1 (選擇結果相同)。
+ * 沒加班、沒有對應規則、或該規則整條轉補休 → null (呼叫端照該日規則顯示)。
+ */
+export function overtimeDayPricingBasis(
+  day: AttendanceDay,
+  rules: RuleConfig,
+  hourlyWage = 1,
+): OvertimeDayPricingBasis | null {
+  if (day.overtimeMinutes <= 0) return null;
+  const when = overtimeWhenFor(day.dayType, day.ptoWork);
+  const rule = resolveOvertimeRule(rules, when);
+  if (!rule || rule.compTime) return null;
+  const flatHourly = rules.payroll.overtimeFlatHourly;
+  const statutory: OvertimeDayPricingBasis = {
+    when,
+    basis: "statutory",
+    compared: false,
+    pricedWhen: when,
+    rule,
+    minutes: day.overtimeMinutes,
+  };
+  const alt = alternativeOvertimeBasis(day, when, rule, rules);
+  if (!alt) return statutory;
+  const chosen = priceOvertimeDay(rule, day.overtimeMinutes, day.compTimeMinutes, hourlyWage, flatHourly);
+  const altPriced = priceOvertimeDay(alt.rule, alt.minutes, day.compTimeMinutes, hourlyWage, flatHourly);
+  if (altPriced.amount > chosen.amount + 1e-9) {
+    return { when, basis: "alternative", compared: true, pricedWhen: alt.rule.when, rule: alt.rule, minutes: alt.minutes };
+  }
+  return { ...statutory, compared: true };
+}
+
 export function computePayslip(
   days: AttendanceDay[],
   salary: SalaryStructure,
