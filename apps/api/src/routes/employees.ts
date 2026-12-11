@@ -61,6 +61,8 @@ const updateSchema = z
       .object({
         wfhPunch: z.boolean().optional(),
         noNightPremium: z.boolean().optional(),
+        // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
+        employerPaysInsurance: z.boolean().optional(),
         // 一例一休個人例假／休息日（0＝週日…6＝週六）；null＝清除、回到公司設定（services/day-type.ts）。
         regularLeaveWeekday: z.number().int().min(0).max(6).nullable().optional(),
         restDayWeekday: z.number().int().min(0).max(6).nullable().optional(),

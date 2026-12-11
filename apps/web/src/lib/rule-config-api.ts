@@ -19,7 +19,7 @@ import type { RuleConfig, RuleConfigOvertime, RuleConfigVersion } from "./admin-
 /** 加班起算基準：法定每日正常工時（8 小時）／班表淨工時。 */
 export type OvertimeBasis = "regularHours" | "shift";
 /** 月加班超過上限後：超額另行給付（不進薪資單）／只警示。 */
-export type OvertimeBeyondCap = "settle_separately" | "warn";
+export type OvertimeBeyondCap = "settle_separately" | "warn" | "pay_in_month";
 /** 例假出勤加發：只算法定／max(法定, 休息日規則同分鐘)。省略 = max_rest_day。 */
 export type RegularLeavePay = "statutory" | "max_rest_day";
 /** 國定假日出勤加發：做 1 給 8／max(做 1 給 8, 平日倍率 × 整段工時)。省略 = statutory。 */
@@ -87,6 +87,8 @@ export interface RuleConfigPension {
   employerRate?: number;
   /** 勞退月提繳分級表（含生效日）；省略＝系統內建 115 年版。 */
   wageBrackets?: { effectiveFrom: string; levels: number[] }[];
+  /** 勞工自提基數（2026-12-11）：省略／pension_wage＝月提繳工資；labor_insured＝勞保投保薪資。 */
+  selfContribBase?: "pension_wage" | "labor_insured";
 }
 
 /** 固定津貼課稅（2026-11-08）：伙食費每月免稅額（整數元）；省略＝3,000。 */

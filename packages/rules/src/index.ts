@@ -40,6 +40,7 @@ export {
   hourlyAttendanceOptionsEnabled,
   excelCalcAppliesToMethod,
   resolveExcelCalcAppliesTo,
+  resolveHolidayPricing,
   type DefaultLunch,
   type HourlyDailyRounding,
   DEFAULT_FLEX_WINDOW,

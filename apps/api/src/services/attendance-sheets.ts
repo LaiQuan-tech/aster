@@ -43,7 +43,7 @@ import { managerOfEmployee } from "../middleware/scope.js"
 import { settleAttendance } from "./settlement.js"
 import { loadShiftResolver } from "./employee-shifts.js"
 import { asDayTypeOrWorkday, buildDayTypeResolver, DEFAULT_WEEKEND_POLICY, loadDayTypeResolver, REGULAR_LEAVE, type DayTypeResolver } from "./day-type.js"
-import { applyNightPolicy } from "./employee-features.js"
+import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
 import { coveredByRequests, loadApprovedAbsences } from "./absence-cover.js"
 import { tenantBlocksApproveOnUnsettledLeave } from "./leave-settlement.js"
 import { pairPunchesTz, wfhPunchDates } from "./punch-pairing.js"
@@ -788,9 +788,12 @@ export function computeAnomalies(
         message:
           beyondCapMode === "settle_separately"
             ? `本月加班累計已超過 ${capHours} 小時上限，這天有 ${fmtHm(beyondCapMinutes)} 屬超額，不計加班費、改另行給付`
-            : `本月加班累計已超過 ${capHours} 小時上限，這天有 ${fmtHm(beyondCapMinutes)} 屬超額`,
+            : beyondCapMode === "pay_in_month"
+              ? `本月加班累計已超過 ${capHours} 小時上限，這天有 ${fmtHm(beyondCapMinutes)} 屬超額，照付進當月薪資（僅提示）`
+              : `本月加班累計已超過 ${capHours} 小時上限，這天有 ${fmtHm(beyondCapMinutes)} 屬超額`,
       })
-      if (!approvedOtDates.has(day.work_date)) {
+      // pay_in_month（當月併發）：上限只警示、不擋核准 → 不要求超額日補加班單。
+      if (beyondCapMode !== "pay_in_month" && !approvedOtDates.has(day.work_date)) {
         beyondCapUnapproved = true
         push({
           code: "overtime_beyond_cap_unapproved",
@@ -2087,6 +2090,7 @@ function toMoney(
     lateEarlyDeduction: breakdown.lateEarlyDeduction,
     laborInsurance: breakdown.laborInsurance,
     healthInsurance: breakdown.healthInsurance,
+    ...(breakdown.insuranceBorneByEmployer ? { insuranceBorneByEmployer: breakdown.insuranceBorneByEmployer } : {}),
     pensionVoluntary: breakdown.pensionVoluntary,
     advance: breakdown.advance,
     gross: breakdown.gross,
@@ -2279,7 +2283,7 @@ async function composeLiveView(
       // 個人開關「不計夜間加給」：與薪資執行同一個入口（employee-features.applyNightPolicy）。
       const policy = applyNightPolicy(inputs.features, payrollDays, inputs.rules)
       money = toMoney(
-        computePayslip(policy.days, inputs.salary, policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
+        computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
           fixedAllowances: inputs.fixedAllowances ?? [],
           period: sheet.period,
         }),

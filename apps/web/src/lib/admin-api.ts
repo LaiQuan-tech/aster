@@ -130,7 +130,7 @@ export interface Employee {
   /** 個人預設班別（2026-10-13，migration 0068；null＝依公司規則／彈性上班；舊 API 沒有這欄）。 */
   default_shift_id?: string | null;
   /** 個人功能開關（wfhPunch＝允許在家上班打卡、noNightPremium＝不計夜間加給）；舊 API 沒有這欄。 */
-  features?: { wfhPunch?: boolean; noNightPremium?: boolean } | null;
+  features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean } | null;
   /** 所屬公司（2026-10-25，migration 0072；null＝未指派；舊 API／DB 未套時沒有或是 null）。 */
   company_id?: string | null;
   /** 所屬公司名稱（後端依名冊帶出；未指派 null）。 */
@@ -206,7 +206,7 @@ export function updateEmployee(
     /** 個人預設班別（null＝依公司規則）；DB 未套 0068 → 409 schema_not_ready。 */
     defaultShiftId?: string | null;
     /** 個人功能開關（合併寫入，只改帶來的鍵）。 */
-    features?: { wfhPunch?: boolean; noNightPremium?: boolean };
+    features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean };
     /** 所屬公司（null＝未指派）；DB 未套 0072 → 409 schema_not_ready；別租戶 400 invalid_company；新選停用公司 400 company_inactive。 */
     companyId?: string | null;
   },

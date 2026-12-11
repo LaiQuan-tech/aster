@@ -19,6 +19,8 @@ export interface EmployeeFeatureFlags {
   wfhPunch?: boolean;
   noNightPremium?: boolean;
   seeGroupFinancials?: boolean;
+  /** 勞健保自付額由公司負擔（2026-12-11）。 */
+  employerPaysInsurance?: boolean;
 }
 
 /** 內頁需要的員工欄位（Employee 的子集；features 多認 seeGroupFinancials，舊 API 沒有就當 false）。 */
@@ -47,6 +49,7 @@ export interface EmployeeForm {
   wfhPunch: boolean;
   noNightPremium: boolean;
   seeGroupFinancials: boolean;
+  employerPaysInsurance: boolean;
 }
 
 /** PATCH /employees/:id 的 body（同 admin-api updateEmployee 的參數，features 多一個鍵）。 */
@@ -79,6 +82,7 @@ export function employeeFormFrom(employee: EditableEmployee): EmployeeForm {
     wfhPunch: employee.features?.wfhPunch === true,
     noNightPremium: employee.features?.noNightPremium === true,
     seeGroupFinancials: employee.features?.seeGroupFinancials === true,
+    employerPaysInsurance: (employee.features as EmployeeFeatureFlags | null | undefined)?.employerPaysInsurance === true,
   };
 }
 
@@ -113,6 +117,7 @@ export function employeePatch(employee: EditableEmployee, form: EmployeeForm): E
   if (form.wfhPunch !== base.wfhPunch) features.wfhPunch = form.wfhPunch;
   if (form.noNightPremium !== base.noNightPremium) features.noNightPremium = form.noNightPremium;
   if (form.seeGroupFinancials !== base.seeGroupFinancials) features.seeGroupFinancials = form.seeGroupFinancials;
+  if (form.employerPaysInsurance !== base.employerPaysInsurance) features.employerPaysInsurance = form.employerPaysInsurance;
   if (Object.keys(features).length > 0) patch.features = features;
 
   return patch;

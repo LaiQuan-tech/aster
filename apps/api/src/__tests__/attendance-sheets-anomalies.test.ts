@@ -370,6 +370,13 @@ describe("computeAnomalies — M1 月加班上限超額（overtime_beyond_cap）
     }
   })
 
+  it("beyondCap='pay_in_month'（當月併發）：沒有加班單也只發 info（照付進當月），不擋核准", () => {
+    const r = computeAnomalies({ period: "2026-06" }, rows, ctx({}, { capMinutes: CAP, approvedOtDates: new Set(), beyondCap: "pay_in_month" }))
+    const last = r.days.get("2026-06-05") ?? []
+    expect(last.find((a) => a.code === "overtime_beyond_cap")?.message).toContain("照付進當月")
+    expect(codes(last)).not.toContain("overtime_beyond_cap_unapproved")
+  })
+
   it("超額日有已核准加班單 → 只剩 info，沒有 error", () => {
     const r = computeAnomalies(
       { period: "2026-06" },

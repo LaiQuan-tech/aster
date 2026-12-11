@@ -52,6 +52,7 @@ describe("employeeFormFrom", () => {
       wfhPunch: true,
       noNightPremium: false,
       seeGroupFinancials: false,
+      employerPaysInsurance: false,
     });
   });
 
@@ -205,5 +206,15 @@ describe("describeEmployeeError", () => {
   it("查不到 → 原字串；空 → fallback", () => {
     expect(describeEmployeeError(new Error("[500] boom happened"), "更新失敗")).toBe("[500] boom happened");
     expect(describeEmployeeError(null, "更新失敗")).toBe("更新失敗");
+  });
+});
+
+describe("勞健保自付額由公司負擔（2026-12-11）", () => {
+  it("只有改動時才送 features.employerPaysInsurance", () => {
+    const emp = { features: { employerPaysInsurance: true } } as unknown as Parameters<typeof employeeFormFrom>[0];
+    const form = employeeFormFrom(emp);
+    expect(form.employerPaysInsurance).toBe(true);
+    expect(employeePatch(emp, form).features).toBeUndefined();
+    expect(employeePatch(emp, { ...form, employerPaysInsurance: false }).features).toEqual({ employerPaysInsurance: false });
   });
 });

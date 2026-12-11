@@ -49,6 +49,8 @@ export interface StatementMoney {
   adjustmentNonTaxable: number
   laborInsurance: number
   healthInsurance: number
+  /** 勞健保自付額由公司負擔的金額（個人開關；沒開＝不帶）。 */
+  insuranceBorneByEmployer?: number
   pensionVoluntary: number
   advance: number
   leaveDeduction: number

@@ -258,11 +258,41 @@ export interface SheetView {
 export interface SheetHourlyLayout {
   labels: [string, string, string];
   multipliers: [number, number | null, number | null];
-  days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>;
+  days: Record<
+    string,
+    {
+      regularMinutes: number;
+      /** 三個時數欄（1-8／9-10／11-12）分鐘；舊 API 沒有 → 用 regularMinutes／overtime.tier1／tier2。非上班日三欄皆 0。 */
+      segments?: [number, number, number];
+      earlyMorningMinutes: number;
+      /** 非上班日的日別（休息日出勤／國定假日出勤（加倍）／例假出勤（加發一日、補假））。 */
+      remark?: string;
+      /** 非上班日的實際出勤分鐘（寫在備註，不進三欄）。 */
+      holidayMinutes?: number;
+    }
+  >;
   /** 備註列的加班認定說明（依規則）。 */
   note?: string;
   /** 員工薪資制度（只在看得到金額時有；'hourly'＝費率第一列是時薪，其他＝「本薪」）。 */
   payMethod?: string | null;
+  /** 費率區依當月實際出現的假日別加列。 */
+  extraRates?: Array<{ label: string; multiplier: number; perDayHours?: number; amountBase: "wage" | "ot" }>;
+}
+
+/** 某天 Excel 三個時數欄（1-8／9-10／11-12）的分鐘：新 API 用 segments，舊的照 regularMinutes／tier1／tier2。 */
+export function hourlySegmentsOf(layout: SheetHourlyLayout, day: Pick<SheetDayView, "date" | "overtime">): [number, number, number] {
+  const fig = layout.days[day.date];
+  if (fig?.segments) return fig.segments;
+  return [fig?.regularMinutes ?? 0, day.overtime.tier1, day.overtime.tier2];
+}
+
+/** 某天備註要加的日別與時數（「休息日出勤 9.5 小時」；超過 12 小時另註）。上班日、沒有日別 → 空字串。 */
+export function hourlyDayRemark(layout: SheetHourlyLayout, date: string): string {
+  const fig = layout.days[date];
+  if (!fig?.remark) return "";
+  const min = fig.holidayMinutes ?? 0;
+  const h = (n: number) => Number((n / 60).toFixed(2));
+  return [`${fig.remark} ${h(min)} 小時`, min > 720 ? `超過12小時 ${h(min - 720)} 小時` : ""].filter(Boolean).join("／");
 }
 
 /** 時薪制費率列「1-8小時｜200」「9-10小時｜268」…：時薪（加班列用加班時薪基數）× 倍率；欄名「—」或沒有倍率的略過。 */
@@ -283,6 +313,10 @@ export function hourlyRateRows(
     const base = money ? (i === 0 ? money.hourlyWage : (money.overtimeHourlyBase ?? money.hourlyWage)) : null;
     out.push({ label: `${label}小時`, multiplier: m, amount: base == null ? null : Math.round(base * m * 100) / 100 });
   });
+  for (const x of layout.extraRates ?? []) {
+    const base = money ? (x.amountBase === "wage" ? money.hourlyWage : (money.overtimeHourlyBase ?? money.hourlyWage)) : null;
+    out.push({ label: x.label, multiplier: x.multiplier, amount: base == null ? null : Math.round(base * x.multiplier * (x.perDayHours ?? 1) * 100) / 100 });
+  }
   return out;
 }
 

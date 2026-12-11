@@ -292,10 +292,12 @@ describe("回歸:舊規則 config (rounding 30、mealBreak 無 mode、國定假�
     expect(day(oldRules, "rest_day", "08:00", "20:00").overtimeMinutes).toBe(690);
   });
 
-  it("國定假日 10h → 600 分 ×1 = 1,500 (舊設定沒有 8h 後分段)", () => {
+  it("國定假日 10h：法定 (2026-12-11 預設) 8h ×1 ＋ 2h ×1.334 = 1,600.2;holidayPricing='rule' 照舊設定 600 分 ×1 = 1,500", () => {
     const d = day(oldRules, "fixed_holiday", "08:00", "18:00");
     expect(d.overtimeMinutes).toBe(600);
-    expect(pay([d], oldRules).overtimePay).toBe(1500);
+    expect(pay([d], oldRules).overtimePay).toBe(1600.2);
+    const ruleMode = { ...oldRules, overtime: { ...oldRules.overtime, holidayPricing: "rule" as const } };
+    expect(pay([d], ruleMode).overtimePay).toBe(1500);
   });
 
   it("國定假日 4h → 做 1 給 8 = 1,200;平日 20 分 → 未滿 30 不計", () => {

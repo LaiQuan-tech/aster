@@ -223,6 +223,11 @@ export interface SalaryStructure {
    * 沒有本薪 (時薪／日薪制) 時以勞保投保薪資為基數 (見 payroll-engine resolvePensionWage)。
    */
   pensionWage?: number;
+  /**
+   * 勞健保自付額由公司負擔 (2026-12-11 個人開關 employees.features.employerPaysInsurance):
+   * 照算自付額但不從實發扣 (laborInsurance／healthInsurance = 0),金額改記在 insuranceBorneByEmployer。
+   */
+  employerPaysInsurance?: boolean;
   /** 是否適用勞退新制;預設 true。false (例:無永久居留的外籍員工) → 雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: boolean;
   /** 本期預支金額 (扣項)。 */
@@ -391,6 +396,8 @@ export interface PayslipBreakdown {
   gross: number;
   /** 加班費按加班別×倍率分段的逐段明細 (供薪資明細表逐列呈現)。 */
   overtimeSegments: OvertimeSegment[];
+  /** 勞健保自付額由公司負擔的金額 (SalaryStructure.employerPaysInsurance;只有開了才帶)。 */
+  insuranceBorneByEmployer?: number;
   /** 勞保自付額 (正值)。 */
   laborInsurance: number;
   /** 健保自付額 (正值)。 */

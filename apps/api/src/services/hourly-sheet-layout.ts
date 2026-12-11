@@ -1,4 +1,11 @@
-import { hourlyRegularMinutesOfDay, resolveOvertimeRounding, type RuleConfig } from "@hr/rules"
+import {
+  hourlyRegularMinutesOfDay,
+  overtimeMinutesBeforeMinCharge,
+  resolveHolidayPricing,
+  resolveOvertimeRounding,
+  resolveOvertimeRule,
+  type RuleConfig,
+} from "@hr/rules"
 import { diffDaysKey, localParts } from "../lib/tz.js"
 import { hourlyStatementColumnsFor } from "./attendance-sheet-notes.js"
 import type { SheetDayView, SheetHourlyLayout } from "./attendance-sheet-types.js"
@@ -48,14 +55,98 @@ export function hourlyOvertimeNote(rules: RuleConfig): string {
   return `上班超過${reg}小時且加班滿${min}分鐘才算加班（以${r.unitMinutes}分為單位${mode}）`
 }
 
-/** 月表的時薪制版型資料（欄名、費率倍率、逐日 1-8／凌晨分鐘）。 */
+/** 非上班日的備註（2026-12-11 業主：假日照法定）。 */
+export function holidayRemarkOf(day: Pick<SheetDayView, "dayType" | "anomalies">): string | null {
+  if (day.dayType === "rest_day") return "休息日出勤"
+  if (day.dayType === "fixed_holiday" || day.anomalies?.some((a) => a.code === "pto_work")) return "國定假日出勤（加倍）"
+  if (day.dayType === "regular_leave") return "例假出勤（加發一日、補假）"
+  return null
+}
+
+/**
+ * 休息日／例假／國定假日（含特休出勤）的實際出勤分鐘（不含做 1 給 8 的保底；有人工覆寫＝覆寫值）。上班日＝null。
+ */
+export function excelHolidayMinutes(day: Pick<SheetDayView, "workedMinutes" | "overtime" | "dayType" | "anomalies">, rules: RuleConfig | null): number | null {
+  if (!holidayRemarkOf(day)) return null
+  const ot = day.overtime
+  const effective = ot?.effective ?? 0
+  if (effective <= 0) return 0
+  const derived = rules
+    ? overtimeMinutesBeforeMinCharge(day.workedMinutes, rules, day.dayType, undefined, {
+        ptoWork: day.anomalies?.some((a) => a.code === "pto_work") ?? false,
+      })
+    : day.workedMinutes
+  // 有人工覆寫或超過保底＝實際值；否則取管線前三步的實際分鐘（不含保底）。
+  // 重跑得到 0（工時資料缺）→ 退回月表的加班分鐘，不讓有加班的假日變成「沒出勤」。
+  return effective > 480 || ot?.override != null || derived <= 0 ? effective : Math.min(effective, derived)
+}
+
+/**
+ * 某一天在 Excel 版型三個時數欄（1-8／9-10／11-12）的分鐘。
+ *   • 上班日：1-8＝計薪正常工時（hourlyRegularMinutesOfDay）、9-10＝加班第 1 段、11-12＝第 2 段；第 3 段寫在備註、費率區加列。
+ *   • 休息日／例假／國定假日（含特休出勤）：三欄都不填（驗收 2026-12-11：放進 9-10／11-12 會被誤讀成平日加班），
+ *     時數寫在備註（「休息日出勤 9.5 小時」），費率區依日別加列（excelExtraRates）。
+ */
+export function excelDaySegments(day: Pick<SheetDayView, "workedMinutes" | "overtime" | "dayType" | "anomalies">, rules: RuleConfig | null): [number, number, number] {
+  if (holidayRemarkOf(day)) return [0, 0, 0]
+  const ot = day.overtime
+  return [hourlyRegularMinutesOfSheetDay(day, rules), ot?.tier1 ?? 0, ot?.tier2 ?? 0]
+}
+
+/** 費率區依當月實際出現的假日別加列（標題、倍率、乘的時數；amountBase＝wage 用時薪、ot 用加班時薪基數）。 */
+export interface ExcelExtraRate {
+  label: string
+  multiplier: number
+  /** 有值＝一日定額（例「加發一日」＝8 小時 × 倍率）；沒有＝每小時。 */
+  perDayHours?: number
+  amountBase: "wage" | "ot"
+}
+
+export function excelExtraRates(days: SheetDayView[], rules: RuleConfig, method: string | null | undefined): ExcelExtraRate[] {
+  const worked = (t: SheetDayView["dayType"]) => days.some((d) => d.dayType === t && (d.overtime?.effective ?? 0) > 0)
+  const holiday = days.some((d) => (d.dayType === "fixed_holiday" || d.anomalies?.some((a) => a.code === "pto_work")) && (d.overtime?.effective ?? 0) > 0)
+  const out: ExcelExtraRate[] = []
+  if (worked("rest_day")) {
+    const rule = resolveOvertimeRule(rules, "rest_day")
+    const tiers = rule?.tiers ?? (rule ? [{ multiplier: rule.multiplier }] : [])
+    let from = 1
+    for (const t of tiers) {
+      const to = "uptoHours" in t && t.uptoHours != null ? t.uptoHours : 12
+      out.push({ label: `休息日${from}-${to}小時`, multiplier: t.multiplier, amountBase: "ot" })
+      from = to + 1
+      if (from > 12) break
+    }
+  }
+  if (holiday) {
+    const rule = resolveOvertimeRule(rules, "fixed_holiday")
+    const m = rule?.tiers?.[0]?.multiplier ?? rule?.multiplier ?? 1
+    if (method === undefined) out.push({ label: "國定假日出勤", multiplier: m, perDayHours: 8, amountBase: "ot" })
+    else if (method === "hourly" && resolveHolidayPricing(rules) === "legal") out.push({ label: "國定假日1-8小時", multiplier: m + 1, amountBase: "wage" })
+    else out.push({ label: "國定假日（加發一日）", multiplier: m, perDayHours: 8, amountBase: "ot" })
+  }
+  if (worked("regular_leave")) {
+    const rule = resolveOvertimeRule(rules, "regular_leave")
+    out.push({ label: "例假（加發一日、補假）", multiplier: rule?.tiers?.[0]?.multiplier ?? rule?.multiplier ?? 1, perDayHours: 8, amountBase: "ot" })
+  }
+  return out
+}
+
+/**
+ * 月表的 Excel 版型資料（欄名、費率倍率、逐日三欄／凌晨分鐘、假日別費率列）。
+ * payMethod＝員工薪資制度；只在看得到金額的視圖傳（undefined＝不帶，國定假日費率列用不分制度的中性標題）。
+ */
 export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: string, payMethod?: string | null): SheetHourlyLayout {
   const cols = hourlyStatementColumnsFor(rules)
   const byDate: SheetHourlyLayout["days"] = {}
   for (const d of days) {
+    const segments = excelDaySegments(d, rules)
+    const remark = holidayRemarkOf(d)
+    const holidayMinutes = excelHolidayMinutes(d, rules)
     byDate[d.date] = {
-      regularMinutes: hourlyRegularMinutesOfSheetDay(d, rules),
+      regularMinutes: segments[0],
+      segments,
       earlyMorningMinutes: earlyMorningMinutes(d.firstIn, d.lastOut, d.date, tz),
+      ...(remark && holidayMinutes ? { remark, holidayMinutes } : {}),
     }
   }
   return {
@@ -64,5 +155,6 @@ export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: stri
     days: byDate,
     note: hourlyOvertimeNote(rules),
     ...(payMethod !== undefined ? { payMethod } : {}),
+    extraRates: excelExtraRates(days, rules, payMethod),
   }
 }

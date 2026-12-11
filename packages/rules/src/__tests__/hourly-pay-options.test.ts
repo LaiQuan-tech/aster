@@ -174,3 +174,54 @@ describe("時薪制本俸不把超額另計的加班分鐘以 1 倍算回去（�
     expect(computePayslip([d], hourly, base).base).toBe(1800);
   });
 });
+
+describe("國定假日照法定 (overtime.holidayPricing 省略 = legal,2026-12-11)", () => {
+  // 正式設定的國定假日規則:×1、保底 8h、沒有 tiers。
+  const prodLike: RuleConfig = parseRuleConfig({
+    ...base,
+    overtime: { ...base.overtime, rules: [...base.overtime.rules, { when: "fixed_holiday", multiplier: 1, minChargeHours: 8 }] },
+  });
+  const holiday = (worked: number, ot: number): AttendanceDay => ({ date: "2026-10-10", workedMinutes: worked, lateMinutes: 0, overtimeMinutes: ot, nightMinutes: 0, dayType: "fixed_holiday" });
+  it("時薪制：實際時數 ×2（4h → 8h 等值），不再做 1 給 8 ×1；超過 8h 依平日兩級", () => {
+    const hourly: SalaryStructure = { method: "hourly", hourlyWage: 200 };
+    expect(computePayslip([holiday(240, 480)], hourly, prodLike).overtimePay).toBe(1600);
+    expect(computePayslip([holiday(241, 480)], hourly, prodLike).overtimePay).toBe(1600);
+    // 10h：8h×2 + 2h×1.34
+    expect(computePayslip([holiday(600, 600)], hourly, prodLike).overtimePay).toBeCloseTo(3200 + 536, 2);
+  });
+  it("月薪制：8h 內加發一日（保底 8h ×1）；超過 8h 依平日兩級；'rule' 照舊", () => {
+    const monthly: SalaryStructure = { method: "monthly", baseSalary: 48000 }; // 時薪 200
+    expect(computePayslip([holiday(240, 480)], monthly, prodLike).overtimePay).toBe(1600);
+    expect(computePayslip([holiday(660, 660)], monthly, prodLike).overtimePay).toBeCloseTo(1600 + 2 * 268 + 1 * 333.33, 1);
+    const ruleMode = parseRuleConfig({ ...prodLike, overtime: { ...prodLike.overtime, holidayPricing: "rule" } });
+    expect(computePayslip([holiday(660, 660)], monthly, ruleMode).overtimePay).toBe(2200);
+  });
+});
+
+describe("勞工自提基數 pension.selfContribBase (2026-12-11)", () => {
+  const sal: SalaryStructure = { method: "monthly", baseSalary: 37000, laborInsuredSalary: 36300, pensionWage: 37200, pensionVoluntaryRate: 0.06 };
+  const d: AttendanceDay[] = [{ date: "2026-11-02", workedMinutes: 480, lateMinutes: 0, overtimeMinutes: 0, nightMinutes: 0, dayType: "workday" }];
+  it("省略 = 月提繳工資 × 6%；labor_insured = 勞保投保薪資 × 6%；雇主提撥不變", () => {
+    const a = computePayslip(d, sal, base);
+    const b = computePayslip(d, sal, parseRuleConfig({ ...base, pension: { selfContribBase: "labor_insured" } }));
+    expect(a.pensionVoluntary).toBe(Math.round(37200 * 0.06));
+    expect(b.pensionVoluntary).toBe(Math.round(36300 * 0.06));
+    expect(b.employerPension).toBe(a.employerPension);
+  });
+});
+
+describe("勞健保自付額由公司負擔 SalaryStructure.employerPaysInsurance (2026-12-11)", () => {
+  const ins = parseRuleConfig({ ...base, insurance: { labor: { rate: 0.125, employeeShare: 0.2 }, health: { rate: 0.0517, employeeShare: 0.3 } } });
+  const sal: SalaryStructure = { method: "monthly", baseSalary: 37000, laborInsuredSalary: 36300, healthInsuredSalary: 36300 };
+  const d: AttendanceDay[] = [{ date: "2026-11-02", workedMinutes: 480, lateMinutes: 0, overtimeMinutes: 0, nightMinutes: 0, dayType: "workday" }];
+  it("照算但不扣：勞保／健保 0、實發多出自付額、insuranceBorneByEmployer＝原自付額合計", () => {
+    const a = computePayslip(d, sal, ins);
+    const b = computePayslip(d, { ...sal, employerPaysInsurance: true }, ins);
+    expect(a.laborInsurance).toBeGreaterThan(0);
+    expect(b.laborInsurance).toBe(0);
+    expect(b.healthInsurance).toBe(0);
+    expect(b.insuranceBorneByEmployer).toBe(a.laborInsurance + a.healthInsurance);
+    expect(b.net).toBe(a.net + a.laborInsurance + a.healthInsurance);
+    expect(a.insuranceBorneByEmployer).toBeUndefined();
+  });
+});

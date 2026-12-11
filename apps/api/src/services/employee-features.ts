@@ -26,6 +26,8 @@ export interface EmployeeFeatures {
    * （見 services/financial-visibility.ts）。與出勤／薪資無關，不算進 hasAnyEmployeeFeature。
    */
   seeGroupFinancials?: boolean
+  /** 勞健保自付額由公司負擔（2026-12-11；薪資列顯示 0、備註「勞健保自付額由公司負擔 N 元」）。 */
+  employerPaysInsurance?: boolean
 }
 
 /** 0–6 的整數 → 星期；其他（含字串、小數、null）→ null。純函式。 */
@@ -42,12 +44,19 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
     regularLeaveWeekday: asWeekday(obj.regularLeaveWeekday),
     restDayWeekday: asWeekday(obj.restDayWeekday),
     seeGroupFinancials: obj.seeGroupFinancials === true,
+    // 只有開了才帶鍵（沒開＝跟以前一樣的形狀，不影響既有 API 回應）。
+    ...(obj.employerPaysInsurance === true ? { employerPaysInsurance: true } : {}),
   }
 }
 
 /** 員工有沒有任何一個非預設的個人設定（loadEmployeeFeaturesMap 只收這些人）。純函式。 */
 export function hasAnyEmployeeFeature(f: EmployeeFeatures): boolean {
-  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null
+  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true
+}
+
+/** 薪資結構套個人開關（純函式）：employerPaysInsurance → 引擎照算勞健保自付額但不扣。其他原樣。 */
+export function applyEmployeeSalaryPolicy<S extends object>(features: EmployeeFeatures | null | undefined, salary: S): S {
+  return features?.employerPaysInsurance ? { ...salary, employerPaysInsurance: true } : salary
 }
 
 /**

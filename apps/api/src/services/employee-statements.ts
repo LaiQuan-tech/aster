@@ -105,6 +105,7 @@ export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: s
     adjustmentDeductions: num(breakdown.adjustmentDeductions),
     adjustmentNonTaxable: num(breakdown.adjustmentNonTaxable),
     laborInsurance: num(breakdown.laborInsurance),
+    ...(num(breakdown.insuranceBorneByEmployer) > 0 ? { insuranceBorneByEmployer: num(breakdown.insuranceBorneByEmployer) } : {}),
     healthInsurance: num(breakdown.healthInsurance),
     pensionVoluntary: num(breakdown.pensionVoluntary),
     advance: num(breakdown.advance),

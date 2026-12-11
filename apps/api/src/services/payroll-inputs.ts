@@ -20,7 +20,7 @@ import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
 import { loadAdjustmentsByEmployee } from "./payroll-adjustments.js"
 import { loadFixedAllowancesByEmployee } from "./fixed-allowances.js"
 import { leaveDeductRate, loadLeaveTypes } from "./settlement.js"
-import { applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
+import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
 
@@ -624,7 +624,7 @@ export function computeFromInputs(
 ): ReturnType<typeof computePayslip> | null {
   if (!inputs.salary) return null
   const policy = applyNightPolicy(inputs.features, days, inputs.rules)
-  return computePayslip(policy.days, inputs.salary, policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
+  return computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
     fixedAllowances: inputs.fixedAllowances ?? [],
     period: inputs.period,
   })

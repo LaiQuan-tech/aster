@@ -166,12 +166,24 @@ export interface SheetHourlyLayout {
   /** 費率倍率：[1, 平日加班第 1 段, 第 2 段]（沒有＝null）。 */
   multipliers: [number, number | null, number | null]
   /** 日期 → 「1-8」正常工時分鐘（＝薪資引擎計薪口徑）、「凌晨加班」00:00–06:00 分鐘（只顯示）。 */
-  days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>
-  /**
-   * 員工薪資制度（只在看得到金額的視圖帶；費率區第一列：'hourly'＝時薪、其他＝「本薪」）。
-   * 看不到金額的視圖（會計／主管）不帶，避免推知誰是時薪制。
-   */
+  days: Record<
+    string,
+    {
+      /** 「1-8」分鐘（＝segments[0]；舊欄位保留）。 */
+      regularMinutes: number
+      /** 三個時數欄（1-8／9-10／11-12）的分鐘；舊快照／舊 API 沒有 → 讀取端用 regularMinutes／tier1／tier2。 */
+      segments?: [number, number, number]
+      earlyMorningMinutes: number
+      /** 假日別備註（休息日出勤／國定假日出勤（加倍）／例假出勤（加發一日、補假））。 */
+      remark?: string
+      /** 非上班日的實際出勤分鐘（不含保底；三個時數欄不填，寫在備註）。 */
+      holidayMinutes?: number
+    }
+  >
+  /** 員工薪資制度（'hourly'／'monthly'…；費率區第一列：時薪制＝時薪、其他＝本薪）。 */
   payMethod?: string | null
+  /** 費率區依當月實際出現的假日別加列。 */
+  extraRates?: Array<{ label: string; multiplier: number; perDayHours?: number; amountBase: "wage" | "ot" }>
   /** 備註列的加班認定說明（依規則 overtime.rounding；例「上班超過8小時且加班滿30分鐘才算加班…」）。 */
   note: string
 }
@@ -190,6 +202,8 @@ export interface SheetMoney {
   lateEarlyDeduction: number
   laborInsurance: number
   healthInsurance: number
+  /** 勞健保自付額由公司負擔的金額（個人開關；沒開＝不帶）。 */
+  insuranceBorneByEmployer?: number
   pensionVoluntary: number
   advance: number
   gross: number

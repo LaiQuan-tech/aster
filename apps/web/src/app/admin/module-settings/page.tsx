@@ -379,9 +379,14 @@ function hydrateInsuranceForm(insurance: unknown): InsuranceParamsForm {
         }))
         .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
     : [];
+  // 沒設定 → 預帶法定值（勞保 12.5%／員工 20%、健保 5.17%／員工 30%；2026-12-11 業主），按儲存才生效。
   return {
-    labor: { rate: toStr(ins.labor?.rate), employeeShare: toStr(ins.labor?.employeeShare) },
-    health: { rate: toStr(ins.health?.rate), employeeShare: toStr(ins.health?.employeeShare) },
+    labor: ins.labor
+      ? { rate: toStr(ins.labor.rate), employeeShare: toStr(ins.labor.employeeShare) }
+      : { rate: "0.125", employeeShare: "0.2" },
+    health: ins.health
+      ? { rate: toStr(ins.health.rate), employeeShare: toStr(ins.health.employeeShare) }
+      : { rate: "0.0517", employeeShare: "0.3" },
     brackets,
   };
 }
@@ -602,6 +607,7 @@ export default function ModuleSettingsPage() {
   const [insuranceEffectiveDate, setInsuranceEffectiveDate] = useState("");
   // 2026-11-08 雇主勞退提撥率（畫面用「%」，存比例）；空白＝未設定（預設 6%）。
   const [pensionPct, setPensionPct] = useState("");
+  const [pensionSelfBase, setPensionSelfBase] = useState<"pension_wage" | "labor_insured">("pension_wage");
   const [mealTaxFree, setMealTaxFree] = useState("");
   const [pensionBrackets, setPensionBrackets] = useState<Array<{ effectiveFrom: string; levels: string }>>([]);
   const [pensionEffectiveMode, setPensionEffectiveMode] = useState<EffectiveMode>("nextMonth");
@@ -638,6 +644,9 @@ export default function ModuleSettingsPage() {
         setOtForm(hydrateOvertimeForm(res.config));
         setInsuranceForm(hydrateInsuranceForm(res.config.insurance));
         setPensionPct(employerRatePctOf(res.config));
+        setPensionSelfBase(
+          (res.config as { pension?: { selfContribBase?: unknown } } | null)?.pension?.selfContribBase === "labor_insured" ? "labor_insured" : "pension_wage",
+        );
         setMealTaxFree(mealTaxFreeOf(res.config));
         setPensionBrackets(pensionBracketsOf(res.config));
         setAnnualForm(hydrateAnnualLeaveForm(res.config));
@@ -960,6 +969,7 @@ export default function ModuleSettingsPage() {
       const pension = {
         ...(parsed.rate === null ? {} : { employerRate: parsed.rate }),
         ...(brackets.length > 0 ? { wageBrackets: brackets } : {}),
+        ...(pensionSelfBase === "labor_insured" ? { selfContribBase: "labor_insured" as const } : {}),
       };
       const merged: RuleConfigExt = {
         ...asExtConfig(ruleConfig.config),
@@ -1327,6 +1337,7 @@ export default function ModuleSettingsPage() {
                     >
                       <option value="settle_separately">另行給付（不進薪資單）</option>
                       <option value="warn">僅警示（薪資照算）</option>
+                      <option value="pay_in_month">當月併發（照付進當月、上限只警示不擋核准）</option>
                     </select>
                     <p className="mt-1 text-xs text-gray-400">
                       「另行給付」＝超額時數歸入加班另行給付帳（現金／補休），出勤月表與薪資單維持合規版
@@ -1909,6 +1920,18 @@ export default function ModuleSettingsPage() {
                   onChange={(e) => setPensionPct(e.target.value)}
                   data-testid="employer-pension-rate"
                 />
+              </div>
+              <div className="max-w-xs">
+                <label className={labelCls}>勞工自提基數</label>
+                <select
+                  className={inputCls}
+                  value={pensionSelfBase}
+                  onChange={(e) => setPensionSelfBase(e.target.value as "pension_wage" | "labor_insured")}
+                  data-testid="pension-self-contrib-base"
+                >
+                  <option value="pension_wage">勞退月提繳工資（預設，與雇主提撥同基數）</option>
+                  <option value="labor_insured">勞保投保薪資</option>
+                </select>
               </div>
               <div className="max-w-xs">
                 <label className={labelCls}>伙食費每月免稅額（元）</label>

@@ -59,6 +59,7 @@ import { MEAL_ALLOWANCE_TAX_FREE_MONTHLY, insurableFixedAllowanceTotal } from ".
 import { overtimeMinutesBeforeMinCharge } from "./worktime-engine.js";
 import {
   resolveFixedHolidayPay,
+  resolveHolidayPricing,
   resolveOvertimeIncludeAttendanceBonus,
   resolveHourlyDailyRounding,
   excelCalcAppliesToMethod,
@@ -349,6 +350,17 @@ export function priceOvertimeDay(
   return { segs: priced, compMinutes, amount };
 }
 
+/** 時薪制國定假日的法定規則:8 小時內 ×(倍率 + 1)、不設保底;之後照原分段。 */
+function hourlyLegalHolidayRule(rule: NonNullable<ReturnType<typeof resolveOvertimeRule>>): NonNullable<ReturnType<typeof resolveOvertimeRule>> {
+  const tiers = rule.tiers ?? [{ uptoHours: 8, multiplier: rule.multiplier }];
+  return {
+    ...rule,
+    multiplier: rule.multiplier + 1,
+    minChargeHours: undefined,
+    tiers: [{ ...tiers[0], multiplier: tiers[0].multiplier + 1 }, ...tiers.slice(1)] as typeof tiers,
+  };
+}
+
 /**
  * 這天「實際做了幾分鐘」的加班 (不含做 1 給 8 的保底):overtimeMinutes 超過保底就是實際值
  * (含人工覆寫);等於／低於保底時以 workedMinutes 重跑管線前三步 (用餐扣除 → 取整 → 最低分鐘),
@@ -566,15 +578,20 @@ export function computePayslip(
     if (day.overtimeMinutes <= 0) continue;
     // 特休出勤 (ptoWork) 走國定假日規則;例假沒設定規則時 resolveOvertimeRule 給法定預設。
     const when = overtimeWhenFor(day.dayType, day.ptoWork);
-    const rule = resolveOvertimeRule(rules, when);
-    if (!rule) continue; // 無對應規則 → 不計加班(亦不補休)
-    if (rule.compTime) {
+    const resolved = resolveOvertimeRule(rules, when);
+    if (!resolved) continue; // 無對應規則 → 不計加班(亦不補休)
+    if (resolved.compTime) {
       compTimeMinutes += day.overtimeMinutes; // 轉補休,不發現金
       continue;
     }
+    // 時薪制國定假日 (法定,2026-12-11):本俸不含這天 → 實際時數 ×2 (8 小時內),不套做 1 給 8 的保底。
+    const hourlyHoliday = isHourly && when === "fixed_holiday" && resolveHolidayPricing(rules) === "legal";
+    const rule = hourlyHoliday ? hourlyLegalHolidayRule(resolved) : resolved;
+    const dayMinutes = hourlyHoliday ? actualOvertimeMinutes(day, resolved.minChargeHours, rules) : day.overtimeMinutes;
+    if (dayMinutes <= 0) continue;
 
     // 法定 (該日規則) 的算法;例假 max_rest_day／國定假日 max_weekday 另算一個「比較用」的算法,取金額高者。
-    let chosen = priceOvertimeDay(rule, day.overtimeMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+    let chosen = priceOvertimeDay(rule, dayMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
     const alt = alternativeOvertimeBasis(day, when, rule, rules);
     if (alt) {
       const altPriced = priceOvertimeDay(alt.rule, alt.minutes, day.compTimeMinutes, overtimeHourly, flatHourly);
@@ -727,7 +744,7 @@ export function computePayslip(
   // --- 應扣項目 ----------------------------------------------------------
   // 保費以「投保薪資」為基數(非本俸)。缺任一設定就當 0,不臆測。
   const ins = rules.insurance;
-  const laborInsurance =
+  const laborInsuranceRaw =
     ins && salary.laborInsuredSalary
       ? roundYuan(salary.laborInsuredSalary * ins.labor.rate * ins.labor.employeeShare)
       : 0;
@@ -735,7 +752,7 @@ export function computePayslip(
   // 一律走 tw-tax 的 nhiEmployeePremium,那裡有健保法定的 3 口上限裁切
   // (第 4 口起免繳)。先前此處自行相乘且未裁切,與 tw-tax 兩份實作不一致——
   // 眷屬 4 口以上會多扣。裁切邏輯只留一份,避免再次分岔。
-  const healthInsurance =
+  const healthInsuranceRaw =
     ins && salary.healthInsuredSalary
       ? nhiEmployeePremium(
           salary.healthInsuredSalary,
@@ -744,13 +761,20 @@ export function computePayslip(
           ins.health.employeeShare,
         )
       : 0;
+  // 勞健保自付額由公司負擔 (個人開關):不從實發扣,金額另記 insuranceBorneByEmployer。
+  const employerPaysInsurance = salary.employerPaysInsurance === true;
+  const laborInsurance = employerPaysInsurance ? 0 : laborInsuranceRaw;
+  const healthInsurance = employerPaysInsurance ? 0 : healthInsuranceRaw;
   // 勞退:雇主提撥與勞工自提同一個基數 (月提繳工資);不適用新制 → 都 0。
   const pensionNewSystem = salary.pensionNewSystem !== false;
   const pension = pensionNewSystem
     ? resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: base })
     : null;
   const pensionWage = pension?.wage ?? 0;
-  const pensionVoluntary = pensionWage > 0 ? employerPensionOf(pensionWage, salary.pensionVoluntaryRate ?? 0) : 0;
+  // 勞工自提基數 (rules.pension.selfContribBase;省略 = 月提繳工資)。
+  const selfContribWage =
+    rules.pension?.selfContribBase === "labor_insured" && salary.laborInsuredSalary ? salary.laborInsuredSalary : pensionWage;
+  const pensionVoluntary = pensionWage > 0 ? employerPensionOf(selfContribWage, salary.pensionVoluntaryRate ?? 0) : 0;
   const advance = round(salary.advance ?? 0);
   const totalDeductions = round(
     laborInsurance +
@@ -811,6 +835,7 @@ export function computePayslip(
     laborInsurance,
     healthInsurance,
     pensionVoluntary,
+    ...(employerPaysInsurance ? { insuranceBorneByEmployer: round(laborInsuranceRaw + healthInsuranceRaw) } : {}),
     advance,
     leaveDeduction,
     lateEarlyDeduction,

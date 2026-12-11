@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AttendanceSheetTable, HOURLY_COLUMNS } from "../AttendanceSheetTable";
-import { hourlyRateRows, type SheetDayView, type SheetView } from "@/lib/attendance-sheets-api";
+import { hourlyDayRemark, hourlyRateRows, hourlySegmentsOf, type SheetDayView, type SheetView } from "@/lib/attendance-sheets-api";
 
 function day(date: string, partial: Partial<SheetDayView> = {}): SheetDayView {
   return {
@@ -116,5 +116,20 @@ describe("AttendanceSheetTable 時薪制版型", () => {
     expect(hourlyRateRows(layout, null)[0]).toEqual({ label: "1-8小時", multiplier: 1, amount: null });
     const html = renderToStaticMarkup(<AttendanceSheetTable sheet={{ ...sheet(true), hourlyLayout: layout }} editable={false} showMoney />);
     expect(html).toContain("本薪");
+  });
+  it("假日照法定：segments／日別備註／假日別費率列（新 API）", () => {
+    const layout = {
+      ...sheet(true).hourlyLayout!,
+      days: {
+        "2026-11-02": { regularMinutes: 480, segments: [480, 30, 0] as [number, number, number], earlyMorningMinutes: 0 },
+        "2026-11-07": { regularMinutes: 0, segments: [0, 0, 0] as [number, number, number], earlyMorningMinutes: 0, remark: "休息日出勤", holidayMinutes: 780 },
+      },
+      extraRates: [{ label: "國定假日1-8小時", multiplier: 2, amountBase: "wage" as const }],
+    };
+    expect(hourlySegmentsOf(layout, { date: "2026-11-02", overtime: { tier1: 99, tier2: 99 } as never })).toEqual([480, 30, 0]);
+    expect(hourlySegmentsOf(layout, { date: "2026-11-09", overtime: { tier1: 60, tier2: 30 } as never })).toEqual([0, 60, 30]);
+    expect(hourlyDayRemark(layout, "2026-11-07")).toBe("休息日出勤 13 小時／超過12小時 1 小時");
+    expect(hourlyDayRemark(layout, "2026-11-02")).toBe("");
+    expect(hourlyRateRows(layout, { hourlyWage: 200 }).at(-1)).toEqual({ label: "國定假日1-8小時", multiplier: 2, amount: 400 });
   });
 });

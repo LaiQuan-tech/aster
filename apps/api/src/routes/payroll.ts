@@ -1,6 +1,6 @@
 import { actorRoleOf } from "../lib/actor-status.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
-import { applyNightPolicy } from "../services/employee-features.js"
+import { applyEmployeeSalaryPolicy, applyNightPolicy } from "../services/employee-features.js"
 import { z } from "zod"
 import {
   computePayslip,
@@ -380,10 +380,13 @@ payrollRouter.post(
         try {
           breakdown = computePayslip(
             policy.days,
-            toSalaryStructure(
-              sal,
-              dependentsByEmployee.get(sal.employee_id) ?? 0,
-              advanceRecoveryByEmployee.get(sal.employee_id) ?? 0,
+            applyEmployeeSalaryPolicy(
+              inputs.featuresByEmployee?.get(sal.employee_id),
+              toSalaryStructure(
+                sal,
+                dependentsByEmployee.get(sal.employee_id) ?? 0,
+                advanceRecoveryByEmployee.get(sal.employee_id) ?? 0,
+              ),
             ),
             policy.rules,
             expensesByEmployee.get(sal.employee_id) ?? 0,

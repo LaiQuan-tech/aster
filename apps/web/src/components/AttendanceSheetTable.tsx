@@ -19,7 +19,9 @@ import {
 import {
   dayAnomalyText,
   friendlyError,
+  hourlyDayRemark,
   hourlyRateRows,
+  hourlySegmentsOf,
   otTierLabelsOf,
   visibleMonthAnomalies,
   type AnomalySeverity,
@@ -425,10 +427,10 @@ function HourlyTotals({
 }) {
   const sum = (f: (d: SheetDayView) => number) => days.reduce((acc, d) => acc + f(d), 0);
   const totals: Array<[string, number]> = [
-    [layout.labels[0], sum((d) => layout.days[d.date]?.regularMinutes ?? 0)],
-    [layout.labels[1], sum((d) => d.overtime.tier1)],
+    [layout.labels[0], sum((d) => hourlySegmentsOf(layout, d)[0])],
+    [layout.labels[1], sum((d) => hourlySegmentsOf(layout, d)[1])],
     ["凌晨加班", sum((d) => layout.days[d.date]?.earlyMorningMinutes ?? 0)],
-    ...(layout.labels[2] !== "—" ? [[layout.labels[2], sum((d) => d.overtime.tier2)] as [string, number]] : []),
+    ...(layout.labels[2] !== "—" ? [[layout.labels[2], sum((d) => hourlySegmentsOf(layout, d)[2])] as [string, number]] : []),
   ];
   const rates = hourlyRateRows(layout, m);
   return (
@@ -574,6 +576,8 @@ function DayRow({
   );
   if (hourly) {
     const fig = hourly.days[day.date];
+    const seg = hourlySegmentsOf(hourly, day);
+    const holidayRemark = hourlyDayRemark(hourly, day.date);
     const hourCell = (minutes: number, extra?: ReactNode) => (
       <td className="relative py-2 pr-2 text-right tabular-nums">
         {minutes > 0 ? hours(minutes, 2).replace(/\.?0+$/, "") : <span className="text-gray-300">—</span>}
@@ -587,12 +591,19 @@ function DayRow({
         <td className="py-2 pr-2">{weekdayLabel(day.date)}</td>
         <td className="py-2 pr-2 tabular-nums">{hhmm(day.firstIn)}</td>
         <td className="py-2 pr-2 tabular-nums">{hhmm(day.lastOut)}</td>
-        {hourCell(fig?.regularMinutes ?? 0)}
-        {hourCell(day.overtime.tier1, overtimeExtras)}
+        {hourCell(seg[0])}
+        {hourCell(seg[1], overtimeExtras)}
         {hourCell(fig?.earlyMorningMinutes ?? 0)}
-        {hourCell(day.overtime.tier2)}
+        {hourCell(seg[2])}
         <td className="py-2 pr-2 text-right text-gray-300">—</td>
-        {contentCell}
+        {holidayRemark ? (
+          <td className="py-2 pr-2">
+            <div className="mb-0.5 text-xs text-amber-700">{holidayRemark}</div>
+            {contentCell.props.children}
+          </td>
+        ) : (
+          contentCell
+        )}
         {leaveCell}
         {showTier3 && hourCell(day.overtime.tier3)}
         {beyondCapCell}

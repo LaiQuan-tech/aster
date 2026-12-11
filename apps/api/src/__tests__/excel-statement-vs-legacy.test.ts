@@ -54,16 +54,25 @@ describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
   })
 
   it("加班時數：第 1／2 段合計相同；第 3 段在備註、費率區有對應列", () => {
-    expect(cell(neu, T, 5)?.value).toBe(cell(old, T, 8)?.value)
-    expect(cell(neu, T, 7)?.value).toBe(cell(old, T, 9)?.value)
+    // 假日照法定（B）：休息日／例假的時數不進三欄（寫在備註「休息日出勤 N 小時」），所以新版合計＝舊版合計 − 非上班日
+    const off = d.attendance!.days.filter((x) => x.dayType !== "workday")
+    const offT = (k: "tier1" | "tier2") => off.reduce((a, x) => a + x.overtime[k], 0) / 60
+    expect(off.length).toBeGreaterThan(0)
+    expect(cell(neu, T, 5)?.value).toBe((cell(old, T, 8)?.value as number) - offT("tier1"))
+    expect(cell(neu, T, 7)?.value).toBe((cell(old, T, 9)?.value as number) - offT("tier2"))
+    for (const x of off) expect(cell(neu, ROW(x.date), 9)?.text).toMatch(/(休息日|例假)出勤/)
     expect(cell(old, T, 10)?.value).toBe(3)
     expect(cell(neu, ROW("2026-06-05"), 9)?.text).toContain("超過8小時加班 3 小時")
-    const rates = [0, 1, 2, 3].map((i) => cell(neu, T + i, 8)?.text)
+    const H = rowOf(neu, "姓  名")
+    const rates = Array.from({ length: H - T }, (_, i) => cell(neu, T + i, 8)?.text)
     expect(rates[3]).toBe("超過8小時加班（3 小時）")
     const otBase = d.money!.overtimeHourlyBase ?? d.money!.hourlyWage
     expect(cell(neu, T + 3, 9)?.value).toBe(Math.round(otBase * 2.666667 * 100) / 100)
-    // 費率列 4 列 → 薪資列往下推一列，不跟費率列重疊
-    expect(rowOf(neu, "姓  名")).toBe(T + 4)
+    // B：當月有休息日／例假出勤 → 費率區再依日別加列；薪資列往下推，不跟費率列重疊
+    expect(rates.some((x) => x?.startsWith("休息日"))).toBe(true)
+    if (off.some((x) => x.dayType === "regular_leave")) expect(rates).toContain("例假（加發一日、補假）")
+    expect(rates.every(Boolean)).toBe(true)
+    expect(cell(neu, H, 8)?.text).toBe("加給")
   })
 
   it("金額：本薪、加班、實領與舊版同值", () => {

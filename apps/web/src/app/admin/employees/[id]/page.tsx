@@ -739,6 +739,13 @@ export default function EmployeeDetailPage() {
               checked={form.noNightPremium}
               onChange={(checked) => set("noNightPremium", checked)}
             />
+            <Toggle
+              id="emp-employer-pays-insurance"
+              label="勞健保自付額由公司負擔"
+              hint="照算勞健保自付額但不從實發扣；出勤統計表薪資列勞保／健保顯示 0，備註寫「勞健保自付額由公司負擔 N 元」。"
+              checked={form.employerPaysInsurance}
+              onChange={(checked) => set("employerPaysInsurance", checked)}
+            />
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"

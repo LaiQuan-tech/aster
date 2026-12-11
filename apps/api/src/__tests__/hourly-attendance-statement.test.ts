@@ -224,8 +224,8 @@ describe("員工端／月表匯出：SheetView.hourlyLayout 同一份版型", ()
   const layout = hourlyLayoutOf(days, rules, "Asia/Taipei")
   it("hourlyLayoutOf：逐日 1-8／凌晨分鐘與格線相同；帶加班認定說明", () => {
     expect(layout.labels).toEqual(["1-8", "9-10", "11-12"])
-    expect(layout.days["2026-11-03"]).toEqual({ regularMinutes: 180, earlyMorningMinutes: 0 })
-    expect(layout.days["2026-11-11"]).toEqual({ regularMinutes: 480, earlyMorningMinutes: 90 })
+    expect(layout.days["2026-11-03"]).toEqual({ regularMinutes: 180, segments: [180, 0, 0], earlyMorningMinutes: 0 })
+    expect(layout.days["2026-11-11"]).toEqual({ regularMinutes: 480, segments: [480, 120, 30], earlyMorningMinutes: 90 })
     expect(layout.note).toContain("加班滿30分鐘才算加班")
   })
   it("沒有規則／薪資制度時，有 hourlyLayout 也走時薪版（員工端月表沒有金額）", () => {
@@ -251,3 +251,106 @@ describe("員工端／月表匯出：SheetView.hourlyLayout 同一份版型", ()
   })
 })
 
+
+describe("假日照法定（B）：非上班日時數不進三欄、備註寫日別、費率區依日別加列", () => {
+  const off = (date: string, dayType: SheetDayView["dayType"], inHm: [number, number], outHm: [number, number], worked: number, effective: number, t = [0, 0, 0]): SheetDayView => ({
+    ...day(date, inHm, outHm, worked, t[0], t[1], t[2]),
+    dayType,
+    overtime: { computed: effective, override: null, overrideReason: null, effective, tier1: t[0], tier2: t[1], tier3: t[2], beyondCap: 0 },
+  })
+  const hDays: SheetDayView[] = [
+    day("2026-11-02", [9, 0], [18, 0], 480),
+    off("2026-11-07", "rest_day", [9, 0], [19, 30], 570, 570, [120, 360, 90]), // 休息日 9.5h
+    off("2026-11-08", "fixed_holiday", [9, 0], [13, 0], 240, 480, [480, 0, 0]), // 國定假日 4h（保底 8h）
+    off("2026-11-14", "rest_day", [6, 0], [19, 30], 780, 780, [120, 360, 300]), // 休息日 13h（超過 12h）
+  ]
+  const layout = hourlyLayoutOf(hDays, rules, "Asia/Taipei", "hourly")
+  it("hourlyLayoutOf：非上班日 segments 全 0、帶日別與實際分鐘（不含保底）", () => {
+    expect(layout.days["2026-11-07"]).toMatchObject({ segments: [0, 0, 0], remark: "休息日出勤", holidayMinutes: 570 })
+    expect(layout.days["2026-11-08"]).toMatchObject({ segments: [0, 0, 0], remark: "國定假日出勤（加倍）", holidayMinutes: 240 })
+    expect(layout.days["2026-11-02"]).toMatchObject({ segments: [480, 0, 0] })
+    expect(layout.days["2026-11-02"].remark).toBeUndefined()
+  })
+  it("費率區：時薪制國定假日＝時薪 ×2；休息日依規則分段；看不到金額（payMethod 未帶）→ 中性標題", () => {
+    const labels = layout.extraRates!.map((x) => x.label)
+    expect(labels).toContain("國定假日1-8小時")
+    expect(labels.some((l) => l.startsWith("休息日1-"))).toBe(true)
+    expect(layout.extraRates!.find((x) => x.label === "國定假日1-8小時")).toMatchObject({ multiplier: 2, amountBase: "wage" })
+    const neutral = hourlyLayoutOf(hDays, rules, "Asia/Taipei")
+    expect(neutral.payMethod).toBeUndefined()
+    expect(neutral.extraRates!.map((x) => x.label)).toContain("國定假日出勤")
+    const monthly = hourlyLayoutOf(hDays, rules, "Asia/Taipei", "monthly")
+    expect(monthly.extraRates!.map((x) => x.label)).toContain("國定假日（加發一日）")
+  })
+  it("格線：非上班日三欄空白、備註「休息日出勤 9.5 小時」，超過 12 小時另註；總時數不含假日", () => {
+    const base = fakeStatementData()
+    const g = buildAttendanceStatementGrid({
+      ...base,
+      period: "2026-11",
+      attendance: { ...view, days: hDays, hourlyLayout: layout },
+      rules,
+      payMethod: "hourly",
+      money: { ...base.money!, hourlyWage: 200, overtimeHourlyBase: undefined, salaryRaise: undefined },
+    })
+    const r7 = 5 + 6
+    expect([4, 5, 7].map((c) => cell(g, r7, c)?.value ?? null)).toEqual([null, null, null])
+    expect(cell(g, r7, 9)?.text).toContain("休息日出勤 9.5 小時")
+    expect(cell(g, 5 + 7, 9)?.text).toContain("國定假日出勤（加倍） 4 小時")
+    expect(cell(g, 5 + 13, 9)?.text).toContain("超過12小時 1 小時")
+    const T = rowOf(g, "總時數")
+    expect(cell(g, T, 4)?.value).toBe(8)
+    expect(cell(g, T, 5)?.value).toBe(0)
+    const rateLabels = [0, 1, 2, 3, 4, 5, 6].map((i) => cell(g, T + i, 8)?.text)
+    expect(rateLabels).toContain("國定假日1-8小時")
+    const hol = rateLabels.indexOf("國定假日1-8小時")
+    expect(cell(g, T + hol, 9)?.value).toBe(400)
+    // 費率列超過 3 列 → 薪資列往下推
+    expect(rowOf(g, "姓  名")).toBeGreaterThan(T + 3)
+  })
+})
+
+describe("月薪套用（A，excelCalcAppliesTo='all'）：1-8 只顯示、薪資＝固定本薪、加班依加班時薪基數、請假照扣", () => {
+  const all = parseRuleConfig({ ...rules, payroll: { ...rules.payroll, excelCalcAppliesTo: "all" } })
+  const monthlyDays: AttendanceDay[] = days.map((d) => ({
+    date: d.date,
+    workedMinutes: d.workedMinutes,
+    lateMinutes: 0,
+    overtimeMinutes: d.overtime.effective,
+    nightMinutes: 0,
+    dayType: "workday",
+  }))
+  // 11/3 請事假 4 小時（扣款＝時數 × 本薪÷240 × 比例 1）
+  monthlyDays[1] = { ...monthlyDays[1], leaves: [{ code: "personal", minutes: 240, deductRate: 1 }] }
+  const sal = { method: "monthly" as const, baseSalary: 37000 }
+  const p = computePayslip(monthlyDays, sal, all)
+  const pOff = computePayslip(monthlyDays, sal, rules)
+  it("引擎：本俸固定 37,000（不隨 1-8 時數）、加班與請假扣款與 'hourly' 範圍相同；'all' 只多帶 hourlyRegularMinutes", () => {
+    expect(p.base).toBe(37000)
+    expect(p.overtimePay).toBe(pOff.overtimePay)
+    expect(p.leaveDeduction).toBe(pOff.leaveDeduction)
+    expect(p.hourlyRegularMinutes).toBe(38.5 * 60)
+    expect(p.leaveDeduction).toBe(Math.round(4 * (37000 / 240) * 100) / 100)
+    expect(pOff.hourlyRegularMinutes).toBeUndefined()
+  })
+  it("格線：費率第一列「本薪」、9-10／11-12＝加班時薪基數 × 倍率；薪資欄＝本薪；請假欄＝請假扣款", () => {
+    const base = fakeStatementData()
+    const otBase = 37000 / 240
+    const g = buildAttendanceStatementGrid({
+      ...base,
+      period: "2026-11",
+      attendance: view,
+      rules: all,
+      payMethod: "monthly",
+      money: { ...base.money!, hourlyWage: otBase, overtimeHourlyBase: undefined, base: p.base, overtimePay: p.overtimePay, leaveDeduction: p.leaveDeduction, hourlyRegularMinutes: p.hourlyRegularMinutes, salaryRaise: undefined },
+    })
+    const T = rowOf(g, "總時數")
+    expect(cell(g, T, 4)?.value).toBe(38.5)
+    expect([cell(g, T, 8)?.text, cell(g, T, 9)?.text]).toEqual(["1-8小時", "本薪"])
+    expect(cell(g, T + 1, 9)?.value).toBe(Math.round(otBase * 1.34 * 100) / 100)
+    expect(cell(g, T + 2, 9)?.value).toBe(Math.round(otBase * 1.666667 * 100) / 100)
+    const H = rowOf(g, "姓  名")
+    expect(cell(g, H + 1, 1)?.value).toBe(37000)
+    expect(cell(g, H + 1, 4)?.value).toBe(p.overtimePay)
+    expect(cell(g, H + 1, 5)?.value).toBe(p.leaveDeduction)
+  })
+})

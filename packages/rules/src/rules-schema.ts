@@ -125,7 +125,9 @@ export type OvertimeBasis = z.infer<typeof OvertimeBasisSchema>;
 //   settle_separately  超額分鐘不進薪資單加班費,月表核准時歸入 overtime_settlements
 //                      另行給付 (現金/補休;只有老闆與 HR 看得到)。預設。
 //   warn               只在月表標異常,薪資照算 (法定 46 小時內合規的租戶用)
-export const OvertimeBeyondCapSchema = z.enum(["settle_separately", "warn"]);
+// pay_in_month (2026-12-11 業主「其他照建議」):超額照付進當月薪資,月上限只用來警示、不擋月表核准／結算
+//   (與 warn 同樣計入加班費;差別是不要求超額日補加班單,不發 overtime_beyond_cap_unapproved error)。
+export const OvertimeBeyondCapSchema = z.enum(["settle_separately", "warn", "pay_in_month"]);
 export type OvertimeBeyondCap = z.infer<typeof OvertimeBeyondCapSchema>;
 
 // 例假出勤加發的計法 (2026-10-17 驗收修正:不讓員工因改制悄悄少領):
@@ -142,6 +144,14 @@ export type RegularLeavePay = z.infer<typeof RegularLeavePaySchema>;
 //   max_weekday  max(做 1 給 8, 以平日加班倍率對整段工時計算)。業主尚未決定,先做成可設定。
 export const FixedHolidayPaySchema = z.enum(["statutory", "max_weekday"]);
 export type FixedHolidayPay = z.infer<typeof FixedHolidayPaySchema>;
+
+// 國定假日出勤的計價來源 (2026-12-11 業主拍板「假日照法定」):
+//   legal (省略) 法定:8 小時內加發一日 (月薪 = 做 1 給 8 ×1;時薪 = 實際時數 ×2),超過 8 小時依平日加班兩級倍率。
+//                設定裡的 fixed_holiday 規則**沒有 tiers** 時,以法定分段補上 (倍率取 max(設定, 1)、保底取 max(設定, 8));
+//                有 tiers = 租戶自訂分段,照設定;compTime 照設定。
+//   rule         完全照設定裡的 fixed_holiday 規則 (改版前行為)。
+export const HolidayPricingSchema = z.enum(["legal", "rule"]);
+export type HolidayPricing = z.infer<typeof HolidayPricingSchema>;
 
 // 加班設定：
 //   rules             逐情境倍率規則 (見上)
@@ -171,6 +181,7 @@ const OvertimeSchema = z.object({
   beyondCap: OvertimeBeyondCapSchema.optional(),
   regularLeavePay: RegularLeavePaySchema.optional(),
   fixedHolidayPay: FixedHolidayPaySchema.optional(),
+  holidayPricing: HolidayPricingSchema.optional(),
   requirePreApproval: z.boolean().optional(),
   includeAttendanceBonus: z.boolean().optional(),
 });
@@ -405,6 +416,9 @@ const PensionSchema = z
   .object({
     employerRate: z.number().min(PENSION_EMPLOYER_RATE_MIN).max(PENSION_EMPLOYER_RATE_MAX).optional(),
     wageBrackets: z.array(PensionWageBracketSetSchema).optional(),
+    // 勞工自提的基數 (2026-12-11 業主「其他照建議」):pension_wage (省略) = 勞退月提繳工資 (與雇主提撥同基數);
+    // labor_insured = 勞保投保薪資 (沒有投保薪資 → 退回月提繳工資)。
+    selfContribBase: z.enum(["pension_wage", "labor_insured"]).optional(),
   })
   .optional();
 
@@ -533,8 +547,36 @@ export const STATUTORY_OVERTIME_RULES: OvertimeRule[] = [
  */
 export function resolveOvertimeRule(rules: RuleConfig, when: OvertimeWhen): OvertimeRule | undefined {
   const found = rules.overtime.rules.find((r) => r.when === when);
+  if (when === "fixed_holiday" && found && resolveHolidayPricing(rules) === "legal") return legalFixedHolidayRule(found, rules);
   if (found) return found;
   return when === "regular_leave" ? DEFAULT_REGULAR_LEAVE_RULE : undefined;
+}
+
+/** 國定假日計價來源 (overtime.holidayPricing;省略 → legal 法定)。 */
+export function resolveHolidayPricing(rules: RuleConfig): HolidayPricing {
+  return rules.overtime.holidayPricing ?? "legal";
+}
+
+/**
+ * 法定國定假日規則 (2026-12-11):設定沒有 tiers → 8 小時內 ×max(設定倍率, 1)、保底 max(設定, 8) 小時,
+ * 第 9–10 小時 ×平日第 1 段、之後 ×平日第 2 段 (平日規則沒有 tiers 時用法定 1.334／1.666667)。
+ * 設定有 tiers 或整條轉補休 → 照設定。
+ */
+function legalFixedHolidayRule(found: OvertimeRule, rules: RuleConfig): OvertimeRule {
+  if (found.compTime || (found.tiers && found.tiers.length > 0)) return found;
+  const weekday = rules.overtime.rules.find((r) => r.when === "weekday_ot");
+  const t1 = weekday?.tiers?.[0]?.multiplier ?? OT_RATE_FIRST_2H;
+  const t2 = weekday?.tiers?.[1]?.multiplier ?? OT_RATE_NEXT;
+  return {
+    ...found,
+    multiplier: Math.max(found.multiplier, 1),
+    minChargeHours: Math.max(found.minChargeHours ?? 0, 8),
+    tiers: [
+      { uptoHours: 8, multiplier: Math.max(found.multiplier, 1) },
+      { uptoHours: 10, multiplier: t1 },
+      { multiplier: t2 },
+    ],
+  };
 }
 export const DEFAULT_OVERTIME_DAILY_CAP_MINUTES = 240;
 // 2026-12-11 業主：月加班警示門檻統一 36／40／46 小時（46＝勞基法單月上限）；月表「月累計加班警示」與
