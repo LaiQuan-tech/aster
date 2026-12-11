@@ -167,6 +167,11 @@ export interface SheetHourlyLayout {
   multipliers: [number, number | null, number | null]
   /** 日期 → 「1-8」正常工時分鐘（＝薪資引擎計薪口徑）、「凌晨加班」00:00–06:00 分鐘（只顯示）。 */
   days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>
+  /**
+   * 員工薪資制度（只在看得到金額的視圖帶；費率區第一列：'hourly'＝時薪、其他＝「本薪」）。
+   * 看不到金額的視圖（會計／主管）不帶，避免推知誰是時薪制。
+   */
+  payMethod?: string | null
   /** 備註列的加班認定說明（依規則 overtime.rounding；例「上班超過8小時且加班滿30分鐘才算加班…」）。 */
   note: string
 }

@@ -1,4 +1,3 @@
-import { excelCalcAppliesToMethod } from "@hr/rules"
 import type { SheetDayView } from "../../services/attendance-sheet-types.js"
 import { localParts } from "../tz.js"
 import {
@@ -228,11 +227,12 @@ export function statementRateRows(data: Pick<StatementData, "rules">): Statement
  * 不做（系統沒有來源）：跨檔累計（O–R 欄、各月育嬰假時數）、手寫說明（N37–N40、I43、列 46 加給歷程）、給付日期。
  */
 export function buildAttendanceStatementGrid(data: StatementData): StatementGrid {
-  // 2026-12-11 業主：時薪制員工改用時薪 Excel 版型（1-8／9-10／凌晨加班／11-12）。
-  // 套用範圍依規則 payroll.excelCalcAppliesTo（'hourly'＝時薪制、'all'＝全部；之後月薪制也用同一版型）。
-  const excelLayout =
-    !!data.attendance?.hourlyLayout || (data.rules ? excelCalcAppliesToMethod(data.rules, data.payMethod) : data.payMethod === "hourly")
-  if (excelLayout) return buildHourlyAttendanceStatementGrid(data)
+  // 2026-12-11 業主「時薪、月薪統一用時薪版」：所有員工、所有角色一律用 Excel 出勤統計表版型（A:J）；不依薪資制度切換。
+  return buildHourlyAttendanceStatementGrid(data)
+}
+
+/** 舊月薪 14 欄版型（A:N；2026-12-11 起不再使用，保留供對照）。 */
+export function buildLegacyAttendanceStatementGrid(data: StatementData): StatementGrid {
   const g = new GridBuilder()
   const money = data.money
   const name = data.employee.name

@@ -69,6 +69,21 @@ describe("時薪制出勤口徑（worktime-engine，DayContext.hourlyPay）", ()
     expect(day(on, "12:30", "18:00", true).workedMinutes).toBe(330);
     expect(day(base, "12:30", "18:00").workedMinutes).toBe(300);
   });
+  it("full_span_only：中午拆兩段打卡以最早上班～最晚下班判斷（驗收 B #1）", () => {
+    const split = (a: string, b: string, c: string, d: string) =>
+      computeAttendanceDay([pair(a, b), pair(c, d)], flexShiftDef(on, D) as ShiftDef, on, { ...ctx, hourlyPay: true });
+    // 09:00–12:30 ＋ 12:31–18:00：跨過整段午休 → 扣在班部分的重疊 59 分 → 480，不再多算 30 分加班
+    expect(split("09:00", "12:30", "12:31", "18:00").workedMinutes).toBe(480);
+    // 12:00 出、12:45 回：合計扣滿 60 分（45 分空檔＋15 分重疊）
+    expect(split("09:00", "12:00", "12:45", "18:00").workedMinutes).toBe(480);
+    // 下午才到（沒跨過午休）→ 不扣
+    expect(split("12:30", "15:00", "15:10", "18:00").workedMinutes).toBe(320);
+  });
+  it("hourlyIgnoreFlexStartCutoff：早到早走不判早退（05:30–14:30，驗收 B #2）", () => {
+    const d = day(on, "05:30", "14:30", true);
+    expect(d.workedMinutes).toBe(480);
+    expect(d.earlyLeaveMinutes ?? 0).toBe(0);
+  });
   it("hourlyIgnoreFlexStartCutoff：07:54 上班照實計入，午休照扣；遲到判斷不變", () => {
     const off = day(base, "07:54", "16:24");
     const hourly = day(on, "07:54", "16:24", true);
@@ -146,3 +161,16 @@ describe("套用範圍 payroll.excelCalcAppliesTo", () => {
   });
 });
 
+
+describe("時薪制本俸不把超額另計的加班分鐘以 1 倍算回去（驗收 B #3）", () => {
+  it("overtimeBeyondCapMinutes：正常工時 = 工時 − (加班 + 超額)", () => {
+    const hourly: SalaryStructure = { method: "hourly", hourlyWage: 200 };
+    const d: AttendanceDay = { date: "2026-11-02", workedMinutes: 600, lateMinutes: 0, overtimeMinutes: 60, nightMinutes: 0, dayType: "workday" };
+    const withBeyond = computePayslip([{ ...d, overtimeBeyondCapMinutes: 60 }], hourly, base);
+    const full = computePayslip([{ ...d, overtimeMinutes: 120 }], hourly, base);
+    expect(withBeyond.base).toBe(1600);
+    expect(full.base).toBe(1600);
+    // 舊算法（沒帶欄位）會算成 9h 本俸＝1,800
+    expect(computePayslip([d], hourly, base).base).toBe(1800);
+  });
+});

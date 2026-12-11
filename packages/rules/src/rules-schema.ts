@@ -622,7 +622,6 @@ export function resolveHourlyIgnoreFlexStartCutoff(rules: RuleConfig): boolean {
   return rules.attendance?.hourlyIgnoreFlexStartCutoff === true;
 }
 
-/** 任一個「時薪制出勤口徑」選項有開 → 結算要知道誰是時薪制 (settlement 才去查薪資結構)。 */
 /** Excel 計算口徑的套用範圍 (payroll.excelCalcAppliesTo;省略 → 'hourly' 只有時薪制)。 */
 export function resolveExcelCalcAppliesTo(rules: RuleConfig): "hourly" | "all" {
   return rules.payroll.excelCalcAppliesTo ?? "hourly";
@@ -636,6 +635,7 @@ export function excelCalcAppliesToMethod(rules: RuleConfig, method: string | nul
   return resolveExcelCalcAppliesTo(rules) === "all" || method === "hourly";
 }
 
+/** 任一個「時薪制出勤口徑」選項有開 → 結算要知道誰是時薪制 (settlement 才去查薪資結構)。 */
 export function hourlyAttendanceOptionsEnabled(rules: RuleConfig): boolean {
   return resolveHourlyLunchDeductMode(rules) !== "overlap" || resolveHourlyIgnoreFlexStartCutoff(rules);
 }

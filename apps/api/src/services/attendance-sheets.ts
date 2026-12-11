@@ -1,7 +1,5 @@
 import {
   computePayslip,
-  excelCalcAppliesToMethod,
-  resolveExcelCalcAppliesTo,
   overtimeDayPricingBasis,
   priceOvertimeDay,
   resolveOvertimeBasis,
@@ -2006,9 +2004,12 @@ export function buildPayrollDays(
     const sheetDay = byDate.get(row.work_date)
     const effective = sheetDay ? effectiveOvertime(sheetDay) : base.overtimeMinutes
     const beyond = beyondCapByDate?.get(row.work_date) ?? 0
+    const kept = Math.max(0, effective - beyond)
     out.push({
       ...base,
-      overtimeMinutes: Math.max(0, effective - beyond),
+      overtimeMinutes: kept,
+      // 超額另計的分鐘：時薪制本俸不把它們以 1 倍算回去（另計表已依倍率付；驗收 2026-12-11 B #3）。
+      ...(effective - kept > 0 ? { overtimeBeyondCapMinutes: effective - kept } : {}),
       overtimeMinutesComputed: base.overtimeMinutes,
       ...(lateExemptDates?.has(row.work_date) ? { lateExempt: true } : {}),
     })
@@ -2324,7 +2325,7 @@ async function composeLiveView(
 export async function getSheetView(
   tenantId: string,
   sheetId: string,
-  opts: { includeMoney: boolean; hourlyLayout?: boolean },
+  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext },
 ): Promise<SheetView> {
   const sheet = await loadSheet(tenantId, sheetId)
   return sheetViewFromRow(tenantId, sheet, opts)
@@ -2333,22 +2334,61 @@ export async function getSheetView(
 export async function sheetViewFromRow(
   tenantId: string,
   sheet: SheetRow,
-  opts: { includeMoney: boolean; hourlyLayout?: boolean },
+  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext },
 ): Promise<SheetView> {
   const view = await sheetViewFromRowBase(tenantId, sheet, opts)
-  // 時薪制版型：預設只在看得到金額時（後台）查薪資制度；員工端月表／匯出由路由明示 hourlyLayout:true
-  //（2026-12-11 業主：員工端也要跟 Excel 同版型）。只讀 salary_structures.method，不回任何金額。
-  return (opts.hourlyLayout ?? opts.includeMoney) ? withHourlyLayout(tenantId, sheet, view) : view
+  // Excel 出勤統計表版型（SheetView.hourlyLayout）：2026-12-11 業主「時薪、月薪統一用時薪版」→ 不分薪資制度、不分角色一律帶
+  //（後台、員工端、會計、匯出同一份，驗收 2026-12-11 B #4）。薪資制度只在看得到金額時查（費率區第一列「時薪」或「本薪」），
+  // 看不到金額的視圖（會計／主管）不查、不帶任何跟薪資制度有關的訊號。opts.hourlyLayout 已無作用（保留相容）。
+  return withHourlyLayout(tenantId, sheet, view, opts.includeMoney, opts.layoutContext)
 }
 
 /**
- * 時薪制員工的月表版型（2026-12-11 業主時薪 Excel；SheetView.hourlyLayout）：查薪資制度，時薪制才帶。讀不到薪資結構／規則 → 不帶（畫面照月薪版），不影響月表本身。
+ * 批次組多張月表（全員匯出）時一次讀好的版型資料，避免逐張查規則／時區／薪資制度（驗收 2026-12-11 nit：N+1）。
+ * 只適用同一個月份；methods 只在看得到金額時才讀。
  */
-async function withHourlyLayout(tenantId: string, sheet: SheetRow, view: SheetView): Promise<SheetView> {
+export interface SheetLayoutContext {
+  period: string
+  rules: RuleConfig
+  tz: string
+  methods?: Map<string, string | null>
+}
+
+export async function loadSheetLayoutContext(
+  tenantId: string,
+  period: string,
+  employeeIds: string[],
+  includeMoney: boolean,
+): Promise<SheetLayoutContext> {
+  const rules = (await loadRuleConfigFor(tenantId, period)).rules
+  const tz = await getTenantTimezone(tenantId)
+  if (!includeMoney || employeeIds.length === 0) return { period, rules, tz }
+  const { data, error } = await supabaseAdmin
+    .from("salary_structures")
+    .select("employee_id, method")
+    .eq("tenant_id", tenantId)
+    .in("employee_id", employeeIds)
+  if (error) throw new Error(error.message)
+  const methods = new Map<string, string | null>()
+  for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) methods.set(r.employee_id, r.method)
+  return { period, rules, tz, methods }
+}
+
+async function withHourlyLayout(
+  tenantId: string,
+  sheet: SheetRow,
+  view: SheetView,
+  includeMoney: boolean,
+  ctx?: SheetLayoutContext,
+): Promise<SheetView> {
   try {
+    if (ctx && ctx.period === sheet.period) {
+      const method = includeMoney ? ((ctx.methods?.get(sheet.employee_id) ?? null) || ctx.rules.payroll.method) : undefined
+      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, ctx.rules, ctx.tz, method) }
+    }
     const rules = (await loadRuleConfigFor(tenantId, sheet.period)).rules
-    // 套用範圍 payroll.excelCalcAppliesTo：'all'＝全部員工（不查薪資結構）；'hourly'（省略）＝只有時薪制。
-    if (resolveExcelCalcAppliesTo(rules) !== "all") {
+    let method: string | null | undefined
+    if (includeMoney) {
       const { data, error } = await supabaseAdmin
         .from("salary_structures")
         .select("method")
@@ -2356,11 +2396,11 @@ async function withHourlyLayout(tenantId: string, sheet: SheetRow, view: SheetVi
         .eq("employee_id", sheet.employee_id)
         .limit(1)
       if (error) throw new Error(error.message)
-      const method = ((data ?? []) as Array<{ method: string | null }>)[0]?.method ?? rules.payroll.method
-      if (!excelCalcAppliesToMethod(rules, method)) return view
+      // 沒有薪資結構 → rules.payroll.method（與 settlement loadHourlyEmployeeIds 同口徑）。
+      method = ((data ?? []) as Array<{ method: string | null }>)[0]?.method ?? rules.payroll.method
     }
     const tz = await getTenantTimezone(tenantId)
-    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rules, tz) }
+    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rules, tz, method) }
   } catch (err) {
     logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: hourly layout unavailable")
     return view

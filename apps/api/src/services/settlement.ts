@@ -670,15 +670,14 @@ async function loadHourlyEmployeeIds(
 ): Promise<{ has: (employeeId: string) => boolean }> {
   if (!hourlyAttendanceOptionsEnabled(rules)) return { has: () => false }
   if (resolveExcelCalcAppliesTo(rules) === "all") return { has: () => true }
-  const out = new Set<string>()
+  const methods = new Map<string, string | null>()
   let q = supabaseAdmin.from("salary_structures").select("employee_id, method").eq("tenant_id", tenantId)
   if (employeeIds && employeeIds.length > 0) q = q.in("employee_id", employeeIds)
   const { data, error } = await q
   if (error) throw new Error(`settlement (salary_structures method): ${error.message}`)
-  for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) {
-    if (excelCalcAppliesToMethod(rules, r.method ?? rules.payroll.method)) out.add(r.employee_id)
-  }
-  return out
+  for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) methods.set(r.employee_id, r.method)
+  // 沒有薪資結構（或 method 空白）→ 退回 rules.payroll.method（驗收 2026-12-11 #4：與月表費率區同一口徑）。
+  return { has: (id) => excelCalcAppliesToMethod(rules, methods.get(id) ?? rules.payroll.method) }
 }
 
 export async function settleAttendance({ tenantId, from, to, employeeId, specialCleanup }: SettleInput): Promise<SettleResult> {

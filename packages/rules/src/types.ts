@@ -150,6 +150,11 @@ export interface AttendanceDay {
    * overtimeMinutes;人工覆寫 overtimeMinutes 後兩者即出現差異。
    */
   overtimeMinutesComputed?: number;
+  /**
+   * 月加班超額另計 (overtime.beyondCap='settle_separately') 從 overtimeMinutes 扣掉的分鐘。
+   * 這些分鐘仍是加班 (在另計表依倍率付),時薪制本俸的正常工時不可把它們以 1 倍算回去 (驗收 2026-12-11 B #3)。
+   */
+  overtimeBeyondCapMinutes?: number;
   /** 落在 night.window 內的分鐘 (可與 overtime 重疊)。 */
   nightMinutes: number;
   /** 當日請假 (呼叫端帶入;payroll-engine 據此算請假扣款)。 */

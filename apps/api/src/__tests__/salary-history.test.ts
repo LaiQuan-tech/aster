@@ -10,7 +10,7 @@ import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { salaryRouter } from "../routes/salary.js"
 import { salaryHistoryRouter } from "../routes/salary-history.js"
-import { insuredAdjustmentLine, buildAttendanceStatementGrid } from "../lib/statements/attendance-statement.js"
+import { insuredAdjustmentLine, buildLegacyAttendanceStatementGrid } from "../lib/statements/attendance-statement.js"
 import { pickStatementAdjustments } from "../services/salary-history.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -327,14 +327,14 @@ describe("出勤統計表表尾「投保薪資調整」", () => {
       payDate: null,
       insuredSince: null,
     }
-    const cellAt = (grid: ReturnType<typeof buildAttendanceStatementGrid>, r: number) =>
+    const cellAt = (grid: ReturnType<typeof buildLegacyAttendanceStatementGrid>, r: number) =>
       grid.cells.find((c) => c.row === r && c.col === 0) as { value: unknown; money?: boolean } | undefined
-    const withHistory = buildAttendanceStatementGrid({
+    const withHistory = buildLegacyAttendanceStatementGrid({
       ...base,
       salary: { laborInsuredSalary: 38200, nhiDependents: 0, insuredAdjustments: [{ effectiveOn: "2025-03-26", laborInsuredSalary: 33000 }, { effectiveOn: "2026-04-21", laborInsuredSalary: 38200 }] },
     } as never)
     expect(cellAt(withHistory, 46)).toMatchObject({ value: "投保薪資調整：114.3.26 33000、115.4.21 38200", money: true })
-    const without = buildAttendanceStatementGrid({ ...base, salary: { laborInsuredSalary: 38200, nhiDependents: 0 } } as never)
+    const without = buildLegacyAttendanceStatementGrid({ ...base, salary: { laborInsuredSalary: 38200, nhiDependents: 0 } } as never)
     expect(cellAt(without, 46)?.value).toBe("投保薪資 38,200")
   })
 })

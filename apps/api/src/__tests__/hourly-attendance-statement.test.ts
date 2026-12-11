@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { computePayslip, parseRuleConfig, type AttendanceDay } from "@hr/rules"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
-import { buildAttendanceStatementGrid, statementRateRows } from "../lib/statements/attendance-statement.js"
+import { buildAttendanceStatementGrid, buildLegacyAttendanceStatementGrid, statementRateRows } from "../lib/statements/attendance-statement.js"
 import { buildHourlyAttendanceStatementGrid, earlyMorningMinutes, hourlyStatementNote } from "../lib/statements/hourly-attendance-statement.js"
-import type { StatementGrid } from "../lib/statements/grid.js"
+import { maskMoney, type StatementGrid } from "../lib/statements/grid.js"
 import { buildStatementWorkbook } from "../lib/xlsx/statement-grid.js"
 import { buildAttendanceWorkbook } from "../lib/xlsx/attendance-sheet.js"
 import { hourlyLayoutOf } from "../services/hourly-sheet-layout.js"
@@ -104,6 +104,7 @@ function data(payMethod: string | null, wage = 200) {
 }
 
 const cell = (g: StatementGrid, r: number, c: number) => g.cells.find((x) => x.row === r && x.col === c)
+const rowOf = (g: StatementGrid, text: string) => g.cells.find((x) => x.text === text)?.row ?? -1
 const rowText = (g: StatementGrid, r: number, from = 0, to = 9) =>
   Array.from({ length: to - from + 1 }, (_, i) => cell(g, r, from + i)?.text ?? "")
 
@@ -179,12 +180,16 @@ describe("時薪制出勤統計表版型", () => {
     ])
   })
 
-  it("月薪制（payMethod 非 hourly）照舊用月薪版；套用範圍 'all' 時月薪制也用 Excel 版", () => {
+  it("月薪制也用同一 Excel 版型（2026-12-11 業主統一）；費率區第一列＝「本薪」，加班列照加班時薪基數", () => {
     const monthly = buildAttendanceStatementGrid(data("monthly").data)
-    expect(cell(monthly, 4, 8)?.text).toBe("前2小時")
-    const all = parseRuleConfig({ ...rules, payroll: { ...rules.payroll, excelCalcAppliesTo: "all" } })
-    expect(rowText(buildAttendanceStatementGrid({ ...data("monthly").data, rules: all }), 4)[4]).toBe("1-8")
-    expect(buildAttendanceStatementGrid({ ...d, payMethod: null }).columns.length).toBe(14)
+    expect(rowText(monthly, 4)[4]).toBe("1-8")
+    expect(monthly.columns.length).toBe(10)
+    const T = rowOf(monthly, "總時數")
+    expect([cell(monthly, T, 8)?.text, cell(monthly, T, 9)?.text]).toEqual(["1-8小時", "本薪"])
+    // 沒有薪資制度（會計：看不到金額）→ 不顯示「本薪」，金額格遮罩，不洩漏制度
+    const masked = maskMoney(buildAttendanceStatementGrid({ ...d, payMethod: null }))
+    expect(masked.columns.length).toBe(10)
+    expect(cell(masked, rowOf(masked, "總時數"), 9)?.text).toBe("—")
   })
 })
 
@@ -207,7 +212,7 @@ describe("規則換算欄名與倍率", () => {
       { label: "超過8小時", multiplier: 2.666667 },
     ])
     expect(statementRateRows({ rules })[0]).toEqual({ label: "前2小時", multiplier: 1.34 })
-    const g = buildAttendanceStatementGrid({ ...fakeStatementData(), rules: DEFAULT_RULE_CONFIG, payMethod: "monthly" })
+    const g = buildLegacyAttendanceStatementGrid({ ...fakeStatementData(), rules: DEFAULT_RULE_CONFIG, payMethod: "monthly" })
     const T = 5 + 31
     expect([cell(g, T + 1, 9)?.text, cell(g, T + 1, 13)?.text]).toEqual(["前2小時", "加班時薪 ×1.334"])
     expect([cell(g, T + 2, 9)?.text, cell(g, T + 2, 13)?.text]).toEqual(["超過2小時", "加班時薪 ×1.666667"])

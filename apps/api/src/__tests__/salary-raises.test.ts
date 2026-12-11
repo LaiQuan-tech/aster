@@ -27,7 +27,7 @@ import { staleDraftPayslips } from "../services/fixed-allowances.js"
 import { dangerOf } from "../services/mcp/danger.js"
 import type { SalaryRow } from "../services/payroll-inputs.js"
 import { moneyFromBreakdown } from "../services/employee-statements.js"
-import { buildAttendanceStatementGrid, otherDeductionsNote, salaryRaiseNote } from "../lib/statements/attendance-statement.js"
+import { buildLegacyAttendanceStatementGrid, otherDeductionsNote, salaryRaiseNote } from "../lib/statements/attendance-statement.js"
 import { earningRows } from "../lib/statements/payslip-statement.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -409,7 +409,7 @@ describe("計薪口徑", () => {
     await runPayroll("2025-05")
     const money = moneyFromBreakdown(bd("2025-05"), "draft")!
     expect(money.salaryRaise).toEqual({ prevBase: OLD, newBase: NEW, diff: NEW - OLD, since: "2025-05" })
-    const grid = buildAttendanceStatementGrid({
+    const grid = buildLegacyAttendanceStatementGrid({
       period: "2025-05",
       tz: "Asia/Taipei",
       employee: { id: EMP, name: "員工甲", empNo: null, title: null, hireDate: null },

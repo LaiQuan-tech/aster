@@ -9,7 +9,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { setActor } from "../lib/request-context.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { buildAttendanceWorkbook, workbookToBuffer, toRocYear } from "../lib/xlsx/index.js"
-import { getSheetView, listSheets, SheetError } from "../services/attendance-sheets.js"
+import { getSheetView, listSheets, loadSheetLayoutContext, SheetError } from "../services/attendance-sheets.js"
 import { SHEET_TRANSITIONS, type SheetStatus, type SheetView } from "../services/attendance-sheet-types.js"
 
 export const exportsRouter = Router()
@@ -143,8 +143,13 @@ exportsRouter.get(
       const canSeeMoney = isHrRole(self?.role)
       const items = await listSheets(tenantId, { period, status })
       const views: SheetView[] = []
+      // 版型資料（規則、時區、薪資制度）整批讀一次，不逐張查。
+      const layoutContext =
+        items.length > 0
+          ? await loadSheetLayoutContext(tenantId, period, [...new Set(items.map((i) => i.employeeId))], canSeeMoney)
+          : undefined
       for (const item of items) {
-        views.push(await getSheetView(tenantId, item.id, { includeMoney: canSeeMoney, hourlyLayout: true }))
+        views.push(await getSheetView(tenantId, item.id, { includeMoney: canSeeMoney, layoutContext }))
       }
 
       const letterhead = await resolveLetterhead(tenantId)

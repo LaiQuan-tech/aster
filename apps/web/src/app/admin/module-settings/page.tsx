@@ -1475,7 +1475,9 @@ export default function ModuleSettingsPage() {
                       <span>
                         本俸逐日取整
                         <span className="block text-xs text-gray-500">
-                          每天正常工時＝（當天工時－加班）以 30 分無條件捨去，每天最多 8 小時；本俸＝合計 × 時薪。不勾＝照分鐘計。
+                          每天正常工時＝（當天工時－加班）以{" "}
+                          {ruleConfig ? (asExtConfig(ruleConfig.config).payroll.hourlyDailyRounding?.unitMinutes ?? 30) : 30} 分無條件捨去，每天最多{" "}
+                          {ruleConfig?.config.payroll.dailyRegularHours ?? 8} 小時；本俸＝合計 × 時薪。不勾＝照分鐘計。
                         </span>
                       </span>
                     </label>

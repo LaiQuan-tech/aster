@@ -49,7 +49,7 @@ export function hourlyOvertimeNote(rules: RuleConfig): string {
 }
 
 /** 月表的時薪制版型資料（欄名、費率倍率、逐日 1-8／凌晨分鐘）。 */
-export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: string): SheetHourlyLayout {
+export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: string, payMethod?: string | null): SheetHourlyLayout {
   const cols = hourlyStatementColumnsFor(rules)
   const byDate: SheetHourlyLayout["days"] = {}
   for (const d of days) {
@@ -58,5 +58,11 @@ export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: stri
       earlyMorningMinutes: earlyMorningMinutes(d.firstIn, d.lastOut, d.date, tz),
     }
   }
-  return { labels: cols.labels, multipliers: cols.multipliers, days: byDate, note: hourlyOvertimeNote(rules) }
+  return {
+    labels: cols.labels,
+    multipliers: cols.multipliers,
+    days: byDate,
+    note: hourlyOvertimeNote(rules),
+    ...(payMethod !== undefined ? { payMethod } : {}),
+  }
 }

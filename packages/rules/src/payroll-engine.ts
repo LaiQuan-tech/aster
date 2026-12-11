@@ -528,10 +528,11 @@ export function computePayslip(
   // min(每日正常工時, 取整(workedMinutes − overtimeMinutes))。沒設定 = 照分鐘計 (下面原式,輸出與改版前相同)。
   // 套用範圍 payroll.excelCalcAppliesTo (省略 = 只有時薪制);本俸公式只有時薪制用到正常工時分鐘,其他制度只多帶 hourlyRegularMinutes。
   const hourlyRounding = excelCalcAppliesToMethod(rules, method) ? resolveHourlyDailyRounding(rules) : null;
-  const regularMinutesOf = (d: AttendanceDay): number =>
-    hourlyRounding
-      ? hourlyRegularMinutesOfDay(d.workedMinutes, d.overtimeMinutes, rules)
-      : Math.max(0, d.workedMinutes - d.overtimeMinutes);
+  // 正常工時 = 工時 − 有效加班 (含超額另計的分鐘;那些分鐘在另計表付,不以 1 倍再算進本俸)。
+  const regularMinutesOf = (d: AttendanceDay): number => {
+    const ot = d.overtimeMinutes + (d.overtimeBeyondCapMinutes ?? 0);
+    return hourlyRounding ? hourlyRegularMinutesOfDay(d.workedMinutes, ot, rules) : Math.max(0, d.workedMinutes - ot);
+  };
   const totalRegularMinutes = days.reduce((acc, d) => acc + regularMinutesOf(d), 0);
   const base =
     method === "by_attendance_days"

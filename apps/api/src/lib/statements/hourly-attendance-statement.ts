@@ -135,14 +135,24 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   const T = DAY_ROW_START + DAY_ROWS
   g.set(T, 3, { value: "總時數", ...center })
   ;[sum.regular, sum.ot1, sum.early, sum.ot2].forEach((n, i) => g.set(T, 4 + i, { value: round2(n), format: sumFormat(n), ...center }))
-  const rateRows: Array<{ label: string; amount: number | null }> = []
-  rateRows.push({ label: `${labels[0]}小時`, amount: wage })
+  const rateRows: Array<{ label: string; amount: number | null; text?: string }> = []
+  // 費率區第一列：時薪制＝時薪；月薪制等＝「本薪」（1-8 只列時數、不計價，2026-12-11 業主）。
+  // 薪資制度只在看得到金額時才有（layout.payMethod／data.payMethod）；沒有 → 照金額欄（會計遮罩，不洩漏制度）。
+  const payMethod = layout?.payMethod ?? data.payMethod ?? null
+  const salaried = money != null && payMethod != null && payMethod !== "hourly"
+  rateRows.push(salaried ? { label: `${labels[0]}小時`, amount: null, text: "本薪" } : { label: `${labels[0]}小時`, amount: wage })
   const [, m1, m2] = cols.multipliers
   if (m1 != null) rateRows.push({ label: `${labels[1]}小時`, amount: otBase != null ? otBase * m1 : null })
   if (m2 != null && labels[2] !== "—") rateRows.push({ label: `${labels[2]}小時`, amount: otBase != null ? otBase * m2 : null })
   rateRows.forEach((row, i) => {
     g.set(T + i, 8, { value: row.label, ...center })
-    g.set(T + i, 9, moneyCell(row.amount != null ? Math.round(row.amount * 100) / 100 : null, { format: "num0", ...center }))
+    g.set(
+      T + i,
+      9,
+      row.text
+        ? { value: row.text, ...center }
+        : moneyCell(row.amount != null ? Math.round(row.amount * 100) / 100 : null, { format: "num0", ...center }),
+    )
   })
 
   g.set(T + 1, 0, { value: "到職日：", ...center })
