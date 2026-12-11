@@ -820,7 +820,10 @@ describe("POST /projects 訂單類型與尾差（2026-12-10）", () => {
     expect(response.status).toBe(201)
   })
 
-  it("contractDocType=quotation：不建主合約、期程不試算，補一張報價單（不課印花稅）", async () => {
+  it("contractDocType=quotation：不建主合約、補一張報價單（不課印花稅），期程依報價單 × % 試算（2026-12-11）", async () => {
+    // 測試骨架的 rpc 固定回同一個 projectId：先清掉該案既有合約與期別，分母只剩這次補建的報價單。
+    h.db.contracts = h.db.contracts.filter((row) => row.project_id !== h.projectId)
+    h.db.project_billings = h.db.project_billings.filter((row) => row.project_id !== h.projectId)
     const before = h.db.contracts.length
     const response = await request(app)
       .post("/projects")
@@ -833,7 +836,7 @@ describe("POST /projects 訂單類型與尾差（2026-12-10）", () => {
     expect(added).toHaveLength(1)
     expect(added[0]).toMatchObject({ doc_type: "quotation", is_primary: false, title: "報價單", amount: 159000, stamp_duty_rate: null, stamp_duty_amount: null })
     const rows = h.db.project_billings.filter((row) => row.project_id === h.projectId && [1, 2].includes(row.installment_no)).slice(-2)
-    expect(rows.map((row) => row.calculated_amount)).toEqual([null, null])
+    expect(rows.map((row) => Number(row.calculated_amount))).toEqual([31800, 127200])
     expect(created()?.deleted_at ?? null).toBeNull()
   })
 

@@ -254,6 +254,47 @@ async function recomputeAfterPartialWrite(tenantId: string, projectId: string): 
   }
 }
 
+/**
+ * 這一期存的試算金額是空的（2026-12-11 業主改成「只有報價單也依 % 試算」，舊資料還沒重算）：請款／入帳沒帶金額時，
+ * 先依目前分母重算整份期程再讀回這一期。重算會讓已開票期別金額改變（含空值→有值）→ 先 409 invoiced_amount_would_change，
+ * 使用者確認（ack＋理由）後才寫，並在該期備註與稽核留紀錄。已回應（409／400）時回 null。
+ */
+async function refreshStaleBilling(
+  req: Request,
+  res: Response,
+  tenantId: string,
+  row: BillingRow,
+  actorEmpId: string,
+  context: string,
+): Promise<BillingRow | null> {
+  const ack = invoicedAckOf(req.body)
+  if ("error" in ack) {
+    res.status(400).json({ error: ack.error })
+    return null
+  }
+  const plan = await planInvoicedChanges(tenantId, row.project_id, {})
+  const covered = plan.changes.length > 0 && ackCovers(ack, plan.changes)
+  if (plan.changes.length > 0 && !covered) {
+    res.status(409).json(invoicedChangeConflictBody(plan.changes))
+    return null
+  }
+  await recomputeBillings(tenantId, row.project_id, { allowInvoicedIds: covered ? plan.changes.map((c) => c.billingId) : [] })
+  if (covered && ack.reason) await recordInvoicedChanges(tenantId, plan.changes, ack.reason, actorEmpId, `${context}（確認已開票期別金額變動）`)
+  const { data, error } = await supabaseAdmin
+    .from("project_billings")
+    .select(BILLING_COLS)
+    .eq("tenant_id", tenantId)
+    .eq("id", row.id)
+    .is("deleted_at", null)
+    .maybeSingle()
+  if (error) throw new Error(`refreshStaleBilling: ${error.message}`)
+  if (!data) {
+    res.status(404).json(BILLING_GONE_BODY)
+    return null
+  }
+  return data as BillingRow
+}
+
 /** 期別在讀取之後被刪除（含整個專案被刪除）：事件端點條件寫入 0 列時回這個（2026-11-12）。 */
 const BILLING_GONE_BODY = { error: "not_found", message: "這一期已被刪除（或專案已刪除），請重新整理" }
 
@@ -648,7 +689,9 @@ billingsRouter.put(
           return
         }
       }
-      await recomputeBillings(tenantId, projectId)
+      await recomputeBillings(tenantId, projectId, {
+        allowInvoicedIds: invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges) ? invoicedChanges.map((c) => c.billingId) : [],
+      })
       if (invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges)) {
         await recordInvoicedChanges(tenantId, invoicedChanges, ack.reason, scope.self.id, "PUT /projects/:id/billings（確認已開票期別金額變動）")
       }
@@ -694,7 +737,7 @@ billingsRouter.post(
         res.status(loaded.status).json({ error: loaded.error })
         return
       }
-      const row = loaded.row
+      let row = loaded.row
       if (row.billed_on) {
         res.status(409).json({ error: "already_billed" })
         return
@@ -702,6 +745,11 @@ billingsRouter.post(
 
       // 沒帶金額就用目前的有效金額（覆寫 ?? 試算）。**凍結在這一刻**——
       // 之後追加減帳改變分母，這一期不再跟著變。
+      if (parsed.data.billedAmount == null && effectiveBillingAmount(row) === null && row.percentage !== null) {
+        const fresh = await refreshStaleBilling(req, res, tenantId, row, loaded.self.id, "POST /billings/:id/bill")
+        if (!fresh) return
+        row = fresh
+      }
       const fallback = num(row.override_amount) ?? num(row.calculated_amount)
       const billedAmount = parsed.data.billedAmount ?? fallback
       if (billedAmount === null) {
@@ -755,7 +803,9 @@ billingsRouter.post(
         return
       }
       // 這一期凍結後，尾差要改落到下一個未請款的期別。
-      await recomputeBillings(tenantId, row.project_id)
+      await recomputeBillings(tenantId, row.project_id, {
+        allowInvoicedIds: invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges) ? invoicedChanges.map((c) => c.billingId) : [],
+      })
       if (invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges)) {
         await recordInvoicedChanges(tenantId, invoicedChanges, ack.reason, loaded.self.id, "POST /billings/:id/bill（確認已開票期別金額變動）")
       }
@@ -834,7 +884,10 @@ billingsRouter.post(
         res.status(404).json(BILLING_GONE_BODY)
         return
       }
-      await recomputeBillings(tenantId, row.project_id)
+      await recomputeBillings(tenantId, row.project_id, {
+        // 這一期自己回到試算：守門已比過「請款金額 → 試算」（不同就在 changes 裡要確認），所以一律放行它自己。
+        allowInvoicedIds: [row.id, ...(invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges) ? invoicedChanges.map((c) => c.billingId) : [])],
+      })
       if (invoicedChanges.length > 0 && ackCovers(ack, invoicedChanges)) {
         await recordInvoicedChanges(tenantId, invoicedChanges, ack.reason, loaded.self.id, "POST /billings/:id/unbill（確認已開票期別金額變動）")
       }
@@ -1128,10 +1181,15 @@ billingsRouter.post(
         res.status(loaded.status).json({ error: loaded.error })
         return
       }
-      const row = loaded.row
+      let row = loaded.row
       if (row.received_on) {
         res.status(409).json({ error: "already_received" })
         return
+      }
+      if (parsed.data.receivedAmount == null && effectiveBillingAmount(row) === null && row.percentage !== null) {
+        const fresh = await refreshStaleBilling(req, res, tenantId, row, loaded.self.id, "POST /billings/:id/receive")
+        if (!fresh) return
+        row = fresh
       }
       // 預設實收＝該期有效金額（已請款 ?? 覆寫 ?? 試算，未稅）。
       const receivedAmount = parsed.data.receivedAmount ?? effectiveBillingAmount(row)

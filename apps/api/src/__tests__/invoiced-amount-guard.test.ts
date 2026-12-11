@@ -336,7 +336,7 @@ describe("第四輪驗收：unbill 自己、ack 綁定、改前值用存的有�
     expect(same.status, JSON.stringify(same.body)).toBe(200)
   })
 
-  it("競態：預測時第 2 期未開票、寫入前被別人開票 → 已存檔但回 409 conflict_retry（committed），該期備註與稽核留實際前後金額", async () => {
+  it("競態：預測時第 2 期未開票、寫入前被別人開票 → 已存檔但回 409 conflict_retry（committed）；該期金額不改（未經確認），備註與稽核留應有前後金額", async () => {
     const realFrom = fake.from.bind(fake)
     let armed = true
     const spy = vi.spyOn(fake, "from").mockImplementation((table: string) => {
@@ -361,7 +361,9 @@ describe("第四輪驗收：unbill 自己、ack 綁定、改前值用存的有�
       spy.mockRestore()
     }
     expect(billing(B1).billed_amount).toBe(90000)
-    expect(billing(B2).note).toContain("已開票期別金額由 100,000 變 110,000（存檔期間期程被其他操作變動")
+    // 2026-12-11：未經確認不改已開票期別金額（recomputeBillings 跳過），只回報。
+    expect(Number(billing(B2).calculated_amount)).toBe(100000)
+    expect(billing(B2).note).toContain("已開票期別依目前期程應由 100,000 變 110,000，但存檔期間才開票、未經確認，系統未改動金額")
     expect((fake.db.audit_logs ?? []).some((a: Row) => a.record_id === B2 && /競態/.test(a.context ?? ""))).toBe(true)
   })
 
@@ -666,5 +668,120 @@ describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026
     const res = await request(app).patch(`/contracts/q-x`).set("Authorization", `Bearer ${T.accountant}`).send({ signedOn: "2027-01-01" })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(billingWrites().length).toBe(before)
+  })
+})
+
+describe("2026-12-11 只有報價單也依 % 試算：已開票、金額為空的期別，每條會重算期程的路徑都先 409（含空值→有值）", () => {
+  // 截圖情境：報價單 159,000、第 1 期 20%、第 2 期 80%；舊資料兩期試算金額都是空，第 2 期已開票。
+  const Q = "cccccccc-0000-4000-8000-000000000591"
+  const q = (over: Row = {}) => contractRow({ id: Q, doc_type: "quotation", title: "報價單", amount: "159000", signed_on: "2026-05-01", created_at: "2026-05-01T00:00:00.000Z", stamp_duty_amount: null, ...over })
+  const auth = (r: request.Test) => r.set("Authorization", `Bearer ${T.accountant}`)
+  const changeB2 = { billingId: B2, installmentNo: 2, before: null, after: 127200 }
+  const untouched = () => {
+    expect(billing(B1).calculated_amount).toBeNull()
+    expect(billing(B2).calculated_amount).toBeNull()
+    expect(billing(B2).received_on).toBeNull()
+  }
+  beforeEach(() => {
+    fake.db.contracts = [q()]
+    Object.assign(billing(B1), { percentage: "20", calculated_amount: null })
+    Object.assign(billing(B2), { percentage: "80", calculated_amount: null, invoice_no: "ZZ00009002", invoiced_on: "2026-06-01" })
+  })
+  const expect409 = (res: request.Response) => {
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.error).toBe("invoiced_amount_would_change")
+    expect(res.body.changes).toEqual([expect.objectContaining(changeB2)])
+  }
+
+  it("截圖情境：第 2 期登記入帳 → 409「空 → 127,200」、不寫；確認後存成功，第 2 期金額 127,200、實收 127,200", async () => {
+    const first = await post(T.accountant, `/billings/${B2}/receive`, { receivedOn: "2026-12-11" })
+    expect409(first)
+    untouched()
+    const ok = await post(T.accountant, `/billings/${B2}/receive`, { receivedOn: "2026-12-11", ...ackOf(first.body.changes) })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(Number(billing(B2).calculated_amount)).toBe(127200)
+    expect(Number(billing(B1).calculated_amount)).toBe(31800)
+    expect(billing(B2)).toMatchObject({ received_on: "2026-12-11", received_amount: 127200 })
+    expect(billing(B2).note).toContain("已開票期別金額由 — 變 127,200")
+    expect(audits().some((a: Row) => a.record_id === B2)).toBe(true)
+  })
+
+  it("入帳未開票的第 1 期：要重算 → 第 2 期（已開票）會變 → 409、不寫", async () => {
+    expect409(await post(T.accountant, `/billings/${B1}/receive`, {}))
+    untouched()
+  })
+
+  it("請款（沒帶金額）→ 409、不寫", async () => {
+    expect409(await post(T.accountant, `/billings/${B1}/bill`, {}))
+    untouched()
+    expect(billing(B1).billed_on).toBeNull()
+  })
+
+  it("取消請款 → 409、不寫", async () => {
+    Object.assign(billing(B1), { billed_on: "2026-06-02", billed_amount: "31800" })
+    expect409(await post(T.accountant, `/billings/${B1}/unbill`, { reason: "誤登" }))
+    expect(billing(B1).billed_on).toBe("2026-06-02")
+    expect(billing(B2).calculated_amount).toBeNull()
+  })
+
+  it("存期程（改 %）→ 409、不寫", async () => {
+    const res = await put(T.accountant, PROJECT, [item(billing(B1), { percentage: 30 }), item(billing(B2), { percentage: 70 })])
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.error).toBe("invoiced_amount_would_change")
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: null, after: 111300 })])
+    expect(billing(B1).percentage).toBe("20")
+    untouched()
+  })
+
+  it("改報價單金額（PATCH）→ 409、不寫", async () => {
+    const res = await auth(request(app).patch(`/contracts/${Q}`)).send({ amount: 200000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: null, after: 160000 })])
+    expect(fake.db.contracts.find((c: Row) => c.id === Q)!.amount).toBe("159000")
+    untouched()
+  })
+
+  it("新增較新的報價單（POST）→ 409、不寫", async () => {
+    const res = await auth(request(app).post(`/projects/${PROJECT}/contracts`)).send({ docType: "quotation", title: "新報價", amount: 100000, signedOn: "2026-07-01" })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: null, after: 80000 })])
+    expect(fake.db.contracts).toHaveLength(1)
+    untouched()
+  })
+
+  it("作廢最新報價單（DELETE，舊報價單變最新）→ 409、不寫", async () => {
+    fake.db.contracts.push(q({ id: "q-older", amount: "100000", signed_on: "2026-01-01" }))
+    const res = await auth(request(app).delete(`/contracts/${Q}`)).send({ reason: "改用舊報價" })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: null, after: 80000 })])
+    expect(fake.db.contracts.find((c: Row) => c.id === Q)!.deleted_at).toBeNull()
+    untouched()
+  })
+
+  it("得標簽約（PUT main-contract）→ 409、不寫", async () => {
+    const res = await auth(request(app).put(`/projects/${PROJECT}/main-contract`)).send({ amount: 200000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: null, after: 160000 })])
+    expect(fake.db.contracts.filter((c: Row) => c.doc_type === "contract")).toHaveLength(0)
+    untouched()
+  })
+
+  it("新增追加減（POST change_order）→ 409、不寫", async () => {
+    const res = await auth(request(app).post(`/projects/${PROJECT}/contracts`)).send({ docType: "change_order", title: "追加", amount: 1000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(fake.db.contracts).toHaveLength(1)
+    untouched()
+  })
+
+  it("背景／補償重算（沒經守門）：已開票期別金額會變 → 跳過不寫；未開票的照算", async () => {
+    const { recomputeBillings } = await import("../services/billing-store.js")
+    const skipped = await recomputeBillings(TENANT_ID, PROJECT)
+    expect(skipped).toEqual([B2])
+    expect(billing(B2).calculated_amount).toBeNull()
+    expect(Number(billing(B1).calculated_amount)).toBe(31800)
+  })
+
+  it("MCP：入帳帶確認（ack）列最高風險", () => {
+    expect(dangerOf("POST", "/billings/x/receive", { acknowledgeInvoicedChange: true })?.tier).toBe("high")
   })
 })

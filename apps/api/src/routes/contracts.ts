@@ -255,6 +255,10 @@ contractsRouter.get(
  * 回傳 null＝已回應（呼叫端直接 return）；否則回傳寫入後要用的守門結果（見 afterInvoicedWrite）。
  */
 type ContractGuard = { projectId: string; plan: InvoicedPlan; reason: string | null }
+/** 守門時使用者確認過的已開票期別：重算時才准改它們的金額（其餘已開票期別 recomputeBillings 會跳過）。 */
+function allowedInvoiced(guard: ContractGuard | null | undefined): { allowInvoicedIds: string[] } {
+  return { allowInvoicedIds: guard?.reason ? guard.plan.changes.map((c) => c.billingId) : [] }
+}
 async function guardInvoicedByContract(
   req: Request,
   res: Response,
@@ -321,7 +325,7 @@ contractsRouter.put(
       try {
         ;({ result: contract, versioning } = await withApplicationVersioning(
           { tenantId, projectId: req.params.id as string, empId: scope.self.id, source: "PUT /projects/:id/main-contract" },
-          () => upsertMainContract(tenantId, req.params.id as string, scope.self.id, parsed.data),
+          () => upsertMainContract(tenantId, req.params.id as string, scope.self.id, parsed.data, allowedInvoiced(guard)),
         ))
       } catch (err) {
         // 讀到之後主合約（或整個專案）被刪除：0 列更新 → 404（2026-11-12 驗收；原本 .single() 會 500）。
@@ -430,7 +434,7 @@ contractsRouter.post(
           if (error || !data) return { error: new Error(`POST /projects/${req.params.id}/contracts: ${error?.message}`) }
           // 合約金額是分期請款的分母（模組四第 4 條）。新增／追加後期程就過時了，
           // 這裡重算，否則使用者要自己回去按一次存檔才會更新。
-          await recomputeBillings(tenantId, req.params.id as string)
+          await recomputeBillings(tenantId, req.params.id as string, allowedInvoiced(guard))
           return { data }
         },
       )
@@ -616,7 +620,7 @@ contractsRouter.patch(
           .maybeSingle()
         if (error) return { error: new Error(`PATCH /contracts/${req.params.id}: ${error.message}`) }
         if (!data) return { gone: true as const }
-        if (amountTouched) await recomputeBillings(tenantId, row.project_id)
+        if (amountTouched) await recomputeBillings(tenantId, row.project_id, allowedInvoiced(guard))
         return { data }
       }
       // 2026-11-10 申請單版本：每次 PATCH 都比對前後的銷售金額（未稅）——不只改金額／我方角色，
@@ -728,7 +732,7 @@ contractsRouter.delete(
             // 已被別人（或專案刪除）先刪掉的不重刪：不覆蓋原本的刪除人／原因（2026-11-12 驗收）。
             .is("deleted_at", null)
           if (error) return new Error(`DELETE /contracts/${req.params.id}: ${error.message}`)
-          await recomputeBillings(tenantId, current.project_id as string)
+          await recomputeBillings(tenantId, current.project_id as string, allowedInvoiced(guard))
           return null
         },
       )
@@ -918,7 +922,7 @@ contractsRouter.post(
           }
           let recomputeFailed = false
           try {
-            await recomputeBillings(tenantId, projectId)
+            await recomputeBillings(tenantId, projectId, allowedInvoiced(guard))
           } catch (err) {
             // 已寫入（報價單建好、合約作廢）：重算失敗不回 500，免得使用者以為沒存、重送又建一張。
             recomputeFailed = true

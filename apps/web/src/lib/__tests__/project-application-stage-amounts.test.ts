@@ -110,10 +110,11 @@ describe("存檔計畫：金額為主不要理由", () => {
     ({ project, canFinance: true, disciplines: [], client: null, money: m, contracts: [], billings, subcontracts: [], vendors: [] }) as SheetSaveContext;
   const draftOf = (stageEdits: Record<string, StageEdit>, over: Record<string, unknown> = {}) => ({ ...applicationSheetDraftOf(project, []), stageEdits, ...over });
 
-  it("合約總額：有合約才算；只有報價單＝null", () => {
+  it("合約總額：有合約照算；只有報價單＝報價單金額（2026-12-11）；什麼都沒有＝null", () => {
     expect(stageContractTotal(money, [], { amountUntaxed: null, orderDocType: "" } as never)).toBe(100000);
     expect(stageContractTotal(money, [], { amountUntaxed: "1,428,571", orderDocType: "" } as never)).toBe(1428571);
-    expect(stageContractTotal({ ...money, amountSource: "quotation" }, [], { amountUntaxed: null, orderDocType: "" } as never)).toBeNull();
+    expect(stageContractTotal({ ...money, amountSource: "quotation" }, [], { amountUntaxed: null, orderDocType: "" } as never)).toBe(100000);
+    expect(stageContractTotal({ ...money, amountUntaxed: null, amountSource: null }, [], { amountUntaxed: null, orderDocType: "" } as never)).toBeNull();
   });
 
   it("輸入金額 → 送 %（不送人工指定、不要理由）", () => {
@@ -153,8 +154,14 @@ describe("存檔計畫：金額為主不要理由", () => {
     expect(plan.stages.installments?.[0]).toMatchObject({ percentage: 40, overrideAmount: null });
   });
 
-  it("沒有合約（只有報價單）：改金額仍是人工指定、要理由", () => {
+  it("只有報價單（2026-12-11 也依 % 試算）：改金額同有合約——換成 %、不要理由", () => {
     const plan = applicationSheetPlan(ctxOf(twoStages, { ...money, amountSource: "quotation" }), draftOf({ b1: { amount: "41000" } }));
+    expect(plan.stages.needsReason).toEqual([]);
+    expect(plan.stages.installments?.[0]).toMatchObject({ id: "b1", percentage: 41, overrideAmount: null });
+  });
+
+  it("沒有任何分母（報價單沒金額）：改金額仍是人工指定、要理由", () => {
+    const plan = applicationSheetPlan(ctxOf(twoStages, { ...money, amountUntaxed: null, amountSource: null }), draftOf({ b1: { amount: "41000" } }));
     expect(plan.stages.needsReason).toEqual([{ key: "b1", label: "第 1 列" }]);
   });
 

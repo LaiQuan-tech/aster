@@ -133,7 +133,8 @@ export type InitialQuotationInput = {
 
 /**
  * 建案時訂單選「報價單」（2026-12-10）：專案建好後補一張報價單，欄位同 POST /projects/:id/contracts 建報價單
- * （is_primary=false、承攬方、報價單不課印花稅 → 不存費率與稅額）。分母只認合約，所以不必重算期程。
+ * （is_primary=false、承攬方、報價單不課印花稅 → 不存費率與稅額）。只有報價單時分母＝最新報價單（2026-12-11），
+ * 呼叫端（POST /projects）建完要重算期程。
  * create_project_application_atomic 的主合約固定寫 doc_type='contract'，報價單不能走它（要改得另寫 migration）。
  */
 export async function insertInitialQuotation(

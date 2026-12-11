@@ -226,7 +226,7 @@ export function contractPlan(
     warnings.push(
       coSwitch !== null
         ? "訂單改成報價單後，付款階段改以「報價單＋追加減」為總額依 % 試算（本案有追加減帳）；人工指定的金額不受影響。"
-        : "訂單改成報價單後，付款階段不再依合約金額 × % 試算（只有報價單時沒有合約總額）；人工指定的金額不受影響。",
+        : "訂單改成報價單後，付款階段改以「報價單金額」為總額依 % 試算；人工指定的金額不受影響。",
     );
     if (errors.length > 0) return { step: null, changes: 1, errors, warnings };
     return { step: { kind: "switch", voidId: orderDoc.id, from: "contract", to: "quotation", amount: quotationAmount, reason }, changes: 1, errors, warnings };
@@ -300,25 +300,32 @@ export function contractPlan(
 export const AMOUNT_ONLY_REASON = "依金額直接指定（未填 %）";
 
 /**
- * 付款階段試算用的合約總額：後端只在「有合約（或這次勾了合約書）」時依 % 試算（billing-store contractTotal）；
- * 只有報價單＝null（不預填，避免存檔後金額變空白）。未稅格有輸入就用草稿值。
+ * 付款階段試算用的總額＝存後的期程分母（同後端 summarizeContracts／billing-store contractTotal）。
+ * 有主約：主約＋追加減；沒有主約：最新有效報價單（＋追加減）——只有報價單也算（2026-12-11 業主）。
+ * 申請單「銷售金額（未稅）」就是這個總額（存檔時主約／報價單寫回「輸入值 − 追加減」），所以未稅格有輸入就用草稿值。
+ * 存後什麼文件都沒有、或報價單金額是空的＝null（不依 % 試算）。
  */
 export function stageContractTotal(
   money: ProjectMoney | null,
   contracts: readonly Contract[],
   draft: Pick<ApplicationSheetDraft, "amountUntaxed" | "orderDocType">,
 ): number | null {
-  // 存後的分母（同後端 summarizeContracts）：有主約＝主約＋追加減；沒有主約但有追加減＝最新報價單＋追加減（2026-12-11）；
-  // 只有報價單＝null。申請單「銷售金額（未稅）」就是這個總額——存檔時主約／報價單寫回「輸入值 − 追加減」，存後分母＝輸入值。
-  // 後端 money.amountSource＝"contract" 已含「報價單＋追加減」的情況（有合約總額）。
+  // 後端 money.amountSource：contract＝有合約總額（含報價單＋追加減）；quotation＝只有報價單（分母＝最新報價單）。
   const orderDoc = latestOrderDocument(contracts);
-  const pendingContract = draft.orderDocType === "contract" && orderDoc?.docType !== "contract";
-  // 合約書改回報價單：沒有追加減時存後只剩報價單 → 分母 null。
-  const switchingToQuotation = draft.orderDocType === "quotation" && orderDoc?.docType === "contract";
-  if (switchingToQuotation && !hasChangeOrders(contracts)) return null;
-  if (money?.amountSource !== "contract" && !pendingContract) return null;
+  // 存後會有訂單文件（現有的、這次勾的合約書／報價單），或後端已有分母（例：只有追加減的舊資料）。
+  const willHaveBasis =
+    orderDoc !== null ||
+    draft.orderDocType === "contract" ||
+    draft.orderDocType === "quotation" ||
+    (money?.amountSource ?? null) !== null;
+  if (!willHaveBasis) return null;
   const parsed = draft.amountUntaxed === null ? (money?.amountUntaxed ?? null) : parseNumber(draft.amountUntaxed, { min: 0 });
   return parsed === "invalid" ? null : parsed;
+}
+
+/** 已存的期程分母（後端有算：合約總額或只有報價單時的最新報價單）。 */
+function savedStageTotal(money: ProjectMoney | null): number | null {
+  return money?.amountSource === "contract" || money?.amountSource === "quotation" ? (money.amountUntaxed ?? null) : null;
 }
 
 interface StageBase {
@@ -536,7 +543,7 @@ export function pinStageScreenAmounts(ctx: SheetSaveContext, draft: ApplicationS
   const removedIds = new Set(draft.stageRemovedIds ?? []);
   const rows = sheetStageRows(ctx.billings, draft).filter((r) => !(r.id && removedIds.has(r.id)));
   const total = stageContractTotal(ctx.money, ctx.contracts, draft);
-  const savedTotal = ctx.money?.amountSource === "contract" ? (ctx.money.amountUntaxed ?? null) : null;
+  const savedTotal = savedStageTotal(ctx.money);
   if (!stageAmountMode(rows, draft, total, total !== null && total !== savedTotal)) return draft;
   const stageEdits = { ...draft.stageEdits };
   for (const r of rows) {
@@ -589,7 +596,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
   const rows = allRows.filter((r) => !(r.id && removedIds.has(r.id)));
   // 金額為主：有合約總額時，金額換成剛好算回同一金額的 % 存（後端以 % 試算），不必人工指定、不要理由。
   const total = stageContractTotal(ctx.money, ctx.contracts, draft);
-  const savedTotal = ctx.money?.amountSource === "contract" ? (ctx.money.amountUntaxed ?? null) : null;
+  const savedTotal = savedStageTotal(ctx.money);
   /** 未稅變了：金額不動、% 依新總額重算 → 每列都要重送 %。 */
   const totalChanged = total !== null && total !== savedTotal;
   const mode = stageAmountMode(rows, draft, total, totalChanged);
@@ -840,8 +847,11 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
   if (scheduleChanged) out.installments = payload;
   // 存後金額跟畫面不同的列（尾差移動、已入帳列依新未稅重算、這次才勾合約書…）：直接用後端同規則的預估比，存前講清楚。
   // 這次才勾合約書（原本只有報價單）時期程可能不必重送，也要比（後端開始依 % × 總額試算）。
-  const pendingContract = draft.orderDocType === "contract" && latestOrderDocument(ctx.contracts)?.docType !== "contract";
-  if (scheduleChanged || pendingContract) out.warnings.push(...stageAmountChangeWarnings(stageAmountChanges(ctx, draft, out)));
+  const orderNow = latestOrderDocument(ctx.contracts);
+  const pendingContract = draft.orderDocType === "contract" && orderNow?.docType !== "contract";
+  // 這次才建報價單（原本沒有訂單文件）：存後開始依報價單 × % 試算，同樣要比。
+  const pendingQuotation = draft.orderDocType === "quotation" && !orderNow;
+  if (scheduleChanged || pendingContract || pendingQuotation) out.warnings.push(...stageAmountChangeWarnings(stageAmountChanges(ctx, draft, out)));
   return out;
 }
 

@@ -423,7 +423,7 @@ export async function loadProjectFinance(
   ])
   const payments = await loadPayments(tenantId, subcontracts.map((s) => s.id))
   const summary = summarizeContracts(contracts)
-  const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation)
+  const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
   const money = computeMoney({
     amountUntaxed,
     amountSource,
@@ -699,7 +699,7 @@ export async function buildAnnualRows(
     const pb = billingsBy.get(p.id) ?? []
     const ps = subsBy.get(p.id) ?? []
     const summary = summarizeContracts(pc)
-    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation)
+    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
     const money = computeMoney({
       amountUntaxed,
       amountSource,
@@ -979,7 +979,7 @@ export async function buildReceivables(
       if (!hasOpen) continue
     }
     const summary = summarizeContracts(contractsBy.get(p.id) ?? [])
-    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation)
+    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
     const money = computeMoney({
       amountUntaxed,
       amountSource,

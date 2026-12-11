@@ -207,7 +207,7 @@ export function BillingsCard({
   async function submitReceive(id: string) {
     setError(null);
     try {
-      setSchedule(await receiveBilling(id, { receivedOn, receivedAmount: receivedAmount === "" ? undefined : Number(receivedAmount) }));
+      setSchedule(await invoicedAck.run((ack) => receiveBilling(id, { receivedOn, receivedAmount: receivedAmount === "" ? undefined : Number(receivedAmount) }, ack)));
       setReceiveFormId(null);
       setReceivedAmount("");
       await load();

@@ -472,8 +472,8 @@ export function projectApplicationSchedule(draft: ProjectApplicationDraft): {
   unallocatedResidue: number;
   guildAdvanceTotal: number;
 } {
-  // 只有報價單：後端不依 % 試算（分母只認合約），畫面同樣不試算（2026-12-10）。
-  const contractTotal = draft.orderDocType === "quotation" ? null : optionalNumber(draft.contractAmount);
+  // 只有報價單也依 % 試算（2026-12-11 業主：分母＝最新報價單；同後端 summarizeContracts）。
+  const contractTotal = optionalNumber(draft.contractAmount);
   // 完全沒填的新增列送出時會略過：試算也不算它（免得畫面上由空白列吸收尾差、存後卻落在別列）。
   const filled = draft.billings.filter((row) => !isBlankAddedBilling(row));
   const installments = filled.filter((row) => row.kind !== "guild_advance");

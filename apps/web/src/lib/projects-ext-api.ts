@@ -545,8 +545,12 @@ export function uninvoiceBilling(id: string, reason: string) {
 export function reinvoiceBilling(id: string, body: { invoiceNo: string; invoicedOn: string; reason: string; expectedVersion?: string; expectedAmount?: number | null }) {
   return apiFetch<BillingScheduleExt>(`/billings/${id}/reinvoice`, { method: "POST", body: JSON.stringify(body) })
 }
-export function receiveBilling(id: string, body: { receivedOn?: string; receivedAmount?: number | null } = {}) {
-  return apiFetch<BillingScheduleExt>(`/billings/${id}/receive`, { method: "POST", body: JSON.stringify(body) })
+/**
+ * 入帳。這期試算金額是空的（2026-12-11 起只有報價單也依 % 試算、舊資料未重算）時後端會先重算，
+ * 會改到已開票期別 → 409 invoiced_amount_would_change，帶 ack（確認視窗）重送。
+ */
+export function receiveBilling(id: string, body: { receivedOn?: string; receivedAmount?: number | null } = {}, ack?: InvoicedAckBody) {
+  return apiFetch<BillingScheduleExt>(`/billings/${id}/receive`, { method: "POST", body: JSON.stringify({ ...body, ...(ack ?? {}) }) })
 }
 export function unreceiveBilling(id: string, reason: string) {
   return apiFetch<BillingScheduleExt>(`/billings/${id}/unreceive`, { method: "POST", body: JSON.stringify({ reason }) })

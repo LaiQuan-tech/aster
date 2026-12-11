@@ -152,6 +152,8 @@ export async function upsertMainContract(
   projectId: string,
   createdByEmpId: string,
   input: MainContractInput,
+  /** 守門時使用者確認過的已開票期別（其餘已開票期別重算時跳過，見 recomputeBillings）。 */
+  recomputeOpts: { allowInvoicedIds?: Iterable<string> } = {},
 ): Promise<MainContractRow> {
   const current = await loadMainContract(tenantId, projectId)
   let target = current
@@ -173,7 +175,7 @@ export async function upsertMainContract(
   }
   if (!target) {
     const created = await createMainContract(tenantId, projectId, createdByEmpId, input)
-    await recomputeBillings(tenantId, projectId)
+    await recomputeBillings(tenantId, projectId, recomputeOpts)
     return created
   }
 
@@ -198,6 +200,6 @@ export async function upsertMainContract(
     .maybeSingle()
   if (error) throw new Error(`upsertMainContract: ${error.message}`)
   if (!data) throw new MainContractGoneError()
-  await recomputeBillings(tenantId, projectId)
+  await recomputeBillings(tenantId, projectId, recomputeOpts)
   return data as MainContractRow
 }

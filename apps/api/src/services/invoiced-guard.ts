@@ -274,6 +274,38 @@ export async function verifyInvoicedAfterWrite(
     if (allowedById.has(r.id) && sameAmount(allowedById.get(r.id) ?? null, actual)) continue
     violations.push({ billingId: r.id, installmentNo: r.installment_no, before, after: actual })
   }
+  // 2026-12-11：重算不再改「沒經確認」的已開票期別（recomputeBillings 跳過）——存檔期間才開票的期別金額沒動，
+  // 但依目前期程應該要變：一樣回報（409 committed），讓使用者重新整理後經確認再存。
+  const pending: InvoicedAmountChange[] = []
+  const candidates = now.filter((r) => isInvoicedBilling(r) && r.billed_on === null && !violations.some((v) => v.billingId === r.id))
+  if (candidates.length > 0) {
+    const { total } = await contractTotal(tenantId, projectId)
+    const expected = new Map(computeSchedule(now.map(toScheduleInput), total).rows.map((x) => [x.installmentNo, x.effectiveAmount]))
+    for (const r of candidates) {
+      const stored = storedEffectiveAmount(r)
+      const should = expected.get(r.installment_no) ?? null
+      if (sameAmount(stored, should)) continue
+      if (allowedById.has(r.id) && sameAmount(allowedById.get(r.id) ?? null, stored)) continue
+      pending.push({ billingId: r.id, installmentNo: r.installment_no, before: stored, after: should })
+    }
+  }
+  for (const v of pending) {
+    await appendBillingNote(
+      tenantId,
+      v.billingId,
+      `已開票期別依目前期程應由 ${fmt(v.before)} 變 ${fmt(v.after)}，但存檔期間才開票、未經確認，系統未改動金額（仍為 ${fmt(v.before)}）；請核對後重新存檔確認`,
+    )
+    await writeAuditLog({
+      tenantId,
+      tableName: "project_billings",
+      recordId: v.billingId,
+      action: "UPDATE",
+      oldRow: { effective_amount: v.before },
+      newRow: { effective_amount: v.before, expected_effective_amount: v.after, invoiced_amount_change_skipped: true },
+      actorEmpId,
+      context: `${context}（競態：已開票期別金額未經確認，未改動）`,
+    })
+  }
   for (const v of violations) {
     await appendBillingNote(tenantId, v.billingId, `已開票期別金額由 ${fmt(v.before)} 變 ${fmt(v.after)}（存檔期間期程被其他操作變動，未經確認；請核對發票）`)
     await writeAuditLog({
@@ -287,7 +319,7 @@ export async function verifyInvoicedAfterWrite(
       context: `${context}（競態：已開票期別金額未經確認變動）`,
     })
   }
-  return violations
+  return [...violations, ...pending]
 }
 
 export function invoicedRaceBody(violations: readonly InvoicedAmountChange[]) {

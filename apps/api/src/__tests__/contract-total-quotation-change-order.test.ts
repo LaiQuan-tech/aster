@@ -36,10 +36,22 @@ describe("合約總額：沒有主約、只有報價單＋追加減（2026-12-11
     expect(s).toMatchObject({ total: 90000, base: 80000, baseFromQuotation: false })
   })
 
-  it("只有報價單（沒有追加減）：維持 null，金額只當預估（來源 quotation）", () => {
+  it("只有報價單（沒有追加減）：分母＝最新有效報價單（2026-12-11 業主），來源仍標 quotation", () => {
     const s = summarizeContracts([qOld, q])
+    expect(s).toMatchObject({ total: 159000, base: 159000, baseFromQuotation: true, quotationOnly: true })
+    expect(resolveAmountUntaxed(s.total, s.latestQuotation, s.quotationOnly)).toEqual({ amountUntaxed: 159000, amountSource: "quotation" })
+  })
+
+  it("只有報價單、最新那張沒金額：維持 null（不依 % 試算）", () => {
+    const s = summarizeContracts([qOld, { ...q, amount: null }])
     expect(s.total).toBeNull()
-    expect(resolveAmountUntaxed(s.total, s.latestQuotation)).toEqual({ amountUntaxed: 159000, amountSource: "quotation" })
+    expect(s.baseFromQuotation).toBe(false)
+  })
+
+  it("報價單＋追加減：來源標 contract（不是只有報價單，行為不變）", () => {
+    const s = summarizeContracts([q, co])
+    expect(s.quotationOnly).toBe(false)
+    expect(resolveAmountUntaxed(s.total, s.latestQuotation, s.quotationOnly).amountSource).toBe("contract")
   })
 
   it("只有追加減、沒有報價單：維持只算追加減", () => {
@@ -54,7 +66,7 @@ describe("合約總額：沒有主約、只有報價單＋追加減（2026-12-11
     const rows = [q, co].map((r) => ({ id: r.id!, doc_type: r.doc_type, our_role: r.our_role, amount: r.amount, is_primary: false, signed_on: r.signed_on, created_at: r.created_at }))
     expect(sumContractTotal(rows)).toBe(169000)
     expect(sumContractTotal([...rows, { id: "__new__", doc_type: "quotation", our_role: "contractor", amount: 200000, is_primary: false }])).toBe(210000)
-    expect(sumContractTotal(rows.filter((r) => r.doc_type === "quotation"))).toBeNull()
+    expect(sumContractTotal(rows.filter((r) => r.doc_type === "quotation"))).toBe(159000)
   })
 
   it("期程試算用新分母：30%／70% → 50,700／118,300", () => {

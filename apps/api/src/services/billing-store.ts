@@ -1,7 +1,8 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
 import type { InstallmentInput } from "./billing-schedule.js"
-import { computeSchedule, summarizeContracts, type ContractLite, type ScheduleRowInput } from "./project-money.js"
+import { computeSchedule, effectiveBillingAmount, summarizeContracts, type ContractLite, type ScheduleRowInput } from "./project-money.js"
+import { logger } from "../lib/logger.js"
 
 /**
  * 分期請款的 DB 存取（模組四第 4 條）。
@@ -56,8 +57,7 @@ export type ContractTotal = {
  * 專案的合約總額 —— 分期請款的分母。規則唯一來源：project-money.ts summarizeContracts。
  *
  * = 主合約（若尚未標記主合約則相容既有資料，加總一般合約）+ 追加減帳（未作廢）：
- *   • 沒有主約、只有報價單＋追加減（2026-12-11 業主）：最新有效報價單＋追加減
- *   • 只有報價單（沒有追加減）不算——還沒成案，分母 null、不依 % 試算
+ *   • 沒有主約（2026-12-11 業主）：最新有效報價單（＋追加減）——只有報價單也依 % 試算；最新那張沒金額才 null
  *   • 我方是定作人（our_role="client"）的不算——那是應付，不是應收
  *   • our_role="both"（印花稅各自貼）我方仍是承攬方，一樣算
  *   • 追加減帳**要算**，否則追加的款永遠請不到
@@ -144,12 +144,26 @@ export async function loadBillings(tenantId: string, projectId: string): Promise
  * **試算值存進 DB 而不是每次即時算**：報表與其他模組會直接讀這張表，
  * 若只存百分比，每個讀取端都要自己重算一次尾差，遲早有一個算得不一樣。
  */
-export async function recomputeBillings(tenantId: string, projectId: string): Promise<void> {
+/**
+ * 依目前分母重算各期試算金額與尾差（寫回 calculated_amount／residue_applied）。
+ *
+ * 2026-12-11 業主：**已開票期別的有效金額不得在沒經確認的情況下被改**（含空值變有值）。前景寫入都先過已開票守門
+ * （invoiced-guard：409 invoiced_amount_would_change → 使用者確認），確認過的期別 id 由 `opts.allowInvoicedIds` 帶進來；
+ * 沒帶到的已開票期別（背景／補償重算、守門之後才開票的競態）若有效金額會變 → **跳過不寫**（只記 log），
+ * 等下次前景寫入經確認再改。回傳被跳過的期別 id。
+ */
+export async function recomputeBillings(
+  tenantId: string,
+  projectId: string,
+  opts: { allowInvoicedIds?: Iterable<string> } = {},
+): Promise<string[]> {
+  const allow = new Set([...(opts.allowInvoicedIds ?? [])].map((id) => id.toLowerCase()))
+  const skipped: string[] = []
   const [{ total }, rows] = await Promise.all([
     contractTotal(tenantId, projectId),
     loadBillings(tenantId, projectId),
   ])
-  if (rows.length === 0) return
+  if (rows.length === 0) return skipped
 
   // installment 走尾差演算法；guild_advance 只是一筆金額（不進尾差）。
   const result = computeSchedule(rows.map(toScheduleInput), total)
@@ -164,6 +178,15 @@ export async function recomputeBillings(tenantId: string, projectId: string): Pr
     ) {
       continue
     }
+    if ((row.invoice_no || row.invoiced_on) && !allow.has(row.id.toLowerCase())) {
+      const before = effectiveBillingAmount(row)
+      const after = effectiveBillingAmount({ ...row, calculated_amount: next.calculatedAmount })
+      const same = before === null || after === null ? before === after : Math.round(before) === Math.round(after)
+      if (!same) {
+        skipped.push(row.id)
+        continue
+      }
+    }
     const { error } = await supabaseAdmin
       .from("project_billings")
       .update({
@@ -176,6 +199,10 @@ export async function recomputeBillings(tenantId: string, projectId: string): Pr
       .is("deleted_at", null)
     if (error) throw new Error(`recomputeBillings: ${error.message}`)
   }
+  if (skipped.length > 0) {
+    logger.warn({ tenantId, projectId, skipped }, "recomputeBillings: 已開票期別金額會變、未經確認 → 跳過不寫")
+  }
+  return skipped
 }
 
 export type NewBillingInput = {

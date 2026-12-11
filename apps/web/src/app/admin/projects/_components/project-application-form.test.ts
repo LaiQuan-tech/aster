@@ -508,11 +508,13 @@ describe("2026-12-10 新增頁比照編輯頁：訂單類型、尾差不擋、�
     expect(projectApplicationErrors({ ...draft, name: " " })).toContain("工程名稱不可空白。");
   });
 
-  it("報價單：試算總額當 null（不依 % 算）、提示不試算；body 帶 contractDocType", () => {
+  it("報價單：依報價單金額 × % 試算（2026-12-11，同後端）、提示試算口徑；body 帶 contractDocType", () => {
     const draft = { ...base(), orderDocType: "quotation" as const };
     const schedule = projectApplicationSchedule(draft);
-    expect(schedule.rows.filter((r) => r.kind === "installment").every((r) => r.effectiveAmount === null)).toBe(true);
-    expect(projectApplicationWarnings(draft).join()).toContain("只有報價單時付款階段不會依 % 試算");
+    const withContract = projectApplicationSchedule({ ...draft, orderDocType: "contract" as const });
+    expect(schedule.rows.map((r) => r.effectiveAmount)).toEqual(withContract.rows.map((r) => r.effectiveAmount));
+    expect(schedule.rows.some((r) => r.effectiveAmount !== null)).toBe(true);
+    expect(projectApplicationWarnings(draft).join()).toContain("只有報價單時付款階段依「報價單金額 × %」試算");
     expect(toCreateProjectBody(draft)).toMatchObject({ contractAmount: 100000, contractDocType: "quotation" });
     expect(toCreateProjectBody({ ...draft, orderDocType: "" }).contractDocType).toBeUndefined();
   });

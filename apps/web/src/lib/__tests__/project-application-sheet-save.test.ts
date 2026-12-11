@@ -29,6 +29,7 @@ import {
   type SheetSaveContext,
 } from "../project-application-sheet-save"
 import type { Contract } from "../projects-api"
+import { amountFromPct } from "../project-application-stage-amounts"
 // 後端尾差規則本尊（純函式、無 import）：前端預警要跟它算出的結果一致。
 import { computeInstallments } from "../../../../api/src/services/billing-schedule"
 // 後端分母規則本尊（summarizeContracts：主約＋追加減／報價單＋追加減／只有報價單＝null）。
@@ -1148,13 +1149,13 @@ describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
     expect(plan.contract).toBeNull()
   })
 
-  it("合約書改報價單：先建報價單、再作廢合約，並提醒付款階段不再依 % 試算", async () => {
+  it("合約書改報價單：單一端點建報價單＋作廢合約，並提醒付款階段改以報價單金額試算", async () => {
     const ctx = ctxOf({ contracts: [contract] })
     const draft = draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印，先回報價單" })
     const plan = applicationSheetPlan(ctx, draft)
     expect(plan.errors).toEqual([])
     expect(plan.contract).toMatchObject({ kind: "switch", voidId: "k1", from: "contract", to: "quotation", reason: "業主尚未用印，先回報價單" })
-    expect(plan.warnings.join()).toContain("不再依合約金額")
+    expect(plan.warnings.join()).toContain("改以「報價單金額」為總額依 % 試算")
     // 單一端點（2026-12-11）：後端一個請求建報價單＋作廢合約，主約也可以、失敗會撤銷剛建的報價單。
     const switchToQuotation = vi.fn(async () => { api.calls.push("switch") })
     const api = fakeApi({ switchToQuotation })
@@ -1234,8 +1235,8 @@ describe("指定理由：% 沒填只填金額不必填（2026-12-03）", () => {
   })
 })
 
-describe("只有報價單、各期只有 %：登記入帳（2026-12-10 業主回報存不了）", () => {
-  // 假資料：報價單 159,000；第 1 期 20%、第 2 期 80%，都已開票、後端算不出金額（沒有合約）。
+describe("只有報價單、各期只有 %：登記入帳（2026-12-10 業主回報存不了；2026-12-11 改成依報價單 × % 試算）", () => {
+  // 假資料：報價單 159,000；第 1 期 20%、第 2 期 80%，都已開票、舊資料試算金額是空的。
   const quotation = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, amount: 159000, title: "報價單" })
   const billings = [
     fakeBilling({ id: "b1", installmentNo: 1, milestone: "預付款", percentage: 20, calculatedAmount: null, effectiveAmount: null, invoiceNo: "ZZ00000001", invoicedOn: "2026-06-17" }),
@@ -1244,20 +1245,33 @@ describe("只有報價單、各期只有 %：登記入帳（2026-12-10 業主回
   const ctx = ctxOf({ billings, contracts: [quotation], money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }) })
   const receipts = { b1: { receivedOn: "2026-07-10" }, b2: { receivedOn: "2026-08-10" } }
 
-  it("沒勾合約書：存檔前就擋，訊息講清楚要先有合約金額（或直接填這期金額），不說「要先有金額或百分比」", () => {
-    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: receipts }))
-    const msgs = plan.errors.filter((e) => e.field === "stage:b1:receivedOn").map((e) => e.message)
-    expect(msgs).toHaveLength(1)
-    expect(msgs[0]).toMatch(/合約書/)
-    expect(msgs[0]).toMatch(/31,800/)
-    expect(msgs[0]).not.toMatch(/要先有金額或百分比/)
-    expect(plan.errors.some((e) => e.field === "stage:b2:receivedOn")).toBe(true)
+  it("截圖情境：沒勾合約書、第 2 期填入帳日期 → 不擋存、入帳照送；分母＝報價單 159,000，第 2 期＝127,200", async () => {
+    const draft = draftOf(ctx, { stageEdits: { b2: { receivedOn: "2026-08-10" } } })
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    expect(stageContractTotal(ctx.money, ctx.contracts, draft)).toBe(159000)
+    expect(amountFromPct(80, 159000)).toBe(127200)
+    expect(plan.stages.receipts.map((r) => r.key)).toEqual(["b2"])
+    // 後端入帳會先重算（第 2 期已開票、空 → 127,200 要確認），申請單的入帳走確認視窗後重送。
+    const receiveBilling = vi.fn(async () => { api.calls.push("receive") })
+    const api = fakeApi({ receiveBilling })
+    const res = await runApplicationSheetSave(plan, draft, api)
+    expect(receiveBilling).toHaveBeenCalledWith("b2", "2026-08-10")
+    expect(res.steps.every((st) => st.status === "ok")).toBe(true)
   })
 
-  it("沒勾合約書、在金額格直接填金額（人工指定＋理由）：可以存、入帳照送", () => {
-    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { receivedOn: "2026-07-10", amount: "31800", overrideReason: "依報價單金額" } } }))
+  it("最新報價單沒金額：維持原本的提示（算不出金額、不能登記入帳）", () => {
+    const noAmount = ctxOf({ billings, contracts: [{ ...quotation, amount: null }], money: fakeMoney({ amountUntaxed: null, amountSource: null }) })
+    const plan = applicationSheetPlan(noAmount, draftOf(noAmount, { stageEdits: receipts }))
+    const msgs = plan.errors.filter((e) => e.field === "stage:b1:receivedOn").map((e) => e.message)
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0]).toMatch(/算不出金額、不能登記入帳/)
+    expect(msgs[0]).not.toMatch(/要先有金額或百分比/)
+  })
+
+  it("沒勾合約書、在金額格填 31,800（＝報價單 × 20%）：金額為主換回 %，可以存、入帳照送", () => {
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { stageEdits: { b1: { receivedOn: "2026-07-10", amount: "31800" } } }))
     expect(plan.errors).toEqual([])
-    expect(plan.stages.installments?.find((i) => i.id === "b1")).toMatchObject({ percentage: 20, overrideAmount: 31800 })
     expect(plan.stages.receipts.map((r) => r.key)).toEqual(["b1"])
   })
 
@@ -1622,9 +1636,10 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, calculatedAmount: 118300, effectiveAmount: 118300 }),
   ]
 
-  it("後端 summarizeContracts：報價單＋追加減＝最新報價單＋追加減；只有報價單＝null；有主約＝主約＋追加減", () => {
+  it("後端 summarizeContracts：報價單＋追加減＝最新報價單＋追加減；只有報價單＝最新報價單；有主約＝主約＋追加減", () => {
     expect(backendTotalOf([oldQuotation, quotation, co])).toBe(169000)
-    expect(backendTotalOf([quotation])).toBeNull()
+    expect(backendTotalOf([quotation])).toBe(159000)
+    expect(backendTotalOf([{ ...quotation, amount: null }])).toBeNull()
     expect(backendTotalOf([quotation, co, fakeContract({ id: "k1", amount: 80000 })])).toBe(90000)
   })
 
@@ -1663,15 +1678,16 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     expect(res.changes.map((c) => [c.key, c.to])).toEqual([["b2", 60000]])
   })
 
-  it("只有報價單（行為不變）：分母 null、不依 % 試算、不預警", () => {
+  it("只有報價單（2026-12-11）：分母＝報價單，改銷售金額 16 萬 → 寫回報價單、前端預測＝後端", () => {
     const ctx = ctxOf({
       billings: [fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: null, effectiveAmount: null })],
       contracts: [quotation],
       money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }),
     })
-    const { backendTotal, plan } = check(ctx, draftOf(ctx, { amountUntaxed: "160000" }))
-    expect(backendTotal).toBeNull()
+    const { backendTotal, plan, res } = check(ctx, draftOf(ctx, { amountUntaxed: "160000" }))
+    expect(backendTotal).toBe(160000)
     expect(plan.contract).toEqual({ kind: "quotation-update", id: "q1", amount: 160000 })
+    expect(res.changes.map((c) => [c.key, c.to])).toEqual([["b1", 160000]])
   })
 
   it("有主約＋追加減改成報價單：報價單寫「銷售金額 − 追加減」，存後分母仍＝銷售金額", () => {
@@ -1708,14 +1724,14 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     expect(res.changes).toEqual([])
   })
 
-  it("有主約、沒有追加減改成報價單：存後分母 null（不再用舊合約額預警）", () => {
+  it("有主約、沒有追加減改成報價單：存後分母＝新報價單金額（2026-12-11）", () => {
     const ctx = ctxOf({
       billings: [fakeBilling({ id: "b1", installmentNo: 1, percentage: 100, calculatedAmount: 100000, effectiveAmount: 100000 })],
       contracts: [fakeContract({ id: "k1", amount: 100000 })],
       money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }),
     })
     const { backendTotal } = check(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "改回報價" }))
-    expect(backendTotal).toBeNull()
+    expect(backendTotal).toBe(100000)
   })
 })
 

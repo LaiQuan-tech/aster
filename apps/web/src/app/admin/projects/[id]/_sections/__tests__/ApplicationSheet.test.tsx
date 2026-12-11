@@ -249,8 +249,8 @@ describe("申請單表格：權限與提示", () => {
     expect(i("第 1 列入帳日期")).toBeLessThan(i("第 1 列備註"))
   })
 
-  it("沒有合約（只有報價單）時改金額＝人工指定：出現理由輸入框，未填前列出原因", () => {
-    const html = render({ money: { ...money, amountSource: "quotation" }, draft: { stageEdits: { b1: { amount: "45000" } } } })
+  it("沒有分母（報價單沒金額）時改金額＝人工指定：出現理由輸入框，未填前列出原因", () => {
+    const html = render({ money: { ...money, amountUntaxed: null, amountSource: null }, draft: { stageEdits: { b1: { amount: "45000" } } } })
     expect(html).toContain('aria-label="付款階段第 1 列人工指定理由"')
     expect(html).toContain("付款階段第 1 列改了金額（人工指定），請在該列金額下方的「指定理由」填寫。")
     // 2026-11-19：理由框就在該列金額格裡（不在表格最下方），未填時紅框；點錯誤提示會捲到它。

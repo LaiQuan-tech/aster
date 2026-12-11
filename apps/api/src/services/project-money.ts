@@ -16,9 +16,8 @@ import { isOurContract } from "../lib/contract-role.js"
  *
  * ── 分母的來源 ──────────────────────────────────────────────────────
  * 優先用 `contractTotal()`（我方承攬的合約＋追加減，見 billing-store.ts）。
- * 一張合約都沒有時退而用**最新的報價單**金額並標 `amountSource:'quotation'`：
- * 申請單通常在簽約前就要立，那時只有報價單，總表上仍要看得到預估金額；
- * 但要標明來源，否則會把「報價」當成「合約」去追款。兩者都沒有就是 null。
+ * 一張合約都沒有時用**最新的報價單**金額（2026-12-11 業主：只有報價單也依 % 試算期別）並標 `amountSource:'quotation'`：
+ * 申請單通常在簽約前就要立，那時只有報價單；要標明來源，否則會把「報價」當成「合約」去追款。兩者都沒有就是 null。
  *
  * ── guild_advance（公會制估驗預付款）────────────────────────────────
  * 只是一筆金額，**不進百分比與尾差計算**（帳本「尾差落末期」只算 installment）。
@@ -67,12 +66,16 @@ export function pct1(part: number, whole: number | null): number | null {
 
 export type AmountSource = "contract" | "quotation" | null
 
-/** 合約總額優先；沒有合約才退用最新報價單。 */
+/**
+ * 合約總額優先；沒有合約才退用最新報價單。`quotationOnly`（summarizeContracts().quotationOnly）＝分母只來自報價單
+ * （沒有合約書、沒有追加減）：金額＝分母，來源仍標 quotation。
+ */
 export function resolveAmountUntaxed(
   contractTotal: number | null,
   latestQuotation: number | null,
+  quotationOnly = false,
 ): { amountUntaxed: number | null; amountSource: AmountSource } {
-  if (contractTotal !== null) return { amountUntaxed: contractTotal, amountSource: "contract" }
+  if (contractTotal !== null) return { amountUntaxed: contractTotal, amountSource: quotationOnly ? "quotation" : "contract" }
   if (latestQuotation !== null) return { amountUntaxed: latestQuotation, amountSource: "quotation" }
   return { amountUntaxed: null, amountSource: null }
 }
@@ -478,15 +481,17 @@ export type ContractLite = {
 
 export type ContractSummary = {
   /**
-   * 期程分母＝合約總額。合約一張都沒有時 null（同 billing-store.contractTotal）。
-   * 有主約：主約＋追加減。沒有主約但有追加減：最新報價單＋追加減（2026-12-11 業主；沒有報價單就只有追加減）。
-   * 只有報價單（沒有追加減）：null——不依 % 試算（金額只當預估，見 resolveAmountUntaxed 的 quotation 來源）。
+   * 期程分母＝合約總額（同 billing-store.contractTotal）。
+   * 有主約：主約＋追加減。沒有主約：最新有效報價單＋追加減（2026-12-11 業主；只有報價單也算，沒有報價單就只有追加減）。
+   * 什麼都沒有、或只有報價單但最新那張沒金額：null（不依 % 試算）。
    */
   total: number | null
-  /** 分母的基底：有主約＝主約金額；沒有主約但有追加減＝最新報價單金額（baseFromQuotation）；否則 0。 */
+  /** 分母的基底：有主約＝主約金額；沒有主約＝最新報價單金額（baseFromQuotation）；否則 0。 */
   base: number
-  /** 沒有主約、以最新報價單當分母基底（有追加減時）。 */
+  /** 沒有主約、以最新報價單當分母基底。 */
   baseFromQuotation: boolean
+  /** 分母只來自報價單（沒有合約書、沒有追加減）：resolveAmountUntaxed 的來源標 quotation。 */
+  quotationOnly: boolean
   changeOrders: number
   /** 最新報價單金額（我方承攬、未作廢）；沒有就 null。 */
   latestQuotation: number | null
@@ -547,13 +552,14 @@ export function summarizeContracts(rows: ContractLite[]): ContractSummary {
     }
   }
   const latestQuotation = latestQuotationRow ? toNum(latestQuotationRow.amount) : null
-  // 沒有主約、只有報價單＋追加減（2026-12-11 業主）：分母＝最新報價單＋追加減，不能只算追加減那一筆。
-  const baseFromQuotation = hasContract && !hasMain && latestQuotation !== null
+  // 沒有主約（2026-12-11 業主）：分母＝最新有效報價單（＋追加減）；只有報價單也算，最新那張沒金額才 null。
+  const baseFromQuotation = !hasMain && latestQuotation !== null
   if (baseFromQuotation) base = latestQuotation
   return {
-    total: hasContract ? base + changeOrders : null,
+    total: hasContract || baseFromQuotation ? base + changeOrders : null,
     base,
     baseFromQuotation,
+    quotationOnly: baseFromQuotation && !hasContract,
     changeOrders,
     latestQuotation,
     latest: latestContract ?? latestQuotationRow,

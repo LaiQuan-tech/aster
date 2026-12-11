@@ -56,7 +56,7 @@ function num(v: unknown): number | null {
 /** 申請單「銷售金額（未稅）」目前值（同 loadProjectFinance：合約＋追加減，沒有合約退用最新報價單）。 */
 export async function currentAmountUntaxed(tenantId: string, projectId: string): Promise<number | null> {
   const summary = summarizeContracts(await loadContractsLite(tenantId, projectId))
-  return resolveAmountUntaxed(summary.total, summary.latestQuotation).amountUntaxed
+  return resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly).amountUntaxed
 }
 
 export interface VersionMeta {

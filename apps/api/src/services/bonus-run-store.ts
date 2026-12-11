@@ -569,12 +569,12 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     contractTotal.set(c.project_id, (contractTotal.get(c.project_id) ?? 0) + (num(c.amount) ?? 0))
   }
   // 獎金用的合約總額＝本案所有我方承攬合約書（不只主約；與 summarizeContracts「有主約只算主約」不同，沿用既有口徑）＋追加減。
-  // 2026-12-11 業主：沒有任何合約書、只有報價單＋追加減 → 再加最新報價單（「最新」判斷同 summarizeContracts）。
-  // 只有報價單（沒有追加減）維持 null。
-  for (const [projectId, total] of contractTotal) {
+  // 2026-12-11 業主：沒有任何合約書 → 再加最新有效報價單（「最新」判斷同 summarizeContracts）；只有報價單也算
+  // （最新那張沒金額才維持沒有合約總額）。
+  for (const projectId of new Set([...contractTotal.keys(), ...quotationsBy.keys()])) {
     if (hasMainContract.has(projectId)) continue
     const latestQuotation = summarizeContracts((quotationsBy.get(projectId) ?? []).map((q) => ({ ...q, is_primary: false }))).latestQuotation
-    if (latestQuotation !== null) contractTotal.set(projectId, total + latestQuotation)
+    if (latestQuotation !== null) contractTotal.set(projectId, (contractTotal.get(projectId) ?? 0) + latestQuotation)
   }
 
   const empIds = [...new Set(scoped.flatMap((p) => (membersByProject.get(p.id) ?? []).map((m) => m.employeeId)))]

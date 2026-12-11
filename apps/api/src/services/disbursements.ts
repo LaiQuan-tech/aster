@@ -1293,7 +1293,7 @@ async function loadReceiptProgress(
   const billingsBy = groupBy(billings, (b) => b.project_id)
   for (const id of projectIds) {
     const summary = summarizeContracts(contractsBy.get(id) ?? [])
-    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation)
+    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
     const money = computeMoney({
       amountUntaxed,
       amountSource,

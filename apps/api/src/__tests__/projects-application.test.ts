@@ -126,14 +126,15 @@ describe("money — 分母來源：合約優先，沒合約才退用報價單", 
     expect(s.latest?.doc_type).toBe("contract")
   })
 
-  it("只有報價單時 total 是 null、latest 是最新報價單（沒簽訂日的排後面）", () => {
+  it("只有報價單時 total＝最新報價單（2026-12-11 業主）、latest 是最新報價單（沒簽訂日的排後面），來源仍標 quotation", () => {
     const s = summarizeContracts([
       { doc_type: "quotation", our_role: "contractor", amount: "100", signed_on: null, created_at: "2026-09-01T00:00:00Z" },
       { doc_type: "quotation", our_role: "contractor", amount: "200", signed_on: "2026-01-01", created_at: "2026-01-01T00:00:00Z" },
     ])
-    expect(s.total).toBeNull()
+    expect(s.total).toBe(200)
+    expect(s.quotationOnly).toBe(true)
     expect(s.latestQuotation).toBe(200)
-    expect(resolveAmountUntaxed(s.total, s.latestQuotation).amountSource).toBe("quotation")
+    expect(resolveAmountUntaxed(s.total, s.latestQuotation, s.quotationOnly)).toEqual({ amountUntaxed: 200, amountSource: "quotation" })
   })
 
   it("有主合約時只用主合約 amount 作為 base，其他一般合約不重複加總", () => {

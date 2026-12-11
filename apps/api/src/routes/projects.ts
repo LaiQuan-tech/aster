@@ -86,7 +86,7 @@ import {
 import { projectHasReviewedBonus } from "../services/bonus-run-store.js"
 import type { MainContractInput } from "../services/main-contract.js"
 import { sortByNaturalCode } from "../services/project-list-sort.js"
-import type { NewBillingInput } from "../services/billing-store.js"
+import { recomputeBillings, type NewBillingInput } from "../services/billing-store.js"
 import {
   AtomicProjectCreationError,
   ProjectFollowupError,
@@ -1436,7 +1436,16 @@ projectsRouter.post(
       const runCreateFollowups = async (created: { id: string; code: string | null }) => {
         let step: "quotation" | "guild_repayment_note" = "quotation"
         try {
-          if (quotation) await insertInitialQuotation(tenantId, self.id, created.id, quotation)
+          if (quotation) {
+            await insertInitialQuotation(tenantId, self.id, created.id, quotation)
+            // 2026-12-11 業主：只有報價單也依 % 試算 → 補上報價單後重算期別金額（新案沒有已開票期別）。
+            // 重算失敗不撤銷建案（報價單已建好，之後任何存檔都會再重算）。
+            try {
+              await recomputeBillings(tenantId, created.id)
+            } catch (recomputeErr) {
+              logger.warn({ projectId: created.id, err: recomputeErr instanceof Error ? recomputeErr.message : String(recomputeErr) }, "POST /projects: recompute after initial quotation failed")
+            }
+          }
           step = "guild_repayment_note"
           if (guildRepaymentNote !== null) await writeInitialGuildRepaymentNote(tenantId, created.id, guildRepaymentNote)
         } catch (err) {

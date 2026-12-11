@@ -554,7 +554,8 @@ export function ApplicationSheet({
     },
     invoiceBilling: (id, invoiceNo, invoicedOn, expectedAmount) =>
       invoiceBilling(id, { invoiceNo, ...(invoicedOn ? { invoicedOn } : {}), expectedVersion, ...(expectedAmount !== undefined ? { expectedAmount } : {}) }),
-    receiveBilling: (id, receivedOn) => receiveBilling(id, { receivedOn }),
+    // 入帳時這期試算金額是空的（只有報價單、舊資料）→ 後端先重算，改到已開票期別要確認（2026-12-11）。
+    receiveBilling: (id, receivedOn) => withInvoicedAck((ack) => receiveBilling(id, { receivedOn }, ack)),
     // 第六輪：改綁另一家名冊廠商且有未付期款 → 跳輸入框問原因後重送。
     putSubcontracts: (list, deleteReason) =>
       putProjectSubcontractsWithRebind(project.id, deleteReason ? { subcontracts: list, deleteReason } : { subcontracts: list }, (m) => window.prompt(m)),
@@ -649,7 +650,7 @@ export function ApplicationSheet({
       : { taxAmount: money?.taxAmount ?? null, amountTotal: money?.amountTotal ?? null };
   const hasContractDoc = orderDoc?.docType === "contract";
   // 付款階段：金額為主、% ＝金額 ÷ 銷售金額（未稅）。總額取合約（後端試算口徑），沒有合約時用畫面上的未稅。
-  /** % 反算金額只在後端會依 % 試算時做（有合約）；只有報價單時填 % 不連帶寫金額（不必人工指定理由）。 */
+  /** % 反算金額只在後端會依 % 試算時做（有合約，或只有報價單且有金額——2026-12-11）；沒有分母時填 % 不連帶寫金額。 */
   const stageCalcTotal = editable ? stageContractTotal(money, contracts, draft) : null;
   const stageTotal = editable
     ? (stageContractTotal(money, contracts, draft) ?? (untaxedTyped !== null && Number.isFinite(untaxedTyped) ? untaxedTyped : (money?.amountUntaxed ?? null)))

@@ -37,9 +37,9 @@ export const ORDER_DOC_REQUIRED_NEW_MESSAGE =
 /** 勾了合約書、但沒填銷售金額。 */
 export const CONTRACT_AMOUNT_REQUIRED_MESSAGE = "勾選「合約書」要一併填銷售金額（未稅）。";
 
-/** 只有報價單時，付款階段不依 % 試算。 */
+/** 只有報價單時，付款階段依報價單金額 × % 試算（2026-12-11 業主）。 */
 export const QUOTATION_NO_ESTIMATE_NOTICE =
-  "只有報價單時付款階段不會依 % 試算（沒有合約總額）；人工指定的金額照存。之後得標簽約，在專案明細的申請單「訂單」格勾「合約書」，各期就會依 % 算出金額。";
+  "只有報價單時付款階段依「報價單金額 × %」試算；之後得標簽約，在專案明細的申請單「訂單」格勾「合約書」，改以合約金額為準。";
 
 /** 新增頁選了報價單但沒填銷售金額：不建空白報價單（同 API POST /projects）。 */
 export const QUOTATION_NO_AMOUNT_NOTICE =
