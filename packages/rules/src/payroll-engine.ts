@@ -647,12 +647,30 @@ export function computePayslip(
   // 時薪制給薪假工資 (2026-12-11 法定假別):時薪制本俸只付實際工時,請假那段從未付過。給薪假 (特休、婚喪、公假、
   // 公傷病、產檢、陪產…) 依法工資照給、病假／生理假減半 → 加發 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate);
   // 不給薪 (deductRate 1) 加 0。monthlyOnly (無薪特殊假日) 不算。月薪制／日薪制不變。
+  // 防重複給付 (2026-12-11 驗收):
+  //   • 特休日出勤 (ptoWork):當天已以國定假日規則付出勤工資,不再付該日假薪。
+  //   • 每天可付的請假分鐘 ≤ max(0, 當日應到分鐘 − 正常工時分鐘);請假與出勤重疊的部分不付兩次。
+  //     當日應到分鐘:有約定週工時 (salary.agreedHoursPerWeek > 0) → 週工時 ÷ 5 (部分工時按「平均週工時 ÷ 40 × 8」比例);
+  //     沒有 → payroll.dailyRegularHours。多筆假依扣薪比例由低到高先付 (對員工有利)。
+  //   • 假別代碼查不到 (unknownType) → 當不給薪,另列在 unknownLeaveCodes 供預覽提示「假別不明」。
   let hourlyLeaveRaw = 0;
   const hourlyLeaveByCode = new Map<string, number>();
+  const unknownLeaveCodes = new Set<string>();
+  const agreedWeekly = salary.agreedHoursPerWeek !== undefined && salary.agreedHoursPerWeek > 0 ? salary.agreedHoursPerWeek : 0;
+  const dayDueMinutes = agreedWeekly > 0 ? (agreedWeekly / 5) * 60 : Math.round(rules.payroll.dailyRegularHours * 60);
   for (const day of isHourly ? days : []) {
-    for (const leave of day.leaves ?? []) {
-      if (leave.monthlyOnly) continue;
-      const amount = (leave.minutes / 60) * hourlyWage * Math.max(0, 1 - leave.deductRate);
+    for (const leave of day.leaves ?? []) if (leave.unknownType && !leave.monthlyOnly && leave.minutes > 0) unknownLeaveCodes.add(leave.code);
+    if (day.ptoWork) continue;
+    let room = Math.max(0, dayDueMinutes - regularMinutesOf(day));
+    const payable = (day.leaves ?? [])
+      .filter((l) => !l.monthlyOnly && l.minutes > 0)
+      .map((l) => ({ code: l.code, minutes: l.minutes, rate: l.unknownType ? 1 : l.deductRate }))
+      .sort((a, b) => a.rate - b.rate);
+    for (const leave of payable) {
+      if (room <= 0) break;
+      const minutes = Math.min(leave.minutes, room);
+      room -= minutes;
+      const amount = (minutes / 60) * hourlyWage * Math.max(0, 1 - leave.rate);
       if (amount <= 0) continue;
       hourlyLeaveRaw += amount;
       hourlyLeaveByCode.set(leave.code, (hourlyLeaveByCode.get(leave.code) ?? 0) + amount);
@@ -865,6 +883,7 @@ export function computePayslip(
     nightPay,
     // 時薪制有給薪假才帶 (2026-12-11);沒有 = 不帶,輸出與以前相同。
     ...(hourlyLeavePay !== 0 ? { hourlyLeavePay } : {}),
+    ...(unknownLeaveCodes.size > 0 ? { unknownLeaveCodes: [...unknownLeaveCodes] } : {}),
     attendanceBonus,
     attendanceDeduction,
     allowances: allowancesTotal,

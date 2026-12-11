@@ -351,7 +351,7 @@ payrollRouter.post(
       const missingPensionWage: string[] = []
       const rows: Array<Record<string, unknown>> = []
       let adjustmentCount = 0 // 這次併進薪資單的一次性加減項（前期更正）筆數，回給畫面核對
-      const negativeNetWarnings: Array<{ employeeId: string; code: "negative_net"; message: string }> = []
+      const negativeNetWarnings: Array<{ employeeId: string; code: "negative_net" | "unknown_leave_type"; message: string }> = []
       const now = new Date().toISOString()
       for (const sal of salaries) {
         if (finalized.has(sal.employee_id)) {
@@ -413,6 +413,14 @@ payrollRouter.post(
             employeeId: sal.employee_id,
             code: "negative_net",
             message: `實發為負數（${breakdown.net.toLocaleString("zh-TW")}）：請確認扣回等加減項的金額是否合理`,
+          })
+        }
+        // 時薪制有假別代碼查不到的請假（2026-12-11）：當不給薪，提醒 HR 確認假別。
+        if (breakdown.unknownLeaveCodes && breakdown.unknownLeaveCodes.length > 0) {
+          negativeNetWarnings.push({
+            employeeId: sal.employee_id,
+            code: "unknown_leave_type",
+            message: `假別不明（${breakdown.unknownLeaveCodes.join("、")}）：時薪制以不給薪計，請確認假單的假別`,
           })
         }
         rows.push({

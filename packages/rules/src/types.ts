@@ -121,6 +121,11 @@ export interface LeaveEntry {
    * 時薪制只付實際工時,再扣即重複扣。省略 = 照舊 (月薪制、日薪制都扣)。
    */
   monthlyOnly?: boolean;
+  /**
+   * 假別代碼在假別主檔查不到 (unspecified／unknown 等,2026-12-11)。時薪制當不給薪 (不加發給薪假工資);
+   * 月薪制照 deductRate (呼叫端給 0) 不變。
+   */
+  unknownType?: boolean;
 }
 
 /**
@@ -238,6 +243,11 @@ export interface SalaryStructure {
    * 薪資單 lines 的本俸列顯示 prevBase,另列「調薪差額」= 新 − 舊,breakdown.salaryRaise 記兩個數字。只對月薪制有效。
    */
   salaryRaise?: { prevBase: number; since?: string };
+  /**
+   * 約定週工時 (salary_structures.agreed_hours_per_week;2026-12-11)。只用在時薪制給薪假工資:每日可付請假分鐘上限 =
+   * 週工時 ÷ 5 (部分工時勞工請假按「平均週工時 ÷ 40 × 8」比例)。省略／0 = 用 payroll.dailyRegularHours。
+   */
+  agreedHoursPerWeek?: number;
 }
 
 /**
@@ -413,6 +423,8 @@ export interface PayslipBreakdown {
    * 只有時薪制且本期有給薪假時才帶;省略 = 0。
    */
   hourlyLeavePay?: number;
+  /** 時薪制本期有假別代碼查不到 (unknownType) 的請假 → 當不給薪,預覽提示「假別不明」。沒有就不帶。 */
+  unknownLeaveCodes?: string[];
   /**
    * 遲到早退扣款 (正值) = Σ(遲到 + 早退分鐘) ÷ 60 × 時薪;
    * 僅 rules.leave_deduction.lateEarly.enabled 時計,否則 0。

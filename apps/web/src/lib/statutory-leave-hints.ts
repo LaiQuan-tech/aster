@@ -65,12 +65,14 @@ export function statutoryLeaveHint(type: TypeLike | null | undefined): Statutory
     return { text: "公傷病假：職業災害醫療期間依實際需要，公司按原領工資補償。", proof: "診斷證明與職災相關證明" };
   if (/^公假/.test(name) || /^official(_leave)?$/i.test(code))
     return { text: "公假：依實際需要（兵役召集、依法令出席等），工資照給。", proof: "召集令、開會或出席通知" };
-  if (/流產/.test(name) || /^miscarriage$/i.test(code))
-    return { text: "流產假：妊娠 3 個月以上 4 週、2～3 個月 1 週、未滿 2 個月 5 日；工資比照產假。", proof: "醫師診斷證明" };
+  if (/^miscarriage_short$/i.test(code) || (/流產/.test(name) && /未滿/.test(name)))
+    return { text: "流產假（妊娠未滿 3 個月）：2～3 個月 1 週、未滿 2 個月 5 日；法律沒有規定要給薪，依公司規定。", proof: "醫師診斷證明" };
+  if (/流產/.test(name) || /^miscarriage(_4w)?$/i.test(code))
+    return { text: "流產假（妊娠 3 個月以上）：4 週；工資比照產假（到職滿 6 個月照給，未滿減半）。", proof: "醫師診斷證明" };
   if (/安胎/.test(name) || /^pregnancy_rest$/i.test(code))
     return { text: "安胎休養：依醫囑，併入住院病假計算，一年 30 日內工資折半。", proof: "醫師診斷證明（註明需安胎休養）" };
   if ((/^產假|分娩/.test(name) && !/陪產|產檢/.test(name)) || /^maternity(_leave)?$/i.test(code))
-    return { text: "產假：分娩前後 8 週（依曆連續計算）；到職滿 6 個月工資照給，未滿 6 個月減半。", proof: "子女出生證明或醫師診斷證明" };
+    return { text: "產假：分娩前後 8 週（依曆連續計算）；產假開始時到職滿 6 個月工資照給，未滿 6 個月減半。", proof: "子女出生證明或醫師診斷證明" };
   if (/^特休|特別休假/.test(name) || /^annual(_leave)?$/i.test(code)) return { text: "特休：依年資計算天數，工資照給。" };
   return null;
 }

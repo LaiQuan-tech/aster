@@ -33,7 +33,8 @@ describe("一鍵補齊法定假別：預覽與冪等", () => {
       "official",
       "occupational_injury",
       "maternity",
-      "miscarriage",
+      "miscarriage_4w",
+      "miscarriage_short",
       "pregnancy_rest",
       "prenatal",
       "paternity",
@@ -59,7 +60,8 @@ describe("一鍵補齊法定假別：預覽與冪等", () => {
     for (const c of ["annual", "marriage", "bereavement_8", "bereavement_6", "bereavement_3", "official", "occupational_injury", "prenatal", "paternity", "maternity"])
       expect(rate(c)).toBe(0)
     for (const c of ["sick", "menstrual", "pregnancy_rest"]) expect(rate(c)).toBe(0.5)
-    for (const c of ["personal", "family_care", "parental"]) expect(rate(c)).toBe(1)
+    for (const c of ["personal", "family_care", "parental", "miscarriage_short"]) expect(rate(c)).toBe(1)
+    expect(rate("miscarriage_4w")).toBe(0)
   })
 
   it("扣薪比例檢查：既有五種都合法；扣得比法定多才列", () => {
@@ -75,11 +77,13 @@ describe("產假年資未滿 6 個月減半（勞基法 §50）", () => {
   it("認產假／流產假，不認陪產、產檢", () => {
     expect(isMaternityLeaveType({ code: "maternity", name: "產假" })).toBe(true)
     expect(isMaternityLeaveType({ code: "option_1", name: "流產假" })).toBe(true)
+    expect(isMaternityLeaveType({ code: "miscarriage_4w", name: "流產假（妊娠 3 個月以上）" })).toBe(true)
+    expect(isMaternityLeaveType({ code: "miscarriage_short", name: "流產假（妊娠未滿 3 個月）" })).toBe(false)
     expect(isMaternityLeaveType({ code: "paternity", name: "陪產檢及陪產假" })).toBe(false)
     expect(isMaternityLeaveType({ code: "prenatal", name: "產檢假" })).toBe(false)
   })
 
-  it("以期末判斷：期末前滿 6 個月 → 照給；未滿 → 減半；月底日對齊", () => {
+  it("以判斷日（產假起日）比：滿 6 個月 → 照給；未滿 → 減半；月底日對齊", () => {
     expect(underSixMonths("2026-06-15", "2026-12-14")).toBe(true)
     expect(underSixMonths("2026-06-15", "2026-12-31")).toBe(false)
     expect(underSixMonths("2026-08-31", "2027-02-27")).toBe(true)
@@ -118,5 +122,16 @@ describe("法定額度：喪假依親屬關係、產檢、陪產", () => {
     expect(statutoryCapDays("prenatal", "2026-12-01")).toBe(7)
     expect(statutoryCapDays("paternity", "2026-12-01")).toBe(7)
     expect(statutoryCapLabel("bereavement_6", "2026-12-01")).toBe("法定喪假 6 日（依親屬關係）")
+  })
+})
+
+describe("MCP 分級：一鍵補齊法定假別", () => {
+  it("POST /leave-types/statutory-presets 是最高風險（須老闆在畫面確認）；GET 預覽不是", async () => {
+    const { dangerOf } = await import("../services/mcp/danger.js")
+    expect(dangerOf("POST", "/leave-types/statutory-presets", { codes: ["marriage"] })).toEqual({
+      label: "一鍵補齊法定假別（新增多個假別與給薪規則）",
+      tier: "high",
+    })
+    expect(dangerOf("GET", "/leave-types/statutory-presets")).toBeNull()
   })
 })

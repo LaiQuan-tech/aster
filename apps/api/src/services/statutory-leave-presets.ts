@@ -17,8 +17,9 @@
  *   • 婚假、喪假、公假、公傷病假、產檢假、陪產檢及陪產假、特休：工資照給 → 0。
  *   • 普通傷病假、生理假、安胎休養（併入住院傷病假）：一年 30 日內工資折半 → 0.5。
  *   • 事假、家庭照顧假（併入事假）、育嬰留職停薪：不給薪 → 1。
- *   • 產假、流產假（妊娠 3 個月以上 4 週）：受僱滿 6 個月工資照給、未滿減半（勞基法 §50）。假別主檔設 0，
- *     年資未滿 6 個月的員工由 payroll-inputs 的 maternityDeductRateFor 逐人改成 0.5。
+ *   • 產假、流產假（妊娠 3 個月以上 4 週，miscarriage_4w）：受僱滿 6 個月工資照給、未滿減半（勞基法 §50）。
+ *     假別主檔設 0，年資未滿 6 個月的員工由 payroll-inputs 逐人改成 0.5（以產假起日判斷年資）。
+ *   • 流產假（妊娠未滿 3 個月：1 週／5 日，miscarriage_short）：性平法只給假、法無給薪義務 → 預設 1（不給薪），公司可自訂。
  *   • 公傷病假：勞基法 §59 雇主按原領工資補償 → 0（不扣薪）。
  */
 
@@ -188,16 +189,28 @@ export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
     matches: (n, c) => /^產假|分娩/.test(n) || /^maternity(_leave)?$/i.test(c),
   },
   {
-    code: "miscarriage",
-    name: "流產假",
+    code: "miscarriage_4w",
+    name: "流產假（妊娠 3 個月以上）",
     paid: true,
     special: true,
     deductRate: 0,
     requiresAttachment: true,
     statutoryKind: null,
-    rule: "妊娠 3 個月以上 4 週、2～3 個月 1 週、未滿 2 個月 5 日；工資比照產假（未滿 6 個月年資減半）",
+    rule: "妊娠 3 個月以上流產 4 週；工資比照產假（受僱滿 6 個月照給，未滿減半）",
     law: "勞基法 §50、性別平等工作法 §15",
-    matches: (n, c) => /流產/.test(n) || /^miscarriage$/i.test(c),
+    matches: (n, c) => /^miscarriage(_4w)?$/i.test(c) || (/流產/.test(n) && /3個月以上|三個月以上|4週|四週/.test(n)),
+  },
+  {
+    code: "miscarriage_short",
+    name: "流產假（妊娠未滿 3 個月）",
+    paid: false,
+    special: true,
+    deductRate: 1,
+    requiresAttachment: true,
+    statutoryKind: null,
+    rule: "妊娠 2～3 個月 1 週、未滿 2 個月 5 日；法無給薪義務，公司可自訂（預設不給薪，可改扣薪比例）",
+    law: "性別平等工作法 §15",
+    matches: (n, c) => /^miscarriage_short$/i.test(c) || (/流產/.test(n) && /未滿|1週|一週|5日|五日/.test(n)),
   },
   {
     code: "pregnancy_rest",
@@ -363,20 +376,21 @@ export function presetRowsToInsert(
 
 /* ─────────────── 產假／流產假：年資未滿 6 個月減半（勞基法 §50）─────────────── */
 
-/** 產假／流產假（勞基法 §50 的停止工作期間）。名稱「陪產」「產檢」不算。 */
+/** 產假／流產假（勞基法 §50 的停止工作期間）。名稱「陪產」「產檢」不算；未滿 3 個月的流產假（miscarriage_short）不算。 */
 export function isMaternityLeaveType(t: { code?: string | null; name?: string | null }): boolean {
   const name = norm(t.name)
   const code = (t.code ?? "").trim()
   if (/陪產|產檢/.test(name)) return false
-  return /^產假|分娩|流產/.test(name) || /^(maternity(_leave)?|miscarriage)$/i.test(code)
+  if (/^miscarriage_short$/i.test(code)) return false
+  return /^產假|分娩|流產/.test(name) || /^(maternity(_leave)?|miscarriage(_4w)?)$/i.test(code)
 }
 
 /**
- * 年資是否未滿 6 個月：以「該期最後一天」判斷（期間內任何一天滿 6 個月就照給——寧可多給，不少給；
- * 法定以產假開始時判斷，在期末判斷只會在跨越週年的那一期多給，不會少給）。
+ * 年資是否未滿 6 個月（勞基法 §50「受僱工作在六個月以上者，停止工作期間工資照給；未滿六個月者減半發給」）。
+ * asOf＝產假起日（YYYY-MM-DD）；呼叫端讀不到請假起日時退回傳該期最後一天（只可能多給、不會少給）。
  * hireDate 缺 → false（不減半）。
  */
-export function underSixMonths(hireDate: string | null | undefined, periodLastDay: string): boolean {
+export function underSixMonths(hireDate: string | null | undefined, asOf: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(hireDate ?? "")
   if (!m) return false
   let y = Number(m[1])
@@ -387,7 +401,7 @@ export function underSixMonths(hireDate: string | null | undefined, periodLastDa
   }
   const d = Math.min(Number(m[3]), new Date(Date.UTC(y, mo, 0)).getUTCDate())
   const sixMonths = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`
-  return periodLastDay < sixMonths
+  return asOf < sixMonths
 }
 
 /**
@@ -398,9 +412,9 @@ export function deductRatesForEmployee(
   base: Map<string, number>,
   maternityCodes: ReadonlySet<string>,
   hireDate: string | null | undefined,
-  periodLastDay: string,
+  asOf: string,
 ): Map<string, number> {
-  if (maternityCodes.size === 0 || !underSixMonths(hireDate, periodLastDay)) return base
+  if (maternityCodes.size === 0 || !underSixMonths(hireDate, asOf)) return base
   const out = new Map(base)
   for (const code of maternityCodes) out.set(code, Math.max(out.get(code) ?? 0, 0.5))
   return out

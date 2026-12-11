@@ -65,3 +65,38 @@ describe("時薪制給薪假工資", () => {
     expect(slip.leaveDeduction).toBe(800);
   });
 });
+
+describe("時薪制給薪假：不重複給付（2026-12-11 驗收）", () => {
+  it("特休日出勤（ptoWork）不付該日假薪", () => {
+    const d = { ...day("2026-12-03", 480, [{ code: "annual", minutes: 480, deductRate: 0 }]), ptoWork: true };
+    const slip = computePayslip([d], hourly, rules);
+    expect(slip.hourlyLeavePay).toBeUndefined();
+  });
+
+  it("請假與出勤重疊：只付 應到 − 正常工時 的部分", () => {
+    const slip = computePayslip([day("2026-12-04", 240, [{ code: "marriage", minutes: 480, deductRate: 0 }])], hourly, rules);
+    expect(slip.regularPay).toBe(800);
+    expect(slip.hourlyLeavePay).toBe(800);
+  });
+
+  it("同一天多筆假超過應到：扣薪比例低的先付", () => {
+    const slip = computePayslip(
+      [day("2026-12-05", 0, [{ code: "sick", minutes: 480, deductRate: 0.5 }, { code: "marriage", minutes: 240, deductRate: 0 }])],
+      hourly,
+      rules,
+    );
+    // 婚假 4h 全薪 800 ＋ 病假剩 4h 半薪 400
+    expect(slip.hourlyLeavePay).toBe(1200);
+  });
+
+  it("假別不明（unknownType）當不給薪並列在 unknownLeaveCodes", () => {
+    const slip = computePayslip([day("2026-12-07", 0, [{ code: "unspecified", minutes: 480, deductRate: 0, unknownType: true }])], hourly, rules);
+    expect(slip.hourlyLeavePay).toBeUndefined();
+    expect(slip.unknownLeaveCodes).toEqual(["unspecified"]);
+  });
+
+  it("約定週工時 20 小時：每日上限 4 小時", () => {
+    const slip = computePayslip([day("2026-12-02", 0, [{ code: "marriage", minutes: 480, deductRate: 0 }])], { ...hourly, agreedHoursPerWeek: 20 }, rules);
+    expect(slip.hourlyLeavePay).toBe(800);
+  });
+});
