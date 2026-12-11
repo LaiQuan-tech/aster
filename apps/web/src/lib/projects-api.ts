@@ -29,15 +29,20 @@ export const PROJECT_STATUS_ORDER: ProjectStatus[] = [
   "terminated",
 ]
 
-/** B4：`GET /projects` 列表排序。未帶＝ created desc（後端預設）。 */
-export type ProjectSort = "created" | "opened" | "name" | "code" | "status"
+/**
+ * B4：`GET /projects` 列表排序。未帶＝ created desc（後端預設）。
+ * code（專案單號）／projectNo（合約編號）由後端自然排序（AT-115-002 在 AT-115-010 前），沒有編號的排最後。
+ */
+export type ProjectSort = "created" | "opened" | "name" | "code" | "projectNo" | "status"
 export type SortDir = "asc" | "desc"
 
+/** 下拉選項的順序＝這裡的鍵順序。2026-12-11 業主：預設照專案單號、多一個合約編號。 */
 export const PROJECT_SORT_LABELS: Record<ProjectSort, string> = {
+  code: "專案單號",
+  projectNo: "合約編號",
   created: "建立日期",
   opened: "開案日期",
   name: "名稱",
-  code: "編號",
   status: "狀態",
 }
 

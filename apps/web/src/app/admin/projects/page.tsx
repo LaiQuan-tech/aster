@@ -87,7 +87,8 @@ export default function AdminProjectsPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | "">("");
   // B4：列表排序——欄位＋方向，換了就重打 GET /projects。
-  const [sort, setSort] = useState<ProjectSort>("created");
+  // 2026-12-11 業主：預設照專案單號（後端自然排序、沒有單號的排最後），方向維持遞減。
+  const [sort, setSort] = useState<ProjectSort>("code");
   const [dir, setDir] = useState<SortDir>("desc");
   // M14：歸屬年度篩選（後端 ?year=），""＝全部年度（預設）。
   const [yearFilter, setYearFilter] = useState<string>("");

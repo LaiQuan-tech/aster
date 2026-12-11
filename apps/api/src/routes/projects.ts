@@ -85,6 +85,7 @@ import {
 } from "../services/project-share-revision.js"
 import { projectHasReviewedBonus } from "../services/bonus-run-store.js"
 import type { MainContractInput } from "../services/main-contract.js"
+import { sortByNaturalCode } from "../services/project-list-sort.js"
 import type { NewBillingInput } from "../services/billing-store.js"
 import {
   AtomicProjectCreationError,
@@ -866,7 +867,18 @@ const PROJECT_SORT_COLUMNS: Record<string, string> = {
   opened: "opened_on",
   name: "name",
   code: "code",
+  // 2026-12-11：合約編號（project_no，例如 AT合-115-001）。
+  projectNo: "project_no",
   status: "status",
+}
+
+/**
+ * 2026-12-11：專案單號／合約編號改在 API 端自然排序（見 services/project-list-sort.ts）：
+ * DB 的字串排序會把 AT-115-2 排在 AT-115-10 後面，且 desc 時 NULLS FIRST 讓沒有編號的案子跑到最前面。
+ */
+const NATURAL_SORT_FIELDS: Record<string, (row: ProjectRow) => string | null | undefined> = {
+  code: (row) => row.code,
+  projectNo: (row) => row.project_no,
 }
 
 // ── GET /projects — 全員列所有專案（資訊，不含分潤金額） ────────────────
@@ -892,8 +904,8 @@ projectsRouter.get(
       year = n
     }
 
-    // B4：?sort=created|opened|name|code|status&dir=asc|desc，預設 created desc
-    // （與改動前的固定排序相容）。
+    // B4：?sort=created|opened|name|code|projectNo|status&dir=asc|desc，預設 created desc
+    // （與改動前的固定排序相容；後台專案列表頁自己預設帶 sort=code）。
     const sortParam = typeof req.query.sort === "string" ? req.query.sort : "created"
     if (!Object.prototype.hasOwnProperty.call(PROJECT_SORT_COLUMNS, sortParam)) {
       res.status(400).json({ error: "invalid_sort" })
@@ -950,8 +962,10 @@ projectsRouter.get(
       if (year !== null) query = query.eq("fiscal_year", year)
       if (kinds !== null) query = query.in("kind", kinds)
       // 次要排序固定用 id：主排序值重複（同名／同狀態）時結果仍穩定可測。
+      // 編號類（code／projectNo）在下面用自然排序重排，DB 這裡不能先 limit——要排好才截。
+      const naturalPick = NATURAL_SORT_FIELDS[sortParam]
       let ordered = query.order(sortColumn, { ascending }).order("id", { ascending: true })
-      if (limit !== null) ordered = ordered.limit(limit)
+      if (limit !== null && !naturalPick) ordered = ordered.limit(limit)
       const { data, error } = await ordered
       if (error) {
         next(new Error(`GET /projects: ${error.message}`))
@@ -959,7 +973,11 @@ projectsRouter.get(
       }
       // 「有沒有簽約」是衍生的，不另存旗標——旗標與 contracts 會對不起來。
       // 整份列表一次查完，不做 N+1。
-      const rows = (data ?? []) as ProjectRow[]
+      let rows = (data ?? []) as ProjectRow[]
+      if (naturalPick) {
+        rows = sortByNaturalCode(rows, naturalPick, ascending)
+        if (limit !== null) rows = rows.slice(0, limit)
+      }
       const ids = rows.map((p) => p.id)
       const [signed, clientNames, companies, parentCodes] = await Promise.all([
         signedProjectIds(tenantId, ids),
