@@ -67,3 +67,25 @@ describe("員工端 Excel 欄位（2026-12-11）", () => {
     expect(earlyMorningMinutesOf("2026-11-02T06:00:00.000Z", "2026-11-02T17:30:00.000Z", "2026-11-02")).toBe(90);
   });
 });
+
+describe("員工端備註與時區（2026-12-11 驗收 S3／其他）", () => {
+  it("備註跟後台一致：早退、外出、內容、平日超過8小時加班", () => {
+    const d = day({
+      earlyLeaveMinutes: 15,
+      outingNote: "客戶現場",
+      content: "趕圖",
+      note: null,
+      overtime: { computed: 600, override: null, overrideReason: null, effective: 600, tier1: 120, tier2: 360, tier3: 120, beyondCap: 0 },
+    } as Partial<SheetDayView>);
+    const r = essExcelRow(d, null);
+    expect(r.remark).toBe("早退 15 分／外出：客戶現場／趕圖／超過8小時加班 2 小時");
+  });
+
+  it("時區用租戶時區（不是瀏覽器）：Asia/Tokyo 起訖與凌晨", () => {
+    const r = essExcelRow(day(), null, "Asia/Tokyo");
+    expect(r.start).toBe("9:55");
+    expect(r.end).toBe("19:40");
+    // 東京 2026-11-02 00:00–06:00 ＝ UTC 11-01 15:00–21:00
+    expect(earlyMorningMinutesOf("2026-11-01T20:00:00.000Z", "2026-11-02T03:00:00.000Z", "2026-11-02", "Asia/Tokyo")).toBe(60);
+  });
+});

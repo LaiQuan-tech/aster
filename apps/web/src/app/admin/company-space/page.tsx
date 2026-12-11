@@ -21,6 +21,12 @@ import {
 import { invalidateBranding } from "@/lib/ess-state";
 
 /** 出勤統計表抬頭／備註欄位（tenants.branding jsonb，2026-12-11；API lib/letterhead.ts 讀）。 */
+/** 統編只收 0 碼（留空）或 8 碼（2026-12-11 驗收）。 */
+function taxIdInvalid(v: string | undefined): boolean {
+  const t = (v ?? "").trim();
+  return t.length > 0 && !/^\d{8}$/.test(t);
+}
+
 type Branding = BaseBranding & { address?: string; phone?: string; fax?: string; taxId?: string };
 
 const DEFAULT_BRANDING: Branding = { appName: "亞斯特設計顧問 數位化系統", primaryColor: "#4f46e5" };
@@ -143,7 +149,7 @@ export default function CompanySpacePage() {
         </div>
         <h3 className="mt-6 text-sm font-semibold text-gray-800">出勤統計表抬頭與備註</h3>
         <p className="mt-1 text-xs text-gray-500">
-          印在出勤統計表最上方（地址一行、「T:電話 F:傳真」一行）；統編接在備註「發票請打公司統編NO.」後面。地址留空＝新北大道二段260號5樓之2。
+          印在出勤統計表最上方（地址一行、「T:電話 F:傳真」一行）；統編接在備註「發票請打公司統編NO.」後面。地址留空＝新北市三重區新北大道二段260號5樓之2。
         </p>
         <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -151,7 +157,7 @@ export default function CompanySpacePage() {
             <input
               id="branding-address"
               className={inputCls}
-              placeholder="新北大道二段260號5樓之2"
+              placeholder="新北市三重區新北大道二段260號5樓之2"
               value={branding.address ?? ""}
               onChange={(event) => setBranding({ ...branding, address: event.target.value })}
             />
@@ -184,10 +190,11 @@ export default function CompanySpacePage() {
               value={branding.taxId ?? ""}
               onChange={(event) => setBranding({ ...branding, taxId: event.target.value.replace(/\D/g, "") })}
             />
+            {taxIdInvalid(branding.taxId) && <p className="mt-1 text-xs text-red-600">統編要 8 位數字（或留空）</p>}
           </div>
         </div>
         <div className="mt-4">
-          <PrimaryButton onClick={() => void persist({ branding })}>儲存站台設定</PrimaryButton>
+          <PrimaryButton disabled={taxIdInvalid(branding.taxId)} onClick={() => void persist({ branding })}>儲存站台設定</PrimaryButton>
         </div>
       </Card>
 

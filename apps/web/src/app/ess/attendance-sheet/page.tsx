@@ -52,6 +52,8 @@ export default function AttendanceSheetPage() {
   // 預設月份用台北時間、在元件裡算（模組層只算一次又是 UTC：每月 1 日台北 00:00–07:59 會跑到上個月）。
   const [period, setPeriod] = useState(() => currentSheetPeriod());
   const [sheet, setSheet] = useState<SheetView | null>(null);
+  // 租戶時區（起／迄時鐘；2026-12-11 驗收：不用瀏覽器時區）。
+  const [tz, setTz] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -65,6 +67,7 @@ export default function AttendanceSheetPage() {
     try {
       const res = await getMyAttendanceSheet(period);
       setSheet(res.sheet);
+      if (res.timezone) setTz(res.timezone);
       setError(null);
     } catch (err) {
       setError(friendlyError(err, "載入出勤月表失敗"));
@@ -130,7 +133,8 @@ export default function AttendanceSheetPage() {
     if (!sheet) return;
     try {
       const res = await patchAttendanceSheetDay(sheet.id, date, patch);
-      if (patch.dinnerTaken !== undefined) {
+      if (patch.dinnerTaken !== undefined || patch.projectId !== undefined) {
+        // 專案改了要重抓（專案名稱由伺服器帶）。
         // 晚餐改的是結算輸入：伺服器已重算當天加班與整月異常，重新抓整張表（不閃整頁載入）。
         const fresh = await getMyAttendanceSheet(period);
         setSheet(fresh.sheet);
@@ -203,7 +207,7 @@ export default function AttendanceSheetPage() {
         ) : sheet ? (
           <>
             {/* 2026-12-11 業主：員工端只顯示公司 Excel 欄位（A:J）；異常標籤、超額、ⓘ、月加班警示只在後台。 */}
-            <EssExcelSheetTable sheet={sheet} editable={editable} onPatchDay={handlePatchDay} />
+            <EssExcelSheetTable sheet={sheet} editable={editable} onPatchDay={handlePatchDay} tz={tz} />
             {/* 異常區（月份級異常、無打卡摘要、送出前檢查、送出鈕）整塊不印：印出來的出勤統計表跟 10/12 改版前一樣。 */}
             <div className="no-print mt-4 space-y-2">
               {noPunchText && (

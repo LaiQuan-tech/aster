@@ -324,7 +324,7 @@ attendanceSheetsRouter.get(
       }
       // 本人不回 money（薪資由薪資單呈現，月表只給出勤數字）。本人月表是員工端：不回表頭計算說明。
       const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: caller.canSeeMoney, hourlyLayout: true })
-      res.status(200).json({ sheet: withoutColumnNotes(view) })
+      res.status(200).json({ sheet: withoutColumnNotes(view), timezone: tz })
     } catch (err) {
       sendSheetError(res, err, next)
     }

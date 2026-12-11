@@ -357,3 +357,26 @@ describe("月薪套用（A，excelCalcAppliesTo='all'）：1-8 只顯示、薪�
     expect(cell(g, H + 1, 5)?.value).toBe(p.leaveDeduction)
   })
 })
+
+describe("S2：凌晨加班至少 2 倍 → 統計表與薪資單對得起來", () => {
+  const f = { wfhPunch: false, noNightPremium: true, earlyMorningDouble: true }
+  // 18:00–03:00：工時 480＋加班 180（tier1 120、tier2 60），加班段 00–03 中凌晨 180
+  const d = { ...day("2026-11-03", [18, 0], [27, 0], 660, 120, 60, 0), earlyMorning: { overtime: 180, worked: 180 } }
+  it("凌晨改 ×2 的分鐘從 9-10／11-12 移出、凌晨欄顯示、費率區加「凌晨 ×2」列", () => {
+    const layout = hourlyLayoutOf([d], rules, "Asia/Taipei", "hourly", f)
+    const fig = layout.days["2026-11-03"]
+    expect(fig.earlyDoubledMinutes).toBe(180)
+    expect(fig.segments).toEqual([fig.segments![0], 0, 0])
+    expect(fig.earlyMorningMinutes).toBe(180)
+    expect(layout.extraRates![0]).toMatchObject({ multiplier: 2, amountBase: "ot" })
+    expect(layout.extraRates![0].label).toContain("凌晨 ×2")
+  })
+  it("沒開：照舊（凌晨欄＝逐段打卡的凌晨分鐘、不加列）", () => {
+    const layout = hourlyLayoutOf([d], rules, "Asia/Taipei", "hourly", null)
+    const fig = layout.days["2026-11-03"]
+    expect(fig.earlyDoubledMinutes).toBeUndefined()
+    expect(fig.segments!.slice(1)).toEqual([120, 60])
+    expect(fig.earlyMorningMinutes).toBe(180)
+    expect((layout.extraRates ?? []).some((x) => x.label.includes("凌晨"))).toBe(false)
+  })
+})

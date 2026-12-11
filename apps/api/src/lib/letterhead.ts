@@ -11,7 +11,7 @@ import { loadDailyRegularHours } from "../services/daily-regular-hours.js"
  */
 
 export const DEFAULT_COMPANY_NAME = "亞斯特設計顧問有限公司"
-export const DEFAULT_ADDRESS = "新北大道二段260號5樓之2"
+export const DEFAULT_ADDRESS = "新北市三重區新北大道二段260號5樓之2"
 
 interface TenantBranding {
   address?: string

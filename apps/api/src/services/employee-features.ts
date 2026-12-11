@@ -1,4 +1,4 @@
-import { resolveOvertimeRounding, type AttendanceDay, type RuleConfig } from "@hr/rules"
+import { resolveOvertimeRounding, type RuleConfig } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { employeesHavePersonalSettings } from "./employee-shifts.js"
 
@@ -31,9 +31,10 @@ export interface EmployeeFeatures {
   /** 勞健保自付額由公司負擔（2026-12-11；薪資列顯示 0、備註「勞健保自付額由公司負擔 N 元」）。 */
   employerPaysInsurance?: boolean
   /**
-   * 凌晨 00:00–06:00 全額 ×2、取代加班倍率（2026-12-11 業主 Excel，預設關＝跟以前一樣）。
-   * 結算時把當天出勤段落在 00–06 的分鐘記在 anomaly.flags.earlyMorningMinutes（只有開了的人才記）；
-   * 薪資引擎入口（applyNightPolicy）把平日加班中「凌晨」那段（≤ 當天加班分鐘）從加班分段拿掉、改以加班時薪基數 ×2 計。
+   * 凌晨加班至少 2 倍（2026-12-11 業主 Excel，預設關＝跟以前一樣；驗收 B2：業主未回覆前取最安全的「取高者」）。
+   * 結算時用實際打卡段算出「加班那一段」（從下班往前推當天加班分鐘、扣掉休息）與 00–06 的交集，
+   * 記在 anomaly.flags.earlyMorningMinutes（只有開了的人才記）；薪資引擎入口（applyNightPolicy）逐日比較
+   * 「×2」與「原加班倍率＋夜間加給」取高者，開了絕不比沒開少領。
    */
   earlyMorningDouble?: boolean
   /**
@@ -90,29 +91,29 @@ export function applyEmployeeSalaryPolicy<S extends object>(features: EmployeeFe
   return features?.employerPaysInsurance ? { ...salary, employerPaysInsurance: true } : salary
 }
 
-/** 凌晨 ×2 的倍率（2026-12-11 業主：凌晨 00–06 全額 ×2）。 */
-export const EARLY_MORNING_MULTIPLIER = 2
-
-/** 引擎入口的日資料：toAttendanceDay 會多帶 earlyMorningMinutes（結算旗標，只有開了凌晨 ×2 的人才有）。 */
-type PolicyDay = Pick<AttendanceDay, "nightMinutes" | "overtimeMinutes" | "workedMinutes" | "dayType"> &
-  Partial<Pick<AttendanceDay, "ptoWork" | "compTimeMinutes">> & { earlyMorningMinutes?: number }
+export { EARLY_MORNING_MULTIPLIER, earlyMorningDoubledMinutes } from "./early-morning.js"
+import { EARLY_MORNING_MULTIPLIER, earlyMorningDoubledMinutes, type PolicyDay } from "./early-morning.js"
 
 /**
  * 薪資引擎的單一入口（純函式）。
  *   • noNightPremium（不計夜間加給）→ 每天的夜間分鐘歸 0、規則夜間倍率 0（兩道一起：舊的 attendance_days 或已核准
  *     月表快照裡殘留的夜間分鐘也算不出錢）。
- *   • earlyMorningDouble（凌晨 ×2，2026-12-11）→ 平日（非特休出勤、沒轉補休）的加班分鐘中，落在 00–06 的那段
- *     x＝min(凌晨分鐘, 加班分鐘) 從加班分段拿掉（引擎分段從最早的分鐘開始計，拿掉的是最晚的那段＝凌晨），
- *     工時同步減 x（時薪制正常工時＝工時−加班不變），改以「加班時薪基數 × 2」計——引擎只有夜間加給一條能帶
- *     「分鐘 × 加班時薪基數 × 倍率」，所以夜間倍率改 1、夜間分鐘改成加權分鐘：(夜間 − x) × 原夜間倍率 + x × 2
- *     （凌晨那段不再另加夜間加給＝「取代」）。金額出現在薪資單「夜間加給」那列。
- *   • 兩個都沒開＝原樣回傳（預設＝現行行為）。
+ *   • earlyMorningDouble（凌晨加班至少 2 倍）→ 每天 x＝earlyMorningDoubledMinutes（取高者後真的要換的分鐘）
+ *     從加班分段拿掉（引擎分段從最早的分鐘開始計，拿掉的是最晚的那段＝凌晨），工時同步減 x（時薪制正常工時
+ *     ＝工時−加班不變），改以「加班時薪基數 × 2」計——引擎只有夜間加給一條能帶「分鐘 × 加班時薪基數 × 倍率」，
+ *     所以夜間倍率改 1、夜間分鐘改成加權分鐘：(夜間 − x) × 原夜間倍率 + x × 2（凌晨那段不再另加夜間加給）。
+ *     金額出現在薪資單「夜間加給」那列。
+ *   • overtimeMinimumMinutes（個人加班最低門檻）→ 回傳的規則換成個人門檻（rulesForEmployee）。
+ *   • 都沒開＝原樣回傳（預設＝現行行為）。
  */
 export function applyNightPolicy<D extends PolicyDay>(
   features: EmployeeFeatures | null | undefined,
   days: D[],
-  rules: RuleConfig,
+  companyRules: RuleConfig,
 ): { days: D[]; rules: RuleConfig } {
+  // 個人加班最低門檻（2026-12-11 驗收 S5）：引擎裡用到門檻的地方（時薪制國定假日的實際分鐘 actualOvertimeMinutes）
+  // 也要照個人門檻 → 從這個單一入口回傳個人規則（沒設＝同一個物件）。
+  const rules = rulesForEmployee(features, companyRules)
   const noNight = !!features?.noNightPremium
   const early = !!features?.earlyMorningDouble
   if (!noNight && !early) return { days, rules }
@@ -125,8 +126,7 @@ export function applyNightPolicy<D extends PolicyDay>(
   const nightMultiplier = noNight ? 0 : rules.night.multiplier
   return {
     days: days.map((d) => {
-      const eligible = d.dayType === "workday" && !d.ptoWork && !(d.compTimeMinutes && d.compTimeMinutes > 0)
-      const x = eligible ? Math.max(0, Math.min(d.earlyMorningMinutes ?? 0, d.overtimeMinutes)) : 0
+      const x = earlyMorningDoubledMinutes(features, d, rules)
       const night = Math.max(0, (d.nightMinutes ?? 0) - x) * nightMultiplier + x * EARLY_MORNING_MULTIPLIER
       if (x === 0 && night === d.nightMinutes) return d
       return {
@@ -140,23 +140,87 @@ export function applyNightPolicy<D extends PolicyDay>(
   }
 }
 
+type PairLike = { inAt: Date | string; outAt: Date | string }
+
+/** 某天 00–06（當天與隔天；跨午夜的班算在上班那天）的時間窗（naive local ms）。 */
+function earlyWindows(workDate: string): Array<[number, number]> {
+  const [y, m, d] = workDate.split("-").map(Number)
+  return [0, 1].map((add) => [new Date(y, m - 1, d + add).getTime(), new Date(y, m - 1, d + add, 6).getTime()])
+}
+
+/** 打卡段（naive local）扣掉休息窗後的工作區間（排序、去重疊）。 */
+function workIntervals(pairs: PairLike[], breaks: Array<[number, number]>): Array<[number, number]> {
+  let ivs: Array<[number, number]> = pairs
+    .map((p) => [new Date(p.inAt).getTime(), new Date(p.outAt).getTime()] as [number, number])
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0])
+  for (const [bs, be] of breaks) {
+    if (!(be > bs)) continue
+    ivs = ivs.flatMap(([a, b]): Array<[number, number]> => {
+      if (be <= a || bs >= b) return [[a, b]]
+      const out: Array<[number, number]> = []
+      if (bs > a) out.push([a, bs])
+      if (be < b) out.push([be, b])
+      return out
+    })
+  }
+  return ivs
+}
+
 /**
  * 出勤段落在 00:00–06:00 的分鐘（引擎 pairs＝naive local Date，見 lib/tz.ts toNaiveLocal；跨午夜的段算在上班那天：
- * 當天與隔天的 00–06 都算）。純函式。
+ * 當天與隔天的 00–06 都算）。逐段打卡計算（不是第一張卡～最後一張卡）。純函式。
  */
-export function earlyMorningMinutesOfPairs(pairs: Array<{ inAt: Date | string; outAt: Date | string }>, workDate: string): number {
-  const [y, m, d] = workDate.split("-").map(Number)
+export function earlyMorningMinutesOfPairs(pairs: PairLike[], workDate: string): number {
   let total = 0
-  for (const p of pairs) {
-    const a = new Date(p.inAt).getTime()
-    const b = new Date(p.outAt).getTime()
-    if (!(b > a)) continue
-    for (const add of [0, 1]) {
-      const s = new Date(y, m - 1, d + add).getTime()
-      const e = new Date(y, m - 1, d + add, 6).getTime()
-      total += Math.max(0, Math.min(b, e) - Math.max(a, s))
-    }
+  for (const [a, b] of workIntervals(pairs, [])) {
+    for (const [s, e] of earlyWindows(workDate)) total += Math.max(0, Math.min(b, e) - Math.max(a, s))
   }
+  return Math.round(total / 60000)
+}
+
+/** 班別固定休息窗（naive local，接在上班那天；休息開始早於上班＝跨午夜的班，算隔天）。沒有 breakStart／0 分＝null。 */
+export function fixedBreakWindowOf(
+  shift: { start: string; breakStart?: string | null; breakMinutes: number } | null | undefined,
+  workDate: string,
+): { start: Date; minutes: number } | null {
+  if (!shift?.breakStart || !(shift.breakMinutes > 0)) return null
+  const [y, m, d] = workDate.split("-").map(Number)
+  const hm = (t: string) => t.split(":").map(Number) as [number, number]
+  const [bh, bm] = hm(shift.breakStart)
+  const [sh, sm] = hm(shift.start)
+  const add = bh * 60 + bm < sh * 60 + sm ? 1 : 0
+  return { start: new Date(y, m - 1, d + add, bh, bm), minutes: shift.breakMinutes }
+}
+
+/**
+ * 「加班那一段」∩ 00:00–06:00 的分鐘（驗收 B3，純函式）：從最後一張下班卡往前推 overtimeMinutes 分鐘的工作時間
+ * （打卡段之間的空檔不算；沒打休息卡時扣掉班別固定休息窗 breakWindow）就是加班段，再與當天／隔天 00–06 取交集。
+ * 例：04:00–13:00 加班 60 分 → 加班段 12–13 → 0；22:00–07:00 → 06–07 → 0；18:00–03:00 → 02–03 → 60。
+ */
+export function earlyMorningOvertimeMinutesOfPairs(
+  pairs: PairLike[],
+  workDate: string,
+  overtimeMinutes: number,
+  breakWindow?: { start: Date | string; minutes: number } | null,
+): number {
+  if (!(overtimeMinutes > 0)) return 0
+  const breaks: Array<[number, number]> = []
+  if (breakWindow && breakWindow.minutes > 0) {
+    const s = new Date(breakWindow.start).getTime()
+    breaks.push([s, s + breakWindow.minutes * 60000])
+  }
+  const ivs = workIntervals(pairs, breaks)
+  let need = overtimeMinutes * 60000
+  const ot: Array<[number, number]> = []
+  for (let i = ivs.length - 1; i >= 0 && need > 0; i -= 1) {
+    const [a, b] = ivs[i]
+    const take = Math.min(need, b - a)
+    ot.push([b - take, b])
+    need -= take
+  }
+  let total = 0
+  for (const [a, b] of ot) for (const [s, e] of earlyWindows(workDate)) total += Math.max(0, Math.min(b, e) - Math.max(a, s))
   return Math.round(total / 60000)
 }
 

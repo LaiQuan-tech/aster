@@ -33,7 +33,14 @@ import { loadDayTypeResolver } from "./day-type.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { assertDateRangeOpen } from "./period-lock.js"
 import { loadShiftResolver } from "./employee-shifts.js"
-import { earlyMorningMinutesOfPairs, loadEmployeeFeaturesMap, rulesForEmployee } from "./employee-features.js"
+import {
+  earlyMorningMinutesOfPairs,
+  earlyMorningOvertimeMinutesOfPairs,
+  fixedBreakWindowOf,
+  loadEmployeeFeatures,
+  loadEmployeeFeaturesMap,
+  rulesForEmployee,
+} from "./employee-features.js"
 import { specialDayLabel } from "./special-leave-days.js"
 import { coveredMinutesOn, loadApprovedAbsences } from "./absence-cover.js"
 import { dinnerPunchByDate, effectiveDinnerTaken, pairPunchesTz, type PairedDay } from "./punch-pairing.js"
@@ -563,9 +570,11 @@ export async function dinnerPromptForOpenShift(input: {
 
   const tz = await getTenantTimezone(tenantId)
   const workDate = localDateKey(last.punch_at, tz)
-  const { rules } = await loadRuleConfigFor(tenantId, workDate.slice(0, 7))
-  const meal = resolveOvertimeMealBreak(rules)
+  const { rules: companyRules } = await loadRuleConfigFor(tenantId, workDate.slice(0, 7))
+  const meal = resolveOvertimeMealBreak(companyRules)
   if (!meal || meal.mode !== "opt_in") return { optIn: false, fromAt: null, workDate }
+  // 個人加班最低門檻（2026-12-11 驗收 S5）：提示「幾點後勾晚餐會扣」與結算同一份個人規則；讀不到＝照公司規則。
+  const rules = rulesForEmployee(await loadEmployeeFeatures(tenantId, employeeId).catch(() => null), companyRules)
 
   const dayTypes = await loadDayTypeResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
   const dayType: DayType = dayTypes.forDay(employeeId, workDate)
@@ -1141,10 +1150,21 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     }
     const compTimeMinutes = compTimeByKey.get(key) ?? 0
     if (compTimeMinutes > 0) flags.compTimeMinutes = compTimeMinutes
-    // 凌晨 ×2（2026-12-11 個人開關，預設關）：記當天出勤段落在 00–06 的分鐘，薪資引擎入口 applyNightPolicy 用。
-    if (featuresByEmp.get(empId)?.earlyMorningDouble && day && day.pairs.length > 0) {
-      const early = earlyMorningMinutesOfPairs(day.pairs, workDate)
+    // 凌晨加班至少 2 倍（2026-12-11 個人開關，預設關；驗收 B3）：記「加班那一段」（從下班往前推當天加班分鐘、
+    // 扣掉休息）與 00–06 的交集，薪資引擎入口 applyNightPolicy 與月表／統計表用。
+    if (featuresByEmp.get(empId)?.earlyMorningDouble && day && day.pairs.length > 0 && result.overtimeMinutes > 0) {
+      const early = earlyMorningOvertimeMinutesOfPairs(
+        day.pairs,
+        workDate,
+        result.overtimeMinutes,
+        day.breaks.length > 0 ? null : fixedBreakWindowOf(shift, workDate),
+      )
       if (early > 0) flags.earlyMorningMinutes = early
+    }
+    // 出勤統計表「凌晨加班」欄（只顯示）：逐段打卡落在 00–06 的分鐘（與結算同口徑，不是第一張～最後一張卡）。
+    if (day && day.pairs.length > 0) {
+      const earlyWorked = earlyMorningMinutesOfPairs(day.pairs, workDate)
+      if (earlyWorked > 0) flags.earlyMorningWorkedMinutes = earlyWorked
     }
     // 特殊假日（2026-11-17）：計薪旗標。無薪＝當日約定工時中沒做到的分鐘（payroll-inputs 依時薪 × 1 扣，同事假）；
     // 有薪＝不扣。worked＝當天有出勤（「特殊假日出勤」，加給由 HR 以加減項處理）。不影響全勤（全勤只看遲到）。

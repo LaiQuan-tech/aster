@@ -733,13 +733,44 @@ export default function EmployeeDetailPage() {
               checked={form.wfhPunch}
               onChange={(checked) => set("wfhPunch", checked)}
             />
-            <Toggle
-              id="emp-no-night"
-              label="不計夜間加給"
-              hint="結算夜間分鐘寫 0，薪資與出勤月表試算不發夜間加給。"
-              checked={form.noNightPremium}
-              onChange={(checked) => set("noNightPremium", checked)}
-            />
+            {/* 薪資條件類的個人開關：不能改自己的（2026-12-11 驗收；API 同樣擋）。 */}
+            {viewer?.id !== employee.id && (
+              <>
+                <Toggle
+                  id="emp-no-night"
+                  label="不計夜間加給"
+                  hint="結算夜間分鐘寫 0，薪資與出勤月表試算不發夜間加給。"
+                  checked={form.noNightPremium}
+                  onChange={(checked) => set("noNightPremium", checked)}
+                />
+                <Toggle
+                  id="emp-early-morning-double"
+                  label="凌晨加班至少 2 倍"
+                  hint="平日加班落在凌晨 00:00–06:00 的那段（從下班往前推的加班時數）至少以 2 倍計：逐日比較「×2」與「原加班倍率＋夜間加給」取高者，開了不會比沒開少領。開關後要重新結算該月出勤才會生效。出勤統計表把這段移到「凌晨加班」欄、費率區另列「凌晨 ×2」。"
+                  checked={form.earlyMorningDouble}
+                  onChange={(checked) => set("earlyMorningDouble", checked)}
+                />
+                <div className="py-2">
+                  <label htmlFor="emp-ot-minimum" className="block text-sm font-medium text-gray-800">
+                    個人加班最低門檻（分鐘）
+                  </label>
+                  <input
+                    id="emp-ot-minimum"
+                    className={`${inputCls} mt-1 w-32 tabular-nums`}
+                    inputMode="numeric"
+                    placeholder="照公司規則"
+                    value={form.overtimeMinimumMinutes}
+                    onChange={(e) => set("overtimeMinimumMinutes", e.target.value)}
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    例：填 60＝這位員工加班滿 60 分鐘才算加班（取代公司規則的最低分鐘）。依公司取整單位，31–59 分等同 60 分。留空＝照公司規則。改了要重新結算該月出勤才會生效。
+                  </p>
+                  {minimumMinutesError(form.overtimeMinimumMinutes) && (
+                    <p className="mt-1 text-xs text-red-600">{minimumMinutesError(form.overtimeMinimumMinutes)}</p>
+                  )}
+                </div>
+              </>
+            )}
             {/* 2026-12-11 驗收：只有老闆／平台管理員能設定，且不能設定自己（API 同樣擋）。 */}
             {canGrantFinancials && viewer?.id !== employee.id && (
               <Toggle
@@ -750,32 +781,6 @@ export default function EmployeeDetailPage() {
                 onChange={(checked) => set("employerPaysInsurance", checked)}
               />
             )}
-            <Toggle
-              id="emp-early-morning-double"
-              label="凌晨 00–06 全額 ×2（取代加班倍率）"
-              hint="平日加班落在凌晨 00:00–06:00 的時數改以 2 倍計（不再套 1.34／1.67 加班倍率、也不另加夜間加給）。開關後要重新結算該月出勤才會生效。出勤統計表「凌晨加班」欄只顯示時數。"
-              checked={form.earlyMorningDouble}
-              onChange={(checked) => set("earlyMorningDouble", checked)}
-            />
-            <div className="py-2">
-              <label htmlFor="emp-ot-minimum" className="block text-sm font-medium text-gray-800">
-                個人加班最低門檻（分鐘）
-              </label>
-              <input
-                id="emp-ot-minimum"
-                className={`${inputCls} mt-1 w-32 tabular-nums`}
-                inputMode="numeric"
-                placeholder="照公司規則"
-                value={form.overtimeMinimumMinutes}
-                onChange={(e) => set("overtimeMinimumMinutes", e.target.value)}
-              />
-              <p className="mt-1 text-xs text-gray-500">
-                例：填 60＝這位員工加班滿 60 分鐘才算加班（取代公司規則的最低分鐘；取整單位照公司）。留空＝照公司規則。改了要重新結算該月出勤才會生效。
-              </p>
-              {minimumMinutesError(form.overtimeMinimumMinutes) && (
-                <p className="mt-1 text-xs text-red-600">{minimumMinutesError(form.overtimeMinimumMinutes)}</p>
-              )}
-            </div>
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"

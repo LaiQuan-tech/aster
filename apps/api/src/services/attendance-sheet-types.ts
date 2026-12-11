@@ -122,6 +122,11 @@ export interface SheetDayView {
    * 舊快照／舊版 API 沒有這欄。
    */
   dinner?: { taken: boolean | null; source: "manual" | "punch" | null; optIn: boolean }
+  /**
+   * 2026-12-11 凌晨（結算旗標；舊快照／未重新結算沒有）：`overtime`＝「加班那一段」∩ 00–06（只有開了「凌晨加班至少 2 倍」
+   * 的員工才有）、`worked`＝逐段打卡落在 00–06 的出勤分鐘（出勤統計表「凌晨加班」欄）。
+   */
+  earlyMorning?: { overtime?: number; worked?: number }
 }
 
 /** Month-level rollups shown in the sheet header/summary row. */
@@ -174,6 +179,13 @@ export interface SheetHourlyLayout {
       /** 三個時數欄（1-8／9-10／11-12）的分鐘；舊快照／舊 API 沒有 → 讀取端用 regularMinutes／tier1／tier2。 */
       segments?: [number, number, number]
       earlyMorningMinutes: number
+      /**
+       * 凌晨加班至少 2 倍（2026-12-11 個人開關）實際以 ×2 計的分鐘：已從 segments 的 9-10／11-12（與 tier3）移出，
+       * 費率區另列「凌晨 ×2」。沒開／當天沒換＝沒有這欄。
+       */
+      earlyDoubledMinutes?: number
+      /** 第 3 段（超過 8 小時加班）扣掉凌晨 ×2 後的分鐘（只有 earlyDoubledMinutes 有值時才帶）。 */
+      tier3Minutes?: number
       /** 假日別備註（休息日出勤／國定假日出勤（依制度：加倍，至少一日／加發一日；看不到金額＝中性）／例假出勤（加發一日、補假））。 */
       remark?: string
       /** 非上班日的實際出勤分鐘（不含保底；三個時數欄不填，寫在備註）。 */

@@ -76,7 +76,7 @@ export const tenantSettingsSchema = z.object({
       address: z.string().trim().max(200).optional(),
       phone: z.string().trim().max(50).optional(),
       fax: z.string().trim().max(50).optional(),
-      taxId: z.string().trim().regex(/^\d{0,8}$/, "統編為 8 位數字").optional(),
+      taxId: z.string().trim().regex(/^(\d{8})?$/, "統編為 8 位數字（或留空）").optional(),
     })
     .optional(),
   features: z

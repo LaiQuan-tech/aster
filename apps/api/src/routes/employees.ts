@@ -103,11 +103,30 @@ function generatePassword(): string {
   return `Aster-${out}`
 }
 
-/** 呼叫者的 {id, role}（權限邊界要看是不是老闆／platform_admin，見 services/privileged-accounts.ts）；查無回 null。 */
-/** 非 HR 角色看員工列表：拿掉薪資條件類的個人開關（employerPaysInsurance）。純函式。 */
-export function withoutPayFeatures<F extends { employerPaysInsurance?: boolean }>(f: F): Omit<F, "employerPaysInsurance"> {
-  const { employerPaysInsurance: _omit, ...rest } = f
-  return rest
+/**
+ * 薪資條件類的個人開關（2026-12-11 驗收）：會影響本人領多少，非 HR 角色（會計）的員工列表拿掉、任何人都不能改自己的。
+ * employerPaysInsurance 另外只有老闆／platform_admin 能改（employerPaysInsuranceGrant）。
+ */
+export const PAY_FEATURE_KEYS = ["employerPaysInsurance", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"] as const
+type PayFeatureKey = (typeof PAY_FEATURE_KEYS)[number]
+
+/** 非 HR 角色看員工列表：拿掉薪資條件類的個人開關（PAY_FEATURE_KEYS）。純函式。 */
+export function withoutPayFeatures<F extends object>(f: F): Omit<F, PayFeatureKey> {
+  const out = { ...f } as Record<string, unknown>
+  for (const k of PAY_FEATURE_KEYS) delete out[k]
+  return out as Omit<F, PayFeatureKey>
+}
+
+/** PATCH 帶了薪資條件類開關、而且改的是自己 → 403 body；否則 null。純函式。 */
+export function selfPayFeatureChange(
+  callerEmpId: string | null | undefined,
+  targetEmpId: string,
+  features: Record<string, unknown> | undefined,
+): { error: string; message: string } | null {
+  if (!features || !callerEmpId || callerEmpId.toLowerCase() !== targetEmpId.toLowerCase()) return null
+  const touched = PAY_FEATURE_KEYS.filter((k) => features[k] !== undefined)
+  if (touched.length === 0) return null
+  return { error: "pay_feature_self_forbidden", message: "不能替自己設定薪資相關的個人開關（凌晨加班、加班門檻、夜間加給、勞健保負擔）" }
 }
 
 /**
@@ -127,6 +146,7 @@ export function employerPaysInsuranceGrant(
   return null
 }
 
+/** 呼叫者的 {id, role}（權限邊界要看是不是老闆／platform_admin，見 services/privileged-accounts.ts）；查無回 null。 */
 async function callerOf(req: Request, tenantId: string): Promise<PrivilegeCaller | null> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
@@ -563,6 +583,15 @@ employeesRouter.patch(
         const caller = await callerOf(req, tenantId)
         if (!caller || !canGrantGroupFinancials(caller, await loadProjectBossEmpId(tenantId))) {
           res.status(403).json({ error: "group_financials_grant_forbidden", message: "只有平台管理員（老闆）可以設定「可看集團財務」" })
+          return
+        }
+      }
+      // 薪資條件類的個人開關（凌晨加班至少 2 倍、個人加班門檻、不計夜間加給）：HR 可以改別人的，不能改自己的（2026-12-11 驗收）。
+      if (parsed.data.features !== undefined) {
+        const caller = await callerOf(req, tenantId)
+        const self = selfPayFeatureChange(caller?.id, String(id), parsed.data.features as Record<string, unknown>)
+        if (self && parsed.data.features.employerPaysInsurance === undefined) {
+          res.status(403).json(self)
           return
         }
       }

@@ -213,15 +213,40 @@ describe("PATCH /employees/:id — features.employerPaysInsurance（2026-12-11 �
   })
 })
 
-describe("GET /employees — 非 HR 角色看不到 employerPaysInsurance", () => {
-  it("會計的回應 features 沒有這個鍵；HR 看得到", async () => {
-    fake.db.employees = fake.db.employees!.map((e) => (e.id === E.staff ? { ...e, features: { employerPaysInsurance: true } } : e))
+describe("PATCH /employees/:id — 凌晨加班／加班門檻／不計夜間加給：HR 可以改別人、不能改自己（2026-12-11 驗收）", () => {
+  const patch = (token: string, id: string, body: object) => as(token)(request(app).patch(`/employees/${id}`)).send(body)
+  it("HR 改別人 → 200", async () => {
+    expect((await patch(T.hr, E.staff, { features: { earlyMorningDouble: true } })).status).toBe(200)
+    expect((await patch(T.hr, E.staff, { features: { overtimeMinimumMinutes: 60 } })).status).toBe(200)
+    expect((await patch(T.hr, E.staff, { features: { noNightPremium: true } })).status).toBe(200)
+  })
+  it("改自己（HR、老闆、platform_admin）→ 403 pay_feature_self_forbidden，不寫入", async () => {
+    for (const [token, id] of [[T.hr, E.hr], [T.boss, E.boss], [T.platform, E.platform]] as const) {
+      for (const features of [{ earlyMorningDouble: true }, { overtimeMinimumMinutes: 60 }, { noNightPremium: true }]) {
+        const res = await patch(token, id, { features })
+        expect(res.status).toBe(403)
+        expect(res.body.error).toBe("pay_feature_self_forbidden")
+      }
+    }
+    expect(empUpdates()).toHaveLength(0)
+  })
+  it("改自己的其他鍵（wfhPunch）照舊 → 200", async () => {
+    expect((await patch(T.hr, E.hr, { features: { wfhPunch: false } })).status).toBe(200)
+  })
+})
+
+describe("GET /employees — 非 HR 角色看不到薪資條件類開關", () => {
+  it("會計的回應 features 沒有 employerPaysInsurance／earlyMorningDouble／overtimeMinimumMinutes／noNightPremium；HR 看得到", async () => {
+    fake.db.employees = fake.db.employees!.map((e) =>
+      e.id === E.staff ? { ...e, features: { employerPaysInsurance: true, earlyMorningDouble: true, overtimeMinimumMinutes: 60, noNightPremium: true, wfhPunch: true } } : e,
+    )
     const acc = await as(T.accountant)(request(app).get("/employees"))
     expect(acc.status).toBe(200)
     const accRow = (acc.body.employees as Array<{ id: string; features: Record<string, unknown> }>).find((r) => r.id === E.staff)!
-    expect(accRow.features).not.toHaveProperty("employerPaysInsurance")
+    for (const k of ["employerPaysInsurance", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"]) expect(accRow.features).not.toHaveProperty(k)
+    expect(accRow.features.wfhPunch).toBe(true)
     const hr = await as(T.hr)(request(app).get("/employees"))
     const hrRow = (hr.body.employees as Array<{ id: string; features: Record<string, unknown> }>).find((r) => r.id === E.staff)!
-    expect(hrRow.features.employerPaysInsurance).toBe(true)
+    expect(hrRow.features).toMatchObject({ employerPaysInsurance: true, earlyMorningDouble: true, overtimeMinimumMinutes: 60, noNightPremium: true })
   })
 })

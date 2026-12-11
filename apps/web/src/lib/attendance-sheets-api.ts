@@ -265,6 +265,10 @@ export interface SheetHourlyLayout {
       /** 三個時數欄（1-8／9-10／11-12）分鐘；舊 API 沒有 → 用 regularMinutes／overtime.tier1／tier2。非上班日三欄皆 0。 */
       segments?: [number, number, number];
       earlyMorningMinutes: number;
+      /** 凌晨加班至少 2 倍（2026-12-11）當天改 ×2 的分鐘（已從 9-10／11-12／第 3 段移出）。 */
+      earlyDoubledMinutes?: number;
+      /** 第 3 段（超過 8 小時加班）扣掉凌晨 ×2 後的分鐘（有 earlyDoubledMinutes 才帶）。 */
+      tier3Minutes?: number;
       /** 非上班日的日別（休息日出勤／國定假日出勤（依制度：加倍，至少一日／加發一日；看不到金額＝中性）／例假出勤（加發一日、補假））。 */
       remark?: string;
       /** 非上班日的實際出勤分鐘（寫在備註，不進三欄）。 */
@@ -417,7 +421,7 @@ export interface SheetDayPatch {
   overrideReason?: string;
   content?: string;
   outingNote?: string;
-  projectId?: string;
+  projectId?: string | null;
   note?: string;
   anomalyAck?: string;
   /** 2026-10-17 晚餐：true／false＝手動設定、null＝清掉回到下班卡勾選。改完伺服器重算當天加班，呼叫端要重新 GET 整張表。 */
@@ -465,7 +469,8 @@ export function getAttendanceSheet(id: string) {
 }
 
 export function getMyAttendanceSheet(period: string) {
-  return apiFetch<{ sheet: SheetView }>(`/my/attendance-sheet?period=${encodeURIComponent(period)}`);
+  // timezone：租戶時區（2026-12-11 起 API 帶；舊版沒有 → 呼叫端用預設）。
+  return apiFetch<{ sheet: SheetView; timezone?: string }>(`/my/attendance-sheet?period=${encodeURIComponent(period)}`);
 }
 
 export function generateAttendanceSheets(period: string) {

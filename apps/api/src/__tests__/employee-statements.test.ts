@@ -14,7 +14,7 @@ vi.mock("../services/attendance-sheets.js", async (importOriginal) => ({
 }))
 
 import { employeeStatementsRouter, defaultStatementPeriod, previousPeriodOf } from "../routes/employee-statements.js"
-import { tabsForRoute } from "../middleware/ess-tab-guard.js"
+import { resetEssTabGuardCache, tabsForRoute } from "../middleware/ess-tab-guard.js"
 import {
   formatCellText,
   maskMoney,
@@ -983,6 +983,38 @@ describe("員工端 /my/attendance-statement（2026-12-11）", () => {
     expect(res.status).toBe(200)
     expect(res.headers["content-type"]).toContain("spreadsheetml")
     expect((await request(app).get("/my/attendance-statement.xlsx").use(as("target-user"))).status).toBe(400)
+  })
+
+  it("S1：員工身分類別沒開「薪資單」分頁 → 看不到金額（canSeeMoney false、金額「—」）", async () => {
+    resetEssTabGuardCache()
+    fake.db.employees = fake.db.employees.map((e) =>
+      (e as { id: string }).id === FAKE_EMPLOYEE_ID ? { ...(e as object), employment_type: "contractor" } : e,
+    )
+    ;(fake.db.tenants[0] as Record<string, unknown>).features = { essTabs: { contractor: ["home", "sheet"] } }
+    const res = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
+    expect(res.status).toBe(200)
+    expect(res.body.canSeeMoney).toBe(false)
+    expect(res.body.hourly).toBe(false)
+    expect(moneyCells(res.body.attendance.grid).every((c) => c.text === "—" && c.value === null)).toBe(true)
+    resetEssTabGuardCache()
+  })
+
+  it("月表退回 draft、薪資單已定案：改讀核准當時的快照；沒有快照 → 404", async () => {
+    const approved = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
+    const sheetRow = fake.db.attendance_sheets[0] as Record<string, unknown>
+    const snap = sheetRow.snapshot
+    Object.assign(sheetRow, { status: "draft", snapshot: null, approved_at: null })
+    expect((await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))).status).toBe(404)
+    fake.db.attendance_sheet_snapshots = [
+      { id: "s1", tenant_id: TENANT_ID, sheet_id: sheetRow.id, employee_id: FAKE_EMPLOYEE_ID, period: "2026-06", seq: 1, snapshot: snap },
+    ]
+    const res = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
+    expect(res.status).toBe(200)
+    expect(res.body.attendance.frozen).toBe(true)
+    expect((res.body.attendance.grid as StatementGrid).cells.filter((c) => !c.money)).toEqual(
+      (approved.body.attendance.grid as StatementGrid).cells.filter((c) => !c.money),
+    )
+    expect(generateSheetsMock).not.toHaveBeenCalled()
   })
 
   it("ESS 分頁：歸「出勤月表」，薪資單分頁也可用", () => {

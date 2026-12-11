@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { InlineTextCell } from "@/components/AttendanceSheetTable";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { DinnerToggle, InlineTextCell } from "@/components/AttendanceSheetTable";
 import { partitionSheetDays } from "@/lib/attendance-day-filter";
-import type { SheetDayPatch, SheetView } from "@/lib/attendance-sheets-api";
+import type { SheetDayPatch, SheetDayView, SheetView } from "@/lib/attendance-sheets-api";
+import { getMyWorklogProjects } from "@/lib/ess-api";
 import { essExcelRow } from "@/lib/ess-excel-sheet";
+import type { WorklogProject } from "@/lib/worklog";
 
 /** Excel「出勤統計表」A:J 表頭（照業主 Excel；三個時數欄名照規則 hourlyLayout.labels）。 */
 export function essExcelHeaders(sheet: Pick<SheetView, "hourlyLayout">): string[] {
@@ -14,18 +16,33 @@ export function essExcelHeaders(sheet: Pick<SheetView, "hourlyLayout">): string[
 
 /**
  * 員工端 App 表格（2026-12-11 業主）：只顯示公司 Excel 出勤統計表的欄位（A:J）。
- * 可編輯（草稿／退回）時，備註欄可填備註；需要說明的異常在備註欄下方填說明（異常標籤、超額、ⓘ、月加班警示只在後台）。
+ * 可編輯（草稿／退回）時，點日期展開那天的編輯區（2026-12-11 驗收 S3：內容、外出地點、專案、晚餐、備註、異常說明）；
+ * 異常標籤、超額、ⓘ、月加班警示只在後台。tz＝租戶時區（起／迄的時鐘）。
  */
 export function EssExcelSheetTable({
   sheet,
   editable,
   onPatchDay,
+  tz,
 }: {
   sheet: SheetView;
   editable: boolean;
   onPatchDay?: (date: string, patch: SheetDayPatch) => void | Promise<void>;
+  tz?: string;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [openDate, setOpenDate] = useState<string | null>(null);
+  const [projects, setProjects] = useState<WorklogProject[] | null>(null);
+  useEffect(() => {
+    if (!editable) return;
+    let alive = true;
+    getMyWorklogProjects()
+      .then((r) => alive && setProjects(r.projects))
+      .catch(() => alive && setProjects([]));
+    return () => {
+      alive = false;
+    };
+  }, [editable]);
   const partition = useMemo(() => partitionSheetDays(sheet.days, showAll), [sheet.days, showAll]);
   const headers = essExcelHeaders(sheet);
   const patch = async (date: string, value: SheetDayPatch) => {
@@ -61,33 +78,46 @@ export function EssExcelSheetTable({
             {partition.entries
               .filter((e) => !e.hidden)
               .map(({ item: day }) => {
-                const r = essExcelRow(day, sheet.hourlyLayout ?? null);
-                const needsAck = editable && day.anomalies.some((a) => a.severity === "error");
+                const r = essExcelRow(day, sheet.hourlyLayout ?? null, tz);
+                const open = editable && openDate === day.date;
                 return (
-                  <tr key={day.date} className="border-b border-gray-100 align-top">
-                    <td className="px-2 py-2 whitespace-nowrap">{r.dateLabel}</td>
-                    <td className="px-2 py-2 whitespace-nowrap">{r.weekday}</td>
-                    <td className="px-2 py-2 tabular-nums">{r.start}</td>
-                    <td className="px-2 py-2 tabular-nums">{r.end}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{r.regular}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{r.tier1}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{r.early}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{r.tier2}</td>
-                    <td className="px-2 py-2" />
-                    <td className="px-2 py-2">
-                      {editable ? (
-                        <>
-                          {r.autoRemark && <div className="text-xs text-gray-600">{r.autoRemark}</div>}
-                          <InlineTextCell value={day.note} editable placeholder="備註" onSave={(v) => patch(day.date, { note: v })} />
-                          {needsAck && (
-                            <InlineTextCell value={day.anomalyAck} editable placeholder="請填說明" onSave={(v) => patch(day.date, { anomalyAck: v })} />
-                          )}
-                        </>
-                      ) : (
+                  <Fragment key={day.date}>
+                    <tr className="border-b border-gray-100 align-top">
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        {editable ? (
+                          <button
+                            type="button"
+                            className="underline decoration-dotted underline-offset-2"
+                            aria-expanded={open}
+                            aria-label={`${r.dateLabel} 填寫內容`}
+                            onClick={() => setOpenDate(open ? null : day.date)}
+                          >
+                            {r.dateLabel}
+                          </button>
+                        ) : (
+                          r.dateLabel
+                        )}
+                      </td>
+                      <td className="px-2 py-2 whitespace-nowrap">{r.weekday}</td>
+                      <td className="px-2 py-2 tabular-nums">{r.start}</td>
+                      <td className="px-2 py-2 tabular-nums">{r.end}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r.regular}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r.tier1}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r.early}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{r.tier2}</td>
+                      <td className="px-2 py-2" />
+                      <td className="px-2 py-2">
                         <span className="text-xs">{r.remark}</span>
-                      )}
-                    </td>
-                  </tr>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr className="no-print border-b border-gray-100 bg-gray-50">
+                        <td colSpan={10} className="px-3 py-3">
+                          <EssDayEditor day={day} projects={projects} dinnerEditable={sheet.status !== "approved" && sheet.status !== "locked"} onPatch={(v) => patch(day.date, v)} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             {partition.total === 0 && (
@@ -100,6 +130,69 @@ export function EssExcelSheetTable({
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** 某天的編輯區（員工端；顯示維持 A:J，點日期才展開）。 */
+function EssDayEditor({
+  day,
+  projects,
+  dinnerEditable,
+  onPatch,
+}: {
+  day: SheetDayView;
+  projects: WorklogProject[] | null;
+  dinnerEditable: boolean;
+  onPatch: (patch: SheetDayPatch) => Promise<void>;
+}) {
+  const needsAck = day.anomalies.some((a) => a.severity === "error");
+  const label = "w-20 shrink-0 text-xs text-gray-600";
+  return (
+    <div className="grid gap-2 text-sm sm:grid-cols-2">
+      <div className="flex items-start gap-2">
+        <span className={label}>內容</span>
+        <InlineTextCell value={day.content} editable placeholder="內容" onSave={(v) => onPatch({ content: v })} />
+      </div>
+      <div className="flex items-start gap-2">
+        <span className={label}>外出地點</span>
+        <InlineTextCell value={day.outingNote} editable placeholder="外出地點" onSave={(v) => onPatch({ outingNote: v })} />
+      </div>
+      <label className="flex items-center gap-2">
+        <span className={label}>專案</span>
+        <select
+          className="min-h-9 flex-1 rounded border border-gray-300 bg-white px-2 text-sm"
+          value={day.projectId ?? ""}
+          onChange={(e) => void onPatch({ projectId: e.target.value || null })}
+          aria-label={`${day.date} 專案`}
+        >
+          <option value="">（無）</option>
+          {day.projectId && !(projects ?? []).some((p) => p.id === day.projectId) && (
+            <option value={day.projectId}>{day.projectName ?? "目前專案"}</option>
+          )}
+          {(projects ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.code ? `${p.code} ` : ""}
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="flex items-center gap-2">
+        <span className={label}>晚餐</span>
+        <DinnerToggle day={day} editable={dinnerEditable} onPatch={onPatch} />
+        {!day.dinner?.optIn && <span className="text-xs text-gray-400">（公司規則不需勾選）</span>}
+      </div>
+      <div className="flex items-start gap-2">
+        <span className={label}>備註</span>
+        <InlineTextCell value={day.note} editable placeholder="備註" onSave={(v) => onPatch({ note: v })} />
+      </div>
+      {needsAck && (
+        <div className="flex items-start gap-2">
+          <span className={label}>異常說明</span>
+          <InlineTextCell value={day.anomalyAck} editable placeholder="請填說明" onSave={(v) => onPatch({ anomalyAck: v })} />
+        </div>
+      )}
     </div>
   );
 }

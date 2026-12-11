@@ -1797,7 +1797,10 @@ function toDayView(
   dinner?: SheetDayView["dinner"],
   /** 即時重算的分欄（composeLiveView 帶入，與引擎選中的計價段一致）；沒帶 → 用存檔的 ot_tier*_minutes。 */
   liveTiers?: SheetOvertimeTiers,
+  /** 當日結算旗標（attendance_days.anomaly）；凌晨分鐘從這裡帶。 */
+  anomaly?: unknown,
 ): SheetDayView {
+  const f = anomaly === undefined ? {} : dayFlagsOf(anomaly)
   const computed = row.overtime_minutes_computed ?? 0
   const override = row.overtime_minutes_override ?? null
   return {
@@ -1832,6 +1835,14 @@ function toDayView(
     anomalyAck: row.anomaly_ack,
     anomalies: Array.isArray(row.anomalies) ? row.anomalies : [],
     ...(dinner ? { dinner } : {}),
+    ...(f.earlyMorningMinutes || f.earlyMorningWorkedMinutes
+      ? {
+          earlyMorning: {
+            ...(f.earlyMorningMinutes ? { overtime: f.earlyMorningMinutes } : {}),
+            ...(f.earlyMorningWorkedMinutes ? { worked: f.earlyMorningWorkedMinutes } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -2031,7 +2042,7 @@ export const BEYOND_CAP_MISSING_SALARY_HINT = "缺薪資資料，金額未計"
 
 /**
  * M1 另計表自動算金額（2026-10-17 驗收修正，純函式）：被移出薪資單的超額分鐘「若不移出」時薪資單應付的加班費
- * ＝ 加班費(不扣超額) − 加班費(扣超額)。兩次都走薪資執行同一條入口（applyNightPolicy → computePayslip），
+ * ＝ (加班費＋夜間加給)(不扣超額) − (加班費＋夜間加給)(扣超額)。兩次都走薪資執行同一條入口（applyNightPolicy → computePayslip），
  * 所以每一分鐘都照它在當日原本落入的倍率段計價（超額扣的是當日最後、倍率最高的那段），補休、例假／
  * 國定假日取高者等規則也一致。員工沒有薪資資料 → amount null、reason 'missing_salary'。
  */
@@ -2045,10 +2056,13 @@ export function beyondCapSettlementAmount(
     const otPay = (days: AttendanceDayInput[]) => {
       const policy = applyNightPolicy(inputs.features, days, inputs.rules)
       // 加班時薪基數含計入的固定津貼（2026-11-08）：另計金額與薪資單加班費用同一個基數。
-      return computePayslip(policy.days, inputs.salary as SalaryStructure, policy.rules, 0, 0, [], {
+      const p = computePayslip(policy.days, inputs.salary as SalaryStructure, policy.rules, 0, 0, [], {
         fixedAllowances: inputs.fixedAllowances ?? [],
         period: inputs.period,
-      }).overtimePay
+      })
+      // 加班費＋夜間加給（驗收 B1）：凌晨加班至少 2 倍的那段以「夜間加給」計價，只看 overtimePay 會把它漏掉。
+      // 沒開凌晨 ×2 的人：扣不扣超額夜間分鐘都一樣，差額只會是加班費，與以前相同。
+      return p.overtimePay + p.nightPay
     }
     return { amount: round2(Math.max(0, otPay(uncappedDays) - otPay(cappedDays))) }
   } catch {
@@ -2244,13 +2258,16 @@ async function composeLiveView(
       { taken: d.taken ?? null, source: d.source, optIn: dinnerOptIn },
       // 即時照引擎選中的計價段分欄：本次修正前算好、尚未重算的草稿月表也會顯示正確分欄。
       sheetOvertimeTiers(effectiveOvertime(r), asDayType(r.day_type), rules, ad),
+      ad?.anomaly,
     )
   })
   const breakdownByDate = new Map<string, Record<string, number>>()
   for (const r of attendanceRows) {
     if (r.leave_breakdown && typeof r.leave_breakdown === "object") breakdownByDate.set(r.work_date, r.leave_breakdown)
   }
-  const totals = buildTotals(days, breakdownByDate, leaveNames, rules)
+  // 表頭說明（加班認定「未滿 N 分不計」）照個人加班最低門檻（2026-12-11 驗收 S5）；讀不到＝照公司規則。
+  const personalRules = rulesForEmployee(await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null), rules)
+  const totals = buildTotals(days, breakdownByDate, leaveNames, personalRules)
   const monthAnomalies = Array.isArray(sheet.month_anomalies) ? sheet.month_anomalies : []
 
   const inputs = opts.includeMoney ? await buildPayrollInputs(tenantId, sheet.employee_id, sheet.period) : null
@@ -2391,7 +2408,8 @@ async function withHourlyLayout(
   try {
     if (ctx && ctx.period === sheet.period) {
       const method = includeMoney ? ((ctx.methods?.get(sheet.employee_id) ?? null) || ctx.rules.payroll.method) : undefined
-      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(ctx.features?.get(sheet.employee_id), ctx.rules), ctx.tz, method) }
+      const features = ctx.features?.get(sheet.employee_id)
+      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, ctx.rules), ctx.tz, method, features) }
     }
     const rules = (await loadRuleConfigFor(tenantId, sheet.period)).rules
     let method: string | null | undefined
@@ -2407,9 +2425,9 @@ async function withHourlyLayout(
       method = ((data ?? []) as Array<{ method: string | null }>)[0]?.method ?? rules.payroll.method
     }
     const tz = await getTenantTimezone(tenantId)
-    // 個人加班最低門檻只影響備註文字：讀不到＝照公司規則，不拖垮版型。
+    // 個人加班最低門檻（備註文字）與凌晨加班至少 2 倍（凌晨移出 9-10／11-12）：讀不到＝照公司規則，不拖垮版型。
     const features = await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null)
-    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, rules), tz, method) }
+    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, rules), tz, method, features) }
   } catch (err) {
     logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: hourly layout unavailable")
     return view

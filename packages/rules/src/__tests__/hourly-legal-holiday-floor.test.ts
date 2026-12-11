@@ -59,3 +59,12 @@ describe("時薪制國定假日：不比改版前少領（d3723d0 對照）", ()
     expect(pay(12, 2, "monthly")).toBeGreaterThanOrEqual(4800);
   });
 });
+
+describe("S4：國定假日 max_weekday 不把保底分鐘當實際分鐘（不溢付）", () => {
+  it("時薪制做 1 小時（overtimeMinutes 含保底 480）：平日比較基準用實際 60 分，不是 480 分", () => {
+    const r = parseRuleConfig({ ...rulesWith(1), overtime: { ...rulesWith(1).overtime, fixedHolidayPay: "max_weekday" } });
+    const p = computePayslip([holiday(1)], { method: "hourly", hourlyWage: 200 }, r);
+    // 法定：至少加發一日 1600（與改版前相同）；若誤用 480 分平日分段＝2h×1.334＋6h×1.667 ≈ 2534
+    expect(p.base + p.overtimePay).toBe(1600);
+  });
+});

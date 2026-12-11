@@ -249,6 +249,22 @@ export function essTabsFor(cfg: Record<string, unknown> | null, employmentType: 
   return null
 }
 
+/**
+ * 某員工的員工端分頁有沒有開 `tab`（身分類別 → tenants.features.essTabs；沒限縮＝開）。用來決定給不給看金額，
+ * 所以查詢失敗／員工列查不到＝關（fail closed）。
+ */
+export async function essTabEnabledFor(tenantId: string, empId: string, tab: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("employees")
+    .select("employment_type")
+    .eq("tenant_id", tenantId)
+    .eq("id", empId)
+    .maybeSingle()
+  if (error || !data) return false
+  const tabs = essTabsFor(await essTabsCfgOf(tenantId), ((data as { employment_type?: string | null }).employment_type as string | null) ?? null)
+  return tabs === null || tabs.includes(tab)
+}
+
 async function identityOf(token: string): Promise<{ tenantId: string; role: string; employmentType: string | null; empId?: string } | null> {
   const hit = identityCache.get(token)
   if (fresh(hit)) return hit.value

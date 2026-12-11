@@ -163,8 +163,9 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     const ot1 = hours2(seg ? seg[1] : day?.overtime?.tier1)
     const ot2 = hours2(seg ? seg[2] : day?.overtime?.tier2)
     // 第 3 段（超過 8 小時加班）不進三欄：寫在備註、費率區加列；非上班日整天寫在備註。
-    const ot3 = fig?.remark ? 0 : hours2(day?.overtime?.tier3)
-    const early = hours2(day ? (fig?.earlyMorningMinutes ?? earlyMorningMinutes(day.firstIn, day.lastOut, info.date, data.tz)) : 0)
+    // 凌晨加班至少 2 倍（2026-12-11）：當天改 ×2 的分鐘已從 9-10／11-12／第 3 段移出（fig.tier3Minutes）、寫在凌晨欄。
+    const ot3 = fig?.remark ? 0 : hours2(fig?.tier3Minutes ?? day?.overtime?.tier3)
+    const early = hours2(day ? (fig?.earlyMorningMinutes ?? day.earlyMorning?.worked ?? earlyMorningMinutes(day.firstIn, day.lastOut, info.date, data.tz)) : 0)
     sum.regular += regular
     sum.regularMinutes += regMinutes
     sum.ot1 += ot1
@@ -175,7 +176,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     // 非上班日：時數不進三欄，寫在備註（驗收 2026-12-11：避免被誤讀成平日加班）；超過 12 小時另註（照付＋異常 daily_over_12h）。
     const hol = fig?.holidayMinutes ?? 0
     const remark = fig?.remark ? `${fig.remark} ${hours2(hol)} 小時` : ""
-    const over12Min = fig?.remark ? hol - 720 : seg ? seg[0] + seg[1] + seg[2] + (day?.overtime?.tier3 ?? 0) - 720 : 0
+    const over12Min = fig?.remark ? hol - 720 : seg ? seg[0] + seg[1] + seg[2] + (fig?.tier3Minutes ?? day?.overtime?.tier3 ?? 0) + (fig?.earlyDoubledMinutes ?? 0) - 720 : 0
     const over12 = over12Min > 0 ? `超過12小時 ${hours2(over12Min)} 小時` : ""
     const content = [excelDayRemark(info, !!remark), remark, over12, ot3 ? `${tier3Label} ${ot3} 小時` : ""].filter(Boolean).join("／")
     g.set(r, 0, { value: info.date, format: "mdZh", ...center, ...fill })

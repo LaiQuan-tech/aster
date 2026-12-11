@@ -41,8 +41,10 @@ export interface DayFlags {
   wfh?: true
   /** 特殊假日（颱風假等）。 */
   specialDay?: SpecialDayFlag
-  /** 凌晨 00–06 出勤分鐘（只有開了個人「凌晨 ×2」的員工才記；employee-features.applyNightPolicy 用）。 */
+  /** 「加班那一段」∩ 00–06 的分鐘（只有開了個人「凌晨加班至少 2 倍」的員工才記；employee-features.applyNightPolicy 用）。 */
   earlyMorningMinutes?: number
+  /** 逐段打卡落在 00–06 的出勤分鐘（出勤統計表「凌晨加班」欄顯示用；2026-12-11 起結算才記）。 */
+  earlyMorningWorkedMinutes?: number
 }
 
 function record(v: unknown): Record<string, unknown> | null {
@@ -60,6 +62,7 @@ export function dayFlagsOf(anomaly: unknown): DayFlags {
   if (typeof src.compTimeMinutes === "number" && src.compTimeMinutes > 0) out.compTimeMinutes = src.compTimeMinutes
   if (src.wfh === true) out.wfh = true
   if (typeof src.earlyMorningMinutes === "number" && src.earlyMorningMinutes > 0) out.earlyMorningMinutes = src.earlyMorningMinutes
+  if (typeof src.earlyMorningWorkedMinutes === "number" && src.earlyMorningWorkedMinutes > 0) out.earlyMorningWorkedMinutes = src.earlyMorningWorkedMinutes
   const sd = record(src.specialDay)
   if (sd && typeof sd.name === "string" && sd.name) {
     const paid = sd.paid === true

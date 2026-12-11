@@ -608,7 +608,9 @@ export function computePayslip(
         if (legacy.amount > chosen.amount + 1e-9) chosen = legacy;
       }
     }
-    const alt = alternativeOvertimeBasis(day, when, rule, rules);
+    // 比較用基準的「實際分鐘」要用設定的規則 (含做 1 給 8 保底) 判斷:傳 resolved,不傳時薪國定假日拿掉保底的 rule——
+    // 否則 overtimeMinutes 裡的保底分鐘會被當成實際分鐘,max_weekday 溢付 (2026-12-11 驗收 S4)。
+    const alt = alternativeOvertimeBasis(day, when, resolved, rules);
     if (alt) {
       const altPriced = priceOvertimeDay(alt.rule, alt.minutes, day.compTimeMinutes, overtimeHourly, flatHourly);
       if (altPriced.amount > chosen.amount + 1e-9) chosen = altPriced;

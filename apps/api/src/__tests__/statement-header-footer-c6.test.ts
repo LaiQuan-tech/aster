@@ -13,8 +13,8 @@ const rules = parseRuleConfig(DEFAULT_RULE_CONFIG)
 const cellsOf = (g: StatementGrid) => g.cells.map((c) => ({ ...c, t: c.text ?? String(c.value ?? "") }))
 
 describe("抬頭", () => {
-  it("預設地址＝新北大道二段260號5樓之2；電話傳真「T:{phone} F:{fax}」", () => {
-    expect(DEFAULT_ADDRESS).toBe("新北大道二段260號5樓之2")
+  it("預設地址＝新北市三重區新北大道二段260號5樓之2；電話傳真「T:{phone} F:{fax}」", () => {
+    expect(DEFAULT_ADDRESS).toBe("新北市三重區新北大道二段260號5樓之2")
     expect(phoneFaxLine("02-1111-2222", "02-1111-3333")).toBe("T:02-1111-2222 F:02-1111-3333")
     expect(phoneFaxLine("02-1111-2222", "")).toBe("T:02-1111-2222")
     expect(phoneFaxLine(undefined, undefined)).toBe("")

@@ -706,7 +706,7 @@ function DayRow({
  * 晚餐（2026-10-17）：公司規則「有用公司晚餐才扣」時，有出勤的日子可切換當天「晚餐」。改了伺服器會重算當天加班
  * （頁面重新載入整張表）。唯讀時只在有勾的日子顯示「晚餐」標籤；`source='manual'` 代表月表上手動改過（優先於打卡勾選）。
  */
-function DinnerToggle({
+export function DinnerToggle({
   day,
   editable,
   onPatch,

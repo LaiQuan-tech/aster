@@ -3,10 +3,13 @@ import {
   hourlyRegularMinutesOfDay,
   overtimeMinutesBeforeMinCharge,
   resolveHolidayPricing,
+  resolveOvertimeBeyondCap,
   resolveOvertimeRounding,
   resolveOvertimeRule,
   type RuleConfig,
 } from "@hr/rules"
+import { EARLY_MORNING_MULTIPLIER, earlyMorningDoubledMinutes } from "./early-morning.js"
+import type { EmployeeFeatures } from "./employee-features.js"
 import { diffDaysKey, localParts } from "../lib/tz.js"
 import { hourlyStatementColumnsFor } from "./attendance-sheet-notes.js"
 import type { SheetDayView, SheetHourlyLayout } from "./attendance-sheet-types.js"
@@ -16,14 +19,16 @@ import type { SheetDayView, SheetHourlyLayout } from "./attendance-sheet-types.j
  * 後台月表（SheetView.hourlyLayout）與出勤統計表格線（lib/statements/hourly-attendance-statement.ts）共用，兩邊數字一致。
  *   • 「1-8」＝@hr/rules hourlyRegularMinutesOfDay（＝薪資引擎時薪制本俸的逐日正常工時）
  *   • 「9-10」「11-12」＝月表加班第 1／2 段（day.overtime.tier1／tier2，＝引擎計價段）
- *   • 「凌晨加班」＝earlyMorningMinutes，只顯示
+ *   • 「凌晨加班」＝逐段打卡落在 00–06 的分鐘（結算旗標 earlyMorning.worked；舊資料退回第一張～最後一張卡），只顯示。
+ *     開了「凌晨加班至少 2 倍」的員工：當天真的改 ×2 的分鐘（earlyMorningDoubledMinutes，與薪資引擎入口同一個判斷）
+ *     從 9-10／11-12（與第 3 段）移出、「凌晨加班」欄顯示這些分鐘，費率區另列「凌晨 ×2」——統計表與薪資單對得起來。
  */
 
 const EARLY_MORNING_END = 6 * 60
 
 /**
- * 「凌晨加班」（2026-12-11 業主）：上班卡～下班卡之間落在 00:00–06:00 的分鐘；跨午夜的班（下班在隔天凌晨）
- * 算在上班那天（＝月表該列）。只是顯示時數，計價照既有規則（夜間加給 night.window、加班分段），不另加倍率。
+ * 「凌晨加班」舊算法（2026-12-11 業主）：上班卡～下班卡之間落在 00:00–06:00 的分鐘；跨午夜的班（下班在隔天凌晨）
+ * 算在上班那天（＝月表該列）。只用在沒有結算旗標（earlyMorning.worked）的舊資料；新資料逐段打卡計算（與結算同口徑）。
  */
 export function earlyMorningMinutes(firstIn: string | null, lastOut: string | null, date: string, tz: string): number {
   if (!firstIn || !lastOut) return 0
@@ -39,6 +44,44 @@ export function earlyMorningMinutes(firstIn: string | null, lastOut: string | nu
     total += Math.max(0, Math.min(b, dayStart + EARLY_MORNING_END) - Math.max(a, dayStart))
   }
   return total
+}
+
+/**
+ * 某一天改以 ×2 計的凌晨加班分鐘（月表／統計表用；與薪資引擎入口 applyNightPolicy 同一個判斷）。
+ * 留在薪資單的加班＝effective −（超額另計模式下的）beyondCap。
+ */
+export function earlyDoubledMinutesOfSheetDay(
+  day: Pick<SheetDayView, "dayType" | "overtime" | "anomalies" | "earlyMorning">,
+  rules: RuleConfig,
+  features: EmployeeFeatures | null | undefined,
+): number {
+  if (!features?.earlyMorningDouble || !day.earlyMorning?.overtime) return 0
+  const effective = day.overtime?.effective ?? 0
+  const beyond = resolveOvertimeBeyondCap(rules) === "settle_separately" ? Math.min(effective, day.overtime?.beyondCap ?? 0) : 0
+  return earlyMorningDoubledMinutes(
+    features,
+    {
+      dayType: day.dayType,
+      ptoWork: day.anomalies?.some((a) => a.code === "pto_work") || undefined,
+      overtimeMinutes: effective - beyond,
+      overtimeBeyondCapMinutes: beyond,
+      workedMinutes: 0,
+      nightMinutes: 0,
+      earlyMorningMinutes: day.earlyMorning.overtime,
+    },
+    rules,
+  )
+}
+
+/** 三段加班分鐘拿掉累計位置 [from, to) 那段（凌晨 ×2 移出的分鐘落在留在薪資單的最後）。純函式。 */
+function cutTiers(tiers: [number, number, number], from: number, to: number): [number, number, number] {
+  let pos = 0
+  return tiers.map((t) => {
+    const a = pos
+    const b = pos + t
+    pos = b
+    return t - Math.max(0, Math.min(b, to) - Math.max(a, from))
+  }) as [number, number, number]
 }
 
 /** 某一天的「1-8」正常工時分鐘（規則讀不到＝照分鐘：工時 − 加班）。 */
@@ -142,19 +185,42 @@ export function excelExtraRates(days: SheetDayView[], rules: RuleConfig, method:
  * 月表的 Excel 版型資料（欄名、費率倍率、逐日三欄／凌晨分鐘、假日別費率列）。
  * payMethod＝員工薪資制度；只在看得到金額的視圖傳（undefined＝不帶，國定假日費率列用不分制度的中性標題）。
  */
-export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: string, payMethod?: string | null): SheetHourlyLayout {
+export function hourlyLayoutOf(
+  days: SheetDayView[],
+  rules: RuleConfig,
+  tz: string,
+  payMethod?: string | null,
+  features?: EmployeeFeatures | null,
+): SheetHourlyLayout {
   const cols = hourlyStatementColumnsFor(rules)
   const byDate: SheetHourlyLayout["days"] = {}
+  let doubledTotal = 0
   for (const d of days) {
-    const segments = excelDaySegments(d, rules)
+    let segments = excelDaySegments(d, rules)
     const remark = holidayRemarkOf(d, payMethod)
     const holidayMinutes = excelHolidayMinutes(d, rules)
+    const doubled = remark ? 0 : earlyDoubledMinutesOfSheetDay(d, rules, features)
+    let tier3: number | undefined
+    if (doubled > 0) {
+      const ot = d.overtime
+      const tiers: [number, number, number] = [ot?.tier1 ?? 0, ot?.tier2 ?? 0, ot?.tier3 ?? 0]
+      const kept = (ot?.effective ?? 0) - (resolveOvertimeBeyondCap(rules) === "settle_separately" ? Math.min(ot?.effective ?? 0, ot?.beyondCap ?? 0) : 0)
+      const cut = cutTiers(tiers, kept - doubled, kept)
+      segments = [segments[0], cut[0], cut[1]]
+      tier3 = cut[2]
+      doubledTotal += doubled
+    }
     byDate[d.date] = {
       regularMinutes: segments[0],
       segments,
-      earlyMorningMinutes: earlyMorningMinutes(d.firstIn, d.lastOut, d.date, tz),
+      earlyMorningMinutes: doubled > 0 ? doubled : (d.earlyMorning?.worked ?? earlyMorningMinutes(d.firstIn, d.lastOut, d.date, tz)),
+      ...(doubled > 0 ? { earlyDoubledMinutes: doubled, tier3Minutes: tier3 } : {}),
       ...(remark && holidayMinutes ? { remark, holidayMinutes } : {}),
     }
+  }
+  const extraRates = excelExtraRates(days, rules, payMethod)
+  if (doubledTotal > 0) {
+    extraRates.unshift({ label: `凌晨 ×${EARLY_MORNING_MULTIPLIER}（${Math.round((doubledTotal / 60) * 100) / 100} 小時）`, multiplier: EARLY_MORNING_MULTIPLIER, amountBase: "ot" })
   }
   return {
     labels: cols.labels,
@@ -162,6 +228,6 @@ export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: stri
     days: byDate,
     note: hourlyOvertimeNote(rules),
     ...(payMethod !== undefined ? { payMethod } : {}),
-    extraRates: excelExtraRates(days, rules, payMethod),
+    extraRates,
   }
 }

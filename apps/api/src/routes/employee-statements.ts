@@ -4,6 +4,8 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { isHrRole, resolveSelf } from "../middleware/scope.js"
+import { essTabEnabledFor } from "../middleware/ess-tab-guard.js"
+import type { SheetSnapshot } from "../services/attendance-sheets.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { todayKey } from "../lib/tz.js"
@@ -289,34 +291,69 @@ employeeStatementsRouter.get(
 )
 
 /** 員工端出勤統計表可看的月份：本人月表已核准／鎖定，或薪資單已定案（新到舊）。 */
-async function myStatementPeriods(tenantId: string, employeeId: string): Promise<{ periods: string[]; finalized: string[] }> {
+async function myStatementPeriods(
+  tenantId: string,
+  employeeId: string,
+): Promise<{ periods: string[]; finalized: string[]; frozen: Set<string>; sheetIds: Map<string, string> }> {
   const { data, error } = await supabaseAdmin
     .from("attendance_sheets")
-    .select("period, status")
+    .select("id, period, status")
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
   if (error) throw new Error(`my attendance statement: ${error.message}`)
   const finalized = await myFinalizedPeriods(tenantId, employeeId)
   const set = new Set(finalized)
-  for (const r of (data ?? []) as Array<{ period: string; status: string }>) {
-    if (r.status === "approved" || r.status === "locked") set.add(r.period)
+  const frozen = new Set<string>()
+  const sheetIds = new Map<string, string>()
+  for (const r of (data ?? []) as Array<{ id: string; period: string; status: string }>) {
+    sheetIds.set(r.period, r.id)
+    if (r.status === "approved" || r.status === "locked") {
+      set.add(r.period)
+      frozen.add(r.period)
+    }
   }
   return {
     periods: [...set].filter((p) => periodRe.test(p)).sort().reverse(),
     finalized,
+    frozen,
+    sheetIds,
   }
+}
+
+/** 某張月表最新一份核准快照（attendance_sheet_snapshots，seq 最大）；沒有／表未遷移＝null。 */
+async function latestApprovedSnapshot(tenantId: string, sheetId: string): Promise<SheetSnapshot | null> {
+  const { data, error } = await supabaseAdmin
+    .from("attendance_sheet_snapshots")
+    .select("snapshot, seq")
+    .eq("tenant_id", tenantId)
+    .eq("sheet_id", sheetId)
+    .order("seq", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) return null
+  const snap = (data as { snapshot?: unknown } | null)?.snapshot as SheetSnapshot | undefined
+  return snap && Array.isArray(snap.days) ? snap : null
 }
 
 /** 員工端出勤統計表的資料（本人、可看的月份）；不可看＝null（呼叫端回 404，不洩漏存在與否）。 */
 async function loadMyAttendanceStatement(tenantId: string, userId: string, period: string | undefined) {
   const self = await resolveSelf(tenantId, userId)
   if (!self) return null
-  const { periods, finalized } = await myStatementPeriods(tenantId, self.id)
+  const { periods, finalized, frozen, sheetIds } = await myStatementPeriods(tenantId, self.id)
   const p = period ?? periods[0]
   if (!p || !periods.includes(p)) return null
-  // 金額只看已定案的薪資單（草稿／月表試算不給員工看）。
-  const canSeeMoney = finalized.includes(p)
-  const data = await loadStatementData(tenantId, self.id, p, { includeMoney: canSeeMoney })
+  // 月表已退回 draft（不再是核准／鎖定）、但薪資單已定案：改讀核准當時的快照（不給員工看重算中的草稿）；
+  // 沒有快照 → 404（2026-12-11 驗收）。
+  let attendanceSnapshot: SheetSnapshot | undefined
+  if (!frozen.has(p)) {
+    const sheetId = sheetIds.get(p)
+    const snap = sheetId ? await latestApprovedSnapshot(tenantId, sheetId) : null
+    if (!snap) return null
+    attendanceSnapshot = snap
+  }
+  // 金額只看已定案的薪資單（草稿／月表試算不給員工看），而且員工端要開了「薪資單」分頁（2026-12-11 驗收 S1）。
+  const canSeeMoney = finalized.includes(p) && (await essTabEnabledFor(tenantId, self.id, "payslips"))
+  const data = await loadStatementData(tenantId, self.id, p, { includeMoney: canSeeMoney, ...(attendanceSnapshot ? { attendanceSnapshot } : {}) })
   if (!data) return null
   return { period: p, periods, canSeeMoney, data }
 }

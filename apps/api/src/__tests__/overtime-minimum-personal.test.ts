@@ -46,3 +46,17 @@ describe("個人加班最低門檻（features.overtimeMinimumMinutes）", () => 
     expect([asMinimumMinutes(60), asMinimumMinutes(0), asMinimumMinutes(481), asMinimumMinutes("60"), asMinimumMinutes(1.5), asMinimumMinutes(null)]).toEqual([60, 0, null, null, null, null])
   })
 })
+
+describe("S5：薪資引擎入口也套個人門檻", () => {
+  it("applyNightPolicy 回傳的規則＝個人門檻（沒設＝同一個物件）", async () => {
+    const { applyNightPolicy, normalizeEmployeeFeatures } = await import("../services/employee-features.js")
+    const { parseRuleConfig, resolveOvertimeRounding, DEFAULT_RULE_CONFIG } = await import("@hr/rules").then(async (m) => ({
+      ...m,
+      DEFAULT_RULE_CONFIG: (await import("../lib/default-rule-config.js")).DEFAULT_RULE_CONFIG,
+    }))
+    const r = parseRuleConfig(DEFAULT_RULE_CONFIG)
+    expect(applyNightPolicy(normalizeEmployeeFeatures({}), [], r).rules).toBe(r)
+    const out = applyNightPolicy(normalizeEmployeeFeatures({ overtimeMinimumMinutes: 60 }), [], r)
+    expect(resolveOvertimeRounding(out.rules).minimumMinutes).toBe(60)
+  })
+})

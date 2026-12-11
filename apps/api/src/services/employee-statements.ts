@@ -23,7 +23,7 @@ import type {
 } from "../lib/statements/types.js"
 import type { MoneyPreviewError, SheetMoney, SheetView } from "./attendance-sheet-types.js"
 import { engineRejects } from "./salary-completeness.js"
-import { findSheet, generateSheets, sheetViewFromRow } from "./attendance-sheets.js"
+import { findSheet, generateSheets, sheetViewFromRow, type SheetSnapshot } from "./attendance-sheets.js"
 import { PeriodClosedError, isPeriodClosed } from "./period-lock.js"
 import { buildPayrollInputs, loadRuleConfigFor } from "./payroll-inputs.js"
 import { paysViaMonthlyPayroll } from "./payroll-claims.js"
@@ -48,6 +48,10 @@ export interface LoadStatementOptions {
   includeMoney: boolean
   /** 只用已定案（finalized）的薪資單、不退回月表試算（員工端「我的薪資單」）。 */
   finalizedOnly?: boolean
+  /**
+   * 員工端：月表已退回 draft、但薪資單已定案的月份，改讀核准當時的快照（attendance_sheet_snapshots 最新一份；2026-12-11 驗收）。
+   */
+  attendanceSnapshot?: SheetSnapshot
 }
 
 const DEFAULT_MEAL_NOTE = "晚上加班若有用餐，晚餐(超過三小時)由公司提供，須扣除30分鐘"
@@ -421,9 +425,12 @@ async function loadAttendance(
   employeeId: string,
   period: string,
   includeMoney: boolean,
+  snapshot?: SheetSnapshot,
 ): Promise<SheetView | null> {
   const sheet = await findSheet(tenantId, employeeId, period)
   if (!sheet) return null
+  // 指定快照（員工端退回 draft 的已定案月份）→ 以「已核准＋該快照」呈現（數字全照快照，不重算）。
+  if (snapshot) return sheetViewFromRow(tenantId, { ...sheet, status: "approved", snapshot }, { includeMoney })
   return sheetViewFromRow(tenantId, sheet, { includeMoney })
 }
 
@@ -455,7 +462,7 @@ export async function loadStatementData(
     : safe("pay method", () => loadPayMethod(tenantId, employeeId), null, ctx)
   const [tz, attendance, company, rules, leaveNames, expenses, title, payslipMoney, salary] = await Promise.all([
     tzPromise,
-    safe("attendance", () => loadAttendance(tenantId, employeeId, period, includeMoney && !finalizedOnly), null, ctx),
+    safe("attendance", () => loadAttendance(tenantId, employeeId, period, includeMoney && !finalizedOnly, opts.attendanceSnapshot), null, ctx),
     safe("company", () => loadCompany(tenantId, found.companyId), null, ctx),
     safe("rules", async () => (await loadRuleConfigFor(tenantId, period)).rules, null, ctx),
     safe("leave types", () => loadLeaveNames(tenantId), {} as Record<string, string>, ctx),
