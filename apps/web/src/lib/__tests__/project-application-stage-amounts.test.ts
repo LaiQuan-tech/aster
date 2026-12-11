@@ -139,7 +139,7 @@ describe("存檔計畫：金額為主不要理由", () => {
 
   it("合計不等於未稅 → 提示差額會加到最後一期", () => {
     const plan = applicationSheetPlan(ctxOf(twoStages), draftOf({ b1: { amount: "20000" } }));
-    expect(plan.warnings.join()).toMatch(/合計 90,000（90%）.*差 10,000.*併入第 2 列，金額由 70,000 變成 80,000/);
+    expect(plan.warnings.join()).toMatch(/存檔後付款階段金額會跟畫面不同.*第 2 列 70,000 → 80,000/);
   });
 
   it("金額大於未稅擋存", () => {

@@ -26,6 +26,7 @@ export const STATUS_ERRORS: Record<string, string> = {
   conflict_retry: "資料已被他人更新，請重新整理後再試。",
   invoiced_amount_mismatch: "此期金額已變動，請重新整理確認後再開票。",
   invoiced_frozen: "已開發票的期別金額已凍結，不能改百分比／金額；要改請先撤銷開票或用「修正」換發票。",
+  invoiced_change_reason_required: "確認已開票期別金額變動時必須填理由。",
   invoiced_amount_would_change: "這次修改會讓已開發票的期別金額變動（例如它在吸收尾差），請調整其他期別讓該期金額不變，或先撤銷該期開票。",
   advance_not_invoiceable: "技師公會代墊（代墊款）不開發票。",
   duplicate_installment_no: "期別編號重複。",

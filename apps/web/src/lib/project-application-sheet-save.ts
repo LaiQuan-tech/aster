@@ -24,7 +24,7 @@ import { isOurContract, type Contract } from "./projects-api";
 import { formatMoney } from "./money";
 import { CONTRACT_AMOUNT_REQUIRED_MESSAGE, ORDER_DOC_REQUIRED_MESSAGE } from "./project-application-copy";
 import { vendorIdForTypedName } from "./vendor-name-binding";
-import { amountFromPct, formatStagePct, pctFromAmount, savedOverrideOf, stageAmountDisplay, stageScheduleSummary } from "./project-application-stage-amounts";
+import { amountFromPct, formatStagePct, pctFromAmount, savedOverrideOf, stageAmountDisplay } from "./project-application-stage-amounts";
 import {
   currentBonusAmount,
   currentBonusPaidOn,
@@ -471,21 +471,6 @@ function stageAmountMode(rows: readonly ApplicationStageRow[], draft: Applicatio
 }
 
 /**
- * 存後不吸收尾差的期別（同後端 computeInstallments：已請款、或存後仍有人工指定金額）。
- * 金額為主模式下，金額沒凍結的列都改以 % 送出、人工指定會取消 → 可吸收；其餘保留已存的人工指定。
- */
-export function stageFixedAfterSave(
-  ctx: Pick<SheetSaveContext, "money" | "contracts" | "billings">,
-  draft: ApplicationSheetDraft,
-  rows: readonly ApplicationStageRow[],
-): (row: ApplicationStageRow) => boolean {
-  const total = stageContractTotal(ctx.money, ctx.contracts, draft);
-  const savedTotal = ctx.money?.amountSource === "contract" ? (ctx.money.amountUntaxed ?? null) : null;
-  const mode = stageAmountMode(rows, draft, total, total !== null && total !== savedTotal);
-  return (r) => r.billed || (savedOverrideOf(r, ctx.billings) !== null && !(mode && !stageLocks(r).amount));
-}
-
-/**
  * 存檔前把畫面上看到的金額「釘」進草稿：之後重抓期程時（合約金額可能已先存成新值，後端已依新總額重算各期），
  * 沒動過的期別仍以使用者看到的金額為準換算 %，存後金額＝畫面金額。只用於重新規劃，不回寫未儲存草稿。
  */
@@ -795,22 +780,85 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
   }
   renumberGuildAfterCreated(ctx, payload, out);
   if (applyStageOrder(ctx, draft, rows, payload, out)) scheduleChanged = true;
-  // 這次才勾合約書（原本只有報價單）：後端開始依 % × 總額試算，尾差會讓某一列的金額跟畫面不同——存前講清楚。
+  if (scheduleChanged) out.installments = payload;
+  // 存後金額跟畫面不同的列（尾差移動、已入帳列依新未稅重算、這次才勾合約書…）：直接用後端同規則的預估比，存前講清楚。
+  // 這次才勾合約書（原本只有報價單）時期程可能不必重送，也要比（後端開始依 % × 總額試算）。
   const pendingContract = draft.orderDocType === "contract" && latestOrderDocument(ctx.contracts)?.docType !== "contract";
-  if ((scheduleChanged || pendingContract) && total !== null && total > 0) {
-    const summary = stageScheduleSummary(rows, draft.stageEdits, stageRowKey, total, stageFixedAfterSave(ctx, draft, rows));
-    if (summary.absorbed) {
-      const row = rows.find((r) => stageRowKey(r) === summary.absorbed!.key);
-      out.warnings.push(
-        `付款階段各期金額合計 ${formatMoney(summary.amountTotal)}（${formatStagePct(summary.pctTotal)}%）與銷售金額（未稅）${formatMoney(total)} 差 ${formatMoney(summary.residue ?? 0)}：存檔後差額併入${row ? stageLabel(row) : "最後一期"}，金額由 ${formatMoney(summary.absorbed.from)} 變成 ${formatMoney(summary.absorbed.to)}（系統尾差規則）。`,
-      );
-    } else if (summary.diff !== null && summary.diff !== 0) {
-      out.warnings.push(
-        `付款階段各期金額合計 ${formatMoney(summary.amountTotal)}（${formatStagePct(summary.pctTotal)}%）與銷售金額（未稅）${formatMoney(total)} 差 ${formatMoney(summary.diff)}：沒有可吸收差額的期別（都已請款或人工指定），存後合計仍不等於未稅。`,
-      );
+  if (scheduleChanged || pendingContract) out.warnings.push(...stageAmountChangeWarnings(stageAmountChanges(ctx, draft, out)));
+  return out;
+}
+
+export interface StageAmountChange {
+  key: string;
+  /** 「第 N 列」。 */
+  label: string;
+  /** 畫面上的金額（空白＝null）。 */
+  from: number | null;
+  /** 存後後端算出的金額。 */
+  to: number;
+}
+
+/**
+ * 存檔後金額會跟畫面不同的一般期別（2026-12-10 驗收：不另寫推估，直接用 predictedStageAmounts＝後端 computeInstallments 同規則）。
+ * 期程不必重送（installments＝null，例：只勾合約書）時，用已存期程＋新的合約總額算。
+ * unallocated＝存後各期合計與合約總額仍差多少（沒有能吸收尾差的期別時 ≠0）；沒有合約總額＝null。
+ */
+export function stageAmountChanges(
+  ctx: SheetSaveContext,
+  draft: ApplicationSheetDraft,
+  stages: Pick<StagePlan, "installments" | "created" | "removed">,
+): { changes: StageAmountChange[]; unallocated: number | null } {
+  const total = stageContractTotal(ctx.money, ctx.contracts, draft);
+  if (total === null || !(total > 0)) return { changes: [], unallocated: null };
+  const installments: InstallmentInputExt[] =
+    stages.installments ??
+    ctx.billings.map((b) => ({ id: b.id, installmentNo: b.installmentNo, kind: b.kind, percentage: b.percentage, overrideAmount: b.overrideAmount }) as InstallmentInputExt);
+  if (installments.length === 0) return { changes: [], unallocated: null };
+  const predicted = predictedStageAmounts(ctx, draft, { installments, created: stages.installments ? stages.created : [] });
+  if (!predicted) return { changes: [], unallocated: null };
+  const removedIds = new Set((draft.stageRemovedIds ?? []).map((id) => id.toLowerCase()));
+  const removedKeys = new Set(stages.removed.map((r) => r.key));
+  const changes: StageAmountChange[] = [];
+  for (const r of sheetStageRows(ctx.billings, draft)) {
+    if (r.kind !== "installment") continue;
+    const key = stageRowKey(r);
+    if ((r.id && removedIds.has(r.id.toLowerCase())) || removedKeys.has(key)) continue;
+    const to = r.id ? predicted.get(r.id) : predicted.get(key);
+    if (to === undefined || to === null) continue;
+    const edit = draft.stageEdits[key];
+    let from = stageScreenAmount(r, edit);
+    // 後端還沒算出金額（只有報價單）：畫面顯示的是 % × 總額。
+    if (from === null && edit?.amount === undefined && r.percentage != null) from = amountFromPct(r.percentage, total);
+    if (from === null ? to !== 0 : Math.round(from) !== Math.round(to)) changes.push({ key, label: stageLabel(r), from, to });
+  }
+  let sum = 0;
+  for (const i of installments) {
+    if ((i.kind ?? "installment") === "guild_advance") continue;
+    const v = i.id ? predicted.get(i.id) : undefined;
+    if (typeof v === "number") sum += v;
+  }
+  if (stages.installments) {
+    for (const c of stages.created) {
+      const inst = installments.find((i) => !i.id && i.installmentNo === c.installmentNo);
+      if (inst && (inst.kind ?? "installment") === "guild_advance") continue;
+      const v = predicted.get(c.key);
+      if (typeof v === "number") sum += v;
     }
   }
-  if (scheduleChanged) out.installments = payload;
+  return { changes, unallocated: Math.round(total - sum) };
+}
+
+/** stageAmountChanges → 存前黃字。 */
+export function stageAmountChangeWarnings(res: { changes: StageAmountChange[]; unallocated: number | null }): string[] {
+  const out: string[] = [];
+  if (res.changes.length > 0) {
+    out.push(
+      `存檔後付款階段金額會跟畫面不同（系統依 % 與尾差規則重算）：${res.changes.map((c) => `${c.label} ${c.from === null ? "（空白）" : formatMoney(c.from)} → ${formatMoney(c.to)}`).join("；")}。`,
+    );
+  }
+  if (res.unallocated !== null && res.unallocated !== 0) {
+    out.push(`存檔後付款階段各期合計與銷售金額（未稅）仍差 ${formatMoney(res.unallocated)}：沒有可吸收差額的期別（都已請款或人工指定）。`);
+  }
   return out;
 }
 

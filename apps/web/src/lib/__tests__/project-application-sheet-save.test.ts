@@ -18,6 +18,7 @@ import {
   resolveSheetClient,
   runApplicationSheetSave,
   sheetStageRows,
+  stageAmountChanges,
   stageLocks,
   BILLING_UPDATE_FAILED_NOTICE,
   billingUpdateFailedIds,
@@ -26,6 +27,8 @@ import {
   type SheetSaveContext,
 } from "../project-application-sheet-save"
 import type { Contract } from "../projects-api"
+// 後端尾差規則本尊（純函式、無 import）：前端預警要跟它算出的結果一致。
+import { computeInstallments } from "../../../../api/src/services/billing-schedule"
 import type { BillingExt, Client, InstallmentInputExt, ProjectDetail, ProjectMoney, Subcontract } from "../projects-ext-api"
 
 /* 假資料：與任何真實客戶、廠商、金額無關。 */
@@ -858,7 +861,7 @@ describe("付款階段金額為主：存後金額＝畫面金額", () => {
     expect(plan.errors).toEqual([])
     // 各期 % 算回的金額＝畫面金額；合計 170 萬 ≠ 200 萬，差 30 萬依後端尾差規則加到最後一期，並提示。
     expect(amountsAfterSave(plan.stages.installments ?? [], 2000000, false)).toEqual([400000, 300000, 1000000])
-    expect(plan.warnings.join()).toMatch(/差 300,000.*併入第 3 列，金額由 1,000,000 變成 1,300,000/)
+    expect(plan.warnings.join()).toMatch(/第 3 列 1,000,000 → 1,300,000/)
     const api = fakeApi({ fetchBillings: vi.fn(async () => fresh) })
     await runApplicationSheetSave(plan, draft, api, ctx)
     const sent = vi.mocked(api.saveBillingSchedule).mock.calls[0][0]
@@ -1300,9 +1303,7 @@ describe("驗收修正（2026-12-10 第二輪）", () => {
     const plan = applicationSheetPlan(qctx, draftOf(qctx, { orderDocType: "contract" }))
     expect(plan.errors).toEqual([])
     const w = plan.warnings.find((m) => m.includes("尾差"))
-    expect(w).toMatch(/第 3 列/)
-    expect(w).toMatch(/53,001/)
-    expect(w).toMatch(/53,002/)
+    expect(w).toMatch(/第 3 列 53,001 → 53,002/)
   })
 
   it("新增列的入帳失敗：欄位指向存後的期別 id（紅框、「前往該格」找得到）", async () => {
@@ -1319,5 +1320,112 @@ describe("驗收修正（2026-12-10 第二輪）", () => {
     })
     const res = await runApplicationSheetSave(plan, draft, api)
     expect(res.steps.find((st) => st.section === "receipt")).toMatchObject({ status: "failed", field: "stage:nb-1:receivedOn" })
+  })
+})
+
+describe("存後金額預警＝後端 computeInstallments（2026-12-10 第三輪驗收 S3／S7／S9b／S10／S11）", () => {
+  /** 後端實際結果：拿這次要送的期程（沒送就用已存期程）跑 computeInstallments。回 期別編號 → 有效金額。 */
+  function backendAfter(ctx: SheetSaveContext, plan: ReturnType<typeof applicationSheetPlan>, total: number): Map<number, number | null> {
+    const byId = new Map(ctx.billings.map((b) => [b.id, b]))
+    const inst = plan.stages.installments ?? ctx.billings.map((b) => ({ id: b.id, installmentNo: b.installmentNo, kind: b.kind, percentage: b.percentage, overrideAmount: b.overrideAmount }) as InstallmentInputExt)
+    const rows = inst
+      .filter((i) => (i.kind ?? (i.id ? byId.get(i.id)?.kind : undefined) ?? "installment") !== "guild_advance")
+      .map((i) => {
+        const saved = i.id ? byId.get(i.id) : undefined
+        return { installmentNo: i.installmentNo, percentage: i.percentage ?? null, overrideAmount: i.overrideAmount ?? null, billed: !!saved?.billedOn, billedAmount: saved?.billedAmount ?? null }
+      })
+    return new Map(computeInstallments(rows, total).rows.map((r) => [r.installmentNo, r.effectiveAmount]))
+  }
+  /** 預警的每一列都要等於後端結果；沒列出的列＝後端金額＝畫面金額。 */
+  function crossCheck(ctx: SheetSaveContext, draft: ApplicationSheetDraft, total: number) {
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    const res = stageAmountChanges(ctx, draft, plan.stages)
+    const backend = backendAfter(ctx, plan, total)
+    const noOf = (key: string) =>
+      plan.stages.created.find((c) => c.key === key)?.installmentNo ??
+      plan.stages.installments?.find((i) => i.id === key)?.installmentNo ??
+      ctx.billings.find((b) => b.id === key)!.installmentNo
+    for (const c of res.changes) expect(backend.get(noOf(c.key))).toBe(c.to)
+    return { plan, res, warning: plan.warnings.find((m) => m.includes("尾差")) ?? "" }
+  }
+  const money100k = fakeMoney({ amountUntaxed: 100000, amountSource: "contract" })
+
+  it("S3：人工指定列在最後、沒動它，只改其他期 → 尾差落在第 2 列，第 3 列不變", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 25, calculatedAmount: 25000, effectiveAmount: 25000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b3", installmentNo: 3, percentage: null, calculatedAmount: null, overrideAmount: 45000, overrideReason: "議價", effectiveAmount: 45000 }),
+      ],
+      contracts: [fakeContract({})],
+      money: money100k,
+    })
+    const { res, warning } = crossCheck(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "20000" } } }), 100000)
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 30000, 35000]])
+    expect(warning).toMatch(/第 2 列 30,000 → 35,000/)
+    expect(warning).not.toMatch(/第 3 列/)
+  })
+
+  it("S7：報價單改勾合約書、最後一列人工指定 → 第 2 列 52,999 → 53,001", () => {
+    const quotation = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, amount: 159000, title: "報價單" })
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "t1", installmentNo: 1, percentage: 33.333, calculatedAmount: null, effectiveAmount: null }),
+        fakeBilling({ id: "t2", installmentNo: 2, percentage: 33.333, calculatedAmount: null, effectiveAmount: null }),
+        fakeBilling({ id: "t3", installmentNo: 3, percentage: null, calculatedAmount: null, overrideAmount: 53000, overrideReason: "議價", effectiveAmount: 53000 }),
+      ],
+      contracts: [quotation],
+      money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }),
+    })
+    const { res, warning } = crossCheck(ctx, draftOf(ctx, { orderDocType: "contract" }), 159000)
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 52999, 53001]])
+    expect(warning).toMatch(/第 2 列 52,999 → 53,001/)
+  })
+
+  it("S9b：未稅 10 萬→20 萬、已入帳未請款的列不在最後 → 該列依 % 重算，與後端一致", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, receivedOn: "2026-10-01", calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, calculatedAmount: 70000, effectiveAmount: 70000 }),
+      ],
+      contracts: [fakeContract({})],
+      money: money100k,
+    })
+    const { res } = crossCheck(ctx, draftOf(ctx, { amountUntaxed: "200000" }), 200000)
+    expect(res.changes.find((c) => c.key === "b1")).toMatchObject({ from: 30000, to: 60000 })
+    expect(res.unallocated).toBe(0)
+  })
+
+  it("S10：最後一列整列清空（存檔移除）→ 尾差由前一列吸收，不算到被移除的列", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b3", installmentNo: 3, milestone: "尾款", percentage: 40, calculatedAmount: 40000, effectiveAmount: 40000 }),
+      ],
+      contracts: [fakeContract({})],
+      money: money100k,
+    })
+    const { plan, res, warning } = crossCheck(ctx, draftOf(ctx, { stageEdits: { b3: { milestone: "", percentage: "", amount: "" } } }), 100000)
+    expect(plan.stages.removed.map((r) => r.key)).toEqual(["b3"])
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 30000, 70000]])
+    expect(warning).not.toMatch(/第 3 列/)
+  })
+
+  it("S11：沒進金額模式、只新增一列 → 尾差從原本的列移到新列，存前就預警", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 33.333, calculatedAmount: 33333, effectiveAmount: 33333 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 66.666, calculatedAmount: 66667, residueApplied: 1, effectiveAmount: 66667 }),
+      ],
+      contracts: [fakeContract({})],
+      money: money100k,
+    })
+    const rows = sheetStageRows(ctx.billings, { stageExtraRows: 1 })
+    const key = stageRowKey(rows.find((r) => !r.exists && r.kind === "installment")!)
+    const { res, warning } = crossCheck(ctx, draftOf(ctx, { stageExtraRows: 1, stageEdits: { [key]: { milestone: "保固" } } }), 100000)
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 66667, 66666], ["第 3 列", null, 1]])
+    expect(warning).toMatch(/第 2 列 66,667 → 66,666/)
   })
 })

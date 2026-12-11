@@ -15,6 +15,8 @@ describe("專案頁錯誤碼完全比對（2026-12-10）", () => {
     expect(humanError(apiErr(400, "status_reason_required"), "x")).toBe(STATUS_ERRORS.status_reason_required)
     expect(humanError(apiErr(400, "override_reason_required"), "x")).toBe(STATUS_ERRORS.override_reason_required)
     expect(humanError(apiErr(400, "reason_required"), "x")).toBe(STATUS_ERRORS.reason_required)
+    expect(humanError(apiErr(400, "invoiced_change_reason_required"), "x")).toBe(STATUS_ERRORS.invoiced_change_reason_required)
+    expect(STATUS_ERRORS.invoiced_change_reason_required).toContain("理由")
   })
   it("查不到的碼原樣回傳", () => {
     expect(humanError(apiErr(400, "something_else"), "x")).toBe("[400] something_else")
