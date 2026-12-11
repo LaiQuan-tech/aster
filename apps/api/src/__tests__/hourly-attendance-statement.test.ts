@@ -267,7 +267,7 @@ describe("假日照法定（B）：非上班日時數不進三欄、備註寫日
   const layout = hourlyLayoutOf(hDays, rules, "Asia/Taipei", "hourly")
   it("hourlyLayoutOf：非上班日 segments 全 0、帶日別與實際分鐘（不含保底）", () => {
     expect(layout.days["2026-11-07"]).toMatchObject({ segments: [0, 0, 0], remark: "休息日出勤", holidayMinutes: 570 })
-    expect(layout.days["2026-11-08"]).toMatchObject({ segments: [0, 0, 0], remark: "國定假日出勤（加倍）", holidayMinutes: 240 })
+    expect(layout.days["2026-11-08"]).toMatchObject({ segments: [0, 0, 0], remark: "國定假日出勤（加倍，至少一日）", holidayMinutes: 240 })
     expect(layout.days["2026-11-02"]).toMatchObject({ segments: [480, 0, 0] })
     expect(layout.days["2026-11-02"].remark).toBeUndefined()
   })
@@ -281,6 +281,9 @@ describe("假日照法定（B）：非上班日時數不進三欄、備註寫日
     expect(neutral.extraRates!.map((x) => x.label)).toContain("國定假日出勤")
     const monthly = hourlyLayoutOf(hDays, rules, "Asia/Taipei", "monthly")
     expect(monthly.extraRates!.map((x) => x.label)).toContain("國定假日（加發一日）")
+    // 備註依制度（2026-12-11 驗收）：月薪＝加發一日；看不到金額＝中性
+    expect(monthly.days["2026-11-08"].remark).toBe("國定假日出勤（加發一日）")
+    expect(neutral.days["2026-11-08"].remark).toBe("國定假日出勤")
   })
   it("格線：非上班日三欄空白、備註「休息日出勤 9.5 小時」，超過 12 小時另註；總時數不含假日", () => {
     const base = fakeStatementData()
@@ -295,7 +298,7 @@ describe("假日照法定（B）：非上班日時數不進三欄、備註寫日
     const r7 = 5 + 6
     expect([4, 5, 7].map((c) => cell(g, r7, c)?.value ?? null)).toEqual([null, null, null])
     expect(cell(g, r7, 9)?.text).toContain("休息日出勤 9.5 小時")
-    expect(cell(g, 5 + 7, 9)?.text).toContain("國定假日出勤（加倍） 4 小時")
+    expect(cell(g, 5 + 7, 9)?.text).toContain("國定假日出勤（加倍，至少一日） 4 小時")
     expect(cell(g, 5 + 13, 9)?.text).toContain("超過12小時 1 小時")
     const T = rowOf(g, "總時數")
     expect(cell(g, T, 4)?.value).toBe(8)

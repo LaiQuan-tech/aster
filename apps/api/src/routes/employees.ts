@@ -100,6 +100,29 @@ function generatePassword(): string {
 }
 
 /** 呼叫者的 {id, role}（權限邊界要看是不是老闆／platform_admin，見 services/privileged-accounts.ts）；查無回 null。 */
+/** 非 HR 角色看員工列表：拿掉薪資條件類的個人開關（employerPaysInsurance）。純函式。 */
+export function withoutPayFeatures<F extends { employerPaysInsurance?: boolean }>(f: F): Omit<F, "employerPaysInsurance"> {
+  const { employerPaysInsurance: _omit, ...rest } = f
+  return rest
+}
+
+/**
+ * 能不能改某員工的「勞健保自付額由公司負擔」：老闆／platform_admin 才行，且不能改自己。可以＝null；不行＝403 body。純函式。
+ */
+export function employerPaysInsuranceGrant(
+  caller: PrivilegeCaller | null,
+  targetEmpId: string,
+  bossEmpId: string | null | undefined,
+): { error: string; message: string } | null {
+  if (!caller || !canGrantGroupFinancials(caller, bossEmpId)) {
+    return { error: "employer_pays_insurance_forbidden", message: "只有平台管理員（老闆）可以設定「勞健保自付額由公司負擔」" }
+  }
+  if (caller.id.toLowerCase() === targetEmpId.toLowerCase()) {
+    return { error: "employer_pays_insurance_self_forbidden", message: "不能替自己設定「勞健保自付額由公司負擔」" }
+  }
+  return null
+}
+
 async function callerOf(req: Request, tenantId: string): Promise<PrivilegeCaller | null> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
@@ -246,9 +269,11 @@ employeesRouter.get(
       // 個資分支的唯一入口：呼叫者要求了 include=profile「且」是財務層角色。
       // 欄位範圍再依角色分：會計＝共用七欄；HR／平台管理員多第二、三證號（見 HR_PROFILE_EXTRA_FIELDS）。
       let profileFields: ProfileFieldMap | null = null
+      const userId = req.auth?.userId
+      const self = userId ? await resolveSelf(tenantId, userId) : null
+      // 「勞健保自付額由公司負擔」是薪資條件：只有 HR／平台管理員看得到這個鍵（會計等非 HR 角色拿掉，2026-12-11 驗收）。
+      const canSeePayFeatures = isHrRole(self?.role)
       if (wantsProfileExtras(req.query)) {
-        const userId = req.auth?.userId
-        const self = userId ? await resolveSelf(tenantId, userId) : null
         if (self && isFinanceRole(self.role)) {
           profileFields = isHrRole(self.role) ? HR_PROFILE_FIELDS : PROFILE_EXTRA_FIELDS
         }
@@ -279,7 +304,7 @@ employeesRouter.get(
         return {
           ...row,
           default_shift_id: (row.default_shift_id as string | null | undefined) ?? null,
-          features: normalizeEmployeeFeatures(row.features),
+          features: canSeePayFeatures ? normalizeEmployeeFeatures(row.features) : withoutPayFeatures(normalizeEmployeeFeatures(row.features)),
           // 未套 0072 → 一律 null；存的 id 不在本租戶名冊（理論上不會發生）→ 名稱 null。
           company_id: companyId,
           company_name: companyId ? (companyName.get(companyId) ?? null) : null,
@@ -534,6 +559,16 @@ employeesRouter.patch(
         const caller = await callerOf(req, tenantId)
         if (!caller || !canGrantGroupFinancials(caller, await loadProjectBossEmpId(tenantId))) {
           res.status(403).json({ error: "group_financials_grant_forbidden", message: "只有平台管理員（老闆）可以設定「可看集團財務」" })
+          return
+        }
+      }
+      // 勞健保自付額由公司負擔（2026-12-11 驗收）：等於加薪 → 比照「可看集團財務」只有老闆／platform_admin 能改，
+      // 而且任何人（含老闆／platform_admin）都不能改自己的。
+      if (parsed.data.features?.employerPaysInsurance !== undefined) {
+        const caller = await callerOf(req, tenantId)
+        const decision = employerPaysInsuranceGrant(caller, String(id), await loadProjectBossEmpId(tenantId))
+        if (decision) {
+          res.status(403).json(decision)
           return
         }
       }

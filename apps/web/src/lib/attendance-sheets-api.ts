@@ -265,7 +265,7 @@ export interface SheetHourlyLayout {
       /** 三個時數欄（1-8／9-10／11-12）分鐘；舊 API 沒有 → 用 regularMinutes／overtime.tier1／tier2。非上班日三欄皆 0。 */
       segments?: [number, number, number];
       earlyMorningMinutes: number;
-      /** 非上班日的日別（休息日出勤／國定假日出勤（加倍）／例假出勤（加發一日、補假））。 */
+      /** 非上班日的日別（休息日出勤／國定假日出勤（依制度：加倍，至少一日／加發一日；看不到金額＝中性）／例假出勤（加發一日、補假））。 */
       remark?: string;
       /** 非上班日的實際出勤分鐘（寫在備註，不進三欄）。 */
       holidayMinutes?: number;

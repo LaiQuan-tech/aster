@@ -183,3 +183,45 @@ describe("PATCH /employees/:id — features.seeGroupFinancials 只有老闆／pl
     expect(res.status).toBe(400)
   })
 })
+
+describe("PATCH /employees/:id — features.employerPaysInsurance（2026-12-11 驗收：等於加薪）", () => {
+  const patch = (token: string, id: string, body: object) => as(token)(request(app).patch(`/employees/${id}`)).send(body)
+  const body = (v: boolean) => ({ features: { employerPaysInsurance: v } })
+
+  it("老闆／platform_admin 改別人 → 200", async () => {
+    expect((await patch(T.boss, E.staff, body(true))).status).toBe(200)
+    expect((await patch(T.platform, E.staff, body(false))).status).toBe(200)
+  })
+
+  it("HR（含已授權看集團財務的 HR）改別人或自己 → 403，不寫入", async () => {
+    for (const [token, id] of [[T.hr, E.staff], [T.hr, E.hr], [T.grantedHr, E.grantedHr]] as const) {
+      const res = await patch(token, id, body(true))
+      expect(res.status).toBe(403)
+      expect(res.body.error).toBe("employer_pays_insurance_forbidden")
+    }
+    expect((await patch(T.accountant, E.staff, body(true))).status).toBe(403)
+    expect(empUpdates()).toHaveLength(0)
+  })
+
+  it("老闆／platform_admin 改自己 → 403 employer_pays_insurance_self_forbidden，不寫入", async () => {
+    for (const [token, id] of [[T.boss, E.boss], [T.platform, E.platform]] as const) {
+      const res = await patch(token, id, body(true))
+      expect(res.status).toBe(403)
+      expect(res.body.error).toBe("employer_pays_insurance_self_forbidden")
+    }
+    expect(empUpdates()).toHaveLength(0)
+  })
+})
+
+describe("GET /employees — 非 HR 角色看不到 employerPaysInsurance", () => {
+  it("會計的回應 features 沒有這個鍵；HR 看得到", async () => {
+    fake.db.employees = fake.db.employees!.map((e) => (e.id === E.staff ? { ...e, features: { employerPaysInsurance: true } } : e))
+    const acc = await as(T.accountant)(request(app).get("/employees"))
+    expect(acc.status).toBe(200)
+    const accRow = (acc.body.employees as Array<{ id: string; features: Record<string, unknown> }>).find((r) => r.id === E.staff)!
+    expect(accRow.features).not.toHaveProperty("employerPaysInsurance")
+    const hr = await as(T.hr)(request(app).get("/employees"))
+    const hrRow = (hr.body.employees as Array<{ id: string; features: Record<string, unknown> }>).find((r) => r.id === E.staff)!
+    expect(hrRow.features.employerPaysInsurance).toBe(true)
+  })
+})

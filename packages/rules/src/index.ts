@@ -132,6 +132,7 @@ export {
   splitFixedAllowances,
   overtimeDayPricingBasis,
   priceOvertimeDay,
+  HOURLY_LEGAL_HOLIDAY_MULTIPLIER,
   type OvertimeDayPricingBasis,
 } from "./payroll-engine.js";
 export {

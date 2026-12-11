@@ -350,14 +350,21 @@ export function priceOvertimeDay(
   return { segs: priced, compMinutes, amount };
 }
 
-/** 時薪制國定假日的法定規則:8 小時內 ×(倍率 + 1)、不設保底;之後照原分段。 */
+/** 時薪制國定假日出勤「加倍」的倍率 (2026-12-11 驗收:寫死 ×2,不從租戶設定的倍率推算——設 2 不可變成 ×3)。 */
+export const HOURLY_LEGAL_HOLIDAY_MULTIPLIER = 2;
+
+/**
+ * 時薪制國定假日的法定規則:8 小時內實際時數 × 2 (寫死)、不設保底;超過 8 小時照原規則的後續分段
+ * (原規則沒有分段 = 超過的時數照原倍率)。呼叫端另與改版前算法 (加發一日:保底 8 小時 × 原規則) 取高者,
+ * 任何時數都不比改版前少 (2026-12-11 驗收:做 1 小時不可從 1600 變 400)。
+ */
 function hourlyLegalHolidayRule(rule: NonNullable<ReturnType<typeof resolveOvertimeRule>>): NonNullable<ReturnType<typeof resolveOvertimeRule>> {
-  const tiers = rule.tiers ?? [{ uptoHours: 8, multiplier: rule.multiplier }];
+  const rest = rule.tiers && rule.tiers.length > 0 ? rule.tiers.slice(1) : [{ multiplier: rule.multiplier }];
   return {
     ...rule,
-    multiplier: rule.multiplier + 1,
+    multiplier: HOURLY_LEGAL_HOLIDAY_MULTIPLIER,
     minChargeHours: undefined,
-    tiers: [{ ...tiers[0], multiplier: tiers[0].multiplier + 1 }, ...tiers.slice(1)] as typeof tiers,
+    tiers: [{ uptoHours: 8, multiplier: HOURLY_LEGAL_HOLIDAY_MULTIPLIER }, ...rest] as NonNullable<typeof rule.tiers>,
   };
 }
 
@@ -592,6 +599,15 @@ export function computePayslip(
 
     // 法定 (該日規則) 的算法;例假 max_rest_day／國定假日 max_weekday 另算一個「比較用」的算法,取金額高者。
     let chosen = priceOvertimeDay(rule, dayMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+    // 國定假日照法定 (2026-12-11) 後,與改版前算法 (d3723d0:設定的原規則、含做 1 給 8 保底,按 overtimeMinutes) 取高者,
+    // 任何時數、任何制度都不比改版前少領 (驗收:時薪制做 1 小時不可從 1600 變 400;設定倍率 2 的超過 8 小時也不可變少)。
+    if (when === "fixed_holiday" && resolveHolidayPricing(rules) === "legal") {
+      const configured = rules.overtime.rules.find((r) => r.when === "fixed_holiday");
+      if (configured && !configured.compTime) {
+        const legacy = priceOvertimeDay(configured, day.overtimeMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+        if (legacy.amount > chosen.amount + 1e-9) chosen = legacy;
+      }
+    }
     const alt = alternativeOvertimeBasis(day, when, rule, rules);
     if (alt) {
       const altPriced = priceOvertimeDay(alt.rule, alt.minutes, day.compTimeMinutes, overtimeHourly, flatHourly);

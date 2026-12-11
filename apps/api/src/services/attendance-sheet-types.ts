@@ -174,7 +174,7 @@ export interface SheetHourlyLayout {
       /** 三個時數欄（1-8／9-10／11-12）的分鐘；舊快照／舊 API 沒有 → 讀取端用 regularMinutes／tier1／tier2。 */
       segments?: [number, number, number]
       earlyMorningMinutes: number
-      /** 假日別備註（休息日出勤／國定假日出勤（加倍）／例假出勤（加發一日、補假））。 */
+      /** 假日別備註（休息日出勤／國定假日出勤（依制度：加倍，至少一日／加發一日；看不到金額＝中性）／例假出勤（加發一日、補假））。 */
       remark?: string
       /** 非上班日的實際出勤分鐘（不含保底；三個時數欄不填，寫在備註）。 */
       holidayMinutes?: number

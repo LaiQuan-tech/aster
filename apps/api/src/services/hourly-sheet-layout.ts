@@ -1,4 +1,5 @@
 import {
+  HOURLY_LEGAL_HOLIDAY_MULTIPLIER,
   hourlyRegularMinutesOfDay,
   overtimeMinutesBeforeMinCharge,
   resolveHolidayPricing,
@@ -55,10 +56,16 @@ export function hourlyOvertimeNote(rules: RuleConfig): string {
   return `上班超過${reg}小時且加班滿${min}分鐘才算加班（以${r.unitMinutes}分為單位${mode}）`
 }
 
-/** 非上班日的備註（2026-12-11 業主：假日照法定）。 */
-export function holidayRemarkOf(day: Pick<SheetDayView, "dayType" | "anomalies">): string | null {
+/**
+ * 非上班日的備註（2026-12-11 業主：假日照法定）。國定假日依薪資制度（2026-12-11 驗收）：時薪＝「（加倍，至少一日）」、
+ * 月薪／日薪＝「（加發一日）」；payMethod 省略或 null（看不到金額的視圖、制度不明）＝中性「國定假日出勤」。
+ */
+export function holidayRemarkOf(day: Pick<SheetDayView, "dayType" | "anomalies">, payMethod?: string | null): string | null {
   if (day.dayType === "rest_day") return "休息日出勤"
-  if (day.dayType === "fixed_holiday" || day.anomalies?.some((a) => a.code === "pto_work")) return "國定假日出勤（加倍）"
+  if (day.dayType === "fixed_holiday" || day.anomalies?.some((a) => a.code === "pto_work")) {
+    if (payMethod == null) return "國定假日出勤"
+    return payMethod === "hourly" ? "國定假日出勤（加倍，至少一日）" : "國定假日出勤（加發一日）"
+  }
   if (day.dayType === "regular_leave") return "例假出勤（加發一日、補假）"
   return null
 }
@@ -121,7 +128,7 @@ export function excelExtraRates(days: SheetDayView[], rules: RuleConfig, method:
     const rule = resolveOvertimeRule(rules, "fixed_holiday")
     const m = rule?.tiers?.[0]?.multiplier ?? rule?.multiplier ?? 1
     if (method === undefined) out.push({ label: "國定假日出勤", multiplier: m, perDayHours: 8, amountBase: "ot" })
-    else if (method === "hourly" && resolveHolidayPricing(rules) === "legal") out.push({ label: "國定假日1-8小時", multiplier: m + 1, amountBase: "wage" })
+    else if (method === "hourly" && resolveHolidayPricing(rules) === "legal") out.push({ label: "國定假日1-8小時", multiplier: HOURLY_LEGAL_HOLIDAY_MULTIPLIER, amountBase: "wage" })
     else out.push({ label: "國定假日（加發一日）", multiplier: m, perDayHours: 8, amountBase: "ot" })
   }
   if (worked("regular_leave")) {
@@ -140,7 +147,7 @@ export function hourlyLayoutOf(days: SheetDayView[], rules: RuleConfig, tz: stri
   const byDate: SheetHourlyLayout["days"] = {}
   for (const d of days) {
     const segments = excelDaySegments(d, rules)
-    const remark = holidayRemarkOf(d)
+    const remark = holidayRemarkOf(d, payMethod)
     const holidayMinutes = excelHolidayMinutes(d, rules)
     byDate[d.date] = {
       regularMinutes: segments[0],
