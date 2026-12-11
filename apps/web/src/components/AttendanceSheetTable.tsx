@@ -466,6 +466,11 @@ function HourlyTotals({
   );
 }
 
+/** 「1-8」欄 tooltip：實際工時／加班分鐘（未捨去）。 */
+export function dayActualMinutesTitle(day: Pick<SheetDayView, "workedMinutes" | "overtime">): string {
+  return `實際工時 ${day.workedMinutes} 分（加班 ${day.overtime.effective} 分；表上時數依規則捨去）`;
+}
+
 function DayRow({
   hourly,
   showTier3,
@@ -578,8 +583,8 @@ function DayRow({
     const fig = hourly.days[day.date];
     const seg = hourlySegmentsOf(hourly, day);
     const holidayRemark = hourlyDayRemark(hourly, day.date);
-    const hourCell = (minutes: number, extra?: ReactNode) => (
-      <td className="relative py-2 pr-2 text-right tabular-nums">
+    const hourCell = (minutes: number, extra?: ReactNode, title?: string) => (
+      <td className="relative py-2 pr-2 text-right tabular-nums" title={title}>
         {minutes > 0 ? hours(minutes, 2).replace(/\.?0+$/, "") : <span className="text-gray-300">—</span>}
         {extra}
       </td>
@@ -591,7 +596,8 @@ function DayRow({
         <td className="py-2 pr-2">{weekdayLabel(day.date)}</td>
         <td className="py-2 pr-2 tabular-nums">{hhmm(day.firstIn)}</td>
         <td className="py-2 pr-2 tabular-nums">{hhmm(day.lastOut)}</td>
-        {hourCell(seg[0])}
+        {/* 每日實際分鐘（2026-12-11 C7）：資料保留實際工時，後台滑過「1-8」看得到，日後補差額用。 */}
+        {hourCell(seg[0], undefined, dayActualMinutesTitle(day))}
         {hourCell(seg[1], overtimeExtras)}
         {hourCell(fig?.earlyMorningMinutes ?? 0)}
         {hourCell(seg[2])}

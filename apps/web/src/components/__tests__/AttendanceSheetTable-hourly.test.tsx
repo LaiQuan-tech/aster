@@ -1,7 +1,7 @@
 /** 時薪制月表版型（2026-12-11 業主時薪 Excel）：靜態渲染驗表頭順序。假資料。 */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AttendanceSheetTable, HOURLY_COLUMNS } from "../AttendanceSheetTable";
+import { AttendanceSheetTable, HOURLY_COLUMNS, dayActualMinutesTitle } from "../AttendanceSheetTable";
 import { hourlyDayRemark, hourlyRateRows, hourlySegmentsOf, type SheetDayView, type SheetView } from "@/lib/attendance-sheets-api";
 
 function day(date: string, partial: Partial<SheetDayView> = {}): SheetDayView {
@@ -131,5 +131,10 @@ describe("AttendanceSheetTable 時薪制版型", () => {
     expect(hourlyDayRemark(layout, "2026-11-07")).toBe("休息日出勤 13 小時／超過12小時 1 小時");
     expect(hourlyDayRemark(layout, "2026-11-02")).toBe("");
     expect(hourlyRateRows(layout, { hourlyWage: 200 }).at(-1)).toEqual({ label: "國定假日1-8小時", multiplier: 2, amount: 400 });
+  });
+  it("C7：「1-8」欄 tooltip 帶實際工時分鐘（未捨去）", () => {
+    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(true)} editable={false} showMoney />);
+    expect(html).toContain("實際工時 ");
+    expect(dayActualMinutesTitle({ workedMinutes: 485, overtime: { effective: 0 } as never })).toBe("實際工時 485 分（加班 0 分；表上時數依規則捨去）");
   });
 });
