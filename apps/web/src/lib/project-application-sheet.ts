@@ -614,7 +614,7 @@ export function quotationNotLatestHint(contracts: readonly Contract[], docType: 
   // 填了簽訂日、且不早於現有最新報價單（同日時新建的較晚建立＝最新）→ 這張會成為最新，不提示。
   if (date !== "" && date >= latest.signedOn) return null;
   const amount = latest.amount != null ? latest.amount.toLocaleString("zh-TW") : "（未填金額）";
-  const why = date === "" ? "沒填簽訂日的報價單" : `簽訂日 ${date} 早於現有報價單的報價單`;
+  const why = date === "" ? "沒填簽訂日的報價單" : `簽訂日 ${date} 早於現有最新報價單，這張`;
   return `${why}不會被當成最新報價單（「最新」以簽訂日為準），銷售金額仍以「${latest.title ?? "報價單"}」${amount}（簽訂日 ${latest.signedOn}）計；要以這張為準，請把簽訂日填成 ${latest.signedOn} 或之後。`;
 }
 

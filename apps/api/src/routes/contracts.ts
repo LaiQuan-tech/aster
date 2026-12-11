@@ -849,7 +849,8 @@ contractsRouter.post(
       const naturalSignedOn = (current.signed_on as string | null) ?? today
       const signedOn = switchQuotationSignedOn(
         (current.signed_on as string | null) ?? null,
-        rows.filter((r) => r.doc_type === "quotation").map((r) => r.signed_on),
+        // 只看我方承攬的報價單（client 報價單不進分母，也不參與「最新報價單」判斷）。
+        rows.filter((r) => r.doc_type === "quotation" && (OUR_CONTRACT_ROLES as readonly string[]).includes(r.our_role ?? "contractor")).map((r) => r.signed_on),
         today,
       )
       const signedOnAdjusted = signedOn !== naturalSignedOn
@@ -940,6 +941,16 @@ contractsRouter.post(
         return
       }
       if (result.recomputeFailed) {
+        // 已確認放行的已開票變動：照常補寫備註與稽核（afterInvoicedWrite 的前半段；重算沒成功就不驗競態）。
+        if (guard.reason) {
+          await recordInvoicedChanges(
+            tenantId,
+            guard.plan.changes,
+            guard.reason,
+            scope.self.id,
+            "POST /contracts/:id/switch-to-quotation（確認已開票期別金額變動；期程重算失敗）",
+          )
+        }
         await recomputeDraftRunsAfterWrite(tenantId, [projectId], "POST /contracts/:id/switch-to-quotation")
         res.status(409).json({
           error: "conflict_retry",
@@ -948,7 +959,7 @@ contractsRouter.post(
           quotationId: result.quotationId,
           signedOn,
           signedOnAdjusted,
-          message: "已改成報價單（合約已作廢），但付款階段金額重算失敗；請重新整理核對付款階段與發票。",
+          message: "已存檔，但付款階段未重算完成，請到付款階段按一次存檔重算並核對發票",
         })
         return
       }

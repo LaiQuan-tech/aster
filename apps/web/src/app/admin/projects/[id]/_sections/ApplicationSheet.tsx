@@ -488,7 +488,10 @@ export function ApplicationSheet({
       return await call();
     } catch (err) {
       if (conflictKindOf(err) !== "committed") throw err;
-      committedNotices.push(COMMITTED_CONFLICT_MESSAGE);
+      // 優先用後端回的說明（例：改報價單後期程重算失敗），沒有才用通用文案。
+      const body = (err as { body?: { message?: unknown } } | null)?.body;
+      const msg = typeof body?.message === "string" && body.message.trim() ? body.message : COMMITTED_CONFLICT_MESSAGE;
+      if (!committedNotices.includes(msg)) committedNotices.push(msg);
       return fallback();
     }
   };

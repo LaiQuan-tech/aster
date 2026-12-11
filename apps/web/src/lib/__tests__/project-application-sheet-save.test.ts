@@ -1729,7 +1729,7 @@ describe("合約卡新增報價單沒填簽訂日的提示（2026-12-11）", () 
   })
   it("填了比現有最新報價單還早的簽訂日 → 也提示", () => {
     const hint = quotationNotLatestHint([signedQ], "quotation", "2026-04-30")
-    expect(hint).toContain("早於現有報價單")
+    expect(hint).toContain("簽訂日 2026-04-30 早於現有最新報價單，這張不會被當成最新")
     expect(hint).toContain("2026-05-01")
   })
   it("填了不早於最新報價單的簽訂日、不是報價單、已有合約書、或現有報價單都沒簽訂日 → 不提示", () => {

@@ -628,9 +628,29 @@ describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026
     const res = await sw("c-1", { reason: "改回報價", amount: 300000 })
     expect(res.status, JSON.stringify(res.body)).toBe(409)
     expect(res.body).toMatchObject({ error: "conflict_retry", committed: true })
-    expect(res.body.message).toContain("重算失敗")
+    expect(res.body.message).toBe("已存檔，但付款階段未重算完成，請到付款階段按一次存檔重算並核對發票")
     expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).not.toBeNull()
     expect(liveQuotations()).toHaveLength(1)
+  })
+
+  it("重算失敗但已 ack 已開票變動 → 仍補寫稽核紀錄", async () => {
+    invoiceB2()
+    const first = await sw("c-1", { reason: "改回報價", amount: 300000 })
+    expect(first.status).toBe(409)
+    expect(first.body.error).toBe("invoiced_amount_would_change")
+    fake.injectError({ table: "project_billings", action: "update", error: { message: "recompute boom" } })
+    const res = await sw("c-1", { reason: "改回報價", amount: 300000, ...ackOf(first.body.changes) })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body).toMatchObject({ error: "conflict_retry", committed: true })
+    expect(audits().length).toBeGreaterThan(0)
+    expect(audits()[0]).toMatchObject({ record_id: B2 })
+  })
+
+  it("簽訂日只看我方報價單：client 報價單的較晚日期不影響", async () => {
+    fake.db.contracts.push(contractRow({ id: "q-client", doc_type: "quotation", our_role: "client", amount: "1", signed_on: "2026-09-09", stamp_duty_amount: null }))
+    const res = await sw("c-1", { reason: "改回報價", amount: 200000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body).toMatchObject({ signedOn: "2026-01-02", signedOnAdjusted: false })
   })
 
   it("已貼印花稅 → 409 stamp_duty_paid；報價單或追加減 → 409 not_a_contract", async () => {
