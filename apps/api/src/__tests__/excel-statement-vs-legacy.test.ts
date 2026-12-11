@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest"
+import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
+import { buildAttendanceStatementGrid, buildLegacyAttendanceStatementGrid, netPay } from "../lib/statements/attendance-statement.js"
+import { excelDayRemark } from "../lib/statements/hourly-attendance-statement.js"
+import type { StatementGrid } from "../lib/statements/grid.js"
+import type { StatementData } from "../lib/statements/types.js"
+import { fakeStatementData } from "./fixtures/statement-fixture.js"
+
+/**
+ * 2026-12-11 複驗：月薪員工改用 A:J 版型後，舊 14 欄版（legacy）上的資訊都要對得上或在新版找得到。
+ * 假資料（fixture 月薪員工 2026-06），另加早退、外出、第 3 段加班、國定假日各一天。
+ */
+const cell = (g: StatementGrid, r: number, c: number) => g.cells.find((x) => x.row === r && x.col === c)
+const rowOf = (g: StatementGrid, text: string) => g.cells.find((x) => x.text === text)?.row ?? -1
+const ROW = (date: string) => 5 + Number(date.slice(8)) - 1
+
+function fixture(): StatementData {
+  const base = fakeStatementData()
+  const att = base.attendance!
+  const days = att.days.map((d) => {
+    if (d.date === "2026-06-03") return { ...d, earlyLeaveMinutes: 15 }
+    if (d.date === "2026-06-04") return { ...d, outingNote: "銀行對帳" }
+    if (d.date === "2026-06-05")
+      return { ...d, overtime: { ...d.overtime, computed: 660, effective: 660, tier1: 120, tier2: 360, tier3: 180 } }
+    return d
+  })
+  return { ...base, rules: DEFAULT_RULE_CONFIG, payMethod: "monthly", attendance: { ...att, days }, calendar: { ...(base.calendar ?? {}), "2026-06-19": { dayType: "fixed_holiday", label: "端午節" } } }
+}
+
+describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
+  const d = fixture()
+  const neu = buildAttendanceStatementGrid(d)
+  const old = buildLegacyAttendanceStatementGrid(d)
+  const T = 5 + 31
+
+  it("請假：逐日「假別＋時數」在備註；合計＝舊版請假欄合計", () => {
+    for (const day of d.attendance!.days.filter((x) => x.leaveMinutes > 0)) {
+      const oldHours = cell(old, ROW(day.date), 7)?.value
+      expect(oldHours).toBe(Math.round((day.leaveMinutes / 60) * 100) / 100)
+      expect(cell(neu, ROW(day.date), 9)?.text).toContain(`${day.leaveSummary}`)
+    }
+    expect(cell(neu, T + 2, 3)?.text).toBe("請假時數:")
+    expect(cell(neu, T + 2, 4)?.value).toBe(cell(old, T, 7)?.value)
+    expect(cell(neu, T + 2, 4)?.value).toBeGreaterThan(0)
+  })
+
+  it("早退、外出、國定假日：舊版獨立欄位 → 新版備註", () => {
+    expect(cell(old, ROW("2026-06-03"), 5)?.value).toBe(0.25)
+    expect(cell(neu, ROW("2026-06-03"), 9)?.text).toContain("早退 15 分")
+    expect(cell(old, ROW("2026-06-04"), 13)?.text).toBe("銀行對帳")
+    expect(cell(neu, ROW("2026-06-04"), 9)?.text).toContain("外出：銀行對帳")
+    expect(cell(neu, ROW("2026-06-19"), 9)?.text ?? "").toContain("端午節")
+    expect(excelDayRemark({ label: null, dayType: "fixed_holiday", day: null })).toBe("國定假日")
+  })
+
+  it("加班時數：第 1／2 段合計相同；第 3 段在備註、費率區有對應列", () => {
+    expect(cell(neu, T, 5)?.value).toBe(cell(old, T, 8)?.value)
+    expect(cell(neu, T, 7)?.value).toBe(cell(old, T, 9)?.value)
+    expect(cell(old, T, 10)?.value).toBe(3)
+    expect(cell(neu, ROW("2026-06-05"), 9)?.text).toContain("超過8小時加班 3 小時")
+    const rates = [0, 1, 2, 3].map((i) => cell(neu, T + i, 8)?.text)
+    expect(rates[3]).toBe("超過8小時加班（3 小時）")
+    const otBase = d.money!.overtimeHourlyBase ?? d.money!.hourlyWage
+    expect(cell(neu, T + 3, 9)?.value).toBe(Math.round(otBase * 2.666667 * 100) / 100)
+    // 費率列 4 列 → 薪資列往下推一列，不跟費率列重疊
+    expect(rowOf(neu, "姓  名")).toBe(T + 4)
+  })
+
+  it("金額：本薪、加班、實領與舊版同值", () => {
+    const H = rowOf(neu, "姓  名")
+    const oldH = rowOf(old, "姓  名")
+    expect(cell(neu, H + 1, 1)?.value).toBe(cell(old, oldH + 1, 1)?.value)
+    expect(cell(neu, H + 1, 4)?.value).toBe(cell(old, oldH + 1, 4)?.value)
+    expect(cell(neu, H + 1, 9)?.value).toBe(netPay(d.money!))
+    expect(cell(old, oldH + 1, 13)?.value).toBe(netPay(d.money!))
+  })
+})

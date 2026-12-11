@@ -452,9 +452,9 @@ function HourlyTotals({
               <tr key={r.label}>
                 <th scope="row" className="pr-4 text-left font-normal text-slate-600">{r.label}</th>
                 <td className="pr-3 text-right font-semibold tabular-nums text-slate-900">
-                  {showMoney && r.amount != null ? money(r.amount) : "—"}
+                  {r.text ?? (showMoney && r.amount != null ? money(r.amount) : "—")}
                 </td>
-                <td className="text-xs text-slate-500">×{r.multiplier}</td>
+                <td className="text-xs text-slate-500">{r.text ? "" : `×${r.multiplier}`}</td>
               </tr>
             ))}
           </tbody>

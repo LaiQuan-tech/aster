@@ -1,6 +1,6 @@
 import { localParts } from "../tz.js"
 import { earlyMorningMinutes, hourlyOvertimeNote, hourlyRegularMinutesOfSheetDay } from "../../services/hourly-sheet-layout.js"
-import { hourlyStatementColumnsFor } from "../../services/attendance-sheet-notes.js"
+import { hourlyStatementColumnsFor, otTierMultipliersFor } from "../../services/attendance-sheet-notes.js"
 import {
   DAY_ROW_START,
   DAY_ROWS,
@@ -10,8 +10,8 @@ import {
   netPay,
   otherDeductionsNote,
   salaryRaiseNote,
-  statementDayContent,
   statementDays,
+  type StatementDayInfo,
 } from "./attendance-statement.js"
 import { GridBuilder, MISSING_TEXT, STATEMENT_FONT, rocDate, rocPeriodShort, rocPeriodTitle, type CellInput, type StatementGrid } from "./grid.js"
 import { expenseTotals, type StatementData } from "./types.js"
@@ -43,6 +43,33 @@ function sumFormat(n: number): "int" | "dec1" | "dec2" {
   const r = round2(n)
   if (Number.isInteger(r)) return "int"
   return Number.isInteger(r * 10) ? "dec1" : "dec2"
+}
+
+/**
+ * A:J 版「備註」欄（2026-12-11 複驗）：舊 14 欄版有獨立欄位的資訊都併進來，不能遺失——
+ * 假日名稱（沒有名稱的國定假日寫「國定假日」）、請假假別＋時數（「病假 1.5h」）、早退分鐘、外出地點、在家工作、
+ * 例假／國定假日計價基準、當日內容。
+ */
+export function excelDayRemark(info: Pick<StatementDayInfo, "label" | "day" | "dayType">): string {
+  const parts: string[] = []
+  if (info.label) parts.push(info.label)
+  else if (info.dayType === "fixed_holiday") parts.push("國定假日")
+  const day = info.day
+  if (day) {
+    const leave = (day.leaveSummary ?? "")
+      .split("；")
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .join("／")
+    if (leave) parts.push(leave)
+    else if ((day.leaveMinutes ?? 0) > 0) parts.push(`請假 ${hours2(day.leaveMinutes)}h`)
+    if ((day.earlyLeaveMinutes ?? 0) > 0) parts.push(`早退 ${day.earlyLeaveMinutes} 分`)
+    if (day.outingNote?.trim()) parts.push(`外出：${day.outingNote.trim()}`)
+    if (day.wfh) parts.push("在家工作")
+    if (day.overtime?.pricing?.label) parts.push(day.overtime.pricing.label)
+    if (day.content) parts.push(day.content)
+  }
+  return parts.join("／")
 }
 
 /** 時薪制備註：加班認定（規則 overtime.rounding；沒有規則時用月表帶的說明）＋晚餐規則。不含油資。 */
@@ -90,7 +117,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   const hiddenRows = Array.from(
     new Set([...baseHidden, ...infos.flatMap((info, i) => (info && !info.active ? [DAY_ROW_START + i] : []))]),
   ).sort((a, b) => a - b)
-  const sum = { regular: 0, regularMinutes: 0, ot1: 0, early: 0, ot2: 0 }
+  const sum = { regular: 0, regularMinutes: 0, ot1: 0, early: 0, ot2: 0, ot3: 0, leave: 0 }
   const tier3Label = "超過8小時加班"
   infos.forEach((info, i) => {
     const r = DAY_ROW_START + i
@@ -112,7 +139,9 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     sum.ot1 += ot1
     sum.ot2 += ot2
     sum.early += early
-    const content = [statementDayContent(info), ot3 ? `${tier3Label} ${ot3} 小時` : ""].filter(Boolean).join("／")
+    sum.ot3 += ot3
+    sum.leave += hours2(day?.leaveMinutes)
+    const content = [excelDayRemark(info), ot3 ? `${tier3Label} ${ot3} 小時` : ""].filter(Boolean).join("／")
     g.set(r, 0, { value: info.date, format: "mdZh", ...center, ...fill })
     g.set(r, 1, { value: info.date, format: "weekdayZh", ...center, ...fill })
     g.set(r, 2, { value: localHm(day?.firstIn ?? null, data.tz), format: "hm", ...center, ...fill })
@@ -144,6 +173,11 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   const [, m1, m2] = cols.multipliers
   if (m1 != null) rateRows.push({ label: `${labels[1]}小時`, amount: otBase != null ? otBase * m1 : null })
   if (m2 != null && labels[2] !== "—") rateRows.push({ label: `${labels[2]}小時`, amount: otBase != null ? otBase * m2 : null })
+  // 第 3 段（超過 8 小時加班）當月有時數才加列（2026-12-11 複驗：舊版有、新版不能沒有對應費率）。
+  if (sum.ot3 > 0) {
+    const m3 = rules ? otTierMultipliersFor(rules)[2] : null
+    rateRows.push({ label: `${tier3Label}（${round2(sum.ot3)} 小時）`, amount: otBase != null && m3 != null ? otBase * m3 : null })
+  }
   rateRows.forEach((row, i) => {
     g.set(T + i, 8, { value: row.label, ...center })
     g.set(
@@ -161,9 +195,12 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   g.set(T + 1, 4, { value: rocPeriodShort(data.period), align: "left" })
   g.set(T + 2, 0, { value: "給付日期:", ...center })
   g.set(T + 2, 1, { value: rocDate(data.payDate), align: "left" })
+  // 請假時數合計（舊 14 欄版「請假」欄合計；逐日假別＋時數在備註）。
+  g.set(T + 2, 3, { value: "請假時數:", align: "right" })
+  g.set(T + 2, 4, { value: round2(sum.leave), format: sumFormat(sum.leave), align: "left" })
 
-  // 薪資列
-  const H = T + 3
+  // 薪資列（費率列超過 3 列時往下推）
+  const H = T + Math.max(3, rateRows.length)
   ;(
     [
       ["姓  名", 0],

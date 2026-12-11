@@ -261,14 +261,25 @@ export interface SheetHourlyLayout {
   days: Record<string, { regularMinutes: number; earlyMorningMinutes: number }>;
   /** 備註列的加班認定說明（依規則）。 */
   note?: string;
+  /** 員工薪資制度（只在看得到金額時有；'hourly'＝費率第一列是時薪，其他＝「本薪」）。 */
+  payMethod?: string | null;
 }
 
 /** 時薪制費率列「1-8小時｜200」「9-10小時｜268」…：時薪（加班列用加班時薪基數）× 倍率；欄名「—」或沒有倍率的略過。 */
-export function hourlyRateRows(layout: SheetHourlyLayout, money: Pick<SheetMoney, "hourlyWage" | "overtimeHourlyBase"> | null): Array<{ label: string; multiplier: number; amount: number | null }> {
-  const out: Array<{ label: string; multiplier: number; amount: number | null }> = [];
+export function hourlyRateRows(
+  layout: SheetHourlyLayout,
+  money: Pick<SheetMoney, "hourlyWage" | "overtimeHourlyBase"> | null,
+): Array<{ label: string; multiplier: number; amount: number | null; text?: string }> {
+  const out: Array<{ label: string; multiplier: number; amount: number | null; text?: string }> = [];
+  // 月薪制等（看得到金額、payMethod 不是時薪）：第一列「本薪」，1-8 只列時數不計價（與出勤統計表一致）。
+  const salaried = money != null && layout.payMethod != null && layout.payMethod !== "hourly";
   layout.labels.forEach((label, i) => {
     const m = layout.multipliers[i];
     if (label === "—" || m == null) return;
+    if (i === 0 && salaried) {
+      out.push({ label: `${label}小時`, multiplier: m, amount: null, text: "本薪" });
+      return;
+    }
     const base = money ? (i === 0 ? money.hourlyWage : (money.overtimeHourlyBase ?? money.hourlyWage)) : null;
     out.push({ label: `${label}小時`, multiplier: m, amount: base == null ? null : Math.round(base * m * 100) / 100 });
   });

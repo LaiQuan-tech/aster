@@ -110,4 +110,11 @@ describe("AttendanceSheetTable 時薪制版型", () => {
     const h = headers(renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(false)} editable={false} showMoney />));
     expect(h.slice(0, 8)).toEqual(["日期", "星期", "起", "迄", "請假／假別", "前2小時", "超過2小時", "超過8小時"]);
   });
+  it("月薪制（payMethod≠hourly）費率第一列＝「本薪」，不是時薪 ×1；看不到金額時不判斷制度", () => {
+    const layout = { ...sheet(true).hourlyLayout!, payMethod: "monthly" };
+    expect(hourlyRateRows(layout, { hourlyWage: 200 })[0]).toEqual({ label: "1-8小時", multiplier: 1, amount: null, text: "本薪" });
+    expect(hourlyRateRows(layout, null)[0]).toEqual({ label: "1-8小時", multiplier: 1, amount: null });
+    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={{ ...sheet(true), hourlyLayout: layout }} editable={false} showMoney />);
+    expect(html).toContain("本薪");
+  });
 });
