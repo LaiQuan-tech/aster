@@ -4,7 +4,8 @@ import { defaultActiveCompanyId } from "../../../../lib/company-options";
 import { PROJECT_NO_MAX } from "../../../../lib/project-no";
 import {
   CONTRACT_AMOUNT_REQUIRED_MESSAGE,
-  ORDER_DOC_REQUIRED_MESSAGE,
+  ORDER_DOC_REQUIRED_NEW_MESSAGE,
+  QUOTATION_NO_AMOUNT_NOTICE,
   PROJECT_NAME_REQUIRED_MESSAGE,
   QUOTATION_NO_ESTIMATE_NOTICE,
 } from "../../../../lib/project-application-copy";
@@ -313,7 +314,7 @@ export function projectApplicationErrors(draft: ProjectApplicationDraft): string
   if (invalidNonnegative(draft.siteAreaM2)) errors.push("設計面積須為 0 以上的數字");
   if (invalidNonnegative(draft.contractAmount)) errors.push("銷售金額（未稅）須為 0 以上的數字");
   // 訂單類型（同編輯頁 contractPlan）：填了金額沒選類型擋下；勾合約書要有金額；報價單可先不填金額。
-  if (draft.contractAmount.trim() !== "" && !invalidNonnegative(draft.contractAmount) && !draft.orderDocType) errors.push(ORDER_DOC_REQUIRED_MESSAGE);
+  if (draft.contractAmount.trim() !== "" && !invalidNonnegative(draft.contractAmount) && !draft.orderDocType) errors.push(ORDER_DOC_REQUIRED_NEW_MESSAGE);
   if (draft.orderDocType === "contract" && draft.contractAmount.trim() === "") errors.push(CONTRACT_AMOUNT_REQUIRED_MESSAGE);
   if ([...draft.guildRepaymentNote.trim()].length > GUILD_REPAYMENT_NOTE_MAX) errors.push(`審迄還款最多 ${GUILD_REPAYMENT_NOTE_MAX} 字。`);
   if (invalidNonnegative(draft.otherExpenses)) errors.push("其他支出須為 0 以上的數字");
@@ -360,7 +361,11 @@ export const GUILD_REPAYMENT_NOTE_MAX = 200;
 /** 不擋存的提醒（顯示在付款階段與送出鈕旁）。 */
 export function projectApplicationWarnings(draft: ProjectApplicationDraft): string[] {
   const warnings: string[] = [];
-  if (draft.orderDocType === "quotation") warnings.push(QUOTATION_NO_ESTIMATE_NOTICE);
+  if (draft.orderDocType === "quotation") {
+    warnings.push(QUOTATION_NO_ESTIMATE_NOTICE);
+    // 同後端：報價單沒金額就不建（不建空白報價單），之後在申請單填金額再勾。
+    if (optionalNumber(draft.contractAmount) === null) warnings.push(QUOTATION_NO_AMOUNT_NOTICE);
+  }
   const schedule = projectApplicationSchedule(draft);
   if (schedule.unallocatedResidue !== 0) {
     const total = optionalNumber(draft.contractAmount) ?? 0;

@@ -95,7 +95,10 @@ describe("改金額／改 %／改未稅", () => {
 
   it("合計提示：金額合計與未稅不同（尾差）", () => {
     const sum = stageScheduleSummary(rows, { b1: { amount: "20000" } }, stageRowKey, 100000);
-    expect(sum).toEqual({ amountTotal: 90000, pctTotal: 90, diff: 10000 });
+    // 同後端：尾差由最後一個未請款、未人工指定的期別吸收 → 存後合計＝未稅（diff 0），並指出哪一列由多少變多少。
+    expect(sum).toEqual({ amountTotal: 90000, pctTotal: 90, diff: 0, residue: 10000, absorbed: { key: "b2", no: 2, from: 70000, to: 80000 } });
+    // 沒有能吸收的期別（都已請款）→ 差額留著。
+    expect(stageScheduleSummary(rows, { b1: { amount: "20000" } }, stageRowKey, 100000, () => true).diff).toBe(10000);
     expect(stageScheduleSummary(rows, {}, stageRowKey, 100000).diff).toBe(0);
   });
 });
@@ -136,7 +139,7 @@ describe("存檔計畫：金額為主不要理由", () => {
 
   it("合計不等於未稅 → 提示差額會加到最後一期", () => {
     const plan = applicationSheetPlan(ctxOf(twoStages), draftOf({ b1: { amount: "20000" } }));
-    expect(plan.warnings.join()).toMatch(/合計 90,000（90%）.*差 10,000.*最後一期/);
+    expect(plan.warnings.join()).toMatch(/合計 90,000（90%）.*差 10,000.*併入第 2 列，金額由 70,000 變成 80,000/);
   });
 
   it("金額大於未稅擋存", () => {

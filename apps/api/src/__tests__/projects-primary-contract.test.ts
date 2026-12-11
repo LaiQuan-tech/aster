@@ -859,6 +859,26 @@ describe("POST /projects 訂單類型與尾差（2026-12-10）", () => {
     expect(created()?.deleted_at).toBeTruthy()
   })
 
+  it("contractDocType=contract 沒帶金額：400 contract_amount_required，不建案", async () => {
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "合約沒金額", code: "NEW-CN", contractDocType: "contract" })
+    expect(response.status).toBe(400)
+    expect(response.body).toMatchObject({ error: "contract_amount_required" })
+    expect(h.operations).not.toContain("rpc:create_project_application_atomic")
+  })
+
+  it("contractDocType=quotation 沒帶金額：照建案，但不建空白報價單", async () => {
+    const before = h.db.contracts.length
+    const response = await request(app)
+      .post("/projects")
+      .set("Authorization", "Bearer finance-user")
+      .send({ name: "報價單沒金額", code: "NEW-QN", contractDocType: "quotation" })
+    expect(response.status).toBe(201)
+    expect(h.db.contracts.slice(before)).toEqual([])
+  })
+
   it("審迄還款：欄位還沒 migration → 409 migration_required，建案前就擋", async () => {
     const response = await request(app)
       .post("/projects")

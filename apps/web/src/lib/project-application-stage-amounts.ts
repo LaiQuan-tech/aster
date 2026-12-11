@@ -111,32 +111,54 @@ export function releaseTypedPercentages(stageEdits: Readonly<Record<string, Stag
 }
 
 export interface StageScheduleSummary {
-  /** 一般分期金額合計（技師公會代墊不算，同後端尾差口徑）。 */
+  /** 一般分期「存前」金額合計（技師公會代墊不算，同後端尾差口徑；尾差吸收前）。 */
   amountTotal: number;
-  /** 一般分期 % 合計（2 位小數）。 */
+  /** 一般分期 % 合計（2 位小數；尾差吸收前）。 */
   pctTotal: number;
-  /** 合約總額 − 金額合計（≠0 時後端把差額加到最後一期）。總額未知＝null。 */
+  /**
+   * 存後仍對不上的差額（合約總額 − 存後合計）：後端尾差由最後一個「未請款、未人工指定」的一般期別吸收，
+   * 吸收得掉就是 0（不再誤報「差 -1」）；沒有能吸收的期別才 ≠0（後端記為 unallocatedResidue）。總額未知＝null。
+   */
   diff: number | null;
+  /** 尾差（合約總額 − 存前合計）；吸收前的原始差額。 */
+  residue: number | null;
+  /** 吸收尾差的期別：存後金額會由 from 變成 to（同後端 computeInstallments）。 */
+  absorbed: { key: string; no: number; from: number; to: number } | null;
 }
 
-/** 付款階段合計（提示「合計不等於未稅／不是 100%」用）。 */
+/**
+ * 付款階段合計（提示「合計不等於未稅／不是 100%」用）。尾差規則同後端 billing-schedule.ts computeInstallments：
+ * 尾差＝合約總額 − 各期有效金額合計，由最後一個「未請款、存後沒有人工指定金額」的一般期別吸收。
+ * `fixedAfterSave(row)`＝這列存後不吸收尾差（已請款、或保留人工指定金額）；省略時只看已請款。
+ */
 export function stageScheduleSummary(
   rows: readonly ApplicationStageRow[],
   stageEdits: Readonly<Record<string, StageEdit>>,
   keyOf: (row: ApplicationStageRow) => string,
   total: number | null,
+  fixedAfterSave: (row: ApplicationStageRow) => boolean = (r) => r.billed,
 ): StageScheduleSummary {
   let amountTotal = 0;
+  let absorber: { key: string; no: number; from: number } | null = null;
   for (const r of rows) {
     if (r.kind !== "installment") continue;
     const e = stageEdits[keyOf(r)];
     let a = parseStageNumber(stageAmountDisplay(r, e));
     // 後端還沒算出金額（例：只有報價單、這次才勾合約書）、使用者也沒動金額：存後＝已存 % × 總額。
     if (a === null && e?.amount === undefined && r.percentage != null && total !== null && total > 0) a = amountFromPct(r.percentage, total);
-    if (typeof a === "number") amountTotal += Math.round(a);
+    const rounded = typeof a === "number" ? Math.round(a) : 0;
+    amountTotal += rounded;
+    // 後端：沒填 % 的期別算 0 元，也一樣可以吸收尾差。
+    // 補版面的空白列（沒內容）存檔時不會建立，不算。
+    const willExist = r.exists || a !== null || (e?.milestone ?? r.milestone ?? "").trim() !== "";
+    if (willExist && !fixedAfterSave(r)) absorber = { key: keyOf(r), no: r.no, from: rounded };
   }
   const pctTotal = total !== null && total > 0 ? Math.round((amountTotal / total) * 10000) / 100 : 0;
-  return { amountTotal, pctTotal, diff: total !== null ? Math.round(total - amountTotal) : null };
+  if (total === null) return { amountTotal, pctTotal, diff: null, residue: null, absorbed: null };
+  const residue = Math.round(total - amountTotal);
+  if (residue === 0) return { amountTotal, pctTotal, diff: 0, residue: 0, absorbed: null };
+  if (!absorber) return { amountTotal, pctTotal, diff: residue, residue, absorbed: null };
+  return { amountTotal, pctTotal, diff: 0, residue, absorbed: { ...absorber, to: absorber.from + residue } };
 }
 
 /**

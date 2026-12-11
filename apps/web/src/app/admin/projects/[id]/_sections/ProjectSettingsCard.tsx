@@ -7,7 +7,7 @@ import { parentProjectPatch } from "../../_components/project-application-form";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote } from "@/lib/employee-status";
-import { FISCAL_YEAR_HINT } from "@/lib/project-application-copy";
+import { FISCAL_YEAR_EDIT_HINT, FISCAL_YEAR_EDIT_NOTE } from "@/lib/project-application-copy";
 interface ProjectSettingsCardProps {
   project: ProjectDetail;
   depts: Department[];
@@ -92,7 +92,7 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
             type="number"
             min="1"
             max="2100"
-            placeholder={FISCAL_YEAR_HINT}
+            placeholder={FISCAL_YEAR_EDIT_HINT}
             disabled={!canEdit}
             title={lockedTitle}
             defaultValue={project.fiscalYear ?? ""}
@@ -102,7 +102,7 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
             }}
           />
           <p className="mt-1 text-xs text-gray-400">
-            獎金歸在哪一年。編號裡的年度是建立年，已印在合約上，不隨這裡改動。
+            獎金歸在哪一年。編號裡的年度是建立年，已印在合約上，不隨這裡改動。{FISCAL_YEAR_EDIT_NOTE}
           </p>
         </div>
         {/* 說明（2026-12-10：新增頁有、編輯頁原本沒有）：離開欄位即存。 */}

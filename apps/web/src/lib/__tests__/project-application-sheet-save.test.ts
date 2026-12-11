@@ -858,7 +858,7 @@ describe("付款階段金額為主：存後金額＝畫面金額", () => {
     expect(plan.errors).toEqual([])
     // 各期 % 算回的金額＝畫面金額；合計 170 萬 ≠ 200 萬，差 30 萬依後端尾差規則加到最後一期，並提示。
     expect(amountsAfterSave(plan.stages.installments ?? [], 2000000, false)).toEqual([400000, 300000, 1000000])
-    expect(plan.warnings.join()).toMatch(/差 300,000.*最後一期/)
+    expect(plan.warnings.join()).toMatch(/差 300,000.*併入第 3 列，金額由 1,000,000 變成 1,300,000/)
     const api = fakeApi({ fetchBillings: vi.fn(async () => fresh) })
     await runApplicationSheetSave(plan, draft, api, ctx)
     const sent = vi.mocked(api.saveBillingSchedule).mock.calls[0][0]
@@ -1278,3 +1278,46 @@ describe("編輯頁預計日（2026-12-10）", () => {
   })
 })
 
+
+describe("驗收修正（2026-12-10 第二輪）", () => {
+  // 假資料：報價單 159,000；三期 33.333／33.333／33.334%，後端算不出金額（沒有合約）。
+  const quotation = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, amount: 159000, title: "報價單" })
+  const thirds = [
+    fakeBilling({ id: "t1", installmentNo: 1, milestone: "一", percentage: 33.333, calculatedAmount: null, effectiveAmount: null }),
+    fakeBilling({ id: "t2", installmentNo: 2, milestone: "二", percentage: 33.333, calculatedAmount: null, effectiveAmount: null }),
+    fakeBilling({ id: "t3", installmentNo: 3, milestone: "三", percentage: 33.334, calculatedAmount: null, effectiveAmount: null }),
+  ]
+  const qctx = ctxOf({ billings: thirds, contracts: [quotation], money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }) })
+
+  it("勾合約書、後端金額是空的：沿用已存 %（不反算成多位小數）", () => {
+    const plan = applicationSheetPlan(qctx, draftOf(qctx, { orderDocType: "contract", stageEdits: { t1: { receivedOn: "2026-07-10" } } }))
+    expect(plan.errors).toEqual([])
+    for (const i of plan.stages.installments ?? []) expect([33.333, 33.334]).toContain(i.percentage)
+  })
+
+  it("報價單改勾合約書、尾差會被某一列吸收：存前黃字講清楚哪一列由多少變多少", () => {
+    // 52,999 + 52,999 + 53,001 = 158,999 → 尾差 +1 由第 3 列吸收（同後端 computeInstallments）。
+    const plan = applicationSheetPlan(qctx, draftOf(qctx, { orderDocType: "contract" }))
+    expect(plan.errors).toEqual([])
+    const w = plan.warnings.find((m) => m.includes("尾差"))
+    expect(w).toMatch(/第 3 列/)
+    expect(w).toMatch(/53,001/)
+    expect(w).toMatch(/53,002/)
+  })
+
+  it("新增列的入帳失敗：欄位指向存後的期別 id（紅框、「前往該格」找得到）", async () => {
+    const ctx = ctxOf({ billings: [fakeBilling({})], contracts: [fakeContract({})], money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }) })
+    const rows = sheetStageRows(ctx.billings, { stageExtraRows: 1 })
+    const blank = rows.find((r) => !r.exists && r.kind === "installment")!
+    const key = stageRowKey(blank)
+    const draft = draftOf(ctx, { stageExtraRows: 1, stageEdits: { [key]: { milestone: "完工款", amount: "70000", receivedOn: "2026-10-28" } } })
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    const api = fakeApi({
+      saveBillingSchedule: vi.fn(async (inst: InstallmentInputExt[]) => ({ installments: inst.map((i) => ({ id: i.id ?? "nb-1", installmentNo: i.installmentNo })) })),
+      receiveBilling: vi.fn(async () => { throw new Error("[400] amount_unknown") }),
+    })
+    const res = await runApplicationSheetSave(plan, draft, api)
+    expect(res.steps.find((st) => st.section === "receipt")).toMatchObject({ status: "failed", field: "stage:nb-1:receivedOn" })
+  })
+})

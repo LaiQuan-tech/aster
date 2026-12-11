@@ -495,12 +495,16 @@ describe("2026-12-10 新增頁比照編輯頁：訂單類型、尾差不擋、�
     return draft;
   };
 
-  it("填了銷售金額沒選訂單類型擋下（訊息同編輯頁）；勾合約書沒填金額擋下；報價單可不填金額", () => {
+  it("填了銷售金額沒選訂單類型擋下（新增頁版本：按鈕是「建立專案並開啟明細」）；勾合約書沒填金額擋下；報價單可不填金額", () => {
     const draft = base();
-    expect(projectApplicationErrors(draft).join()).toContain("請先在「訂單」格勾選「報價單」");
+    expect(projectApplicationErrors(draft).join()).toContain("請在「訂單」選「報價單」");
+    expect(projectApplicationErrors(draft).join()).toContain("建立專案並開啟明細");
+    expect(projectApplicationErrors(draft).join()).not.toContain("再按儲存");
     expect(projectApplicationErrors({ ...draft, orderDocType: "contract" })).toEqual([]);
     expect(projectApplicationErrors({ ...draft, contractAmount: "", orderDocType: "contract" }).join()).toContain("勾選「合約書」要一併填銷售金額");
     expect(projectApplicationErrors({ ...draft, contractAmount: "", orderDocType: "quotation" })).toEqual([]);
+    // 報價單沒填金額：不建空白報價單（同後端），提示一聲。
+    expect(projectApplicationWarnings({ ...draft, contractAmount: "", orderDocType: "quotation" }).join()).toContain("不會建報價單");
     expect(projectApplicationErrors({ ...draft, name: " " })).toContain("工程名稱不可空白。");
   });
 

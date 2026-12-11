@@ -1067,16 +1067,21 @@ projectsRouter.post(
     const orderInput: MainContractInput | null =
       b.primaryContract ?? (b.contractAmount !== undefined ? { amount: b.contractAmount } : null)
     const asQuotation = b.contractDocType === "quotation"
+    // 明講合約書卻沒帶金額：合約是期程分母，不能建空的（前端同 CONTRACT_AMOUNT_REQUIRED_MESSAGE）。
+    if (b.contractDocType === "contract" && orderInput === null) {
+      res.status(400).json({ error: "contract_amount_required" })
+      return
+    }
     /** 主合約（期程分母）：選報價單時沒有。 */
     const primaryContract: MainContractInput | null = asQuotation ? null : orderInput
-    /** 選報價單：建案後補建的報價單（沒帶金額＝金額空白的報價單）。 */
-    const quotation: InitialQuotationInput | null = asQuotation
+    /** 選報價單：建案後補建的報價單；沒帶金額就不建（2026-12-10：不建空白報價單，之後在申請單填金額再建）。 */
+    const quotation: InitialQuotationInput | null = asQuotation && orderInput !== null
       ? {
-          amount: orderInput?.amount ?? null,
-          title: orderInput?.title ?? null,
-          counterparty: orderInput?.counterparty ?? null,
-          signedOn: orderInput?.signedOn ?? null,
-          copies: orderInput?.copies,
+          amount: orderInput.amount,
+          title: orderInput.title ?? null,
+          counterparty: orderInput.counterparty ?? null,
+          signedOn: orderInput.signedOn ?? null,
+          copies: orderInput.copies,
         }
       : null
     const guildRepaymentNote = b.guildRepaymentNote ? b.guildRepaymentNote : null

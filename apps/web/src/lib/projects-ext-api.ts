@@ -554,7 +554,7 @@ export function unreceiveBilling(id: string, reason: string) {
 
 /** 分期請款相關錯誤碼人性化（含 P3 開票／收款新增的碼）。 */
 export const BILLING_ERRORS: Record<string, string> = {
-  // 放第一個：比對是子字串，要排在 "received" 之類的短代碼前面。會計看不到分潤，訊息不帶任何分潤內容。
+  // 錯誤碼完全相同才算（lookupErrorCode），順序無關。會計看不到分潤，訊息不帶任何分潤內容。
   billing_has_bonus_shares: "此期已設定獎金分潤，請老闆先移除後再刪除或改成代墊款。",
   override_reason_required: "人工指定金額必須填理由。",
   unknown_billing: "有期別已不在本案期程裡（可能已被移除），請重新整理後再存。",
@@ -580,6 +580,22 @@ export const BILLING_ERRORS: Record<string, string> = {
   not_received: "這期還沒入帳。",
   reason_required: "請填理由。",
 }
+/**
+ * 依錯誤碼「完全相同」查表（2026-12-10）：以前是子字串比對、依序比，`not_received` 會被 `received` 吃掉
+ * （撤銷一筆還沒入帳的期別卻顯示「已入帳已凍結」）、`invoiced_change_reason_required` 會被 `reason_required` 吃掉。
+ * 先看 apiFetch 帶的 code／body.error，再看 message（`[status] code`）裡以非 [a-z0-9_] 切開的整個詞。
+ */
+export function lookupErrorCode(err: unknown, table: Readonly<Record<string, string>>, message?: string): string | null {
+  const e = err as { code?: unknown; body?: { error?: unknown } | null } | null
+  const direct = [e?.code, e?.body?.error]
+  for (const c of direct) if (typeof c === "string" && Object.prototype.hasOwnProperty.call(table, c)) return table[c]!
+  const msg = message ?? (err instanceof Error ? err.message : typeof err === "string" ? err : "")
+  for (const token of msg.split(/[^a-z0-9_]+/)) {
+    if (token && Object.prototype.hasOwnProperty.call(table, token)) return table[token]!
+  }
+  return null
+}
+
 export function humanizeBillingError(err: unknown, fallback: string): string {
   // conflict_retry 依 committed 分兩種：已存檔（勿重送）／沒存（請重新整理）。
   const conflict = conflictMessageOf(err)
@@ -587,10 +603,7 @@ export function humanizeBillingError(err: unknown, fallback: string): string {
   const amountChanged = (err as { code?: string; serverMessage?: string } | null)
   if (amountChanged?.code === "invoiced_amount_mismatch" && amountChanged.serverMessage) return amountChanged.serverMessage
   const msg = err instanceof Error ? err.message : fallback
-  for (const [code, text] of Object.entries(BILLING_ERRORS)) {
-    if (msg.includes(code)) return text
-  }
-  return msg
+  return lookupErrorCode(err, BILLING_ERRORS, msg) ?? msg
 }
 
 /** firm＝事務所（2026-11-10，migration 0089）：記代扣率＋代扣日期；其他類型記發票號碼／日期。 */
@@ -1195,11 +1208,14 @@ export function humanizeBonusEditError(msg: string): string {
 
 /** 建案後補建報價單／審迄還款失敗（2026-12-10）：專案已自動撤銷就請重試；撤銷不成功要告知序號去處理。 */
 function projectFollowupFailedText(err: unknown): string {
-  const body = (err as { body?: { compensated?: boolean; code?: string | null } } | null)?.body;
+  const body = (err as { body?: { compensated?: boolean; code?: string | null; step?: string | null } } | null)?.body;
+  // 後端回哪一步失敗（project-creation.ts ProjectFollowupError.step）：只講實際沒存成的那一項。
+  const what = body?.step === "quotation" ? "報價單" : body?.step === "guild_repayment_note" ? "審迄還款" : "報價單／審迄還款";
+  const fix = body?.step === "quotation" ? "補勾「報價單」並填銷售金額（審迄還款排在報價單之後，有填的話也要補填）" : body?.step === "guild_repayment_note" ? "補填審迄還款" : "補勾「報價單」與審迄還款";
   if (body && body.compensated === false) {
-    return `專案已建立${body.code ? `（${body.code}）` : ""}，但報價單／審迄還款沒存成，且系統無法自動撤銷：請到該專案的申請單補勾「報價單」與審迄還款，或刪除該專案後重建。`;
+    return `專案已建立${body.code ? `（${body.code}）` : ""}，但${what}沒存成，且系統無法自動撤銷：請到該專案的申請單${fix}，或刪除該專案後重建。`;
   }
-  return "建立失敗：報價單／審迄還款沒存成，系統已撤銷這次建立的專案，請再按一次「建立專案」。";
+  return `建立失敗：${what}沒存成，系統已撤銷這次建立的專案，請再按一次「建立專案並開啟明細」。`;
 }
 
 /** 建立／編輯專案共用的錯誤碼人性化（P3 案型與客戶）。 */
@@ -1222,6 +1238,7 @@ export function humanizeProjectExtError(err: unknown, fallback: string): string 
   if (msg.includes("negative_installment_amount")) return "期款設定會使末期金額小於 0，請降低前期百分比或指定金額。"
   if (msg.includes("invalid_billing_total")) return "期款有效金額合計與合約金額不一致。"
   if (msg.includes("project_followup_failed")) return projectFollowupFailedText(err)
+  if (msg.includes("contract_amount_required")) return "訂單選了合約書，請填銷售金額（未稅）；還沒有金額請改選報價單。"
   if (msg.includes("migration_required")) return "這個欄位需要先套用資料庫遷移才能儲存（各角色預設趴數 0050、本案各角色分潤趴數 0075、審迄還款 0077）。"
   return msg
 }

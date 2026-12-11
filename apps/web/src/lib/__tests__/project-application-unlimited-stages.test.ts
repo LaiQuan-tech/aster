@@ -274,7 +274,7 @@ describe("付款階段期數不限（既有專案申請單）", () => {
     // 合計（金額為準、合約未稅 100,000）：新增的兩期也算進去。
     const amountEdits = { b6: { amount: "5000" }, "new-installment-8": { amount: "3000" }, "new-installment-9": { amount: "2000" } }
     const sum = stageScheduleSummary(rows, amountEdits, stageRowKey, 100000)
-    expect(sum).toEqual({ amountTotal: 100000, pctTotal: 100, diff: 0 })
+    expect(sum).toEqual({ amountTotal: 100000, pctTotal: 100, diff: 0, residue: 0, absorbed: null })
     expect(stageScheduleSummary(applicationStageRows(ctx.billings), {}, stageRowKey, 100000).pctTotal).toBe(100)
   })
 

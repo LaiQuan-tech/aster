@@ -6,6 +6,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { formatMoney } from "@/lib/money";
 import { conflictMessageOf } from "@/lib/invoiced-ack";
 import {
+  lookupErrorCode,
   type Subcontract,
   type SubcontractsResponse,
   type BillingScheduleExt,
@@ -38,8 +39,9 @@ export const STATUS_ERRORS: Record<string, string> = {
   already_deleted: "這份合約／報價單已經被作廢或刪除，請重新整理後再操作。",
   reason_required: "這個動作要填理由，請填寫後再存。",
   already_received: "這期已經登記入帳過了（可能別人剛存過），請重新整理確認。",
-  // 比對是子字串、依序比：received 要排在 already_received 後面。
   received: "這期已入帳，金額與 % 已凍結、也不能移除；要改請先到下方「分期請款期程」撤銷入帳（要填理由）。",
+  not_received: "這期還沒入帳，不必撤銷入帳；請重新整理確認。",
+  not_invoiced: "這期還沒開票，請重新整理確認。",
   already_invoiced: "這期已經開過發票了（可能別人剛存過），請重新整理確認；要換發票請用發票格旁的「修正」。",
   reorder_unavailable: "系統尚未開通期別拖曳排序（資料庫待更新）：請先把期別順序改回原樣再存，其他修改不受影響。",
   stale_schedule: "期程已被別人改過，請按「還原」重新整理後再改一次。",
@@ -78,9 +80,9 @@ export function humanError(err: unknown, fallback: string): string {
   const conflict = conflictMessageOf(err);
   if (conflict) return conflict;
   const msg = err instanceof Error ? err.message : fallback;
-  for (const [code, text] of Object.entries(STATUS_ERRORS)) {
-    if (msg.includes(code)) return text;
-  }
-  if (msg.includes("code_immutable")) return "專案序號不可變更。";
+  // 錯誤碼完全相同才算（2026-12-10）：子字串比對會讓 not_received 對到 received、*_reason_required 對到 reason_required。
+  const text = lookupErrorCode(err, STATUS_ERRORS, msg);
+  if (text) return text;
+  if (lookupErrorCode(err, { code_immutable: "專案序號不可變更。" }, msg)) return "專案序號不可變更。";
   return msg;
 }

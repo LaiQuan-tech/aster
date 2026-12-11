@@ -94,6 +94,7 @@ import {
   runApplicationSheetSave,
   stageBaseValues,
   stageContractTotal,
+  stageFixedAfterSave,
   stageLocks,
   stageScreenAmount,
   savedHasShares,
@@ -1572,11 +1573,19 @@ export function ApplicationSheet({
     );
   }
   if (editable && stageTotal !== null && stageTotal > 0) {
-    const sum = stageScheduleSummary(stageRowsKept, draft.stageEdits, stageRowKey, stageTotal);
-    if (sum.amountTotal > 0 && sum.diff !== 0) {
+    // 尾差規則同後端：差額由最後一個未請款、未人工指定的期別吸收（存後合計＝未稅），只說哪一列會變多少；吸收不了才說「差」。
+    const sum = stageScheduleSummary(stageRowsKept, draft.stageEdits, stageRowKey, stageTotal, stageFixedAfterSave({ money, contracts, billings }, draft, stageRowsKept));
+    const absorbedRow = sum.absorbed ? stageRowsKept.find((r) => stageRowKey(r) === sum.absorbed!.key) : undefined;
+    if (sum.amountTotal > 0 && sum.absorbed) {
       cells.push(
         <Cell key="stage-sum-hint" col={1} span={16} row={row++} kind="full" testId="sheet-stage-sum-hint" className="text-xs text-amber-800 print:hidden">
-          各期金額合計 {fmtMoney(sum.amountTotal)}（{formatStagePct(sum.pctTotal)}%），與銷售金額（未稅）{fmtMoney(stageTotal)} 差 {fmtMoney(sum.diff)}；存檔後差額會加到最後一期。
+          各期金額合計 {fmtMoney(sum.amountTotal)}（{formatStagePct(sum.pctTotal)}%），與銷售金額（未稅）{fmtMoney(stageTotal)} 相差 {fmtMoney(sum.residue ?? 0)}；存檔後併入第 {absorbedRow?.no ?? sum.absorbed.no} 列，金額由 {fmtMoney(sum.absorbed.from)} 變成 {fmtMoney(sum.absorbed.to)}。
+        </Cell>,
+      );
+    } else if (sum.amountTotal > 0 && sum.diff !== null && sum.diff !== 0) {
+      cells.push(
+        <Cell key="stage-sum-hint" col={1} span={16} row={row++} kind="full" testId="sheet-stage-sum-hint" className="text-xs text-amber-800 print:hidden">
+          各期金額合計 {fmtMoney(sum.amountTotal)}（{formatStagePct(sum.pctTotal)}%），與銷售金額（未稅）{fmtMoney(stageTotal)} 差 {fmtMoney(sum.diff)}；沒有可吸收差額的期別（都已請款或人工指定），存後合計仍不等於未稅。
         </Cell>,
       );
     }

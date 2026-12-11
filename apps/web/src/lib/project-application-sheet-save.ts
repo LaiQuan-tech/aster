@@ -471,6 +471,21 @@ function stageAmountMode(rows: readonly ApplicationStageRow[], draft: Applicatio
 }
 
 /**
+ * 存後不吸收尾差的期別（同後端 computeInstallments：已請款、或存後仍有人工指定金額）。
+ * 金額為主模式下，金額沒凍結的列都改以 % 送出、人工指定會取消 → 可吸收；其餘保留已存的人工指定。
+ */
+export function stageFixedAfterSave(
+  ctx: Pick<SheetSaveContext, "money" | "contracts" | "billings">,
+  draft: ApplicationSheetDraft,
+  rows: readonly ApplicationStageRow[],
+): (row: ApplicationStageRow) => boolean {
+  const total = stageContractTotal(ctx.money, ctx.contracts, draft);
+  const savedTotal = ctx.money?.amountSource === "contract" ? (ctx.money.amountUntaxed ?? null) : null;
+  const mode = stageAmountMode(rows, draft, total, total !== null && total !== savedTotal);
+  return (r) => r.billed || (savedOverrideOf(r, ctx.billings) !== null && !(mode && !stageLocks(r).amount));
+}
+
+/**
  * 存檔前把畫面上看到的金額「釘」進草稿：之後重抓期程時（合約金額可能已先存成新值，後端已依新總額重算各期），
  * 沒動過的期別仍以使用者看到的金額為準換算 %，存後金額＝畫面金額。只用於重新規劃，不回寫未儲存草稿。
  */
@@ -640,6 +655,8 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
     if (mode && total !== null && !locks.amount && !negativeUntouched.has(key) && (amountEdited || (row.exists && savedOverride === null))) {
       // 目標金額：金額格 > % 格反算 > 原金額（只有未稅變了）。
       let target: number | null | "invalid";
+      /** 後端金額是空的、走「已存 % × 新總額」：直接沿用原 %，不反算成多位小數（以後總額再變也不會差出零頭）。 */
+      let keepSavedPct = false;
       if (e.amount !== undefined) target = parseNumber(e.amount, { min: 0 });
       else if (e.percentage !== undefined) {
         const p = parseNumber(e.percentage, { min: 0, max: 100 });
@@ -647,6 +664,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       } else {
         // 原金額；還沒有合約（這次才勾合約書）時後端金額是空的 → 以已存 % × 新總額為準（= 存後後端算出的金額）。
         // 原本直接拿空金額換算，會把已存的 % 清掉（2026-12-10 業主：勾了合約書＋填入帳日卻說「要先有金額或百分比」）。
+        keepSavedPct = row.amount == null && row.percentage != null;
         target = row.amount ?? (row.percentage != null ? amountFromPct(row.percentage, total) : null);
       }
       if (target === "invalid") {
@@ -655,7 +673,7 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
       } else if (target !== null && target > total) {
         out.errors.push({ field: `stage:${key}:amount`, message: `付款階段${label}的金額不能大於銷售金額（未稅）${formatMoney(total)}。` });
       } else {
-        const p = target === null ? null : pctFromAmount(target, total);
+        const p = keepSavedPct ? row.percentage : target === null ? null : pctFromAmount(target, total);
         if (p !== row.percentage) percentage = p;
         // 以金額為主＝不是人工指定：既有的人工指定金額一併取消（金額已由 % 算回）。
         if (savedOverride !== null) amount = null;
@@ -777,11 +795,18 @@ export function stagePlan(ctx: SheetSaveContext, draft: ApplicationSheetDraft): 
   }
   renumberGuildAfterCreated(ctx, payload, out);
   if (applyStageOrder(ctx, draft, rows, payload, out)) scheduleChanged = true;
-  if (scheduleChanged && total !== null && total > 0) {
-    const summary = stageScheduleSummary(rows, draft.stageEdits, stageRowKey, total);
-    if (summary.diff !== null && summary.diff !== 0) {
+  // 這次才勾合約書（原本只有報價單）：後端開始依 % × 總額試算，尾差會讓某一列的金額跟畫面不同——存前講清楚。
+  const pendingContract = draft.orderDocType === "contract" && latestOrderDocument(ctx.contracts)?.docType !== "contract";
+  if ((scheduleChanged || pendingContract) && total !== null && total > 0) {
+    const summary = stageScheduleSummary(rows, draft.stageEdits, stageRowKey, total, stageFixedAfterSave(ctx, draft, rows));
+    if (summary.absorbed) {
+      const row = rows.find((r) => stageRowKey(r) === summary.absorbed!.key);
       out.warnings.push(
-        `付款階段各期金額合計 ${formatMoney(summary.amountTotal)}（${formatStagePct(summary.pctTotal)}%）與銷售金額（未稅）${formatMoney(total)} 差 ${formatMoney(summary.diff)}：存檔後差額會加到最後一期（系統尾差規則）。`,
+        `付款階段各期金額合計 ${formatMoney(summary.amountTotal)}（${formatStagePct(summary.pctTotal)}%）與銷售金額（未稅）${formatMoney(total)} 差 ${formatMoney(summary.residue ?? 0)}：存檔後差額併入${row ? stageLabel(row) : "最後一期"}，金額由 ${formatMoney(summary.absorbed.from)} 變成 ${formatMoney(summary.absorbed.to)}（系統尾差規則）。`,
+      );
+    } else if (summary.diff !== null && summary.diff !== 0) {
+      out.warnings.push(
+        `付款階段各期金額合計 ${formatMoney(summary.amountTotal)}（${formatStagePct(summary.pctTotal)}%）與銷售金額（未稅）${formatMoney(total)} 差 ${formatMoney(summary.diff)}：沒有可吸收差額的期別（都已請款或人工指定），存後合計仍不等於未稅。`,
       );
     }
   }
@@ -1499,29 +1524,29 @@ export async function runApplicationSheetSave(
     const label = `付款階段${inv.label}發票號碼`;
     const id = scheduleOk ? idOf.get(inv.key) : undefined;
     if (!id) {
-      steps.push({ section: "invoice", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${inv.key}:invoiceNo` });
+      steps.push({ section: "invoice", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${stageKeyNow(inv.key)}:invoiceNo` });
       continue;
     }
     if (!contractOk) {
-      steps.push({ section: "invoice", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${inv.key}:invoiceNo` });
+      steps.push({ section: "invoice", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${stageKeyNow(inv.key)}:invoiceNo` });
       continue;
     }
     // 這次存檔沒動期程、也沒改銷售金額時才帶畫面金額比對（有動的話金額本來就會照新期程變）。
     const expectedAmount = !stages.installments && draft.amountUntaxed === null && inv.amount !== undefined ? inv.amount : undefined;
-    if (await attempt("invoice", label, () => api.invoiceBilling(id, inv.invoiceNo, inv.invoicedOn || undefined, expectedAmount).then(() => undefined), `stage:${inv.key}:invoiceNo`)) { dropStageField(inv.key, "invoiceNo"); dropStageField(inv.key, "invoicedOn"); }
+    if (await attempt("invoice", label, () => api.invoiceBilling(id, inv.invoiceNo, inv.invoicedOn || undefined, expectedAmount).then(() => undefined), `stage:${stageKeyNow(inv.key)}:invoiceNo`)) { dropStageField(inv.key, "invoiceNo"); dropStageField(inv.key, "invoicedOn"); }
   }
   for (const rc of stages.receipts) {
     const label = `付款階段${rc.label}入帳日期`;
     const id = scheduleOk ? idOf.get(rc.key) : undefined;
     if (!id) {
-      steps.push({ section: "receipt", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${rc.key}:receivedOn` });
+      steps.push({ section: "receipt", label, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${stageKeyNow(rc.key)}:receivedOn` });
       continue;
     }
     if (!contractOk) {
-      steps.push({ section: "receipt", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${rc.key}:receivedOn` });
+      steps.push({ section: "receipt", label, status: "skipped", message: "銷售金額沒存成，這格未送出（避免用舊金額登記）。", field: `stage:${stageKeyNow(rc.key)}:receivedOn` });
       continue;
     }
-    if (await attempt("receipt", label, () => api.receiveBilling(id, rc.receivedOn).then(() => undefined), `stage:${rc.key}:receivedOn`)) dropStageField(rc.key, "receivedOn");
+    if (await attempt("receipt", label, () => api.receiveBilling(id, rc.receivedOn).then(() => undefined), `stage:${stageKeyNow(rc.key)}:receivedOn`)) dropStageField(rc.key, "receivedOn");
   }
 
   const shareItems = (plan.shares?.items ?? []).filter((i) => !i.beforeSchedule);
@@ -1530,7 +1555,7 @@ export async function runApplicationSheetSave(
     for (const item of shareItems) {
       const id = item.billingId ?? (scheduleOk ? idOf.get(item.key) : undefined);
       if (!id) {
-        steps.push({ section: "shares", label: `付款階段${item.label}獎金分潤`, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${item.key}:shares` });
+        steps.push({ section: "shares", label: `付款階段${item.label}獎金分潤`, status: "skipped", message: "付款階段沒存成，這格未送出。", field: `stage:${stageKeyNow(item.key)}:shares` });
         continue;
       }
       ready.push({
