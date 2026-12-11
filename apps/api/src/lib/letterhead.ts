@@ -6,24 +6,35 @@ import { loadDailyRegularHours } from "../services/daily-regular-hours.js"
  * 報表信頭（公司名稱／地址／電話）——出勤統計表 xlsx（routes/exports.ts）與員工內頁的出勤統計表／薪資明細表
  * （services/employee-statements.ts）共用。
  *
- * 沒有 tenants.branding.address/phone 欄位（目前 schema 只有
- * {logoUrl, primaryColor, appName}），所以地址/電話一律先看 branding、
- * 沒有就退回常數——這是任務指示「沒有地址欄就用常數」的實作。
+ * tenants.branding（jsonb）的 address／phone／fax／taxId 由業主在後台「站台與內部連結」頁設定（2026-12-11）；
+ * 地址沒設定退回 DEFAULT_ADDRESS。電話傳真整行照公司 Excel：「T:{phone} F:{fax}」（沒設定的那半不印）。
  */
 
 export const DEFAULT_COMPANY_NAME = "亞斯特設計顧問有限公司"
-export const DEFAULT_ADDRESS = "新北市三重區新北大道2段260號5樓之2"
+export const DEFAULT_ADDRESS = "新北大道二段260號5樓之2"
 
 interface TenantBranding {
   address?: string
   phone?: string
+  fax?: string
+  taxId?: string
   appName?: string
+}
+
+/** 抬頭第三行「T:{phone} F:{fax}」；兩者都沒有＝""。純函式。 */
+export function phoneFaxLine(phone: string | null | undefined, fax: string | null | undefined): string {
+  const p = (phone ?? "").trim()
+  const f = (fax ?? "").trim()
+  return [p ? `T:${p}` : "", f ? `F:${f}` : ""].filter(Boolean).join(" ")
 }
 
 export interface Letterhead {
   companyName: string
   address: string
+  /** 電話傳真整行（「T:… F:…」）。 */
   phone: string
+  /** 公司統編（備註「發票請打公司統編NO.…」）；沒設定＝""。 */
+  taxId: string
   tz: string
   /** 1 天 ＝ 幾小時（規則 payroll.dailyRegularHours）：彙總區「請假合計(天時)」的換算基準，讀不到＝8。 */
   hoursPerDay: number
@@ -40,7 +51,8 @@ export async function resolveLetterhead(tenantId: string): Promise<Letterhead> {
   return {
     companyName: tenantRes.data?.name || branding.appName || DEFAULT_COMPANY_NAME,
     address: branding.address || DEFAULT_ADDRESS,
-    phone: branding.phone || "",
+    phone: phoneFaxLine(branding.phone, branding.fax),
+    taxId: (branding.taxId ?? "").trim(),
     tz,
     hoursPerDay,
   }

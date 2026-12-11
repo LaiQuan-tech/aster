@@ -5,7 +5,6 @@ import {
   DAY_ROW_START,
   DAY_ROWS,
   allowanceTotal,
-  insuredAdjustmentLine,
   letterheadRows,
   netPay,
   otherDeductionsNote,
@@ -73,9 +72,35 @@ export function excelDayRemark(info: Pick<StatementDayInfo, "label" | "day" | "d
 }
 
 /** 時薪制備註：加班認定（規則 overtime.rounding；沒有規則時用月表帶的說明）＋晚餐規則。不含油資。 */
-export function hourlyStatementNote(data: Pick<StatementData, "rules" | "mealNote" | "attendance">): string {
+export function hourlyStatementNote(data: Pick<StatementData, "rules" | "mealNote" | "attendance"> & { company?: StatementData["company"] }): string {
   const ot = data.rules ? hourlyOvertimeNote(data.rules) : (data.attendance?.hourlyLayout?.note ?? "")
-  return [ot, data.mealNote].filter(Boolean).join("；")
+  // 2026-12-11 業主 Excel：加班認定文字之後接「發票請打公司統編NO.xxxxxxxx」（統編在後台「站台與內部連結」設定；沒設＝不印）。
+  const taxId = data.company?.taxId?.trim()
+  return [ot, data.mealNote, taxId ? `發票請打公司統編NO.${taxId}` : null].filter(Boolean).join("；")
+}
+
+/** 兼職（employees.employment_type）：與 services/employee-shifts.ts isPartTimeType 同一組值（這裡保持純函式、不引 DB 模組）。 */
+function isPartTime(type: string | null | undefined): boolean {
+  return typeof type === "string" && ["parttime", "part_time", "part-time", "兼職"].includes(type.trim().toLowerCase())
+}
+
+/**
+ * 投保薪資列（2026-12-11 業主 Excel）：「115.3.26 投保薪資調整33000 115.4.21 投保薪資調整38200」（民國生效日、舊→新、空格分隔）；
+ * 沒有調整歷程＝「投保薪資 N」；兼職加註「勞健保加保部分工時」。都沒有＝null。純函式。
+ */
+export function excelInsuredLine(
+  salary: StatementData["salary"],
+  employmentType: string | null | undefined,
+): string | null {
+  const adj = [...(salary?.insuredAdjustments ?? [])].sort((a, b) => a.effectiveOn.localeCompare(b.effectiveOn)).slice(-3)
+  const base =
+    adj.length > 0
+      ? adj.map((i) => `${rocDate(i.effectiveOn)} 投保薪資調整${Math.round(i.laborInsuredSalary)}`).join(" ")
+      : salary?.laborInsuredSalary
+        ? `投保薪資 ${salary.laborInsuredSalary.toLocaleString("en-US")}`
+        : null
+  const parts = [base, isPartTime(employmentType) ? "勞健保加保部分工時" : null].filter(Boolean)
+  return parts.length > 0 ? parts.join(" ") : null
 }
 
 /**
@@ -252,9 +277,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   if (money?.hourlyRegularMinutes != null && Math.abs(money.hourlyRegularMinutes - sum.regularMinutes) > 0.5)
     notes.push(`計薪正常工時 ${hours2(money.hourlyRegularMinutes)} 小時（與上表「${labels[0]}」合計不同，以薪資單為準）`)
   const noteText = notes.filter((n): n is string => !!n).join("；")
-  const insuredLine =
-    insuredAdjustmentLine(data.salary?.insuredAdjustments) ??
-    (data.salary?.laborInsuredSalary ? `投保薪資 ${data.salary.laborInsuredSalary.toLocaleString("en-US")}` : null)
+  const insuredLine = excelInsuredLine(data.salary, data.employee.employmentType)
   g.set(H + 2, 0, {
     value: [noteText, insuredLine].filter(Boolean).join("　"),
     colSpan: LAST + 1,
@@ -324,7 +347,11 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   })
   g.thinGrid(E, 0, SUB, LAST)
 
-  const rowCount = SUB + 1
+  // 表尾最後一行（2026-12-11 業主 Excel）：I:J「製表：姓名」。
+  const MAKER = SUB + 1
+  g.set(MAKER, 8, { value: `製表：${name}`, colSpan: 2, align: "left" })
+
+  const rowCount = MAKER + 1
   const rowHeights = Array.from({ length: rowCount }, (_, i) => (i >= DAY_ROW_START && i < T ? 21 : 22.35))
   return {
     kind: "attendance",

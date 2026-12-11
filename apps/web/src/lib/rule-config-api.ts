@@ -121,6 +121,8 @@ export interface RuleConfigExt extends Omit<RuleConfig, "overtime" | "insurance"
     hourlyDailyRounding?: RuleConfigHourlyDailyRounding;
     /** Excel 計算口徑與出勤統計表版型的套用範圍：'hourly'（省略）＝時薪制、'all'＝全部員工。 */
     excelCalcAppliesTo?: "hourly" | "all";
+    /** 出勤統計表「給付日期」＝次月幾日（2026-12-11）；省略＝不顯示。 */
+    payDay?: { hourly?: number; monthly?: number };
   };
   attendance?: RuleConfigAttendance;
   insurance?: RuleConfigInsurance;

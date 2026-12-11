@@ -226,6 +226,14 @@ const PayrollSchema = z.object({
   requireAnomalyAck: z.boolean().optional(),
   hourlyDailyRounding: HourlyDailyRoundingSchema.optional(),
   excelCalcAppliesTo: z.enum(["hourly", "all"]).optional(),
+  // 給付日期 (2026-12-11 業主 Excel 表尾「給付日期」):次月幾日,依員工薪資制度 (hourly=時薪制;monthly=其他制度)。
+  // 省略 (或該制度沒填) = 不顯示 (現行行為)。亞斯特:時薪 5、月薪 10。只影響出勤統計表顯示,不影響計薪。
+  payDay: z
+    .object({
+      hourly: z.number().int().min(1).max(31).optional(),
+      monthly: z.number().int().min(1).max(31).optional(),
+    })
+    .optional(),
 });
 
 // 勞健保投保級距表 (M12,2026-09-23):一組級距含生效日,勞保與健保各一串**由小到大**的
@@ -662,6 +670,22 @@ export function resolveHourlyLunchDeductMode(rules: RuleConfig): "overlap" | "fu
 /** 時薪制員工忽略彈性上班 startFrom 的工時裁切 (省略 → false,現行)。 */
 export function resolveHourlyIgnoreFlexStartCutoff(rules: RuleConfig): boolean {
   return rules.attendance?.hourlyIgnoreFlexStartCutoff === true;
+}
+
+/**
+ * 給付日期 (payroll.payDay):薪資月份 period ('YYYY-MM') 的次月 N 日 ('YYYY-MM-DD';N 超過該月天數 → 月底)。
+ * method='hourly' 讀 payDay.hourly,其他讀 payDay.monthly;沒設定 → null (不顯示,現行行為)。
+ */
+export function resolvePayDate(rules: RuleConfig, period: string, method: string | null | undefined): string | null {
+  const cfg = rules.payroll.payDay;
+  const day = method === "hourly" ? cfg?.hourly : cfg?.monthly;
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!day || !m) return null;
+  const next = new Date(Date.UTC(Number(m[1]), Number(m[2]), 1));
+  const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+  const y = next.getUTCFullYear();
+  const mo = String(next.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${mo}-${String(Math.min(day, last)).padStart(2, "0")}`;
 }
 
 /** Excel 計算口徑的套用範圍 (payroll.excelCalcAppliesTo;省略 → 'hourly' 只有時薪制)。 */

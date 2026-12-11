@@ -14,11 +14,14 @@ import { CollapsibleCard } from "@/components/CollapsibleCard";
 import {
   getBranding,
   saveTenantSettings,
-  type Branding,
+  type Branding as BaseBranding,
   type InternalLink,
   type TenantFeatures,
 } from "@/lib/admin-api";
 import { invalidateBranding } from "@/lib/ess-state";
+
+/** 出勤統計表抬頭／備註欄位（tenants.branding jsonb，2026-12-11；API lib/letterhead.ts 讀）。 */
+type Branding = BaseBranding & { address?: string; phone?: string; fax?: string; taxId?: string };
 
 const DEFAULT_BRANDING: Branding = { appName: "亞斯特設計顧問 數位化系統", primaryColor: "#4f46e5" };
 
@@ -30,7 +33,7 @@ type SitePaths = NonNullable<TenantFeatures["site"]>;
  */
 function cleanBranding(input: Branding): Branding {
   const out: Branding = {};
-  for (const key of ["appName", "primaryColor", "logoUrl"] as const) {
+  for (const key of ["appName", "primaryColor", "logoUrl", "address", "phone", "fax", "taxId"] as const) {
     const value = input[key];
     if (typeof value === "string") out[key] = value;
   }
@@ -136,6 +139,51 @@ export default function CompanySpacePage() {
           <div>
             <label className={labelCls}>管理後台</label>
             <input className={inputCls} value={site?.adminPortalPath ?? "/admin"} readOnly />
+          </div>
+        </div>
+        <h3 className="mt-6 text-sm font-semibold text-gray-800">出勤統計表抬頭與備註</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          印在出勤統計表最上方（地址一行、「T:電話 F:傳真」一行）；統編接在備註「發票請打公司統編NO.」後面。地址留空＝新北大道二段260號5樓之2。
+        </p>
+        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className={labelCls} htmlFor="branding-address">地址</label>
+            <input
+              id="branding-address"
+              className={inputCls}
+              placeholder="新北大道二段260號5樓之2"
+              value={branding.address ?? ""}
+              onChange={(event) => setBranding({ ...branding, address: event.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="branding-phone">電話</label>
+            <input
+              id="branding-phone"
+              className={inputCls}
+              value={branding.phone ?? ""}
+              onChange={(event) => setBranding({ ...branding, phone: event.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="branding-fax">傳真</label>
+            <input
+              id="branding-fax"
+              className={inputCls}
+              value={branding.fax ?? ""}
+              onChange={(event) => setBranding({ ...branding, fax: event.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="branding-tax-id">統編</label>
+            <input
+              id="branding-tax-id"
+              className={inputCls}
+              inputMode="numeric"
+              maxLength={8}
+              value={branding.taxId ?? ""}
+              onChange={(event) => setBranding({ ...branding, taxId: event.target.value.replace(/\D/g, "") })}
+            />
           </div>
         </div>
         <div className="mt-4">

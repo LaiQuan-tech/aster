@@ -141,6 +141,9 @@ interface OvertimeParamsForm {
   excelCalcAppliesTo: "hourly" | "all";
   hourlyLunchFullSpanOnly: boolean;
   hourlyIgnoreFlexStartCutoff: boolean;
+  /** 給付日期＝次月幾日（payroll.payDay）；""＝不顯示（現行）。 */
+  payDayHourly: string;
+  payDayMonthly: string;
 }
 
 const DEFAULT_OT_FORM: OvertimeParamsForm = {
@@ -169,6 +172,8 @@ const DEFAULT_OT_FORM: OvertimeParamsForm = {
   includeAttendanceBonus: false,
   hourlyDailyRoundingEnabled: false,
   excelCalcAppliesTo: "hourly",
+  payDayHourly: "",
+  payDayMonthly: "",
   hourlyLunchFullSpanOnly: false,
   hourlyIgnoreFlexStartCutoff: false,
 };
@@ -231,6 +236,8 @@ function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
     excelCalcAppliesTo: asExtConfig(config).payroll.excelCalcAppliesTo === "all" ? "all" : "hourly",
     hourlyLunchFullSpanOnly: asExtConfig(config).attendance?.hourlyLunchDeductMode === "full_span_only",
     hourlyIgnoreFlexStartCutoff: asExtConfig(config).attendance?.hourlyIgnoreFlexStartCutoff === true,
+    payDayHourly: asExtConfig(config).payroll.payDay?.hourly != null ? String(asExtConfig(config).payroll.payDay?.hourly) : "",
+    payDayMonthly: asExtConfig(config).payroll.payDay?.monthly != null ? String(asExtConfig(config).payroll.payDay?.monthly) : "",
   };
 }
 
@@ -575,6 +582,20 @@ function EffectiveDateFields({
   );
 }
 
+/** 給付日期表單 → payroll.payDay（1–31 才收；兩個都沒有＝undefined，不寫鍵）。 */
+function payDayOf(hourly: string, monthly: string): { hourly?: number; monthly?: number } | undefined {
+  const day = (t: string) => {
+    const n = Number(t.trim());
+    return t.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 31 ? n : undefined;
+  };
+  const out: { hourly?: number; monthly?: number } = {};
+  const h = day(hourly);
+  const m = day(monthly);
+  if (h != null) out.hourly = h;
+  if (m != null) out.monthly = m;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export default function ModuleSettingsPage() {
   const [panel, setPanel] = useState<Panel>("attendance");
   const [ruleConfig, setRuleConfig] = useState<RuleConfigResponse | null>(null);
@@ -845,6 +866,8 @@ export default function ModuleSettingsPage() {
             : undefined,
           // 套用範圍：預設（時薪制）不寫這個鍵；全部員工＝'all'。
           excelCalcAppliesTo: otForm.excelCalcAppliesTo === "all" ? "all" : undefined,
+          // 給付日期（2026-12-11）：兩個都空＝不寫（不顯示，現行）。
+          payDay: payDayOf(otForm.payDayHourly, otForm.payDayMonthly),
           hourlyWageDivisor:
             otForm.hourlyWageDivisor.trim() === "" ? undefined : Number(otForm.hourlyWageDivisor) || undefined,
           requireApprovedSheet: otForm.requireApprovedSheet,
@@ -1519,6 +1542,35 @@ export default function ModuleSettingsPage() {
                           從實際上班卡開始算工時（午休照扣，遲到判斷不變）。不勾＝08:00 前不算工時。
                         </span>
                       </span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-gray-200 p-3">
+                  <p className="text-sm font-medium text-gray-800">出勤統計表「給付日期」</p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    表尾給付日期＝薪資月份的次月幾日（例：11 月薪資、填 5 → 115.12.5）。留空＝不顯示。只影響出勤統計表顯示，不影響計薪。
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-4 text-sm text-gray-700">
+                    <label className="flex items-center gap-2">
+                      時薪制：次月
+                      <input
+                        className="w-16 rounded border border-gray-300 px-2 py-1 text-sm tabular-nums"
+                        inputMode="numeric"
+                        value={otForm.payDayHourly}
+                        onChange={(e) => patchOt({ payDayHourly: e.target.value.replace(/\D/g, "").slice(0, 2) })}
+                      />
+                      日
+                    </label>
+                    <label className="flex items-center gap-2">
+                      月薪制：次月
+                      <input
+                        className="w-16 rounded border border-gray-300 px-2 py-1 text-sm tabular-nums"
+                        inputMode="numeric"
+                        value={otForm.payDayMonthly}
+                        onChange={(e) => patchOt({ payDayMonthly: e.target.value.replace(/\D/g, "").slice(0, 2) })}
+                      />
+                      日
                     </label>
                   </div>
                 </div>

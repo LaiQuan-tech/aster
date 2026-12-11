@@ -1,4 +1,4 @@
-import { nhiEmployeePremium, resolveOvertimeMealBreak, type OvertimeSegment, type RuleConfig } from "@hr/rules"
+import { nhiEmployeePremium, resolveOvertimeMealBreak, resolvePayDate, type OvertimeSegment, type RuleConfig } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { moneyFromPreview, salaryRaiseOf } from "../lib/statements/preview-money.js"
 import { logger } from "../lib/logger.js"
@@ -28,6 +28,7 @@ import { PeriodClosedError, isPeriodClosed } from "./period-lock.js"
 import { buildPayrollInputs, loadRuleConfigFor } from "./payroll-inputs.js"
 import { paysViaMonthlyPayroll } from "./payroll-claims.js"
 import { loadInsuredAdjustmentsForStatement } from "./salary-history.js"
+import { loadEmployeeFeatures, rulesForEmployee } from "./employee-features.js"
 
 /**
  * 員工內頁「出勤統計表／薪資明細表」（2026-10-27 業主：格式要跟公司現行 Excel 一模一樣）的資料彙總。
@@ -147,15 +148,29 @@ async function loadEmployee(
   const hasCompany = await employeesHaveCompany().catch(() => false)
   const { data, error } = await supabaseAdmin
     .from("employees")
-    .select(`id, name, emp_no, hire_date${hasCompany ? ", company_id" : ""}`)
+    .select(`id, name, emp_no, hire_date, employment_type${hasCompany ? ", company_id" : ""}`)
     .eq("tenant_id", tenantId)
     .eq("id", employeeId)
     .maybeSingle()
   if (error) throw new Error(`employee-statements (employee): ${error.message}`)
   if (!data) return null
-  const row = data as unknown as { id: string; name: string; emp_no: string | null; hire_date: string | null; company_id?: string | null }
+  const row = data as unknown as {
+    id: string
+    name: string
+    emp_no: string | null
+    hire_date: string | null
+    employment_type?: string | null
+    company_id?: string | null
+  }
   return {
-    employee: { id: row.id, name: row.name, empNo: row.emp_no ?? null, title: null, hireDate: row.hire_date ?? null },
+    employee: {
+      id: row.id,
+      name: row.name,
+      empNo: row.emp_no ?? null,
+      title: null,
+      hireDate: row.hire_date ?? null,
+      employmentType: row.employment_type ?? null,
+    },
     companyId: row.company_id ?? null,
   }
 }
@@ -172,7 +187,7 @@ async function loadCompany(tenantId: string, companyId: string | null): Promise<
       .maybeSingle()
     if (!error && data?.name) name = data.name as string
   }
-  return { name, address: letterhead.address, phone: letterhead.phone }
+  return { name, address: letterhead.address, phone: letterhead.phone, taxId: letterhead.taxId }
 }
 
 async function loadTitle(tenantId: string, employeeId: string): Promise<string | null> {
@@ -454,6 +469,17 @@ export async function loadStatementData(
   const [calendar, leaveDays] = await extrasPromise
   const payMethodRow = await payMethodPromise
   const payMethod = payMethodRow ?? (finalizedOnly ? null : (rules?.payroll.method ?? null))
+  // 個人加班最低門檻（C5）：出勤統計表備註的加班認定文字照個人值；讀不到＝公司規則。
+  const features = rules ? await safe("features", () => loadEmployeeFeatures(tenantId, employeeId), null, ctx) : null
+  const personalRules = rules ? rulesForEmployee(features, rules) : null
+  // 給付日期（規則 payroll.payDay）：看得到薪資制度才依制度；看不到（會計）只在兩制度同一天時顯示，不洩漏制度。
+  const payDate = !rules
+    ? null
+    : payMethodRow != null || includeMoney
+      ? resolvePayDate(rules, period, payMethod)
+      : resolvePayDate(rules, period, "hourly") === resolvePayDate(rules, period, "monthly")
+        ? resolvePayDate(rules, period, "monthly")
+        : null
   let money: StatementMoney | null = null
   if (includeMoney) {
     money = payslipMoney ?? (!finalizedOnly && attendance?.money ? moneyFromPreview(attendance.money) : null)
@@ -476,11 +502,11 @@ export async function loadStatementData(
     salary,
     leaveNames,
     mealNote: mealNoteFor(rules),
-    payDate: null,
+    payDate,
     insuredSince: null,
     calendar,
     leaveDays,
-    rules,
+    rules: personalRules,
     payMethod,
   }
 }

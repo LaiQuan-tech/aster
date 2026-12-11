@@ -72,6 +72,11 @@ export const tenantSettingsSchema = z.object({
       appName: z.string().trim().min(1).optional(),
       primaryColor: z.string().trim().min(1).optional(),
       logoUrl: z.string().trim().url().optional().or(z.literal("")),
+      // 2026-12-11 出勤統計表抬頭／備註（lib/letterhead.ts）：地址、電話、傳真、統編；""＝清除（地址退回預設）。
+      address: z.string().trim().max(200).optional(),
+      phone: z.string().trim().max(50).optional(),
+      fax: z.string().trim().max(50).optional(),
+      taxId: z.string().trim().regex(/^\d{0,8}$/, "統編為 8 位數字").optional(),
     })
     .optional(),
   features: z

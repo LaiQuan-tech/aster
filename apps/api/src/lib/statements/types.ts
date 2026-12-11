@@ -11,6 +11,8 @@ export interface StatementCompany {
   address: string
   /** 電話傳真整行（例「T:02-xxxx F:02-xxxx」）；沒有設定＝""。 */
   phone: string
+  /** 公司統編（tenants.branding.taxId，2026-12-11）；沒有設定＝""／不帶。 */
+  taxId?: string
 }
 
 export interface StatementEmployee {
@@ -19,6 +21,8 @@ export interface StatementEmployee {
   empNo: string | null
   title: string | null
   hireDate: string | null
+  /** 身分類別（employees.employment_type；兼職＝投保薪資列加註「勞健保加保部分工時」）。舊呼叫端不帶。 */
+  employmentType?: string | null
 }
 
 /**
@@ -147,7 +151,7 @@ export interface StatementData {
   leaveNames: Record<string, string>
   /** 備註列（晚餐規則）；由規則產生。 */
   mealNote: string
-  /** 給付日期（系統目前沒有來源＝null）。 */
+  /** 給付日期（規則 payroll.payDay：次月 N 日，依薪資制度；沒設定＝null）。 */
   payDate: string | null
   /** 加保日（系統目前沒有來源＝null）。 */
   insuredSince: string | null

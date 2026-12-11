@@ -39,6 +39,7 @@ export {
   resolveHourlyIgnoreFlexStartCutoff,
   hourlyAttendanceOptionsEnabled,
   excelCalcAppliesToMethod,
+  resolvePayDate,
   resolveExcelCalcAppliesTo,
   resolveHolidayPricing,
   type DefaultLunch,
