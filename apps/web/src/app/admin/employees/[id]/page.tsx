@@ -38,6 +38,7 @@ import {
   employeeRoleLabel,
   employeeStatusLabel,
   hasUnsavedChanges,
+  minimumMinutesError,
   validateEmployeeForm,
   type EditableEmployee,
   type EmployeeForm,
@@ -756,6 +757,25 @@ export default function EmployeeDetailPage() {
               checked={form.earlyMorningDouble}
               onChange={(checked) => set("earlyMorningDouble", checked)}
             />
+            <div className="py-2">
+              <label htmlFor="emp-ot-minimum" className="block text-sm font-medium text-gray-800">
+                個人加班最低門檻（分鐘）
+              </label>
+              <input
+                id="emp-ot-minimum"
+                className={`${inputCls} mt-1 w-32 tabular-nums`}
+                inputMode="numeric"
+                placeholder="照公司規則"
+                value={form.overtimeMinimumMinutes}
+                onChange={(e) => set("overtimeMinimumMinutes", e.target.value)}
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                例：填 60＝這位員工加班滿 60 分鐘才算加班（取代公司規則的最低分鐘；取整單位照公司）。留空＝照公司規則。改了要重新結算該月出勤才會生效。
+              </p>
+              {minimumMinutesError(form.overtimeMinimumMinutes) && (
+                <p className="mt-1 text-xs text-red-600">{minimumMinutesError(form.overtimeMinimumMinutes)}</p>
+              )}
+            </div>
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"

@@ -65,6 +65,8 @@ const updateSchema = z
         employerPaysInsurance: z.boolean().optional(),
         // 2026-12-11 凌晨 00–06 全額 ×2、取代加班倍率（預設關；services/employee-features.ts applyNightPolicy）。
         earlyMorningDouble: z.boolean().optional(),
+        // 2026-12-11 個人加班最低門檻（分鐘；null＝清除、照公司規則 overtime.rounding.minimumMinutes）。
+        overtimeMinimumMinutes: z.number().int().min(0).max(480).nullable().optional(),
         // 一例一休個人例假／休息日（0＝週日…6＝週六）；null＝清除、回到公司設定（services/day-type.ts）。
         regularLeaveWeekday: z.number().int().min(0).max(6).nullable().optional(),
         restDayWeekday: z.number().int().min(0).max(6).nullable().optional(),

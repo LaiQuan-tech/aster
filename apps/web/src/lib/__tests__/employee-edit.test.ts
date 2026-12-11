@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  parseMinimumMinutes,
+  validateEmployeeForm as validateFormForMin,
   EMPLOYEE_ROLES,
   canGrantGroupFinancialsOf,
   canGrantGroupFinancialsView,
@@ -54,6 +56,7 @@ describe("employeeFormFrom", () => {
       seeGroupFinancials: false,
       employerPaysInsurance: false,
       earlyMorningDouble: false,
+      overtimeMinimumMinutes: "",
     });
   });
 
@@ -229,5 +232,27 @@ describe("凌晨 00–06 全額 ×2（2026-12-11）", () => {
     expect(form.earlyMorningDouble).toBe(true);
     expect(employeePatch(emp, form).features).toBeUndefined();
     expect(employeePatch(emp, { ...form, earlyMorningDouble: false }).features).toEqual({ earlyMorningDouble: false });
+  });
+});
+
+describe("個人加班最低門檻（2026-12-11）", () => {
+  it("預設空白＝照公司規則、不送；填 60 → 送 60；清空 → 送 null", () => {
+    const off = { features: null } as unknown as Parameters<typeof employeeFormFrom>[0];
+    const f0 = employeeFormFrom(off);
+    expect(f0.overtimeMinimumMinutes).toBe("");
+    expect(employeePatch(off, f0).features).toBeUndefined();
+    expect(employeePatch(off, { ...f0, overtimeMinimumMinutes: "60" }).features).toEqual({ overtimeMinimumMinutes: 60 });
+    const on = { features: { overtimeMinimumMinutes: 60 } } as unknown as Parameters<typeof employeeFormFrom>[0];
+    const f1 = employeeFormFrom(on);
+    expect(f1.overtimeMinimumMinutes).toBe("60");
+    expect(employeePatch(on, f1).features).toBeUndefined();
+    expect(employeePatch(on, { ...f1, overtimeMinimumMinutes: "" }).features).toEqual({ overtimeMinimumMinutes: null });
+  });
+  it("驗證：非整數或超過 480 擋下", () => {
+    expect(parseMinimumMinutes("abc")).toBeNull();
+    expect(parseMinimumMinutes("481")).toBeNull();
+    const form = { ...employeeFormFrom({ features: null } as unknown as Parameters<typeof employeeFormFrom>[0]), name: "x" };
+    expect(validateFormForMin({ ...form, overtimeMinimumMinutes: "1.5" })).toMatch("個人加班最低門檻");
+    expect(validateFormForMin({ ...form, overtimeMinimumMinutes: "60" })).toBeNull();
   });
 });

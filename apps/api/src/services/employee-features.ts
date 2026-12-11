@@ -1,4 +1,4 @@
-import type { AttendanceDay, RuleConfig } from "@hr/rules"
+import { resolveOvertimeRounding, type AttendanceDay, type RuleConfig } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { employeesHavePersonalSettings } from "./employee-shifts.js"
 
@@ -12,6 +12,7 @@ import { employeesHavePersonalSettings } from "./employee-shifts.js"
  *   restDayWeekday       個人休息日（同上；null＝未設時：與公司例假日相同→公司休息日，否則→公司例假日那天）。
  *                        兩者的解讀見 services/day-type.ts（2026-10-17 一例一休）。
  *   seeGroupFinancials   可看集團財務（2026-10-26；只對 hr_admin 有效、只有老闆／platform_admin 能改）。
+ *   overtimeMinimumMinutes 個人加班最低門檻（分鐘；取代規則 overtime.rounding.minimumMinutes，見 rulesForEmployee）。
  *   earlyMorningDouble   凌晨 00:00–06:00 全額 ×2、取代加班倍率（2026-12-11，預設關；見 applyNightPolicy）。
  * 未知鍵原樣保留（PATCH 是合併寫入），讀取時只吐出已知鍵。
  */
@@ -35,6 +36,11 @@ export interface EmployeeFeatures {
    * 薪資引擎入口（applyNightPolicy）把平日加班中「凌晨」那段（≤ 當天加班分鐘）從加班分段拿掉、改以加班時薪基數 ×2 計。
    */
   earlyMorningDouble?: boolean
+  /**
+   * 個人加班最低門檻（2026-12-11，分鐘，例 60＝加班滿 60 分鐘才算）；取代規則 overtime.rounding.minimumMinutes。
+   * 沒設定（null／缺）＝照公司規則（現行行為）。結算（settlement）與月表／出勤統計表的加班認定文字都用 rulesForEmployee。
+   */
+  overtimeMinimumMinutes?: number | null
 }
 
 /** 0–6 的整數 → 星期；其他（含字串、小數、null）→ null。純函式。 */
@@ -54,12 +60,29 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
     // 只有開了才帶鍵（沒開＝跟以前一樣的形狀，不影響既有 API 回應）。
     ...(obj.employerPaysInsurance === true ? { employerPaysInsurance: true } : {}),
     ...(obj.earlyMorningDouble === true ? { earlyMorningDouble: true } : {}),
+    ...(asMinimumMinutes(obj.overtimeMinimumMinutes) != null ? { overtimeMinimumMinutes: asMinimumMinutes(obj.overtimeMinimumMinutes) } : {}),
   }
 }
 
 /** 員工有沒有任何一個非預設的個人設定（loadEmployeeFeaturesMap 只收這些人）。純函式。 */
 export function hasAnyEmployeeFeature(f: EmployeeFeatures): boolean {
-  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.earlyMorningDouble === true
+  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.earlyMorningDouble === true || f.overtimeMinimumMinutes != null
+}
+
+/** 個人加班最低門檻：0–480 的整數分鐘；其他（null、字串、小數、負數）→ null（照公司規則）。純函式。 */
+export function asMinimumMinutes(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 480 ? v : null
+}
+
+/**
+ * 員工適用的規則（純函式）：設了個人加班最低門檻 → overtime.rounding.minimumMinutes 換成個人值（取整單位、方向照公司）。
+ * 沒設＝原物件（現行行為）。
+ */
+export function rulesForEmployee(features: EmployeeFeatures | null | undefined, rules: RuleConfig): RuleConfig {
+  const min = features?.overtimeMinimumMinutes
+  if (min == null) return rules
+  const rounding = resolveOvertimeRounding(rules)
+  return { ...rules, overtime: { ...rules.overtime, rounding: { ...rounding, minimumMinutes: min } } }
 }
 
 /** 薪資結構套個人開關（純函式）：employerPaysInsurance → 引擎照算勞健保自付額但不扣。其他原樣。 */

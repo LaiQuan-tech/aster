@@ -43,7 +43,7 @@ import { managerOfEmployee } from "../middleware/scope.js"
 import { settleAttendance } from "./settlement.js"
 import { loadShiftResolver } from "./employee-shifts.js"
 import { asDayTypeOrWorkday, buildDayTypeResolver, DEFAULT_WEEKEND_POLICY, loadDayTypeResolver, REGULAR_LEAVE, type DayTypeResolver } from "./day-type.js"
-import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
+import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeatures, loadEmployeeFeaturesMap, rulesForEmployee, type EmployeeFeatures } from "./employee-features.js"
 import { coveredByRequests, loadApprovedAbsences } from "./absence-cover.js"
 import { tenantBlocksApproveOnUnsettledLeave } from "./leave-settlement.js"
 import { pairPunchesTz, wfhPunchDates } from "./punch-pairing.js"
@@ -2356,6 +2356,8 @@ export interface SheetLayoutContext {
   rules: RuleConfig
   tz: string
   methods?: Map<string, string | null>
+  /** 員工個人開關（個人加班最低門檻 → 備註的加班認定文字）；沒帶＝照公司規則。 */
+  features?: Map<string, EmployeeFeatures>
 }
 
 export async function loadSheetLayoutContext(
@@ -2366,7 +2368,8 @@ export async function loadSheetLayoutContext(
 ): Promise<SheetLayoutContext> {
   const rules = (await loadRuleConfigFor(tenantId, period)).rules
   const tz = await getTenantTimezone(tenantId)
-  if (!includeMoney || employeeIds.length === 0) return { period, rules, tz }
+  const features = employeeIds.length > 0 ? await loadEmployeeFeaturesMap(tenantId, employeeIds).catch(() => undefined) : undefined
+  if (!includeMoney || employeeIds.length === 0) return { period, rules, tz, features }
   const { data, error } = await supabaseAdmin
     .from("salary_structures")
     .select("employee_id, method")
@@ -2375,7 +2378,7 @@ export async function loadSheetLayoutContext(
   if (error) throw new Error(error.message)
   const methods = new Map<string, string | null>()
   for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) methods.set(r.employee_id, r.method)
-  return { period, rules, tz, methods }
+  return { period, rules, tz, methods, features }
 }
 
 async function withHourlyLayout(
@@ -2388,7 +2391,7 @@ async function withHourlyLayout(
   try {
     if (ctx && ctx.period === sheet.period) {
       const method = includeMoney ? ((ctx.methods?.get(sheet.employee_id) ?? null) || ctx.rules.payroll.method) : undefined
-      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, ctx.rules, ctx.tz, method) }
+      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(ctx.features?.get(sheet.employee_id), ctx.rules), ctx.tz, method) }
     }
     const rules = (await loadRuleConfigFor(tenantId, sheet.period)).rules
     let method: string | null | undefined
@@ -2404,7 +2407,9 @@ async function withHourlyLayout(
       method = ((data ?? []) as Array<{ method: string | null }>)[0]?.method ?? rules.payroll.method
     }
     const tz = await getTenantTimezone(tenantId)
-    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rules, tz, method) }
+    // 個人加班最低門檻只影響備註文字：讀不到＝照公司規則，不拖垮版型。
+    const features = await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null)
+    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, rules), tz, method) }
   } catch (err) {
     logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: hourly layout unavailable")
     return view

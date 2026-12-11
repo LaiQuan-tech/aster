@@ -33,7 +33,7 @@ import { loadDayTypeResolver } from "./day-type.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { assertDateRangeOpen } from "./period-lock.js"
 import { loadShiftResolver } from "./employee-shifts.js"
-import { earlyMorningMinutesOfPairs, loadEmployeeFeaturesMap } from "./employee-features.js"
+import { earlyMorningMinutesOfPairs, loadEmployeeFeaturesMap, rulesForEmployee } from "./employee-features.js"
 import { specialDayLabel } from "./special-leave-days.js"
 import { coveredMinutesOn, loadApprovedAbsences } from "./absence-cover.js"
 import { dinnerPunchByDate, effectiveDinnerTaken, pairPunchesTz, type PairedDay } from "./punch-pairing.js"
@@ -844,7 +844,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   const dailyCap = resolveOvertimeDailyCapMinutes(rules)
   // 時薪制出勤口徑（2026-12-11）：選項沒開＝空集合，以下 hourlyPay 一律 false。
   const hourlyEmpIds = await loadHourlyEmployeeIds(tenantId, rules, employeeId ? [employeeId] : undefined)
-  // 員工個人開關（employees.features）：凌晨 ×2（earlyMorningDouble）要在結算記下凌晨分鐘（anomaly.flags）。
+  // 員工個人開關（employees.features）：凌晨 ×2 要記凌晨分鐘（anomaly.flags）、個人加班最低門檻換規則。
   const featuresByEmp = await loadEmployeeFeaturesMap(tenantId, employeeId ? [employeeId] : undefined)
   // W9：加班起算基準（法定 8 小時 vs 班表淨工時）。規則依「結算的是哪個月」選版，
   // 所以改成 'shift' 只對新版生效日之後的月份生效（重跑舊月份仍用當時的設定）。
@@ -1086,7 +1086,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     const punchedPairs = !!day && day.pairs.length > 0
     const ptoWork = punchedPairs && (leave?.breakdown[PTO_LEAVE_CODE] ?? 0) >= dayRegularMinutes
     const dinner = effectiveDinnerTaken(dinnerByKey.get(key), punchDinnerByKey.get(key))
-    const result = computeAttendanceDay(day?.pairs ?? [], shift, rules, {
+    // 個人加班最低門檻（employees.features.overtimeMinimumMinutes，2026-12-11）：設了才換規則，沒設＝公司規則。
+    const result = computeAttendanceDay(day?.pairs ?? [], shift, rulesForEmployee(featuresByEmp.get(empId), rules), {
       date: workDate,
       dayType,
       regularMinutes: dayRegularMinutes,

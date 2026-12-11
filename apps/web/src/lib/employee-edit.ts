@@ -23,6 +23,8 @@ export interface EmployeeFeatureFlags {
   employerPaysInsurance?: boolean;
   /** 凌晨 00–06 全額 ×2、取代加班倍率（2026-12-11，預設關）。 */
   earlyMorningDouble?: boolean;
+  /** 個人加班最低門檻（分鐘；null＝照公司規則）。 */
+  overtimeMinimumMinutes?: number | null;
 }
 
 /** 內頁需要的員工欄位（Employee 的子集；features 多認 seeGroupFinancials，舊 API 沒有就當 false）。 */
@@ -53,6 +55,8 @@ export interface EmployeeForm {
   seeGroupFinancials: boolean;
   employerPaysInsurance: boolean;
   earlyMorningDouble: boolean;
+  /** 個人加班最低門檻（分鐘）；""＝照公司規則。 */
+  overtimeMinimumMinutes: string;
 }
 
 /** PATCH /employees/:id 的 body（同 admin-api updateEmployee 的參數，features 多一個鍵）。 */
@@ -87,7 +91,28 @@ export function employeeFormFrom(employee: EditableEmployee): EmployeeForm {
     seeGroupFinancials: employee.features?.seeGroupFinancials === true,
     employerPaysInsurance: (employee.features as EmployeeFeatureFlags | null | undefined)?.employerPaysInsurance === true,
     earlyMorningDouble: (employee.features as EmployeeFeatureFlags | null | undefined)?.earlyMorningDouble === true,
+    overtimeMinimumMinutes: minimumMinutesText((employee.features as EmployeeFeatureFlags | null | undefined)?.overtimeMinimumMinutes),
   };
+}
+
+/** 個人加班最低門檻 → 表單字串（沒設＝""）。 */
+function minimumMinutesText(v: number | null | undefined): string {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? String(v) : "";
+}
+
+/** 表單字串 → 個人加班最低門檻（空白＝null 照公司規則；非 0–480 整數＝null，畫面另有檢查）。 */
+export function parseMinimumMinutes(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return n <= 480 ? n : null;
+}
+
+/** 個人加班最低門檻欄位錯誤訊息；沒問題＝null。 */
+export function minimumMinutesError(text: string): string | null {
+  const t = text.trim();
+  if (t === "") return null;
+  return parseMinimumMinutes(t) == null ? "請填 0–480 的整數分鐘，或留空照公司規則" : null;
 }
 
 /** 空字串（去頭尾空白後）→ null。 */
@@ -123,6 +148,9 @@ export function employeePatch(employee: EditableEmployee, form: EmployeeForm): E
   if (form.seeGroupFinancials !== base.seeGroupFinancials) features.seeGroupFinancials = form.seeGroupFinancials;
   if (form.employerPaysInsurance !== base.employerPaysInsurance) features.employerPaysInsurance = form.employerPaysInsurance;
   if (form.earlyMorningDouble !== base.earlyMorningDouble) features.earlyMorningDouble = form.earlyMorningDouble;
+  if (form.overtimeMinimumMinutes.trim() !== base.overtimeMinimumMinutes) {
+    features.overtimeMinimumMinutes = parseMinimumMinutes(form.overtimeMinimumMinutes);
+  }
   if (Object.keys(features).length > 0) patch.features = features;
 
   return patch;
@@ -142,6 +170,8 @@ export function hasUnsavedChanges(
 export function validateEmployeeForm(form: EmployeeForm): string | null {
   if (!form.name.trim()) return "姓名不可空白";
   if (form.hireDate && form.terminatedAt && form.terminatedAt < form.hireDate) return "離職日不能早於到職日";
+  const minErr = minimumMinutesError(form.overtimeMinimumMinutes ?? "");
+  if (minErr) return `個人加班最低門檻：${minErr}`;
   return null;
 }
 
