@@ -409,6 +409,11 @@ export interface PayslipBreakdown {
   /** 請假扣款 (正值) = Σ 請假分鐘 ÷ 60 × 時薪 × deductRate。 */
   leaveDeduction: number;
   /**
+   * 時薪制給薪假工資 (2026-12-11):Σ 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate),已含在 gross。
+   * 只有時薪制且本期有給薪假時才帶;省略 = 0。
+   */
+  hourlyLeavePay?: number;
+  /**
    * 遲到早退扣款 (正值) = Σ(遲到 + 早退分鐘) ÷ 60 × 時薪;
    * 僅 rules.leave_deduction.lateEarly.enabled 時計,否則 0。
    */

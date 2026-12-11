@@ -32,9 +32,24 @@
  *     parental_leave_whole_days（見 checkParentalWholeDays）；既有非整日紀錄不改，只在簽核卡標「單位不合規」。
  *   • 婚假：勞工請假規則第 2 條，2026-10-01 起 14 日（之前 8 日），依請假起日判斷。系統沒有「每次結婚」的事件資料，
  *     以曆年累計近似。
+ *   • 喪假（2026-12-11）：勞工請假規則第 3 條依親屬關係分三項假別（bereavement_8／_6／_3，見 API
+ *     services/statutory-leave-presets.ts）：父母、養父母、繼父母、配偶 8 日；祖父母、子女、配偶之父母 6 日；
+ *     曾祖父母、兄弟姊妹、配偶之祖父母 3 日。法定是「每次喪事」，系統沒有事件資料 → 以曆年累計近似（同年兩次喪事會超過，只提示）。
+ *     名稱判斷：含「喪假」→ 名稱含 曾祖／兄弟／姊妹／姐妹 或「3日」→ 3 日；含 祖父母／子女／配偶之父母 或「6日」→ 6 日；其他 → 8 日。
+ *   • 產檢假（性平法第 15 條）7 日、陪產檢及陪產假 7 日（2026-12-02 修正公布改 14 日，施行日未定，未改）。
+ *     公假、公傷病假依實際需要、產假 8 週依曆連續計算 → 不設額度。
  */
 
-export type StatutoryCapKind = "personal" | "family_care" | "parental" | "marriage"
+export type StatutoryCapKind =
+  | "personal"
+  | "family_care"
+  | "parental"
+  | "marriage"
+  | "bereavement_8"
+  | "bereavement_6"
+  | "bereavement_3"
+  | "prenatal"
+  | "paternity"
 
 export const PERSONAL_LEAVE_DAYS = 14
 export const FAMILY_CARE_LEAVE_DAYS = 7
@@ -44,11 +59,23 @@ export const PARENTAL_LEAVE_2027_FROM = "2027-01-01"
 export const MARRIAGE_LEAVE_DAYS_OLD = 8
 export const MARRIAGE_LEAVE_DAYS_NEW = 14
 export const MARRIAGE_LEAVE_NEW_FROM = "2026-10-01"
+export const PRENATAL_LEAVE_DAYS = 7
+export const PATERNITY_LEAVE_DAYS = 7
 
 export const PARENTAL_LEAVE_WHOLE_DAYS = "parental_leave_whole_days"
 export const PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE = "育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）"
 
-const KINDS: ReadonlySet<string> = new Set(["personal", "family_care", "parental", "marriage"])
+const KINDS: ReadonlySet<string> = new Set([
+  "personal",
+  "family_care",
+  "parental",
+  "marriage",
+  "bereavement_8",
+  "bereavement_6",
+  "bereavement_3",
+  "prenatal",
+  "paternity",
+])
 
 /** 假別 → 法定額度種類；不是這四種 → null（規則見檔頭「假別判斷」）。 */
 export function statutoryCapKindOf(
@@ -67,6 +94,15 @@ export function statutoryCapKindOf(
   if (/^事假/.test(name) || /^personal(_leave)?$/i.test(code)) return "personal"
   if (/育嬰|育兒/.test(name) || /^(parental|childcare)(_leave)?$/i.test(code)) return "parental"
   if (/婚假/.test(name) || /^marriage(_leave)?$/i.test(code)) return "marriage"
+  const bereavementCode = /^bereavement_([863])$/i.exec(code)
+  if (bereavementCode) return `bereavement_${bereavementCode[1]}` as StatutoryCapKind
+  if (/喪假/.test(name)) {
+    if (/曾祖|兄弟|姊妹|姐妹|(^|[^0-9])3日|三日/.test(name)) return "bereavement_3"
+    if (/祖父母|子女|配偶之父母|(^|[^0-9])6日|六日/.test(name)) return "bereavement_6"
+    return "bereavement_8"
+  }
+  if (/陪產/.test(name) || /^paternity(_leave)?$/i.test(code)) return "paternity"
+  if (/^產檢/.test(name) || /^prenatal(_leave)?$/i.test(code)) return "prenatal"
   return null
 }
 
@@ -102,6 +138,16 @@ export function statutoryCapDays(kind: StatutoryCapKind, dateKey: string): numbe
       return dateKey >= PARENTAL_LEAVE_2027_FROM ? PARENTAL_LEAVE_DAYS_2027 : PARENTAL_LEAVE_DAYS_BY_DAY
     case "marriage":
       return dateKey >= MARRIAGE_LEAVE_NEW_FROM ? MARRIAGE_LEAVE_DAYS_NEW : MARRIAGE_LEAVE_DAYS_OLD
+    case "bereavement_8":
+      return 8
+    case "bereavement_6":
+      return 6
+    case "bereavement_3":
+      return 3
+    case "prenatal":
+      return PRENATAL_LEAVE_DAYS
+    case "paternity":
+      return PATERNITY_LEAVE_DAYS
   }
 }
 
@@ -116,6 +162,14 @@ export function statutoryCapLabel(kind: StatutoryCapKind, dateKey: string): stri
       return dateKey >= PARENTAL_LEAVE_2027_FROM ? "育兒假 60 日" : "以日申請上限 30 日"
     case "marriage":
       return `法定婚假 ${statutoryCapDays("marriage", dateKey)} 日`
+    case "bereavement_8":
+    case "bereavement_6":
+    case "bereavement_3":
+      return `法定喪假 ${statutoryCapDays(kind, dateKey)} 日（依親屬關係）`
+    case "prenatal":
+      return `法定產檢假 ${PRENATAL_LEAVE_DAYS} 日`
+    case "paternity":
+      return `法定陪產檢及陪產假 ${PATERNITY_LEAVE_DAYS} 日`
   }
 }
 

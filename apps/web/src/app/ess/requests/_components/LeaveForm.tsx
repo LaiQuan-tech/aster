@@ -45,6 +45,7 @@ import {
 import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, type FormCommonProps } from "./form-shared";
 import { useLeaveCalendar } from "./use-leave-calendar";
 import { specialDayHint, useMySpecialDays } from "./use-my-special-days";
+import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryLeaveHint } from "@/lib/statutory-leave-hints";
 
 type DateMode = "single" | "range";
 
@@ -142,6 +143,9 @@ export function LeaveForm({
 
   const selectedType = leaveTypes?.find((lt) => lt.id === leaveTypeId) ?? null;
   const requiresAttachment = selectedType?.requiresAttachment === true;
+  // 法定假別說明（2026-12-11）：可請幾日、給不給薪、要附什麼證明；喪假另列三項親屬關係對照。
+  const legalHint = statutoryLeaveHint(selectedType);
+  const isBereavement = isBereavementLeaveType(selectedType);
   // 餘額桶依到職週年切期間，所以要用「申請起日」去找桶（後端扣假也看起日＝最早的那天），跨週年期的單才算得對。
   const bucketDate = isRange ? (list.segments[0]?.date ?? dayDates[0] ?? startDate) : startDate;
   // 有額度的假別（桶 entitled＋deferred > 0）才有剩餘；不限額（沒有桶／entitled=0 的記帳桶，如事假）→ null、不擋。
@@ -292,6 +296,20 @@ export function LeaveForm({
               </option>
             ))}
           </Select>
+        )}
+        {legalHint && (
+          <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900" role="note">
+            {legalHint.text}
+            {requiresAttachment && legalHint.proof ? `需上傳證明：${legalHint.proof}。` : ""}
+          </p>
+        )}
+        {isBereavement && (
+          <ul className="mt-2 space-y-0.5 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700" aria-label="喪假親屬關係對照">
+            <li className="font-medium">喪假依親屬關係選對應的項目：</li>
+            {BEREAVEMENT_RELATIONS.map((r) => (
+              <li key={r.days}>{`${r.relations}：${r.days} 日`}</li>
+            ))}
+          </ul>
         )}
       </Field>
 
@@ -522,7 +540,7 @@ export function LeaveForm({
         // 這個 hint 會取代預設說明（不是疊加），畫面上只出現這一句。
         hint={
           requiresAttachment
-            ? "此假別需附憑證（例如診所收據）；最多 3 個，照片會自動壓縮，PDF 單檔 3 MB"
+            ? `此假別需附憑證（例如${legalHint?.proof ?? "診所收據"}）；最多 3 個，照片會自動壓縮，PDF 單檔 3 MB`
             : "例如診斷證明、行程截圖；最多 3 個，照片會自動壓縮"
         }
         error={localError === "此假別需要附上憑證" ? localError : undefined}

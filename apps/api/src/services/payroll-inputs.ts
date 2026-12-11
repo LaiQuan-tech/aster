@@ -20,6 +20,7 @@ import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
 import { loadAdjustmentsByEmployee } from "./payroll-adjustments.js"
 import { loadFixedAllowancesByEmployee } from "./fixed-allowances.js"
 import { leaveDeductRate, loadLeaveTypes } from "./settlement.js"
+import { deductRatesForEmployee, isMaternityLeaveType } from "./statutory-leave-presets.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
@@ -383,6 +384,11 @@ export interface PayrollInputs {
   salaryByEmployee: Map<string, SalaryRow>
   /** 假別 code → deduct rate. */
   deductRateByCode: Map<string, number>
+  /**
+   * 逐人覆寫的假別扣薪比例（2026-12-11 勞基法 §50）：年資未滿 6 個月的員工，產假／流產假改成減半（0.5）。
+   * 只收需要覆寫的人；沒有的人用 deductRateByCode。
+   */
+  deductRateByEmployee?: Map<string, Map<string, number>>
   /** 健保眷屬人數：有直接輸入值（employees.nhi_dependents_override）用它，否則明細 insured=true 的筆數。 */
   dependentsByEmployee: Map<string, number>
   /** 本期加在實發的非所得項：已核銷實報實銷 ＋ 預支差額為正（公司補給員工）。 */
@@ -461,6 +467,7 @@ export async function loadPayrollInputs(
   // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
   // （NULL 時 paid→0、unpaid→1）。
   const deductRateByCode = await loadDeductRateByCode(tenantId)
+  const deductRateByEmployee = await loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateByCode)
 
   // --- 健保眷屬人數（僅計 insured = true）--------------------------------
   // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
@@ -560,12 +567,48 @@ export async function loadPayrollInputs(
     ruleConfigVersion: version,
     salaryByEmployee,
     deductRateByCode,
+    deductRateByEmployee,
     dependentsByEmployee,
     expensesByEmployee,
     allowancesByEmployee,
     advanceRecoveryByEmployee,
     adjustmentsByEmployee,
   }
+}
+
+/**
+ * 產假／流產假年資未滿 6 個月減半（勞基法 §50；services/statutory-leave-presets.ts）。
+ * 租戶沒有產假類假別 → 不查員工、回空 Map。hire_date 讀不到（欄位缺、沒填）→ 不減半。
+ */
+async function loadMaternityDeductOverrides(
+  tenantId: string,
+  period: string,
+  scopeIds: string[],
+  deductRateByCode: Map<string, number>,
+): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>()
+  const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select("code, name").eq("tenant_id", tenantId)
+  if (ltErr) throw new Error(`loadPayrollInputs (maternity leave types): ${ltErr.message}`)
+  const maternityCodes = new Set(
+    ((ltData ?? []) as Array<{ code: string; name: string }>).filter((t) => isMaternityLeaveType(t)).map((t) => t.code),
+  )
+  if (maternityCodes.size === 0 || scopeIds.length === 0) return out
+  const { data: empData, error: empErr } = await supabaseAdmin
+    .from("employees")
+    .select("id, hire_date")
+    .eq("tenant_id", tenantId)
+    .in("id", scopeIds)
+  if (empErr) {
+    if (isMissingColumnError(empErr)) return out
+    throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
+  }
+  const [y, m] = period.split("-").map(Number)
+  const lastDay = `${period}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, "0")}`
+  for (const e of (empData ?? []) as Array<{ id: string; hire_date: string | null }>) {
+    const rates = deductRatesForEmployee(deductRateByCode, maternityCodes, e.hire_date, lastDay)
+    if (rates !== deductRateByCode) out.set(e.id, rates)
+  }
+  return out
 }
 
 /** One employee's engine-ready inputs (the attendance-sheet money preview). */
@@ -608,7 +651,7 @@ export async function buildPayrollInputs(
           batch.advanceRecoveryByEmployee.get(employeeId) ?? 0,
         )
       : null,
-    deductRateByCode: batch.deductRateByCode,
+    deductRateByCode: batch.deductRateByEmployee?.get(employeeId) ?? batch.deductRateByCode,
     expenses: batch.expensesByEmployee.get(employeeId) ?? 0,
     allowances: batch.allowancesByEmployee.get(employeeId) ?? 0,
     adjustments: batch.adjustmentsByEmployee.get(employeeId) ?? [],

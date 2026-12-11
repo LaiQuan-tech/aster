@@ -243,7 +243,8 @@ payrollRouter.post(
       const daysByEmployee = new Map<string, AttendanceDay[]>()
       for (const row of adData) {
         const arr = daysByEmployee.get(row.employee_id)
-        const day = toAttendanceDay(row, deductRateByCode)
+        // 產假／流產假年資未滿 6 個月減半（勞基法 §50）：逐人覆寫的比例優先。
+        const day = toAttendanceDay(row, inputs.deductRateByEmployee?.get(row.employee_id) ?? deductRateByCode)
         if (arr) arr.push(day)
         else daysByEmployee.set(row.employee_id, [day])
       }

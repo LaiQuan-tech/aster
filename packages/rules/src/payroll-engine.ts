@@ -628,8 +628,30 @@ export function computePayslip(
   const lines: PayslipLine[] = raise
     ? [{ label: baseLabel, amount: raise.prevBase }, { label: "調薪差額", amount: raise.diff }]
     : [{ label: baseLabel, amount: base }];
+  // 時薪制給薪假工資 (2026-12-11 法定假別):時薪制本俸只付實際工時,請假那段從未付過。給薪假 (特休、婚喪、公假、
+  // 公傷病、產檢、陪產…) 依法工資照給、病假／生理假減半 → 加發 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate);
+  // 不給薪 (deductRate 1) 加 0。monthlyOnly (無薪特殊假日) 不算。月薪制／日薪制不變。
+  let hourlyLeaveRaw = 0;
+  const hourlyLeaveByCode = new Map<string, number>();
+  for (const day of isHourly ? days : []) {
+    for (const leave of day.leaves ?? []) {
+      if (leave.monthlyOnly) continue;
+      const amount = (leave.minutes / 60) * hourlyWage * Math.max(0, 1 - leave.deductRate);
+      if (amount <= 0) continue;
+      hourlyLeaveRaw += amount;
+      hourlyLeaveByCode.set(leave.code, (hourlyLeaveByCode.get(leave.code) ?? 0) + amount);
+    }
+  }
+  const hourlyLeavePay = round(hourlyLeaveRaw);
+
   if (overtimePay !== 0) lines.push({ label: "加班費", amount: overtimePay });
   if (nightPay !== 0) lines.push({ label: "夜間加給", amount: nightPay });
+  if (hourlyLeavePay !== 0) {
+    const start = lines.length;
+    for (const [code, amount] of hourlyLeaveByCode) lines.push({ label: `給薪假工資(${code})`, amount: round(amount) });
+    const drift = round(hourlyLeavePay - lines.slice(start).reduce((acc, l) => acc + l.amount, 0));
+    if (drift !== 0) lines[lines.length - 1]!.amount = round(lines[lines.length - 1]!.amount + drift);
+  }
   // 全勤以「基準 − 扣款」兩條呈現,淨額即 attendanceBonus,且 lines 加總 = gross。
   lines.push({ label: "全勤獎金(基準)", amount: bonusBase });
   if (attendanceDeduction !== 0) {
@@ -693,7 +715,7 @@ export function computePayslip(
   }
 
   const gross = round(
-    base + overtimePay + nightPay + attendanceBonus + allowancesTotal + adjustmentEarnings + fixedTaxable,
+    base + overtimePay + nightPay + hourlyLeavePay + attendanceBonus + allowancesTotal + adjustmentEarnings + fixedTaxable,
   );
 
   // --- 請假扣款 / 遲到早退扣款 (扣項,不動 gross) ---------------------------
@@ -825,6 +847,8 @@ export function computePayslip(
       : {}),
     overtimePay,
     nightPay,
+    // 時薪制有給薪假才帶 (2026-12-11);沒有 = 不帶,輸出與以前相同。
+    ...(hourlyLeavePay !== 0 ? { hourlyLeavePay } : {}),
     attendanceBonus,
     attendanceDeduction,
     allowances: allowancesTotal,

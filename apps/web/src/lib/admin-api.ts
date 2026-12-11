@@ -889,6 +889,42 @@ export function deleteLeaveType(id: string) {
   return apiFetch<{ id: string }>(`/leave-types/${id}`, { method: "DELETE" });
 }
 
+/** 一鍵補齊法定假別（2026-12-11；API services/statutory-leave-presets.ts）。 */
+export interface StatutoryPresetItem {
+  code: string;
+  name: string;
+  deductRate: number;
+  paid: boolean;
+  special: boolean;
+  requiresAttachment: boolean;
+  rule: string;
+  law: string;
+  /** 已存在的假別（不新增、不覆寫）；null＝確認後會新增。 */
+  existing: { id: string; code: string; name: string } | null;
+}
+
+export interface DeductRateIssue {
+  id: string;
+  code: string;
+  name: string;
+  current: number;
+  expected: number;
+  law: string;
+}
+
+export function getStatutoryLeavePresets() {
+  return apiFetch<{ items: StatutoryPresetItem[]; toAdd: string[]; deductRateIssues: DeductRateIssue[] }>(
+    "/leave-types/statutory-presets",
+  );
+}
+
+export function applyStatutoryLeavePresets(codes: string[]) {
+  return apiFetch<{ created: Array<{ id: string; code: string; name: string }> }>("/leave-types/statutory-presets", {
+    method: "POST",
+    body: JSON.stringify({ codes }),
+  });
+}
+
 /* ------------------------------------------------------------- org-chart --- */
 
 export interface OrgNode {

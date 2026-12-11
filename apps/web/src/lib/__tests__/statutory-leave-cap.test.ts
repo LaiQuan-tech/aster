@@ -125,3 +125,21 @@ describe("假別辨識（statutoryKind 優先、名稱 fallback）與班別整�
     expect(isWholeDayLeave({ hours: 8, segments: [{ hours: 8 }] }, 9)).toBe(false);
   });
 });
+
+describe("法定額度（2026-12-11）：喪假依親屬關係、產檢、陪產", () => {
+  it("喪假三項依 code／名稱判斷，超過只提示", () => {
+    expect(statutoryCapKindOf({ code: "bereavement_8", name: "喪假（父母、養父母、繼父母、配偶）" })).toBe("bereavement_8");
+    expect(statutoryCapKindOf({ code: "x", name: "喪假(曾祖父母)" })).toBe("bereavement_3");
+    expect(statutoryCapKindOf({ code: "x", name: "喪假(子女)" })).toBe("bereavement_6");
+    expect(statutoryCapKindOf({ code: "prenatal", name: "產檢假" })).toBe("prenatal");
+    expect(statutoryCapKindOf({ code: "paternity", name: "陪產檢及陪產假" })).toBe("paternity");
+    expect(statutoryCapLabel("bereavement_3", "2026-12-01")).toBe("法定喪假 3 日（依親屬關係）");
+    expect(statutoryOverText("paternity", "2026-12-01")).toContain("法定陪產檢及陪產假 7 日");
+  });
+
+  it("沒有額度桶 → 以法定日數算剩餘", () => {
+    const types = [{ id: "b6", code: "bereavement_6", name: "喪假（祖父母、子女、配偶之父母／養父母／繼父母）" }];
+    const q = statutoryQuotaFor([], types, "b6", "2026-12-01", 8);
+    expect(q).toMatchObject({ kind: "bereavement_6", capHours: 48, usedHours: 0, remainingHours: 48 });
+  });
+});

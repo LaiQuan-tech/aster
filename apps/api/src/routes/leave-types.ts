@@ -6,6 +6,12 @@ import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { catalogCode } from "../services/catalog-code.js"
 import { inferStatutoryKind, leaveTypesHaveStatutoryKind } from "../services/menstrual-leave.js"
+import {
+  auditDeductRates,
+  planStatutoryPresets,
+  presetRowsToInsert,
+  type ExistingLeaveTypeLike,
+} from "../services/statutory-leave-presets.js"
 
 export const leaveTypesRouter = Router()
 
@@ -148,6 +154,80 @@ leaveTypesRouter.post(
         return
       }
       res.status(201).json({ id: data.id })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ─── 一鍵補齊法定假別（2026-12-11；services/statutory-leave-presets.ts）────────────────
+// GET 預覽：列出每個法定假別是「已存在」還是「將新增」，以及既有假別扣薪比例與法定不符的清單（只回報不改）。
+// POST 寫入：只新增 body.codes 裡、且目前仍不存在的；已存在的 code／名稱一律不覆寫。可重按（冪等）。
+
+async function loadExistingLeaveTypes(tenantId: string): Promise<ExistingLeaveTypeLike[]> {
+  const { data, error } = await supabaseAdmin
+    .from("leave_types")
+    .select("id, code, name, paid, deduct_rate")
+    .eq("tenant_id", tenantId)
+  if (error) throw new Error(`leave-types statutory presets (load): ${error.message}`)
+  return (data ?? []) as ExistingLeaveTypeLike[]
+}
+
+leaveTypesRouter.get(
+  "/leave-types/statutory-presets",
+  requireAuth,
+  requireTenant,
+  requireHrAdmin,
+  async (_req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    try {
+      const existing = await loadExistingLeaveTypes(tenantId)
+      const items = planStatutoryPresets(existing)
+      res.status(200).json({
+        items,
+        toAdd: items.filter((i) => i.existing == null).map((i) => i.code),
+        deductRateIssues: auditDeductRates(existing),
+      })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+const presetApplySchema = z.object({
+  /** 業主在預覽確認的 code 清單；省略＝全部缺的。 */
+  codes: z.array(z.string().trim().min(1)).max(50).optional(),
+})
+
+leaveTypesRouter.post(
+  "/leave-types/statutory-presets",
+  requireAuth,
+  requireTenant,
+  requireHrAdmin,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = presetApplySchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const existing = await loadExistingLeaveTypes(tenantId)
+      const rows = presetRowsToInsert(tenantId, existing, parsed.data.codes, await leaveTypesHaveStatutoryKind())
+      if (rows.length === 0) {
+        res.status(200).json({ created: [] })
+        return
+      }
+      // ignoreDuplicates：同時按兩次時，後到的那筆遇到 (tenant_id, code) 已存在就略過，不覆寫。
+      const { data, error } = await supabaseAdmin
+        .from("leave_types")
+        .upsert(rows, { onConflict: "tenant_id,code", ignoreDuplicates: true })
+        .select("id, code, name")
+      if (error) {
+        next(new Error(`POST /leave-types/statutory-presets: ${error.message}`))
+        return
+      }
+      res.status(201).json({ created: data ?? [] })
     } catch (err) {
       next(err)
     }

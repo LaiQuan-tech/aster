@@ -74,6 +74,16 @@ export function unlimitedLabel(type: Pick<LeaveType, "code" | "name"> & { statut
       return "依法：以日申請，2026 年上限 30 日、2027 起育兒假 60 日，超過只提示不擋";
     case "marriage":
       return "依法：14 日（2026-10-01 起；之前 8 日），超過只提示不擋";
+    case "bereavement_8":
+      return "依法：父母、養父母、繼父母、配偶喪亡 8 日，工資照給，超過只提示不擋";
+    case "bereavement_6":
+      return "依法：祖父母、子女、配偶之父母喪亡 6 日，工資照給，超過只提示不擋";
+    case "bereavement_3":
+      return "依法：曾祖父母、兄弟姊妹、配偶之祖父母喪亡 3 日，工資照給，超過只提示不擋";
+    case "prenatal":
+      return "依法：妊娠期間 7 日，可按半日或小時，工資照給，超過只提示不擋";
+    case "paternity":
+      return "依法：陪產檢及陪產假合計 7 日，工資照給，超過只提示不擋";
   }
   if (type.name.replace(/\s+/g, "") === "補休" || /^comp(_time)?$/i.test(type.code.trim())) return "依補休帳（加班換補休）";
   return "不限額";

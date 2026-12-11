@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
+import { StatutoryPresetsCard } from "./_statutory-presets";
 import {
   getLeaveTypes,
   createLeaveType,
@@ -309,6 +310,9 @@ export default function LeaveTypesPage() {
 
   return (
     <>
+      {/* 一鍵補齊法定假別（2026-12-11）：預覽 → 業主確認才寫入，已存在不覆寫 */}
+      <StatutoryPresetsCard onApplied={load} />
+
       {/* Leave types */}
       <CollapsibleCard title="新增假別">
         <form onSubmit={onCreate} className="space-y-4">
