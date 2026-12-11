@@ -925,3 +925,68 @@ describe("員工端 /my/payslip-statement(s)", () => {
     expect(tabsForRoute("GET", "/my/payslip-statements")).toEqual(["payslips"])
   })
 })
+
+describe("員工端 /my/attendance-statement（2026-12-11）", () => {
+  const moneyCells = (g: StatementGrid) => g.cells.filter((c) => c.money)
+
+  it("本人、月表已核准＋薪資單已定案 → 200，與後台同一份 A:J 格線、看得到自己的金額", async () => {
+    const res = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
+    expect(res.status).toBe(200)
+    expect(res.body.employee.id).toBe(FAKE_EMPLOYEE_ID)
+    expect(res.body.canSeeMoney).toBe(true)
+    const grid = res.body.attendance.grid as StatementGrid
+    const hr = await request(app).get(`/employees/${FAKE_EMPLOYEE_ID}/statements?period=2026-06`).use(as("hr-user"))
+    expect(grid.cells).toEqual((hr.body.attendance.grid as StatementGrid).cells)
+    expect(res.body.periods).toEqual(["2026-06"])
+  })
+
+  it("月表未核准且沒有定案薪資單 → 404；月表已核准但薪資單未定案 → 200 但金額全部「—」", async () => {
+    Object.assign(fake.db.attendance_sheets[0] as Record<string, unknown>, { status: "submitted" })
+    fake.db.payslips = fake.db.payslips.filter((p) => (p as { employee_id: string }).employee_id !== FAKE_EMPLOYEE_ID)
+    expect((await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))).status).toBe(404)
+    Object.assign(fake.db.attendance_sheets[0] as Record<string, unknown>, { status: "approved" })
+    const res = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
+    expect(res.status).toBe(200)
+    expect(res.body.canSeeMoney).toBe(false)
+    expect(moneyCells(res.body.attendance.grid).every((c) => c.text === "—" && c.value === null)).toBe(true)
+    expect(JSON.stringify(res.body)).not.toContain("30000")
+  })
+
+  it("只拿得到自己的：別的員工／HR／會計打這支看不到他人（帶 employeeId 也無效）", async () => {
+    expect((await request(app).get("/my/attendance-statement?period=2026-06").use(as("other-user"))).status).toBe(404)
+    expect((await request(app).get(`/my/attendance-statement?period=2026-06&employeeId=${FAKE_EMPLOYEE_ID}`).use(as("hr-user"))).status).toBe(404)
+    expect((await request(app).get(`/my/attendance-statement?period=2026-06&employeeId=${FAKE_EMPLOYEE_ID}`).use(as("acc-user"))).status).toBe(404)
+    expect((await request(app).get(`/my/attendance-statement.xlsx?period=2026-06&employeeId=${FAKE_EMPLOYEE_ID}`).use(as("other-user"))).status).toBe(404)
+  })
+
+  it("會計在後台看員工出勤統計表仍看不到金額（同一份格線遮罩）", async () => {
+    const res = await request(app).get(`/employees/${FAKE_EMPLOYEE_ID}/statements?period=2026-06`).use(as("acc-user"))
+    expect(moneyCells(res.body.attendance.grid).every((c) => c.text === "—" && c.value === null)).toBe(true)
+  })
+
+  it("跨租戶：別租戶同名使用者拿不到本租戶員工的表", async () => {
+    const foreign = "eeeeeeee-0000-4000-8000-000000000002"
+    fake.db.employees.push({ ...employeeRow(foreign, "foreign-user", "employee"), tenant_id: OTHER_TENANT_ID })
+    expect((await request(app).get(`/my/attendance-statement?period=2026-06&employeeId=${FAKE_EMPLOYEE_ID}`).use(as("foreign-user"))).status).toBe(404)
+  })
+
+  it("xlsx：本人 200（三個工作表）；period 必填", async () => {
+    const res = await request(app)
+      .get("/my/attendance-statement.xlsx?period=2026-06")
+      .use(as("target-user"))
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = []
+        r.on("data", (c: Buffer) => chunks.push(c))
+        r.on("end", () => cb(null, Buffer.concat(chunks)))
+      })
+    expect(res.status).toBe(200)
+    expect(res.headers["content-type"]).toContain("spreadsheetml")
+    expect((await request(app).get("/my/attendance-statement.xlsx").use(as("target-user"))).status).toBe(400)
+  })
+
+  it("ESS 分頁：歸「出勤月表」，薪資單分頁也可用", () => {
+    expect(tabsForRoute("GET", "/my/attendance-statement")).toEqual(["sheet", "payslips"])
+    expect(tabsForRoute("GET", "/my/attendance-statement.xlsx")).toEqual(["sheet", "payslips"])
+  })
+})

@@ -756,7 +756,7 @@ function DinnerToggle({
   );
 }
 
-function InlineTextCell({
+export function InlineTextCell({
   value,
   editable,
   placeholder,

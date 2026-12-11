@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { MonthPicker } from "@/components/MonthPicker";
-import { AttendanceSheetTable, SheetMonthAnomalies } from "@/components/AttendanceSheetTable";
+import { EssExcelSheetTable } from "@/components/EssExcelSheetTable";
+import { MyAttendanceStatementCard } from "@/components/MyAttendanceStatementCard";
 import { Button, Card, InlineError, Pill, type PillTone } from "@/components/ess-ui";
 import { useEssState } from "@/lib/ess-state";
 import { getRequests, type LeaveRequest } from "@/lib/ess-api";
@@ -124,7 +125,6 @@ export default function AttendanceSheetPage() {
         : [],
     [sheet, approved, employmentType],
   );
-  const noPunchDateSet = useMemo(() => new Set(noPunchDates), [noPunchDates]);
 
   async function handlePatchDay(date: string, patch: SheetDayPatch) {
     if (!sheet) return;
@@ -172,6 +172,8 @@ export default function AttendanceSheetPage() {
 
   return (
     <div className="space-y-4">
+      {/* 已核准／鎖定（或薪資單已定案）的月份：上方放跟後台同一份的出勤統計表，可下載 PDF／Excel。 */}
+      <MyAttendanceStatementCard period={period} />
       <Card>
         <div className="no-print mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <p className="text-sm text-gray-500">
@@ -200,17 +202,10 @@ export default function AttendanceSheetPage() {
           <p className="text-sm text-gray-400">載入中…</p>
         ) : sheet ? (
           <>
-            <AttendanceSheetTable
-              sheet={sheet}
-              editable={editable}
-              showMoney={false}
-              onPatchDay={handlePatchDay}
-              preferenceScope="ess"
-              noPunchDates={noPunchDateSet}
-            />
+            {/* 2026-12-11 業主：員工端只顯示公司 Excel 欄位（A:J）；異常標籤、超額、ⓘ、月加班警示只在後台。 */}
+            <EssExcelSheetTable sheet={sheet} editable={editable} onPatchDay={handlePatchDay} />
             {/* 異常區（月份級異常、無打卡摘要、送出前檢查、送出鈕）整塊不印：印出來的出勤統計表跟 10/12 改版前一樣。 */}
             <div className="no-print mt-4 space-y-2">
-              <SheetMonthAnomalies anomalies={sheet.monthAnomalies} audience="ess" />
               {noPunchText && (
                 <p className="no-print rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                   {noPunchText}

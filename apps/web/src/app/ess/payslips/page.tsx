@@ -141,6 +141,12 @@ export default function PayslipsPage() {
       <MyPayslipStatementCard />
       <Card>
         {error && <InlineError className="mb-3">{error}</InlineError>}
+        {/* 2026-12-11 業主：上方的表（時薪制＝出勤統計表、其他＝薪資明細表）是主體；逐張卡片收進「明細」摺疊區。 */}
+        <details className="group">
+          <summary className="cursor-pointer select-none text-sm font-medium text-gray-700">
+            明細<span className="ml-1 text-xs text-gray-400">（逐月薪資單）</span>
+          </summary>
+          <div className="mt-3">
         <div className="space-y-3 md:hidden">
           {rows.map((p) => (
             <article key={p.id} className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
@@ -238,6 +244,8 @@ export default function PayslipsPage() {
             )}
           </tbody>
         </table>
+          </div>
+        </details>
       </Card>
     </div>
   );

@@ -29,6 +29,8 @@ import {
  *   • 員工端 /my/payslip-statement(s)：任何登入員工，只拿得到「自己」且「已定案（finalized）」的薪資單
  *     （沿用 GET /payslips 的本人規則：員工身分由 token 解出，不收 employeeId 參數）；ESS「薪資單」分頁關掉時
  *     essTabGuard 擋掉（middleware/ess-tab-guard.ts 已登記這兩條路徑）。
+ *   • 員工端 /my/attendance-statement(.xlsx)（2026-12-11）：只拿得到「自己」、且該月月表已核准／鎖定或薪資單已定案；
+ *     金額只在薪資單已定案時顯示（否則跟會計一樣遮成「—」），不收 employeeId 參數、不跨租戶。
  */
 
 export const employeeStatementsRouter = Router()
@@ -280,6 +282,107 @@ employeeStatementsRouter.get(
         // 員工端薪資單只列已隨薪資給付（已核銷）的報銷；待核銷的不在這張已定案的薪資單上
         expenses: data.expenses ? data.expenses.filter((e) => !e.pending) : null,
       })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/** 員工端出勤統計表可看的月份：本人月表已核准／鎖定，或薪資單已定案（新到舊）。 */
+async function myStatementPeriods(tenantId: string, employeeId: string): Promise<{ periods: string[]; finalized: string[] }> {
+  const { data, error } = await supabaseAdmin
+    .from("attendance_sheets")
+    .select("period, status")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+  if (error) throw new Error(`my attendance statement: ${error.message}`)
+  const finalized = await myFinalizedPeriods(tenantId, employeeId)
+  const set = new Set(finalized)
+  for (const r of (data ?? []) as Array<{ period: string; status: string }>) {
+    if (r.status === "approved" || r.status === "locked") set.add(r.period)
+  }
+  return {
+    periods: [...set].filter((p) => periodRe.test(p)).sort().reverse(),
+    finalized,
+  }
+}
+
+/** 員工端出勤統計表的資料（本人、可看的月份）；不可看＝null（呼叫端回 404，不洩漏存在與否）。 */
+async function loadMyAttendanceStatement(tenantId: string, userId: string, period: string | undefined) {
+  const self = await resolveSelf(tenantId, userId)
+  if (!self) return null
+  const { periods, finalized } = await myStatementPeriods(tenantId, self.id)
+  const p = period ?? periods[0]
+  if (!p || !periods.includes(p)) return null
+  // 金額只看已定案的薪資單（草稿／月表試算不給員工看）。
+  const canSeeMoney = finalized.includes(p)
+  const data = await loadStatementData(tenantId, self.id, p, { includeMoney: canSeeMoney })
+  if (!data) return null
+  return { period: p, periods, canSeeMoney, data }
+}
+
+/**
+ * GET /my/attendance-statement?period= — 本人出勤統計表（與後台同一份 A:J 格線）。只限已核准／鎖定的月表或已定案的薪資單月份；
+ * 其他（含別人、別租戶）→ 404。period 省略＝最新可看的月份。hourly＝本人是時薪制（薪資單頁改顯示這張表）。
+ */
+employeeStatementsRouter.get(
+  "/my/attendance-statement",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = periodQuery.safeParse(req.query)
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_query" })
+      return
+    }
+    try {
+      const mine = await loadMyAttendanceStatement(tenantId, req.auth!.userId, parsed.data.period)
+      if (!mine) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const summary = attendanceStatementOf(mine.data, mine.canSeeMoney)
+      res.setHeader("Cache-Control", "no-store")
+      res.status(200).json({
+        period: mine.period,
+        periods: mine.periods,
+        employee: { id: mine.data.employee.id, name: mine.data.employee.name, empNo: mine.data.employee.empNo },
+        canSeeMoney: mine.canSeeMoney,
+        hourly: mine.canSeeMoney && mine.data.payMethod === "hourly",
+        attendance: { grid: summary.grid, frozen: summary.frozen, sheetStatus: summary.sheetStatus, moneySource: summary.moneySource },
+      })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/** GET /my/attendance-statement.xlsx?period= — 本人出勤統計表 xlsx（出勤｜請假單｜支出表，同後台；權限同上）。 */
+employeeStatementsRouter.get(
+  "/my/attendance-statement.xlsx",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = z.object({ period: z.string().regex(periodRe) }).safeParse(req.query)
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_query" })
+      return
+    }
+    try {
+      const mine = await loadMyAttendanceStatement(tenantId, req.auth!.userId, parsed.data.period)
+      if (!mine) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const a = attendanceStatementOf(mine.data, mine.canSeeMoney)
+      const wb = await buildStatementWorkbook(
+        [{ ...a.grid, title: "出勤" }, { ...a.leaveForm, title: "請假單" }, { ...a.expenseSheet, title: "支出表" }],
+        mine.data.company?.name ?? "",
+      )
+      const empNo = mine.data.employee.empNo || mine.data.employee.id.slice(0, 8)
+      sendXlsx(res, await workbookToBuffer(wb), `出勤統計表_${rocPeriodPadded(mine.period).replace(".", "-")}_${empNo}.xlsx`)
     } catch (err) {
       next(err)
     }

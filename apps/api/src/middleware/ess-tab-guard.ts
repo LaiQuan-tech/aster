@@ -83,6 +83,8 @@ const ROUTE_TABS: readonly RouteTabRule[] = [
   // 員工端「我的薪資明細表」（Excel 版面，routes/employee-statements.ts）。
   { path: "/my/payslip-statement", tab: "payslips" },
   { path: "/my/payslip-statements", tab: "payslips" },
+  // 員工端出勤統計表（2026-12-11，A:J Excel 版面；含 .xlsx）：出勤月表頁用，時薪制的薪資單頁也用。
+  { path: "/my/attendance-statement", tab: "sheet", alsoTabs: ["payslips"], pattern: /^\/my\/attendance-statement(?:\.xlsx)?$/ },
   // 員工端報銷（/expenses、/expense-categories）；HR／會計的設定與結算端點走同一個分頁。
   { path: "/expenses", tab: "expenses" },
   { path: "/expense-categories", tab: "expenses" },

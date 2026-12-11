@@ -182,3 +182,29 @@ export function getMyPayslipStatement(period?: string) {
   const q = period ? `?period=${encodeURIComponent(period)}` : "";
   return apiFetch<MyPayslipStatement>(`/my/payslip-statement${q}`);
 }
+
+/** 員工端出勤統計表（2026-12-11；/my/attendance-statement）：本人、已核准／鎖定或薪資單已定案的月份。 */
+export interface MyAttendanceStatement {
+  period: string;
+  periods: string[];
+  employee: { id: string; name: string; empNo: string | null };
+  /** 薪資單已定案才有金額；否則金額格「—」。 */
+  canSeeMoney: boolean;
+  /** 本人是時薪制（薪資單頁改顯示這張表）。 */
+  hourly: boolean;
+  attendance: { grid: StatementGrid; frozen: boolean; sheetStatus: string | null; moneySource: "payslip" | "preview" | null };
+}
+
+export function getMyAttendanceStatement(period?: string) {
+  const q = period ? `?period=${encodeURIComponent(period)}` : "";
+  return apiFetch<MyAttendanceStatement>(`/my/attendance-statement${q}`);
+}
+
+/** 出勤統計表檔名（工號不用姓名）：「出勤統計表_115-11_T001」。 */
+export function attendanceStatementFilename(period: string, empNo: string | null | undefined, ext: "xlsx" | "pdf"): string {
+  return `出勤統計表_${rocPeriodLabel(period)}_${empNo || "未設工號"}.${ext}`;
+}
+
+export function downloadMyAttendanceStatementXlsx(period: string, empNo: string | null): Promise<void> {
+  return apiDownload(`/my/attendance-statement.xlsx?period=${encodeURIComponent(period)}`, attendanceStatementFilename(period, empNo, "xlsx"));
+}

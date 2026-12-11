@@ -6,9 +6,12 @@ import { StatementTable } from "@/components/StatementTable";
 import { apiErrorMessage } from "@/lib/api-client";
 import { downloadStatementPdf, payslipPdfFilename } from "@/lib/statement-pdf";
 import {
+  attendanceStatementFilename,
+  getMyAttendanceStatement,
   getMyPayslipStatement,
   getMyPayslipStatementPeriods,
   rocPeriodLabel,
+  type MyAttendanceStatement,
   type MyPayslipStatement,
 } from "@/lib/statements-api";
 
@@ -22,6 +25,8 @@ export function MyPayslipStatementCard() {
   const [periods, setPeriods] = useState<string[] | null>(null);
   const [period, setPeriod] = useState<string>("");
   const [data, setData] = useState<MyPayslipStatement | null>(null);
+  // 時薪制（2026-12-11 業主）：薪資單頁改顯示出勤統計表（含薪資列），PDF 也用它。其他制度＝null（照舊薪資明細表）。
+  const [hourlySheet, setHourlySheet] = useState<MyAttendanceStatement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -40,6 +45,14 @@ export function MyPayslipStatementCard() {
     let active = true;
     setLoading(true);
     setError(null);
+    setHourlySheet(null);
+    getMyAttendanceStatement(period)
+      .then((r) => {
+        if (active && r.hourly && r.canSeeMoney) setHourlySheet(r);
+      })
+      .catch(() => {
+        // 讀不到出勤統計表＝照舊顯示薪資明細表
+      });
     getMyPayslipStatement(period)
       .then((r) => {
         if (active) setData(r);
@@ -62,7 +75,11 @@ export function MyPayslipStatementCard() {
     if (!data) return;
     setExporting(true);
     try {
-      await downloadStatementPdf(data.payslip.grid, payslipPdfFilename(data.period, data.employee.empNo));
+      if (hourlySheet) {
+        await downloadStatementPdf(hourlySheet.attendance.grid, attendanceStatementFilename(hourlySheet.period, hourlySheet.employee.empNo, "pdf"));
+      } else {
+        await downloadStatementPdf(data.payslip.grid, payslipPdfFilename(data.period, data.employee.empNo));
+      }
     } catch (err) {
       toast.show(apiErrorMessage(err, "PDF 產生失敗"), "error");
     } finally {
@@ -76,7 +93,7 @@ export function MyPayslipStatementCard() {
     <Card>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-gray-900">薪資明細表</h2>
+          <h2 className="font-semibold text-gray-900">{hourlySheet ? "出勤統計表" : "薪資明細表"}</h2>
           <p className="text-xs text-gray-400">只顯示已定案的月份</p>
         </div>
         <div className="flex items-center gap-2">
@@ -97,7 +114,7 @@ export function MyPayslipStatementCard() {
       {error && <InlineError className="mb-3">{error}</InlineError>}
       {data && (
         <div className={loading ? "opacity-60" : undefined}>
-          <StatementTable grid={data.payslip.grid} fit printing />
+          <StatementTable grid={hourlySheet ? hourlySheet.attendance.grid : data.payslip.grid} fit printing />
           {data.expenses && data.expenses.length > 0 && (
             <div className="mt-4">
               <p className="mb-1 text-xs font-semibold text-gray-500">本月隨薪資給付的報銷</p>
