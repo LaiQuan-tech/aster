@@ -484,3 +484,41 @@ describe("終驗（079f3e1）：開票比對畫面金額、正常流程不誤擋
     expect(fake.db.contracts.filter((c: Row) => c.doc_type === "change_order" && c.title === "追加二")).toHaveLength(1)
   })
 })
+
+describe("沒有主約、只有報價單＋追加減：分母＝最新報價單＋追加減（2026-12-11）", () => {
+  const Q1 = "cccccccc-0000-4000-8000-000000000561"
+  beforeEach(() => {
+    // 報價單 180,000＋追加 20,000＝200,000；兩期 50% 各 100,000，第 2 期已開票。
+    fake.db.contracts = [
+      contractRow({ id: Q1, doc_type: "quotation", title: "報價單", amount: "180000", stamp_duty_amount: null, stamp_duty_rate: null }),
+      contractRow({ id: C2, doc_type: "change_order", title: "追加減一", amount: "20000" }),
+    ]
+    invoiceB2()
+  })
+
+  it("改報價單金額 → 分母變動會改到已開票第 2 期 → 409，不寫；ack 後放行並依新分母重算", async () => {
+    const patch = await request(app).patch(`/contracts/${Q1}`).set("Authorization", `Bearer ${T.accountant}`).send({ amount: 280000 })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(409)
+    expect(patch.body.error).toBe("invoiced_amount_would_change")
+    expect(patch.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: 100000, after: 150000 })])
+    expect(fake.db.contracts.find((c: Row) => c.id === Q1)!.amount).toBe("180000")
+
+    const ok = await request(app).patch(`/contracts/${Q1}`).set("Authorization", `Bearer ${T.accountant}`).send({ amount: 280000, ...ackOf(patch.body.changes) })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(Number(billing(B1).calculated_amount)).toBe(150000)
+    expect(Number(billing(B2).calculated_amount)).toBe(150000)
+  })
+
+  it("新增一張較新的報價單（換掉「最新報價單」）→ 同樣守門", async () => {
+    const add = await request(app).post(`/projects/${PROJECT}/contracts`).set("Authorization", `Bearer ${T.accountant}`).send({ docType: "quotation", title: "報價單二", amount: 80000, signedOn: "2026-03-01" })
+    expect(add.status, JSON.stringify(add.body)).toBe(409)
+    expect(add.body.changes).toEqual([expect.objectContaining({ billingId: B2, before: 100000, after: 50000 })])
+  })
+
+  it("只改報價單簽訂日、讓另一張變成最新 → 也守門", async () => {
+    fake.db.contracts.push(contractRow({ id: "q-old", doc_type: "quotation", title: "舊報價單", amount: "80000", signed_on: "2025-12-01", created_at: "2025-12-01T00:00:00.000Z", stamp_duty_amount: null }))
+    const patch = await request(app).patch(`/contracts/${Q1}`).set("Authorization", `Bearer ${T.accountant}`).send({ signedOn: "2025-11-01" })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(409)
+    expect(patch.body.changes).toEqual([expect.objectContaining({ billingId: B2, after: 50000 })])
+  })
+})

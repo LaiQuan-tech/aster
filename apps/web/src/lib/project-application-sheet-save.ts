@@ -152,6 +152,11 @@ export function clientSheetPatch(
 /* ================================================ 訂單／銷售金額 == */
 
 /** 我方承攬的追加減帳合計（同後端 summarizeContracts 的 changeOrders）。 */
+/** 本案有我方承攬、未作廢的追加減帳（不論金額）。 */
+export function hasChangeOrders(contracts: readonly Contract[]): boolean {
+  return contracts.some((c) => c.docType === "change_order" && isOurContract(c.ourRole));
+}
+
 export function changeOrderTotal(contracts: readonly Contract[]): number {
   return contracts
     .filter((c) => c.docType === "change_order" && isOurContract(c.ourRole))
@@ -197,9 +202,19 @@ export function contractPlan(
       errors.push({ field: "amountUntaxed", message: "銷售金額（未稅）必須是 0 以上的數字。" });
       return { step: null, changes: 0, errors, warnings };
     }
-    warnings.push("訂單改成報價單後，付款階段不再依合約金額 × % 試算（只有報價單時沒有合約總額）；人工指定的金額不受影響。");
+    // 有追加減：改成報價單後分母＝報價單＋追加減（2026-12-11），報價單金額寫「銷售金額 − 追加減」。
+    const coSwitch = hasChangeOrders(ctx.contracts) ? changeOrderTotal(ctx.contracts) : null;
+    const quotationAmount = coSwitch !== null && amount !== null ? amount - coSwitch : amount;
+    if (quotationAmount !== null && quotationAmount < 0) {
+      errors.push({ field: "amountUntaxed", message: `銷售金額（未稅）不能小於追加減帳合計 ${(coSwitch ?? 0).toLocaleString()}。` });
+    }
+    warnings.push(
+      coSwitch !== null
+        ? "訂單改成報價單後，付款階段改以「報價單＋追加減」為總額依 % 試算（本案有追加減帳）；人工指定的金額不受影響。"
+        : "訂單改成報價單後，付款階段不再依合約金額 × % 試算（只有報價單時沒有合約總額）；人工指定的金額不受影響。",
+    );
     if (errors.length > 0) return { step: null, changes: 1, errors, warnings };
-    return { step: { kind: "switch", voidId: orderDoc.id, from: "contract", to: "quotation", amount, reason }, changes: 1, errors, warnings };
+    return { step: { kind: "switch", voidId: orderDoc.id, from: "contract", to: "quotation", amount: quotationAmount, reason }, changes: 1, errors, warnings };
   }
   const pending =
     draft.orderDocType === "contract" && !hasContractDoc
@@ -232,11 +247,31 @@ export function contractPlan(
     return { kind: "main", amount: main, created };
   };
 
+  /**
+   * 報價單金額：沒有主約但有追加減時，銷售金額（未稅）＝最新報價單＋追加減（2026-12-11，同後端 summarizeContracts），
+   * 寫回報價單的是「輸入值 − 追加減」；沒有追加減就是輸入值。
+   */
+  const toQuotation = (amount: number | null): number | null | "invalid" => {
+    if (amount === null || !hasChangeOrders(ctx.contracts)) return amount;
+    const q = amount - changeOrders;
+    if (q < 0) {
+      errors.push({ field: "amountUntaxed", message: `銷售金額（未稅）不能小於追加減帳合計 ${changeOrders.toLocaleString()}。` });
+      return "invalid";
+    }
+    return q;
+  };
+
   let step: ContractStep | null = null;
   if (pending === "contract") step = toMain(parsed, true);
-  else if (source === "contract") step = toMain(parsed, false);
-  else if (orderDoc?.docType === "quotation") step = { kind: "quotation-update", id: orderDoc.id, amount: parsed };
-  else if (pending === "quotation") step = { kind: "quotation-create", amount: parsed };
+  // 有合約書才改主約；只有追加減、沒有任何訂單文件（舊資料）維持舊行為（寫主約）。
+  else if (hasContractDoc || (source === "contract" && !orderDoc)) step = toMain(parsed, false);
+  else if (orderDoc?.docType === "quotation") {
+    const q = toQuotation(parsed);
+    if (q !== "invalid") step = { kind: "quotation-update", id: orderDoc.id, amount: q };
+  } else if (pending === "quotation") {
+    const q = toQuotation(parsed);
+    if (q !== "invalid") step = { kind: "quotation-create", amount: q };
+  }
   else {
     const message = ORDER_DOC_REQUIRED_MESSAGE;
     errors.push({ field: "orderDocType", message }, { field: "amountUntaxed", message });
@@ -258,7 +293,14 @@ export function stageContractTotal(
   contracts: readonly Contract[],
   draft: Pick<ApplicationSheetDraft, "amountUntaxed" | "orderDocType">,
 ): number | null {
-  const pendingContract = draft.orderDocType === "contract" && latestOrderDocument(contracts)?.docType !== "contract";
+  // 存後的分母（同後端 summarizeContracts）：有主約＝主約＋追加減；沒有主約但有追加減＝最新報價單＋追加減（2026-12-11）；
+  // 只有報價單＝null。申請單「銷售金額（未稅）」就是這個總額——存檔時主約／報價單寫回「輸入值 − 追加減」，存後分母＝輸入值。
+  // 後端 money.amountSource＝"contract" 已含「報價單＋追加減」的情況（有合約總額）。
+  const orderDoc = latestOrderDocument(contracts);
+  const pendingContract = draft.orderDocType === "contract" && orderDoc?.docType !== "contract";
+  // 合約書改回報價單：沒有追加減時存後只剩報價單 → 分母 null。
+  const switchingToQuotation = draft.orderDocType === "quotation" && orderDoc?.docType === "contract";
+  if (switchingToQuotation && !hasChangeOrders(contracts)) return null;
   if (money?.amountSource !== "contract" && !pendingContract) return null;
   const parsed = draft.amountUntaxed === null ? (money?.amountUntaxed ?? null) : parseNumber(draft.amountUntaxed, { min: 0 });
   return parsed === "invalid" ? null : parsed;

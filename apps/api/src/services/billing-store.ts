@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
 import type { InstallmentInput } from "./billing-schedule.js"
-import { computeSchedule, type ScheduleRowInput } from "./project-money.js"
+import { computeSchedule, summarizeContracts, type ContractLite, type ScheduleRowInput } from "./project-money.js"
 
 /**
  * 分期請款的 DB 存取（模組四第 4 條）。
@@ -53,10 +53,11 @@ export type ContractTotal = {
 }
 
 /**
- * 專案的合約總額 —— 分期請款的分母。
+ * 專案的合約總額 —— 分期請款的分母。規則唯一來源：project-money.ts summarizeContracts。
  *
  * = 主合約（若尚未標記主合約則相容既有資料，加總一般合約）+ 追加減帳（未作廢）：
- *   • 報價單不算——還沒成案
+ *   • 沒有主約、只有報價單＋追加減（2026-12-11 業主）：最新有效報價單＋追加減
+ *   • 只有報價單（沒有追加減）不算——還沒成案，分母 null、不依 % 試算
  *   • 我方是定作人（our_role="client"）的不算——那是應付，不是應收
  *   • our_role="both"（印花稅各自貼）我方仍是承攬方，一樣算
  *   • 追加減帳**要算**，否則追加的款永遠請不到
@@ -70,26 +71,17 @@ export async function contractTotal(
 ): Promise<ContractTotal> {
   const { data, error } = await supabaseAdmin
     .from("contracts")
-    .select("doc_type, amount, is_primary")
+    .select("id, doc_type, our_role, amount, is_primary, signed_on, created_at")
     .eq("tenant_id", tenantId)
     .eq("project_id", projectId)
     .in("our_role", OUR_CONTRACT_ROLES)
-    .in("doc_type", ["contract", "change_order"])
+    .in("doc_type", ["contract", "change_order", "quotation"])
     .is("deleted_at", null)
   if (error) throw new Error(`contractTotal: ${error.message}`)
 
-  const rows = data ?? []
-  if (rows.length === 0) return { total: null, base: 0, changeOrders: 0 }
-
-  let base = 0
-  let changeOrders = 0
-  const hasPrimary = rows.some((row) => row.doc_type === "contract" && row.is_primary === true)
-  for (const r of rows) {
-    const amount = num(r.amount as string | null) ?? 0
-    if (r.doc_type === "change_order") changeOrders += amount
-    else if (!hasPrimary || r.is_primary === true) base += amount
-  }
-  return { total: base + changeOrders, base, changeOrders }
+  const summary = summarizeContracts(((data ?? []) as ContractLite[]).map((r) => ({ ...r, signed_on: r.signed_on ?? null, created_at: r.created_at ?? "" })))
+  if (summary.total === null) return { total: null, base: 0, changeOrders: 0 }
+  return { total: summary.total, base: summary.base, changeOrders: summary.changeOrders }
 }
 
 export function toInput(row: BillingRow): InstallmentInput {

@@ -1,7 +1,6 @@
 import { supabaseAdmin } from "../lib/supabase.js"
-import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
 import { contractTotal, loadBillings, num, toScheduleInput, type BillingRow } from "./billing-store.js"
-import { computeSchedule, effectiveBillingAmount, type ScheduleRowInput } from "./project-money.js"
+import { computeSchedule, effectiveBillingAmount, summarizeContracts, type ScheduleRowInput } from "./project-money.js"
 import { writeAuditLog } from "./audit.js"
 import { logger } from "../lib/logger.js"
 
@@ -31,22 +30,25 @@ export type ContractTotalRow = {
   our_role: string
   amount: string | number | null
   is_primary: boolean | null
+  /** 報價單取「最新一張」要用（沒有主約、有追加減時分母＝最新報價單＋追加減）。新插入的列省略＝最新。 */
+  signed_on?: string | null
+  created_at?: string | null
 }
 
-/** 同 billing-store.contractTotal 的加總規則（純函式）：我方承攬的合約＋追加減；有主合約時合約只算主合約。 */
+/** 同 billing-store.contractTotal（規則唯一來源 summarizeContracts）的純函式版本。 */
 export function sumContractTotal(rows: readonly ContractTotalRow[]): number | null {
-  const ours = rows.filter(
-    (r) => (OUR_CONTRACT_ROLES as readonly string[]).includes(r.our_role) && (r.doc_type === "contract" || r.doc_type === "change_order"),
-  )
-  if (ours.length === 0) return null
-  const hasPrimary = ours.some((r) => r.doc_type === "contract" && r.is_primary === true)
-  let total = 0
-  for (const r of ours) {
-    const amount = num(r.amount === null ? null : String(r.amount)) ?? 0
-    if (r.doc_type === "change_order") total += amount
-    else if (!hasPrimary || r.is_primary === true) total += amount
-  }
-  return total
+  return summarizeContracts(
+    rows.map((r) => ({
+      id: r.id,
+      doc_type: r.doc_type,
+      our_role: r.our_role,
+      amount: r.amount,
+      is_primary: r.is_primary === true,
+      signed_on: r.signed_on ?? null,
+      // 還沒寫進 DB 的新列（POST 預測）視為最新建立。
+      created_at: r.created_at ?? "9999-12-31T23:59:59.999Z",
+    })),
+  ).total
 }
 
 /** 載入本案未刪除的合約（全部角色／類型），套用 mutate 後算分母。 */
@@ -57,7 +59,7 @@ export async function predictContractTotal(
 ): Promise<number | null> {
   const { data, error } = await supabaseAdmin
     .from("contracts")
-    .select("id, doc_type, our_role, amount, is_primary")
+    .select("id, doc_type, our_role, amount, is_primary, signed_on, created_at")
     .eq("tenant_id", tenantId)
     .eq("project_id", projectId)
     .is("deleted_at", null)

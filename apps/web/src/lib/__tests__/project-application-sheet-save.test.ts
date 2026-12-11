@@ -19,6 +19,7 @@ import {
   runApplicationSheetSave,
   sheetStageRows,
   stageAmountChanges,
+  stageContractTotal,
   stageLocks,
   BILLING_UPDATE_FAILED_NOTICE,
   billingUpdateFailedIds,
@@ -29,6 +30,8 @@ import {
 import type { Contract } from "../projects-api"
 // 後端尾差規則本尊（純函式、無 import）：前端預警要跟它算出的結果一致。
 import { computeInstallments } from "../../../../api/src/services/billing-schedule"
+// 後端分母規則本尊（summarizeContracts：主約＋追加減／報價單＋追加減／只有報價單＝null）。
+import { summarizeContracts } from "../../../../api/src/services/project-money"
 import type { BillingExt, Client, InstallmentInputExt, ProjectDetail, ProjectMoney, Subcontract } from "../projects-ext-api"
 
 /* 假資料：與任何真實客戶、廠商、金額無關。 */
@@ -1516,5 +1519,145 @@ describe("有追加減帳時存後金額預警的分母＝存後主約＋追加�
     const smaller = check(ctx, draftOf(ctx, { amountUntaxed: "60000" }))
     expect(smaller.plan.contract).toMatchObject({ kind: "main", amount: 90000 })
     expect(smaller.backendTotal).toBe(60000)
+  })
+})
+
+describe("沒有主約、只有報價單＋追加減：分母＝最新報價單＋追加減（2026-12-11 業主）", () => {
+  /** 把這次的訂單步驟套到合約清單上（模擬存後 DB），交給後端 summarizeContracts 算存後分母。 */
+  function contractsAfter(ctx: SheetSaveContext, plan: ReturnType<typeof applicationSheetPlan>): Contract[] {
+    let list = [...ctx.contracts]
+    const step = plan.contract
+    if (!step) return list
+    if (step.kind === "main") {
+      const primary = list.find((c) => c.docType === "contract" && c.isPrimary)
+      list = primary ? list.map((c) => (c === primary ? { ...c, amount: step.amount } : c)) : [...list, fakeContract({ id: "new-main", docType: "contract", isPrimary: true, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
+    } else if (step.kind === "quotation-update") list = list.map((c) => (c.id === step.id ? { ...c, amount: step.amount } : c))
+    else if (step.kind === "quotation-create") list = [...list, fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
+    else if (step.kind === "switch") list = [...list.filter((c) => c.id !== step.voidId), fakeContract({ id: "new-q", docType: "quotation", isPrimary: false, amount: step.amount, createdAt: "2026-12-31T00:00:00Z" })]
+    return list
+  }
+  function backendTotalOf(list: Contract[]): number | null {
+    return summarizeContracts(
+      list.map((c) => ({ id: c.id, doc_type: c.docType, our_role: c.ourRole, amount: c.amount, is_primary: !!c.isPrimary, signed_on: c.signedOn ?? null, created_at: c.createdAt ?? "" })),
+    ).total
+  }
+  /** 前端分母＝存後後端分母；預警列出的每一列＝computeInstallments；沒列出的列後端金額＝畫面金額。 */
+  function check(ctx: SheetSaveContext, draft: ApplicationSheetDraft) {
+    const plan = applicationSheetPlan(ctx, draft)
+    expect(plan.errors).toEqual([])
+    const after = contractsAfter(ctx, plan)
+    const backendTotal = backendTotalOf(after)
+    expect(stageContractTotal(ctx.money, ctx.contracts, draft)).toBe(backendTotal)
+    const res = stageAmountChanges(ctx, draft, plan.stages)
+    if (backendTotal === null) {
+      expect(res).toEqual({ changes: [], unallocated: null })
+      return { plan, res, backendTotal, after }
+    }
+    const byId = new Map(ctx.billings.map((b) => [b.id, b]))
+    const inst = plan.stages.installments ?? ctx.billings.map((b) => ({ id: b.id, installmentNo: b.installmentNo, kind: b.kind, percentage: b.percentage, overrideAmount: b.overrideAmount }) as InstallmentInputExt)
+    const backend = new Map(
+      computeInstallments(
+        inst.filter((i) => (i.kind ?? "installment") !== "guild_advance").map((i) => {
+          const saved = i.id ? byId.get(i.id) : undefined
+          return { installmentNo: i.installmentNo, percentage: i.percentage ?? null, overrideAmount: i.overrideAmount ?? null, billed: !!saved?.billedOn, billedAmount: saved?.billedAmount ?? null }
+        }),
+        backendTotal,
+      ).rows.map((r) => [r.installmentNo, r.effectiveAmount]),
+    )
+    const noOf = (key: string) => inst.find((i) => i.id === key)?.installmentNo ?? ctx.billings.find((b) => b.id === key)!.installmentNo
+    for (const c of res.changes) expect(backend.get(noOf(c.key))).toBe(c.to)
+    for (const r of sheetStageRows(ctx.billings, draft)) {
+      if (!r.id || r.kind !== "installment" || res.changes.some((c) => c.key === r.id)) continue
+      const e = draft.stageEdits[r.id]
+      const screen = e?.amount !== undefined ? Number(e.amount) : (r.amount ?? Math.round((backendTotal * (r.percentage ?? 0)) / 100))
+      expect(backend.get(noOf(r.id))).toBe(screen)
+    }
+    return { plan, res, backendTotal, after }
+  }
+  const quotation = fakeContract({ id: "q1", docType: "quotation", isPrimary: false, amount: 159000, title: "報價單", createdAt: "2026-06-01T00:00:00Z" })
+  const oldQuotation = fakeContract({ id: "q0", docType: "quotation", isPrimary: false, amount: 999000, title: "舊報價單", createdAt: "2026-01-01T00:00:00Z" })
+  const co = fakeContract({ id: "co1", docType: "change_order", isPrimary: false, amount: 10000, title: "追加", createdAt: "2026-07-01T00:00:00Z" })
+  // 後端新口徑：money.amountUntaxed＝最新報價單 15.9 萬＋追加 1 萬＝16.9 萬，來源 contract（有合約總額）。
+  const qcoMoney = fakeMoney({ amountUntaxed: 169000, amountSource: "contract" })
+  const qcoBillings = [
+    fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 50700, effectiveAmount: 50700 }),
+    fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, calculatedAmount: 118300, effectiveAmount: 118300 }),
+  ]
+
+  it("後端 summarizeContracts：報價單＋追加減＝最新報價單＋追加減；只有報價單＝null；有主約＝主約＋追加減", () => {
+    expect(backendTotalOf([oldQuotation, quotation, co])).toBe(169000)
+    expect(backendTotalOf([quotation])).toBeNull()
+    expect(backendTotalOf([quotation, co, fakeContract({ id: "k1", amount: 80000 })])).toBe(90000)
+  })
+
+  it("報價單＋追加減、只改第 1 期金額：分母 16.9 萬、尾差落在第 2 期", () => {
+    const ctx = ctxOf({ billings: qcoBillings, contracts: [oldQuotation, quotation, co], money: qcoMoney })
+    const { res, backendTotal } = check(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "60000" } } }))
+    expect(backendTotal).toBe(169000)
+    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([["b2", 118300, 109000]])
+  })
+
+  it("報價單＋追加減、改銷售金額 17.9 萬：寫回報價單 16.9 萬（不建主約），分母 17.9 萬", () => {
+    const ctx = ctxOf({ billings: qcoBillings, contracts: [oldQuotation, quotation, co], money: qcoMoney })
+    const { plan, backendTotal } = check(ctx, draftOf(ctx, { amountUntaxed: "179000" }))
+    expect(plan.contract).toEqual({ kind: "quotation-update", id: "q1", amount: 169000 })
+    expect(backendTotal).toBe(179000)
+  })
+
+  it("報價單＋追加減、勾合約書填 20 萬：主約 19 萬，分母 20 萬", () => {
+    const ctx = ctxOf({ billings: qcoBillings, contracts: [oldQuotation, quotation, co], money: qcoMoney })
+    const { plan, backendTotal } = check(ctx, draftOf(ctx, { orderDocType: "contract", amountUntaxed: "200000" }))
+    expect(plan.contract).toMatchObject({ kind: "main", amount: 190000, created: true })
+    expect(backendTotal).toBe(200000)
+  })
+
+  it("有主約（行為不變）：主約 8 萬＋追加 2 萬＝10 萬，改第 1 期金額", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, calculatedAmount: 70000, effectiveAmount: 70000 }),
+      ],
+      contracts: [quotation, fakeContract({ id: "k1", amount: 80000 }), fakeContract({ id: "co2", docType: "change_order", isPrimary: false, amount: 20000 })],
+      money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }),
+    })
+    const { backendTotal, res } = check(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "40000" } } }))
+    expect(backendTotal).toBe(100000)
+    expect(res.changes.map((c) => [c.key, c.to])).toEqual([["b2", 60000]])
+  })
+
+  it("只有報價單（行為不變）：分母 null、不依 % 試算、不預警", () => {
+    const ctx = ctxOf({
+      billings: [fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: null, effectiveAmount: null })],
+      contracts: [quotation],
+      money: fakeMoney({ amountUntaxed: 159000, amountSource: "quotation" }),
+    })
+    const { backendTotal, plan } = check(ctx, draftOf(ctx, { amountUntaxed: "160000" }))
+    expect(backendTotal).toBeNull()
+    expect(plan.contract).toEqual({ kind: "quotation-update", id: "q1", amount: 160000 })
+  })
+
+  it("有主約＋追加減改成報價單：報價單寫「銷售金額 − 追加減」，存後分母仍＝銷售金額", () => {
+    const ctx = ctxOf({
+      billings: [
+        fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
+        fakeBilling({ id: "b2", installmentNo: 2, percentage: 70, calculatedAmount: 70000, effectiveAmount: 70000 }),
+      ],
+      contracts: [fakeContract({ id: "k1", amount: 80000 }), fakeContract({ id: "co2", docType: "change_order", isPrimary: false, amount: 20000 })],
+      money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }),
+    })
+    const { plan, backendTotal } = check(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "改回報價" }))
+    expect(plan.contract).toMatchObject({ kind: "switch", amount: 80000 })
+    expect(backendTotal).toBe(100000)
+    expect(plan.warnings.join()).toContain("報價單＋追加減")
+  })
+
+  it("有主約、沒有追加減改成報價單：存後分母 null（不再用舊合約額預警）", () => {
+    const ctx = ctxOf({
+      billings: [fakeBilling({ id: "b1", installmentNo: 1, percentage: 100, calculatedAmount: 100000, effectiveAmount: 100000 })],
+      contracts: [fakeContract({ id: "k1", amount: 100000 })],
+      money: fakeMoney({ amountUntaxed: 100000, amountSource: "contract" }),
+    })
+    const { backendTotal } = check(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "改回報價" }))
+    expect(backendTotal).toBeNull()
   })
 })

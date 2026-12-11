@@ -142,6 +142,17 @@ describe("Excel 制：store 接線（租戶設定與稅率、不撈成本）", (
     expect(preview.items[0]).toMatchObject({ basis: "gross_profit", grossProfit: 100_000, entitledCumulative: 5_000 })
   })
 
+  it("2026-12-11：沒有主約、只有報價單＋追加減 → 合約總額＝最新報價單＋追加減；只有報價單 → null（同期程分母）", async () => {
+    fake.db.contracts = [
+      { id: "q0", tenant_id: TENANT_ID, project_id: "p-1", our_role: "contractor", doc_type: "quotation", amount: "5000000", signed_on: null, created_at: "2026-01-01T00:00:00Z", deleted_at: null },
+      { id: "q1", tenant_id: TENANT_ID, project_id: "p-1", our_role: "contractor", doc_type: "quotation", amount: "900000", signed_on: null, created_at: "2026-02-01T00:00:00Z", deleted_at: null },
+      { id: "co", tenant_id: TENANT_ID, project_id: "p-1", our_role: "contractor", doc_type: "change_order", amount: "100000", signed_on: null, created_at: "2026-03-01T00:00:00Z", deleted_at: null },
+    ]
+    expect((await previewRun(TENANT_ID, "2026-09-30")).items[0]).toMatchObject({ contractTotal: 1_000_000 })
+    fake.db.contracts = fake.db.contracts.filter((c) => c.doc_type === "quotation")
+    expect((await previewRun(TENANT_ID, "2026-09-30")).items[0]).toMatchObject({ contractTotal: null })
+  })
+
   it("專案設定稅率 0% → 含稅＝未稅", async () => {
     fake.db.project_settings = [{ tenant_id: TENANT_ID, vat_rate: "0" }]
     const preview = await previewRun(TENANT_ID, "2026-09-30")

@@ -477,9 +477,16 @@ export type ContractLite = {
 }
 
 export type ContractSummary = {
-  /** 合約一張都沒有時 null（同 billing-store.contractTotal）。 */
+  /**
+   * 期程分母＝合約總額。合約一張都沒有時 null（同 billing-store.contractTotal）。
+   * 有主約：主約＋追加減。沒有主約但有追加減：最新報價單＋追加減（2026-12-11 業主；沒有報價單就只有追加減）。
+   * 只有報價單（沒有追加減）：null——不依 % 試算（金額只當預估，見 resolveAmountUntaxed 的 quotation 來源）。
+   */
   total: number | null
+  /** 分母的基底：有主約＝主約金額；沒有主約但有追加減＝最新報價單金額（baseFromQuotation）；否則 0。 */
   base: number
+  /** 沒有主約、以最新報價單當分母基底（有追加減時）。 */
+  baseFromQuotation: boolean
   changeOrders: number
   /** 最新報價單金額（我方承攬、未作廢）；沒有就 null。 */
   latestQuotation: number | null
@@ -504,6 +511,7 @@ export function summarizeContracts(rows: ContractLite[]): ContractSummary {
   let base = 0
   let changeOrders = 0
   let hasContract = false
+  let hasMain = false
   let latestContract: ContractLite | null = null
   let latestQuotationRow: ContractLite | null = null
   for (const r of rows) {
@@ -522,15 +530,21 @@ export function summarizeContracts(rows: ContractLite[]): ContractSummary {
     if (r.doc_type === "contract") {
       if (hasPrimary && r.is_primary !== true) continue
       hasContract = true
+      hasMain = true
       base += amount
       if (!latestContract || newer(r, latestContract)) latestContract = r
     }
   }
+  const latestQuotation = latestQuotationRow ? toNum(latestQuotationRow.amount) : null
+  // 沒有主約、只有報價單＋追加減（2026-12-11 業主）：分母＝最新報價單＋追加減，不能只算追加減那一筆。
+  const baseFromQuotation = hasContract && !hasMain && latestQuotation !== null
+  if (baseFromQuotation) base = latestQuotation
   return {
     total: hasContract ? base + changeOrders : null,
     base,
+    baseFromQuotation,
     changeOrders,
-    latestQuotation: latestQuotationRow ? toNum(latestQuotationRow.amount) : null,
+    latestQuotation,
     latest: latestContract ?? latestQuotationRow,
   }
 }

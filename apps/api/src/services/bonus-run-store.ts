@@ -3,7 +3,7 @@ import { selectAllPages } from "../lib/select-all-pages.js"
 import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
 import { localDateKey, todayKey } from "../lib/tz.js"
 import { loadGrossProfitInput, summarizeProjectGrossProfit } from "./project-gross-profit.js"
-import { DEFAULT_VAT_RATE } from "./project-money.js"
+import { DEFAULT_VAT_RATE, summarizeContracts } from "./project-money.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { isUniqueViolation } from "./project-code.js"
 import { writeAuditLog } from "./audit.js"
@@ -536,7 +536,7 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     await loadGrossProfitInput(tenantId, scopedIds, asOf, { includeCost: poolBasis === "gross_profit" }),
   )
 
-  type ContractRow = { project_id: string; doc_type: string; amount: string | number | null }
+  type ContractRow = { id: string; project_id: string; doc_type: string; our_role: string; amount: string | number | null; signed_on: string | null; created_at: string }
   const contractRows: ContractRow[] = []
   for (let i = 0; i < scopedIds.length; i += 100) {
     const chunk = scopedIds.slice(i, i + 100)
@@ -545,11 +545,11 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
         (from, to) =>
           supabaseAdmin
             .from("contracts")
-            .select("project_id, doc_type, amount")
+            .select("id, project_id, doc_type, our_role, amount, signed_on, created_at")
             .eq("tenant_id", tenantId)
             .in("project_id", chunk)
             .in("our_role", OUR_CONTRACT_ROLES)
-            .in("doc_type", ["contract", "change_order"])
+            .in("doc_type", ["contract", "change_order", "quotation"])
             .is("deleted_at", null)
             .order("id", { ascending: true })
             .range(from, to),
@@ -558,8 +558,22 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     )
   }
   const contractTotal = new Map<string, number>()
+  const quotationsBy = new Map<string, ContractRow[]>()
+  const hasMainContract = new Set<string>()
   for (const c of contractRows) {
+    if (c.doc_type === "quotation") {
+      quotationsBy.set(c.project_id, [...(quotationsBy.get(c.project_id) ?? []), c])
+      continue
+    }
+    if (c.doc_type === "contract") hasMainContract.add(c.project_id)
     contractTotal.set(c.project_id, (contractTotal.get(c.project_id) ?? 0) + (num(c.amount) ?? 0))
+  }
+  // 2026-12-11 業主：沒有主約、只有報價單＋追加減 → 合約總額＝最新報價單＋追加減（同 summarizeContracts／期程分母）。
+  // 只有報價單（沒有追加減）維持 null。
+  for (const [projectId, total] of contractTotal) {
+    if (hasMainContract.has(projectId)) continue
+    const latestQuotation = summarizeContracts((quotationsBy.get(projectId) ?? []).map((q) => ({ ...q, is_primary: false }))).latestQuotation
+    if (latestQuotation !== null) contractTotal.set(projectId, total + latestQuotation)
   }
 
   const empIds = [...new Set(scoped.flatMap((p) => (membersByProject.get(p.id) ?? []).map((m) => m.employeeId)))]

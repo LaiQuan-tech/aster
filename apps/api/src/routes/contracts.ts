@@ -389,7 +389,7 @@ contractsRouter.post(
       // 已開票期別守門：新增合約／追加減會改變分母。
       const guard = await guardInvoicedByContract(req, res, tenantId, req.params.id as string, (rows) => [
         ...rows,
-        { id: "__new__", doc_type: b.docType, our_role: ourRole, amount: b.amount ?? null, is_primary: false },
+        { id: "__new__", doc_type: b.docType, our_role: ourRole, amount: b.amount ?? null, is_primary: false, signed_on: b.signedOn ?? null },
       ])
       if (!guard) return
       // 2026-11-10 申請單版本：新增合約／追加減／報價單讓銷售金額（未稅）變了 → 同一流程內建版。
@@ -561,13 +561,19 @@ contractsRouter.patch(
       // client→both 會讓分母從 null 變成合約額，只在改金額時重算就會讓
       // project_billings.calculated_amount 停在舊值（驗收抓到的 B 批次問題 1）。
       // docType 也是分母條件，但 PATCH 刻意不開放改（見 updateSchema），不必列。
-      const amountTouched = b.amount !== undefined || b.ourRole !== undefined
+      // 2026-12-11：沒有主約、有追加減時分母＝「最新報價單」＋追加減——報價單改簽訂日可能換掉哪一張是最新，也要守門＋重算。
+      const amountTouched = b.amount !== undefined || b.ourRole !== undefined || (row.doc_type === "quotation" && b.signedOn !== undefined)
       // 已開票期別守門：金額或我方角色變了，分母可能跟著變。
       const guard = amountTouched
         ? await guardInvoicedByContract(req, res, tenantId, row.project_id, (rows) =>
             rows.map((r) =>
               r.id === row.id
-                ? { ...r, ...(b.amount !== undefined ? { amount: b.amount } : {}), ...(b.ourRole !== undefined ? { our_role: b.ourRole } : {}) }
+                ? {
+                    ...r,
+                    ...(b.amount !== undefined ? { amount: b.amount } : {}),
+                    ...(b.ourRole !== undefined ? { our_role: b.ourRole } : {}),
+                    ...(b.signedOn !== undefined ? { signed_on: b.signedOn } : {}),
+                  }
                 : r,
             ),
           )
