@@ -494,6 +494,11 @@ describe("危險操作（中風險）二段確認 confirm_token", () => {
       ["PATCH", "/salary-adjustments/x"],
     ] as const) expect(tier(m, p), `${m} ${p}`).toBe("high")
     for (const key of ["role", "status", "terminatedAt", "companyId", "user_id", "features"]) expect(tier("PATCH", "/employees/x", { [key]: 1 })).toBe("high")
+    // 2026-12-11 合約書改報價單：不論 body 一律最高；帶 acknowledgeInvoicedChange 時標示「確認已開票期別金額變動」。
+    expect(tier("POST", "/contracts/x/switch-to-quotation", { reason: "r" })).toBe("high")
+    expect(dangerOf("POST", "/contracts/x/switch-to-quotation", { reason: "r" })?.label).toBe("合約書改報價單（作廢合約）")
+    expect(tier("POST", "/contracts/x/switch-to-quotation", { reason: "r", acknowledgeInvoicedChange: true })).toBe("high")
+    expect(dangerOf("POST", "/contracts/x/switch-to-quotation", { reason: "r", acknowledgeInvoicedChange: true })?.label).toContain("已開發票")
     expect(tier("PATCH", "/employees/x", { name: "x" })).toBeNull()
     // 銀行欄位才是最高風險（功能複驗 1）
     for (const body of [{ bankAccount: "1" }, { bank_code: "1" }, { accountHolder: "x" }, { account_holder: "x" }, { payout: { bankName: "x" } }]) {

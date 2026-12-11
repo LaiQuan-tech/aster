@@ -598,20 +598,24 @@ export function latestOrderDocument(list: readonly Contract[]): Contract | null 
 }
 
 /**
- * 合約卡新增報價單、沒填簽訂日時的提示（2026-12-11 驗收）：「最新報價單」以簽訂日優先（同後端 summarizeContracts newer()），
+ * 合約卡新增報價單、沒填簽訂日或簽訂日早於現有最新報價單時的提示（2026-12-11 驗收）：「最新報價單」以簽訂日優先（同後端 summarizeContracts newer()），
  * 沒填簽訂日的報價單排在有簽訂日的後面。本案沒有合約書、又已經有一張有簽訂日的報價單時，這張新的不會變成最新——
  * 銷售金額（未稅）與付款階段分母（有追加減時）仍以那張為準。選擇提示而不強制必填：還沒簽的報價單沒有簽訂日是常態，
  * 擋下反而逼人亂填日期；提示講清楚後果、要以這張為準的人自己補日期。不需要提示＝null。
  */
 export function quotationNotLatestHint(contracts: readonly Contract[], docType: string, signedOn: string): string | null {
-  if (docType !== "quotation" || signedOn.trim() !== "") return null;
+  if (docType !== "quotation") return null;
   const ours = contracts.filter((c) => isOurContract(c.ourRole));
   if (ours.some((c) => c.docType === "contract")) return null;
   let latest: Contract | null = null;
   for (const c of ours) if (c.docType === "quotation" && (!latest || isNewerDoc(c, latest))) latest = c;
   if (!latest || !latest.signedOn) return null;
+  const date = signedOn.trim();
+  // 填了簽訂日、且不早於現有最新報價單（同日時新建的較晚建立＝最新）→ 這張會成為最新，不提示。
+  if (date !== "" && date >= latest.signedOn) return null;
   const amount = latest.amount != null ? latest.amount.toLocaleString("zh-TW") : "（未填金額）";
-  return `沒填簽訂日的報價單不會被當成最新報價單（「最新」以簽訂日為準），銷售金額仍以「${latest.title ?? "報價單"}」${amount}（簽訂日 ${latest.signedOn}）計；要以這張為準，請填簽訂日。`;
+  const why = date === "" ? "沒填簽訂日的報價單" : `簽訂日 ${date} 早於現有報價單的報價單`;
+  return `${why}不會被當成最新報價單（「最新」以簽訂日為準），銷售金額仍以「${latest.title ?? "報價單"}」${amount}（簽訂日 ${latest.signedOn}）計；要以這張為準，請把簽訂日填成 ${latest.signedOn} 或之後。`;
 }
 
 /** 「訂單:」格的勾選框：Word 原檔是「■合約書 110.7.20」。 */

@@ -1165,6 +1165,35 @@ describe("訂單改類型：合約書⇄報價單（2026-12-03）", () => {
     expect(res.residual).toMatchObject({ orderDocType: "", orderSwitchReason: "" })
   })
 
+  it("改報價單時簽訂日被系統調整 → 提示「簽訂日已調整為 X 以保持最新」", async () => {
+    const ctx = ctxOf({ contracts: [contract] })
+    const draft = draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印" })
+    const plan = applicationSheetPlan(ctx, draft)
+    const api = fakeApi({ switchToQuotation: vi.fn(async () => ({ signedOn: "2026-05-01", signedOnAdjusted: true })) })
+    const res = await runApplicationSheetSave(plan, draft, api)
+    expect(res.notices.join()).toContain("簽訂日已調整為 2026-05-01")
+  })
+
+  it("改報價單失敗 → 錯誤定位在「訂單」格（orderDocType），不是銷售金額", async () => {
+    const ctx = ctxOf({ contracts: [contract] })
+    const draft = draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印" })
+    const plan = applicationSheetPlan(ctx, draft)
+    const api = fakeApi({ switchToQuotation: vi.fn(async () => { throw new Error("[409] other_contracts_remain") }) })
+    const res = await runApplicationSheetSave(plan, draft, api)
+    expect(res.steps.find((s) => s.section === "contract")).toMatchObject({ status: "failed", field: "orderDocType" })
+  })
+
+  it("驗收重現：主約＋另一份有效合約書 → 計畫階段就擋（同後端 other_contracts_remain），不送", () => {
+    const main = fakeContract({ id: "k1", docType: "contract", amount: 200000, signedOn: "2026-01-01" })
+    const extra = fakeContract({ id: "k2", docType: "contract", isPrimary: false, title: "附約", amount: 50000, signedOn: "2026-06-01" })
+    const ctx = ctxOf({ contracts: [main, extra] })
+    const plan = applicationSheetPlan(ctx, draftOf(ctx, { orderDocType: "quotation", orderSwitchReason: "業主尚未用印" }))
+    expect(plan.contract).toBeNull()
+    const err = plan.errors.find((e) => e.field === "orderDocType")
+    expect(err?.message).toContain("還有其他有效的合約書")
+    expect(err?.message).toMatch(/「(主合約|附約)」/)
+  })
+
   it("報價單改合約書：照原本得標流程建主合約，報價單保留不作廢", async () => {
     const ctx = ctxOf({ contracts: [quotation] })
     const draft = draftOf(ctx, { orderDocType: "contract", amountUntaxed: "120000" })
@@ -1698,8 +1727,14 @@ describe("合約卡新增報價單沒填簽訂日的提示（2026-12-11）", () 
     expect(hint).toContain("報價單甲")
     expect(hint).toContain("100,000")
   })
-  it("填了簽訂日、不是報價單、已有合約書、或現有報價單都沒簽訂日 → 不提示", () => {
+  it("填了比現有最新報價單還早的簽訂日 → 也提示", () => {
+    const hint = quotationNotLatestHint([signedQ], "quotation", "2026-04-30")
+    expect(hint).toContain("早於現有報價單")
+    expect(hint).toContain("2026-05-01")
+  })
+  it("填了不早於最新報價單的簽訂日、不是報價單、已有合約書、或現有報價單都沒簽訂日 → 不提示", () => {
     expect(quotationNotLatestHint([signedQ], "quotation", "2026-06-01")).toBeNull()
+    expect(quotationNotLatestHint([signedQ], "quotation", "2026-05-01")).toBeNull()
     expect(quotationNotLatestHint([signedQ], "change_order", "")).toBeNull()
     expect(quotationNotLatestHint([signedQ, fakeContract({ id: "k1" })], "quotation", "")).toBeNull()
     expect(quotationNotLatestHint([{ ...signedQ, signedOn: null }], "quotation", "")).toBeNull()

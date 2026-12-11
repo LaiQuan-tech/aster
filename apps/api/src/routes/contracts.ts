@@ -37,6 +37,7 @@ import {
 import { withApplicationVersioning } from "../services/application-versions.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { OUR_CONTRACT_ROLES } from "../lib/contract-role.js"
+import { logger } from "../lib/logger.js"
 import { switchQuotationSignedOn } from "../services/project-money.js"
 import { todayKey } from "../lib/tz.js"
 
@@ -751,15 +752,18 @@ contractsRouter.delete(
 // primary_contract_requires_main_endpoint，舊流程「先建報價單、再作廢」主約必失敗、還留下多餘的報價單）。
 //   • 新報價單的簽訂日＝原合約簽訂日（沒有就用今天），若已有更晚簽訂日的報價單就取那個日期——
 //     「最新報價單」以簽訂日優先（summarizeContracts newer()），這樣新建的這張一定是最新，分母與前端預測一致。
+//     日期被往後調時回 signedOnAdjusted: true（前端提示）。
+//   • 作廢後仍有其他有效的我方合約書 → 409 other_contracts_remain（訂單類型其實沒變、分母改由剩下的合約算，
+//     前端預測不到；請先處理那些合約）。
 //   • 已開票期別守門：預測「作廢這份＋新增這張報價單」後的分母，會改到已開票未請款期別 → 409 確認。
-//   • 作廢失敗 → 把剛建的報價單軟刪（回滾），回錯誤；不留下多餘的報價單。
-//   • 已登記貼印花稅的合約不能改（409 stamp_duty_paid）：已貼花的憑證要到合約卡處理。
+//   • 作廢失敗 → 把剛建的報價單軟刪（回滾），回錯誤；回滾也失敗 → 500 switch_rollback_failed（需人工作廢）。
+//   • 寫入成功但期程重算失敗 → 409 conflict_retry＋committed: true（已寫入，請重新整理），不回 500。
+//   • 已登記貼印花稅的合約不能改（409 stamp_duty_paid）；報價單／追加減／我方為委託方（client）的合約 → 409 not_a_contract。
 const switchSchema = z.object({
   reason: z.string().trim().min(1).max(500),
   amount: z.number().finite().nonnegative().max(1e15).nullish(),
   title: z.string().trim().min(1).max(200).optional(),
 })
-
 
 contractsRouter.post(
   "/contracts/:id/switch-to-quotation",
@@ -789,15 +793,8 @@ contractsRouter.post(
         res.status(404).json({ error: "not_found" })
         return
       }
-      if (current.deleted_at) {
-        res.status(409).json({ error: "already_deleted" })
-        return
-      }
-      if (current.doc_type !== "contract") {
-        res.status(409).json({ error: "not_a_contract" })
-        return
-      }
       const projectId = current.project_id as string
+      // 權限先查：沒權限的人不該從 409 的差異探知這份文件的狀態／類型。
       const scope = await loadProjectScope(tenantId, userId, projectId)
       if (!scope.ok) {
         res.status(scope.status).json({ error: scope.error })
@@ -807,40 +804,69 @@ contractsRouter.post(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (current.deleted_at) {
+        res.status(409).json({ error: "already_deleted" })
+        return
+      }
+      const ourRole = (current.our_role as string | null) ?? "contractor"
+      if (current.doc_type !== "contract" || !(OUR_CONTRACT_ROLES as readonly string[]).includes(ourRole)) {
+        res.status(409).json({ error: "not_a_contract" })
+        return
+      }
       if (current.stamp_duty_paid_on) {
         res.status(409).json({ error: "stamp_duty_paid" })
         return
       }
       const b = parsed.data
-      const ourRole = (current.our_role as string) ?? "contractor"
-      const { data: quotes, error: qErr } = await supabaseAdmin
+      const { data: siblings, error: sErr } = await supabaseAdmin
         .from("contracts")
-        .select("signed_on")
+        .select("id, doc_type, our_role, title, signed_on")
         .eq("tenant_id", tenantId)
         .eq("project_id", projectId)
-        .eq("doc_type", "quotation")
+        .in("doc_type", ["contract", "quotation"])
         .is("deleted_at", null)
-      if (qErr) throw new Error(`switch-to-quotation (quotations): ${qErr.message}`)
+      if (sErr) throw new Error(`switch-to-quotation (siblings): ${sErr.message}`)
+      const rows = (siblings ?? []) as Array<{ id: string; doc_type: string; our_role: string | null; title: string | null; signed_on: string | null }>
+      const others = rows.filter(
+        (r) => r.doc_type === "contract" && r.id !== current.id && (OUR_CONTRACT_ROLES as readonly string[]).includes(r.our_role ?? "contractor"),
+      )
+      if (others.length > 0) {
+        const titles = others.map((o) => `「${o.title ?? "合約"}」`).join("、")
+        res.status(409).json({
+          error: "other_contracts_remain",
+          contracts: others.map((o) => ({ id: o.id, title: o.title })),
+          message: `本案還有其他有效的合約書${titles}，只作廢這一份訂單類型不會變成報價單；請先處理那些合約，再改訂單類型。`,
+        })
+        return
+      }
       let tz = "Asia/Taipei"
       try {
         tz = await getTenantTimezone(tenantId)
       } catch {
         // 讀不到租戶時區：用預設
       }
-      const signedOn = switchQuotationSignedOn((current.signed_on as string | null) ?? null, ((quotes ?? []) as Array<{ signed_on: string | null }>).map((q) => q.signed_on), todayKey(tz))
+      const today = todayKey(tz)
+      const naturalSignedOn = (current.signed_on as string | null) ?? today
+      const signedOn = switchQuotationSignedOn(
+        (current.signed_on as string | null) ?? null,
+        rows.filter((r) => r.doc_type === "quotation").map((r) => r.signed_on),
+        today,
+      )
+      const signedOnAdjusted = signedOn !== naturalSignedOn
 
-      const guard = await guardInvoicedByContract(req, res, tenantId, projectId, (rows) => [
-        ...rows.filter((r) => r.id !== current.id),
+      const guard = await guardInvoicedByContract(req, res, tenantId, projectId, (all) => [
+        ...all.filter((r) => r.id !== current.id),
         { id: "__new__", doc_type: "quotation", our_role: ourRole, amount: b.amount ?? null, is_primary: false, signed_on: signedOn },
       ])
       if (!guard) return
 
       const flag = "auto" as const
-      const dutiable = resolveStampDutyRequired({ docType: "quotation", ourRole, flag })
+      const dutiable = resolveStampDutyRequired({ docType: "quotation", ourRole: ourRole as (typeof OUR_ROLES)[number], flag })
       const defaults = dutiable ? await tenantStampDutyDefaults(tenantId) : null
+      type SwitchResult = { error: Error; code?: "already_deleted" | "rollback_failed"; quotationId?: string } | { quotationId: string; recomputeFailed: boolean }
       const { result, versioning } = await withApplicationVersioning(
         { tenantId, projectId, empId: scope.self.id, source: "POST /contracts/:id/switch-to-quotation" },
-        async (): Promise<{ error: Error } | { quotationId: string }> => {
+        async (): Promise<SwitchResult> => {
           const { data: inserted, error: insErr } = await supabaseAdmin
             .from("contracts")
             .insert({
@@ -876,29 +902,59 @@ contractsRouter.post(
             .select("id")
           if (delErr || !voided || (voided as unknown[]).length === 0) {
             // 回滾：剛建的報價單軟刪（實體刪除被 no_hard_delete 擋），不留多餘的報價單。
-            await supabaseAdmin
+            const { error: rbErr } = await supabaseAdmin
               .from("contracts")
               .update({ deleted_at: new Date().toISOString(), deleted_by_emp_id: scope.self.id, delete_reason: "訂單改報價單失敗，自動撤銷" })
               .eq("tenant_id", tenantId)
               .eq("id", quotationId)
-            return { error: new Error(delErr ? `switch-to-quotation (void): ${delErr.message}` : "contract_already_deleted") }
+            if (rbErr) {
+              logger.error({ err: rbErr, quotationId, contractId: current.id, projectId }, "switch-to-quotation: rollback of created quotation failed")
+              return { error: new Error(`switch-to-quotation (rollback): ${rbErr.message}`), code: "rollback_failed", quotationId }
+            }
+            return delErr
+              ? { error: new Error(`switch-to-quotation (void): ${delErr.message}`) }
+              : { error: new Error("contract_already_deleted"), code: "already_deleted" }
           }
-          await recomputeBillings(tenantId, projectId)
-          return { quotationId }
+          let recomputeFailed = false
+          try {
+            await recomputeBillings(tenantId, projectId)
+          } catch (err) {
+            // 已寫入（報價單建好、合約作廢）：重算失敗不回 500，免得使用者以為沒存、重送又建一張。
+            recomputeFailed = true
+            logger.error({ err, quotationId, contractId: current.id, projectId }, "switch-to-quotation: recomputeBillings failed after commit")
+          }
+          return { quotationId, recomputeFailed }
         },
         (r) => !("error" in r),
       )
       if ("error" in result) {
-        if (result.error.message === "contract_already_deleted") {
+        if (result.code === "already_deleted") {
           res.status(409).json({ error: "already_deleted" })
+          return
+        }
+        if (result.code === "rollback_failed") {
+          res.status(500).json({ error: "switch_rollback_failed", quotationId: result.quotationId, message: "改報價單失敗，且已建立的報價單需人工作廢。" })
           return
         }
         next(result.error)
         return
       }
+      if (result.recomputeFailed) {
+        await recomputeDraftRunsAfterWrite(tenantId, [projectId], "POST /contracts/:id/switch-to-quotation")
+        res.status(409).json({
+          error: "conflict_retry",
+          committed: true,
+          voidedId: current.id,
+          quotationId: result.quotationId,
+          signedOn,
+          signedOnAdjusted,
+          message: "已改成報價單（合約已作廢），但付款階段金額重算失敗；請重新整理核對付款階段與發票。",
+        })
+        return
+      }
       if (!(await afterInvoicedWrite(res, tenantId, guard, scope.self.id, "POST /contracts/:id/switch-to-quotation"))) return
       await recomputeDraftRunsAfterWrite(tenantId, [projectId], "POST /contracts/:id/switch-to-quotation")
-      res.status(200).json({ voidedId: current.id, quotationId: result.quotationId, signedOn, applicationVersion: versioning })
+      res.status(200).json({ voidedId: current.id, quotationId: result.quotationId, signedOn, signedOnAdjusted, applicationVersion: versioning })
     } catch (err) {
       next(err)
     }

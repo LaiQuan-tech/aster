@@ -420,7 +420,7 @@ export function deleteContract(id: string, reason: string, ack?: InvoicedAckBody
  * 新報價單簽訂日＝原合約簽訂日（沒有＝今天、且不早於現有報價單），保證是「最新報價單」。
  */
 export function switchContractToQuotation(id: string, body: { reason: string; amount: number | null }, ack?: InvoicedAckBody) {
-  return apiFetch<{ voidedId: string; quotationId: string; signedOn: string }>(`/contracts/${id}/switch-to-quotation`, {
+  return apiFetch<{ voidedId: string; quotationId: string; signedOn: string; signedOnAdjusted: boolean }>(`/contracts/${id}/switch-to-quotation`, {
     method: "POST",
     body: JSON.stringify({ reason: body.reason, amount: body.amount, ...(ack ?? {}) }),
   })

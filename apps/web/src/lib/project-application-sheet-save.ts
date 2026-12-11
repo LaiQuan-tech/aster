@@ -151,6 +151,17 @@ export function clientSheetPatch(
 
 /* ================================================ 訂單／銷售金額 == */
 
+/** 除了 `exceptId` 以外、我方承攬的有效合約書（訂單改報價單時，作廢一份後還剩的）。 */
+export function otherOurContractDocs(contracts: readonly Contract[], exceptId: string): Contract[] {
+  return contracts.filter((c) => c.docType === "contract" && isOurContract(c.ourRole) && c.id !== exceptId);
+}
+
+/** 同後端 other_contracts_remain 的訊息。 */
+export function otherContractsRemainMessage(titles: readonly string[]): string {
+  const list = titles.map((t) => `「${t}」`).join("、");
+  return `本案還有其他有效的合約書${list}，只作廢一份訂單類型不會變成報價單；請先到下方「合約與報價單」作廢或處理那${titles.length > 1 ? "幾" : ""}份合約，再改訂單類型。`;
+}
+
 /** 本案有我方承攬、未作廢的追加減帳（不論金額）。 */
 export function hasChangeOrders(contracts: readonly Contract[]): boolean {
   return contracts.some((c) => c.docType === "change_order" && isOurContract(c.ourRole));
@@ -196,6 +207,10 @@ export function contractPlan(
     if (orderDoc.stampDutyPaidOn) {
       errors.push({ field: "orderDocType", message: "這份合約已登記貼印花稅，不能直接改成報價單；請先到下方「合約與報價單」處理。" });
     }
+    // 作廢這份後仍有其他有效的我方合約書（例：主約＋非主約）：訂單類型其實沒變、分母也會改由剩下的合約算——
+    // 同後端 409 other_contracts_remain，計畫階段就擋（2026-12-11 驗收：不可假成功、前後端分母不可不一致）。
+    const others = otherOurContractDocs(ctx.contracts, orderDoc.id);
+    if (others.length > 0) errors.push({ field: "orderDocType", message: otherContractsRemainMessage(others.map((c) => c.title)) });
     const base0 = ctx.money?.amountUntaxed ?? null;
     const amount = draft.amountUntaxed === null ? base0 : parseNumber(draft.amountUntaxed, { min: 0 });
     if (amount === "invalid") {
@@ -1327,7 +1342,7 @@ export interface SheetSaveApi {
    * 訂單由合約書改報價單（要理由）：後端一個請求建報價單＋作廢合約（主約也可以；失敗會撤銷剛建的報價單），
    * 新報價單一定是「最新報價單」（POST /contracts/:id/switch-to-quotation）。
    */
-  switchToQuotation?(contractId: string, body: { reason: string; amount: number | null }): Promise<unknown>;
+  switchToQuotation?(contractId: string, body: { reason: string; amount: number | null }): Promise<{ signedOn?: string; signedOnAdjusted?: boolean } | void>;
   saveBillingSchedule(
     installments: InstallmentInputExt[],
   ): Promise<{ installments: Array<{ id: string; installmentNo: number; kind?: string | null }>; warnings?: ReadonlyArray<BillingScheduleWarning> }>;
@@ -1488,11 +1503,12 @@ export async function runApplicationSheetSave(
       if (step.kind === "switch") {
         if (!api.switchToQuotation) throw new Error("無法改訂單類型");
         // 單一端點：主約也能改；作廢失敗後端會撤銷剛建的報價單，不會留下多餘的報價單（2026-12-11 驗收）。
-        await api.switchToQuotation(step.voidId, { reason: step.reason, amount: step.amount });
+        const r = await api.switchToQuotation(step.voidId, { reason: step.reason, amount: step.amount });
+        if (r && r.signedOnAdjusted && r.signedOn) notices.push(`新報價單的簽訂日已調整為 ${r.signedOn}，以保持它是最新報價單。`);
       } else if (step.kind === "main") await api.upsertMainContract({ amount: step.amount });
       else if (step.kind === "quotation-update") await api.updateContract(step.id, { amount: step.amount });
       else await api.createQuotation({ amount: step.amount });
-    }, "amountUntaxed");
+    }, step.kind === "switch" ? "orderDocType" : "amountUntaxed");
     if (ok) residual = { ...residual, orderDocType: "", orderSwitchReason: "", amountUntaxed: null };
     contractOk = ok;
   }

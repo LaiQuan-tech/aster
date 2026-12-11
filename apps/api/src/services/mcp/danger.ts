@@ -125,6 +125,7 @@ const INVOICED_ACK_RULES: readonly DangerRule[] = [
   { method: "POST", path: "/projects/:id/contracts", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
   { method: "PATCH", path: "/contracts/:id", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
   { method: "DELETE", path: "/contracts/:id", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
+  { method: "POST", path: "/contracts/:id/switch-to-quotation", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
   { method: "PUT", path: "/projects/:id/billings", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
   { method: "POST", path: "/billings/:id/bill", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
   { method: "POST", path: "/billings/:id/unbill", tier: "high", label: INVOICED_ACK_LABEL, when: acknowledgesInvoicedChange },
@@ -132,6 +133,8 @@ const INVOICED_ACK_RULES: readonly DangerRule[] = [
 
 export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   ...INVOICED_ACK_RULES,
+  // 2026-12-11 合約書改報價單：同一請求建報價單＋作廢合約（主約也可以），等同作廢憑證 → 一律最高風險。
+  { method: "POST", path: "/contracts/:id/switch-to-quotation", tier: "high", label: "合約書改報價單（作廢合約）" },
   // 薪資結算／執行、期間鎖定
   { method: "POST", path: "/payroll/run", tier: "high", label: "執行薪資計算（產生／覆寫薪資單）" },
   { method: "POST", path: "/payslips/:id/finalize", tier: "high", label: "薪資單定案" },

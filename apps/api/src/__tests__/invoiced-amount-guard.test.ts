@@ -537,7 +537,8 @@ describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026
     const res = await sw(K, { reason: "業主尚未用印", amount: 180000 })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     // 新報價單簽訂日不早於舊報價單 → 它就是「最新報價單」。
-    expect(res.body.signedOn >= "2026-05-01").toBe(true)
+    expect(res.body.signedOn).toBe("2026-05-01")
+    expect(res.body.signedOnAdjusted).toBe(true)
     const created = fake.db.contracts.find((c: Row) => c.id === res.body.quotationId)!
     expect(created).toMatchObject({ doc_type: "quotation", amount: 180000, signed_on: res.body.signedOn })
     expect(created.deleted_at ?? null).toBeNull()
@@ -551,6 +552,36 @@ describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!).toMatchObject({ delete_reason: "改回報價" })
     expect(liveQuotations()).toHaveLength(1)
+    expect(res.body).toMatchObject({ signedOn: "2026-01-02", signedOnAdjusted: false })
+  })
+
+  it("驗收重現：主約 20 萬＋非主約 5 萬 → 409 other_contracts_remain，不建報價單、不作廢、期別不動", async () => {
+    fake.db.contracts.push(contractRow({ id: "k-other", title: "附約", amount: "50000" }))
+    const res = await sw("c-1", { reason: "改回報價", amount: 200000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body.error).toBe("other_contracts_remain")
+    expect(res.body.message).toContain("附約")
+    expect(res.body.contracts).toEqual([{ id: "k-other", title: "附約" }])
+    expect(liveQuotations()).toHaveLength(0)
+    expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).toBeNull()
+    expect(Number(billing(B2).calculated_amount)).toBe(100000)
+  })
+
+  it("主約較舊、非主約較新：改非主約同樣 409 other_contracts_remain（主約還在，不可假成功）", async () => {
+    fake.db.contracts.push(contractRow({ id: "k-new", title: "新約", amount: "50000", signed_on: "2026-06-01" }))
+    const res = await sw("k-new", { reason: "改回報價", amount: 50000 })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe("other_contracts_remain")
+    expect(fake.db.contracts.find((c: Row) => c.id === "k-new")!.deleted_at).toBeNull()
+  })
+
+  it("我方為委託方（client）的合約 → 409 not_a_contract；沒權限的人先拿到權限錯誤（不洩漏 already_deleted）", async () => {
+    fake.db.contracts.push(contractRow({ id: "k-client", our_role: "client", amount: "30000" }))
+    expect((await sw("k-client", { reason: "x", amount: 1 })).body.error).toBe("not_a_contract")
+    Object.assign(fake.db.contracts.find((c: Row) => c.id === "k-client")!, { deleted_at: "2026-02-01T00:00:00.000Z" })
+    const res = await request(app).post(`/contracts/k-client/switch-to-quotation`).set("Authorization", "Bearer stranger-user").send({ reason: "x" })
+    expect(res.status).not.toBe(409)
+    expect([401, 403, 404]).toContain(res.status)
   })
 
   it("沒填理由 → 400 reason_required，不寫", async () => {
@@ -580,6 +611,26 @@ describe("POST /contracts/:id/switch-to-quotation：合約書改報價單（2026
     expect(liveQuotations()).toHaveLength(0)
     expect(fake.db.contracts.filter((c: Row) => c.doc_type === "quotation")).toHaveLength(1)
     expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).toBeNull()
+  })
+
+  it("作廢失敗且回滾也失敗 → 500 switch_rollback_failed，帶 quotationId 與「需人工作廢」", async () => {
+    fake.injectError({ table: "contracts", action: "update", error: { message: "boom" } })
+    fake.injectError({ table: "contracts", action: "update", error: { message: "boom2" } })
+    const res = await sw("c-1", { reason: "改回報價", amount: 200000 })
+    expect(res.status).toBe(500)
+    expect(res.body.error).toBe("switch_rollback_failed")
+    expect(res.body.message).toContain("人工作廢")
+    expect(liveQuotations().map((q: Row) => q.id)).toEqual([res.body.quotationId])
+  })
+
+  it("已寫入但期程重算失敗 → 409 conflict_retry＋committed: true（不回 500）", async () => {
+    fake.injectError({ table: "project_billings", action: "update", error: { message: "recompute boom" } })
+    const res = await sw("c-1", { reason: "改回報價", amount: 300000 })
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(res.body).toMatchObject({ error: "conflict_retry", committed: true })
+    expect(res.body.message).toContain("重算失敗")
+    expect(fake.db.contracts.find((c: Row) => c.id === "c-1")!.deleted_at).not.toBeNull()
+    expect(liveQuotations()).toHaveLength(1)
   })
 
   it("已貼印花稅 → 409 stamp_duty_paid；報價單或追加減 → 409 not_a_contract", async () => {
