@@ -2022,6 +2022,8 @@ export interface PayslipBreakdown {
   hourlyLeavePay?: number;
   /** hourlyLeavePay 裡「特休日出勤補足」的部分。 */
   ptoWorkTopUp?: number;
+  /** 課稅補發（前期更正，已含在 gross）；本期沒有加減項就不帶。工資清冊「課稅補發」欄用。 */
+  adjustmentEarnings?: number;
   laborInsurance?: number;
   healthInsurance?: number;
   pensionVoluntary?: number;

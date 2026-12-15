@@ -280,6 +280,8 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   // 附註列：調薪差額、其他扣款、「1-8」合計與薪資單計薪工時不一致、投保薪資
   const notes = [
     salaryRaiseNote(raise),
+    // 「給薪假」格含特休日出勤補足時加註（2026-12-15 驗收 F）。
+    money?.ptoWorkTopUp ? `給薪假其中特休日出勤補足 ${Math.round(money.ptoWorkTopUp).toLocaleString("en-US")} 元` : null,
     money ? otherDeductionsNote(money) : null,
     money?.insuranceBorneByEmployer ? `勞健保自付額由公司負擔 ${Math.round(money.insuranceBorneByEmployer).toLocaleString("en-US")} 元` : null,
   ]

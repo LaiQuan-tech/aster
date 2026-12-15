@@ -2103,6 +2103,8 @@ export function toMoney(
     leaveDeduction: breakdown.leaveDeduction,
     // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在 gross，月表薪資卡另列才對得上應發合計。月薪／日薪沒有＝不帶。
     ...(breakdown.hourlyLeavePay ? { hourlyLeavePay: breakdown.hourlyLeavePay } : {}),
+    // 課稅補發（前期更正）已在 gross：月表 xlsx 應發項目另列（2026-12-15 驗收 I）。沒有＝不帶。
+    ...(breakdown.adjustmentEarnings ? { adjustmentEarnings: breakdown.adjustmentEarnings } : {}),
     ...(breakdown.ptoWorkTopUp ? { ptoWorkTopUp: breakdown.ptoWorkTopUp } : {}),
     lateEarlyDeduction: breakdown.lateEarlyDeduction,
     laborInsurance: breakdown.laborInsurance,

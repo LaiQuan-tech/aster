@@ -476,6 +476,8 @@ function writeMoneySection(
       ["夜間加給", money.nightPay],
       ["全勤獎金", money.attendanceBonus],
       ["定額補貼", money.allowances],
+      // 課稅補發（前期更正；2026-12-15 驗收 I）：已在應發合計，沒有就不出列（版面與以前相同）。
+      ...(money.adjustmentEarnings ? ([["課稅補發", money.adjustmentEarnings]] as Array<[string, number]>) : []),
       ["應發合計", money.gross],
     ] as Array<[string, number | undefined]> },
     { header: "應扣項目", labelCol: 18, valueCol: 19, rows: [

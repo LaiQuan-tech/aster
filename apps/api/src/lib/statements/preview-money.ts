@@ -36,7 +36,7 @@ export function moneyFromPreview(m: SheetMoney): StatementMoney {
     attendanceBonus: num(m.attendanceBonus),
     attendanceDeduction: 0,
     allowances: num(m.allowances),
-    adjustmentEarnings: 0,
+    adjustmentEarnings: num(m.adjustmentEarnings),
     adjustmentDeductions: 0,
     adjustmentNonTaxable: 0,
     laborInsurance: num(m.laborInsurance),

@@ -116,6 +116,12 @@ describe("出勤統計表（hourly-attendance-statement，員工端／xlsx）", 
     expect(r2(v(1) + v(4) + v(6) + v(7) + v(8))).toBe(hourlySlip.gross)
   })
 
+  it("F：有特休日出勤補足 → 表尾附註「給薪假其中特休日出勤補足 1,600 元」；月薪制沒有", () => {
+    const has = (g: StatementGrid) => g.cells.some((c) => typeof c.value === "string" && c.value.includes("其中特休日出勤補足 1,600 元"))
+    expect(has(build(hourlySlip, hourlyRules))).toBe(true)
+    expect(build(monthlySlip, monthlyRules).cells.some((c) => typeof c.value === "string" && c.value.includes("特休日出勤補足"))).toBe(false)
+  })
+
   it("月薪制：沒有「給薪假」格（版面與以前相同），加給照舊", () => {
     const g = build(monthlySlip, monthlyRules)
     expect(at(g, "給薪假")).toBeUndefined()
@@ -187,6 +193,17 @@ describe("月表薪資（toMoney → SheetMoney → 月表 xlsx 應發項目）"
     expect(r2(rows.filter(([l]) => l !== "應發合計").reduce((s, [, v]) => s + v, 0))).toBe(hourlySlip.gross)
     // 月表試算 → StatementMoney 也帶得到（時薪版出勤統計表用）
     expect(moneyFromPreview(m).hourlyLeavePay).toBe(3200)
+  })
+
+  it("I：有課稅補發 → 月表 xlsx 應發項目列「課稅補發」，各項加總＝應發合計＝gross", async () => {
+    const slip = computePayslip(engineDays(monthlyRules), monthlySalary, monthlyRules, undefined, undefined, [
+      { label: "補發 11 月加班費", amount: 1234, relatedPeriod: "2026-11" },
+    ])
+    expect(slip.adjustmentEarnings).toBe(1234)
+    const rows = await moneyRows(sheetView(slip, monthlyRules))
+    expect(rows).toContainEqual(["課稅補發", 1234])
+    expect(rows.find(([l]) => l === "應發合計")![1]).toBe(slip.gross)
+    expect(r2(rows.filter(([l]) => l !== "應發合計").reduce((s, [, v]) => s + v, 0))).toBe(slip.gross)
   })
 
   it("月薪制：SheetMoney 沒有這兩欄、月表 xlsx 不多列", async () => {

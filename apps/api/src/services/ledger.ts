@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { type RuleConfig } from "@hr/rules"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { localDateKey, zonedTimeToUtc } from "../lib/tz.js"
+import { addDaysKey, localDateKey, zonedTimeToUtc } from "../lib/tz.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
@@ -56,6 +56,62 @@ function overtimeIsCompTime(rules: RuleConfig): boolean {
   const weekday = rules.overtime.rules.find((r) => r.when === "weekday_ot")
   if (weekday) return weekday.compTime === true
   return rules.overtime.rules.some((r) => r.compTime === true)
+}
+
+/**
+ * 這張加班單是不是落在「特休出勤日」（2026-12-15 驗收：特休日出勤依勞基法 §39 給付工資，§32-1 補休只適用延長工時與
+ * 休息日 → 不入補休帳、付現金）。判定與 settlement 的 ptoWork 同口徑：加班開始時間的租戶本地日，已核准特休（code 'annual'）
+ * 在當天的分鐘 ≥ 門檻（當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)）。查不到資料一律當「不是」。
+ */
+export async function otFallsOnPtoDay(
+  supabase: SupabaseClient,
+  tenantId: string,
+  req: Pick<ApprovedRequest, "employee_id" | "start_at">,
+  rules: RuleConfig,
+): Promise<boolean> {
+  const tz = await getTenantTimezone(tenantId)
+  const date = localDateKey(req.start_at, tz)
+  const dayStart = zonedTimeToUtc(date, 0, 0, tz).getTime()
+  const dayEnd = zonedTimeToUtc(addDaysKey(date, 1), 0, 0, tz).getTime()
+  const { data: types, error: typeErr } = await supabase.from("leave_types").select("id").eq("tenant_id", tenantId).eq("code", "annual")
+  if (typeErr) throw new Error(`ledger otFallsOnPtoDay (leave_types): ${typeErr.message}`)
+  const annualIds = ((types ?? []) as Array<{ id: string }>).map((t) => t.id)
+  if (annualIds.length === 0) return false
+  const { data: leaves, error: leaveErr } = await supabase
+    .from("leave_requests")
+    .select("start_at, end_at, segments")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", req.employee_id)
+    .eq("kind", "leave")
+    .eq("status", "approved")
+    .is("deleted_at", null)
+    .in("leave_type_id", annualIds)
+    .lt("start_at", new Date(dayEnd).toISOString())
+    .gt("end_at", new Date(dayStart).toISOString())
+  if (leaveErr) throw new Error(`ledger otFallsOnPtoDay (leave_requests): ${leaveErr.message}`)
+  let minutes = 0
+  for (const l of (leaves ?? []) as Array<{ start_at: string; end_at: string; segments?: Array<Record<string, unknown>> | null }>) {
+    // 多段日期的假單：用當天那段的時數（不含午休）；沒有分段就用起訖與當天重疊的分鐘。
+    if (Array.isArray(l.segments) && l.segments.length > 0) {
+      for (const sg of l.segments) if (sg && sg.date === date && Number(sg.hours) > 0) minutes += Number(sg.hours) * 60
+      continue
+    }
+    const from = Math.max(dayStart, new Date(l.start_at).getTime())
+    const to = Math.min(dayEnd, new Date(l.end_at).getTime())
+    if (to > from) minutes += (to - from) / 60_000
+  }
+  if (minutes <= 0) return false
+  let threshold = Math.round(rules.payroll.dailyRegularHours * 60)
+  const { data: sal } = await supabase
+    .from("salary_structures")
+    .select("method, agreed_hours_per_week")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", req.employee_id)
+  for (const r of (sal ?? []) as Array<{ method: string | null; agreed_hours_per_week: string | number | null }>) {
+    const weekly = Number(r.agreed_hours_per_week)
+    if (r.method === "hourly" && Number.isFinite(weekly) && weekly > 0) threshold = Math.min(threshold, (weekly / 5) * 60)
+  }
+  return minutes >= threshold
 }
 
 /** Credit a comp-time block (hours_earned) sourced from the approved OT request. */
@@ -461,12 +517,6 @@ export async function applyApprovalEffects(
 
     if (req.kind === "ot") {
       if (hours <= 0) return
-      // Explicit 給付方式 on the request wins (加班費/補休 choice);
-      // only when the filer didn't choose do we fall back to the rule config.
-      if (req.payout === "comp_time") {
-        await creditCompTime(supabase, tenantId, req, hours)
-        return
-      }
       if (req.payout === "pay") return
       // C4：現金 vs 補休的判斷要用「這筆加班發生的那個月」當時生效的規則，不是
       // 「今天」的規則——否則 HR 調整 compTime 設定（即使排了下個月才生效）會讓
@@ -474,9 +524,16 @@ export async function applyApprovalEffects(
       // 造成雙重給付。period 取 start_at 的月份（UTC，簡化同本檔 getYearFromReq）。
       const period = req.start_at.slice(0, 7)
       const { rules } = await loadRuleConfigFor(tenantId, period)
-      if (overtimeIsCompTime(rules)) {
-        await creditCompTime(supabase, tenantId, req, hours)
+      // Explicit 給付方式 on the request wins (加班費/補休 choice);
+      // only when the filer didn't choose do we fall back to the rule config.
+      const wantsComp = req.payout === "comp_time" || overtimeIsCompTime(rules)
+      if (!wantsComp) return
+      // 特休出勤日一律付現金、不入補休帳（2026-12-15；薪資引擎與結算同口徑忽略當天補休）。
+      if (await otFallsOnPtoDay(supabase, tenantId, req, rules)) {
+        logger.info({ requestId: req.id, tenantId }, "ledger: OT on PTO day → paid in cash, comp-time not credited")
+        return
       }
+      await creditCompTime(supabase, tenantId, req, hours)
       return
     }
 

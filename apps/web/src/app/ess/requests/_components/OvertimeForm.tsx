@@ -12,6 +12,9 @@ import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, ty
 
 type Payout = "pay" | "comp_time";
 
+/** 特休日出勤依法給付工資（勞基法 §39），選補休也一律付現金、不入補休帳（2026-12-15；結算與薪資引擎同口徑）。 */
+export const PTO_WORK_COMP_HINT = "特休日出勤依法給付工資，不轉補休（當天若是特休日，選補休也會改發加班費）";
+
 const PAYOUT_OPTIONS: { value: Payout; label: string }[] = [
   { value: "pay", label: PAYOUT_LABEL.pay },
   { value: "comp_time", label: PAYOUT_LABEL.comp_time },
@@ -99,6 +102,11 @@ export function OvertimeForm({ initialDate, submitting, submitError, onSubmit }:
             clear();
           }}
         />
+        {payout === "comp_time" && (
+          <p className="mt-1.5 text-xs text-amber-700" data-testid="ot-pto-comp-hint">
+            {PTO_WORK_COMP_HINT}
+          </p>
+        )}
       </Field>
 
       <div className="rounded-xl bg-gray-50 px-3 py-2.5">

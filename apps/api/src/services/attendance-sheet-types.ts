@@ -211,6 +211,8 @@ export interface SheetMoney {
   attendanceBonus?: number
   allowances?: number
   leaveDeduction: number
+  /** 課稅補發（前期更正，已含在 gross；2026-12-15 起月表 xlsx 應發項目另列）。沒有就不帶。 */
+  adjustmentEarnings?: number
   /** 時薪制給薪假工資（含特休日出勤補足；已含在 gross，2026-12-15）。只有時薪制有才帶。 */
   hourlyLeavePay?: number
   /** hourlyLeavePay 裡「特休日出勤補足」的部分。沒有就不帶。 */

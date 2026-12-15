@@ -239,31 +239,56 @@ describe("時薪制特休日出勤（ptoWork）：特休日工資＋出勤工資
     expect(slip.gross).toBe(1600);
   });
 
-  // 2026-12-15 第二次驗收：轉補休的那段不算進現金下限（否則現金＋補休重複給付）。
-  it("國定假日規則整條轉補休（compTime）：出勤 480 分 → 現金 1,600 ＋ 補休 480 分", () => {
-    const r = parseRuleConfig({
-      ...ptoRules,
-      overtime: { rules: [{ when: "weekday_ot", multiplier: 1.334 }, { when: "fixed_holiday", multiplier: 1, minChargeHours: 8, compTime: true }] },
-    });
-    const slip = computePayslip([ptoDay(480, r)], hourly, r);
-    expect(slip.overtimePay).toBe(0);
-    expect(slip.compTimeMinutes).toBe(480);
-    expect(slip.gross).toBe(1600);
-    expect(slip.lines.find((l) => l.label === "給薪假工資(annual)")?.amount).toBe(1600);
+  // 2026-12-15 第四次驗收：特休出勤日一律付現金、不轉補休（§39 特休日出勤給工資；§32-1 補休只適用延長工時與休息日）。
+  const compRules = parseRuleConfig({
+    ...ptoRules,
+    overtime: { rules: [{ when: "weekday_ot", multiplier: 1.334 }, { when: "fixed_holiday", multiplier: 1, minChargeHours: 8, compTime: true }] },
+  });
+  it("國定假日規則設 compTime：特休出勤日照樣付現 3,200、補休 0", () => {
+    const slip = computePayslip([ptoDay(480, compRules)], hourly, compRules);
+    expect(slip.compTimeMinutes).toBe(0);
+    expect(slip.overtimePay).toBe(3200);
+    expect(slip.gross).toBe(3200);
   });
 
-  it("當天 compTimeMinutes 全轉（480）：出勤 480 分 → 現金 1,600 ＋ 補休 480 分", () => {
+  it("當天 compTimeMinutes（申請補休 480）：特休出勤日忽略，付現 3,200、補休 0", () => {
     const slip = computePayslip([{ ...ptoDay(480), compTimeMinutes: 480 }], hourly, ptoRules);
-    expect(slip.overtimePay).toBe(0);
-    expect(slip.compTimeMinutes).toBe(480);
-    expect(slip.gross).toBe(1600);
+    expect(slip.compTimeMinutes).toBe(0);
+    expect(slip.gross).toBe(3200);
   });
 
-  it("部分轉補休：出勤 240 分、補休 120 分 → 現金 2,000 ＋ 補休 120 分", () => {
+  it("部分申請補休（出勤 240、補休 120）：一樣付現 2,400、補休 0", () => {
     const slip = computePayslip([{ ...ptoDay(240), compTimeMinutes: 120 }], hourly, ptoRules);
-    expect(slip.compTimeMinutes).toBe(120);
-    expect(slip.gross).toBe(2000);
-    expect(Math.round(slip.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100).toBe(slip.gross);
+    expect(slip.compTimeMinutes).toBe(0);
+    expect(slip.gross).toBe(2400);
+  });
+
+  // 驗收情境 A／B：補休 0；「有切超額」薪資單 ＋ 另計（不切 − 有切 的加班費＋夜間加給）＝「不切超額」薪資單。
+  const capPair = (worked: number, comp: number, beyond: number, r: RuleConfig) => {
+    const full = applyOvertimePipeline(worked, r, "workday", undefined, { ptoWork: true });
+    const capped: AttendanceDay = { ...ptoDay(worked, r), compTimeMinutes: comp, overtimeMinutes: full - beyond, ...(beyond ? { overtimeBeyondCapMinutes: beyond } : {}) };
+    const uncapped: AttendanceDay = { ...ptoDay(worked, r), compTimeMinutes: comp, overtimeMinutes: full };
+    const a = computePayslip([capped], hourly, r);
+    const b = computePayslip([uncapped], hourly, r);
+    const separate = Math.round((b.overtimePay + b.nightPay - (a.overtimePay + a.nightPay)) * 100) / 100;
+    return { a, b, separate };
+  };
+  it.each([
+    ["A：出勤 540、申請補休 480、超額 60（國定假日 ×1 做 1 給 8）", 540, 480, 60, "x1"],
+    ["A：同上，國定假日規則 compTime", 540, 480, 60, "comp"],
+    ["A：同上，沒設國定假日規則", 540, 480, 60, "none"],
+    ["B：出勤 550、申請補休 550", 550, 550, 0, "x1"],
+    ["B：出勤 550、申請補休 550、超額 60", 550, 550, 60, "x1"],
+    ["B：出勤 20、申請補休 20", 20, 20, 0, "x1"],
+  ])("%s → 補休 0、有切＋另計＝不切", (_l, worked, comp, beyond, kind) => {
+    const r = kind === "comp" ? compRules : kind === "none" ? rules : ptoRules;
+    const { a, b, separate } = capPair(worked, comp, beyond, r);
+    expect(a.compTimeMinutes).toBe(0);
+    expect(b.compTimeMinutes).toBe(0);
+    expect(Math.round((a.gross + separate) * 100) / 100).toBe(b.gross);
+    expect(a.hourlyLeavePay ?? 0).toBe(b.hourlyLeavePay ?? 0);
+    // §39 下限：特休日工資 1,600 ＋ 出勤工資
+    expect(b.gross).toBeGreaterThanOrEqual(Math.round((1600 + (worked / 60) * 200) * 100) / 100 - 0.01);
   });
 
   it("差額超過整天特休工資時拆兩列：沒設國定假日規則、出勤 480 分（整段算加班卻無規則可付）", () => {
@@ -292,16 +317,11 @@ describe("時薪制特休日出勤（ptoWork）：特休日工資＋出勤工資
     expect(slip.gross).toBe(3600);
   });
 
-  it("國定假日規則轉補休（另計表 0 元）：出勤 600、超額另計 120 → 現金 = 特休 1,600 ＋ 未轉補休的 120 分", () => {
-    const r = parseRuleConfig({
-      ...ptoRules,
-      overtime: { rules: [{ when: "weekday_ot", multiplier: 1.334 }, { when: "fixed_holiday", multiplier: 1, minChargeHours: 8, compTime: true }] },
-    });
-    const d: AttendanceDay = { ...ptoDay(600, r), overtimeMinutes: 480, overtimeBeyondCapMinutes: 120 };
-    const slip = computePayslip([d], hourly, r);
-    // 轉補休 480 分（overtimeMinutes），超額 120 分另計表 0 元 → 下限 1,600 ＋ (600 − 480)/60 × 200 = 2,000
-    expect(slip.compTimeMinutes).toBe(480);
-    expect(slip.gross).toBe(2000);
+  it("國定假日規則 compTime：出勤 600、超額另計 120 → 特休出勤日不轉補休，付現 3,200（另計 533.6 另付）", () => {
+    const d: AttendanceDay = { ...ptoDay(600, compRules), overtimeMinutes: 480, overtimeBeyondCapMinutes: 120 };
+    const slip = computePayslip([d], hourly, compRules);
+    expect(slip.compTimeMinutes).toBe(0);
+    expect(slip.gross).toBe(3200);
   });
 
   it("超過月上限另計的分鐘（另計表付）不算進下限：出勤 600 分、另計 120 分 → 3,200，不補", () => {

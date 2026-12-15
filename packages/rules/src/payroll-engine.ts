@@ -580,50 +580,67 @@ export function computePayslip(
   };
 
   let compDaysOwed = 0;
-  // 特休出勤日 (ptoWork) 當天實際發出的加班費與轉補休分鐘 (時薪制特休日出勤補足用,見下方 hourlyLeave 迴圈)。
-  const ptoWorkOvertimePaid = new Map<AttendanceDay, number>();
-  const ptoWorkCompMinutes = new Map<AttendanceDay, number>();
-  for (const day of days) {
-    if ((day.compDayOwed ?? 0) > 0) compDaysOwed += day.compDayOwed!;
-    if (day.overtimeMinutes <= 0) continue;
+  // 特休出勤日 (ptoWork) 一律付現金、不轉補休 (2026-12-15 驗收:勞基法 §39 特休日出勤給工資,§32-1 補休只適用延長工時
+  // 與休息日)。當天忽略 AttendanceDay.compTimeMinutes,國定假日規則設 compTime 也照「不轉補休」的同一條規則計價。
+  const rulesNoHolidayComp: RuleConfig = rules.overtime.rules.some((r) => r.when === "fixed_holiday" && r.compTime)
+    ? { ...rules, overtime: { ...rules.overtime, rules: rules.overtime.rules.map((r) => (r.when === "fixed_holiday" && r.compTime ? { ...r, compTime: false } : r)) } }
+    : rules;
+  type DayPricing = { when: OvertimeWhen; compAll: number; chosen: ReturnType<typeof priceOvertimeDay> | null };
+  /** 某天的加班計價 (逐日迴圈與特休出勤日「不切超額」重算共用)。null = 不計加班。 */
+  const priceDay = (day: AttendanceDay): DayPricing | null => {
+    if (day.overtimeMinutes <= 0) return null;
+    const dayRules = day.ptoWork ? rulesNoHolidayComp : rules;
+    const dayComp = day.ptoWork ? undefined : day.compTimeMinutes;
     // 特休出勤 (ptoWork) 走國定假日規則;例假沒設定規則時 resolveOvertimeRule 給法定預設。
     const when = overtimeWhenFor(day.dayType, day.ptoWork);
-    const resolved = resolveOvertimeRule(rules, when);
-    if (!resolved) continue; // 無對應規則 → 不計加班(亦不補休)
-    if (resolved.compTime) {
-      compTimeMinutes += day.overtimeMinutes; // 轉補休,不發現金
-      if (day.ptoWork) ptoWorkCompMinutes.set(day, day.overtimeMinutes);
-      continue;
-    }
+    const resolved = resolveOvertimeRule(dayRules, when);
+    if (!resolved) return null; // 無對應規則 → 不計加班(亦不補休)
+    if (resolved.compTime) return { when, compAll: day.overtimeMinutes, chosen: null }; // 轉補休,不發現金
     // 時薪制國定假日 (法定,2026-12-11):本俸不含這天 → 實際時數 ×2 (8 小時內),不套做 1 給 8 的保底。
-    const hourlyHoliday = isHourly && when === "fixed_holiday" && resolveHolidayPricing(rules) === "legal";
+    const hourlyHoliday = isHourly && when === "fixed_holiday" && resolveHolidayPricing(dayRules) === "legal";
     const rule = hourlyHoliday ? hourlyLegalHolidayRule(resolved) : resolved;
-    const dayMinutes = hourlyHoliday ? actualOvertimeMinutes(day, resolved.minChargeHours, rules) : day.overtimeMinutes;
-    if (dayMinutes <= 0) continue;
+    const dayMinutes = hourlyHoliday ? actualOvertimeMinutes(day, resolved.minChargeHours, dayRules) : day.overtimeMinutes;
+    if (dayMinutes <= 0) return null;
 
     // 法定 (該日規則) 的算法;例假 max_rest_day／國定假日 max_weekday 另算一個「比較用」的算法,取金額高者。
-    let chosen = priceOvertimeDay(rule, dayMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+    let chosen = priceOvertimeDay(rule, dayMinutes, dayComp, overtimeHourly, flatHourly);
     // 國定假日照法定 (2026-12-11) 後,與改版前算法 (d3723d0:設定的原規則、含做 1 給 8 保底,按 overtimeMinutes) 取高者,
     // 任何時數、任何制度都不比改版前少領 (驗收:時薪制做 1 小時不可從 1600 變 400;設定倍率 2 的超過 8 小時也不可變少)。
-    if (when === "fixed_holiday" && resolveHolidayPricing(rules) === "legal") {
-      const configured = rules.overtime.rules.find((r) => r.when === "fixed_holiday");
+    if (when === "fixed_holiday" && resolveHolidayPricing(dayRules) === "legal") {
+      const configured = dayRules.overtime.rules.find((r) => r.when === "fixed_holiday");
       if (configured && !configured.compTime) {
-        const legacy = priceOvertimeDay(configured, day.overtimeMinutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+        const legacy = priceOvertimeDay(configured, day.overtimeMinutes, dayComp, overtimeHourly, flatHourly);
         if (legacy.amount > chosen.amount + 1e-9) chosen = legacy;
       }
     }
     // 比較用基準的「實際分鐘」要用設定的規則 (含做 1 給 8 保底) 判斷:傳 resolved,不傳時薪國定假日拿掉保底的 rule——
     // 否則 overtimeMinutes 裡的保底分鐘會被當成實際分鐘,max_weekday 溢付 (2026-12-11 驗收 S4)。
-    const alt = alternativeOvertimeBasis(day, when, resolved, rules);
+    const alt = alternativeOvertimeBasis(day, when, resolved, dayRules);
     if (alt) {
-      const altPriced = priceOvertimeDay(alt.rule, alt.minutes, day.compTimeMinutes, overtimeHourly, flatHourly);
+      const altPriced = priceOvertimeDay(alt.rule, alt.minutes, dayComp, overtimeHourly, flatHourly);
       if (altPriced.amount > chosen.amount + 1e-9) chosen = altPriced;
     }
-    compTimeMinutes += chosen.compMinutes;
+    return { when, compAll: 0, chosen };
+  };
+  // 特休出勤日「當天已付」的加班費,用「不切超額」口徑 (超過月上限另計的分鐘加回後重算;2026-12-15 驗收):
+  // 有切超額的薪資單 + 另計 = 不切超額的薪資單,兩邊補差額相同。
+  const ptoWorkOvertimePaid = new Map<AttendanceDay, number>();
+  for (const day of days) {
+    if ((day.compDayOwed ?? 0) > 0) compDaysOwed += day.compDayOwed!;
     if (day.ptoWork) {
-      ptoWorkOvertimePaid.set(day, chosen.amount);
-      ptoWorkCompMinutes.set(day, chosen.compMinutes);
+      const beyond = day.overtimeBeyondCapMinutes ?? 0;
+      const uncapped = beyond > 0 ? priceDay({ ...day, overtimeMinutes: day.overtimeMinutes + beyond, overtimeBeyondCapMinutes: 0 }) : null;
+      const own = beyond > 0 ? uncapped : priceDay(day);
+      ptoWorkOvertimePaid.set(day, own?.chosen?.amount ?? 0);
     }
+    const priced = priceDay(day);
+    if (!priced) continue;
+    if (!priced.chosen) {
+      compTimeMinutes += priced.compAll;
+      continue;
+    }
+    const { when, chosen } = priced;
+    compTimeMinutes += chosen.compMinutes;
     for (const seg of chosen.segs) {
       overtimePay += seg.amount;
       addSegment(when, seg.multiplier, seg.hours, seg.amount);
@@ -658,9 +675,9 @@ export function computePayslip(
   // 公傷病、產檢、陪產…) 依法工資照給、病假／生理假減半 → 加發 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate);
   // 不給薪 (deductRate 1) 加 0。monthlyOnly (無薪特殊假日) 不算。月薪制／日薪制不變。
   // 防重複給付 (2026-12-11 驗收):
-  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 未轉補休的出勤分鐘 ÷ 60 × 時薪
-  //     (未轉補休 = max(0, 原始出勤分鐘 − 當天轉補休分鐘 − 超額另計分鐘);轉補休／另計的那段另行給付,不再算進現金下限,
-  //     否則重複給付。超額另計只有國定假日規則存在且非 compTime 時另計表才付錢,其餘情況不扣)。
+  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 原始出勤分鐘 ÷ 60 × 時薪。
+  //     特休出勤日一律付現、不轉補休 (見上方加班迴圈);超額另計用「不切超額」口徑:下限不扣超額分鐘,「當天已付」
+  //     用超額加回後重算的加班費 → 有切超額的薪資單 + 另計 = 不切超額的薪資單。
   //     當天已發的加班費 (國定假日規則;時薪制法定 ×2 的 1 倍即出勤時數的特休工資,含做 1 給 8、取高者) + 本俸
   //     不足下限的差額才補 → 補付 = max(0, 下限 − (當天加班費 + 當天本俸))。明細:不超過整天特休工資的部分依各假別
   //     比例列「給薪假工資(假別)」(每列 ≤ 該假別當天整天工資),超過的部分另列「特休日出勤補足」。
@@ -674,8 +691,6 @@ export function computePayslip(
   let hourlyLeaveRaw = 0;
   const hourlyLeaveByCode = new Map<string, number>();
   let ptoWorkTopUpRaw = 0;
-  const ptoHolidayRule = resolveOvertimeRule(rules, "fixed_holiday");
-  const ptoBeyondCapPaidElsewhere = !!ptoHolidayRule && !ptoHolidayRule.compTime;
   const unknownLeaveCodes = new Set<string>();
   const agreedWeekly = salary.agreedHoursPerWeek !== undefined && salary.agreedHoursPerWeek > 0 ? salary.agreedHoursPerWeek : 0;
   const dayDueMinutes = agreedWeekly > 0 ? (agreedWeekly / 5) * 60 : Math.round(rules.payroll.dailyRegularHours * 60);
@@ -704,13 +719,8 @@ export function computePayslip(
       const leaveWageFullDay = fullDay.reduce((acc, p) => acc + p.amount, 0);
       paid = [];
       if (leaveWageFullDay > 0) {
-        // 轉補休的分鐘、超過月上限另計 (overtimeBeyondCapMinutes,在另計表付) 的分鐘都不在這張薪資單付現,不算進下限。
-        // 另計表只有在國定假日規則存在且不轉補休時才付錢 (沒規則／compTime → 另計 0 元),那時超額分鐘仍算進下限。
-        const cashWorked = Math.max(
-          0,
-          day.workedMinutes - (ptoWorkCompMinutes.get(day) ?? 0) - (ptoBeyondCapPaidElsewhere ? (day.overtimeBeyondCapMinutes ?? 0) : 0),
-        );
-        const floor = leaveWageFullDay + (cashWorked / 60) * hourlyWage;
+        // 特休出勤日不轉補休 (全部付現);超額另計用「不切超額」口徑 → 下限 = 整天特休工資 + 原始出勤分鐘工資。
+        const floor = leaveWageFullDay + (Math.max(0, day.workedMinutes) / 60) * hourlyWage;
         const already = (ptoWorkOvertimePaid.get(day) ?? 0) + (regularMinutesOf(day) / 60) * hourlyWage;
         const topUp = Math.max(0, floor - already);
         const leavePart = Math.min(topUp, leaveWageFullDay);
@@ -739,6 +749,8 @@ export function computePayslip(
     const drift = round(hourlyLeavePay - lines.slice(start).reduce((acc, l) => acc + l.amount, 0));
     if (drift !== 0) lines[lines.length - 1]!.amount = round(lines[lines.length - 1]!.amount + drift);
   }
+  // breakdown.ptoWorkTopUp 用補過尾差後的明細列金額 (與後台明細列、其他出口一致;2026-12-15 驗收 C)。
+  const ptoWorkTopUp = hourlyLeavePay !== 0 ? (lines.find((l) => l.label === "特休日出勤補足")?.amount ?? 0) : 0;
   // 全勤以「基準 − 扣款」兩條呈現,淨額即 attendanceBonus,且 lines 加總 = gross。
   lines.push({ label: "全勤獎金(基準)", amount: bonusBase });
   if (attendanceDeduction !== 0) {
@@ -937,7 +949,7 @@ export function computePayslip(
     nightPay,
     // 時薪制有給薪假才帶 (2026-12-11);沒有 = 不帶,輸出與以前相同。
     ...(hourlyLeavePay !== 0 ? { hourlyLeavePay } : {}),
-    ...(round(ptoWorkTopUpRaw) !== 0 ? { ptoWorkTopUp: round(ptoWorkTopUpRaw) } : {}),
+    ...(ptoWorkTopUp !== 0 ? { ptoWorkTopUp } : {}),
     ...(unknownLeaveCodes.size > 0 ? { unknownLeaveCodes: [...unknownLeaveCodes] } : {}),
     attendanceBonus,
     attendanceDeduction,

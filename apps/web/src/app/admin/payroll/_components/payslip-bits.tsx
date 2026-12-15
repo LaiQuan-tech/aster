@@ -100,10 +100,26 @@ export function payslipTotalsOf(payslips: readonly PayslipRow[]): PayslipTotals 
   return t;
 }
 
+/**
+ * 時薪制給薪假工資兩列的金額（2026-12-15）：給薪假工資＝hourlyLeavePay − 特休日出勤補足、特休日出勤補足另列。
+ * 月薪／日薪沒有 hourlyLeavePay → 都是 0（不出列、不出欄）。
+ */
+export function hourlyLeaveSplitOf(b: Breakdown): { total: number; leave: number; topUp: number } {
+  const total = n(b.hourlyLeavePay);
+  const topUp = n(b.ptoWorkTopUp);
+  return { total, leave: Math.round((total - topUp) * 100) / 100, topUp };
+}
+
 export function printPayslip(p: Payslip, name: string) {
-  const b = bd(p);
   const w = window.open("", "_blank", "width=720,height=960");
   if (!w) return;
+  w.document.write(payslipPrintHtml(p, name));
+  w.document.close();
+}
+
+/** 列印版薪資單 HTML（純函式；printPayslip 寫進新視窗）。 */
+export function payslipPrintHtml(p: Payslip, name: string): string {
+  const b = bd(p);
   const lines = (b.lines ?? []).map(
     (l) => `<tr><td>${esc(l.label)}</td><td style="text-align:right">${money(l.amount)}</td></tr>`,
   );
@@ -116,13 +132,11 @@ export function printPayslip(p: Payslip, name: string) {
     .filter((f) => f.taxFreeAmount > 0)
     .map((f) => `<tr><td>${esc(f.name)}(免稅)</td><td style="text-align:right">${money(f.taxFreeAmount)}</td></tr>`)
     .join("");
-  // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在應發合計，另列；月薪／日薪沒有＝不多列。
-  const leaveTotal = n(b.hourlyLeavePay);
-  const leaveTopUp = n(b.ptoWorkTopUp);
-  const leavePayOnly = Math.round((leaveTotal - leaveTopUp) * 100) / 100;
+  // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在應發合計，另列；月薪／日薪沒有＝空字串（輸出與以前逐字相同）。
+  const split = hourlyLeaveSplitOf(b);
   const hourlyLeaveRows =
-    (leavePayOnly ? `<tr><td>給薪假工資</td><td style="text-align:right">${money(leavePayOnly)}</td></tr>` : "") +
-    (leaveTopUp ? `<tr><td>特休日出勤補足</td><td style="text-align:right">${money(leaveTopUp)}</td></tr>` : "");
+    (split.leave ? `<tr><td>給薪假工資</td><td style="text-align:right">${money(split.leave)}</td></tr>\n` : "") +
+    (split.topUp ? `<tr><td>特休日出勤補足</td><td style="text-align:right">${money(split.topUp)}</td></tr>\n` : "");
   const employerSection =
     typeof b.employerPension === "number"
       ? `<h2>公司負擔（不從實發扣除）</h2><table>
@@ -133,7 +147,7 @@ export function printPayslip(p: Payslip, name: string) {
     (s) =>
       `<tr><td>${esc(OT_LABEL[s.when] ?? s.when)} × ${s.multiplier}</td><td style="text-align:right">${s.hours} 小時</td><td style="text-align:right">${money(s.amount)}</td></tr>`,
   );
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>薪資單 ${p.period}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>薪資單 ${p.period}</title>
 <style>body{font-family:ui-sans-serif,system-ui,'Noto Sans TC';padding:32px;color:#111;max-width:680px}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:20px 0 6px;color:#555}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 8px;font-size:13px;text-align:left}
@@ -143,8 +157,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6p
 <h2>應發</h2><table>
 ${b.salaryRaise ? `<tr><td>本薪</td><td style="text-align:right">${money(n(b.salaryRaise.prevBase))}</td></tr>
 <tr><td>調薪差額（調薪中）</td><td style="text-align:right">${money(n(b.salaryRaise.diff))}</td></tr>` : `<tr><td>本薪</td><td style="text-align:right">${money(n(p.base))}</td></tr>`}
-${hourlyLeaveRows}
-<tr><td>加班費</td><td style="text-align:right">${money(n(p.overtime_pay))}</td></tr>
+${hourlyLeaveRows}<tr><td>加班費</td><td style="text-align:right">${money(n(p.overtime_pay))}</td></tr>
 <tr><td>夜間加給</td><td style="text-align:right">${money(n(p.night_pay))}</td></tr>
 <tr><td>全勤獎金</td><td style="text-align:right">${money(n(p.attendance_bonus))}</td></tr>
 <tr><td>定額補貼</td><td style="text-align:right">${money(n(b.allowances))}</td></tr>
@@ -168,8 +181,7 @@ ${fixedTaxFreeRows}
 ${employerSection}
 ${ot.length ? `<h2>加班費分段</h2><table>${ot.join("")}</table>` : ""}
 ${lines.length ? `<h2>逐項明細</h2><table>${lines.join("")}</table>` : ""}
-<script>window.print()</script></body></html>`);
-  w.document.close();
+<script>window.print()</script></body></html>`;
 }
 
 
@@ -281,10 +293,16 @@ export function PayslipLedgerRow({
   onPrint,
   onFinalize,
   onSend,
+  showHourlyLeave = false,
+  showAdjustmentEarnings = false,
 }: {
   p: PayslipRow;
   b: Breakdown;
   open: boolean;
+  /** 工資清冊有任何人有時薪制給薪假工資時才出「給薪假」欄（2026-12-15；沒有＝版面與以前相同）。 */
+  showHourlyLeave?: boolean;
+  /** 工資清冊有任何人有課稅補發（前期更正，已在應發）時才出「課稅補發」欄（沒有＝版面與以前相同）。 */
+  showAdjustmentEarnings?: boolean;
   name: string;
   busy: boolean;
   onToggle: () => void;
@@ -346,11 +364,21 @@ export function PayslipLedgerRow({
           {typeof b.overtimeHourlyBase === "number" && <span className="ml-1 text-[10px] text-sky-600">加班</span>}
         </td>
         <td className="py-2 pr-3 text-right">{money(n(p.base))}</td>
+        {showHourlyLeave && (
+          <td
+            className="py-2 pr-3 text-right"
+            title={hourlyLeaveSplitOf(b).topUp ? `其中特休日出勤補足 ${money(hourlyLeaveSplitOf(b).topUp)}` : undefined}
+            data-testid="payslip-hourly-leave"
+          >
+            {money(n(b.hourlyLeavePay))}
+          </td>
+        )}
         <td className="py-2 pr-3 text-right">{money(n(p.overtime_pay))}</td>
         <td className="py-2 pr-3 text-right">{money(n(p.night_pay))}</td>
         <td className="py-2 pr-3 text-right">{money(n(p.attendance_bonus))}</td>
         <td className="py-2 pr-3 text-right">{money(n(b.allowances))}</td>
         <td className="py-2 pr-3 text-right">{money(n(b.fixedAllowancesTaxable))}</td>
+        {showAdjustmentEarnings && <td className="py-2 pr-3 text-right">{money(n(b.adjustmentEarnings))}</td>}
         <td className="py-2 pr-3 text-right font-medium">{money(n(p.gross))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.laborInsurance))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.healthInsurance))}</td>
@@ -400,7 +428,7 @@ export function PayslipLedgerRow({
       </tr>
       {open && (
         <tr className="border-b border-gray-100 bg-gray-50/60">
-          <td colSpan={22} className="px-4 py-3">
+          <td colSpan={22 + (showHourlyLeave ? 1 : 0) + (showAdjustmentEarnings ? 1 : 0)} className="px-4 py-3">
             <PayslipDetailGrid b={b} />
           </td>
         </tr>
@@ -409,7 +437,7 @@ export function PayslipLedgerRow({
   );
 }
 
-/** 工資清冊全表（每人一列 22 欄＋合計列；點姓名展開逐項明細）。原 /admin/payslips 的主表，月結發薪頁收在「工資清冊明細」裡。 */
+/** 工資清冊全表（每人一列 22 欄＋合計列；有時薪制給薪假／課稅補發時各多一欄，每列 本薪起到應發前各欄加總＝應發；點姓名展開逐項明細）。原 /admin/payslips 的主表，月結發薪頁收在「工資清冊明細」裡。 */
 export function PayslipLedgerTable({
   rows,
   totals,
@@ -426,6 +454,10 @@ export function PayslipLedgerTable({
   onSend: (p: PayslipRow) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：有人有才出欄，每列 本薪＋給薪假＋加班＋夜間＋全勤＋補貼＋固定津貼(應稅)＝應發。
+  const showHourlyLeave = rows.some((p) => n(bd(p).hourlyLeavePay) !== 0);
+  // 課稅補發（前期更正）也在應發裡：有人有才出欄，同上「每列加總＝應發」。
+  const showAdjustmentEarnings = rows.some((p) => n(bd(p).adjustmentEarnings) !== 0);
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
@@ -434,11 +466,21 @@ export function PayslipLedgerTable({
             <th className="py-2 pr-3">員工</th>
             <th className="py-2 pr-3 text-right">時薪</th>
             <th className="py-2 pr-3 text-right">本薪</th>
+            {showHourlyLeave && (
+              <th className="py-2 pr-3 text-right" title="時薪制給薪假工資（含特休日出勤補足；已含在應發）">
+                給薪假
+              </th>
+            )}
             <th className="py-2 pr-3 text-right">加班費</th>
             <th className="py-2 pr-3 text-right">夜間</th>
             <th className="py-2 pr-3 text-right">全勤</th>
             <th className="py-2 pr-3 text-right">補貼</th>
             <th className="py-2 pr-3 text-right" title="員工固定津貼的應稅部分（已含在應發）">固定津貼(應稅)</th>
+            {showAdjustmentEarnings && (
+              <th className="py-2 pr-3 text-right" title="前期更正的課稅補發（已含在應發）">
+                課稅補發
+              </th>
+            )}
             <th className="py-2 pr-3 text-right font-semibold">應發</th>
             <th className="py-2 pr-3 text-right">勞保</th>
             <th className="py-2 pr-3 text-right">健保</th>
@@ -471,6 +513,8 @@ export function PayslipLedgerTable({
                 onPrint={() => printPayslip(p, empName(p.employee_id))}
                 onFinalize={() => onFinalize(p.id)}
                 onSend={() => onSend(p)}
+                showHourlyLeave={showHourlyLeave}
+                showAdjustmentEarnings={showAdjustmentEarnings}
               />
             );
           })}
@@ -478,11 +522,17 @@ export function PayslipLedgerTable({
             <td className="py-2 pr-3">合計（{rows.length} 人）</td>
             <td className="py-2 pr-3 text-right text-gray-400" title="時薪為個人費率，不加總">—</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.base), 0))}</td>
+            {showHourlyLeave && (
+              <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).hourlyLeavePay), 0))}</td>
+            )}
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.overtime_pay), 0))}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.night_pay), 0))}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.attendance_bonus), 0))}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).allowances), 0))}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).fixedAllowancesTaxable), 0))}</td>
+            {showAdjustmentEarnings && (
+              <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).adjustmentEarnings), 0))}</td>
+            )}
             <td className="py-2 pr-3 text-right">{money(totals.gross)}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).laborInsurance), 0))}</td>
             <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).healthInsurance), 0))}</td>

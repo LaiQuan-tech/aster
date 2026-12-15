@@ -690,6 +690,26 @@ async function loadHourlyEmployeeIds(
   return { has: (id) => excelCalcAppliesToMethod(rules, methods.get(id) ?? rules.payroll.method) }
 }
 
+/**
+ * 時薪制有約定週工時的員工 → 當日應到分鐘（週工時 ÷ 5 × 60；與薪資引擎 dayDueMinutes 同口徑，payroll-inputs 只對時薪制帶）。
+ * 特休出勤（ptoWork）判定門檻用（2026-12-15 驗收 H：週 20 小時的人整天特休 240 分，舊門檻 480 永遠判不到）。
+ */
+async function loadAgreedDailyMinutes(tenantId: string, employeeIds?: string[]): Promise<Map<string, number>> {
+  let q = supabaseAdmin.from("salary_structures").select("employee_id, method, agreed_hours_per_week").eq("tenant_id", tenantId)
+  if (employeeIds && employeeIds.length > 0) q = q.in("employee_id", employeeIds)
+  const { data, error } = await q
+  if (error) {
+    if (isMissingColumnError(error)) return new Map()
+    throw new Error(`settlement (salary_structures agreed hours): ${error.message}`)
+  }
+  const out = new Map<string, number>()
+  for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null; agreed_hours_per_week: string | number | null }>) {
+    const weekly = Number(r.agreed_hours_per_week)
+    if (r.method === "hourly" && Number.isFinite(weekly) && weekly > 0) out.set(r.employee_id, (weekly / 5) * 60)
+  }
+  return out
+}
+
 export async function settleAttendance({ tenantId, from, to, employeeId, specialCleanup }: SettleInput): Promise<SettleResult> {
   if (!dateRe.test(from) || !dateRe.test(to)) {
     throw new Error("settleAttendance: from/to must be YYYY-MM-DD")
@@ -853,6 +873,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   const dailyCap = resolveOvertimeDailyCapMinutes(rules)
   // 時薪制出勤口徑（2026-12-11）：選項沒開＝空集合，以下 hourlyPay 一律 false。
   const hourlyEmpIds = await loadHourlyEmployeeIds(tenantId, rules, employeeId ? [employeeId] : undefined)
+  const agreedDailyByEmp = await loadAgreedDailyMinutes(tenantId, employeeId ? [employeeId] : undefined)
   // 員工個人開關（employees.features）：凌晨 ×2 要記凌晨分鐘（anomaly.flags）、個人加班最低門檻換規則。
   const featuresByEmp = await loadEmployeeFeaturesMap(tenantId, employeeId ? [employeeId] : undefined)
   // W9：加班起算基準（法定 8 小時 vs 班表淨工時）。規則依「結算的是哪個月」選版，
@@ -961,6 +982,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   }
 
   // --- 加班單選補休（payout='comp_time'）→ 當天的 compTimeMinutes（2026-10-17）-----------------
+  // 特休出勤日（ptoWork）例外：一律付現金、不轉補休（2026-12-15；勞基法 §39），下方逐日迴圈不帶 compTimeMinutes，
+  // ledger.applyApprovalEffects 核准時也不入補休帳。
   // 已由 ledger.applyApprovalEffects 記進 comp_time_ledger，薪資引擎要從當天加班費扣掉這些分鐘才不會重複給付
   // （AttendanceDay.compTimeMinutes）。歸屬：加班單開始時間的租戶本地日。只認員工明示選補休的單；
   // 規則層 compTime=true 的整日轉補休由引擎自己處理，不在這裡重複計。
@@ -1093,7 +1116,10 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     // 特休日出勤（2026-10-17）：當天有已核准的特休（code 'annual'）整天假、又有打卡出勤 → 引擎依國定假日計薪
     // （DayContext.ptoWork）。特休假單本身不在這裡撤銷：anomaly.flags.ptoWork 留痕，由月表／HR 處理。
     const punchedPairs = !!day && day.pairs.length > 0
-    const ptoWork = punchedPairs && (leave?.breakdown[PTO_LEAVE_CODE] ?? 0) >= dayRegularMinutes
+    // 門檻＝當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)（部分工時「整天特休」不到 8 小時）。
+    const agreedDaily = agreedDailyByEmp.get(empId)
+    const ptoThreshold = agreedDaily !== undefined ? Math.min(dayRegularMinutes, agreedDaily) : dayRegularMinutes
+    const ptoWork = punchedPairs && (leave?.breakdown[PTO_LEAVE_CODE] ?? 0) >= ptoThreshold
     const dinner = effectiveDinnerTaken(dinnerByKey.get(key), punchDinnerByKey.get(key))
     // 個人加班最低門檻（employees.features.overtimeMinimumMinutes，2026-12-11）：設了才換規則，沒設＝公司規則。
     const result = computeAttendanceDay(day?.pairs ?? [], shift, rulesForEmployee(featuresByEmp.get(empId), rules), {
@@ -1148,7 +1174,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
       flags.dinnerTaken = dinner.taken
       flags.dinnerSource = dinner.source
     }
-    const compTimeMinutes = compTimeByKey.get(key) ?? 0
+    // 特休出勤日不轉補休（2026-12-15）：就算加班單選了補休，也付現金（不帶 compTimeMinutes）。
+    const compTimeMinutes = result.ptoWork ? 0 : (compTimeByKey.get(key) ?? 0)
     if (compTimeMinutes > 0) flags.compTimeMinutes = compTimeMinutes
     // 凌晨加班至少 2 倍（2026-12-11 個人開關，預設關；驗收 B3）：記「加班那一段」（從下班往前推當天加班分鐘、
     // 扣掉休息）與 00–06 的交集，薪資引擎入口 applyNightPolicy 與月表／統計表用。
