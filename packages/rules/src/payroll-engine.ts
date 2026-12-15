@@ -580,8 +580,9 @@ export function computePayslip(
   };
 
   let compDaysOwed = 0;
-  // 特休出勤日 (ptoWork) 當天實際發出的加班費 (時薪制給薪假防重複用,見下方 hourlyLeave 迴圈)。
+  // 特休出勤日 (ptoWork) 當天實際發出的加班費與轉補休分鐘 (時薪制特休日出勤補足用,見下方 hourlyLeave 迴圈)。
   const ptoWorkOvertimePaid = new Map<AttendanceDay, number>();
+  const ptoWorkCompMinutes = new Map<AttendanceDay, number>();
   for (const day of days) {
     if ((day.compDayOwed ?? 0) > 0) compDaysOwed += day.compDayOwed!;
     if (day.overtimeMinutes <= 0) continue;
@@ -591,6 +592,7 @@ export function computePayslip(
     if (!resolved) continue; // 無對應規則 → 不計加班(亦不補休)
     if (resolved.compTime) {
       compTimeMinutes += day.overtimeMinutes; // 轉補休,不發現金
+      if (day.ptoWork) ptoWorkCompMinutes.set(day, day.overtimeMinutes);
       continue;
     }
     // 時薪制國定假日 (法定,2026-12-11):本俸不含這天 → 實際時數 ×2 (8 小時內),不套做 1 給 8 的保底。
@@ -618,7 +620,10 @@ export function computePayslip(
       if (altPriced.amount > chosen.amount + 1e-9) chosen = altPriced;
     }
     compTimeMinutes += chosen.compMinutes;
-    if (day.ptoWork) ptoWorkOvertimePaid.set(day, chosen.amount);
+    if (day.ptoWork) {
+      ptoWorkOvertimePaid.set(day, chosen.amount);
+      ptoWorkCompMinutes.set(day, chosen.compMinutes);
+    }
     for (const seg of chosen.segs) {
       overtimePay += seg.amount;
       addSegment(when, seg.multiplier, seg.hours, seg.amount);
@@ -653,9 +658,12 @@ export function computePayslip(
   // 公傷病、產檢、陪產…) 依法工資照給、病假／生理假減半 → 加發 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate);
   // 不給薪 (deductRate 1) 加 0。monthlyOnly (無薪特殊假日) 不算。月薪制／日薪制不變。
   // 防重複給付 (2026-12-11 驗收):
-  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 原始出勤分鐘 ÷ 60 × 時薪。
+  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 未轉補休的出勤分鐘 ÷ 60 × 時薪
+  //     (未轉補休 = max(0, 原始出勤分鐘 − 當天轉補休分鐘 − 超額另計分鐘);轉補休／另計的那段另行給付,不再算進現金下限,
+  //     否則重複給付)。
   //     當天已發的加班費 (國定假日規則;時薪制法定 ×2 的 1 倍即出勤時數的特休工資,含做 1 給 8、取高者) + 本俸
-  //     不足下限的差額才補 → 補付 = max(0, 下限 − (當天加班費 + 當天本俸)),依各假別特休工資比例分到明細列。
+  //     不足下限的差額才補 → 補付 = max(0, 下限 − (當天加班費 + 當天本俸))。明細:不超過整天特休工資的部分依各假別
+  //     比例列「給薪假工資(假別)」(每列 ≤ 該假別當天整天工資),超過的部分另列「特休日出勤補足」。
   //     不用「應到 − 出勤」的分鐘上限:加班取整／最低分鐘捨掉的分鐘沒拿到 ×2、holidayPricing='rule' ×1 時
   //     出勤分鐘也沒被加倍,用分鐘上限會低於法定下限 (2026-12-15 驗收)。整天出勤 (legal) 補 0 → 維持 2 日薪。
   //     「整天」= 當日應到分鐘 (有約定週工時時按比例,同下)。
@@ -665,6 +673,7 @@ export function computePayslip(
   //   • 假別代碼查不到 (unknownType) → 當不給薪,另列在 unknownLeaveCodes 供預覽提示「假別不明」。
   let hourlyLeaveRaw = 0;
   const hourlyLeaveByCode = new Map<string, number>();
+  let ptoWorkTopUpRaw = 0;
   const unknownLeaveCodes = new Set<string>();
   const agreedWeekly = salary.agreedHoursPerWeek !== undefined && salary.agreedHoursPerWeek > 0 ? salary.agreedHoursPerWeek : 0;
   const dayDueMinutes = agreedWeekly > 0 ? (agreedWeekly / 5) * 60 : Math.round(rules.payroll.dailyRegularHours * 60);
@@ -693,11 +702,17 @@ export function computePayslip(
       const leaveWageFullDay = fullDay.reduce((acc, p) => acc + p.amount, 0);
       paid = [];
       if (leaveWageFullDay > 0) {
-        const worked = Math.max(0, day.workedMinutes);
-        const floor = leaveWageFullDay + (worked / 60) * hourlyWage;
+        // 轉補休的分鐘、超過月上限另計 (overtimeBeyondCapMinutes,在另計表付) 的分鐘都不在這張薪資單付現,不算進下限。
+        const cashWorked = Math.max(0, day.workedMinutes - (ptoWorkCompMinutes.get(day) ?? 0) - (day.overtimeBeyondCapMinutes ?? 0));
+        const floor = leaveWageFullDay + (cashWorked / 60) * hourlyWage;
         const already = (ptoWorkOvertimePaid.get(day) ?? 0) + (regularMinutesOf(day) / 60) * hourlyWage;
         const topUp = Math.max(0, floor - already);
-        if (topUp > 1e-9) paid = fullDay.map((p) => ({ code: p.code, amount: (topUp * p.amount) / leaveWageFullDay }));
+        const leavePart = Math.min(topUp, leaveWageFullDay);
+        if (leavePart > 1e-9) paid = fullDay.map((p) => ({ code: p.code, amount: (leavePart * p.amount) / leaveWageFullDay }));
+        if (topUp - leavePart > 1e-9) {
+          ptoWorkTopUpRaw += topUp - leavePart;
+          hourlyLeaveRaw += topUp - leavePart;
+        }
       }
     } else {
       paid = payLeaves(dayDueMinutes - regularMinutesOf(day));
@@ -714,6 +729,7 @@ export function computePayslip(
   if (hourlyLeavePay !== 0) {
     const start = lines.length;
     for (const [code, amount] of hourlyLeaveByCode) lines.push({ label: `給薪假工資(${code})`, amount: round(amount) });
+    if (ptoWorkTopUpRaw > 1e-9) lines.push({ label: "特休日出勤補足", amount: round(ptoWorkTopUpRaw) });
     const drift = round(hourlyLeavePay - lines.slice(start).reduce((acc, l) => acc + l.amount, 0));
     if (drift !== 0) lines[lines.length - 1]!.amount = round(lines[lines.length - 1]!.amount + drift);
   }
