@@ -213,3 +213,17 @@ describe("overtimeBatchItemText：批次結果逐張（後台 HR 代理簽核與
     expect(overtimeBatchItemText("overtime_cap_exceeded", "核准")).toBeNull();
   });
 });
+
+describe("加班時段蓋到正常上班時間（2026-12-16 驗收 X2）", () => {
+  const msg = "加班時段與 2026-09-08 的正常上班時間（10:00–17:00）重疊，加班只能申請正常上班時間以外的時段，請調整起訖時間";
+  it("送出／核准被 400 ot_overlaps_work_hours 擋下：顯示 API 帶的中文 message（含日期與時段）", () => {
+    const err = apiError(400, { error: "ot_overlaps_work_hours", message: msg });
+    expect(overtimeCapErrorText(err, "送出")).toBe(msg);
+    expect(overtimeCapErrorText(err, "核准")).toBe(msg);
+  });
+  it("沒帶 message → 通用說法；批次核准結果也顯示", () => {
+    expect(overtimeCapErrorText(apiError(400, { error: "ot_overlaps_work_hours" }), "送出")).toContain("正常上班時間重疊");
+    expect(overtimeBatchItemText({ ok: false, id: "x", error: "ot_overlaps_work_hours", message: msg }, "核准")).toBe(`${msg}。`);
+    expect(describeBatchError("ot_overlaps_work_hours")).toContain("正常上班時間重疊");
+  });
+});

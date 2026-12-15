@@ -24,6 +24,7 @@ import {
   reverseMenstrualSickMerge,
   type MenstrualViolation,
 } from "../services/menstrual-leave.js"
+import { otOverlapMessage, otOverlapsNormalHours } from "../services/settlement.js"
 import { checkOtRequestCaps, splitMinutesByLocalDay, validateOtRequestTimes, type OtCapExceeded } from "../services/overtime-approval.js"
 import { findSheet, recomputeSheet } from "../services/attendance-sheets.js"
 import { resolveApproverChain, type StepKind } from "../services/approval-chain.js"
@@ -860,6 +861,18 @@ requestsRouter.post(
           res.status(409).json(capExceeded)
           return
         }
+        // 加班時段不可蓋到正常上班時間（2026-12-16 驗收 X2；services/settlement.ts otOverlapsNormalHours，與結算同一個
+        // 正常時段來源）→ 400 ot_overlaps_work_hours＋中文 message。例假日／國定假日／休息日沒有正常時段，不擋。
+        // 檢查本身失敗（DB 讀不到）只記 log、不擋單（結算端另有防護：補休只算與加班段重疊的分鐘）。
+        try {
+          const overlap = await otOverlapsNormalHours({ tenantId, employeeId: self.id, startAt, endAt })
+          if (overlap) {
+            res.status(400).json({ error: OT_OVERLAPS_WORK_HOURS, message: otOverlapMessage(overlap), ...overlap })
+            return
+          }
+        } catch (overlapErr) {
+          logger.warn({ err: overlapErr, tenantId, employeeId: self.id }, "POST /requests: OT normal-hours overlap check failed")
+        }
       }
 
       // M1 月加班上限：kind='ot' 才算。只**標記**不擋單——出勤紀錄照實、超額部分
@@ -1448,6 +1461,9 @@ requestsRouter.get(
 // same acted_by_emp_id audit column regardless of entry point. HR/platform
 // admins may act in place of the current approver (代簽); approval_steps.
 // acted_by_emp_id then records the HR, not the nominal approver.
+/** 加班時段蓋到正常上班時間（2026-12-16 驗收 X2）。 */
+const OT_OVERLAPS_WORK_HOURS = "ot_overlaps_work_hours"
+
 const DECISION_ERROR_STATUS: Record<string, number> = {
   not_found: 404,
   not_pending: 409,
@@ -1464,6 +1480,8 @@ const DECISION_ERROR_STATUS: Record<string, number> = {
   period_closed: 409,
   // 加班事前核准制：核准後會超過月上限（40h）或單日 12h（回應帶 limit／capHours／currentHours／requestedHours）。
   overtime_cap_exceeded: 409,
+  // 加班時段蓋到正常上班時間（2026-12-16 驗收 X2；回應帶中文 message）。
+  [OT_OVERLAPS_WORK_HOURS]: 400,
   // 上限檢查本身失敗（規則／DB 讀不到）：可重試。
   overtime_cap_check_failed: 503,
   // 請假額度上限（2026-11-08）：有額度的假別核准後會超過剩餘（回應帶 leaveTypeId／requestedHours／availableHours）。
@@ -1530,6 +1548,8 @@ async function decide(
                 ? outcome.balance
                 : outcome.period
                 ? { error: outcome.error, period: outcome.period }
+                : outcome.message
+                  ? { error: outcome.error, message: outcome.message }
                 : DECISION_ERROR_MESSAGE[outcome.error]
                   ? { error: outcome.error, message: DECISION_ERROR_MESSAGE[outcome.error] }
                   : { error: outcome.error },
@@ -1569,7 +1589,7 @@ type DecisionOutcome =
       /** 公出／出差單駁回時自動撤回綁定報銷的結果（2026-10-17）；其他情況缺席。 */
       expenseClaims?: { withdrawn: number; kept: number; failed: boolean }
     }
-  | { ok: false; id: string; error: string; period?: string; cap?: OtCapExceeded; balance?: LeaveBalanceInsufficient; menstrual?: MenstrualViolation }
+  | { ok: false; id: string; error: string; period?: string; cap?: OtCapExceeded; balance?: LeaveBalanceInsufficient; menstrual?: MenstrualViolation; message?: string }
 
 /** markStep／transitionRequest 搶輸（列已不在預期的前一狀態）時回的哨兵值，對應 HTTP 409 not_pending。 */
 const NOT_PENDING = "not_pending"
@@ -1843,6 +1863,19 @@ async function decideOneRequest(params: {
   if (action === "approve" && lr.kind === "ot") {
     const capOutcome = await otCapOutcome(tenantId, lr, requestId)
     if (capOutcome) return capOutcome
+    // 加班時段蓋到正常上班時間（2026-12-16 驗收 X2）：每一關核准前都檢查（送出後才改班表／舊單）→ 400，關卡不寫入。
+    // 檢查失敗只記 log、不擋（結算端另有防護）。
+    try {
+      const overlap = await otOverlapsNormalHours({
+        tenantId,
+        employeeId: lr.employee_id as string,
+        startAt: lr.start_at as string,
+        endAt: lr.end_at as string,
+      })
+      if (overlap) return { ok: false, id: requestId, error: OT_OVERLAPS_WORK_HOURS, message: otOverlapMessage(overlap) }
+    } catch (err) {
+      logger.warn({ err, tenantId, requestId }, "decideOneRequest: OT normal-hours overlap check failed")
+    }
   }
   // 請假額度上限（2026-11-08）：有額度的假別每一關核准前都檢查「本單 > 剩餘」→ 409 leave_balance_insufficient，關卡不寫入。
   // 駁回不受限。最終核准另在寫入 approved 後以樂觀鎖「檢查＋扣」（見下），擋住併發核准。

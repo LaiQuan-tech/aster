@@ -7,7 +7,7 @@ vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase
 import { computePayslip, parseRuleConfig } from "@hr/rules"
 import { settleAttendance } from "../services/settlement.js"
 import { toAttendanceDay } from "../services/payroll-inputs.js"
-import { applyApprovalEffects, PTO_COMP_MARKER_NOTE } from "../services/ledger.js"
+import { applyApprovalEffects, NO_OT_COMP_MARKER_NOTE, PTO_COMP_MARKER_NOTE } from "../services/ledger.js"
 import { isFullDayPto } from "../services/pto-work-day.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { zonedTimeToUtc } from "../lib/tz.js"
@@ -159,7 +159,7 @@ describe("結算與核准同口徑", () => {
     expect(netHours("r-ot-normal")).toBe(2)
   })
 
-  it("單日假 09:00–17:00、hours=7、沒有 segments：兩邊都不是特休出勤日，加班補休 180 分照常入帳", async () => {
+  it("單日假 09:00–17:00、hours=7、沒有 segments：不是特休出勤日；當天工時 180 分沒有超過正常工時 → 引擎加班 0，補休 0（X1：不超過實際加班）", async () => {
     fake.db.leave_requests = [
       annual("r-annual-7", EMP, "2026-09-08", "09:00", "17:00", 7, { segments: false }),
       ot("r-ot-3h", EMP, "2026-09-08", "17:00", "20:00", 3, "comp_time"),
@@ -168,11 +168,13 @@ describe("結算與核准同口徑", () => {
     await settle("2026-09-08", "2026-09-08")
     expect(row(EMP, "2026-09-08").leave_minutes).toBe(420)
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBeUndefined()
-    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBe(180)
-    await approve("r-ot-3h")
-    expect(netHours("r-ot-3h")).toBe(3)
+    expect(row(EMP, "2026-09-08").overtime_minutes).toBe(0)
+    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
+    await approve("r-ot-3h") // 已結算、當天沒有加班 → 補休 0（標記列）
+    expect(netHours("r-ot-3h")).toBe(0)
+    expect(ledgerFor("r-ot-3h").map((x) => x.note)).toEqual([NO_OT_COMP_MARKER_NOTE])
     await settle("2026-09-08", "2026-09-08") // 對帳不動
-    expect(netHours("r-ot-3h")).toBe(3)
+    expect(netHours("r-ot-3h")).toBe(0)
   })
 
   it("7 小時班（basis=shift、班表淨工時 420）、特休 7h：兩邊都是特休出勤日，補休 0", async () => {
@@ -249,12 +251,14 @@ describe("結算對帳（特休事後核准／取消）", () => {
     expect(netHours("r-ot-b2")).toBe(0)
   })
 
-  it("加班先核准入帳 8h，之後才補核准特休 → 結算沖回 8h（引擎付現、補休 0，不重複給付）", async () => {
+  it("加班先核准入帳 8h，之後才補核准特休 → 結算沖回（引擎付現、補休 0，不重複給付）", async () => {
     await approve("r-ot-pto")
     expect(netHours("r-ot-pto")).toBe(8)
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBeUndefined()
-    expect(netHours("r-ot-pto")).toBe(8) // 還沒特休 → 維持
+    // 還沒特休：一般上班日 09:00–19:00 實際加班只有 60 分（18:00–19:00）→ 補休帳修正成 1h（X1：不超過實際加班）
+    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBe(60)
+    expect(netHours("r-ot-pto")).toBe(1)
     fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
     const res = await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
@@ -264,7 +268,7 @@ describe("結算對帳（特休事後核准／取消）", () => {
     expect(netHours("r-ot-normal")).toBe(0) // 沒核准過的一般日單不歸對帳管
   })
 
-  it("特休先核准、加班後核准（不入帳），之後取消特休 → 結算補入 8h（引擎扣現金、改給補休，不漏付）", async () => {
+  it("特休先核准、加班後核准（不入帳），之後取消特休 → 結算補入實際加班 1h（引擎扣現金、改給補休，不漏付）", async () => {
     fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
     await settle()
     await approve("r-ot-pto")
@@ -272,8 +276,9 @@ describe("結算對帳（特休事後核准／取消）", () => {
     req("r-annual").status = "cancelled"
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBeUndefined()
-    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBe(480) // 引擎從加班費扣掉這 480 分
-    expect(netHours("r-ot-pto")).toBe(8) // 補休補入
+    // 取消特休後是一般上班日：09:00–19:00 實際加班 60 分（18:00–19:00），加班單 10:00–19:00 只有這 60 分能轉補休
+    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBe(60) // 引擎從加班費扣掉這 60 分
+    expect(netHours("r-ot-pto")).toBe(1) // 補休補入
   })
 
   it("重算三次：補休帳列數與淨額都不變（冪等）", async () => {
@@ -320,8 +325,8 @@ describe("結算對帳（特休事後核准／取消）", () => {
     const before = JSON.stringify(fake.db.comp_time_ledger)
     const res = await settle()
     expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
-    expect(netHours("r-ot-pto")).toBe(8)
-    expect(res.compTimeWarnings).toEqual([{ employeeId: EMP, date: "2026-09-08", requestId: "r-ot-pto", reason: "sheet_frozen", deltaHours: -8 }])
+    expect(netHours("r-ot-pto")).toBe(1) // 第一次結算已依實際加班（60 分）修正成 1h
+    expect(res.compTimeWarnings).toEqual([{ employeeId: EMP, date: "2026-09-08", requestId: "r-ot-pto", reason: "sheet_frozen", deltaHours: -1 }])
     expect(res.warnings?.[0]).toContain("月表已核准")
   })
 
@@ -335,7 +340,7 @@ describe("結算對帳（特休事後核准／取消）", () => {
     const res = await settle()
     expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
     expect(netHours("r-ot-pto")).toBe(0)
-    expect(res.compTimeWarnings?.[0]).toMatchObject({ reason: "sheet_frozen", deltaHours: 8 })
+    expect(res.compTimeWarnings?.[0]).toMatchObject({ reason: "sheet_frozen", deltaHours: 1 }) // 應補入實際加班 1h
   })
 
   it("並發：三次結算同時跑（Promise.all）→ 只有一列對帳列，淨額 0（不會重複沖回成 -16）", async () => {
@@ -367,6 +372,7 @@ describe("結算對帳（特休事後核准／取消）", () => {
   it("R4 跨日加班單 09-07 18:00 → 09-08 19:00（真的落在兩個出勤日）、09-08 是特休出勤日：依出勤日歸屬拆，09-08 那段付現", async () => {
     // 打卡：09-07 09:00–20:00、09-08 09:00–19:00（兩個出勤日）。加班單 25 小時與打卡段重疊：09-07 120 分、09-08 600 分
     // → 依出勤日等比例：09-07 1,500 × 120/720 = 250 分、09-08 1,250 分（特休出勤日，付現）。
+    // X1（2026-12-16）：09-07 實際加班只有 120 分（18:00–20:00）→ 補休只算 120 分＝2h。
     fake.db.leave_requests = [
       annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8),
       ot("r-ot-x", EMP, "2026-09-07", "18:00", "19:00", 25, "comp_time"),
@@ -376,11 +382,11 @@ describe("結算對帳（特休事後核准／取消）", () => {
     expect(netHours("r-ot-x")).toBe(25)
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
-    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(250)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(120)
     expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
-    expect(netHours("r-ot-x")).toBe(4.17) // 25 × 250 ÷ 1,500
+    expect(netHours("r-ot-x")).toBe(2) // min(250, 實際加班 120) ÷ 60
     await settle()
-    expect(netHours("r-ot-x")).toBe(4.17)
+    expect(netHours("r-ot-x")).toBe(2)
   })
 })
 
@@ -392,49 +398,51 @@ describe("N1 跨夜加班依出勤日歸屬（與 attendance_days 同口徑）",
     fake.db.punch_records = [...overnight(EMP, "2026-09-07", "09:00", "2026-09-08", "02:00")]
   }
 
-  it("一般跨夜加班選補休（兩天都不是特休）：現金 0、補休 8h，重算三次不變", async () => {
+  it("一般跨夜加班選補休（兩天都不是特休）：現金 0、補休＝實際加班 450 分（7.5h），重算三次不變", async () => {
     repro()
     await approve("r-ot-night")
     expect(netHours("r-ot-night")).toBe(8)
     for (let i = 0; i < 3; i += 1) {
       await settle()
       expect(row(EMP, "2026-09-07").overtime_minutes).toBeGreaterThan(0)
-      expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(480) // 整張歸 09-07（上班那天）
+      // 整張歸 09-07（上班那天）；引擎當天加班 450 分（09:00→02:00 扣午休 60、正常 480），補休＝450 分
+      expect(row(EMP, "2026-09-07").overtime_minutes).toBe(450)
+      expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(450)
       expect((fake.db.attendance_days ?? []).some((x) => x.employee_id === EMP && x.work_date === "2026-09-08" && flagsOf(x).compTimeMinutes)).toBe(false)
       expect(otPay()).toBe(0)
-      expect(netHours("r-ot-night")).toBe(8)
+      expect(netHours("r-ot-night")).toBe(7.5)
     }
   })
 
-  it("隔天另有 120 分現金加班：隔天照付 536 元（不被拿去抵補休），前一天現金 0，補休 8h", async () => {
+  it("隔天另有 120 分現金加班：隔天照付 536 元（不被拿去抵補休），前一天現金 0，補休 7.5h", async () => {
     repro()
     // 09-08 另一班 10:00–21:00（扣午休 60 → 600 分，加班 120 分，沒申請補休 → 付現 200 × 1.34 × 2 = 536）
     fake.db.punch_records.push(...work(EMP, "2026-09-08", "10:00", "21:00"))
     await approve("r-ot-night")
     await settle()
-    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(480)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(450)
     expect(row(EMP, "2026-09-08").overtime_minutes).toBe(120)
     expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
     expect(otPay()).toBe(536)
-    expect(netHours("r-ot-night")).toBe(8)
+    expect(netHours("r-ot-night")).toBe(7.5)
     await settle()
     expect(otPay()).toBe(536)
-    expect(netHours("r-ot-night")).toBe(8)
+    expect(netHours("r-ot-night")).toBe(7.5)
   })
 
-  it("隔天是整天特休、白天另有出勤：跨夜那段仍歸 09-07（非特休）→ 補休 8h；隔天 ptoWork 照付現", async () => {
+  it("隔天是整天特休、白天另有出勤：跨夜那段仍歸 09-07（非特休）→ 補休 7.5h（實際加班）；隔天 ptoWork 照付現", async () => {
     repro()
     fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
     fake.db.punch_records.push(...work(EMP, "2026-09-08", "10:00", "14:00"))
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
-    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(480)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(450)
     expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
-    await approve("r-ot-night") // 09-08 已結算為特休出勤日，但這張單歸 09-07 → 全額入帳
-    expect(netHours("r-ot-night")).toBe(8)
+    await approve("r-ot-night") // 09-08 已結算為特休出勤日，但這張單歸 09-07（已結算、實際加班 450 分）→ 入 7.5h
+    expect(netHours("r-ot-night")).toBe(7.5)
     await settle()
     await settle()
-    expect(netHours("r-ot-night")).toBe(8)
+    expect(netHours("r-ot-night")).toBe(7.5)
   })
 
   it("上班那天本身是特休出勤日的跨夜加班（09-08 09:00 → 09-09 02:00）：整張付現，補休 0，隔天也不帶補休", async () => {
@@ -457,7 +465,7 @@ describe("N1 跨夜加班依出勤日歸屬（與 attendance_days 同口徑）",
 })
 
 describe("N2 核准當下就用出勤日歸屬算補休目標值", () => {
-  it("09-08 特休已結算後才核准 09-07 → 09-08 跨日加班單：核准當下只入 09-07 那段（4.17h），不先多入帳", async () => {
+  it("09-08 特休已結算後才核准 09-07 → 09-08 跨日加班單：核准當下只入 09-07 那段的實際加班（2h），不先多入帳", async () => {
     fake.db.leave_requests = [
       annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8),
       ot("r-ot-x", EMP, "2026-09-07", "18:00", "19:00", 25, "comp_time"),
@@ -466,10 +474,10 @@ describe("N2 核准當下就用出勤日歸屬算補休目標值", () => {
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
     await approve("r-ot-x")
-    expect(netHours("r-ot-x")).toBe(4.17) // 舊版只看開始那天（09-07 非特休）→ 先入 25h
+    expect(netHours("r-ot-x")).toBe(2) // 舊版只看開始那天（09-07 非特休）→ 先入 25h
     expect(ledgerFor("r-ot-x")).toHaveLength(1)
     await settle()
-    expect(netHours("r-ot-x")).toBe(4.17)
+    expect(netHours("r-ot-x")).toBe(2)
     expect(ledgerFor("r-ot-x")).toHaveLength(1) // 對帳不需再動
   })
 
@@ -503,5 +511,98 @@ describe("N3 通知 62 天內不重發", () => {
     for (const n of notes()) n.created_at = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
     await settle()
     expect(notes()).toHaveLength(2) // 超過 62 天 → 再發
+  })
+})
+
+describe("X1 補休不超過引擎實際能用掉的加班（申請時數 vs 實際打卡加班）", () => {
+  const settle3 = async (from = "2026-09-07", to = "2026-09-08") => {
+    for (let i = 0; i < 3; i += 1) await settle(from, to)
+  }
+
+  it("一般單日：申請 3h（18:00–21:00）、實際打卡加班 2h（09:00–20:00）→ 補休 2h，重算三次不變", async () => {
+    fake.db.leave_requests = [ot("r-3h", EMP, "2026-09-07", "18:00", "21:00", 3, "comp_time")]
+    await approve("r-3h") // 還沒結算 → 先全額入帳
+    expect(netHours("r-3h")).toBe(3)
+    await settle3()
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(120)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(120)
+    expect(otPay()).toBe(268) // 只剩 09-08（09:00–19:00）那 60 分的現金加班；09-07 的 120 分全轉補休
+    expect(netHours("r-3h")).toBe(2)
+    expect(ledgerFor("r-3h")).toHaveLength(2) // 核准入帳 3 ＋ 對帳列 −1
+  })
+
+  it("V3：申請 24h（09-07 18:00 → 09-08 18:00）、實際打卡加班 9h（09:00 → 隔天 03:30，扣午休與晚餐）→ 補休 9h，重算三次不變", async () => {
+    fake.db.leave_requests = [ot("r-24h", EMP, "2026-09-07", "18:00", "19:00", 24, "comp_time")]
+    req("r-24h").end_at = at("2026-09-08", "18:00")
+    fake.db.punch_records = [...overnight(EMP, "2026-09-07", "09:00", "2026-09-08", "03:30")]
+    await approve("r-24h")
+    expect(netHours("r-24h")).toBe(24)
+    await settle3()
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(540)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(540)
+    expect(otPay()).toBe(0)
+    expect(netHours("r-24h")).toBe(9)
+  })
+
+  it("V3p：同 V3，隔天 09-08 是整天特休、白天另有出勤 → 09-08 那段付現，補休仍＝09-07 實際加班 9h", async () => {
+    fake.db.leave_requests = [
+      annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8),
+      ot("r-24h", EMP, "2026-09-07", "18:00", "19:00", 24, "comp_time"),
+    ]
+    req("r-24h").end_at = at("2026-09-08", "18:00")
+    fake.db.punch_records = [...overnight(EMP, "2026-09-07", "09:00", "2026-09-08", "03:30"), ...work(EMP, "2026-09-08", "10:00", "14:00")]
+    await approve("r-24h")
+    await settle3()
+    expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
+    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(540)
+    expect(netHours("r-24h")).toBe(9)
+  })
+
+  it("V4：加班單完全沒對到打卡（09-09 18:00–20:00，當天沒打卡）→ 結算後補休 0，重算三次不變", async () => {
+    fake.db.leave_requests = [ot("r-none", EMP, "2026-09-09", "18:00", "20:00", 2, "comp_time")]
+    await approve("r-none")
+    expect(netHours("r-none")).toBe(2) // 還沒結算 → 先全額
+    await settle3("2026-09-07", "2026-09-09")
+    expect(netHours("r-none")).toBe(0)
+    expect((fake.db.attendance_days ?? []).some((x) => flagsOf(x).compTimeMinutes)).toBe(false)
+  })
+
+  it("凍結：月表已核准後結算 → 不動帳，回 sheet_frozen（應沖回 1h）", async () => {
+    fake.db.leave_requests = [ot("r-3h", EMP, "2026-09-07", "18:00", "21:00", 3, "comp_time")]
+    await approve("r-3h")
+    fake.db.attendance_sheets = [{ id: "sh1", tenant_id: TENANT_ID, employee_id: EMP, period: "2026-09", status: "approved" }]
+    const before = JSON.stringify(fake.db.comp_time_ledger)
+    const res = await settle()
+    expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
+    expect(netHours("r-3h")).toBe(3)
+    expect(res.compTimeWarnings).toEqual([{ employeeId: EMP, date: "2026-09-07", requestId: "r-3h", reason: "sheet_frozen", deltaHours: -1 }])
+  })
+
+  it("沖回後餘額為負 → balance_negative 通知 HR", async () => {
+    fake.db.leave_requests = [ot("r-3h", EMP, "2026-09-07", "18:00", "21:00", 3, "comp_time")]
+    await approve("r-3h")
+    fake.db.comp_time_ledger.push({ id: "used-1", tenant_id: TENANT_ID, employee_id: EMP, source_request_id: "r-comp-leave", hours_earned: 0, hours_used: 3, note: "請補休" })
+    const res = await settle()
+    expect(netHours("r-3h")).toBe(2)
+    expect(res.compTimeWarnings).toContainEqual({ employeeId: EMP, date: "", requestId: "", reason: "balance_negative", deltaHours: -1 })
+    expect(fake.db.notifications.filter((n) => n.type === "comp_time_reconcile")).toHaveLength(1)
+  })
+})
+
+describe("X2 結算端防護：舊的已核准單蓋到正常上班時間", () => {
+  it("班表 09:00–18:00、打卡 09:00–20:00（加班 18:00–20:00）、舊單 10:00–19:00 選補休 9h → 補休只算重疊的 60 分，19:00–20:00 照付現", async () => {
+    fake.db.shifts = [{ id: "s-day", tenant_id: TENANT_ID, name: "日班", start_time: "09:00", end_time: "18:00", break_minutes: 60, break_start: "12:00" }]
+    fake.db.schedules = [{ tenant_id: TENANT_ID, employee_id: EMP, work_date: "2026-09-07", shift_id: "s-day" }]
+    fake.db.leave_requests = [ot("r-old", EMP, "2026-09-07", "10:00", "19:00", 9, "comp_time")]
+    await approve("r-old")
+    await settle()
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(120)
+    expect(flagsOf(row(EMP, "2026-09-07")).otWindows).toEqual([[at("2026-09-07", "18:00"), at("2026-09-07", "20:00")]])
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(60)
+    expect(otPay()).toBe(536) // 09-07 19:00–20:00 一小時 268 ＋ 09-08（09:00–19:00）60 分 268
+    expect(netHours("r-old")).toBe(1)
+    await settle()
+    expect(netHours("r-old")).toBe(1)
   })
 })

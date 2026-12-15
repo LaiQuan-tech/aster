@@ -213,6 +213,8 @@ export const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   // 「YYYY-MM 已結算，請洽管理者」；這條是只有錯誤碼、沒有月份時的通用說法。
   period_closed: periodClosedMessage(),
   // 生理假（2026-11-17）：通常由 leaveBalanceErrorText 帶數字說明；這兩條是只有錯誤碼時的通用說法。
+  // 2026-12-16 加班時段蓋到正常上班時間（API 回應另帶含日期與時段的 message，表單優先顯示那句；這條是保底）。
+  ot_overlaps_work_hours: "加班時段與正常上班時間重疊，加班只能申請正常上班時間以外的時段，請調整起訖時間",
   menstrual_monthly_cap: "生理假每月以 1 日為限",
   menstrual_exceeds_sick_balance: "生理假全年超過 3 日的部分併入病假計算，病假剩餘不足",
 };

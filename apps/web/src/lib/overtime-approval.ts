@@ -142,6 +142,20 @@ export function overtimeCapMessage(info: OvertimeCapExceeded, verb: "送出" | "
   return `${req}會超過${cap}，無法${verb}`;
 }
 
+/** 400 加班時段蓋到正常上班時間（2026-12-16 驗收 X2；API 回應帶中文 message，含日期與正常時段）。 */
+export const OT_OVERLAPS_WORK_HOURS_CODE = "ot_overlaps_work_hours";
+/** 只有錯誤碼、拿不到 API message 時的通用說法。 */
+export const OT_OVERLAPS_WORK_HOURS_MESSAGE = "加班時段與正常上班時間重疊，加班只能申請正常上班時間以外的時段，請調整起訖時間";
+
+/** 加班時段蓋到正常上班時間 → 人話（優先用 API 的 message）；不是這個錯誤 → null。 */
+export function otOverlapErrorText(err: unknown): string | null {
+  if (!(err instanceof Error)) return null;
+  const e = err as Error & { code?: string; body?: unknown };
+  if (e.code !== OT_OVERLAPS_WORK_HOURS_CODE && !e.message.includes(OT_OVERLAPS_WORK_HOURS_CODE)) return null;
+  const msg = e.body && typeof e.body === "object" ? (e.body as { message?: unknown }).message : undefined;
+  return typeof msg === "string" && msg.trim() !== "" ? msg : OT_OVERLAPS_WORK_HOURS_MESSAGE;
+}
+
 /** 503 overtime_cap_check_failed 的人話。 */
 export function overtimeCapCheckFailedMessage(verb: "送出" | "核准"): string {
   return `加班上限檢查暫時失敗，這張單尚未${verb}，請稍後再試`;
@@ -156,6 +170,8 @@ export function isOvertimeCapCheckFailed(err: unknown): boolean {
 
 /** describeError 用：加班上限相關錯誤（409 超過上限／503 檢查失敗）就回人話，否則 null。 */
 export function overtimeCapErrorText(err: unknown, verb: "送出" | "核准"): string | null {
+  const overlap = otOverlapErrorText(err);
+  if (overlap) return overlap;
   if (isOvertimeCapCheckFailed(err)) return overtimeCapCheckFailedMessage(verb);
   const info = overtimeCapExceededOf(err);
   return info ? overtimeCapMessage(info, verb) : null;
@@ -168,6 +184,10 @@ export function overtimeCapErrorText(err: unknown, verb: "送出" | "核准"): s
 export function overtimeBatchItemText(item: unknown, verb: "送出" | "核准"): string | null {
   if (!item || typeof item !== "object") return null;
   const error = (item as { error?: unknown }).error;
+  if (error === OT_OVERLAPS_WORK_HOURS_CODE) {
+    const msg = (item as { message?: unknown }).message;
+    return `${typeof msg === "string" && msg.trim() !== "" ? msg : OT_OVERLAPS_WORK_HOURS_MESSAGE}。`;
+  }
   if (error === OVERTIME_CAP_CHECK_FAILED_CODE) return `${overtimeCapCheckFailedMessage(verb)}。`;
   const cap = overtimeCapFromBody(item);
   return cap ? `${overtimeCapMessage(cap, verb)}。` : null;

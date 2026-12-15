@@ -225,6 +225,55 @@ export function earlyMorningOvertimeMinutesOfPairs(
 }
 
 /**
+ * 「加班段」的時間區間（2026-12-16 驗收 X1/X2，純函式；naive local ms，與 pairs 同一個時鐘）：當天加班分鐘
+ * 從哪些工作時間來——先取「正常上班時段 `normal` 以外」的工作時間（從最晚的往前取），不夠再從正常時段內從最後往前補；
+ * 沒有正常時段（例假日、休息日、沒排班）＝從最後一張下班卡往前推（同 earlyMorningOvertimeMinutesOfPairs）。
+ * 打卡段之間的空檔不算；沒打休息卡時扣掉班別固定休息窗 breakWindow。補休上限只算加班單與這些區間重疊的分鐘。
+ */
+export function overtimeIntervalsOfPairs(
+  pairs: PairLike[],
+  overtimeMinutes: number,
+  breakWindow?: { start: Date | string; minutes: number } | null,
+  normal?: [number, number] | null,
+): Array<[number, number]> {
+  if (!(overtimeMinutes > 0)) return []
+  const breaks: Array<[number, number]> = []
+  if (breakWindow && breakWindow.minutes > 0) {
+    const s = new Date(breakWindow.start).getTime()
+    breaks.push([s, s + breakWindow.minutes * 60000])
+  }
+  const ivs = workIntervals(pairs, breaks)
+  const outside: Array<[number, number]> = []
+  const inside: Array<[number, number]> = []
+  for (const [a, b] of ivs) {
+    if (!normal || !(normal[1] > normal[0])) {
+      outside.push([a, b])
+      continue
+    }
+    const [ns, ne] = normal
+    if (b <= ns || a >= ne) {
+      outside.push([a, b])
+      continue
+    }
+    if (a < ns) outside.push([a, ns])
+    if (b > ne) outside.push([ne, b])
+    inside.push([Math.max(a, ns), Math.min(b, ne)])
+  }
+  let need = overtimeMinutes * 60000
+  const ot: Array<[number, number]> = []
+  for (const list of [outside, inside]) {
+    list.sort((x, y) => y[1] - x[1])
+    for (const [a, b] of list) {
+      if (need <= 0) break
+      const take = Math.min(need, b - a)
+      ot.push([b - take, b])
+      need -= take
+    }
+  }
+  return ot.sort((x, y) => x[0] - y[0])
+}
+
+/**
  * 一批員工的功能開關（employee_id → features）；`employeeIds` 省略＝全租戶。0068 未套 → 空 Map（全關）。
  * 只收至少有一個開關打開（或設了個人例假／休息日）的員工（其他人查不到＝全關、依公司設定）。
  */

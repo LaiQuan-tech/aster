@@ -15,6 +15,8 @@ import { apiFetch, type ApiError } from "./api-client";
 import { PERIOD_CLOSED_CODE, periodClosedMessage, periodClosedPeriod } from "./period-closed";
 import {
   OVERTIME_CAP_CHECK_FAILED_CODE,
+  OT_OVERLAPS_WORK_HOURS_CODE,
+  OT_OVERLAPS_WORK_HOURS_MESSAGE,
   OVERTIME_CAP_CODE,
   overtimeBatchItemText,
   overtimeCapCheckFailedMessage,
@@ -147,6 +149,7 @@ const ERROR_TEXT: Record<string, string> = {
   attachment_required: "此假別需要附件，申請人尚未上傳，無法核准（可駁回請其補件）。",
   [OVERTIME_CAP_CODE]: "這張加班單會超過每月加班上限或每日工時上限，無法核准。",
   [OVERTIME_CAP_CHECK_FAILED_CODE]: `${overtimeCapCheckFailedMessage("核准")}。`,
+  [OT_OVERLAPS_WORK_HOURS_CODE]: `${OT_OVERLAPS_WORK_HOURS_MESSAGE}。`,
   [LEAVE_BALANCE_CHECK_FAILED_CODE]: `${leaveBalanceCheckFailedMessage("核准")}。`,
   [LEAVE_BALANCE_REVERT_FAILED_CODE]: `${LEAVE_BALANCE_REVERT_FAILED_MESSAGE}。`,
   current_step_not_found: "這張單的簽核關卡資料有問題，請聯絡人資。",
