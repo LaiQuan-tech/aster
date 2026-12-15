@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { parseRuleConfig } from "../rules-schema";
 import { computePayslip } from "../payroll-engine";
+import { applyOvertimePipeline } from "../worktime-engine";
 import type { AttendanceDay, RuleConfig, SalaryStructure } from "../index";
 
 /**
@@ -67,7 +68,7 @@ describe("時薪制給薪假工資", () => {
 });
 
 describe("時薪制給薪假：不重複給付（2026-12-11 驗收）", () => {
-  it("特休日出勤（ptoWork）不付該日假薪", () => {
+  it("特休日整天出勤（ptoWork，無國定假日規則）不再另付該日假薪", () => {
     const d = { ...day("2026-12-03", 480, [{ code: "annual", minutes: 480, deductRate: 0 }]), ptoWork: true };
     const slip = computePayslip([d], hourly, rules);
     expect(slip.hourlyLeavePay).toBeUndefined();
@@ -113,5 +114,87 @@ describe("P7 時薪制勞退基數含給薪假工資（2026-12-11 驗收）", ()
     expect(a.pensionWage).toBeGreaterThan(0);
     expect(b.pensionWage).toBe(a.pensionWage);
     expect(b.employerPension).toBe(a.employerPension);
+  });
+});
+
+/**
+ * 特休日出勤少付修正（2026-12-15）：6e3f633 把 ptoWork 整天跳過，只做 4 小時時只拿 4h × 2 = 1 日薪，
+ * 等於出勤的 4 小時白做。勞基法 §39：至少「特休日工資＋出勤時數工資」。
+ * 時薪 200、應到 8h（特休日工資 1,600）；國定假日規則 ×1、做 1 給 8（常見「加發一日」設定），
+ * 時薪制國定假日法定 = 實際時數 × 2（8h 內），與改版前算法（8h 保底 × 1）取高者。
+ *
+ *   出勤   修正前 gross   修正後 gross   組成
+ *   0 分         0          1,600        特休 8h 1,600（修正前整天跳過，連特休日工資都沒付）
+ *   240 分   1,600          2,400        出勤 4h×2 1,600 ＋ 補特休 4h 800
+ *   480 分   3,200          3,200        出勤 8h×2 3,200（維持 2 日薪，不變 3 日薪）
+ *   600 分   3,733.6        3,733.6      8h×2 3,200 ＋ 2h×1.334 533.6
+ */
+describe("時薪制特休日出勤（ptoWork）：特休日工資＋出勤工資（2026-12-15 修正少付）", () => {
+  const ptoRules: RuleConfig = parseRuleConfig({
+    ...rules,
+    overtime: {
+      rules: [
+        { when: "weekday_ot", multiplier: 1.334 },
+        { when: "fixed_holiday", multiplier: 1, minChargeHours: 8 },
+      ],
+    },
+  });
+  const ptoDay = (worked: number, r: RuleConfig = ptoRules): AttendanceDay => ({
+    ...day("2026-12-03", worked, [{ code: "annual", minutes: 480, deductRate: 0 }]),
+    overtimeMinutes: applyOvertimePipeline(worked, r, "workday", undefined, { ptoWork: true }),
+    ptoWork: true,
+  });
+
+  it.each([
+    // [出勤分鐘, 加班費, 給薪假工資, gross]
+    [0, 0, 1600, 1600],
+    [240, 1600, 800, 2400],
+    [480, 3200, 0, 3200],
+    [600, 3733.6, 0, 3733.6],
+  ])("出勤 %i 分：加班費 %i、補特休 %i、合計 %i", (worked, ot, leave, gross) => {
+    const slip = computePayslip([ptoDay(worked)], hourly, ptoRules);
+    expect(slip.regularPay).toBe(0);
+    expect(slip.overtimePay).toBe(ot);
+    expect(slip.hourlyLeavePay ?? 0).toBe(leave);
+    expect(slip.gross).toBe(gross);
+    // §39 下限：特休日工資 1,600 ＋ 出勤時數 × 200
+    expect(slip.gross).toBeGreaterThanOrEqual(1600 + (worked / 60) * 200 - 0.5);
+    expect(Math.round(slip.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100).toBe(slip.gross);
+  });
+
+  it("出勤 240 分：明細列「給薪假工資(annual)」800", () => {
+    const slip = computePayslip([ptoDay(240)], hourly, ptoRules);
+    expect(slip.lines.find((l) => l.label === "給薪假工資(annual)")?.amount).toBe(800);
+  });
+
+  it("不重複計：國定假日設定 ×2 做 1 給 8（改版前算法 4h 已付 8h×2 = 3,200）→ 不再補特休", () => {
+    const r = parseRuleConfig({
+      ...rules,
+      overtime: { rules: [{ when: "weekday_ot", multiplier: 1.334 }, { when: "fixed_holiday", multiplier: 2, minChargeHours: 8 }] },
+    });
+    const slip = computePayslip([ptoDay(240, r)], hourly, r);
+    expect(slip.overtimePay).toBe(3200);
+    expect(slip.hourlyLeavePay).toBeUndefined();
+    expect(slip.gross).toBe(3200);
+  });
+
+  it("不重複計：半天特休（240 分）＋出勤 240 分 → ×2 已含那 4h 特休，不再補", () => {
+    const d: AttendanceDay = { ...ptoDay(240), leaves: [{ code: "annual", minutes: 240, deductRate: 0 }] };
+    const slip = computePayslip([d], hourly, ptoRules);
+    expect(slip.hourlyLeavePay).toBeUndefined();
+    expect(slip.gross).toBe(1600);
+  });
+
+  it("月薪制、日薪制：同樣的特休出勤日結果不受影響（不加發給薪假工資）", () => {
+    const monthly: SalaryStructure = { method: "monthly", baseSalary: 48000, laborInsuredSalary: 0, healthInsuredSalary: 0 };
+    const daily: SalaryStructure = { method: "by_attendance_days", dailyWage: 1600, hourlyWage: 200, laborInsuredSalary: 0, healthInsuredSalary: 0 };
+    for (const worked of [0, 240, 480, 600]) {
+      const m = computePayslip([ptoDay(worked)], monthly, parseRuleConfig({ ...ptoRules, payroll: { ...ptoRules.payroll, method: "monthly" } }));
+      const d = computePayslip([ptoDay(worked)], daily, parseRuleConfig({ ...ptoRules, payroll: { ...ptoRules.payroll, method: "by_attendance_days" } }));
+      expect(m.hourlyLeavePay).toBeUndefined();
+      expect(d.hourlyLeavePay).toBeUndefined();
+      expect(m.lines.some((l) => l.label.startsWith("給薪假工資"))).toBe(false);
+      expect(d.lines.some((l) => l.label.startsWith("給薪假工資"))).toBe(false);
+    }
   });
 });
