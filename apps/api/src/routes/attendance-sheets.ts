@@ -604,8 +604,9 @@ attendanceSheetsRouter.post(
       return
     }
     try {
-      const next_ = await recomputeSheet(tenantId, id, { settle: true })
-      res.status(200).json({ id: next_.id, status: next_.status, computedAt: next_.computed_at })
+      const warnings: string[] = []
+      const next_ = await recomputeSheet(tenantId, id, { settle: true, warningsOut: warnings })
+      res.status(200).json({ id: next_.id, status: next_.status, computedAt: next_.computed_at, ...(warnings.length > 0 ? { warnings } : {}) })
     } catch (err) {
       sendSheetError(res, err, next)
     }

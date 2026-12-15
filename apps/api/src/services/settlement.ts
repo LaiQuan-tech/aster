@@ -24,6 +24,7 @@ import {
   addDaysKey,
   dayWindowUtc,
   localDateKey,
+  splitMinutesByLocalDay,
   todayKey,
   toNaiveLocal,
   zonedTimeToUtc,
@@ -141,8 +142,10 @@ export interface SettleInput {
 
 export interface SettleResult {
   settled: number
-  /** 特休出勤日補休帳對帳（ledger.reconcilePtoWorkCompTime）：已鎖定／已定案沒動帳、或對帳失敗的單。沒有就不帶。 */
+  /** 特休出勤日補休帳對帳（ledger.reconcilePtoWorkCompTime）：凍結沒動帳、餘額為負、或對帳失敗。沒有就不帶。 */
   compTimeWarnings?: CompReconcileWarning[]
+  /** compTimeWarnings 的中文說明（給畫面直接顯示）。沒有就不帶。 */
+  warnings?: string[]
 }
 
 /** Leave minutes on one (employee, day) split by leave-type code. */
@@ -756,7 +759,41 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
   // 特休出勤日補休帳對帳（2026-12-15）：結算是 ptoWork 的唯一判定來源，補休帳跟著結算結果沖回／補入（冪等）。
   // 動態 import 避免 settlement → ledger → payroll-inputs → settlement 的循環相依。失敗不擋結算，回 warning＋error log。
   const compTimeWarnings = await reconcileCompAfterSettle(tenantId, rows)
-  return { settled: rows.length, ...(compTimeWarnings.length > 0 ? { compTimeWarnings } : {}) }
+  if (compTimeWarnings.length === 0) return { settled: rows.length }
+  const { compTimeWarningText } = await import("./ledger.js")
+  const names = await employeeNames(tenantId, compTimeWarnings.map((w) => w.employeeId))
+  return { settled: rows.length, compTimeWarnings, warnings: compTimeWarnings.map((w) => compTimeWarningText(w, (id) => names.get(id) ?? "員工")) }
+}
+
+/**
+ * 加班單的補休分鐘依本地日切開：起訖用 splitMinutesByLocalDay 切，總數按申請分鐘（hours × 60）等比例分配，
+ * 尾差放最後一天。起訖不合法（切不出任何一天）→ 全部算開始那天（舊行為）。
+ */
+export function compMinutesByLocalDay(
+  r: { start_at: string; end_at: string },
+  minutes: number,
+  tz: string,
+): Array<[string, number]> {
+  const split = [...splitMinutesByLocalDay(r.start_at, r.end_at, tz)]
+  const span = split.reduce((acc, [, m]) => acc + m, 0)
+  if (split.length <= 1 || span <= 0) return [[localDateKey(r.start_at, tz), minutes]]
+  const out: Array<[string, number]> = []
+  let left = minutes
+  split.forEach(([date, m], i) => {
+    const share = i === split.length - 1 ? left : Math.round((minutes * m) / span)
+    left -= share
+    if (share > 0) out.push([date, share])
+  })
+  return out
+}
+
+async function employeeNames(tenantId: string, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const unique = [...new Set(ids.filter(Boolean))]
+  if (unique.length === 0) return out
+  const { data } = await supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).in("id", unique)
+  for (const e of (data ?? []) as Array<{ id: string; name?: string | null }>) if (e.name) out.set(e.id, e.name)
+  return out
 }
 
 async function reconcileCompAfterSettle(tenantId: string, rows: ReadonlyArray<Record<string, unknown>>): Promise<CompReconcileWarning[]> {
@@ -765,9 +802,11 @@ async function reconcileCompAfterSettle(tenantId: string, rows: ReadonlyArray<Re
     return { employeeId: String(r.employee_id), date: String(r.work_date), ptoWork: flags?.ptoWork === true }
   })
   try {
-    const { reconcilePtoWorkCompTime } = await import("./ledger.js")
+    const { reconcilePtoWorkCompTime, notifyHrOfCompWarnings } = await import("./ledger.js")
     const tz = await getTenantTimezone(tenantId)
     const { warnings } = await reconcilePtoWorkCompTime(supabaseAdmin, tenantId, days, tz)
+    // 每日排程／月表產生等背景結算 HR 看不到回應 → 一律寫站內通知（去重）；手動結算／重算月表另由 API 回應帶出。
+    await notifyHrOfCompWarnings(tenantId, warnings)
     return warnings
   } catch (err) {
     logger.error({ err, tenantId }, "settleAttendance: PTO-day comp-time reconcile FAILED — 補休帳可能與薪資不一致，下次結算會再對帳")
@@ -1011,17 +1050,19 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   // 已由 ledger.applyApprovalEffects 記進 comp_time_ledger，薪資引擎要從當天加班費扣掉這些分鐘才不會重複給付
   // （AttendanceDay.compTimeMinutes）。歸屬：加班單開始時間的租戶本地日。只認員工明示選補休的單；
   // 規則層 compTime=true 的整日轉補休由引擎自己處理，不在這裡重複計。
-  const compData = await selectAllPages<{ employee_id: string; start_at: string; hours: string | number | null }>((rFrom, rTo) => {
+  // 跨日加班單（2026-12-15 驗收 R4）：依租戶本地日切開（splitMinutesByLocalDay），每天各帶當天那段的分鐘
+  // （按申請時數等比例分配），不再整張算在開始那天——後一天是特休出勤日時，那段付現、前一天照轉補休。
+  const compData = await selectAllPages<{ employee_id: string; start_at: string; end_at: string; hours: string | number | null }>((rFrom, rTo) => {
     let q = supabaseAdmin
       .from("leave_requests")
-      .select("employee_id, start_at, hours")
+      .select("employee_id, start_at, end_at, hours")
       .eq("tenant_id", tenantId)
       .eq("kind", "ot")
       .eq("status", "approved")
       .eq("payout", "comp_time")
       .is("deleted_at", null)
-      .gte("start_at", rangeStart)
       .lt("start_at", rangeEnd)
+      .gt("end_at", rangeStart)
     if (employeeId) q = q.eq("employee_id", employeeId)
     return q.order("id", { ascending: true }).range(rFrom, rTo)
   }, "settleAttendance (comp-time ot)")
@@ -1029,8 +1070,10 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   for (const r of compData) {
     const minutes = Math.round((Number(r.hours) || 0) * 60)
     if (minutes <= 0) continue
-    const key = `${r.employee_id}|${localDateKey(r.start_at, tz)}`
-    compTimeByKey.set(key, (compTimeByKey.get(key) ?? 0) + minutes)
+    for (const [date, m] of compMinutesByLocalDay(r, minutes, tz)) {
+      const key = `${r.employee_id}|${date}`
+      compTimeByKey.set(key, (compTimeByKey.get(key) ?? 0) + m)
+    }
   }
 
   // --- 晚餐勾選（migration 0070；未套 → 全部 undefined）-------------------------------------------

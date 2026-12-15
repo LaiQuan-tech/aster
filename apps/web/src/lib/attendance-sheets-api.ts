@@ -480,7 +480,8 @@ export function getMyAttendanceSheet(period: string) {
 }
 
 export function generateAttendanceSheets(period: string) {
-  return apiFetch<{ generated: number; rebuilt: number; skipped: { employeeId: string; status: SheetStatus }[] }>(
+  // warnings：結算時特休出勤日補休帳對帳提醒（2026-12-15）。沒有就不帶。
+  return apiFetch<{ generated: number; rebuilt: number; skipped: { employeeId: string; status: SheetStatus }[]; warnings?: string[] }>(
     "/attendance-sheets/generate",
     { method: "POST", body: JSON.stringify({ period }) },
   );
@@ -540,7 +541,8 @@ export function reopenAttendanceSheet(id: string, reason: string) {
 }
 
 export function recomputeAttendanceSheet(id: string) {
-  return apiFetch<{ id: string; status: SheetStatus; computedAt: string | null }>(
+  // warnings：結算時特休出勤日補休帳對帳提醒（2026-12-15；SheetReviewBar 的 run() 會接在成功訊息後面）。
+  return apiFetch<{ id: string; status: SheetStatus; computedAt: string | null; warnings?: string[] }>(
     `/attendance-sheets/${id}/recompute`,
     { method: "POST" },
   );

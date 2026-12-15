@@ -193,7 +193,9 @@ export default function AttendanceSettlementPage() {
       const res = await settleAttendance({ employeeId: employeeId || undefined, from, to });
       setSettlementStatus("settled");
       setTransferredAt(null);
-      setMessage(`已結算 ${res.settled} 筆出勤日`);
+      // 特休出勤日補休帳對帳提醒（凍結沒動帳／補休餘額為負）：接在成功訊息後面，HR 也會收到站內通知。
+      const warnings = res.warnings ?? [];
+      setMessage(warnings.length > 0 ? `已結算 ${res.settled} 筆出勤日。⚠ ${warnings.join("；")}` : `已結算 ${res.settled} 筆出勤日`);
       await load();
     } catch (err) {
       // 結算區間碰到已發薪鎖定的月份 → 409 period_closed →「YYYY-MM 已結算，請洽管理者」。

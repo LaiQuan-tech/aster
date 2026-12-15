@@ -25,7 +25,7 @@ import { resolveOvertimeRequirePreApproval, type DayType, type RuleConfig } from
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { addDaysKey, dayWindowUtc, localDateKey, monthRangeKeys, todayKey, type DateKey } from "../lib/tz.js"
+import { addDaysKey, dayWindowUtc, localDateKey, monthRangeKeys, splitMinutesByLocalDay, todayKey, type DateKey } from "../lib/tz.js"
 import { managerOfEmployee } from "../middleware/scope.js"
 import { buildNotificationRows } from "./notify.js"
 import { capMinutesFor } from "./overtime-cap.js"
@@ -73,24 +73,8 @@ export function validateOtRequestTimes(startAt: string, endAt: string, hours: nu
   return { ok: true, minutes, hours: serverHours }
 }
 
-/**
- * 純函式：時段 [startAt, endAt) 依租戶時區切到本地日，回每一天落了幾分鐘（只含 > 0 的日子）。
- */
-export function splitMinutesByLocalDay(startAt: string, endAt: string, tz: string): Map<DateKey, number> {
-  const out = new Map<DateKey, number>()
-  const s = new Date(startAt).getTime()
-  const e = new Date(endAt).getTime()
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return out
-  for (let d = localDateKey(new Date(s), tz); ; d = addDaysKey(d, 1)) {
-    const { startIso, endIso } = dayWindowUtc(d, tz)
-    const ds = new Date(startIso).getTime()
-    const de = new Date(endIso).getTime()
-    if (ds >= e) break
-    const m = Math.round((Math.min(e, de) - Math.max(s, ds)) / 60_000)
-    if (m > 0) out.set(d, (out.get(d) ?? 0) + m)
-  }
-  return out
-}
+// splitMinutesByLocalDay 搬到 lib/tz.ts（2026-12-15，結算／補休帳對帳共用，避免循環相依）；這裡 re-export 維持既有 import。
+export { splitMinutesByLocalDay }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 已核准日

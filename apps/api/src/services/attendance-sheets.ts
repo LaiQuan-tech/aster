@@ -1574,6 +1574,8 @@ export interface GenerateResult {
   generated: number
   rebuilt: number
   skipped: Array<{ employeeId: string; status: SheetStatus }>
+  /** 結算時特休出勤日補休帳對帳的提醒（settleAttendance compTimeWarnings 的中文說明）；沒有就不帶。 */
+  warnings?: string[]
 }
 
 /**
@@ -1588,7 +1590,8 @@ export async function generateSheets({ tenantId, period, employeeId }: GenerateI
   await assertPeriodOpen(tenantId, period)
   const { from, to } = monthRangeKeys(period)
 
-  await settleAttendance({ tenantId, from, to, employeeId })
+  const settled = await settleAttendance({ tenantId, from, to, employeeId })
+  const settleWarnings = settled.warnings ?? []
 
   // 期間內在職：在職中，或離職日 ≥ 月初；且到職日 ≤ 月底（或未填）。
   let empQuery = supabaseAdmin
@@ -1603,7 +1606,7 @@ export async function generateSheets({ tenantId, period, employeeId }: GenerateI
     const hired = e.hire_date == null || e.hire_date <= to
     return employed && hired
   })
-  const result: GenerateResult = { generated: 0, rebuilt: 0, skipped: [] }
+  const result: GenerateResult = { generated: 0, rebuilt: 0, skipped: [], ...(settleWarnings.length > 0 ? { warnings: settleWarnings } : {}) }
   if (employees.length === 0) return result
   const empIds = employees.map((e) => e.id)
 
@@ -1677,14 +1680,21 @@ export async function generateSheets({ tenantId, period, employeeId }: GenerateI
  * first; false only refreshes tiers/anomalies from the current
  * attendance_days (used after an override PATCH, where nothing upstream moved).
  */
-export async function recomputeSheet(tenantId: string, sheetId: string, opts: { settle?: boolean } = {}): Promise<SheetRow> {
+export async function recomputeSheet(
+  tenantId: string,
+  sheetId: string,
+  opts: { settle?: boolean; /** 結算的特休出勤日補休帳對帳提醒（中文）寫進這裡，給 API 回應帶出。 */ warningsOut?: string[] } = {},
+): Promise<SheetRow> {
   const sheet = await loadSheet(tenantId, sheetId)
   await assertPeriodOpen(tenantId, sheet.period)
   if (sheet.status !== "draft" && sheet.status !== "returned") {
     throw new SheetError("sheet_not_editable", 409, { status: sheet.status })
   }
   const { from, to } = monthRangeKeys(sheet.period)
-  if (opts.settle ?? true) await settleAttendance({ tenantId, from, to, employeeId: sheet.employee_id })
+  if (opts.settle ?? true) {
+    const settled = await settleAttendance({ tenantId, from, to, employeeId: sheet.employee_id })
+    if (opts.warningsOut && settled.warnings) opts.warningsOut.push(...settled.warnings)
+  }
   const facts = await loadMonthFacts(tenantId, sheet.period, [sheet.employee_id])
   if (!(await rebuildSheet(tenantId, sheet, facts))) {
     const now = await loadSheet(tenantId, sheetId)

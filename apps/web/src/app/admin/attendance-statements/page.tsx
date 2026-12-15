@@ -251,7 +251,9 @@ export default function AttendanceStatementsPage() {
     setError(null);
     try {
       const res = await generateAttendanceSheets(period);
-      setMessage(`已產生 ${res.generated} 張、重建 ${res.rebuilt} 張、略過 ${res.skipped.length} 張（非在職期間）`);
+      const base = `已產生 ${res.generated} 張、重建 ${res.rebuilt} 張、略過 ${res.skipped.length} 張（非在職期間）`;
+      // 特休出勤日補休帳對帳提醒（2026-12-15）：接在訊息後面，HR 也會收到站內通知。
+      setMessage(res.warnings && res.warnings.length > 0 ? `${base}。⚠ ${res.warnings.join("；")}` : base);
       await loadSheets();
       setStatementReload((n) => n + 1);
     } catch (err) {

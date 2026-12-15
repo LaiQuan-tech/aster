@@ -202,3 +202,22 @@ export function toNaiveLocal(input: string | Date, tz: string): Date {
   const d = toDate(input)
   return new Date(w.year, w.month - 1, w.day, w.hour, w.minute, w.second, d.getMilliseconds())
 }
+
+/**
+ * 純函式：時段 [startAt, endAt) 依租戶時區切到本地日，回每一天落了幾分鐘（只含 > 0 的日子）。
+ */
+export function splitMinutesByLocalDay(startAt: string, endAt: string, tz: string): Map<DateKey, number> {
+  const out = new Map<DateKey, number>()
+  const s = new Date(startAt).getTime()
+  const e = new Date(endAt).getTime()
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return out
+  for (let d = localDateKey(new Date(s), tz); ; d = addDaysKey(d, 1)) {
+    const { startIso, endIso } = dayWindowUtc(d, tz)
+    const ds = new Date(startIso).getTime()
+    const de = new Date(endIso).getTime()
+    if (ds >= e) break
+    const m = Math.round((Math.min(e, de) - Math.max(s, ds)) / 60_000)
+    if (m > 0) out.set(d, (out.get(d) ?? 0) + m)
+  }
+  return out
+}

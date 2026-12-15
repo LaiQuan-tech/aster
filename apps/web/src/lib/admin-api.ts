@@ -1704,7 +1704,8 @@ export function settleAttendance(body: {
   from: string;
   to: string;
 }) {
-  return apiFetch<{ settled: number }>("/attendance/settle", {
+  // warnings：特休出勤日補休帳對帳提醒（凍結沒動帳／補休餘額為負；2026-12-15）。沒有就不帶。
+  return apiFetch<{ settled: number; warnings?: string[] }>("/attendance/settle", {
     method: "POST",
     body: JSON.stringify(body),
   });

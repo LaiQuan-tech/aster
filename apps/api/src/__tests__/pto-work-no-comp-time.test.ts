@@ -25,6 +25,7 @@ const EMP = "e0000000-0000-4000-8000-0000000000c1"
 const PT = "e0000000-0000-4000-8000-0000000000c2"
 const LT_ANNUAL = "l0000000-0000-4000-8000-0000000000c1"
 const SHIFT7 = "s0000000-0000-4000-8000-0000000000c7"
+const HR = "e0000000-0000-4000-8000-0000000000c9"
 const client = fake as unknown as SupabaseClient
 
 const at = (date: string, hhmm: string) => {
@@ -98,8 +99,9 @@ beforeEach(() => {
   clearTenantTimezoneCache()
   fake.db.tenants = [{ id: TENANT_ID, timezone: TPE, features: {} }]
   fake.db.employees = [
-    { id: EMP, tenant_id: TENANT_ID, status: "active", features: {} },
-    { id: PT, tenant_id: TENANT_ID, status: "active", features: {} },
+    { id: EMP, tenant_id: TENANT_ID, status: "active", features: {}, name: "員工甲", role: "employee" },
+    { id: PT, tenant_id: TENANT_ID, status: "active", features: {}, name: "工讀生乙", role: "employee" },
+    { id: HR, tenant_id: TENANT_ID, status: "active", features: {}, name: "人資丙", role: "hr_admin" },
   ]
   fake.db.salary_structures = [
     { tenant_id: TENANT_ID, employee_id: EMP, method: "hourly", hourly_wage: "200", agreed_hours_per_week: null },
@@ -110,6 +112,8 @@ beforeEach(() => {
   fake.db.comp_time_ledger = []
   fake.db.payslips = []
   fake.db.period_closes = []
+  fake.db.attendance_sheets = []
+  fake.db.notifications = []
   fake.db.leave_requests = [
     // 特休日出勤 09:00–19:00，加班單 10:00–19:00 選補休 8h（情境 A）
     ot("r-ot-pto", EMP, "2026-09-08", "10:00", "19:00", 8, "comp_time"),
@@ -294,4 +298,75 @@ describe("結算對帳（特休事後核准／取消）", () => {
     await expect(settle()).rejects.toThrow()
     expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
   })
+
+  it("月表已核准後才補核准特休 → 不沖回（薪資讀快照），回 sheet_frozen，補休帳不動", async () => {
+    await approve("r-ot-pto")
+    await settle()
+    fake.db.attendance_sheets = [{ id: "sh1", tenant_id: TENANT_ID, employee_id: EMP, period: "2026-09", status: "approved" }]
+    fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
+    const before = JSON.stringify(fake.db.comp_time_ledger)
+    const res = await settle()
+    expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
+    expect(netHours("r-ot-pto")).toBe(8)
+    expect(res.compTimeWarnings).toEqual([{ employeeId: EMP, date: "2026-09-08", requestId: "r-ot-pto", reason: "sheet_frozen", deltaHours: -8 }])
+    expect(res.warnings?.[0]).toContain("月表已核准")
+  })
+
+  it("月表已鎖定後才取消特休 → 不補入，回 sheet_frozen，補休帳不動", async () => {
+    fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
+    await settle()
+    await approve("r-ot-pto")
+    fake.db.attendance_sheets = [{ id: "sh1", tenant_id: TENANT_ID, employee_id: EMP, period: "2026-09", status: "locked" }]
+    req("r-annual").status = "cancelled"
+    const before = JSON.stringify(fake.db.comp_time_ledger)
+    const res = await settle()
+    expect(JSON.stringify(fake.db.comp_time_ledger)).toBe(before)
+    expect(netHours("r-ot-pto")).toBe(0)
+    expect(res.compTimeWarnings?.[0]).toMatchObject({ reason: "sheet_frozen", deltaHours: 8 })
+  })
+
+  it("並發：三次結算同時跑（Promise.all）→ 只有一列對帳列，淨額 0（不會重複沖回成 -16）", async () => {
+    await approve("r-ot-pto")
+    fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
+    await Promise.all([settle(), settle(), settle()])
+    expect(netHours("r-ot-pto")).toBe(0)
+    expect(ledgerFor("r-ot-pto")).toHaveLength(2) // 核准入帳 8 ＋ 對帳列 −8
+    await Promise.all([settle(), settle(), settle()])
+    expect(netHours("r-ot-pto")).toBe(0)
+    expect(ledgerFor("r-ot-pto")).toHaveLength(2)
+  })
+
+  it("沖回後補休餘額為負（已休掉）→ 回 balance_negative 並通知 HR（站內通知，重算不重複發）", async () => {
+    await approve("r-ot-pto")
+    fake.db.comp_time_ledger.push({ id: "used-1", tenant_id: TENANT_ID, employee_id: EMP, source_request_id: "r-comp-leave", hours_earned: 0, hours_used: 8, note: "請補休" })
+    fake.db.leave_requests.push(annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8))
+    const res = await settle()
+    expect(netHours("r-ot-pto")).toBe(0)
+    expect(res.compTimeWarnings).toContainEqual({ employeeId: EMP, date: "", requestId: "", reason: "balance_negative", deltaHours: -8 })
+    const notes = () => fake.db.notifications.filter((n) => n.type === "comp_time_reconcile")
+    expect(notes()).toHaveLength(1)
+    expect(notes()[0]).toMatchObject({ employee_id: HR })
+    expect(String(notes()[0]!.body)).toContain("員工甲")
+    await settle() // 對帳已平，不再有 warning
+    expect(notes()).toHaveLength(1)
+  })
+
+  it("R4 跨日加班單 09-07 18:00 → 09-08 19:00、09-08 是特休出勤日：只有 09-07 那段轉補休，09-08 那段付現", async () => {
+    // 25 小時：09-07 佔 360 分、09-08 佔 1,140 分
+    fake.db.leave_requests = [
+      annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8),
+      ot("r-ot-x", EMP, "2026-09-07", "18:00", "19:00", 25, "comp_time"),
+    ]
+    req("r-ot-x").end_at = at("2026-09-08", "19:00")
+    await approve("r-ot-x") // 當天（09-07）還沒結算 → 照申請時數入帳 25h
+    expect(netHours("r-ot-x")).toBe(25)
+    await settle()
+    expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(360)
+    expect(flagsOf(row(EMP, "2026-09-08")).compTimeMinutes).toBeUndefined()
+    expect(netHours("r-ot-x")).toBe(6) // 25 × 360 ÷ 1,500
+    await settle()
+    expect(netHours("r-ot-x")).toBe(6)
+  })
 })
+

@@ -2,9 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { type RuleConfig } from "@hr/rules"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { addDaysKey, localDateKey, zonedTimeToUtc } from "../lib/tz.js"
+import { createHash } from "node:crypto"
+import { addDaysKey, localDateKey, splitMinutesByLocalDay, zonedTimeToUtc } from "../lib/tz.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isPeriodClosed } from "./period-lock.js"
+import { enqueue } from "./notify.js"
+import { supabaseAdmin } from "../lib/supabase.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
 
@@ -97,20 +100,51 @@ export interface CompReconcileWarning {
   employeeId: string
   date: string
   requestId: string
-  /** period_closed：該月已鎖定；payslip_finalized：該員工該月薪資單已定案（已發薪）；failed：對帳失敗。 */
-  reason: "period_closed" | "payslip_finalized" | "failed"
-  /** 應調整的補休時數（正＝該補入、負＝該沖回），沒動帳。 */
+  /**
+   * period_closed：該月已鎖定；payslip_finalized：該員工該月薪資單已定案（已發薪）；sheet_frozen：該員工該月月表已核准／鎖定
+   * （薪資讀快照）——這三種都沒動帳。balance_negative：沖回後補休餘額為負（已動帳，requestId 空、deltaHours＝餘額）。
+   * failed：對帳失敗（沒動帳）。
+   */
+  reason: "period_closed" | "payslip_finalized" | "sheet_frozen" | "balance_negative" | "failed"
+  /** 應調整的補休時數（正＝該補入、負＝該沖回）；balance_negative 時是沖回後的餘額。 */
   deltaHours: number
 }
 
+const WARNING_TEXT: Record<CompReconcileWarning["reason"], string> = {
+  period_closed: "該月已鎖定",
+  payslip_finalized: "該月薪資單已定案",
+  sheet_frozen: "該月月表已核准／鎖定（薪資讀快照）",
+  balance_negative: "沖回後補休餘額為負",
+  failed: "補休帳對帳失敗",
+}
+
+/** 給 HR 看的一句話（API 回應 warnings、通知內文共用）。 */
+export function compTimeWarningText(w: CompReconcileWarning, nameOf?: (employeeId: string) => string): string {
+  const who = w.employeeId ? (nameOf?.(w.employeeId) ?? "員工") : ""
+  if (w.reason === "failed") return "特休出勤日補休帳對帳失敗，下次結算會再對帳；如持續發生請洽系統管理者"
+  if (w.reason === "balance_negative") return `${who}特休出勤日補休沖回後，補休餘額為 ${w.deltaHours} 小時（負數），請確認是否已休掉、需另行處理`
+  const verb = w.deltaHours < 0 ? `應沖回 ${-w.deltaHours}` : `應補入 ${w.deltaHours}`
+  return `${who} ${w.date} 加班單特休出勤日補休${verb} 小時，但${WARNING_TEXT[w.reason]}，系統沒有動帳，請人工處理`
+}
+
+/** 這張加班單的「對帳列」固定 id（每張單只有一列，upsert 寫目標值；並發重算也只會覆寫同一列，不會重複沖回）。 */
+export function reconcileRowId(tenantId: string, requestId: string): string {
+  const h = createHash("sha256").update(`pto-comp-reconcile|${tenantId}|${requestId}`).digest("hex")
+  // 排成 UUID 形狀（version 5、variant 10xx），PK 是 uuid 欄位。
+  const v = ((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${v}${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
+
 /**
- * 結算對帳：特休出勤日（ptoWork）的加班單補休帳以結算判定為準（2026-12-15 驗收 Medium 風險修正）。
- *   • 當天 ptoWork → 這張加班單的補休應為 0：已入帳的沖回（append hours_earned 負值）。
- *   • 當天不是 ptoWork、且這張單該轉補休（選補休，或沒選而規則轉補休）→ 應為 resolveHours：之前因特休沒入帳的補入。
- * 冪等：以「這張單現在在補休帳的淨額（Σ earned − Σ used，source_request_id＝單號）」對目標補差額，重算幾次結果都一樣。
- * 只管「補休帳已有這張單的列」的單（核准時入帳的、或特休日寫的標記列）；沒有任何列的舊單不動，避免回頭大量補入。
- * 已鎖定月份／該員工該月薪資單已定案 → 不動帳，回 warning（交 HR 人工處理）。
- * `days`：這次結算寫出的 (員工, 日期, ptoWork)；不在清單內的日子不動。
+ * 結算對帳：特休出勤日（ptoWork）的加班單補休帳以結算判定為準（2026-12-15）。
+ *   • 加班單依本地日切開（splitMinutesByLocalDay），每天各看是否 ptoWork；目標補休＝申請時數 × 非特休出勤日分鐘 ÷ 總分鐘
+ *     （該轉補休的單才有：選補休，或沒選而加班當月規則轉補休）。
+ *   • 每張單只有一列「對帳列」（固定 id，reconcileRowId），upsert 寫「目標 − 其他列加總」。重算、並發重算都只覆寫這一列
+ *     → 冪等，不會重複沖回；不需要新索引／DDL（PK 就是唯一性）。
+ *   • 只管「補休帳已有這張單的列」的單（核准時入帳的、或特休日寫的標記列）；沒有任何列的舊單不動。
+ *   • 涉及月份已鎖定／該員工該月薪資單已定案／該月月表已核准或鎖定（薪資讀快照）→ 不動帳，回 warning。
+ *   • 沖回後補休餘額為負 → 回 warning（balance_negative）。
+ * `days`：這次結算寫出的 (員工, 日期, ptoWork)；加班單碰到的其他日子讀 attendance_days 已存的 ptoWork。
  */
 export async function reconcilePtoWorkCompTime(
   supabase: SupabaseClient,
@@ -138,79 +172,202 @@ export async function reconcilePtoWorkCompTime(
     .eq("status", "approved")
     .is("deleted_at", null)
     .in("employee_id", [...employees])
-    .gte("start_at", zonedTimeToUtc(minDate, 0, 0, tz).toISOString())
     .lt("start_at", zonedTimeToUtc(addDaysKey(maxDate, 1), 0, 0, tz).toISOString())
+    .gt("end_at", zonedTimeToUtc(minDate, 0, 0, tz).toISOString())
   if (reqErr) throw new Error(`ledger reconcilePtoWorkCompTime (ot): ${reqErr.message}`)
   type OtRow = { id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null; payout: string | null }
   const candidates = ((reqs ?? []) as OtRow[])
     .filter((r) => r.payout !== "pay")
-    .map((r) => ({ r, date: localDateKey(r.start_at, tz) }))
-    .filter(({ r, date }) => ptoByKey.has(`${r.employee_id}|${date}`))
+    .map((r) => {
+      const split = [...splitMinutesByLocalDay(r.start_at, r.end_at, tz)]
+      return { r, split: split.length > 0 ? split : ([[localDateKey(r.start_at, tz), 1]] as Array<[string, number]>) }
+    })
+    .filter(({ r, split }) => split.some(([d]) => ptoByKey.has(`${r.employee_id}|${d}`)))
   if (candidates.length === 0) return { adjusted: 0, warnings }
 
   const { data: rows, error: rowErr } = await supabase
     .from("comp_time_ledger")
-    .select("source_request_id, hours_earned, hours_used")
+    .select("id, source_request_id, hours_earned, hours_used")
     .eq("tenant_id", tenantId)
     .in("source_request_id", candidates.map(({ r }) => r.id))
   if (rowErr) throw new Error(`ledger reconcilePtoWorkCompTime (ledger): ${rowErr.message}`)
-  const net = new Map<string, number>()
-  for (const x of (rows ?? []) as Array<{ source_request_id: string; hours_earned: string | number; hours_used: string | number }>) {
-    net.set(x.source_request_id, (net.get(x.source_request_id) ?? 0) + Number(x.hours_earned) - Number(x.hours_used))
+  const others = new Map<string, number>()
+  const current = new Map<string, number>()
+  for (const x of (rows ?? []) as Array<{ id: string; source_request_id: string; hours_earned: string | number; hours_used: string | number }>) {
+    const amount = Number(x.hours_earned) - Number(x.hours_used)
+    if (x.id === reconcileRowId(tenantId, x.source_request_id)) current.set(x.source_request_id, amount)
+    else others.set(x.source_request_id, (others.get(x.source_request_id) ?? 0) + amount)
+  }
+  const managed = candidates.filter(({ r }) => others.has(r.id) || current.has(r.id))
+  if (managed.length === 0) return { adjusted: 0, warnings }
+
+  // 加班單碰到、但這次沒結算的日子 → 讀已存的 attendance_days.flags.ptoWork（沒有列＝不是）。
+  const missing = new Set<string>()
+  for (const { r, split } of managed) for (const [d] of split) if (!ptoByKey.has(`${r.employee_id}|${d}`)) missing.add(d)
+  if (missing.size > 0) {
+    const { data: stored, error: storedErr } = await supabase
+      .from("attendance_days")
+      .select("employee_id, work_date, anomaly")
+      .eq("tenant_id", tenantId)
+      .in("employee_id", [...new Set(managed.map(({ r }) => r.employee_id))])
+      .in("work_date", [...missing])
+    if (storedErr) throw new Error(`ledger reconcilePtoWorkCompTime (attendance_days): ${storedErr.message}`)
+    for (const x of (stored ?? []) as Array<{ employee_id: string; work_date: string; anomaly?: unknown }>) {
+      const key = `${x.employee_id}|${x.work_date}`
+      if (ptoByKey.has(key)) continue
+      ptoByKey.set(key, ((x.anomaly ?? {}) as { flags?: { ptoWork?: unknown } }).flags?.ptoWork === true)
+    }
   }
 
   const rulesByPeriod = new Map<string, RuleConfig>()
-  const lockByPeriod = new Map<string, boolean>()
-  const finalizedBy = new Map<string, boolean>()
+  const frozenCache = new Map<string, CompReconcileWarning["reason"] | null>()
+  const frozenReason = async (employeeId: string, period: string): Promise<CompReconcileWarning["reason"] | null> => {
+    const key = `${employeeId}|${period}`
+    if (frozenCache.has(key)) return frozenCache.get(key)!
+    let reason: CompReconcileWarning["reason"] | null = null
+    if (await isPeriodClosed(tenantId, period)) reason = "period_closed"
+    if (!reason) {
+      const { data: slips, error } = await supabase
+        .from("payslips")
+        .select("id")
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", employeeId)
+        .eq("period", period)
+        .eq("status", "finalized")
+      if (error) throw new Error(`ledger reconcilePtoWorkCompTime (payslips): ${error.message}`)
+      if (((slips ?? []) as unknown[]).length > 0) reason = "payslip_finalized"
+    }
+    if (!reason) {
+      const { data: sheets, error } = await supabase
+        .from("attendance_sheets")
+        .select("status")
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", employeeId)
+        .eq("period", period)
+        .in("status", ["approved", "locked"])
+      if (error) throw new Error(`ledger reconcilePtoWorkCompTime (attendance_sheets): ${error.message}`)
+      if (((sheets ?? []) as unknown[]).length > 0) reason = "sheet_frozen"
+    }
+    frozenCache.set(key, reason)
+    return reason
+  }
+
   let adjusted = 0
-  for (const { r, date } of candidates) {
-    if (!net.has(r.id)) continue // 補休帳沒有這張單的任何列 → 不歸對帳管
-    const ptoWork = ptoByKey.get(`${r.employee_id}|${date}`) === true
-    // 是否該轉補休：與 applyApprovalEffects 同判斷（選補休，或沒選時看「加班發生那個月」的規則）。
+  const reversedFor = new Set<string>()
+  for (const { r, split } of managed) {
     const rulePeriod = r.start_at.slice(0, 7)
     let rules = rulesByPeriod.get(rulePeriod)
     if (!rules) {
       rules = (await loadRuleConfigFor(tenantId, rulePeriod)).rules
       rulesByPeriod.set(rulePeriod, rules)
     }
+    // 是否該轉補休：與 applyApprovalEffects 同判斷（選補休，或沒選時看「加班發生那個月」的規則）。
     const wantsComp = r.payout === "comp_time" || overtimeIsCompTime(rules)
-    const target = wantsComp && !ptoWork ? Math.max(0, resolveHours(r)) : 0
-    const delta = Math.round((target - (net.get(r.id) ?? 0)) * 100) / 100
+    const total = split.reduce((acc, [, m]) => acc + m, 0)
+    const nonPto = split.reduce((acc, [d, m]) => acc + (ptoByKey.get(`${r.employee_id}|${d}`) === true ? 0 : m), 0)
+    const target = wantsComp && total > 0 ? Math.round(Math.max(0, resolveHours(r)) * (nonPto / total) * 100) / 100 : 0
+    const othersSum = others.get(r.id) ?? 0
+    const nextValue = Math.round((target - othersSum) * 100) / 100
+    const now = current.get(r.id) ?? 0
+    const delta = Math.round((nextValue - now) * 100) / 100
     if (Math.abs(delta) < 0.005) continue
 
-    // 已鎖定月份／已定案薪資單 → 不動帳，回 warning。
-    const period = date.slice(0, 7)
-    if (!lockByPeriod.has(period)) lockByPeriod.set(period, await isPeriodClosed(tenantId, period))
-    const fKey = `${r.employee_id}|${period}`
-    if (!finalizedBy.has(fKey)) {
-      const { data: slips, error: slipErr } = await supabase
-        .from("payslips")
-        .select("id")
-        .eq("tenant_id", tenantId)
-        .eq("employee_id", r.employee_id)
-        .eq("period", period)
-        .eq("status", "finalized")
-      if (slipErr) throw new Error(`ledger reconcilePtoWorkCompTime (payslips): ${slipErr.message}`)
-      finalizedBy.set(fKey, ((slips ?? []) as unknown[]).length > 0)
+    // 涉及的月份（加班單切到的每一天）任一凍結 → 不動帳。
+    const firstDate = split[0]![0]
+    let reason: CompReconcileWarning["reason"] | null = null
+    for (const period of new Set(split.map(([d]) => d.slice(0, 7)))) {
+      reason = await frozenReason(r.employee_id, period)
+      if (reason) break
     }
-    const reason = lockByPeriod.get(period) ? "period_closed" : finalizedBy.get(fKey) ? "payslip_finalized" : null
     if (reason) {
-      warnings.push({ employeeId: r.employee_id, date, requestId: r.id, reason, deltaHours: delta })
-      logger.warn({ tenantId, requestId: r.id, date, delta, reason }, "ledger: PTO-day comp-time reconcile skipped (period locked / payslip finalized) — 需人工處理")
+      warnings.push({ employeeId: r.employee_id, date: firstDate, requestId: r.id, reason, deltaHours: delta })
+      logger.warn({ tenantId, requestId: r.id, delta, reason }, "ledger: PTO-day comp-time reconcile skipped (frozen) — 需人工處理")
       continue
     }
-    const { error: insErr } = await supabase.from("comp_time_ledger").insert({
-      tenant_id: tenantId,
-      employee_id: r.employee_id,
-      source_request_id: r.id,
-      hours_earned: delta,
-      hours_used: 0,
-      note: delta < 0 ? "特休出勤日不轉補休：沖回加班轉補休（結算對帳）" : "非特休出勤日：補入加班轉補休（結算對帳）",
-    })
-    if (insErr) throw new Error(`ledger reconcilePtoWorkCompTime (insert): ${insErr.message}`)
+    const { error: upErr } = await supabase.from("comp_time_ledger").upsert(
+      {
+        id: reconcileRowId(tenantId, r.id),
+        tenant_id: tenantId,
+        employee_id: r.employee_id,
+        source_request_id: r.id,
+        hours_earned: nextValue,
+        hours_used: 0,
+        note: "特休出勤日補休對帳（結算依特休出勤日調整；本列為這張加班單的調整合計）",
+      },
+      { onConflict: "id" },
+    )
+    if (upErr) throw new Error(`ledger reconcilePtoWorkCompTime (upsert): ${upErr.message}`)
     adjusted += 1
+    if (delta < 0) reversedFor.add(r.employee_id)
+  }
+
+  // 沖回後補休餘額為負 → warning（已動帳）。
+  for (const employeeId of reversedFor) {
+    const { data: all, error } = await supabase
+      .from("comp_time_ledger")
+      .select("hours_earned, hours_used")
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", employeeId)
+    if (error) throw new Error(`ledger reconcilePtoWorkCompTime (balance): ${error.message}`)
+    const balance =
+      Math.round(((all ?? []) as Array<{ hours_earned: string | number; hours_used: string | number }>).reduce((acc, x) => acc + Number(x.hours_earned) - Number(x.hours_used), 0) * 100) / 100
+    if (balance < -0.005) warnings.push({ employeeId, date: "", requestId: "", reason: "balance_negative", deltaHours: balance })
   }
   return { adjusted, warnings }
+}
+
+/**
+ * 對帳 warning 通知 HR（站內通知，走既有 notifications 投遞；每日排程等背景結算也看得到）。
+ * 去重：同一位 HR、同一個 key（原因｜單號｜時數，或餘額為負的員工｜餘額）62 天內只發一次。失敗只記 log。
+ */
+export async function notifyHrOfCompWarnings(tenantId: string, warnings: readonly CompReconcileWarning[]): Promise<number> {
+  if (warnings.length === 0) return 0
+  try {
+    const { data: hr, error: hrErr } = await supabaseAdmin
+      .from("employees")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("status", "active")
+      .in("role", ["hr_admin", "platform_admin"])
+    if (hrErr) throw new Error(hrErr.message)
+    const hrIds = ((hr ?? []) as Array<{ id: string }>).map((e) => e.id)
+    if (hrIds.length === 0) return 0
+    const empIds = [...new Set(warnings.map((w) => w.employeeId).filter(Boolean))]
+    const names = new Map<string, string>()
+    if (empIds.length > 0) {
+      const { data: emps } = await supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).in("id", empIds)
+      for (const e of (emps ?? []) as Array<{ id: string; name?: string | null }>) if (e.name) names.set(e.id, e.name)
+    }
+    const since = new Date(Date.now() - 62 * 24 * 60 * 60 * 1000).toISOString()
+    const { data: existing } = await supabaseAdmin
+      .from("notifications")
+      .select("employee_id, payload")
+      .eq("tenant_id", tenantId)
+      .eq("type", "comp_time_reconcile")
+      .gte("created_at", since)
+    const seen = new Set(
+      ((existing ?? []) as Array<{ employee_id: string; payload?: { key?: unknown } | null }>).map((n) => `${n.employee_id}|${String(n.payload?.key)}`),
+    )
+    let sent = 0
+    for (const w of warnings) {
+      const key = w.reason === "balance_negative" ? `balance_negative|${w.employeeId}|${w.deltaHours}` : `${w.reason}|${w.requestId}|${w.deltaHours}`
+      const recipients = hrIds.filter((id) => !seen.has(`${id}|${key}`))
+      if (recipients.length === 0) continue
+      for (const id of recipients) seen.add(`${id}|${key}`)
+      sent += await enqueue({
+        tenantId,
+        employeeIds: recipients,
+        type: "comp_time_reconcile",
+        title: w.reason === "balance_negative" ? "補休餘額為負，請確認" : "特休出勤日補休帳需人工處理",
+        body: compTimeWarningText(w, (id) => names.get(id) ?? "員工"),
+        payload: { key, ...w },
+      })
+    }
+    return sent
+  } catch (err) {
+    logger.warn({ err, tenantId }, "ledger notifyHrOfCompWarnings failed")
+    return 0
+  }
 }
 
 /** Credit a comp-time block (hours_earned) sourced from the approved OT request. */
