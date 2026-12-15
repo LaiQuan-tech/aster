@@ -116,6 +116,13 @@ export function printPayslip(p: Payslip, name: string) {
     .filter((f) => f.taxFreeAmount > 0)
     .map((f) => `<tr><td>${esc(f.name)}(免稅)</td><td style="text-align:right">${money(f.taxFreeAmount)}</td></tr>`)
     .join("");
+  // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在應發合計，另列；月薪／日薪沒有＝不多列。
+  const leaveTotal = n(b.hourlyLeavePay);
+  const leaveTopUp = n(b.ptoWorkTopUp);
+  const leavePayOnly = Math.round((leaveTotal - leaveTopUp) * 100) / 100;
+  const hourlyLeaveRows =
+    (leavePayOnly ? `<tr><td>給薪假工資</td><td style="text-align:right">${money(leavePayOnly)}</td></tr>` : "") +
+    (leaveTopUp ? `<tr><td>特休日出勤補足</td><td style="text-align:right">${money(leaveTopUp)}</td></tr>` : "");
   const employerSection =
     typeof b.employerPension === "number"
       ? `<h2>公司負擔（不從實發扣除）</h2><table>
@@ -136,6 +143,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6p
 <h2>應發</h2><table>
 ${b.salaryRaise ? `<tr><td>本薪</td><td style="text-align:right">${money(n(b.salaryRaise.prevBase))}</td></tr>
 <tr><td>調薪差額（調薪中）</td><td style="text-align:right">${money(n(b.salaryRaise.diff))}</td></tr>` : `<tr><td>本薪</td><td style="text-align:right">${money(n(p.base))}</td></tr>`}
+${hourlyLeaveRows}
 <tr><td>加班費</td><td style="text-align:right">${money(n(p.overtime_pay))}</td></tr>
 <tr><td>夜間加給</td><td style="text-align:right">${money(n(p.night_pay))}</td></tr>
 <tr><td>全勤獎金</td><td style="text-align:right">${money(n(p.attendance_bonus))}</td></tr>

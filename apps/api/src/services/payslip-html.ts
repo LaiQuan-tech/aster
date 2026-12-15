@@ -53,6 +53,10 @@ export interface PayslipBreakdownLike {
   overtimeBaseIncludesAllowances?: boolean
   overtimeBaseIncludesAttendanceBonus?: boolean
   allowances?: number
+  /** 時薪制給薪假工資（含特休日出勤補足；已含在 gross，2026-12-15）。只有時薪制有才帶。 */
+  hourlyLeavePay?: number
+  /** hourlyLeavePay 裡「特休日出勤補足」的部分。 */
+  ptoWorkTopUp?: number
   laborInsurance?: number
   healthInsurance?: number
   pensionVoluntary?: number
@@ -195,6 +199,20 @@ function tableHtml(rows: Row[], sumIndex: number): string {
   return `<table style="border-collapse:collapse;width:100%">${tds.join("")}</table>`
 }
 
+/**
+ * 時薪制給薪假工資列（2026-12-15）：「給薪假工資」＝hourlyLeavePay − 特休日出勤補足，「特休日出勤補足」另列；
+ * 金額 0 不出列（月薪／日薪沒有 hourlyLeavePay → 版面與以前相同）。
+ */
+function hourlyLeaveHtmlRows(b: PayslipBreakdownLike): Row[] {
+  const total = n(b.hourlyLeavePay)
+  const topUp = n(b.ptoWorkTopUp)
+  const leave = Math.round((total - topUp) * 100) / 100
+  const rows: Row[] = []
+  if (leave) rows.push(["給薪假工資", money(leave)])
+  if (topUp) rows.push(["特休日出勤補足", money(topUp)])
+  return rows
+}
+
 /** 三段（應發／應扣／實發）的資料列——html 與純文字共用同一份，兩版不會走鐘。 */
 function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: string; rows: Row[] }> {
   return [
@@ -207,6 +225,7 @@ function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: strin
               ["調薪差額（調薪中）", money(n(b.salaryRaise.diff))],
             ] as Row[])
           : ([["本薪", money(n(p.base))]] as Row[])),
+        ...hourlyLeaveHtmlRows(b),
         ["加班費", money(n(p.overtime_pay))],
         ["夜間加給", money(n(p.night_pay))],
         ["全勤獎金", money(n(p.attendance_bonus))],

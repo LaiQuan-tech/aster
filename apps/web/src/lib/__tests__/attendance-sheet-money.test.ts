@@ -27,3 +27,25 @@ describe("sheetMoneySections", () => {
     expect(s[2]!.rows.map(([l]) => l)).toEqual(["實發金額", "代墊支出（不計薪資所得）", "薪資＋代墊"]);
   });
 });
+
+// 時薪制給薪假工資（2026-12-15）：時薪 200、正常班 8h ＋ 特休日出勤 8h、沒設國定假日規則（引擎 gross 4,800）。
+describe("sheetMoneySections：時薪制給薪假工資獨立列", () => {
+  const hourly: SheetMoney = {
+    base: 1600, hourlyWage: 200, otPay: 0, otPayByTier: { tier1: 0, tier2: 0, tier3: 0 }, nightPay: 0, attendanceBonus: 0,
+    allowances: 0, leaveDeduction: 0, hourlyLeavePay: 3200, ptoWorkTopUp: 1600, lateEarlyDeduction: 0, laborInsurance: 0,
+    healthInsurance: 0, pensionVoluntary: 0, advance: 0, gross: 4800, totalDeductions: 0, expenses: 0, net: 4800, netPlusExpenses: 4800,
+  };
+  it("應發段列出「給薪假工資」「特休日出勤補足」，各項加總＝應發合計", () => {
+    const s = sheetMoneySections(hourly, T);
+    expect(value(s, "給薪假工資")).toBe(1600);
+    expect(value(s, "特休日出勤補足")).toBe(1600);
+    const rows = s[0]!.rows.filter(([l]) => l !== "應發合計");
+    expect(rows.reduce((a, [, v]) => a + (v ?? 0), 0)).toBe(value(s, "應發合計"));
+  });
+  it("月薪制（沒有 hourlyLeavePay）→ 應發段與以前相同、不多列", () => {
+    const s = sheetMoneySections(base, T);
+    expect(s[0]!.rows.map(([l]) => l)).toEqual([
+      "本薪", "加班費 ≤2h", "加班費 3-8h", "加班費 9-12h", "夜間加給", "全勤獎金", "定額補貼＋固定津貼（應稅）", "應發合計",
+    ]);
+  });
+});

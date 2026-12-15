@@ -660,7 +660,7 @@ export function computePayslip(
   // 防重複給付 (2026-12-11 驗收):
   //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 未轉補休的出勤分鐘 ÷ 60 × 時薪
   //     (未轉補休 = max(0, 原始出勤分鐘 − 當天轉補休分鐘 − 超額另計分鐘);轉補休／另計的那段另行給付,不再算進現金下限,
-  //     否則重複給付)。
+  //     否則重複給付。超額另計只有國定假日規則存在且非 compTime 時另計表才付錢,其餘情況不扣)。
   //     當天已發的加班費 (國定假日規則;時薪制法定 ×2 的 1 倍即出勤時數的特休工資,含做 1 給 8、取高者) + 本俸
   //     不足下限的差額才補 → 補付 = max(0, 下限 − (當天加班費 + 當天本俸))。明細:不超過整天特休工資的部分依各假別
   //     比例列「給薪假工資(假別)」(每列 ≤ 該假別當天整天工資),超過的部分另列「特休日出勤補足」。
@@ -674,6 +674,8 @@ export function computePayslip(
   let hourlyLeaveRaw = 0;
   const hourlyLeaveByCode = new Map<string, number>();
   let ptoWorkTopUpRaw = 0;
+  const ptoHolidayRule = resolveOvertimeRule(rules, "fixed_holiday");
+  const ptoBeyondCapPaidElsewhere = !!ptoHolidayRule && !ptoHolidayRule.compTime;
   const unknownLeaveCodes = new Set<string>();
   const agreedWeekly = salary.agreedHoursPerWeek !== undefined && salary.agreedHoursPerWeek > 0 ? salary.agreedHoursPerWeek : 0;
   const dayDueMinutes = agreedWeekly > 0 ? (agreedWeekly / 5) * 60 : Math.round(rules.payroll.dailyRegularHours * 60);
@@ -703,7 +705,11 @@ export function computePayslip(
       paid = [];
       if (leaveWageFullDay > 0) {
         // 轉補休的分鐘、超過月上限另計 (overtimeBeyondCapMinutes,在另計表付) 的分鐘都不在這張薪資單付現,不算進下限。
-        const cashWorked = Math.max(0, day.workedMinutes - (ptoWorkCompMinutes.get(day) ?? 0) - (day.overtimeBeyondCapMinutes ?? 0));
+        // 另計表只有在國定假日規則存在且不轉補休時才付錢 (沒規則／compTime → 另計 0 元),那時超額分鐘仍算進下限。
+        const cashWorked = Math.max(
+          0,
+          day.workedMinutes - (ptoWorkCompMinutes.get(day) ?? 0) - (ptoBeyondCapPaidElsewhere ? (day.overtimeBeyondCapMinutes ?? 0) : 0),
+        );
         const floor = leaveWageFullDay + (cashWorked / 60) * hourlyWage;
         const already = (ptoWorkOvertimePaid.get(day) ?? 0) + (regularMinutesOf(day) / 60) * hourlyWage;
         const topUp = Math.max(0, floor - already);
@@ -931,6 +937,7 @@ export function computePayslip(
     nightPay,
     // 時薪制有給薪假才帶 (2026-12-11);沒有 = 不帶,輸出與以前相同。
     ...(hourlyLeavePay !== 0 ? { hourlyLeavePay } : {}),
+    ...(round(ptoWorkTopUpRaw) !== 0 ? { ptoWorkTopUp: round(ptoWorkTopUpRaw) } : {}),
     ...(unknownLeaveCodes.size > 0 ? { unknownLeaveCodes: [...unknownLeaveCodes] } : {}),
     attendanceBonus,
     attendanceDeduction,

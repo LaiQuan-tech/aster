@@ -45,6 +45,8 @@ export function moneyFromPreview(m: SheetMoney): StatementMoney {
     pensionVoluntary: num(m.pensionVoluntary),
     advance: num(m.advance),
     leaveDeduction: num(m.leaveDeduction),
+    ...(num(m.hourlyLeavePay) !== 0 ? { hourlyLeavePay: num(m.hourlyLeavePay) } : {}),
+    ...(num(m.ptoWorkTopUp) !== 0 ? { ptoWorkTopUp: num(m.ptoWorkTopUp) } : {}),
     leaveByCode: null,
     lateEarlyDeduction: num(m.lateEarlyDeduction),
     gross: num(m.gross),

@@ -264,8 +264,16 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   g.set(H + 1, 4, moneyCell(money?.overtimePay ?? null, { format: "intSp", ...center }))
   g.set(H + 1, 5, moneyCell(money ? money.leaveDeduction || null : null, { format: "intSp", ...center }))
   g.set(H + 1, 6, moneyCell(bonus || null, { format: "intSp", ...center }))
-  // 加給＝應發 − 本薪 − 加班 − 獎金（夜間加給＋定額補貼＋課稅補發＋固定津貼），本薪＋加班＋獎金＋加給−勞健保−請假−其他＝實領。
-  g.set(H + 1, 8, moneyCell(money ? round2(allowanceTotal(money) - money.attendanceBonus) || null : null, { format: "intSp", ...center }))
+  // 給薪假（2026-12-15）：時薪制給薪假工資＋特休日出勤補足（引擎 hourlyLeavePay；已在應發），以前被併進「加給」。月薪／日薪沒有＝空白。
+  // 只有本期有給薪假工資才出這一格（月薪／日薪與沒有給薪假的時薪制版面與以前完全相同）。
+  const leavePay = money?.hourlyLeavePay ?? 0
+  if (leavePay) {
+    g.set(H, 7, { value: "給薪假", ...center })
+    g.set(H + 1, 7, moneyCell(leavePay, { format: "intSp", ...center }))
+  }
+  // 加給＝應發 − 本薪 − 加班 − 獎金 − 給薪假（夜間加給＋定額補貼＋課稅補發＋固定津貼），
+  // 本薪＋加班＋獎金＋給薪假＋加給−勞健保−請假−其他＝實領。
+  g.set(H + 1, 8, moneyCell(money ? round2(allowanceTotal(money) - money.attendanceBonus - leavePay) || null : null, { format: "intSp", ...center }))
   g.set(H + 1, 9, moneyCell(money ? netPay(money) : null, { format: "intSp", bold: true, color: RED, ...center }))
   g.thinGrid(H, 0, H + 1, LAST)
 

@@ -1,6 +1,7 @@
 import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
 import type ExcelJS from "exceljs"
 import { buildHourlyAttendanceStatementGrid } from "../statements/hourly-attendance-statement.js"
+import { hourlyLeaveRows } from "../statements/payslip-statement.js"
 import { moneyFromPreview } from "../statements/preview-money.js"
 import type { StatementData } from "../statements/types.js"
 import { writeStatementSheet } from "./statement-grid.js"
@@ -467,6 +468,8 @@ function writeMoneySection(
     { header: "應發項目", labelCol: 15, valueCol: 16, rows: [
       // 時薪制本俸逐日取整有開（2026-12-11）：標出計薪正常工時（本薪＝工時 × 時薪）；沒開照舊「本薪」。
       [money.hourlyRegularMinutes !== undefined ? `本薪(${Math.round((money.hourlyRegularMinutes / 60) * 100) / 100}h)` : "本薪", money.base],
+      // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在應發合計，另列；月薪／日薪沒有＝不多列。
+      ...hourlyLeaveRows(money).map((r) => [r.label, r.amount ?? 0] as [string, number]),
       [`加班費(${tierLabels[0]})`, money.otPayByTier.tier1],
       [`加班費(${tierLabels[1]})`, money.otPayByTier.tier2],
       [`加班費(${tierLabels[2]})`, money.otPayByTier.tier3],

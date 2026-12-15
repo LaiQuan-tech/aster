@@ -2071,7 +2071,7 @@ export function beyondCapSettlementAmount(
   }
 }
 
-function toMoney(
+export function toMoney(
   breakdown: ReturnType<typeof computePayslip>,
   rules: RuleConfig,
   /** 2026-12-11：餵給 computePayslip 的同一份 days／rules → 三級加班費照逐日計價段位分格；沒帶 → 舊的倍率反推。 */
@@ -2101,6 +2101,9 @@ function toMoney(
     // 補貼欄 = 定額補貼 ＋ 固定津貼的應稅部分（兩者都已在 gross 裡，月表「應發」才對得上）。
     allowances: round2(breakdown.allowances + (breakdown.fixedAllowancesTaxable ?? 0)),
     leaveDeduction: breakdown.leaveDeduction,
+    // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在 gross，月表薪資卡另列才對得上應發合計。月薪／日薪沒有＝不帶。
+    ...(breakdown.hourlyLeavePay ? { hourlyLeavePay: breakdown.hourlyLeavePay } : {}),
+    ...(breakdown.ptoWorkTopUp ? { ptoWorkTopUp: breakdown.ptoWorkTopUp } : {}),
     lateEarlyDeduction: breakdown.lateEarlyDeduction,
     laborInsurance: breakdown.laborInsurance,
     healthInsurance: breakdown.healthInsurance,

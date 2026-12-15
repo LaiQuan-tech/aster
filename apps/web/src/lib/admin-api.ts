@@ -2018,6 +2018,10 @@ export interface PayslipBreakdown {
   /** 調薪中（2026-11-17）：本薪列顯示 prevBase，另列調薪差額 diff（base＝新本薪）。 */
   salaryRaise?: { prevBase: number; newBase: number; diff: number; since?: string };
   allowances?: number;
+  /** 時薪制給薪假工資（含特休日出勤補足；已含在 gross，2026-12-15）。只有時薪制有才帶。 */
+  hourlyLeavePay?: number;
+  /** hourlyLeavePay 裡「特休日出勤補足」的部分。 */
+  ptoWorkTopUp?: number;
   laborInsurance?: number;
   healthInsurance?: number;
   pensionVoluntary?: number;

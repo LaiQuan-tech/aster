@@ -58,6 +58,13 @@ export interface StatementMoney {
   pensionVoluntary: number
   advance: number
   leaveDeduction: number
+  /**
+   * 時薪制給薪假工資（含特休日出勤補足；已含在 gross，2026-12-15 起獨立列出）。只有時薪制有才帶；省略＝0。
+   * 月薪／日薪沒有這欄，版面與以前相同。
+   */
+  hourlyLeavePay?: number
+  /** hourlyLeavePay 裡「特休日出勤補足」的部分（給薪假工資＝hourlyLeavePay − 它）。沒有就不帶。 */
+  ptoWorkTopUp?: number
   /** 假別 code → 扣款金額（正值）；試算＝null。 */
   leaveByCode: Record<string, number> | null
   lateEarlyDeduction: number

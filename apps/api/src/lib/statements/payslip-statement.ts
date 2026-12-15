@@ -257,7 +257,22 @@ export function insuranceRows(money: StatementMoney | null): AmountRow[] {
   return rows
 }
 
-/** 應發項目左欄：工資（本薪＋夜間加給）、福利（全勤獎金、定額補貼、課稅補發）。 */
+/**
+ * 時薪制給薪假工資列（2026-12-15）：「給薪假工資」＝hourlyLeavePay − 特休日出勤補足，「特休日出勤補足」另列。
+ * 金額為 0 的列不出；月薪／日薪沒有 hourlyLeavePay → 空陣列（版面不變）。
+ */
+export function hourlyLeaveRows(money: Pick<StatementMoney, "hourlyLeavePay" | "ptoWorkTopUp"> | null): AmountRow[] {
+  if (!money) return []
+  const total = money.hourlyLeavePay ?? 0
+  const topUp = money.ptoWorkTopUp ?? 0
+  const leave = Math.round((total - topUp) * 100) / 100
+  const rows: AmountRow[] = []
+  if (leave) rows.push({ label: "給薪假工資", amount: leave })
+  if (topUp) rows.push({ label: "特休日出勤補足", amount: topUp })
+  return rows
+}
+
+/** 應發項目左欄：工資（本薪＋給薪假工資＋夜間加給）、福利（全勤獎金、定額補貼、課稅補發）。 */
 export function earningRows(money: StatementMoney | null): { wages: AmountRow[]; welfare: AmountRow[] } {
   // 調薪中（2026-11-17）：本薪列＝調薪前本薪，另列「調薪差額」（兩列加總＝新本薪＝引擎 base）。
   const wages: AmountRow[] = money?.salaryRaise
@@ -268,6 +283,8 @@ export function earningRows(money: StatementMoney | null): { wages: AmountRow[];
     : [{ label: "本薪", amount: money ? money.base : null }]
   const welfare: AmountRow[] = []
   if (money) {
+    // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在 gross，獨立列出應發合計才對得上。月薪／日薪沒有＝不多列。
+    for (const row of hourlyLeaveRows(money)) wages.push(row)
     if (money.nightPay) wages.push({ label: "夜間加給", amount: money.nightPay })
     const bonusBase = Math.round((money.attendanceBonus + money.attendanceDeduction) * 100) / 100
     if (bonusBase) welfare.push({ label: "全勤獎金", amount: bonusBase })

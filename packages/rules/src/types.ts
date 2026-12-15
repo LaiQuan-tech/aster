@@ -423,6 +423,11 @@ export interface PayslipBreakdown {
    * 只有時薪制且本期有給薪假時才帶;省略 = 0。
    */
   hourlyLeavePay?: number;
+  /**
+   * hourlyLeavePay 裡「特休日出勤補足」的部分 (2026-12-15):特休出勤日補到勞基法 §39 下限時,超過整天特休工資的差額
+   * (明細另列「特休日出勤補足」)。已含在 hourlyLeavePay 與 gross;沒有就不帶。顯示端用 hourlyLeavePay − 它 = 給薪假工資。
+   */
+  ptoWorkTopUp?: number;
   /** 時薪制本期有假別代碼查不到 (unknownType) 的請假 → 當不給薪,預覽提示「假別不明」。沒有就不帶。 */
   unknownLeaveCodes?: string[];
   /**

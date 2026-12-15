@@ -14,6 +14,14 @@ export function sheetMoneySections(
   tierLabels: [string, string, string],
 ): Array<{ title: string; rows: Array<[string, number | undefined]> }> {
   const taxFree = Number(m.fixedAllowancesTaxFree ?? 0) || 0;
+  // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：已在 gross，另列才對得上應發合計；月薪／日薪沒有＝不多列。
+  const leaveTotal = Number(m.hourlyLeavePay ?? 0) || 0;
+  const topUp = Number(m.ptoWorkTopUp ?? 0) || 0;
+  const leavePay = Math.round((leaveTotal - topUp) * 100) / 100;
+  const leaveRows: Array<[string, number]> = [
+    ...(leavePay !== 0 ? ([["給薪假工資", leavePay]] as Array<[string, number]>) : []),
+    ...(topUp !== 0 ? ([["特休日出勤補足", topUp]] as Array<[string, number]>) : []),
+  ];
   return [
     {
       title: "應發",
@@ -25,6 +33,7 @@ export function sheetMoneySections(
               ["調薪差額（調薪中）", m.salaryRaise.diff],
             ] as Array<[string, number | undefined]>)
           : ([["本薪", m.base]] as Array<[string, number | undefined]>)),
+        ...leaveRows,
         [`加班費 ${tierLabels[0]}`, m.otPayByTier.tier1],
         [`加班費 ${tierLabels[1]}`, m.otPayByTier.tier2],
         [`加班費 ${tierLabels[2]}`, m.otPayByTier.tier3],

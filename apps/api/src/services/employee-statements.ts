@@ -115,6 +115,9 @@ export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: s
     pensionVoluntary: num(breakdown.pensionVoluntary),
     advance: num(breakdown.advance),
     leaveDeduction: num(breakdown.leaveDeduction),
+    // 時薪制給薪假工資（含特休日出勤補足；2026-12-15）：有才帶，月薪／日薪不多欄位。
+    ...(num(breakdown.hourlyLeavePay) !== 0 ? { hourlyLeavePay: num(breakdown.hourlyLeavePay) } : {}),
+    ...(num(breakdown.ptoWorkTopUp) !== 0 ? { ptoWorkTopUp: num(breakdown.ptoWorkTopUp) } : {}),
     leaveByCode,
     lateEarlyDeduction: num(breakdown.lateEarlyDeduction),
     gross: num(breakdown.gross),
