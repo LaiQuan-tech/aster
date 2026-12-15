@@ -653,11 +653,12 @@ export function computePayslip(
   // 公傷病、產檢、陪產…) 依法工資照給、病假／生理假減半 → 加發 請假分鐘 ÷ 60 × 時薪 × (1 − deductRate);
   // 不給薪 (deductRate 1) 加 0。monthlyOnly (無薪特殊假日) 不算。月薪制／日薪制不變。
   // 防重複給付 (2026-12-11 驗收):
-  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):國定假日規則 (時薪制法定) 把出勤時數 ×2,其中 1 倍是出勤工資、
-  //     1 倍是「該出勤時數」的特休工資;沒出勤的那幾小時特休工資仍要付 (勞基法 §39:特休日工資＋出勤工資)。
-  //     → 可付分鐘 ≤ max(0, 當日應到 − 實際出勤分鐘)(整天出勤 = 0,維持 2 日薪;只做 4h = 補 4h 特休)。
-  //     另防重複:當天加班費 (含改版前「做 1 給 8」保底、max_weekday 取高者) 加本俸若已達
-  //     「特休日工資 + 出勤時數 × 加班時薪基數」,超過的部分視為已付特休工資,從補付中扣掉。
+  //   • 特休日出勤 (ptoWork,2026-12-15 修正少付):勞基法 §39 下限 = 整天特休工資 + 原始出勤分鐘 ÷ 60 × 時薪。
+  //     當天已發的加班費 (國定假日規則;時薪制法定 ×2 的 1 倍即出勤時數的特休工資,含做 1 給 8、取高者) + 本俸
+  //     不足下限的差額才補 → 補付 = max(0, 下限 − (當天加班費 + 當天本俸)),依各假別特休工資比例分到明細列。
+  //     不用「應到 − 出勤」的分鐘上限:加班取整／最低分鐘捨掉的分鐘沒拿到 ×2、holidayPricing='rule' ×1 時
+  //     出勤分鐘也沒被加倍,用分鐘上限會低於法定下限 (2026-12-15 驗收)。整天出勤 (legal) 補 0 → 維持 2 日薪。
+  //     「整天」= 當日應到分鐘 (有約定週工時時按比例,同下)。
   //   • 每天可付的請假分鐘 ≤ max(0, 當日應到分鐘 − 正常工時分鐘);請假與出勤重疊的部分不付兩次。
   //     當日應到分鐘:有約定週工時 (salary.agreedHoursPerWeek > 0) → 週工時 ÷ 5 (部分工時按「平均週工時 ÷ 40 × 8」比例);
   //     沒有 → payroll.dailyRegularHours。多筆假依扣薪比例由低到高先付 (對員工有利)。
@@ -688,18 +689,15 @@ export function computePayslip(
     };
     let paid: { code: string; amount: number }[];
     if (day.ptoWork) {
-      const worked = Math.max(0, day.workedMinutes);
-      paid = payLeaves(dayDueMinutes - Math.min(worked, dayDueMinutes));
-      const paidTotal = paid.reduce((acc, p) => acc + p.amount, 0);
-      if (paidTotal > 0) {
-        const leaveWageFullDay = payLeaves(dayDueMinutes).reduce((acc, p) => acc + p.amount, 0);
-        const floor = leaveWageFullDay + (worked / 60) * overtimeHourly;
+      const fullDay = payLeaves(dayDueMinutes);
+      const leaveWageFullDay = fullDay.reduce((acc, p) => acc + p.amount, 0);
+      paid = [];
+      if (leaveWageFullDay > 0) {
+        const worked = Math.max(0, day.workedMinutes);
+        const floor = leaveWageFullDay + (worked / 60) * hourlyWage;
         const already = (ptoWorkOvertimePaid.get(day) ?? 0) + (regularMinutesOf(day) / 60) * hourlyWage;
-        const cap = Math.max(0, floor - already);
-        if (cap + 1e-9 < paidTotal) {
-          const ratio = cap / paidTotal;
-          paid = paid.map((p) => ({ code: p.code, amount: p.amount * ratio })).filter((p) => p.amount > 0);
-        }
+        const topUp = Math.max(0, floor - already);
+        if (topUp > 1e-9) paid = fullDay.map((p) => ({ code: p.code, amount: (topUp * p.amount) / leaveWageFullDay }));
       }
     } else {
       paid = payLeaves(dayDueMinutes - regularMinutesOf(day));

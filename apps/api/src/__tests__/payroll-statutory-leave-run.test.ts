@@ -138,7 +138,7 @@ const bd = (employeeId: string) => {
 }
 
 describe("POST /payroll/run — 時薪制給薪假不重複給付", () => {
-  it("婚假整天照給；特休日出勤不付假薪；重疊只付缺的那段；假別不明當不給薪並提示", async () => {
+  it("婚假整天照給；特休日出勤補到 §39 下限；重疊只付缺的那段；假別不明當不給薪並提示", async () => {
     fake.db.attendance_days = [
       day(PT, "2026-12-01", 480, null),
       day(PT, "2026-12-02", 0, { marriage: 480 }),
@@ -149,10 +149,12 @@ describe("POST /payroll/run — 時薪制給薪假不重複給付", () => {
     const res = await runPayroll(PT)
     expect(res.status, JSON.stringify(res.body)).toBe(201)
     const b = bd(PT)
-    // 婚假 12/02 整天 1600 ＋ 12/04 只補 4 小時 800；特休日出勤 0；假別不明 0
-    expect(b.hourlyLeavePay).toBe(2400)
+    // 婚假 12/02 整天 1600 ＋ 12/04 只補 4 小時 800；假別不明 0。
+    // 特休日出勤 12/03（2026-12-15 修正少付）：這個租戶沒設國定假日規則，8h 出勤只以本俸 1 倍付 1600，
+    // 勞基法 §39 下限 = 特休日工資 1600 ＋ 出勤工資 1600 → 補 1600（合計 2 日薪，不是 3 日薪）。
+    expect(b.hourlyLeavePay).toBe(4000)
     expect(b.lines.find((l: { label: string }) => l.label === "給薪假工資(婚假)")?.amount).toBe(2400)
-    expect(b.lines.some((l: { label: string }) => l.label === "給薪假工資(特休)")).toBe(false)
+    expect(b.lines.find((l: { label: string }) => l.label === "給薪假工資(特休)")?.amount).toBe(1600)
     expect(b.unknownLeaveCodes).toEqual(["unspecified"])
     expect(res.body.warnings).toEqual(
       expect.arrayContaining([expect.objectContaining({ employeeId: PT, code: "unknown_leave_type" })]),

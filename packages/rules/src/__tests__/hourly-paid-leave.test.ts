@@ -68,10 +68,12 @@ describe("時薪制給薪假工資", () => {
 });
 
 describe("時薪制給薪假：不重複給付（2026-12-11 驗收）", () => {
-  it("特休日整天出勤（ptoWork，無國定假日規則）不再另付該日假薪", () => {
+  it("特休日整天出勤（ptoWork，無國定假日規則、出勤只以本俸 1 倍計）→ 補到 2 日薪，不是 3 日薪", () => {
     const d = { ...day("2026-12-03", 480, [{ code: "annual", minutes: 480, deductRate: 0 }]), ptoWork: true };
     const slip = computePayslip([d], hourly, rules);
-    expect(slip.hourlyLeavePay).toBeUndefined();
+    expect(slip.regularPay).toBe(1600);
+    expect(slip.hourlyLeavePay).toBe(1600);
+    expect(slip.gross).toBe(3200);
   });
 
   it("請假與出勤重疊：只付 應到 − 正常工時 的部分", () => {
@@ -181,6 +183,58 @@ describe("時薪制特休日出勤（ptoWork）：特休日工資＋出勤工資
   it("不重複計：半天特休（240 分）＋出勤 240 分 → ×2 已含那 4h 特休，不再補", () => {
     const d: AttendanceDay = { ...ptoDay(240), leaves: [{ code: "annual", minutes: 240, deductRate: 0 }] };
     const slip = computePayslip([d], hourly, ptoRules);
+    expect(slip.hourlyLeavePay).toBeUndefined();
+    expect(slip.gross).toBe(1600);
+  });
+
+  // 2026-12-15 驗收：補付改成「補到 §39 下限」——取整捨掉的分鐘、rule 模式 ×1 都不可低於下限。
+  const legalFloor = (worked: number) => Math.round((1600 + (worked / 60) * 200) * 100) / 100;
+  it.each([
+    // [說明, 出勤分鐘, 取整單位, 預期 gross]
+    ["取整 30 分、出勤 4h20m（20 分被捨掉）", 260, 30, 2466.67],
+    ["取整 30 分、出勤 5h20m", 320, 30, 2666.67],
+    ["取整 30 分、出勤 20 分（未達最低分鐘，加班 0）", 20, 30, 1666.67],
+    ["取整 1 分、出勤 20 分", 20, 1, 1666.67],
+    ["取整 1 分、出勤 10 分", 10, 1, 1633.33],
+  ])("%s → gross %d（= 特休日工資 1,600 ＋ 出勤工資）", (_label, worked, unit, gross) => {
+    const r = parseRuleConfig({ ...ptoRules, overtime: { ...ptoRules.overtime, rounding: { unitMinutes: unit, mode: "floor", minimumMinutes: unit } } });
+    const slip = computePayslip([ptoDay(worked, r)], hourly, r);
+    expect(slip.gross).toBe(gross);
+    expect(slip.gross).toBe(legalFloor(worked));
+    expect(Math.round(slip.lines.reduce((a, l) => a + l.amount, 0) * 100) / 100).toBe(slip.gross);
+  });
+
+  it.each([
+    [480, 3200],
+    [300, 2600],
+  ])("holidayPricing='rule'（×1、做 1 給 8）出勤 %i 分 → 至少 %i", (worked, min) => {
+    const r = parseRuleConfig({ ...ptoRules, overtime: { ...ptoRules.overtime, holidayPricing: "rule" } });
+    const slip = computePayslip([ptoDay(worked, r)], hourly, r);
+    expect(slip.overtimePay).toBe(1600);
+    expect(slip.gross).toBeGreaterThanOrEqual(min);
+    expect(slip.gross).toBe(min);
+  });
+
+  it("補付依假別特休工資比例分到明細列（特休 4h ＋ 婚假 4h，出勤 240 分補 800）", () => {
+    const d: AttendanceDay = {
+      ...ptoDay(240),
+      leaves: [
+        { code: "annual", minutes: 240, deductRate: 0 },
+        { code: "marriage", minutes: 240, deductRate: 0 },
+      ],
+    };
+    const slip = computePayslip([d], hourly, ptoRules);
+    expect(slip.hourlyLeavePay).toBe(800);
+    expect(slip.lines.find((l) => l.label === "給薪假工資(annual)")?.amount).toBe(400);
+    expect(slip.lines.find((l) => l.label === "給薪假工資(marriage)")?.amount).toBe(400);
+  });
+
+  it("約定週工時 20 小時：「整天」特休 = 4h（800）", () => {
+    const part = { ...hourly, agreedHoursPerWeek: 20 };
+    // 沒出勤 → 只補 4h 特休 800（不是 8h 1,600）
+    expect(computePayslip([ptoDay(0)], part, ptoRules).gross).toBe(800);
+    // 出勤 2h：下限 800 ＋ 400 = 1,200；改版前算法 (做 1 給 8 × 1) 已付 1,600 ≥ 下限 → 不再補
+    const slip = computePayslip([ptoDay(120)], part, ptoRules);
     expect(slip.hourlyLeavePay).toBeUndefined();
     expect(slip.gross).toBe(1600);
   });
