@@ -40,6 +40,8 @@ export function sheetMoneySections(
         ["夜間加給", m.nightPay],
         ["全勤獎金", m.attendanceBonus],
         ["定額補貼＋固定津貼（應稅）", m.allowances],
+        // 課稅補發（前期更正，已在 gross；2026-12-15）：沒有就不出列（版面與以前相同）。
+        ...(m.adjustmentEarnings ? ([["課稅補發", m.adjustmentEarnings]] as Array<[string, number]>) : []),
         ["應發合計", m.gross],
       ],
     },

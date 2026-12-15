@@ -4,6 +4,7 @@ import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, localDateKey, zonedTimeToUtc } from "../lib/tz.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { isPeriodClosed } from "./period-lock.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
 
@@ -58,60 +59,158 @@ function overtimeIsCompTime(rules: RuleConfig): boolean {
   return rules.overtime.rules.some((r) => r.compTime === true)
 }
 
+/** 特休出勤日不入補休時，核准當下寫的 0 小時標記列（讓結算對帳知道這張單歸它管，特休取消後補入）。 */
+export const PTO_COMP_MARKER_NOTE = "特休出勤日加班：付現金、不轉補休（結算依特休狀態對帳）"
+
 /**
- * 這張加班單是不是落在「特休出勤日」（2026-12-15 驗收：特休日出勤依勞基法 §39 給付工資，§32-1 補休只適用延長工時與
- * 休息日 → 不入補休帳、付現金）。判定與 settlement 的 ptoWork 同口徑：加班開始時間的租戶本地日，已核准特休（code 'annual'）
- * 在當天的分鐘 ≥ 門檻（當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)）。查不到資料一律當「不是」。
+ * 這張加班單是不是落在「特休出勤日」（2026-12-15：特休日出勤依勞基法 §39 給付工資，§32-1 補休只適用延長工時與休息日
+ * → 付現金、不入補休帳）。**唯一判定來源是結算**（settlement 寫在 attendance_days.anomaly.flags.ptoWork，門檻見
+ * pto-work-day.ts isFullDayPto），這裡只讀結算結果，不自己算分鐘（避免兩邊口徑不同，例 480 vs 420）。
+ * 當天還沒結算 → false（照常入帳）；之後結算判定 ptoWork 時由 reconcilePtoWorkCompTime 沖回。
  */
-export async function otFallsOnPtoDay(
+export async function otDaySettledAsPtoWork(
   supabase: SupabaseClient,
   tenantId: string,
   req: Pick<ApprovedRequest, "employee_id" | "start_at">,
-  rules: RuleConfig,
 ): Promise<boolean> {
   const tz = await getTenantTimezone(tenantId)
   const date = localDateKey(req.start_at, tz)
-  const dayStart = zonedTimeToUtc(date, 0, 0, tz).getTime()
-  const dayEnd = zonedTimeToUtc(addDaysKey(date, 1), 0, 0, tz).getTime()
-  const { data: types, error: typeErr } = await supabase.from("leave_types").select("id").eq("tenant_id", tenantId).eq("code", "annual")
-  if (typeErr) throw new Error(`ledger otFallsOnPtoDay (leave_types): ${typeErr.message}`)
-  const annualIds = ((types ?? []) as Array<{ id: string }>).map((t) => t.id)
-  if (annualIds.length === 0) return false
-  const { data: leaves, error: leaveErr } = await supabase
-    .from("leave_requests")
-    .select("start_at, end_at, segments")
+  const { data, error } = await supabase
+    .from("attendance_days")
+    .select("anomaly")
     .eq("tenant_id", tenantId)
     .eq("employee_id", req.employee_id)
-    .eq("kind", "leave")
+    .eq("work_date", date)
+  if (error) {
+    // 讀不到結算結果 → 照常入帳（不讓補休漏掉）；之後結算對帳會依 ptoWork 沖回。
+    logger.warn({ err: error, tenantId, date }, "ledger otDaySettledAsPtoWork: attendance_days read failed, crediting as usual")
+    return false
+  }
+  for (const r of (data ?? []) as Array<{ anomaly?: unknown }>) {
+    const flags = ((r.anomaly ?? {}) as { flags?: { ptoWork?: unknown } }).flags
+    if (flags?.ptoWork === true) return true
+  }
+  return false
+}
+
+export interface CompReconcileWarning {
+  employeeId: string
+  date: string
+  requestId: string
+  /** period_closed：該月已鎖定；payslip_finalized：該員工該月薪資單已定案（已發薪）；failed：對帳失敗。 */
+  reason: "period_closed" | "payslip_finalized" | "failed"
+  /** 應調整的補休時數（正＝該補入、負＝該沖回），沒動帳。 */
+  deltaHours: number
+}
+
+/**
+ * 結算對帳：特休出勤日（ptoWork）的加班單補休帳以結算判定為準（2026-12-15 驗收 Medium 風險修正）。
+ *   • 當天 ptoWork → 這張加班單的補休應為 0：已入帳的沖回（append hours_earned 負值）。
+ *   • 當天不是 ptoWork、且這張單該轉補休（選補休，或沒選而規則轉補休）→ 應為 resolveHours：之前因特休沒入帳的補入。
+ * 冪等：以「這張單現在在補休帳的淨額（Σ earned − Σ used，source_request_id＝單號）」對目標補差額，重算幾次結果都一樣。
+ * 只管「補休帳已有這張單的列」的單（核准時入帳的、或特休日寫的標記列）；沒有任何列的舊單不動，避免回頭大量補入。
+ * 已鎖定月份／該員工該月薪資單已定案 → 不動帳，回 warning（交 HR 人工處理）。
+ * `days`：這次結算寫出的 (員工, 日期, ptoWork)；不在清單內的日子不動。
+ */
+export async function reconcilePtoWorkCompTime(
+  supabase: SupabaseClient,
+  tenantId: string,
+  days: ReadonlyArray<{ employeeId: string; date: string; ptoWork: boolean }>,
+  tz: string,
+): Promise<{ adjusted: number; warnings: CompReconcileWarning[] }> {
+  const warnings: CompReconcileWarning[] = []
+  if (days.length === 0) return { adjusted: 0, warnings }
+  const ptoByKey = new Map<string, boolean>()
+  const employees = new Set<string>()
+  let minDate = days[0]!.date
+  let maxDate = days[0]!.date
+  for (const d of days) {
+    ptoByKey.set(`${d.employeeId}|${d.date}`, d.ptoWork)
+    employees.add(d.employeeId)
+    if (d.date < minDate) minDate = d.date
+    if (d.date > maxDate) maxDate = d.date
+  }
+  const { data: reqs, error: reqErr } = await supabase
+    .from("leave_requests")
+    .select("id, employee_id, start_at, end_at, hours, payout")
+    .eq("tenant_id", tenantId)
+    .eq("kind", "ot")
     .eq("status", "approved")
     .is("deleted_at", null)
-    .in("leave_type_id", annualIds)
-    .lt("start_at", new Date(dayEnd).toISOString())
-    .gt("end_at", new Date(dayStart).toISOString())
-  if (leaveErr) throw new Error(`ledger otFallsOnPtoDay (leave_requests): ${leaveErr.message}`)
-  let minutes = 0
-  for (const l of (leaves ?? []) as Array<{ start_at: string; end_at: string; segments?: Array<Record<string, unknown>> | null }>) {
-    // 多段日期的假單：用當天那段的時數（不含午休）；沒有分段就用起訖與當天重疊的分鐘。
-    if (Array.isArray(l.segments) && l.segments.length > 0) {
-      for (const sg of l.segments) if (sg && sg.date === date && Number(sg.hours) > 0) minutes += Number(sg.hours) * 60
+    .in("employee_id", [...employees])
+    .gte("start_at", zonedTimeToUtc(minDate, 0, 0, tz).toISOString())
+    .lt("start_at", zonedTimeToUtc(addDaysKey(maxDate, 1), 0, 0, tz).toISOString())
+  if (reqErr) throw new Error(`ledger reconcilePtoWorkCompTime (ot): ${reqErr.message}`)
+  type OtRow = { id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null; payout: string | null }
+  const candidates = ((reqs ?? []) as OtRow[])
+    .filter((r) => r.payout !== "pay")
+    .map((r) => ({ r, date: localDateKey(r.start_at, tz) }))
+    .filter(({ r, date }) => ptoByKey.has(`${r.employee_id}|${date}`))
+  if (candidates.length === 0) return { adjusted: 0, warnings }
+
+  const { data: rows, error: rowErr } = await supabase
+    .from("comp_time_ledger")
+    .select("source_request_id, hours_earned, hours_used")
+    .eq("tenant_id", tenantId)
+    .in("source_request_id", candidates.map(({ r }) => r.id))
+  if (rowErr) throw new Error(`ledger reconcilePtoWorkCompTime (ledger): ${rowErr.message}`)
+  const net = new Map<string, number>()
+  for (const x of (rows ?? []) as Array<{ source_request_id: string; hours_earned: string | number; hours_used: string | number }>) {
+    net.set(x.source_request_id, (net.get(x.source_request_id) ?? 0) + Number(x.hours_earned) - Number(x.hours_used))
+  }
+
+  const rulesByPeriod = new Map<string, RuleConfig>()
+  const lockByPeriod = new Map<string, boolean>()
+  const finalizedBy = new Map<string, boolean>()
+  let adjusted = 0
+  for (const { r, date } of candidates) {
+    if (!net.has(r.id)) continue // 補休帳沒有這張單的任何列 → 不歸對帳管
+    const ptoWork = ptoByKey.get(`${r.employee_id}|${date}`) === true
+    // 是否該轉補休：與 applyApprovalEffects 同判斷（選補休，或沒選時看「加班發生那個月」的規則）。
+    const rulePeriod = r.start_at.slice(0, 7)
+    let rules = rulesByPeriod.get(rulePeriod)
+    if (!rules) {
+      rules = (await loadRuleConfigFor(tenantId, rulePeriod)).rules
+      rulesByPeriod.set(rulePeriod, rules)
+    }
+    const wantsComp = r.payout === "comp_time" || overtimeIsCompTime(rules)
+    const target = wantsComp && !ptoWork ? Math.max(0, resolveHours(r)) : 0
+    const delta = Math.round((target - (net.get(r.id) ?? 0)) * 100) / 100
+    if (Math.abs(delta) < 0.005) continue
+
+    // 已鎖定月份／已定案薪資單 → 不動帳，回 warning。
+    const period = date.slice(0, 7)
+    if (!lockByPeriod.has(period)) lockByPeriod.set(period, await isPeriodClosed(tenantId, period))
+    const fKey = `${r.employee_id}|${period}`
+    if (!finalizedBy.has(fKey)) {
+      const { data: slips, error: slipErr } = await supabase
+        .from("payslips")
+        .select("id")
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", r.employee_id)
+        .eq("period", period)
+        .eq("status", "finalized")
+      if (slipErr) throw new Error(`ledger reconcilePtoWorkCompTime (payslips): ${slipErr.message}`)
+      finalizedBy.set(fKey, ((slips ?? []) as unknown[]).length > 0)
+    }
+    const reason = lockByPeriod.get(period) ? "period_closed" : finalizedBy.get(fKey) ? "payslip_finalized" : null
+    if (reason) {
+      warnings.push({ employeeId: r.employee_id, date, requestId: r.id, reason, deltaHours: delta })
+      logger.warn({ tenantId, requestId: r.id, date, delta, reason }, "ledger: PTO-day comp-time reconcile skipped (period locked / payslip finalized) — 需人工處理")
       continue
     }
-    const from = Math.max(dayStart, new Date(l.start_at).getTime())
-    const to = Math.min(dayEnd, new Date(l.end_at).getTime())
-    if (to > from) minutes += (to - from) / 60_000
+    const { error: insErr } = await supabase.from("comp_time_ledger").insert({
+      tenant_id: tenantId,
+      employee_id: r.employee_id,
+      source_request_id: r.id,
+      hours_earned: delta,
+      hours_used: 0,
+      note: delta < 0 ? "特休出勤日不轉補休：沖回加班轉補休（結算對帳）" : "非特休出勤日：補入加班轉補休（結算對帳）",
+    })
+    if (insErr) throw new Error(`ledger reconcilePtoWorkCompTime (insert): ${insErr.message}`)
+    adjusted += 1
   }
-  if (minutes <= 0) return false
-  let threshold = Math.round(rules.payroll.dailyRegularHours * 60)
-  const { data: sal } = await supabase
-    .from("salary_structures")
-    .select("method, agreed_hours_per_week")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", req.employee_id)
-  for (const r of (sal ?? []) as Array<{ method: string | null; agreed_hours_per_week: string | number | null }>) {
-    const weekly = Number(r.agreed_hours_per_week)
-    if (r.method === "hourly" && Number.isFinite(weekly) && weekly > 0) threshold = Math.min(threshold, (weekly / 5) * 60)
-  }
-  return minutes >= threshold
+  return { adjusted, warnings }
 }
 
 /** Credit a comp-time block (hours_earned) sourced from the approved OT request. */
@@ -528,8 +627,18 @@ export async function applyApprovalEffects(
       // only when the filer didn't choose do we fall back to the rule config.
       const wantsComp = req.payout === "comp_time" || overtimeIsCompTime(rules)
       if (!wantsComp) return
-      // 特休出勤日一律付現金、不入補休帳（2026-12-15；薪資引擎與結算同口徑忽略當天補休）。
-      if (await otFallsOnPtoDay(supabase, tenantId, req, rules)) {
+      // 特休出勤日一律付現金、不入補休帳（2026-12-15）。判定只看結算結果（attendance_days flags.ptoWork）；
+      // 寫一列 0 小時標記，之後特休被取消、結算判定不再是 ptoWork 時由 reconcilePtoWorkCompTime 補入。
+      if (await otDaySettledAsPtoWork(supabase, tenantId, req)) {
+        const { error: markErr } = await supabase.from("comp_time_ledger").insert({
+          tenant_id: tenantId,
+          employee_id: req.employee_id,
+          source_request_id: req.id,
+          hours_earned: 0,
+          hours_used: 0,
+          note: PTO_COMP_MARKER_NOTE,
+        })
+        if (markErr) throw new Error(`ledger PTO-day marker: ${markErr.message}`)
         logger.info({ requestId: req.id, tenantId }, "ledger: OT on PTO day → paid in cash, comp-time not credited")
         return
       }

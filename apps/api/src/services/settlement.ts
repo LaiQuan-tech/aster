@@ -19,6 +19,7 @@ import {
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { logger } from "../lib/logger.js"
 import {
   addDaysKey,
   dayWindowUtc,
@@ -32,6 +33,8 @@ import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/sc
 import { loadDayTypeResolver } from "./day-type.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { assertDateRangeOpen } from "./period-lock.js"
+import { isFullDayPto } from "./pto-work-day.js"
+import type { CompReconcileWarning } from "./ledger.js"
 import { loadShiftResolver } from "./employee-shifts.js"
 import {
   earlyMorningMinutesOfPairs,
@@ -138,6 +141,8 @@ export interface SettleInput {
 
 export interface SettleResult {
   settled: number
+  /** 特休出勤日補休帳對帳（ledger.reconcilePtoWorkCompTime）：已鎖定／已定案沒動帳、或對帳失敗的單。沒有就不帶。 */
+  compTimeWarnings?: CompReconcileWarning[]
 }
 
 /** Leave minutes on one (employee, day) split by leave-type code. */
@@ -748,7 +753,26 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
     if (retryErr) throw new Error(`settleAttendance (upsert, legacy columns): ${retryErr.message}`)
   }
 
-  return { settled: rows.length }
+  // 特休出勤日補休帳對帳（2026-12-15）：結算是 ptoWork 的唯一判定來源，補休帳跟著結算結果沖回／補入（冪等）。
+  // 動態 import 避免 settlement → ledger → payroll-inputs → settlement 的循環相依。失敗不擋結算，回 warning＋error log。
+  const compTimeWarnings = await reconcileCompAfterSettle(tenantId, rows)
+  return { settled: rows.length, ...(compTimeWarnings.length > 0 ? { compTimeWarnings } : {}) }
+}
+
+async function reconcileCompAfterSettle(tenantId: string, rows: ReadonlyArray<Record<string, unknown>>): Promise<CompReconcileWarning[]> {
+  const days = rows.map((r) => {
+    const flags = ((r.anomaly ?? {}) as { flags?: { ptoWork?: unknown } }).flags
+    return { employeeId: String(r.employee_id), date: String(r.work_date), ptoWork: flags?.ptoWork === true }
+  })
+  try {
+    const { reconcilePtoWorkCompTime } = await import("./ledger.js")
+    const tz = await getTenantTimezone(tenantId)
+    const { warnings } = await reconcilePtoWorkCompTime(supabaseAdmin, tenantId, days, tz)
+    return warnings
+  } catch (err) {
+    logger.error({ err, tenantId }, "settleAttendance: PTO-day comp-time reconcile FAILED — 補休帳可能與薪資不一致，下次結算會再對帳")
+    return [{ employeeId: "", date: "", requestId: "", reason: "failed", deltaHours: 0 }]
+  }
 }
 
 /**
@@ -1116,10 +1140,14 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     // 特休日出勤（2026-10-17）：當天有已核准的特休（code 'annual'）整天假、又有打卡出勤 → 引擎依國定假日計薪
     // （DayContext.ptoWork）。特休假單本身不在這裡撤銷：anomaly.flags.ptoWork 留痕，由月表／HR 處理。
     const punchedPairs = !!day && day.pairs.length > 0
-    // 門檻＝當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)（部分工時「整天特休」不到 8 小時）。
-    const agreedDaily = agreedDailyByEmp.get(empId)
-    const ptoThreshold = agreedDaily !== undefined ? Math.min(dayRegularMinutes, agreedDaily) : dayRegularMinutes
-    const ptoWork = punchedPairs && (leave?.breakdown[PTO_LEAVE_CODE] ?? 0) >= ptoThreshold
+    // 門檻＝當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)（pto-work-day.ts，唯一判定）。
+    const ptoWork =
+      punchedPairs &&
+      isFullDayPto({
+        ptoMinutes: leave?.breakdown[PTO_LEAVE_CODE] ?? 0,
+        dayRegularMinutes,
+        agreedDailyMinutes: agreedDailyByEmp.get(empId),
+      })
     const dinner = effectiveDinnerTaken(dinnerByKey.get(key), punchDinnerByKey.get(key))
     // 個人加班最低門檻（employees.features.overtimeMinimumMinutes，2026-12-11）：設了才換規則，沒設＝公司規則。
     const result = computeAttendanceDay(day?.pairs ?? [], shift, rulesForEmployee(featuresByEmp.get(empId), rules), {

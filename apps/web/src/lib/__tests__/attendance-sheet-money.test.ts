@@ -49,3 +49,17 @@ describe("sheetMoneySections：時薪制給薪假工資獨立列", () => {
     ]);
   });
 });
+
+// 課稅補發（前期更正，2026-12-15）：已在 gross，網頁薪資卡應發段另列才對得上應發合計；沒有就不多列（上一組已驗）。
+describe("sheetMoneySections：課稅補發列", () => {
+  it("有課稅補發 1,234 → 「定額補貼＋固定津貼（應稅）」後面列「課稅補發」，應發段加總＝gross", () => {
+    const m: SheetMoney = { ...base, adjustmentEarnings: 1234, gross: 44234 };
+    const s = sheetMoneySections(m, T);
+    const labels = s[0]!.rows.map(([l]) => l);
+    expect(labels.indexOf("課稅補發")).toBe(labels.indexOf("定額補貼＋固定津貼（應稅）") + 1);
+    expect(value(s, "課稅補發")).toBe(1234);
+    const rows = s[0]!.rows.filter(([l]) => l !== "應發合計");
+    expect(rows.reduce((a, [, v]) => a + (v ?? 0), 0)).toBe(m.gross);
+    expect(value(s, "應發合計")).toBe(m.gross);
+  });
+});
