@@ -1,6 +1,6 @@
 /**
  * 「整天特休」判定（特休出勤日 ptoWork 的門檻；2026-12-15）。結算（settlement.ts）是唯一呼叫者，
- * 判定結果寫在 attendance_days.anomaly.flags.ptoWork；薪資引擎、核准入帳（ledger.otDaySettledAsPtoWork）、
+ * 判定結果寫在 attendance_days.anomaly.flags.ptoWork；薪資引擎、核准入帳（ledger.otCompTargetHours）、
  * 補休帳對帳（ledger.reconcilePtoWorkCompTime）都只讀這個結果，不各自算分鐘，口徑一致。
  *
  * 門檻＝當日正常工時；時薪制有約定週工時 → min(正常工時, 週工時 ÷ 5 × 60)（部分工時「整天特休」不到 8 小時，

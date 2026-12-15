@@ -73,7 +73,7 @@ export function validateOtRequestTimes(startAt: string, endAt: string, hours: nu
   return { ok: true, minutes, hours: serverHours }
 }
 
-// splitMinutesByLocalDay 搬到 lib/tz.ts（2026-12-15，結算／補休帳對帳共用，避免循環相依）；這裡 re-export 維持既有 import。
+// splitMinutesByLocalDay 搬到 lib/tz.ts（2026-12-15）；這裡 re-export 維持既有 import。（補休歸日不用它，改依出勤日：ot-workdate.ts）
 export { splitMinutesByLocalDay }
 
 // ─────────────────────────────────────────────────────────────────────────────
