@@ -16,7 +16,7 @@
  *   - 網址：?period=YYYY-MM&employee=<id>；舊網址 /admin/payslips（帶 period）由 next.config 轉址過來。
  * 權限：HR／平台管理員（逐人列表與檢查清單 API 為 requireHrAdmin；會計的導覽看不到這頁）。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Button, Card, ErrorText, Input, Segmented } from "@/components/admin-ui";
 import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import { finalizePayslip, getEmployees, getPayslips, runPayroll, type Employee } from "@/lib/admin-api";
@@ -49,6 +49,8 @@ import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { makeEmpNameLookup, sortByEmpName } from "@/lib/payroll-emp-name";
+import { finalizePayslipsBatch } from "@/lib/payroll-finalize-batch";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -154,26 +156,18 @@ export default function PayrollMonthPage() {
     setRefreshKey((k) => k + 1);
   }, [load]);
 
-  const empName = useCallback(
-    (id: string) => {
-      const e = employees.find((x) => x.id === id);
-      if (e) return e.emp_no ? `${e.emp_no} · ${e.name}` : e.name;
-      const r = data?.employees.find((x) => x.employeeId === id);
-      return r ? rosterLabel(r) : id.slice(0, 8);
-    },
-    [employees, data],
-  );
+  // 顯示名稱：一次建 Map（lib/payroll-emp-name.ts），輸出與舊版 employees.find／roster.find 逐字相同。
+  const empName = useMemo(() => makeEmpNameLookup(employees, data?.employees), [employees, data]);
 
   const rows = useMemo(() => data?.employees ?? [], [data]);
-  const visible = useMemo(() => filterRoster(rows, filter, keyword), [rows, filter, keyword]);
+  // 搜尋框打字先更新輸入框，清單用 deferred 值稍後跟上（結果相同，只是不卡輸入）。
+  const deferredKeyword = useDeferredValue(keyword);
+  const visible = useMemo(() => filterRoster(rows, filter, deferredKeyword), [rows, filter, deferredKeyword]);
   const counts = useMemo(() => rosterCounts(rows), [rows]);
   const steps = useMemo(() => stepViews(rows, data?.status ?? null), [rows, data]);
   const blockers = useMemo(() => (data ? lockBlockersOf(rows) : null), [data, rows]);
   const totals = useMemo(() => payslipTotalsOf(payslips), [payslips]);
-  const ledgerRows = useMemo(
-    () => [...payslips].sort((a, b) => empName(a.employee_id).localeCompare(empName(b.employee_id))),
-    [payslips, empName],
-  );
+  const ledgerRows = useMemo(() => sortByEmpName(payslips, empName), [payslips, empName]);
   const selected = rows.find((r) => r.employeeId === selectedId) ?? null;
   const selectedSlip = selected ? (payslips.find((p) => p.employee_id === selected.employeeId) ?? null) : null;
   const locked = data?.status === "closed";
@@ -235,18 +229,27 @@ export default function PayrollMonthPage() {
     if (drafts.length === 0) return;
     if (!confirm(`確定將 ${period} 的 ${drafts.length} 張草稿全部定案？定案後不可再重算。`)) return;
     setBusy(true);
-    let current: PayslipRow | null = null;
     try {
-      for (const p of drafts) {
-        current = p;
-        await finalizePayslip(p.id);
-      }
-      afterChange();
-    } catch (err) {
-      // 已定案成功的那幾張要看得到：先重新載入，再顯示失敗訊息（帶上是哪一位；例如 409 adjustments_stale＝加減項有異動，
+      // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
+      const { succeeded, failed } = await finalizePayslipsBatch(
+        drafts.map((p) => p.id),
+        finalizePayslip,
+      );
+      // 已定案成功的那幾張要看得到：先重新載入，再顯示失敗訊息（帶上是哪幾位；例如 409 adjustments_stale＝加減項有異動，
       // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。
       afterChange();
-      setError(`${current ? `${empName(current.employee_id)}：` : ""}${apiErrorMessage(err, "定案失敗")}`);
+      if (failed.length > 0) {
+        const byId = new Map(drafts.map((p) => [p.id, p]));
+        const detail = failed
+          .map((f) => {
+            const p = byId.get(f.id);
+            return `${p ? `${empName(p.employee_id)}：` : ""}${apiErrorMessage(f.error, "定案失敗")}`;
+          })
+          .join("；");
+        setError(
+          `已定案 ${succeeded.length} 張；${failed.length} 張未定案（${detail}）。處理後可在下方工資清冊逐張定案，或再按「全部定案」重試剩下的草稿。`,
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -283,7 +286,7 @@ export default function PayrollMonthPage() {
     }
   }
 
-  async function finalizeOne(id: string) {
+  const finalizeOne = useCallback(async (id: string) => {
     setBusy(true);
     try {
       await finalizePayslip(id);
@@ -293,9 +296,9 @@ export default function PayrollMonthPage() {
     } finally {
       setBusy(false);
     }
-  }
+  }, [afterChange]);
 
-  async function sendOne(p: PayslipRow) {
+  const sendOne = useCallback(async (p: PayslipRow) => {
     setBusy(true);
     try {
       await sendPayslip(p.id);
@@ -306,7 +309,10 @@ export default function PayrollMonthPage() {
     } finally {
       setBusy(false);
     }
-  }
+  }, [afterChange]);
+  // 工資清冊（React.memo）的 callback 要穩定，搜尋打字／選人時收合中的清冊才不會整表重繪。
+  const onLedgerFinalize = useCallback((id: string) => void finalizeOne(id), [finalizeOne]);
+  const onLedgerSend = useCallback((p: PayslipRow) => void sendOne(p), [sendOne]);
 
   /* ------------------------------------------------------------- 畫面 --- */
 
@@ -524,7 +530,7 @@ export default function PayrollMonthPage() {
           {payslips.length === 0 ? (
             <p className="text-sm text-gray-400">{period} 沒有薪資單</p>
           ) : (
-            <PayslipLedgerTable rows={ledgerRows} totals={totals} empName={empName} busy={busy} onFinalize={(id) => void finalizeOne(id)} onSend={(p) => void sendOne(p)} />
+            <PayslipLedgerTable rows={ledgerRows} totals={totals} empName={empName} busy={busy} onFinalize={onLedgerFinalize} onSend={onLedgerSend} />
           )}
         </div>
       </details>

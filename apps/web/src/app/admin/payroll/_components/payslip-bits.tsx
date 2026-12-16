@@ -6,8 +6,9 @@
  * 與逐列明細都在這裡。扣項來自 payslips.breakdown（引擎 PayslipResult）；沒有 breakdown 的舊資料以 0 呈現。
  * 後端 Email 版（apps/api/src/services/payslip-html.ts）與這裡的 printPayslip 欄位一致。
  */
-import { useState } from "react";
+import { memo, useState } from "react";
 import { formatMoney } from "@/lib/money";
+import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
 import type { PayslipSendFields } from "@/lib/cash-payouts-api";
 import { adjustmentDisplayOf, adjustmentPrintRows, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
@@ -28,16 +29,8 @@ export type PayslipRow = Payslip & PayslipSendFields & {
   pension_settings_stale?: boolean;
 };
 
-export function fmtSentAt(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/** 寄送時間（「2026/12/05 上午09:02」；空值 →「—」）：共用 ess-format 的 fmtLocaleDateTime，輸出逐字同舊版。 */
+export const fmtSentAt = fmtLocaleDateTime;
 
 export const SEND_SKIP_LABEL: Record<string, string> = {
   not_finalized: "尚未定案",
@@ -438,7 +431,8 @@ export function PayslipLedgerRow({
 }
 
 /** 工資清冊全表（每人一列 22 欄＋合計列；有時薪制給薪假／課稅補發時各多一欄，每列 本薪起到應發前各欄加總＝應發；點姓名展開逐項明細）。原 /admin/payslips 的主表，月結發薪頁收在「工資清冊明細」裡。 */
-export function PayslipLedgerTable({
+/** 工資清冊全表。包 React.memo：頁面搜尋打字、選人時，props 沒變（收合在 <details> 裡）就不重繪。輸出不變。 */
+export const PayslipLedgerTable = memo(function PayslipLedgerTable({
   rows,
   totals,
   empName,
@@ -550,4 +544,4 @@ export function PayslipLedgerTable({
       </table>
     </div>
   );
-}
+});
