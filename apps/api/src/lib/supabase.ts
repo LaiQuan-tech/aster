@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import { getRequestContext } from "./request-context.js"
 import { resolveInternalIdentity, isInternalToken } from "./internal-identity.js"
+import { createAuthTokenCache } from "./auth-token-cache.js"
 
 const url = process.env.SUPABASE_URL ?? ""
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ""
@@ -57,14 +58,8 @@ export interface AuthedUser {
   appMetadata: Record<string, unknown>
 }
 
-/**
- * Resolve a Supabase access token to the underlying user. Returns null when the
- * token is missing or invalid, so callers can map that to a 401.
- */
-export async function getUserFromToken(token: string): Promise<AuthedUser | null> {
-  if (!token) return null
-  // MCP 程序內派送（lib/internal-identity.ts）：內部 token 只認本程序登記表，查無就 401，不送去 Supabase。
-  if (isInternalToken(token)) return resolveInternalIdentity(token)?.user ?? null
+/** 實際打 Supabase Auth（GoTrue）驗 token。 */
+async function verifyTokenWithAuthServer(token: string): Promise<AuthedUser | null> {
   const {
     data: { user },
     error,
@@ -75,6 +70,25 @@ export async function getUserFromToken(token: string): Promise<AuthedUser | null
     email: user.email ?? null,
     appMetadata: user.app_metadata ?? {},
   }
+}
+
+/**
+ * token 驗證快取（lib/auth-token-cache.ts）：同一個 token 30 秒內只打一次 Auth。requireAuth 與
+ * middleware/ess-tab-guard.ts 共用這一份。⚠️ 帳號停權／登出最多延遲 30 秒生效；過期 token 一律拒絕。
+ */
+const authTokenCache = createAuthTokenCache(verifyTokenWithAuthServer)
+
+/**
+ * Resolve a Supabase access token to the underlying user. Returns null when the
+ * token is missing, expired or invalid, so callers can map that to a 401.
+ */
+export async function getUserFromToken(token: string): Promise<AuthedUser | null> {
+  if (!token) return null
+  // MCP 程序內派送（lib/internal-identity.ts）：內部 token 只認本程序登記表，查無就 401，不送去 Supabase。
+  if (isInternalToken(token)) return resolveInternalIdentity(token)?.user ?? null
+  const user = await authTokenCache.get(token)
+  // 回傳副本：快取裡的物件跨請求共用，不能讓某個 handler 改到別的請求看到的 req.auth。
+  return user ? { ...user, appMetadata: { ...user.appMetadata } } : null
 }
 
 export interface AuthUserRecord extends AuthedUser {
