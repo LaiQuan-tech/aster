@@ -15,6 +15,7 @@
  * 「可看集團財務」只有老闆／平台管理員看得到、改得動（API 對其他人回 403 group_financials_grant_forbidden）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, Pill, inputCls, useToast } from "@/components/admin-ui";
@@ -63,9 +64,22 @@ import { listCompanies, type Company } from "@/lib/projects-ext-api";
 import { isHrRole } from "@/lib/roles";
 import { useSession } from "@/lib/use-session";
 import { useEmployeeAccountActions } from "../_components/useEmployeeAccountActions";
-import { EmployeeStatementsPanel, type StatementTab } from "../_components/EmployeeStatementsPanel";
-import { EmployeePayrollPanel } from "../_components/EmployeePayrollPanel";
-import { EmployeeLeavePanel } from "../_components/EmployeeLeavePanel";
+import type { StatementTab } from "../_components/EmployeeStatementsPanel";
+
+// 三個分頁面板只在切到該分頁時才需要，改成按需載入，首載不揹這三份程式碼。
+const panelLoading = () => <Empty>載入中…</Empty>;
+const EmployeeStatementsPanel = dynamic(
+  () => import("../_components/EmployeeStatementsPanel").then((m) => m.EmployeeStatementsPanel),
+  { loading: panelLoading },
+);
+const EmployeePayrollPanel = dynamic(
+  () => import("../_components/EmployeePayrollPanel").then((m) => m.EmployeePayrollPanel),
+  { loading: panelLoading },
+);
+const EmployeeLeavePanel = dynamic(
+  () => import("../_components/EmployeeLeavePanel").then((m) => m.EmployeeLeavePanel),
+  { loading: panelLoading },
+);
 
 const UNSAVED_PROMPT = "這位員工的資料還沒儲存，確定要離開嗎？";
 

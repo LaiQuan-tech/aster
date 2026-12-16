@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, DetailHeading, ErrorText, Empty } from "@/components/admin-ui";
@@ -83,11 +84,15 @@ import { ContractsCard } from "./_sections/ContractsCard";
 import { BillingsCard } from "./_sections/BillingsCard";
 import { SubcontractsCard } from "./_sections/SubcontractsCard";
 import { StatusCard } from "./_sections/StatusCard";
-import { DeleteProjectCard } from "./_sections/DeleteProjectCard";
-import { BonusShareCard } from "./_sections/BonusShareCard";
 import { DocumentsCard } from "./_sections/DocumentsCard";
-import { AdjustmentsCard } from "./_sections/AdjustmentsCard";
-import { LineageCard, DuplicateProjectDialog } from "./_sections/LineageCard";
+
+// 首屏以下的卡片（變更歷史、獎金分潤、分潤歷程、刪除）與複製對話框改成按需載入；
+// 首屏主體 ApplicationSheet 仍靜態載入。卸載重掛時用已快取的 chunk，不會重新下載。
+const LineageCard = dynamic(() => import("./_sections/LineageCard").then((m) => m.LineageCard));
+const DuplicateProjectDialog = dynamic(() => import("./_sections/LineageCard").then((m) => m.DuplicateProjectDialog));
+const BonusShareCard = dynamic(() => import("./_sections/BonusShareCard").then((m) => m.BonusShareCard));
+const AdjustmentsCard = dynamic(() => import("./_sections/AdjustmentsCard").then((m) => m.AdjustmentsCard));
+const DeleteProjectCard = dynamic(() => import("./_sections/DeleteProjectCard").then((m) => m.DeleteProjectCard));
 
 /**
  * 專案詳情頁。B0 拆檔後這裡只留：資料載入、共用 state、header、各 Card 的組裝；
