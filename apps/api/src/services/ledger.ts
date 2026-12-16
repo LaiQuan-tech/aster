@@ -89,7 +89,7 @@ function compTargetFrom(hours: number, usable: ReadonlyArray<[string, number]>, 
 export async function otCompTargetHours(
   supabase: SupabaseClient,
   tenantId: string,
-  req: Pick<ApprovedRequest, "employee_id" | "start_at" | "end_at">,
+  req: Pick<ApprovedRequest, "employee_id" | "start_at" | "end_at"> & { id?: string },
   hours: number,
 ): Promise<{ hours: number; ptoDay: boolean }> {
   const tz = await getTenantTimezone(tenantId)
@@ -106,10 +106,34 @@ export async function otCompTargetHours(
     logger.warn({ err: error, tenantId, dates }, "ledger otCompTargetHours: attendance_days read failed, crediting as usual")
     return { hours, ptoDay: false }
   }
-  const byDate = new Map<string, CompDay>()
-  for (const r of (data ?? []) as Array<{ work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>) byDate.set(r.work_date, compDayOf(r))
-  const usable = compUsableByDate(req, minutes, spans, tz, (d) => byDate.get(d))
-  return { hours: compTargetFrom(hours, usable, minutes), ptoDay: [...byDate.values()].some((d) => d.ptoWork) }
+  const stored = new Map<string, CompDay>()
+  for (const r of (data ?? []) as Array<{ work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>) stored.set(r.work_date, compDayOf(r))
+  if (stored.size === 0) return { hours, ptoDay: false } // 都還沒結算 → 先全額，結算對帳再修正
+  // 已結算的日子（2026-12-16 Y3）：當場用打卡重算（與結算同一支 computeAttendanceRows，不寫入）——加班段、ptoWork、
+  // 同一天多張單的分配（applyCompTimeFlags）都與之後的結算一致，不退回「整天加班分鐘」。這張單核准時已是 approved。
+  try {
+    const sorted = [...dates].sort()
+    const { computeAttendanceRows } = await import("./settlement.js")
+    const computed = await computeAttendanceRows({ tenantId, from: sorted[0]!, to: sorted[sorted.length - 1]!, employeeId: req.employee_id })
+    const rowByDate = new Map<string, CompDay>()
+    for (const r of computed.rows) {
+      const key = `${String(r.employee_id)}|${String(r.work_date)}`
+      const day = compDayOf(r)
+      const w = computed.otWindowsByKey.get(key)
+      rowByDate.set(String(r.work_date), w ? { ...day, otWindows: w.map(([a, b]): [number, number] => [new Date(a).getTime(), new Date(b).getTime()]) } : day)
+    }
+    const empty: CompDay = { ptoWork: false, overtimeMinutes: 0, otWindows: [] }
+    const usable = compUsableByDate(req, minutes, computed.workSpansByEmp.get(req.employee_id) ?? spans, tz, (d) =>
+      stored.has(d) ? (rowByDate.get(d) ?? empty) : undefined,
+    )
+    const takes = req.id ? computed.compTakesByRequest.get(req.id) : undefined
+    if (takes) for (const entry of usable) if (stored.has(entry[0])) entry[1] = takes.get(entry[0]) ?? 0
+    return { hours: compTargetFrom(hours, usable, minutes), ptoDay: [...rowByDate.values()].some((d) => d.ptoWork) }
+  } catch (err) {
+    logger.warn({ err, tenantId }, "ledger otCompTargetHours: recompute failed, using stored attendance")
+    const usable = compUsableByDate(req, minutes, spans, tz, (d) => stored.get(d))
+    return { hours: compTargetFrom(hours, usable, minutes), ptoDay: [...stored.values()].some((d) => d.ptoWork) }
+  }
 }
 
 export interface CompReconcileWarning {
@@ -172,6 +196,11 @@ export async function reconcilePtoWorkCompTime(
   workSpansByEmp?: Map<string, WorkSpan[]>,
   /** 這次結算的範圍：範圍內沒有出勤列的日子＝當天沒有出勤（補休 0）；employeeId＝只結算這位。 */
   range?: { from: string; to: string; employeeId?: string },
+  /**
+   * 結算對選補休加班單的分配結果（單號 → 出勤日 → 實際轉補休的分鐘；settlement.applyCompTimeFlags，與 flags.compTimeMinutes
+   * 同一份）。範圍內的出勤日直接用它，同一天多張單不會加總超過當天加班（2026-12-16 Y2）。
+   */
+  compTakesByRequest?: Map<string, Map<string, number>>,
 ): Promise<{ adjusted: number; warnings: CompReconcileWarning[] }> {
   const warnings: CompReconcileWarning[] = []
   if (days.length === 0 && !range) return { adjusted: 0, warnings }
@@ -186,20 +215,23 @@ export async function reconcilePtoWorkCompTime(
     if (d.date < minDate) minDate = d.date
     if (d.date > maxDate) maxDate = d.date
   }
-  if (employees.size === 0) return { adjusted: 0, warnings }
+  // Z1：有範圍又不限員工（全租戶結算）→ 範圍內所有員工的加班單都對帳（沒有出勤列的員工也要沖回）。
+  const allEmployees = !!range && !range.employeeId
+  if (employees.size === 0 && !allEmployees) return { adjusted: 0, warnings }
   const settledEmpty = (employeeId: string, date: string) =>
     !!range && date >= range.from && date <= range.to && (!range.employeeId || range.employeeId === employeeId)
   const knownDay = (employeeId: string, date: string) => dayByKey.has(`${employeeId}|${date}`) || settledEmpty(employeeId, date)
-  const { data: reqs, error: reqErr } = await supabase
+  let reqQuery = supabase
     .from("leave_requests")
     .select("id, employee_id, start_at, end_at, hours, payout")
     .eq("tenant_id", tenantId)
     .eq("kind", "ot")
     .eq("status", "approved")
     .is("deleted_at", null)
-    .in("employee_id", [...employees])
     .lt("start_at", zonedTimeToUtc(addDaysKey(maxDate, 1), 0, 0, tz).toISOString())
     .gt("end_at", zonedTimeToUtc(minDate, 0, 0, tz).toISOString())
+  if (!allEmployees) reqQuery = reqQuery.in("employee_id", [...employees])
+  const { data: reqs, error: reqErr } = await reqQuery
   if (reqErr) throw new Error(`ledger reconcilePtoWorkCompTime (ot): ${reqErr.message}`)
   type OtRow = { id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null; payout: string | null }
   const candidates: Array<{ r: OtRow; split: Array<[string, number]>; spans: WorkSpan[]; minutes: number }> = []
@@ -293,6 +325,11 @@ export async function reconcilePtoWorkCompTime(
     const wantsComp = r.payout === "comp_time" || overtimeIsCompTime(rules)
     // 目標＝引擎實際能用掉的補休（2026-12-16 X1）：特休出勤日 0、其他＝min(分配的分鐘, 與當天加班段重疊的分鐘)。
     const usable = compUsableByDate(r, minutes, spans, tz, (d) => dayOf(r.employee_id, d))
+    // 範圍內的出勤日：用結算的分配結果（同一份當日已用量封頂，Y2）；範圍外照 compUsableByDate。
+    const takes = compTakesByRequest?.get(r.id)
+    if (takes) {
+      for (const entry of usable) if (settledEmpty(r.employee_id, entry[0])) entry[1] = takes.get(entry[0]) ?? 0
+    }
     const target = wantsComp ? compTargetFrom(resolveHours(r), usable, minutes) : 0
     const othersSum = others.get(r.id) ?? 0
     const nextValue = Math.round((target - othersSum) * 100) / 100

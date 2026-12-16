@@ -25,7 +25,7 @@ import { resolveOvertimeRequirePreApproval, type DayType, type RuleConfig } from
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { addDaysKey, dayWindowUtc, localDateKey, monthRangeKeys, splitMinutesByLocalDay, todayKey, type DateKey } from "../lib/tz.js"
+import { addDaysKey, dayWindowUtc, localDateKey, localParts, monthRangeKeys, splitMinutesByLocalDay, todayKey, type DateKey } from "../lib/tz.js"
 import { managerOfEmployee } from "../middleware/scope.js"
 import { buildNotificationRows } from "./notify.js"
 import { capMinutesFor } from "./overtime-cap.js"
@@ -473,4 +473,41 @@ export function buildUnapprovedOvertimeRows(
       a.employeeName.localeCompare(b.employeeName),
   )
   return rows
+}
+
+/**
+ * 同一位員工另一張有效（簽核中／已核准、未註銷）的加班單與 [startAt, endAt) 重疊（2026-12-16 驗收 Y2；送出與每一關核准都檢查）。
+ * 同一段時間只能申請一張——否則兩張選補休的單會在補休帳重複入帳。回第一張重疊的單；沒有 → null。
+ */
+export async function findOverlappingOtRequest(input: {
+  tenantId: string
+  employeeId: string
+  startAt: string
+  endAt: string
+  excludeRequestId?: string
+}): Promise<{ id: string; start_at: string; end_at: string } | null> {
+  let q = supabaseAdmin
+    .from("leave_requests")
+    .select("id, start_at, end_at")
+    .eq("tenant_id", input.tenantId)
+    .eq("employee_id", input.employeeId)
+    .eq("kind", "ot")
+    .in("status", ["pending", "approved"])
+    .is("deleted_at", null)
+    .lt("start_at", input.endAt)
+    .gt("end_at", input.startAt)
+  if (input.excludeRequestId) q = q.neq("id", input.excludeRequestId)
+  const { data, error } = await q.order("start_at", { ascending: true }).limit(1)
+  if (error) throw new Error(`findOverlappingOtRequest: ${error.message}`)
+  const row = ((data ?? []) as Array<{ id: string; start_at: string; end_at: string }>)[0]
+  return row ?? null
+}
+
+/** 加班單時段與另一張加班單重疊的中文錯誤訊息。 */
+export function otRequestOverlapMessage(other: { start_at: string; end_at: string }, tz: string): string {
+  const fmt = (iso: string) => {
+    const p = localParts(iso, tz)
+    return `${p.date} ${String(p.hh).padStart(2, "0")}:${String(p.mm).padStart(2, "0")}`
+  }
+  return `加班時段與另一張加班單（${fmt(other.start_at)}–${fmt(other.end_at)}）重疊，同一段時間只能申請一張加班單，請調整起訖時間或先撤回另一張`
 }

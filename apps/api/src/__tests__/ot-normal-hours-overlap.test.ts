@@ -131,3 +131,78 @@ describe("X2 核准時檢查", () => {
     expect(res.body.status).toBe("approved")
   })
 })
+
+const leave = (id: string, date: string, from: string, to: string, hours: number, status = "approved"): Row => ({
+  id, tenant_id: TENANT_ID, employee_id: STAFF_ID, kind: "leave", status, deleted_at: null, leave_type_id: null, hours: String(hours),
+  start_at: zonedTimeToUtc(date, Number(from.slice(0, 2)), Number(from.slice(3)), TPE).toISOString(),
+  end_at: zonedTimeToUtc(date, Number(to.slice(0, 2)), Number(to.slice(3)), TPE).toISOString(),
+  segments: [{ date, startTime: from, endTime: to, hours }], current_step: 1, created_at: "2026-11-01T00:00:00.000Z",
+})
+
+describe("Y1 正常上班時段要扣掉當天的請假", () => {
+  it("整天特休 09–18（已核准）＋加班 10–19 → 201（特休日出勤的加班不誤擋）；簽核中的特休也一樣", async () => {
+    fake.db.leave_requests.push(leave("lv-pto", "2026-11-10", "09:00", "18:00", 8))
+    const a = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 10, "2026-11-10", 19))
+    expect(a.status, JSON.stringify(a.body)).toBe(201)
+    fake.db.leave_requests.push(leave("lv-pto-p", "2026-11-11", "09:00", "18:00", 8, "pending"))
+    const b = await post("/requests", STAFF_TOKEN).send(OT("2026-11-11", 10, "2026-11-11", 19))
+    expect(b.status, JSON.stringify(b.body)).toBe(201)
+  })
+
+  it("請假 7h（09:00–17:00）＋加班 17–20 → 201", async () => {
+    fake.db.leave_requests.push(leave("lv-7h", "2026-11-10", "09:00", "17:00", 7))
+    const res = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 17, "2026-11-10", 20))
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+  })
+
+  it("部分請假只扣請假那段：請假 10:00–13:00 → 加班 10–13 不擋、14–16 照擋", async () => {
+    fake.db.leave_requests.push(leave("lv-3h", "2026-11-10", "10:00", "13:00", 3))
+    const ok = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 10, "2026-11-10", 13))
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201)
+    const bad = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 14, "2026-11-10", 16))
+    expect(bad.status).toBe(400)
+    expect(bad.body).toMatchObject({ error: "ot_overlaps_work_hours", start: "13:00", end: "17:00" })
+  })
+
+  it("特休日送出的加班單，之後特休取消 → 核准照常擋（400）", async () => {
+    fake.db.leave_requests.push(leave("lv-pto", "2026-11-10", "09:00", "18:00", 8))
+    const filed = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 10, "2026-11-10", 19))
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201)
+    fake.db.leave_requests.find((r) => r.id === "lv-pto")!.status = "cancelled"
+    const res = await post(`/requests/${filed.body.requestId}/approve`, MGR_TOKEN).send({})
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.error).toBe("ot_overlaps_work_hours")
+  })
+})
+
+describe("Y2 同一段時間只能一張加班單", () => {
+  it("兩張相同的 18–20 → 第二張送出 400 ot_request_overlap（中文訊息）；18–20 後再送 19–21 也擋；20–22 不擋", async () => {
+    const a = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 18, "2026-11-10", 20))
+    expect(a.status, JSON.stringify(a.body)).toBe(201)
+    const dup = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 18, "2026-11-10", 20))
+    expect(dup.status).toBe(400)
+    expect(dup.body.error).toBe("ot_request_overlap")
+    expect(dup.body.message).toContain("另一張加班單（2026-11-10 18:00–2026-11-10 20:00）重疊")
+    const part = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 19, "2026-11-10", 21))
+    expect(part.status).toBe(400)
+    const next = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 20, "2026-11-10", 22))
+    expect(next.status, JSON.stringify(next.body)).toBe(201)
+  })
+
+  it("已撤回／駁回的單不算；核准時另一張重疊的單已核准 → 400", async () => {
+    const a = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 18, "2026-11-10", 20))
+    fake.db.leave_requests.find((r) => r.id === a.body.requestId)!.status = "cancelled"
+    const b = await post("/requests", STAFF_TOKEN).send(OT("2026-11-10", 18, "2026-11-10", 20))
+    expect(b.status, JSON.stringify(b.body)).toBe(201)
+    // 舊資料：另一張重疊的已核准單（新規則之前送出的）
+    fake.db.leave_requests.push({
+      id: "old-ot", tenant_id: TENANT_ID, employee_id: STAFF_ID, kind: "ot", status: "approved", deleted_at: null, hours: 2,
+      start_at: zonedTimeToUtc("2026-11-10", 19, 0, TPE).toISOString(), end_at: zonedTimeToUtc("2026-11-10", 21, 0, TPE).toISOString(),
+      current_step: 1, created_at: "2026-11-01T00:00:00.000Z",
+    })
+    const res = await post(`/requests/${b.body.requestId}/approve`, MGR_TOKEN).send({})
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.error).toBe("ot_request_overlap")
+  })
+})
+

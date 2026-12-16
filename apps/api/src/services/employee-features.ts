@@ -224,17 +224,37 @@ export function earlyMorningOvertimeMinutesOfPairs(
   return Math.round(total / 60000)
 }
 
+/** 區間 [a, b) 扣掉一組區間後剩下的片段。 */
+function subtractIntervals(a: number, b: number, cut: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  let parts: Array<[number, number]> = [[a, b]]
+  for (const [cs, ce] of cut) {
+    if (!(ce > cs)) continue
+    parts = parts.flatMap(([x, y]): Array<[number, number]> => {
+      if (ce <= x || cs >= y) return [[x, y]]
+      const out: Array<[number, number]> = []
+      if (cs > x) out.push([x, cs])
+      if (ce < y) out.push([ce, y])
+      return out
+    })
+  }
+  return parts
+}
+
 /**
- * 「加班段」的時間區間（2026-12-16 驗收 X1/X2，純函式；naive local ms，與 pairs 同一個時鐘）：當天加班分鐘
- * 從哪些工作時間來——先取「正常上班時段 `normal` 以外」的工作時間（從最晚的往前取），不夠再從正常時段內從最後往前補；
- * 沒有正常時段（例假日、休息日、沒排班）＝從最後一張下班卡往前推（同 earlyMorningOvertimeMinutesOfPairs）。
- * 打卡段之間的空檔不算；沒打休息卡時扣掉班別固定休息窗 breakWindow。補休上限只算加班單與這些區間重疊的分鐘。
+ * 「加班段」的時間區間（純函式；naive local ms，與 pairs 同一個時鐘）：當天加班分鐘來自哪些工作時間。
+ *   1. 2026-12-16 Y4：先認在「選補休的加班單」時段內（`preferred` 依單序：開始時間、單號），且只認正常上班時段以外的部分；
+ *      前面的單已認走的部分不重複認（提早上班加班、補休單在早上時，不會被認到傍晚）；
+ *   2. 剩下的從「正常上班時段 `normal` 以外」的工作時間、由最晚往前取；
+ *   3. 還不夠再從正常時段內由最晚往前補。
+ * 沒有正常時段（例假日、休息日、沒排班、整天請假）＝全部算「時段以外」。打卡段之間的空檔不算；沒打休息卡時扣掉班別固定休息窗。
+ * 補休上限只算加班單與這些區間重疊的分鐘（2026-12-16 X1/X2）。
  */
 export function overtimeIntervalsOfPairs(
   pairs: PairLike[],
   overtimeMinutes: number,
   breakWindow?: { start: Date | string; minutes: number } | null,
-  normal?: [number, number] | null,
+  normal?: ReadonlyArray<[number, number]> | null,
+  preferred?: ReadonlyArray<[number, number]> | null,
 ): Array<[number, number]> {
   if (!(overtimeMinutes > 0)) return []
   const breaks: Array<[number, number]> = []
@@ -243,34 +263,45 @@ export function overtimeIntervalsOfPairs(
     breaks.push([s, s + breakWindow.minutes * 60000])
   }
   const ivs = workIntervals(pairs, breaks)
+  const normalList = (normal ?? []).filter(([a, b]) => b > a)
   const outside: Array<[number, number]> = []
   const inside: Array<[number, number]> = []
   for (const [a, b] of ivs) {
-    if (!normal || !(normal[1] > normal[0])) {
-      outside.push([a, b])
-      continue
-    }
-    const [ns, ne] = normal
-    if (b <= ns || a >= ne) {
-      outside.push([a, b])
-      continue
-    }
-    if (a < ns) outside.push([a, ns])
-    if (b > ne) outside.push([ne, b])
-    inside.push([Math.max(a, ns), Math.min(b, ne)])
+    const out = subtractIntervals(a, b, normalList)
+    outside.push(...out)
+    const outLen = out.reduce((acc, [x, y]) => acc + (y - x), 0)
+    if (outLen < b - a) inside.push(...subtractIntervals(a, b, out))
   }
   let need = overtimeMinutes * 60000
   const ot: Array<[number, number]> = []
-  for (const list of [outside, inside]) {
-    list.sort((x, y) => y[1] - x[1])
-    for (const [a, b] of list) {
+  const takeLatest = (list: Array<[number, number]>) => {
+    const avail = list.flatMap(([a, b]) => subtractIntervals(a, b, ot)).sort((x, y) => y[1] - x[1])
+    for (const [a, b] of avail) {
       if (need <= 0) break
       const take = Math.min(need, b - a)
       ot.push([b - take, b])
       need -= take
     }
   }
-  return ot.sort((x, y) => x[0] - y[0])
+  for (const [ps, pe] of preferred ?? []) {
+    if (need <= 0) break
+    const clipped = outside.map(([a, b]): [number, number] => [Math.max(a, ps), Math.min(b, pe)]).filter(([a, b]) => b > a)
+    takeLatest(clipped)
+  }
+  takeLatest(outside)
+  takeLatest(inside)
+  return mergeIntervals(ot)
+}
+
+function mergeIntervals(list: Array<[number, number]>): Array<[number, number]> {
+  const sorted = [...list].sort((x, y) => x[0] - y[0])
+  const out: Array<[number, number]> = []
+  for (const [a, b] of sorted) {
+    const last = out[out.length - 1]
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
 }
 
 /**

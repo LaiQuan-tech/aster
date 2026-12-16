@@ -606,3 +606,127 @@ describe("X2 結算端防護：舊的已核准單蓋到正常上班時間", () =
     expect(netHours("r-old")).toBe(1)
   })
 })
+
+/** 引擎實際從加班費扣掉、轉成補休的分鐘（各出勤日 min(compTimeMinutes, 加班分鐘)）。 */
+const engineCompMinutes = (emp = EMP) =>
+  (fake.db.attendance_days ?? [])
+    .filter((x) => x.employee_id === emp)
+    .reduce((acc, x) => acc + Math.min(Number(flagsOf(x).compTimeMinutes ?? 0), Number(x.overtime_minutes ?? 0)), 0)
+const totalNet = (ids: string[]) => Math.round(ids.reduce((acc, id) => acc + netHours(id), 0) * 100) / 100
+/** 補休帳淨額 × 60 ＝ 引擎扣的補休分鐘（沒有重複給付、沒有漏付），重算三次都一樣。 */
+async function expectConsistent3x(ids: string[], expectHours: number, from = "2026-09-07", to = "2026-09-08", employeeId?: string) {
+  for (let i = 0; i < 3; i += 1) {
+    await settle(from, to, employeeId)
+    expect(totalNet(ids)).toBe(expectHours)
+    expect(Math.round(totalNet(ids) * 60)).toBe(engineCompMinutes())
+  }
+}
+
+describe("Y2 同一天多張補休單時段重疊（舊資料）：補休帳與結算共用同一份分配", () => {
+  it("兩張相同的 18–20、實際加班 120 分 → 補休帳合計 2h（不是 4h）", async () => {
+    fake.db.leave_requests = [ot("r-a", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time"), ot("r-b", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "09:00", "20:00")]
+    await approve("r-a")
+    await approve("r-b")
+    await expectConsistent3x(["r-a", "r-b"], 2)
+    expect(netHours("r-a")).toBe(2)
+    expect(netHours("r-b")).toBe(0)
+    expect(otPay()).toBe(0)
+  })
+
+  it("18–20 ＋ 19–21、實際加班 180 分 → 合計 3h", async () => {
+    fake.db.leave_requests = [ot("r-a", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time"), ot("r-b", EMP, "2026-09-07", "19:00", "21:00", 2, "comp_time")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "09:00", "21:00")]
+    await approve("r-a")
+    await approve("r-b")
+    await settle()
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(180)
+    await expectConsistent3x(["r-a", "r-b"], 3)
+    expect(otPay()).toBe(0)
+  })
+})
+
+describe("Y3 先結算、後核准：核准當下就用打卡重算加班段", () => {
+  it("09-07 已結算（打卡 09–20、加班 18–20）後才核准 06:00–07:00 的補休單 → 核准當下 0（標記列），結算後仍 0", async () => {
+    fake.db.leave_requests = [ot("r-early", EMP, "2026-09-07", "06:00", "07:00", 1, "comp_time")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "09:00", "20:00")]
+    fake.db.leave_requests[0]!.status = "pending"
+    await settle()
+    req("r-early").status = "approved"
+    await approve("r-early")
+    expect(netHours("r-early")).toBe(0)
+    expect(ledgerFor("r-early").map((x) => x.note)).toEqual([NO_OT_COMP_MARKER_NOTE])
+    await expectConsistent3x(["r-early"], 0)
+  })
+})
+
+describe("Y4 提早上班的加班：加班段先認在補休單時段內", () => {
+  const dayShift = () => {
+    fake.db.shifts = [{ id: "s-day", tenant_id: TENANT_ID, name: "日班", start_time: "09:00", end_time: "18:00", break_minutes: 60, break_start: "12:00" }]
+    fake.db.schedules = [{ tenant_id: TENANT_ID, employee_id: EMP, work_date: "2026-09-07", shift_id: "s-day" }]
+  }
+
+  it("班表 09–18、打卡 07–18、加班單 07–09 選補休 → 補休 2h、現金 0", async () => {
+    dayShift()
+    fake.db.leave_requests = [ot("r-am", EMP, "2026-09-07", "07:00", "09:00", 2, "comp_time")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "07:00", "18:00")]
+    await approve("r-am")
+    await settle()
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(120)
+    expect(flagsOf(row(EMP, "2026-09-07")).otWindows).toEqual([[at("2026-09-07", "07:00"), at("2026-09-07", "09:00")]])
+    expect(otPay()).toBe(0)
+    await expectConsistent3x(["r-am"], 2)
+  })
+
+  it("混合：打卡 07–20、早上 07–09 補休單＋傍晚 18–20 付現單 → 補休 2h、傍晚 2h 付現", async () => {
+    dayShift()
+    fake.db.leave_requests = [ot("r-am", EMP, "2026-09-07", "07:00", "09:00", 2, "comp_time"), ot("r-pm", EMP, "2026-09-07", "18:00", "20:00", 2, "pay")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "07:00", "20:00")]
+    await approve("r-am")
+    await approve("r-pm")
+    await settle()
+    // 加班 240 分扣晚餐 30 → 210；加班段先認早上補休單 07–09（120），剩 90 分從最晚往前：18:30–20:00
+    // → 晚餐 30 分落在付現那段：補休 2h、現金 90 分 × 200 × 1.34 ＝ 402
+    expect(row(EMP, "2026-09-07").overtime_minutes).toBe(210)
+    expect(flagsOf(row(EMP, "2026-09-07")).compTimeMinutes).toBe(120)
+    expect(flagsOf(row(EMP, "2026-09-07")).otWindows).toEqual([
+      [at("2026-09-07", "07:00"), at("2026-09-07", "09:00")],
+      [at("2026-09-07", "18:30"), at("2026-09-07", "20:00")],
+    ])
+    expect(otPay()).toBe(402)
+    await expectConsistent3x(["r-am", "r-pm"], 2)
+  })
+})
+
+describe("Z1 完全沒打卡時也要沖回補休", () => {
+  const seed = () => {
+    fake.db.leave_requests = [ot("r-none", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time")]
+    fake.db.punch_records = []
+  }
+
+  it("全租戶結算（別的員工有出勤列、這位沒有）→ 補休帳 0，重算三次不變", async () => {
+    seed()
+    fake.db.punch_records = [...work(PT, "2026-09-07", "09:00", "13:00")]
+    await approve("r-none")
+    expect(netHours("r-none")).toBe(2)
+    await expectConsistent3x(["r-none"], 0)
+  })
+
+  it("帶 employeeId 的結算 → 0", async () => {
+    seed()
+    await approve("r-none")
+    await expectConsistent3x(["r-none"], 0, "2026-09-07", "2026-09-08", EMP)
+  })
+
+  it("整個區間都沒有任何出勤列 → 0；已凍結時只回 warning、不動帳", async () => {
+    seed()
+    await approve("r-none")
+    fake.db.attendance_sheets = [{ id: "sh1", tenant_id: TENANT_ID, employee_id: EMP, period: "2026-09", status: "approved" }]
+    const frozen = await settle()
+    expect(netHours("r-none")).toBe(2)
+    expect(frozen.compTimeWarnings).toEqual([{ employeeId: EMP, date: "2026-09-07", requestId: "r-none", reason: "sheet_frozen", deltaHours: -2 }])
+    fake.db.attendance_sheets = []
+    await expectConsistent3x(["r-none"], 0)
+    expect(fake.db.attendance_days ?? []).toHaveLength(0)
+  })
+})

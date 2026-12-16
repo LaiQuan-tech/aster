@@ -227,3 +227,13 @@ describe("加班時段蓋到正常上班時間（2026-12-16 驗收 X2）", () =>
     expect(describeBatchError("ot_overlaps_work_hours")).toContain("正常上班時間重疊");
   });
 });
+
+describe("加班單與另一張加班單重疊（2026-12-16 驗收 Y2）", () => {
+  it("送出 400 ot_request_overlap → 顯示 API 的中文 message；沒帶 → 通用說法；批次也顯示", () => {
+    const msg = "加班時段與另一張加班單（2026-09-07 18:00–2026-09-07 20:00）重疊，同一段時間只能申請一張加班單，請調整起訖時間或先撤回另一張";
+    expect(overtimeCapErrorText(apiError(400, { error: "ot_request_overlap", message: msg }), "送出")).toBe(msg);
+    expect(overtimeCapErrorText(apiError(400, { error: "ot_request_overlap" }), "送出")).toContain("另一張加班單重疊");
+    expect(overtimeBatchItemText({ ok: false, id: "x", error: "ot_request_overlap", message: msg }, "核准")).toBe(`${msg}。`);
+    expect(describeBatchError("ot_request_overlap")).toContain("另一張加班單重疊");
+  });
+});

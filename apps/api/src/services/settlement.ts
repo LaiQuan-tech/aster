@@ -180,33 +180,60 @@ function shiftWindowUtc(
 }
 
 /**
- * 某一天「確定的正常上班時段」UTC [start, end)（2026-12-16 驗收 X2；加班單不可蓋到、加班段先從時段外取）。
+ * 某一天「確定的正常上班時段」UTC 區間（2026-12-16 驗收 X2／Y1；加班單不可蓋到、加班段先從時段外取）。
  * 與結算同一個來源（pickDayShift 的輸入）：
  *   • 例假日／國定假日／休息日（dayType ≠ workday）、特殊假日、兼職不排班 → null（那天本來就沒有正常上班時段）；
  *   • 有排班（含個人預設班別）→ 班表起訖；
  *   • 沒排班的工作日走彈性上班 → 核心時段＝[最晚上班 startUntil, 最早下班 startFrom＋工時＋午休]
  *     （例 08:00–10:00、8h、午休 60 → 10:00–17:00），不會誤擋早到早走的人下班後的加班；
  *   • 彈性關閉、沒有班表 → null（沒有確定的正常時段）。
+ * Y1：扣掉當天的請假時段 `leaves`（呼叫端給：送出／核准檢查含簽核中的假，結算只有已核准的假）；請假分鐘達到當天
+ * 正常工時（整天特休／整天請假）＝沒有正常上班時段 → null。扣完沒剩 → null。
  */
 export function normalWorkWindowUtc(
   date: DateKey,
-  ctx: { dayType: DayType; scheduledShift: ShiftDef | null; flexShift: ShiftDef | null; special: boolean; unscheduledPartTime: boolean },
+  ctx: {
+    dayType: DayType
+    scheduledShift: ShiftDef | null
+    flexShift: ShiftDef | null
+    special: boolean
+    unscheduledPartTime: boolean
+    leaves?: ReadonlyArray<[number, number]>
+  },
   tz: string,
-): [number, number] | null {
+): Array<[number, number]> | null {
   if (ctx.dayType !== "workday" || ctx.special || ctx.unscheduledPartTime) return null
+  let window: [number, number] | null = null
+  let workMinutes = 0
   if (ctx.scheduledShift) {
     const w = shiftWindowUtc(date, ctx.scheduledShift, tz)
-    return w.end > w.start ? [w.start, w.end] : null
+    if (w.end > w.start) window = [w.start, w.end]
+    workMinutes = w.workMinutes
+  } else {
+    const flex = ctx.flexShift?.flex
+    if (!flex) return null
+    const latestStart = hhmmToMinutes(flex.startUntil)
+    const earliestEnd = hhmmToMinutes(flex.startFrom) + flex.workMinutes + (ctx.flexShift?.breakMinutes ?? 0)
+    if (earliestEnd > latestStart) {
+      window = [zonedTimeToUtc(date, 0, latestStart, tz).getTime(), zonedTimeToUtc(date, 0, earliestEnd, tz).getTime()]
+    }
+    workMinutes = flex.workMinutes
   }
-  const flex = ctx.flexShift?.flex
-  if (!flex) return null
-  const latestStart = hhmmToMinutes(flex.startUntil)
-  const earliestEnd = hhmmToMinutes(flex.startFrom) + flex.workMinutes + (ctx.flexShift?.breakMinutes ?? 0)
-  if (!(earliestEnd > latestStart)) return null
-  return [
-    zonedTimeToUtc(date, 0, latestStart, tz).getTime(),
-    zonedTimeToUtc(date, 0, earliestEnd, tz).getTime(),
-  ]
+  if (!window) return null
+  const leaves = (ctx.leaves ?? []).filter(([a, b]) => b > a)
+  const leaveMinutes = leaves.reduce((acc, [a, b]) => acc + (b - a) / MS_PER_MIN, 0)
+  if (workMinutes > 0 && leaveMinutes >= workMinutes) return null
+  let parts: Array<[number, number]> = [window]
+  for (const [ls, le] of leaves) {
+    parts = parts.flatMap(([x, y]): Array<[number, number]> => {
+      if (le <= x || ls >= y) return [[x, y]]
+      const out: Array<[number, number]> = []
+      if (ls > x) out.push([x, ls])
+      if (le < y) out.push([le, y])
+      return out
+    })
+  }
+  return parts.length > 0 ? parts : null
 }
 
 /**
@@ -603,6 +630,28 @@ export async function otOverlapsNormalHours(input: {
   const last = localDateKey(new Date(e - 1), tz)
   const dayTypes = await loadDayTypeResolver({ tenantId, from: first, to: last, employeeIds: [employeeId] })
   const resolver = await loadShiftResolver({ tenantId, from: first, to: last, employeeIds: [employeeId] })
+  // Y1：當天已核准與簽核中的請假時段要從正常上班時段扣掉（特休日出勤的加班、請半天假後的加班不誤擋）。
+  const { data: leaveRows, error: leaveErr } = await supabaseAdmin
+    .from("leave_requests")
+    .select("id, employee_id, start_at, end_at, segments")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .eq("kind", "leave")
+    .in("status", ["approved", "pending"])
+    .is("deleted_at", null)
+    .lt("start_at", dayWindowUtc(last, tz).endIso)
+    .gt("end_at", dayWindowUtc(first, tz).startIso)
+  if (leaveErr) throw new Error(`otOverlapsNormalHours (leave_requests): ${leaveErr.message}`)
+  const leavesByDate = new Map<string, Array<[number, number]>>()
+  for (const req of (leaveRows ?? []) as Array<Pick<LeaveRequestRow, "employee_id" | "start_at" | "end_at" | "segments">>) {
+    for (const { date, interval } of leaveIntervalsOf(req, { tz, from: first, to: last, shiftFor: (emp, dd) => resolver.forDay(emp, dd, dayTypes.forDay(emp, dd)).shift })) {
+      const a = new Date(naiveToUtcIso(new Date(interval.from).getTime(), tz)).getTime()
+      const b = new Date(naiveToUtcIso(new Date(interval.to).getTime(), tz)).getTime()
+      const list = leavesByDate.get(date)
+      if (list) list.push([a, b])
+      else leavesByDate.set(date, [[a, b]])
+    }
+  }
   const rulesByPeriod = new Map<string, RuleConfigLike>()
   const hhmm = (ms: number) => {
     const p = localParts(new Date(ms), tz)
@@ -625,10 +674,13 @@ export async function otOverlapsNormalHours(input: {
         flexShift: resolved.unscheduledPartTime ? null : flexShiftDef(rules, d),
         special: !!dayTypes.specialFor(employeeId, d),
         unscheduledPartTime: resolved.unscheduledPartTime,
+        leaves: leavesByDate.get(d) ?? [],
       },
       tz,
     )
-    if (w && Math.min(e, w[1]) > Math.max(s, w[0])) return { date: d, start: hhmm(w[0]), end: hhmm(w[1]) }
+    for (const part of w ?? []) {
+      if (Math.min(e, part[1]) > Math.max(s, part[0])) return { date: d, start: hhmm(part[0]), end: hhmm(part[1]) }
+    }
   }
   return null
 }
@@ -823,7 +875,8 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
   // 月表產生／重算／送出都走這支，所以守門放在這裡一處，不會漏掉任何一條路。
   await assertDateRangeOpen(tenantId, from, to)
 
-  const { rows, specialInRange, workSpansByEmp, otWindowsByKey } = await computeAttendanceRows({ tenantId, from, to, employeeId })
+  const computed = await computeAttendanceRows({ tenantId, from, to, employeeId })
+  const { rows, specialInRange } = computed
   // 特殊假日刪除／改範圍後，原本只因特殊假日而寫的列（沒打卡、沒假）不會再出現在 rows → 清掉殘留旗標（含無薪扣薪）。
   // 只在區間內仍有特殊假日、或呼叫端明示（剛刪除）時跑。
   // 驗收第三輪：刪除特殊假日後若當下重算失敗，之後的手動重算／每日排程也要清得掉 → 區間內只要還有帶
@@ -831,11 +884,9 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
   if (specialInRange || specialCleanup || (await hasSpecialDayFlags(tenantId, from, to, employeeId))) {
     await clearStaleSpecialDays(tenantId, from, to, employeeId, new Set(rows.map((r) => `${r.employee_id}|${r.work_date}`)))
   }
-  if (rows.length === 0) return { settled: 0 }
-
-  const { error: upsertErr } = await supabaseAdmin
-    .from("attendance_days")
-    .upsert(rows, { onConflict: "tenant_id,employee_id,work_date" })
+  // Z1（2026-12-16）：區間內沒有任何出勤列也要跑補休帳對帳（事前核准入帳、當天完全沒打卡 → 沖回），不能直接結束。
+  const { error: upsertErr } =
+    rows.length === 0 ? { error: null } : await supabaseAdmin.from("attendance_days").upsert(rows, { onConflict: "tenant_id,employee_id,work_date" })
   if (upsertErr) {
     if (!isMissingColumnError(upsertErr)) throw new Error(`settleAttendance (upsert): ${upsertErr.message}`)
     // Live DB predates 0038: persist the pre-P0 columns so settlement still
@@ -854,7 +905,7 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
 
   // 特休出勤日補休帳對帳（2026-12-15）：結算是 ptoWork 的唯一判定來源，補休帳跟著結算結果沖回／補入（冪等）。
   // 動態 import 避免 settlement → ledger → payroll-inputs → settlement 的循環相依。失敗不擋結算，回 warning＋error log。
-  const compTimeWarnings = await reconcileCompAfterSettle(tenantId, rows, workSpansByEmp, { from, to, employeeId }, otWindowsByKey)
+  const compTimeWarnings = await reconcileCompAfterSettle(tenantId, computed, { from, to, employeeId })
   if (compTimeWarnings.length === 0) return { settled: rows.length }
   const { compTimeWarningText } = await import("./ledger.js")
   const names = await employeeNames(tenantId, compTimeWarnings.map((w) => w.employeeId))
@@ -876,7 +927,8 @@ function applyCompTimeFlags(
   tz: string,
   range: { from: DateKey; to: DateKey },
   otWindowsByKey: Map<string, Array<[string, string]>>,
-): void {
+): Map<string, Map<string, number>> {
+  const takes = new Map<string, Map<string, number>>()
   const rowByKey = new Map<string, Record<string, unknown>>()
   for (const r of rows) rowByKey.set(`${String(r.employee_id)}|${String(r.work_date)}`, r)
   const dayOf = (employeeId: string, date: string): CompDay | undefined => {
@@ -893,6 +945,8 @@ function applyCompTimeFlags(
     const minutes = Math.round((Number(r.hours) || 0) * 60)
     if (minutes <= 0) continue
     const usable = compUsableByDate(r, minutes, workSpansByEmp.get(r.employee_id) ?? [], tz, (d) => dayOf(r.employee_id, d))
+    const mine = new Map<string, number>()
+    if (r.id) takes.set(r.id, mine)
     for (const [date, m] of usable) {
       const key = `${r.employee_id}|${date}`
       const row = rowByKey.get(key)
@@ -901,7 +955,10 @@ function applyCompTimeFlags(
       if (m <= 0) continue
       const room = Math.max(0, (Number(row.overtime_minutes ?? 0) || 0) - (used.get(key) ?? 0))
       const take = Math.min(m, room)
-      if (take > 0) used.set(key, (used.get(key) ?? 0) + take)
+      if (take > 0) {
+        used.set(key, (used.get(key) ?? 0) + take)
+        mine.set(date, (mine.get(date) ?? 0) + take)
+      }
     }
   }
   // 補休單分配到的日子：寫 compTimeMinutes（> 0 時）與加班段 otWindows（核准入帳、範圍外的補休帳對帳讀這個；
@@ -920,6 +977,7 @@ function applyCompTimeFlags(
     }
     row.anomaly = anomaly
   }
+  return takes
 }
 
 /** 出勤列 → CompDay，加班段用結算記憶體裡的（列上還沒寫 flags.otWindows）。 */
@@ -940,11 +998,10 @@ async function employeeNames(tenantId: string, ids: string[]): Promise<Map<strin
 
 async function reconcileCompAfterSettle(
   tenantId: string,
-  rows: ReadonlyArray<Record<string, unknown>>,
-  workSpansByEmp: Map<string, WorkSpan[]>,
+  computed: ComputedAttendance,
   range: { from: DateKey; to: DateKey; employeeId?: string },
-  otWindowsByKey: Map<string, Array<[string, string]>>,
 ): Promise<CompReconcileWarning[]> {
+  const { rows, workSpansByEmp, otWindowsByKey, compTakesByRequest } = computed
   const days = rows.map((r) => {
     const day = compDayWithWindows(r, otWindowsByKey.get(`${String(r.employee_id)}|${String(r.work_date)}`))
     return { employeeId: String(r.employee_id), date: String(r.work_date), ptoWork: day.ptoWork, day }
@@ -952,7 +1009,7 @@ async function reconcileCompAfterSettle(
   try {
     const { reconcilePtoWorkCompTime, notifyHrOfCompWarnings } = await import("./ledger.js")
     const tz = await getTenantTimezone(tenantId)
-    const { warnings } = await reconcilePtoWorkCompTime(supabaseAdmin, tenantId, days, tz, workSpansByEmp, range)
+    const { warnings } = await reconcilePtoWorkCompTime(supabaseAdmin, tenantId, days, tz, workSpansByEmp, range, compTakesByRequest)
     // 每日排程／月表產生等背景結算 HR 看不到回應 → 一律寫站內通知（去重）；手動結算／重算月表另由 API 回應帶出。
     await notifyHrOfCompWarnings(tenantId, warnings)
     return warnings
@@ -1055,6 +1112,13 @@ export interface ComputedAttendance {
   workSpansByEmp: Map<string, WorkSpan[]>
   /** 各出勤日（`${empId}|${date}`）的加班段 UTC ISO（補休上限用；只有補休單分配到的日子會寫進 flags.otWindows）。 */
   otWindowsByKey: Map<string, Array<[string, string]>>
+  /**
+   * 選補休加班單（payout='comp_time'）的分配結果：單號 → (出勤日 → 這張單實際轉補休的分鐘)；範圍內的出勤日才有。
+   * 與 flags.compTimeMinutes 同一份（依開始時間、單號，同一份當日已用量封頂）；補休帳目標值直接用它（2026-12-16 Y2）。
+   */
+  compTakesByRequest: Map<string, Map<string, number>>
+  /** 區間內有選補休加班單的員工（沒有出勤列也要對帳，Z1）。 */
+  compEmployeeIds: string[]
   tz: string
   rules: RuleConfigLike
   /** 與 settleAttendance 寫進 attendance_days 完全相同的列（未寫入）。 */
@@ -1218,6 +1282,16 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     return q.order("id", { ascending: true }).range(rFrom, rTo)
   }, "settleAttendance (comp-time ot)")
   // 歸日（出勤日口徑）與每日上限在逐日迴圈之後做（要先知道每天的 ptoWork 與加班分鐘），見 applyCompTimeFlags。
+  // 選補休的加班單時段（UTC ms，依開始時間、單號）：加班段優先認在這些時段內（Y4，overtimeIntervalsOfPairs）。
+  const compSpansByEmp = new Map<string, Array<[number, number]>>()
+  for (const r of [...compData].sort((a, b) => a.start_at.localeCompare(b.start_at) || a.id.localeCompare(b.id))) {
+    const a = new Date(r.start_at).getTime()
+    const b = new Date(r.end_at).getTime()
+    if (!(b > a)) continue
+    const list = compSpansByEmp.get(r.employee_id)
+    if (list) list.push([a, b])
+    else compSpansByEmp.set(r.employee_id, [[a, b]])
+  }
 
   // --- 晚餐勾選（migration 0070；未套 → 全部 undefined）-------------------------------------------
   // 規則 overtime.mealBreak.mode='opt_in' 時只有勾了才扣晚餐；'auto'（舊 config）引擎忽略這個旗標。
@@ -1398,13 +1472,18 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     // 加班段（2026-12-16 驗收 X1/X2）：當天加班分鐘來自哪些工作時間（先取正常上班時段以外的），UTC ISO。
     // 補休上限只算加班單與這些區間重疊的分鐘（ot-workdate.compUsableByDate）；核准入帳與補休帳對帳也讀它。
     if (day && day.pairs.length > 0 && result.overtimeMinutes > 0) {
+      const leavesUtc = (leaveIntervalsByKey.get(key) ?? []).map(
+        (iv): [number, number] => [new Date(naiveToUtcIso(new Date(iv.from).getTime(), tz)).getTime(), new Date(naiveToUtcIso(new Date(iv.to).getTime(), tz)).getTime()],
+      )
       const normal = normalWorkWindowUtc(
         workDate,
-        { dayType, scheduledShift, flexShift: shift.flex ? shift : null, special: !!special, unscheduledPartTime: unscheduledPtFor(empId, workDate) },
+        { dayType, scheduledShift, flexShift: shift.flex ? shift : null, special: !!special, unscheduledPartTime: unscheduledPtFor(empId, workDate), leaves: leavesUtc },
         tz,
       )
-      const naive = normal ? ([toNaiveLocal(new Date(normal[0]), tz).getTime(), toNaiveLocal(new Date(normal[1]), tz).getTime()] as [number, number]) : null
-      const ivs = overtimeIntervalsOfPairs(day.pairs, result.overtimeMinutes, day.breaks.length > 0 ? null : fixedBreakWindowOf(shift, workDate), naive)
+      const naive = normal?.map(([a, b]): [number, number] => [toNaiveLocal(new Date(a), tz).getTime(), toNaiveLocal(new Date(b), tz).getTime()]) ?? null
+      // Y4：先認在選補休的加班單時段內（依開始時間、單號），剩下的再從最晚往前取。
+      const preferred = (compSpansByEmp.get(empId) ?? []).map(([a, b]): [number, number] => [toNaiveLocal(new Date(a), tz).getTime(), toNaiveLocal(new Date(b), tz).getTime()])
+      const ivs = overtimeIntervalsOfPairs(day.pairs, result.overtimeMinutes, day.breaks.length > 0 ? null : fixedBreakWindowOf(shift, workDate), naive, preferred)
       // 先放記憶體；只有被選補休的加班單分配到的日子才寫進 flags.otWindows（applyCompTimeFlags），其他列的 anomaly 不變。
       otWindowsByKey.set(key, ivs.map(([a, b]): [string, string] => [naiveToUtcIso(a, tz), naiveToUtcIso(b, tz)]))
     }
@@ -1466,7 +1545,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     })
   }
 
-  applyCompTimeFlags(rows, compData, workSpansByEmp, tz, { from, to }, otWindowsByKey)
+  const compTakesByRequest = applyCompTimeFlags(rows, compData, workSpansByEmp, tz, { from, to }, otWindowsByKey)
 
   const dayContext = (empId: string, workDate: DateKey): AttendanceDayContext => {
     const resolved = resolver.forDay(empId, workDate, dayTypeFor(empId, workDate))
@@ -1491,7 +1570,18 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     }
   }
 
-  return { tz, rules, rows, wfhKeys: wfhByKey, dayContext, specialInRange: specialKeys.length > 0, workSpansByEmp, otWindowsByKey }
+  return {
+    tz,
+    rules,
+    rows,
+    wfhKeys: wfhByKey,
+    dayContext,
+    specialInRange: specialKeys.length > 0,
+    workSpansByEmp,
+    otWindowsByKey,
+    compTakesByRequest,
+    compEmployeeIds: [...new Set(compData.map((r) => r.employee_id))],
+  }
 }
 
 /** Exposed for the settlement unit tests (pure, no IO). */

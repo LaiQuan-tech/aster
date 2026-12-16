@@ -25,7 +25,7 @@ import {
   type MenstrualViolation,
 } from "../services/menstrual-leave.js"
 import { otOverlapMessage, otOverlapsNormalHours } from "../services/settlement.js"
-import { checkOtRequestCaps, splitMinutesByLocalDay, validateOtRequestTimes, type OtCapExceeded } from "../services/overtime-approval.js"
+import { checkOtRequestCaps, findOverlappingOtRequest, otRequestOverlapMessage, splitMinutesByLocalDay, validateOtRequestTimes, type OtCapExceeded } from "../services/overtime-approval.js"
 import { findSheet, recomputeSheet } from "../services/attendance-sheets.js"
 import { resolveApproverChain, type StepKind } from "../services/approval-chain.js"
 import { enrichRequestRows } from "../services/request-enrich.js"
@@ -873,6 +873,16 @@ requestsRouter.post(
         } catch (overlapErr) {
           logger.warn({ err: overlapErr, tenantId, employeeId: self.id }, "POST /requests: OT normal-hours overlap check failed")
         }
+        // 同一段時間只能一張加班單（2026-12-16 驗收 Y2）：與自己另一張簽核中／已核准的加班單重疊 → 400 ot_request_overlap。
+        try {
+          const other = await findOverlappingOtRequest({ tenantId, employeeId: self.id, startAt, endAt })
+          if (other) {
+            res.status(400).json({ error: OT_REQUEST_OVERLAP, message: otRequestOverlapMessage(other, await getTenantTimezone(tenantId)) })
+            return
+          }
+        } catch (dupErr) {
+          logger.warn({ err: dupErr, tenantId, employeeId: self.id }, "POST /requests: OT request overlap check failed")
+        }
       }
 
       // M1 月加班上限：kind='ot' 才算。只**標記**不擋單——出勤紀錄照實、超額部分
@@ -1463,6 +1473,8 @@ requestsRouter.get(
 // acted_by_emp_id then records the HR, not the nominal approver.
 /** 加班時段蓋到正常上班時間（2026-12-16 驗收 X2）。 */
 const OT_OVERLAPS_WORK_HOURS = "ot_overlaps_work_hours"
+/** 加班單時段與同一位員工另一張有效加班單重疊（2026-12-16 驗收 Y2）。 */
+const OT_REQUEST_OVERLAP = "ot_request_overlap"
 
 const DECISION_ERROR_STATUS: Record<string, number> = {
   not_found: 404,
@@ -1482,6 +1494,7 @@ const DECISION_ERROR_STATUS: Record<string, number> = {
   overtime_cap_exceeded: 409,
   // 加班時段蓋到正常上班時間（2026-12-16 驗收 X2；回應帶中文 message）。
   [OT_OVERLAPS_WORK_HOURS]: 400,
+  [OT_REQUEST_OVERLAP]: 400,
   // 上限檢查本身失敗（規則／DB 讀不到）：可重試。
   overtime_cap_check_failed: 503,
   // 請假額度上限（2026-11-08）：有額度的假別核准後會超過剩餘（回應帶 leaveTypeId／requestedHours／availableHours）。
@@ -1875,6 +1888,19 @@ async function decideOneRequest(params: {
       if (overlap) return { ok: false, id: requestId, error: OT_OVERLAPS_WORK_HOURS, message: otOverlapMessage(overlap) }
     } catch (err) {
       logger.warn({ err, tenantId, requestId }, "decideOneRequest: OT normal-hours overlap check failed")
+    }
+    // 同一段時間只能一張加班單（Y2）：與同一位員工另一張簽核中／已核准的加班單重疊 → 400。
+    try {
+      const other = await findOverlappingOtRequest({
+        tenantId,
+        employeeId: lr.employee_id as string,
+        startAt: lr.start_at as string,
+        endAt: lr.end_at as string,
+        excludeRequestId: requestId,
+      })
+      if (other) return { ok: false, id: requestId, error: OT_REQUEST_OVERLAP, message: otRequestOverlapMessage(other, await getTenantTimezone(tenantId)) }
+    } catch (err) {
+      logger.warn({ err, tenantId, requestId }, "decideOneRequest: OT request overlap check failed")
     }
   }
   // 請假額度上限（2026-11-08）：有額度的假別每一關核准前都檢查「本單 > 剩餘」→ 409 leave_balance_insufficient，關卡不寫入。
