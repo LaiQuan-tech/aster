@@ -4,7 +4,7 @@
  * `getAdvanceSettlementPreview`：GET /advances/:id/settlement-preview——這筆預支綁了哪些憑證、合計、差額。
  * `settleAdvanceChecked`：POST /advances/:id/settle，並帶預覽看到的實支合計 `expectedActualTotal`：
  *   預覽之後若員工又新增／撤回了憑證，API 回 409 `claims_changed`（錯誤的 `code`），畫面重新預覽，
- *   財務確認的就是凍結進帳的那個數字。（admin-api.ts 的 `settleAdvance` 沒有這個欄位，維持原樣給其他呼叫端。）
+ *   財務確認的就是凍結進帳的那個數字。
  * 顯示用的純函式與型別在 `advance-view.ts`。
  */
 import { apiFetch } from "./api-client";

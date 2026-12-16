@@ -189,7 +189,7 @@ export interface AnnouncementAckRow {
   note: string | null;
 }
 
-/** 與 admin-api 的 getAnnouncementAcks 同一支端點，多回 W5 的在職分母。 */
+/** GET /announcements/:id/acknowledgements（多回 W5 的在職分母）。 */
 export function getAnnouncementAckSummary(id: string, versionId?: string) {
   return apiFetch<{
     versionId: string | null;

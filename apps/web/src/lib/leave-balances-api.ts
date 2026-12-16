@@ -89,7 +89,7 @@ export interface PutLeaveBalanceBody {
   note?: string | null;
 }
 
-/** PUT /leave-balances（支援期間欄；lib/admin-api.ts 的 setLeaveBalance 是舊的曆年版）。 */
+/** PUT /leave-balances（支援期間欄）。 */
 export function putLeaveBalance(body: PutLeaveBalanceBody) {
   return apiFetch<{ id: string }>("/leave-balances", {
     method: "PUT",

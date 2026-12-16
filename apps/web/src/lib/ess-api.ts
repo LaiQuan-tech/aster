@@ -1121,13 +1121,6 @@ export interface MyAdvance {
   settled_at: string | null;
 }
 
-/** 我已核准的出差單 —— 出差軌報銷填報時要綁其中一張。 */
-export function getMyApprovedTrips() {
-  return apiFetch<{ requests: MyTrip[] }>(
-    "/requests?kind=business_trip&status=approved&scope=mine",
-  );
-}
-
 /**
  * 我的公出／出差單（不限狀態，新的在前）——報銷頁「綁定出差單」用：已核准的都能綁；簽核中的只有
  * 「類別沒要求出差核准」的費用能綁（公出表單選自行墊付、當天回來就補報銷，2026-10-16）。畫面自己依狀態過濾。
@@ -1142,17 +1135,6 @@ export function getMyTrips() {
  */
 export function getMyAdvances() {
   return apiFetch<{ advances: MyAdvance[] }>("/advances?scope=mine");
-}
-
-/**
- * 回程出差報告。營所稅查核準則 §74 要求出差旅費須有出差報告單；
- * 這一欄就是那份報告。
- */
-export function submitTripReport(requestId: string, tripReport: string) {
-  return apiFetch<{ id: string }>(`/requests/${requestId}/trip-report`, {
-    method: "PATCH",
-    body: JSON.stringify({ tripReport }),
-  });
 }
 
 /** 報銷模組設定。ESS 端用 advanceThreshold 顯示「低於建議門檻」提示。 */

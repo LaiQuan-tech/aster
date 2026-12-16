@@ -166,8 +166,7 @@ export interface EmployeePersonalFields {
 export type EmployeeWithProfile = Employee & EmployeePersonalFields;
 
 /**
- * 員工管理頁＋薪資作業頁專用：同 `getEmployees()`，另外帶出每位員工的個資欄位（`?include=profile`）。
- * 薪資作業頁是因為搜尋要比對證號（lib/payroll-employees.ts，一次請求取代原本每人一支 profile）。
+ * 員工管理頁（列表與詳情）專用：同 `getEmployees()`，另外帶出每位員工的個資欄位（`?include=profile`）。
  * 其他頁面只是拿清單對照姓名，一律用 `getEmployees()`——不要為了方便改成這支，
  * 全員身分證／匯款帳號不該跟著每個頁面的請求流到瀏覽器。
  */
@@ -1677,14 +1676,6 @@ export function savePreference<T = unknown>(key: string, value: T) {
   });
 }
 
-export function getPayslip(id: string) {
-  return apiFetch<{ payslip: Payslip & { breakdown: unknown } }>(`/payslips/${id}`);
-}
-
-export function exportTaxFilingUrl(type: "withholding" | "supplementary") {
-  return `/tax-filing/export?type=${type}`;
-}
-
 /* --------------------------------------------------------- attendance & rules --- */
 
 export interface AttendanceDay {
@@ -1753,19 +1744,6 @@ export function getLeaveBalancesAdmin(params: { employeeId?: string; year?: numb
   return apiFetch<{ balances: LeaveBalance[]; dailyRegularHours?: number }>(
     `/leave-balances${qs.toString() ? `?${qs.toString()}` : ""}`,
   );
-}
-
-export function setLeaveBalance(body: {
-  employeeId: string;
-  leaveTypeId: string;
-  year: number;
-  entitled: number;
-  deferred?: number;
-}) {
-  return apiFetch<{ id: string }>("/leave-balances", {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
 }
 
 /**
@@ -1891,37 +1869,6 @@ export function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?: stri
   });
 }
 
-/** 'YYYY-MM' → 下個月第一天 'YYYY-MM-DD'（選版的 exclusive 上界）。 */
-export function nextPeriodFirstDay(period: string): string {
-  const [y, m] = period.split("-").map(Number);
-  const ny = m === 12 ? y + 1 : y;
-  const nm = m === 12 ? 1 : m + 1;
-  return `${ny}-${String(nm).padStart(2, "0")}-01`;
-}
-
-/**
- * 從版本清單中挑出 `period`（'YYYY-MM'）當時生效的那一筆；沒有任何一筆在這個月份
- * 之前生效過就回 null（呼叫端自行決定 fallback 文字，例如顯示「預設規則」）。
- *
- * 純函式、不打 API，方便之後單測。選版邏輯必須對齊後端
- * apps/api/src/services/payroll-inputs.ts 的 pickRuleConfigVersion（同名，同演算法）：
- * 取 effectiveFrom < 下個月1號 的版本中，effectiveFrom 最大、同日 version 最大者。
- * 'YYYY-MM-DD' 是定寬零補字串，字典序＝時間序，字串比較即可、不用轉 Date。
- */
-export function pickRuleConfigVersion<T extends { version: number; effectiveFrom: string }>(
-  rows: readonly T[],
-  period: string,
-): T | null {
-  const boundary = nextPeriodFirstDay(period);
-  const eligible = rows.filter((r) => r.effectiveFrom < boundary);
-  if (eligible.length === 0) return null;
-  return eligible.reduce<T | null>((best, r) => {
-    if (!best) return r;
-    if (r.effectiveFrom !== best.effectiveFrom) return r.effectiveFrom > best.effectiveFrom ? r : best;
-    return r.version > best.version ? r : best;
-  }, null);
-}
-
 /* ---------------------------------------------------------- 行事曆 / 假日表 --- */
 
 /** regular_leave＝例假、rest_day＝休息日（一例一休，2026-10-17）。 */
@@ -1961,11 +1908,6 @@ export function generateCalendar(body: { year: number; holidays?: { date: string
     method: "POST",
     body: JSON.stringify(body),
   });
-}
-
-/** HR 專用：移除單一日期的覆寫（恢復為預設 workday）。 */
-export function deleteCalendarDay(date: string) {
-  return apiFetch<unknown>(`/calendar/days/${encodeURIComponent(date)}`, { method: "DELETE" });
 }
 
 export interface HeadcountReport {
@@ -2114,20 +2056,6 @@ export function askAiQuestion(body: { question: string; from: string; to: string
     method: "POST",
     body: JSON.stringify(body),
   });
-}
-
-export interface DemoSeedResult {
-  ok: true;
-  period: string;
-  employees: number;
-  departments: number;
-  attendanceDays: number;
-  payslips: number;
-  notifications: number;
-}
-
-export function seedDemoData() {
-  return apiFetch<DemoSeedResult>("/demo/seed", { method: "POST" });
 }
 
 /* ------------------------------------------------------- 報銷（模組三） */
@@ -2311,16 +2239,6 @@ export function getAnnouncementVersions(id: string) {
   return apiFetch<{ versions: AnnouncementVersion[] }>(`/announcements/${id}/versions`);
 }
 
-export function getAnnouncementAcks(id: string, versionId?: string) {
-  return apiFetch<{
-    versionId: string | null;
-    signed: AnnouncementAck[];
-    pending: AnnouncementAck[];
-    /** 只計 consent_to_change：新人到職接受不進分母也不進分子。 */
-    consentRate: { signed: number; total: number } | null;
-  }>(`/announcements/${id}/acknowledgements${versionId ? `?versionId=${versionId}` : ""}`);
-}
-
 /** HR 登錄紙本簽署。signedAt 是實際簽署日，掃描檔上看不出來，必須人工輸入。 */
 export function recordPaperSignature(
   versionId: string,
@@ -2424,40 +2342,3 @@ export function payAdvance(
   });
 }
 
-/** 回程核銷沖抵。balanceHandling='payroll' 時 recoveryPeriod 必填。 */
-export function settleAdvance(
-  id: string,
-  body: { balanceHandling: "cash" | "payroll"; recoveryPeriod?: string; note?: string },
-) {
-  return apiFetch<{
-    id: string;
-    status: string;
-    amount: number;
-    actualTotal: number;
-    balance: number;
-    direction: string;
-  }>(`/advances/${id}/settle`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
-
-/* -------------------------------------------------- 報銷模組設定 */
-
-export interface ExpenseSettings {
-  /** 建議提出預支申請的金額門檻。**低於門檻標示但不擋**，由簽核者判斷。 */
-  advanceThreshold: number;
-  /** 已撥款超過這麼多天仍未核銷即標示逾期。 */
-  advanceOverdueDays: number;
-}
-
-export function getExpenseSettings() {
-  return apiFetch<{ settings: ExpenseSettings }>("/expense-settings");
-}
-
-export function updateExpenseSettings(body: Partial<ExpenseSettings>) {
-  return apiFetch<{ settings: ExpenseSettings }>("/expense-settings", {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
-}
