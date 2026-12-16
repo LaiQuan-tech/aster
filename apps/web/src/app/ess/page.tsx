@@ -13,7 +13,7 @@ import {
   type LateReasonRequired,
   type PunchResult,
 } from "@/lib/ess-api";
-import { fmtHm, todayKey, weekdayLabel } from "@/lib/ess-format";
+import { fmtHm, pad2, todayKey, weekdayLabel } from "@/lib/ess-format";
 import { overtimeNoticeOf, overtimeRequestHref, type OvertimeNotice } from "@/lib/overtime-approval";
 import { LATE_REASON_MAX, lateReasonError, lateReasonPrompt } from "@/lib/late-reason";
 import {
@@ -43,6 +43,9 @@ import {
   type PunchType,
 } from "@/lib/punch-state";
 import { runWhileVisible } from "@/lib/visible-interval";
+import { punchTodayWithPrefetch } from "@/lib/punch-prefetch";
+import { PUNCH_POLL_MS, pendingFixDueOnPoll } from "@/lib/punch-poll";
+import { getSupabaseBrowser } from "@/lib/supabase-browser";
 import { isPromiseTimeout, withTimeout } from "@/lib/with-timeout";
 import {
   LATE_CANCEL_BANNER,
@@ -148,8 +151,7 @@ const FIX_FRESH_MS = 2 * 60_000;
  * apps/api/src/services/punch-guard.ts），冷卻內重按回 409 punch_too_soon。
  */
 const AFTER_SUCCESS_LOCK_MS = 3_000;
-/** 畫面可見時，每隔這麼久安靜重抓一次今日打卡（主管核准補卡後按鈕才跟得上）。 */
-const PUNCH_POLL_MS = 60_000;
+// 背景輪詢節奏（每 90 秒今日打卡；待簽核補卡單每 2 輪）見 lib/punch-poll.ts。
 /** 按下打卡時確認最新狀態最多等這麼久（跟定位並行）；逾時或失敗就照畫面上的種類送出。 */
 const PUNCH_PRECHECK_WAIT_MS = 3_000;
 /** 預檢發現狀態變了（沒送出、按鈕換了種類）後鎖鈕的時間：擋連點把另一種卡直接送出去，也讓人看一下提示。 */
@@ -307,10 +309,6 @@ function punchErrorMessage(err: unknown, fallback: string): string {
     return PUNCH_ERROR_MESSAGES[code] ?? err.message;
   }
   return fallback;
-}
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
 }
 
 /* ------------------------------------------------------------ Clock --- */
@@ -731,6 +729,9 @@ export default function EssHome() {
    * 背景輪詢回應不能把樂觀更新蓋回「上班打卡」。
    */
   const loadSeqRef = useRef(0);
+  /** 第一次（非背景）載入才用預抓；輪詢計數（待簽核補卡單降頻用）。 */
+  const firstLoadRef = useRef(true);
+  const pollCountRef = useRef(0);
   /**
    * 最近一次抓到的本人待簽核補卡單（抓不到就沿用上次的；一開始 null＝沒有）。每次把紀錄放進畫面前都用它併上
    * 暫定上班卡（mergePending）。
@@ -780,10 +781,14 @@ export default function EssHome() {
   const [dinnerPrompt, setDinnerPrompt] = useState<DinnerPrompt | null>(null);
   const [dinner, setDinner] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // 只有今天有晚餐提示時才每 30 秒看一次時間（沒有提示時 showDinnerCheckbox 恆為 false，不必整頁每 30 秒重繪）。
+  const hasDinnerPrompt = dinnerPrompt != null;
   useEffect(() => {
+    if (!hasDinnerPrompt) return;
+    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasDinnerPrompt]);
   const dinnerVisible = showDinnerCheckbox(dinnerPrompt, summary.phase, nowMs);
 
   /** 今天的真紀錄＋（有的話）待核准的上班補卡 → 畫面紀錄（lib/pending-fix-punch.ts）。 */
@@ -820,6 +825,11 @@ export default function EssHome() {
       const poll = opts?.poll === true;
       const quiet = opts?.quiet === true || poll;
       const seq = ++loadSeqRef.current;
+      // 輪詢降頻：待簽核補卡單每 PENDING_FIX_POLL_EVERY 輪才抓一次（沒抓的那輪沿用上次結果，同「逾時」的處理）。
+      const skipPending = poll && !pendingFixDueOnPoll(pollCountRef.current++);
+      // 冷啟動第一次載入：用 AuthGate 跟 /me 同時發的 /punch/today 預抓（只讀；失敗就現抓，見 lib/punch-prefetch.ts）。
+      const usePrefetch = !quiet && firstLoadRef.current;
+      firstLoadRef.current = false;
       if (!quiet) {
         setLoading(true);
         setLoadError(null);
@@ -828,8 +838,16 @@ export default function EssHome() {
         // 待簽核補卡單跟今日打卡並行抓（不會 reject、最多等 3 秒）：今天的上班補卡還沒核准也當作已上班。
         // 逾時（PUNCH_LOAD_TIMEOUT_MS）當成失敗：首次載入改顯示「上班／下班」兩顆可按的鈕，不再永遠「載入中…」。
         const [today, pending] = await Promise.all([
-          withTimeout(getPunchToday(), PUNCH_LOAD_TIMEOUT_MS, "GET /punch/today"),
-          pendingForbiddenRef.current ? Promise.resolve(null) : fetchPendingFixPunches(PENDING_FIX_WAIT_MS),
+          withTimeout(
+            usePrefetch
+              ? getSupabaseBrowser()
+                  .auth.getSession()
+                  .then(({ data }) => punchTodayWithPrefetch(data.session?.user.id ?? null, getPunchToday))
+              : getPunchToday(),
+            PUNCH_LOAD_TIMEOUT_MS,
+            "GET /punch/today",
+          ),
+          pendingForbiddenRef.current || skipPending ? Promise.resolve(null) : fetchPendingFixPunches(PENDING_FIX_WAIT_MS),
         ]);
         if (!activeRef.current || seq !== loadSeqRef.current) return;
         if (pending === "forbidden") {

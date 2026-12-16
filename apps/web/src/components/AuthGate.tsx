@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/lib/use-session";
 import { getMeCached, resetEssState } from "@/lib/ess-state";
+import { getPunchToday } from "@/lib/ess-api";
+import { prefetchPunchToday } from "@/lib/punch-prefetch";
 import { loginRedirectPath } from "@/lib/mcp-safety";
 
 const SET_PASSWORD_PATH = "/auth/set-password";
@@ -88,6 +90,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       setChecked({ userId, mustChange: cachedMustChange });
       return;
     }
+    // 冷啟動進打卡首頁：今日打卡狀態（只讀）跟 /me 同時抓，首頁不必等 /me 回來才開始（lib/punch-prefetch.ts）。
+    // 打卡本身、時間戳、定位都不在這裡；預抓失敗首頁照舊現抓。
+    if (pathname === "/ess") prefetchPunchToday(userId, getPunchToday);
     let active = true;
     (async () => {
       let mustChange = false;
