@@ -224,6 +224,24 @@ export function invalidateEssState() {
 }
 
 /**
+ * 簽核／決定遲到說明／決定獎金批次後呼叫：只清計數並重抓（待簽、未讀、待決定遲到說明），**不清 /me**——
+ * 這些動作不會改到 /me，重打只是多一支請求。送出／撤回申請等其他流程仍用 invalidateEssState()。
+ */
+export function invalidateEssCounts() {
+  countsAt = null;
+  if (listeners.size > 0) void load(true);
+}
+
+/**
+ * 簽核頁自己剛拿到（或在本機更新了）待簽清單：直接把筆數寫進共用狀態，徽章同頁更新，
+ * 不必再打一次 GET /requests/pending-approvals。
+ */
+export function primeEssPendingApprovals(count: number) {
+  if (snapshot.pendingApprovals === count) return;
+  setSnapshot({ pendingApprovals: count });
+}
+
+/**
  * 後台改了站台名稱／隱藏模組（tenants.features.adminModules）後呼叫：清掉 branding 快取並
  * （有訂閱者時）立刻重抓 GET /api/tenant/branding，快照裡的 branding／features 同步更新，
  * AdminShell 的側欄 appName 與分頁列同一頁就會反映。me／計數不動；沒有任何訂閱者時只清快取。

@@ -3,15 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, InlineError, Pill, SectionTitle, useToast } from "@/components/ess-ui";
 import { fmtDateWithWeekday, fmtHm } from "@/lib/ess-format";
-import { invalidateEssState, useEssState } from "@/lib/ess-state";
+import { invalidateEssCounts, useEssState } from "@/lib/ess-state";
 import {
   decideLateReport,
-  getLateReports,
   lateDecisionErrorMessage,
   LATE_LOCKED_NOTE,
   type LateReport,
 } from "@/lib/late-reports-api";
-import { lateDecisionLabel, lateDecisionTone, lateReportHeadline, periodOf, sortLateReports } from "@/lib/late-reason";
+import { lateDecisionLabel, lateDecisionTone, lateReportHeadline, sortLateReports } from "@/lib/late-reason";
+import { takeLateReports } from "./late-reports-loader";
 
 /**
  * 簽核頁的「遲到說明」段（2026-10-11）：
@@ -32,17 +32,11 @@ export function LateReportsSection() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // 本月＋（老闆）未決定兩支並行，且簽核頁一掛載就先預抓（late-reports-loader.ts）；結果與以前序列相同。
   const load = useCallback(async () => {
-    const month = await getLateReports({ period: periodOf() });
-    let list = month.lateReports;
-    if (month.canDecide) {
-      // 老闆：以前的月份還沒決定的也要看得到（沒決定＝影響全勤）。
-      const undecided = await getLateReports({ decision: "undecided" });
-      const seen = new Set(list.map((r) => r.id));
-      list = [...list, ...undecided.lateReports.filter((r) => !seen.has(r.id))];
-    }
-    setCanDecide(month.canDecide);
-    setReports(list);
+    const data = await takeLateReports();
+    setCanDecide(data.canDecide);
+    setReports(data.reports);
   }, []);
 
   useEffect(() => {
@@ -71,8 +65,8 @@ export function LateReportsSection() {
       // 決定的回應不帶 lockedReason（只有列表有）：合併進原本那列，列表帶來的欄位不會被洗掉。
       setReports((prev) => prev.map((r) => (r.id === report.id ? { ...r, ...res.lateReport } : r)));
       toast.show(`${report.employeeName}：${decision === "exempt" ? "不影響全勤" : "影響全勤"}`, "success");
-      // 老闆的簽核紅點含待決定的遲到說明（lib/ess-badges.ts）：決定完立刻重抓，紅點同頁就減少。
-      invalidateEssState();
+      // 老闆的簽核紅點含待決定的遲到說明（lib/ess-badges.ts）：決定完立刻重抓計數（/me 不用重抓），紅點同頁就減少。
+      invalidateEssCounts();
     } catch (err) {
       toast.show(lateDecisionErrorMessage(err), "error");
     } finally {

@@ -27,7 +27,8 @@ import {
   type BatchAction,
   type BatchSummary,
 } from "@/lib/ess-approval-batch";
-import { invalidateEssState } from "@/lib/ess-state";
+import { primeEssPendingApprovals } from "@/lib/ess-state";
+import { prefetchLateReports } from "./_components/late-reports-loader";
 import {
   APPROVAL_HIGHLIGHT_MISSING,
   highlightDomId,
@@ -82,7 +83,7 @@ type RequestAttachment = { id: string; fileName: string; sizeBytes: number; cont
  *   放款單   GET /disbursements/pending-approvals（獨立表 disbursement_approval_steps，
  *            見計畫 §3.0 B；沒有簽核表或沒輪到我就是空陣列，該段不顯示）
  * 一屏一張卡：核准一步（意見選填、預設收起）、駁回開底部面板填理由（必填）。做完決定
- * Toast 回饋 ＋ `invalidateEssState()` 讓底列徽章立刻減 1（員工端徽章＝待簽申請單＋老闆還能決定的遲到說明，見 lib/ess-badges.ts；放款單不算）。
+ * Toast 回饋 ＋ `primeEssPendingApprovals()` 讓底列徽章立刻減 1（2026-12-16 起不再重打 /me 與第二次待簽清單）（員工端徽章＝待簽申請單＋老闆還能決定的遲到說明，見 lib/ess-badges.ts；放款單不算）。
  * 頁框（頂部列／底列／gate）由 ess/layout.tsx 提供，這裡只負責內容。
  *
  * M1：加班單超過月上限時卡片上多一顆「超過月上限」pill（超額時數另行給付）。
@@ -240,9 +241,13 @@ export default function ApprovalsPage() {
     ]);
     setRows(res.requests);
     setDisbursements(disb.disbursements);
+    // 徽章筆數直接用這份清單（同一支 API），共用狀態不必再打一次。
+    primeEssPendingApprovals(res.requests.length);
   }, []);
 
   useEffect(() => {
+    // 遲到說明（老闆／主管）跟待簽清單同時開始抓，不再等清單回來、段落掛載後才依序發。
+    prefetchLateReports();
     let active = true;
     (async () => {
       try {
@@ -259,9 +264,26 @@ export default function ApprovalsPage() {
     };
   }, [load]);
 
-  /** 決定做完：徽章重抓＋列表重抓（列表失敗只顯示錯誤，不影響已成功的決定）。 */
-  async function afterDecision() {
-    invalidateEssState();
+  /**
+   * 決定做完：
+   *   - 這張單已結案（核准到最後一關、駁回）→ 只從清單拿掉這一筆，徽章同步減 1，不重打任何 API（含 /me）。
+   *   - 送往下一關、批次 → 重抓清單（下一關可能還是我；列表失敗只顯示錯誤，不影響已成功的決定），徽章用新清單的筆數。
+   */
+  async function afterDecision(done?: { requestId?: string; disbursementId?: string }) {
+    if (done?.requestId) {
+      const id = done.requestId;
+      setRows((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        primeEssPendingApprovals(next.length);
+        return next;
+      });
+      return;
+    }
+    if (done?.disbursementId) {
+      const id = done.disbursementId;
+      setDisbursements((prev) => prev.filter((d) => d.id !== id));
+      return;
+    }
     try {
       await load();
     } catch (err) {
@@ -292,7 +314,7 @@ export default function ApprovalsPage() {
         "success",
       );
       setCommentOpenId((cur) => (cur === row.id ? null : cur));
-      await afterDecision();
+      await afterDecision(res.status === "approved" ? { requestId: row.id } : undefined);
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -329,7 +351,7 @@ export default function ApprovalsPage() {
       toast.show(`已駁回，已通知 ${applicantName(row)}`, "success");
       setRejecting(null);
       setRejectReason("");
-      await afterDecision();
+      await afterDecision({ requestId: row.id });
     } catch (err) {
       setRejectError(friendlyError(err));
     } finally {
@@ -346,7 +368,7 @@ export default function ApprovalsPage() {
         res.status === "approved" ? `已核准，${row.disbursementNo} 可以付款了` : `已送往第 ${res.currentStep} 關`,
         "success",
       );
-      await afterDecision();
+      await afterDecision(res.status === "approved" ? { disbursementId: row.id } : undefined);
     } catch (err) {
       setError(humanizeDisbursementError(err, "核准失敗"));
     } finally {
@@ -376,7 +398,7 @@ export default function ApprovalsPage() {
       toast.show(`已駁回 ${row.disbursementNo}，已通知建單人`, "success");
       setRejectingDisb(null);
       setDisbReason("");
-      await afterDecision();
+      await afterDecision({ disbursementId: row.id });
     } catch (err) {
       setDisbReasonError(humanizeDisbursementError(err, "駁回失敗"));
     } finally {

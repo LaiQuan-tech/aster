@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BottomSheet, Button, Card, ConfirmDialog, Field, InlineError, Pill, SectionTitle, Textarea, useToast } from "@/components/ess-ui";
-import { invalidateEssState } from "@/lib/ess-state";
+import { invalidateEssCounts } from "@/lib/ess-state";
 import {
   approveBonusRun,
   BONUS_BASIS_LABELS,
@@ -106,7 +106,7 @@ export function BonusRunApprovalsSection() {
       toast.show(`已核准獎金批次 ${target.run.label}`, "success");
       setApproving(null);
       await load();
-      invalidateEssState();
+      invalidateEssCounts();
     } catch (err) {
       setError(humanizeBonusError(err, "核准失敗"));
     } finally {
@@ -128,7 +128,7 @@ export function BonusRunApprovalsSection() {
       setReturning(null);
       setReason("");
       await load();
-      invalidateEssState();
+      invalidateEssCounts();
     } catch (err) {
       setError(humanizeBonusError(err, "退回失敗"));
     } finally {
