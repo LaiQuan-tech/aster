@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
+import { ATTENDANCE_QUEUE, NOTIFICATIONS_QUEUE, RETENTION } from "./jobs.js";
 
 /**
  * Lazy Redis connection.
@@ -22,11 +23,16 @@ if (maybeRedis) {
 }
 
 /**
- * The attendance queue runs the daily settlement sweep and remains the shared
- * home for future per-tenant attendance jobs. Only constructed when a Redis
- * connection exists; otherwise null so importing this module never dials a
- * non-existent broker.
+ * 兩個 queue（各自一個 Worker）：`attendance` 跑結算、月表、月度快照等長 job；`notifications`
+ * 只跑每 5 分鐘的通知派送，月初快照跑再久也不會擋住它。
+ *
+ * defaultJobOptions 設保留上限，避免已完成／失敗的 job 在 Redis 無限累積（排程 template 與扇出
+ * job 也各自帶同一組 RETENTION，見 jobs.ts）。只在有 Redis 連線時建立。
  */
 export const attendanceQueue: Queue | null = maybeRedis
-  ? new Queue("attendance", { connection: maybeRedis })
+  ? new Queue(ATTENDANCE_QUEUE, { connection: maybeRedis, defaultJobOptions: RETENTION })
+  : null;
+
+export const notificationsQueue: Queue | null = maybeRedis
+  ? new Queue(NOTIFICATIONS_QUEUE, { connection: maybeRedis, defaultJobOptions: RETENTION })
   : null;

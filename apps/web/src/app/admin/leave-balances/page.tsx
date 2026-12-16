@@ -17,7 +17,7 @@ import {
   type LeaveRequest,
   type LeaveType,
 } from "@/lib/admin-api";
-import { fmtHm, localDateKey } from "@/lib/ess-format";
+import { TAIPEI_TZ, fmtHm, localDateKey, todayKey } from "@/lib/ess-format";
 import {
   ANNUAL_GRANT_SKIP_REASONS as SKIP_REASONS,
   balancePeriodLabel,
@@ -51,12 +51,6 @@ const tabs = [
 
 type TabId = (typeof tabs)[number]["id"];
 
-/** 今天（本機時區）'YYYY-MM-DD'，給「基準日」欄位當預設值。 */
-function todayKey(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
 
 // useSearchParams 需要 Suspense 邊界（next build 的 CSR bailout 規則）。
 export default function LeaveBalancesPage() {
@@ -101,7 +95,7 @@ function LeaveBalancesContent() {
   const [loading, setLoading] = useState(true);
 
   // 週年制年度給假（W1）：先 dryRun 預覽、核對清單後才正式執行。
-  const [grantAsOf, setGrantAsOf] = useState(todayKey());
+  const [grantAsOf, setGrantAsOf] = useState(() => todayKey(TAIPEI_TZ));
   const [grantMigrate, setGrantMigrate] = useState(false);
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantPreview, setGrantPreview] = useState<AnnualGrantResult | null>(null);

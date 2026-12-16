@@ -1,4 +1,5 @@
 import { pgTable, uuid, text, jsonb, timestamp, index } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
 import { tenants } from "./tenants"
 import { employees } from "./employees"
 
@@ -40,5 +41,9 @@ export const notifications = pgTable(
       table.employeeId,
       table.status,
     ),
+    // migration 0125：派送每 5 分鐘跨租戶撈 pending（order by created_at）。
+    pendingCreatedIdx: index("notifications_pending_created_idx")
+      .on(table.createdAt)
+      .where(sql`status = 'pending'`),
   }),
 )

@@ -11,6 +11,7 @@
  */
 import { apiFetch } from "./api-client";
 import { formatMoney } from "@/lib/money";
+import { TAIPEI_TZ, todayKey as essTodayKey } from "./ess-format";
 import type { Payslip } from "./admin-api";
 
 /* ── 薪資條寄送（M3）────────────────────────────────────────────────── */
@@ -229,7 +230,5 @@ export function minutesLabel(minutes: number | null | undefined): string {
   return m === 0 ? `${h} 小時` : `${h} 小時 ${m} 分`;
 }
 
-export function todayKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
+/** 今天（台北）'YYYY-MM-DD'。 */
+export const todayKey = (): string => essTodayKey(TAIPEI_TZ);

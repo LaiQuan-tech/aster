@@ -105,4 +105,16 @@ export const leaveRequests = pgTable("leave_requests", {
     table.tenantId,
     table.settledPeriod,
   ),
+  // migration 0125：員工＋期間（加班重疊、額度檢查、ESS）與跨員工列表／核准匣。
+  tenantEmployeeStartIdx: index("leave_requests_tenant_employee_start_idx").on(
+    table.tenantId,
+    table.employeeId,
+    table.startAt,
+  ),
+  tenantKindStatusStartIdx: index("leave_requests_tenant_kind_status_start_idx").on(
+    table.tenantId,
+    table.kind,
+    table.status,
+    table.startAt,
+  ),
 }))

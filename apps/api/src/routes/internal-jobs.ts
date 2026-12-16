@@ -53,6 +53,8 @@ const dateRe = /^\d{4}-\d{2}-\d{2}$/
 
 const dailySettleSchema = z.object({
   date: z.string().regex(dateRe).optional(),
+  /** 只結算這一個租戶（worker 逐租戶各一個 job；失敗回 500 讓該租戶的 job 自己重試）。 */
+  tenantId: z.string().uuid().optional(),
 })
 
 const deliverNotificationsSchema = z.object({
@@ -139,13 +141,18 @@ internalJobsRouter.post(
     }
 
     const date = parsed.data.date ?? taipeiDateDaysAgo(1)
+    const onlyTenantId = parsed.data.tenantId
     try {
-      const { data: tenants, error } = await supabaseAdmin
-        .from("tenants")
-        .select("id")
-        .eq("status", "active")
+      let query = supabaseAdmin.from("tenants").select("id").eq("status", "active")
+      if (onlyTenantId) query = query.eq("id", onlyTenantId)
+      const { data: tenants, error } = await query
       if (error) {
         next(new Error(`POST /internal/attendance/daily-settle (tenants): ${error.message}`))
+        return
+      }
+      if (onlyTenantId && (tenants ?? []).length === 0) {
+        // 租戶已停用或不存在：不是錯誤，回 200 讓 worker 不要重試。
+        res.status(200).json({ date, tenantId: onlyTenantId, tenants: 0, settled: 0, failed: 0, results: [], skipped: "tenant_not_active" })
         return
       }
 
@@ -164,13 +171,50 @@ internalJobsRouter.post(
         }
       }
 
-      res.status(200).json({
+      const failed = results.filter((item) => !item.ok).length
+      // 單一租戶模式失敗回 500：worker 的 job 會帶 attempts 重試，且只影響這一個租戶。
+      res.status(onlyTenantId && failed > 0 ? 500 : 200).json({
         date,
+        ...(onlyTenantId ? { tenantId: onlyTenantId } : {}),
         tenants: results.length,
         settled: results.reduce((sum, item) => sum + (item.ok ? item.settled : 0), 0),
-        failed: results.filter((item) => !item.ok).length,
+        failed,
         results,
       })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/**
+ * POST /internal/attendance/daily-settle/plan {date?} — worker 的每日結算扇出：
+ * 回 `{ date, tenantIds }`，worker 再對每個租戶各發一個 job 打
+ * `/internal/attendance/daily-settle {date, tenantId}`。這樣每個 request 只結算一個租戶
+ * （不會一次跑全部撞 60 秒上限），單一租戶失敗只重試它自己。日期在這裡定一次，重試沿用同一天。
+ */
+internalJobsRouter.post(
+  "/internal/attendance/daily-settle/plan",
+  async (req: Request, res: Response, next: NextFunction) => {
+    if (!requireInternalToken(req, res)) return
+    if (!requireInternalJobsEnabled(res)) return
+    const parsed = dailySettleSchema.pick({ date: true }).safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    const date = parsed.data.date ?? taipeiDateDaysAgo(1)
+    try {
+      const { data: tenants, error } = await supabaseAdmin
+        .from("tenants")
+        .select("id")
+        .eq("status", "active")
+        .order("id")
+      if (error) {
+        next(new Error(`POST /internal/attendance/daily-settle/plan (tenants): ${error.message}`))
+        return
+      }
+      res.status(200).json({ date, tenantIds: (tenants ?? []).map((t) => t.id as string) })
     } catch (err) {
       next(err)
     }

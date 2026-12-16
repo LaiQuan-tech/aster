@@ -12,6 +12,7 @@
  */
 import { similarNameConflict, similarNameErrorText, similarNamePrompt } from "./vendor-name-binding"
 import { apiFetch, apiDownload } from "./api-client"
+import { TAIPEI_TZ, todayKey } from "./ess-format"
 import { conflictMessageOf } from "./invoiced-ack"
 import type { ProjectRegisterCells } from "./project-register"
 import type {
@@ -1346,17 +1347,10 @@ export function getReceivables(status: "open" | "all" = "open", state: Receivabl
 }
 
 /**
- * 本地「今天」，取瀏覽器本地日期（非 UTC）。`_sections/shared.tsx` 的 `todayKey()`
- * 用 `toISOString().slice(0,10)`，UTC+8 時區下每天 00:00–08:00 會少算一天
- * （例如台灣時間 09-15 凌晨 3 點，UTC 還是 09-14）。那支不在 B5 授權範圍內不能改，
- * 這裡單獨提供一個算對的版本給 computeReceivableState 用，才不會把「今天剛到期」
- * 誤判成「還沒到」，把已經逾期一天的東西畫成沒逾期的顏色。
+ * 今天（台北日界）。給 computeReceivableState 用；不可用 UTC 切片，否則台北 00:00–08:00
+ * 會少算一天，把已經逾期一天的東西畫成沒逾期的顏色。
  */
-export function localTodayKey(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
+export const localTodayKey = (): string => todayKey(TAIPEI_TZ)
 
 /**
  * 入帳金額一律填**未稅**（2026-10-11）：專案收入、年度總表、集團總覽都以未稅計；有人把銀行入帳的含稅金額填進來，
@@ -1396,7 +1390,7 @@ export function isFullyReceived(input: { receivedOn: string | null; receivedAmou
  *   • 部分入帳（有入帳日但實收 < 有效金額）不算 received，維持 billed／invoiced／overdue
  *     的判斷，逾期起算日不變；`receivedAmount`／`effectiveAmount` 沒帶時相容舊呼叫
  *     （有入帳日即 received）。
- * `today` 請傳 `localTodayKey()`，不要傳 shared.tsx 的 `todayKey()`（見上方註解）。
+ * `today` 請傳 `localTodayKey()`（台北日界，見上方註解）。
  */
 export function computeReceivableState(input: {
   billedOn: string | null

@@ -138,6 +138,9 @@ export function fmtDateSpan(startIso: string, endIso?: string | null, tz?: strin
   return `${fmtDateWithWeekday(sd)}～ ${fmtDateWithWeekday(ed)}`;
 }
 
+/** 公司所在時區：後台表單的「今天」預設值一律用台北日界（不是 UTC、也不看瀏覽器時區）。 */
+export const TAIPEI_TZ = "Asia/Taipei";
+
 /** 今天（指定時區）的 dateKey；`now` 可注入以利測試。 */
 export function todayKey(tz?: string, now: Date | number | string = new Date()): string {
   const d = toDate(now) ?? new Date();

@@ -280,8 +280,7 @@ export function BillingsCard({
               // API 有回 state 就用 API 的（後端依租戶逾期基準＋收足規則算好）；沒有才在前端算，
               // 前端版固定 'billed' 基準，並帶實收／有效金額讓部分入帳不被當成已收
               // （見 computeReceivableState 註解）。
-              // today 用 localTodayKey()，不是這檔案原本的 todayKey()——後者取 UTC 日期，
-              // 在 UTC+8 每天凌晨會少算一天，會把「逾期一天」誤判成「還沒逾期」。
+              // today 用 localTodayKey()（台北日界）。
               const rowState =
                 saved?.state ??
                 computeReceivableState({

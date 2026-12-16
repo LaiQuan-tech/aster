@@ -38,14 +38,12 @@ import { getMeCached } from "@/lib/ess-state";
 import type { ApiError } from "@/lib/api-client";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
+import { TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 import { employeeOptionsOf } from "@/lib/employee-combobox";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { columnHasData, hasValue } from "@/lib/visible-columns";
 function fmtMoney(n: number | null | undefined): string {
   return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
-function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 /**
@@ -71,7 +69,7 @@ export default function DisbursementDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [payOpen, setPayOpen] = useState(false);
-  const [payOn, setPayOn] = useState(todayKey());
+  const [payOn, setPayOn] = useState(() => todayKey(TAIPEI_TZ));
   /** HR 跳過簽核直接付款：勾了才送 forceReason。 */
   const [forcePay, setForcePay] = useState(false);
   const [forceReason, setForceReason] = useState("");

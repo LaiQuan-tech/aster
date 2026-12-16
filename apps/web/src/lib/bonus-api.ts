@@ -5,6 +5,7 @@
  */
 import { apiFetch, apiDownload } from "./api-client"
 import { formatMoney } from "@/lib/money"
+import { TAIPEI_TZ, todayKey as essTodayKey } from "@/lib/ess-format"
 
 /* ---------------------------------------------------------------- 基本型別 -- */
 /** 2026-10-26 起：草稿 →（HR）送審 →（老闆）核准 → 發放。 */
@@ -418,14 +419,8 @@ export function humanizeBonusError(err: unknown, fallback: string): string {
   return msg
 }
 
-/** 今天（瀏覽器本地）'YYYY-MM-DD'。 */
-export function todayKey(): string {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, "0")
-  const day = String(d.getDate()).padStart(2, "0")
-  return `${y}-${m}-${day}`
-}
+/** 今天（台北）'YYYY-MM-DD'。 */
+export const todayKey = (): string => essTodayKey(TAIPEI_TZ)
 
 /** 預設期別標籤：基準日所在年-季，如 2026-08-15 → "2026-Q3"。 */
 export function defaultBonusLabel(dateKey: string): string {
