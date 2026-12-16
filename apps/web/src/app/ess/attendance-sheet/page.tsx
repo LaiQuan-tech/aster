@@ -6,7 +6,8 @@ import { MonthPicker } from "@/components/MonthPicker";
 import { EssExcelSheetTable } from "@/components/EssExcelSheetTable";
 import { MyAttendanceStatementCard } from "@/components/MyAttendanceStatementCard";
 import { Button, Card, InlineError, Pill, type PillTone } from "@/components/ess-ui";
-import { useEssState } from "@/lib/ess-state";
+import { peekMeCached, useEssState } from "@/lib/ess-state";
+import { canSkipReviewList } from "@/lib/review-list-gate";
 import { getRequests, type LeaveRequest } from "@/lib/ess-api";
 import { todayKey } from "@/lib/ess-format";
 import { findNoPunchDates, isRequestsForbidden, noPunchSummary } from "@/lib/sheet-no-punch";
@@ -83,6 +84,12 @@ export default function AttendanceSheetPage() {
 
   useEffect(() => {
     let active = true;
+    // /me 明確說不是任何部門主管 → 後端 scope=mine 必定只回本人（頁面又濾掉本人）→ 不必打（lib/review-list-gate.ts）。
+    // /me 還沒回來或拿不到 → 照常抓。AuthGate 在畫頁面前已等過 /me，這裡同步讀快取即可。
+    if (canSkipReviewList(peekMeCached())) {
+      setPending([]);
+      return;
+    }
     // scope=mine：HR／會計在員工端也只列本人＋所管部門的月表（不再列全公司、誤核到別人的）。
     listAttendanceSheets({ period, status: "submitted", scope: "mine" })
       .then((res) => {
