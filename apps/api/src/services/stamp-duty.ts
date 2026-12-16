@@ -42,10 +42,6 @@ export const DEFAULT_STAMP_DUTY_RATE = 0.001
  */
 export const DEFAULT_LOOKBACK_YEARS = 7
 
-export function isDocType(v: string): v is DocType {
-  return (DOC_TYPES as readonly string[]).includes(v)
-}
-
 /**
  * 依規則判定本件是否應由我方貼花。
  *

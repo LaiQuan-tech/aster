@@ -20,7 +20,7 @@
  * 對照表與 diff 都是純函式（可直接單元測試）；檔案末端另有唯一一處 IO：
  * 讀租戶 `features.formParameters`，讓審核判斷與附件上限只有一份讀法。
  */
-import { supabaseAdmin } from "../lib/supabase.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /** 設定頁 FIELD_OPTIONS 的 value（順序一致）。 */
 export const PROFILE_SECTIONS = [
@@ -226,11 +226,7 @@ export interface FormParameters {
 }
 
 export async function loadFormParameters(tenantId: string): Promise<FormParameters> {
-  const { data, error } = await supabaseAdmin
-    .from("tenants")
-    .select("features")
-    .eq("id", tenantId)
-    .maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`loadFormParameters: ${error.message}`)
   const raw = ((data?.features as Record<string, unknown> | null) ?? {}).formParameters
   const fp = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>

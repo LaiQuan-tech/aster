@@ -12,6 +12,7 @@ import {
 } from "../services/payroll-inputs.js"
 import { writeAuditLog } from "../services/audit.js"
 import { insertRuleConfigVersion } from "../services/rule-config-version.js"
+import { forgetRuleConfigRows } from "../services/payroll-inputs.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 
 export const ruleConfigRouter = Router()
@@ -278,6 +279,8 @@ ruleConfigRouter.put(
         return
       }
       const { row: inserted, current } = attempt
+      // 已寫入新版：本請求之後若再讀規則（loadRuleConfigFor），不能吃到寫入前的請求內 memo。
+      forgetRuleConfigRows(tenantId)
 
       // Deactivate every other row for this tenant now that the new one exists
       // (exclude the row we just inserted — belt-and-braces, it's already the

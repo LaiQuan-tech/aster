@@ -1,4 +1,4 @@
-import { isValidTaiwanTaxId, TAX_ID_RE } from "./tax-id.js"
+import { isValidTaiwanTaxId, TAX_ID_RE } from "../src/services/tax-id.js"
 
 /**
  * 客供商名冊資料搬遷（2026-10-27，packages/db 0076 之後）——純函式，不碰 DB、不讀檔。

@@ -3,10 +3,10 @@ import {
   cellToString, headerKey, isCredentialText, looksLikeLoginUrl, normalizeTaxId, planRosterMigration, planToSql,
   rebuildNote, sheetToRows, summarizePlan,
   type DbClientRow, type DbVendorRow, type ExcelRosterRow,
-} from "../services/roster-excel-migration.js"
+} from "./roster-excel-migration.js"
 
 /**
- * 客供商名冊搬遷（services/roster-excel-migration.ts）的對應邏輯。純函式、不碰 DB。
+ * 客供商名冊搬遷（apps/api/scripts/roster-excel-migration.ts）的對應邏輯。純函式、不碰 DB。
  * ⚠️ 全部是明顯的假資料（repo 是公開的）；統編用通過檢查碼的假號碼。
  */
 const T = "11111111-1111-4111-8111-111111111111"

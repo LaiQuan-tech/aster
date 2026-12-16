@@ -93,10 +93,10 @@ describe("複製專案 — 副委託不帶舊的廠商名稱錯配（2026-11-16�
     ])
   })
 
-  it("名冊批次查（不逐列查）：id 查一次＋同名比對分頁讀完（第五輪，含讀到空頁共 2 次）", async () => {
+  it("名冊批次查（不逐列查）：id 查一次＋同名比對分頁讀完（第五輪；2026-12 起不足一頁就停，共 1 次）", async () => {
     fake.db.project_subcontracts = [sub({ vendor_id: V_A, vendor_name: "x" }), sub({ vendor_id: V_A, vendor_name: "y" }), sub({ vendor_id: null, vendor_name: "z" })]
     await duplicate()
-    expect(fake.reads.filter((t) => t === "vendors")).toHaveLength(3)
+    expect(fake.reads.filter((t) => t === "vendors")).toHaveLength(2)
     // 全部都是登錄廠商 → 不必查同名
     fake.reads.length = 0
     fake.db.project_subcontracts = [sub({ vendor_id: V_A, vendor_name: "x" }), sub({ vendor_id: V_A, vendor_name: "y" })]

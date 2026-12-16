@@ -7,6 +7,7 @@ import { applyHeaderStyle, workbookToBuffer } from "../lib/xlsx/index.js"
 import { leaveDeductRate } from "./settlement.js"
 import { writeAuditLog } from "./audit.js"
 import { assertPeriodOpen, assertRequestsOpen } from "./period-lock.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * B8 假單人資月底核銷 — 第二階段。
@@ -535,7 +536,7 @@ export async function leaveSettlementWorkbookBuffer(
  * 的 zod schema）。未設定或非 true 一律視為 false（維持現行「只 warn 不擋」）。
  */
 export async function tenantBlocksApproveOnUnsettledLeave(tenantId: string): Promise<boolean> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`tenantBlocksApproveOnUnsettledLeave: ${error.message}`)
   const attendanceFeature = ((data?.features as Record<string, unknown> | null)?.attendance ?? null) as
     | { blockApproveOnUnsettledLeave?: unknown }

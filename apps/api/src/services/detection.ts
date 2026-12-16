@@ -36,8 +36,6 @@ import { managerOfEmployee } from "../middleware/scope.js"
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/
 
-// 勞基法 §32:單月延長工時上限 46 小時 = 2760 分鐘.
-export const MONTHLY_OT_CAP_MINUTES = 46 * 60
 // 連續遲到達此天數即預警.
 const CONSECUTIVE_LATE_THRESHOLD = 3
 // 區間內缺卡達此天數即預警.

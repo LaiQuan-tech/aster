@@ -322,7 +322,7 @@ async function fetchAllRows<T>(
   context: string,
   build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
 ): Promise<T[]> {
-  // 委派共用 helper：依實際回傳列數推進、空頁才停（max-rows 小於 1000 也不會提早停）。
+  // 委派共用 helper：回傳不足一頁就停（lib/select-all-pages.ts）。
   return selectAllPages<T>(build, context)
 }
 

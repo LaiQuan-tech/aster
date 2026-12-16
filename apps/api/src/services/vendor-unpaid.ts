@@ -59,19 +59,6 @@ export async function vendorHasUnpaidInstallments(tenantId: string, vendorId: st
   return unpaid.size > 0
 }
 
-/** 這些副委託中仍有未付期款的 id（定義同上；副委託改綁用）。 */
-export async function subcontractsWithUnpaidInstallments(tenantId: string, subcontractIds: string[], label: string): Promise<Set<string>> {
-  if (subcontractIds.length === 0) return new Set()
-  const { data: subs, error } = await supabaseAdmin
-    .from("project_subcontracts")
-    .select("id, project_id")
-    .eq("tenant_id", tenantId)
-    .in("id", subcontractIds)
-    .is("deleted_at", null)
-  if (error) throw new Error(`${label} (load subcontracts): ${error.message}`)
-  return unpaidSubcontractIds(tenantId, (subs ?? []) as Array<{ id: string; project_id: string | null }>, label)
-}
-
 /** 該廠商是否有未作廢未匯款（draft／pending_approval／approved）的放款單。 */
 export async function vendorHasOpenDisbursements(tenantId: string, vendorId: string, label: string): Promise<boolean> {
   const { data: open, error } = await supabaseAdmin

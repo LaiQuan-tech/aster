@@ -3,6 +3,7 @@ vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase
 import { unacknowledgedErrorsForPeriod } from "../services/attendance-sheets.js"
 import { loadLateReportsForPeriod } from "../services/late-reports.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
 
 /** 薪資閘門（未說明的 error 級異常）與全勤豁免（遲到說明）超過 PostgREST max-rows 也要一列不漏（2026-10-27）。 */
 const N = 45
@@ -33,9 +34,11 @@ describe("薪資閘門／遲到說明分頁", () => {
     it(`max-rows=${maxRows}：月底異常與每筆遲到說明都讀得到`, async () => {
       seed()
       fake.limits.maxRows = maxRows
+      setPageSizeForTests(maxRows ?? undefined)
       const errs = await unacknowledgedErrorsForPeriod(TENANT_ID, "2026-10", Array.from({ length: N }, (_, i) => empId(i)))
       const late = await loadLateReportsForPeriod(TENANT_ID, "2026-10")
       fake.limits.maxRows = null
+      setPageSizeForTests()
       expect(errs).toHaveLength(N)
       expect(Array.from(late.values()).reduce((s, l) => s + l.length, 0)).toBe(N * 31)
     })

@@ -606,11 +606,11 @@ describe("GET /group-overview — 查詢量與分頁", () => {
     await getOverview()
     const count = (table: string) => fake.reads.filter((t) => t === table).length
     expect(count("companies")).toBe(1)
-    // 分頁 helper 讀到空頁才停：有資料的查詢＝資料頁＋1 次空頁，空結果＝1 次（數字與公司家數無關）
+    // 分頁 helper 回傳不足一頁就停：每條查詢 1 次（數字與公司家數無關）
     const billingReads = count("project_billings")
     const disbReads = count("disbursements")
-    expect(billingReads).toBe(5) // 該年入帳、該年開票、沒有入帳日的金額三條（前兩條有資料各多 1 次空頁）
-    expect(disbReads).toBe(2)
+    expect(billingReads).toBe(3) // 該年入帳、該年開票、沒有入帳日的金額三條
+    expect(disbReads).toBe(1)
     expect(count("projects")).toBe(1)
     expect(count("clients")).toBe(1)
     expect(count("vendors")).toBe(1)
@@ -632,7 +632,7 @@ describe("GET /group-overview — 查詢量與分頁", () => {
     fake.reads.length = 0
     const body = await getOverview()
     expect(company(body, CO_A).expense).toBe(23_050)
-    expect(fake.reads.filter((t) => t === "disbursements")).toHaveLength(4) // 1000＋1000＋305＋空頁（讀到空頁才停）
+    expect(fake.reads.filter((t) => t === "disbursements")).toHaveLength(3) // 1000＋1000＋305（不足一頁就停）
   })
 
   it("入帳期別超過 1000 筆同樣分頁，且同一期同時在「入帳」與「開票」兩條查詢裡只算一次", async () => {

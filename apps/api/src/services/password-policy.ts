@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * HR 配發初始密碼的租戶政策（tenants.features.accounts.allowWeakInitialPassword，
@@ -43,7 +44,7 @@ export function allowWeakInitialPasswordFrom(features: unknown): boolean {
 
 /** 該租戶是否允許 HR 配發簡單初始密碼（每次即時讀 DB，不快取：後台勾選要立刻生效）。 */
 export async function allowWeakInitialPassword(tenantId: string): Promise<boolean> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`allowWeakInitialPassword: ${error.message}`)
   return allowWeakInitialPasswordFrom(data?.features)
 }

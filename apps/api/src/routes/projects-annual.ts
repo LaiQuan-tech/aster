@@ -10,6 +10,7 @@ import { financeProjectIds } from "../services/project-scope.js"
 import { parseYearParam, overdueDays, receivableState, compareReceivables, type OverdueBasis } from "../services/project-money.js"
 import { buildAnnualTable, buildReceivables, loadP3Settings } from "../services/project-application-store.js"
 import { annualFilename, annualWorkbookBuffer } from "../lib/xlsx/projects-annual.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 export const projectsAnnualRouter = Router()
 
@@ -200,7 +201,7 @@ const RECEIVABLE_STATE_FILTERS = ["all", "unbilled", "billed", "invoiced", "over
 
 /** B5：租戶的逾期起算基準，沒設定就是 'billed'（見 project-money.overdueDays 的說明）。 */
 async function loadOverdueBasis(tenantId: string): Promise<OverdueBasis> {
-  const { data } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data } = await readTenantFeatures(tenantId)
   const features = (data?.features ?? null) as { receivable?: { overdueBasis?: string } } | null
   return features?.receivable?.overdueBasis === "invoiced" ? "invoiced" : "billed"
 }

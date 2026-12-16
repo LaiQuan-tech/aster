@@ -27,6 +27,7 @@ import {
   worklogScope,
   type WorklogScope,
 } from "../services/worklog-store.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 工作日誌＋每週工作計畫＋面談紀錄（2026-12-07，migration 0123；契約見工作日誌 API 契約）。
@@ -71,7 +72,7 @@ async function prepare(req: Request, res: Response): Promise<Ctx | null> {
     res.status(403).json({ error: "not_an_employee" })
     return null
   }
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`worklogs (tenant): ${error.message}`)
   if (!isWorklogModuleEnabled((data?.features as Record<string, unknown> | null) ?? null)) {
     res.status(403).json({ error: "module_disabled", module: "worklog" })

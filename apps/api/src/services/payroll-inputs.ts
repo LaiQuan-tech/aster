@@ -12,6 +12,7 @@ import {
   type SalaryStructure,
 } from "@hr/rules"
 import { fetchAllPages } from "../lib/select-all-pages.js"
+import { forgetRequestMemo, requestMemo } from "../lib/request-context.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
@@ -284,6 +285,33 @@ export interface RuleConfigResult {
 }
 
 /**
+ * 該租戶全部規則版本的原始列。**同一個請求只查一次**（lib/request-context.ts requestMemo）：一次打卡、一次月表
+ * 重算會為不同月份／不同步驟呼叫 loadRuleConfigFor 好幾次，讀的都是同一張表。只做請求內 memo、不跨請求——
+ * HR 改了規則，下一個請求一定讀到新版；同一請求內寫了 rule_configs 要呼叫 forgetRuleConfigRows。
+ * 選版（pickRuleConfigVersion）與解析（parseRuleConfig）每次照舊做，結果與沒有 memo 時完全相同。
+ */
+function loadRuleConfigRows(
+  tenantId: string,
+): Promise<{ data: unknown[] | null; error: { message: string } | null }> {
+  return requestMemo(
+    `ruleConfigRows|${tenantId}`,
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from("rule_configs")
+        .select("config, version, effective_from")
+        .eq("tenant_id", tenantId)
+      return { data: (data as unknown[] | null) ?? null, error }
+    },
+    (res) => !res.error,
+  )
+}
+
+/** 本請求內改寫了 rule_configs（PUT /rule-config）→ 丟掉請求內 memo，之後同一請求再讀會重新查。 */
+export function forgetRuleConfigRows(tenantId: string): void {
+  forgetRequestMemo(`ruleConfigRows|${tenantId}`)
+}
+
+/**
  * `period`（'YYYY-MM'）當時生效的規則版本。
  *
  * ⚠️ 這裡**故意不篩 `active = true`**：PUT /rule-config 每存一次新版就把該租戶
@@ -300,10 +328,7 @@ export async function loadRuleConfigFor(
   tenantId: string,
   period: string,
 ): Promise<RuleConfigResult> {
-  const { data, error } = await supabaseAdmin
-    .from("rule_configs")
-    .select("config, version, effective_from")
-    .eq("tenant_id", tenantId)
+  const { data, error } = await loadRuleConfigRows(tenantId)
   if (error) throw new Error(`loadRuleConfigFor: ${error.message}`)
   const rows = ((data ?? []) as Array<{
     config: unknown
@@ -320,7 +345,8 @@ export async function loadRuleConfigFor(
   if (!picked) return { rules: DEFAULT_RULE_CONFIG, version: 0, effectiveFrom: null, isDefault: true }
   try {
     return {
-      rules: picked.config ? parseRuleConfig(picked.config) : DEFAULT_RULE_CONFIG,
+      // 複本再解析：原始列在請求內 memo 共用，不能讓解析結果與別次呼叫共用同一個巢狀物件。
+      rules: picked.config ? parseRuleConfig(structuredClone(picked.config)) : DEFAULT_RULE_CONFIG,
       version: picked.version,
       effectiveFrom: picked.effectiveFrom,
       isDefault: !picked.config,

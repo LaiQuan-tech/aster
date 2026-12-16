@@ -108,14 +108,6 @@ export function hasInvisibleNameChars(name: string | null | undefined): boolean 
 
 export const INVISIBLE_NAME_MESSAGE = "名稱含有不可見字元，請重新輸入"
 
-/** 名稱含私用區字元（\p{Co}）→ true。2026-11-17 起只供查詢，不再拒收（造字姓名可登錄；比對時加跳脫）。 */
-export function hasPrivateUseChars(name: string | null | undefined): boolean {
-  if (name == null) return false
-  return /\p{Co}/u.test(String(name))
-}
-
-export const PRIVATE_USE_NAME_MESSAGE = "名稱含有無法辨識的特殊字元（私用區字元），請重新輸入"
-
 const SUFFIXES_WITH_PUNCT = [
   "股份有限公司", "有限公司", "(股)", "(株)", "株式会社", "企業社", "工作室", "公司",
   "co.,ltd.", "co.,ltd", "co.ltd.", "co.ltd", "ltd.", "ltd", "limited.", "limited",

@@ -15,6 +15,7 @@ import { writeAuditLog } from "./audit.js"
 import { PERIOD_RE, assertPeriodOpen, findClosedPeriods } from "./period-lock.js"
 import { bossNotificationRecipients, isBossOrPlatformAdmin } from "../lib/boss.js"
 import { fetchAllPages } from "../lib/select-all-pages.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 遲到說明（late_reports，2026-10-11 業主拍板）。
@@ -94,7 +95,7 @@ export function lateReportMessage(input: { name: string; punchHm: string; lateMi
 
 /** 老闆＝tenants.features.approval.fallbackApproverEmpId（沒設 → null）。 */
 export async function loadBossEmpId(tenantId: string): Promise<string | null> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`late-reports (boss): ${error.message}`)
   const approval = ((data?.features as Record<string, unknown> | null)?.approval ?? null) as
     | { fallbackApproverEmpId?: unknown }

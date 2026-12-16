@@ -1,11 +1,10 @@
-import { actorRoleOf } from "../lib/actor-status.js"
+import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
 
 export const kpiReviewsRouter = Router()
 
@@ -38,24 +37,6 @@ const listQuery = z.object({
   // 沒帶就是舊行為（HR 全租戶；後台靠這個）。
   scope: z.enum(["mine"]).optional(),
 })
-
-/** Resolve the caller's own employee row (id + role) in this tenant, or null. */
-async function resolveSelf(
-  tenantId: string,
-  userId: string,
-): Promise<{ id: string; role: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`kpi resolve self: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
 
 function isHrRole(role: string | undefined): boolean {
   return !!role && HR_ROLES.includes(role)

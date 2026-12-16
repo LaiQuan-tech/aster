@@ -87,9 +87,9 @@ describe("GET /expenses attachment_count", () => {
     fake.db.expense_claim_attachments = fake.db.expense_claims.map((c) => att(c.id as string))
     fake.reads.length = 0
     await get("/expenses?period=2026-11", "user-hr")
-    // 60 張單（各 1 個附件）與 3 張單讀附件表的次數相同：一頁有資料＋一頁空頁收尾
+    // 60 張單（各 1 個附件）與 3 張單讀附件表的次數相同：一頁不足就停
     expect(fake.reads.filter((t) => t === "expense_claim_attachments").length).toBe(fewClaims)
-    expect(fewClaims).toBe(2)
+    expect(fewClaims).toBe(1)
   })
 
   it("單批附件超過 PostgREST max-rows（1000）仍全部算到（.range() 分頁撈完）", async () => {

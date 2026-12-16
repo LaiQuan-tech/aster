@@ -5,6 +5,7 @@ import { weekdayOfKey, type DateKey } from "../lib/tz.js"
 import { asWeekday, normalizeEmployeeFeatures, type EmployeeFeatures } from "./employee-features.js"
 import { employeesHavePersonalSettings } from "./employee-shifts.js"
 import { EMPTY_SPECIAL_INDEX, loadSpecialDayIndex, type SpecialDayHit, type SpecialDayIndex } from "./special-leave-days.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 日別判定（2026-10-17 一例一休）——settleAttendance、打卡遲到判斷、月表 facts、缺卡掃描、跨日打卡判斷共用。
@@ -39,11 +40,6 @@ export function parseDayType(v: unknown): DayType | null {
 /** 字串 → DayType；不認得（含 null）→ workday（attendance_days.day_type 讀回來用）。純函式。 */
 export function asDayTypeOrWorkday(v: unknown): DayType {
   return parseDayType(v) ?? "workday"
-}
-
-/** 非工作日（例假、休息日、國定假日）。純函式。 */
-export function isOffDay(dayType: DayType): boolean {
-  return dayType !== "workday"
 }
 
 /** 週休設定：哪一天是例假、哪一天是休息日（0＝週日…6＝週六）。 */
@@ -148,7 +144,7 @@ export async function loadCalendarEntries(tenantId: string, from: DateKey, to: D
 
 /** 公司週休設定（tenants.features.attendance）；讀不到租戶 → 預設（週日例假、週六休息日）。 */
 export async function loadTenantWeekendPolicy(tenantId: string): Promise<WeekendPolicy> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`loadTenantWeekendPolicy: ${error.message}`)
   return tenantWeekendPolicy((data as { features?: unknown } | null)?.features)
 }

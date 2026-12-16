@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabase.js"
 import { actorIsInactive } from "./actor-status.js"
+import { readTenantFeatures } from "./tenant-features.js"
 
 /**
  * 「老闆」身分的共用判準（2026-10-27 業主：以後平台管理員就是老闆）。
@@ -96,7 +97,7 @@ export async function activeEmpIdsAmong(tenantId: string, empIds: ReadonlyArray<
 
 /** 租戶設定的老闆（features.approval.fallbackApproverEmpId，小寫）；沒設定回 null。不檢查在職。 */
 export async function loadConfiguredBossEmpId(tenantId: string): Promise<string | null> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`boss (tenant): ${error.message}`)
   const approval = ((data?.features as Record<string, unknown> | null | undefined)?.approval ?? null) as
     | { fallbackApproverEmpId?: unknown }

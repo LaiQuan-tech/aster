@@ -1,4 +1,4 @@
-import { actorRoleOf } from "../lib/actor-status.js"
+import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "../services/employee-features.js"
 import { z } from "zod"
@@ -13,7 +13,6 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
 import { writeAuditLog } from "../services/audit.js"
 import { webUrl } from "../services/auth-invite.js"
 import {
@@ -115,24 +114,6 @@ function monthBounds(period: string): { first: string; nextFirst: string } {
   const nm = m === 12 ? 1 : m + 1
   const nextFirst = `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-01`
   return { first, nextFirst }
-}
-
-// Resolve the caller's own employee row (id + role) in this tenant, or null.
-async function resolveSelf(
-  tenantId: string,
-  userId: string,
-): Promise<{ id: string; role: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`resolve self employee: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
 }
 
 function isHrRole(role: string | undefined): boolean {

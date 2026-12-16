@@ -10,6 +10,7 @@ import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { buildBossSummary } from "../services/boss-summary.js"
 import { loadGroupOverviewAccess } from "../services/financial-visibility.js"
 import { logger } from "../lib/logger.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 export const dashboardRouter = Router()
 
@@ -145,7 +146,7 @@ dashboardRouter.get(
       const [self, tz, tenant] = await Promise.all([
         resolveSelf(tenantId, userId),
         getTenantTimezone(tenantId),
-        supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle(),
+        readTenantFeatures(tenantId),
       ])
       if (!self) {
         res.status(403).json({ error: "forbidden" })

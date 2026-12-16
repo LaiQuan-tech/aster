@@ -28,6 +28,7 @@ import { localDateKey } from "../lib/tz.js"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { isInactiveActor } from "../lib/actor-status.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 純函式：日期歸月
@@ -408,7 +409,7 @@ export function sameEmployeeSet(a: readonly string[], b: readonly string[]): boo
 }
 
 export async function loadPeriodUnlockPolicy(tenantId: string): Promise<PeriodUnlockPolicy> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`period-lock (unlock policy): ${error.message}`)
   return unlockPolicyOf((data as { features?: unknown } | null)?.features)
 }

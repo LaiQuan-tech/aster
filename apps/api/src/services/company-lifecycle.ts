@@ -61,7 +61,7 @@ export const COMPANY_USAGE_SOURCES: readonly UsageSource[] = [
 ]
 
 /**
- * PostgREST max-rows＝1000，單次 select 超過會被「靜默」截斷（不是 error）。用 lib/select-all-pages 分頁撈到空頁為止——
+ * PostgREST max-rows＝1000，單次 select 超過會被「靜默」截斷（不是 error）。用 lib/select-all-pages 分頁撈到最後一頁為止——
  * 不分頁的話，某間公司有 1000+ 筆時，後面公司的列會整批被擠出第一頁，被誤判成「沒被用過」。
  */
 /** `.in()` 的 URL 有長度上限，公司 id 分批帶。 */

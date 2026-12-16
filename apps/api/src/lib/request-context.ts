@@ -26,6 +26,11 @@ export interface RequestContext {
   /** 本請求解出、但已非在職的呼叫者 employee id（小寫；lib/actor-status.ts）。 */
   inactiveActorEmpIds?: string[]
   route?: string | (() => string | undefined)
+  /**
+   * 請求內 memo（只活在本請求；跨請求不共用——HR 改設定後下一個請求一定讀到新值）。
+   * key 由呼叫端自訂前綴（例如 `caller|<tenant>|<user>`、`tenantFeatures|<tenant>`、`ruleConfigRows|<tenant>`）。
+   */
+  memo?: Map<string, Promise<unknown>>
 }
 
 export interface ResolvedRequestContext {
@@ -64,4 +69,38 @@ export function getRequestContext(): ResolvedRequestContext | undefined {
     route = undefined
   }
   return { actorEmpId: store.actorEmpId, route: route || undefined, inactiveActorEmpIds: store.inactiveActorEmpIds }
+}
+
+/**
+ * 同一個請求內同一個 key 只載入一次（AsyncLocalStorage store 上的 memo）。
+ *
+ * - 沒有請求情境（cron、單元測試直接呼叫）→ 每次都直接呼叫 `load()`，行為與沒有 memo 時完全相同。
+ * - `load()` 丟錯，或 `keep(result)` 回 false（例如 PostgREST 回了 error）→ 不留在 memo，下一次呼叫重新載入，
+ *   與沒有 memo 時一樣（暫時性錯誤不會黏住整個請求）。
+ * - 只做**請求內**快取，不跨請求：設定被改掉後，下一個請求一定讀到新值。
+ */
+export function requestMemo<T>(key: string, load: () => Promise<T>, keep: (value: T) => boolean = () => true): Promise<T> {
+  const store = storage.getStore()
+  if (!store) return load()
+  const memo = (store.memo ??= new Map<string, Promise<unknown>>())
+  const hit = memo.get(key) as Promise<T> | undefined
+  if (hit) return hit
+  const pending = load()
+  memo.set(key, pending)
+  pending.then(
+    (value) => {
+      if (!keep(value) && memo.get(key) === pending) memo.delete(key)
+    },
+    () => {
+      if (memo.get(key) === pending) memo.delete(key)
+    },
+  )
+  return pending
+}
+
+/** 本請求內改寫了資料（例如 PUT 租戶設定）→ 丟掉 key 以 `prefix` 開頭的 memo，之後同一請求再讀會重新查。 */
+export function forgetRequestMemo(prefix: string): void {
+  const memo = storage.getStore()?.memo
+  if (!memo) return
+  for (const key of [...memo.keys()]) if (key.startsWith(prefix)) memo.delete(key)
 }

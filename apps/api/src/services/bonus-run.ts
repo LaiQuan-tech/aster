@@ -46,13 +46,6 @@ import { DEFAULT_VAT_RATE, round0 } from "./project-money.js"
 export const BONUS_RUN_STATUSES = ["draft", "pending_approval", "approved", "paid"] as const
 export type BonusRunStatus = (typeof BONUS_RUN_STATUSES)[number]
 
-export const BONUS_RUN_STATUS_LABEL: Record<BonusRunStatus, string> = {
-  draft: "草稿",
-  pending_approval: "送審中",
-  approved: "已核准",
-  paid: "已發放",
-}
-
 /* ──────────────────────────────────────────────────────────────────
  * 核准狀態機（#7，2026-10-26）——純函式；IO 在 bonus-run-store.ts
  *
@@ -472,16 +465,6 @@ export function entitledCumulativeOf(
   }
   if (shareAmount === null) return 0
   return round0(shareAmount * receivedPct)
-}
-
-export function effectiveBonusPoolOf(
-  contractTotal: number | null,
-  bonusRatePct: number | null,
-  legacyBonusPool: number | null,
-): number | null {
-  if (bonusRatePct === null) return legacyBonusPool
-  if (contractTotal === null || !(contractTotal > 0)) return null
-  return round0(contractTotal * bonusRatePct / 100)
 }
 
 function pct4(n: number): number {

@@ -528,13 +528,31 @@ describe("驗收第二輪（B2／S1／S2／S3／S4／N1／N2）", () => {
   })
 
   it("N2 沒有特殊假日的一般結算不跑殘留清理（不多查一次 attendance_days 的 anomaly）", async () => {
-    await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY }) // 暖身（schema-compat 探測有快取）
-    const before = fake.reads.length
-    await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY })
-    const adReads = fake.reads.slice(before).filter((t) => t === "attendance_days").length
-    const mid = fake.reads.length
-    await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY, specialCleanup: true })
-    expect(fake.reads.slice(mid).filter((t) => t === "attendance_days").length).toBeGreaterThan(adReads)
+    // 記下 attendance_days 每次 select 的欄位：殘留清理那條會讀整窗的 anomaly。
+    // （2026-12 起分頁不再多讀空頁，單看讀取次數分不出來，改看實際查了哪些欄位。）
+    const selects: string[] = []
+    const origFrom = fake.from
+    const spy = vi.spyOn(fake, "from").mockImplementation((table: string) => {
+      const builder = origFrom(table)
+      if (table === "attendance_days") {
+        const select = builder.select.bind(builder)
+        builder.select = ((cols?: string, ...rest: unknown[]) => {
+          selects.push(String(cols ?? "*"))
+          return (select as (...a: unknown[]) => unknown)(cols, ...rest)
+        }) as typeof builder.select
+      }
+      return builder
+    })
+    try {
+      await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY }) // 暖身（schema-compat 探測有快取）
+      selects.length = 0
+      await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY })
+      expect(selects.some((c) => c.includes("anomaly"))).toBe(false)
+      await settleAttendance({ tenantId: TENANT_ID, from: DAY, to: DAY, specialCleanup: true })
+      expect(selects.some((c) => c.includes("anomaly"))).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 

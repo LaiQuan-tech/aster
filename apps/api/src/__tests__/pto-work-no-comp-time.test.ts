@@ -12,6 +12,7 @@ import { isFullDayPto } from "../services/pto-work-day.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { zonedTimeToUtc } from "../lib/tz.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
 
 /**
  * 特休出勤日一律付現金、不轉補休（2026-12-15；勞基法 §39 特休日出勤給工資，§32-1 補休只適用延長工時與休息日）。
@@ -743,8 +744,10 @@ describe("W1 對帳讀資料分頁（PostgREST max-rows 截斷）", () => {
     for (const id of ["r-n1", "r-n2", "r-n3", "r-pay"]) await approve(id)
     expect(["r-n1", "r-n2", "r-n3"].map(netHours)).toEqual([2, 2, 2])
     fake.limits.maxRows = 1
+    setPageSizeForTests(1)
     await settle("2026-09-07", "2026-09-09", EMP)
     fake.limits.maxRows = null
+    setPageSizeForTests()
     expect(["r-n1", "r-n2", "r-n3"].map(netHours)).toEqual([0, 0, 0])
     expect(ledgerFor("r-pay")).toHaveLength(0)
     expect(fake.orFilters.some((f) => String(JSON.stringify(f)).includes("payout.neq.pay"))).toBe(true)
@@ -802,8 +805,10 @@ describe("核准路徑讀資料分頁（loadWorkSpans／otCompTargetHours）", (
     await settle()
     expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
     fake.limits.maxRows = 1
+    setPageSizeForTests(1)
     await approve("r-ot-x")
     fake.limits.maxRows = null
+    setPageSizeForTests()
     expect(netHours("r-ot-x")).toBe(2)
     await settle()
     expect(netHours("r-ot-x")).toBe(2)

@@ -42,6 +42,7 @@
  */
 import { supabaseAdmin } from "../lib/supabase.js"
 import { managerChainOfEmployee } from "../middleware/scope.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 export type ApprovalFlowMode = "manager" | "list" | "manager_hr"
 
@@ -392,11 +393,7 @@ export async function loadChainCandidates(tenantId: string, employeeId: string, 
   const listMode = !!flow && flow.mode === "list" && flow.approverEmpIds.length > 0
   const managerEmpIds = listMode ? [] : await activeAmong(tenantId, await managerChainOfEmployee(tenantId, employeeId))
 
-  const { data: tenant, error: tenantErr } = await supabaseAdmin
-    .from("tenants")
-    .select("features")
-    .eq("id", tenantId)
-    .maybeSingle()
+  const { data: tenant, error: tenantErr } = await readTenantFeatures(tenantId)
   if (tenantErr) throw new Error(`approval-chain (tenant): ${tenantErr.message}`)
   const approvalFeature = ((tenant?.features as Record<string, unknown> | null)?.approval ?? null) as
     | { fallbackApproverEmpId?: unknown }

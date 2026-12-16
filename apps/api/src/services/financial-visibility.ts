@@ -1,8 +1,7 @@
-import type { SelfEmployee } from "../middleware/scope.js"
+import { loadCallerRow, type SelfEmployee } from "../middleware/scope.js"
 import { loadEmployeeFeatures, type EmployeeFeatures } from "./employee-features.js"
 import { loadProjectBossEmpId } from "./project-scope.js"
 import { isBossOrPlatformAdmin, isPlatformAdminRole } from "../lib/boss.js"
-import { supabaseAdmin } from "../lib/supabase.js"
 
 /**
  * 集團財務可見性（業主 2026-10-26：老闆與一般 HR 分開）。
@@ -77,14 +76,12 @@ export function canSeeGroupOverview(self: { role?: string | null; status?: strin
   return !!self && isPlatformAdminRole(self.role) && self.status === "active"
 }
 
-/** 載入版：用登入者 user id 讀自己的 role／status（resolveSelf 不帶 status）。查不到員工列 → false；查詢錯誤往上丟。 */
+/**
+ * 載入版：用登入者 user id 讀自己的 role／status（原始 status：缺值不算在職）。查不到員工列 → false；查詢錯誤往上丟。
+ * 走 middleware/scope.ts loadCallerRow：同一請求內與 requireFinance／resolveSelf 共用同一次查詢。
+ */
 export async function loadGroupOverviewAccess(tenantId: string, userId: string): Promise<boolean> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
+  const { data, error } = await loadCallerRow(tenantId, userId)
   if (error) throw new Error(`group overview access: ${error.message}`)
-  return canSeeGroupOverview(data as { role?: string | null; status?: string | null } | null)
+  return canSeeGroupOverview(data)
 }

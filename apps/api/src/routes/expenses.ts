@@ -1,4 +1,3 @@
-import { actorRoleOf } from "../lib/actor-status.js"
 import crypto from "node:crypto"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
@@ -6,13 +5,12 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin, requireFinance } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
-import { isFinanceRole } from "../middleware/scope.js"
+import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
 import { writeAuditLog } from "../services/audit.js"
 import { catalogCode } from "../services/catalog-code.js"
 import { tripNotApprovedHint } from "../services/expense-binding.js"
 import { summariseClaimsForSettlement } from "../services/payroll-claims.js"
-import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
+import { assertPeriodOpen } from "../services/period-lock.js"
 import { claimSchema, createExpenseClaim, periodIsSettled } from "../services/expense-claims.js"
 import { withAttachmentCounts } from "../services/expense-attachment-counts.js"
 
@@ -70,24 +68,6 @@ const CLAIM_COLS =
  * 月結時管理者核的是「這批有沒有問題」——`GET /expense-settlements/:period/review`
  * 就是讓那一次審得有意義的清單。
  */
-
-async function resolveSelf(
-  tenantId: string,
-  userId?: string,
-): Promise<{ id: string; role: string } | null> {
-  if (!userId) return null
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`expenses resolve self: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
 
 /**
  * 管理端視角（W4，2026-09-23）：HR／平台管理員**＋會計**。業主決策 3 明訂會計

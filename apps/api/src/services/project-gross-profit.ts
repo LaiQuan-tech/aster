@@ -130,7 +130,7 @@ async function fetchAll<T>(
   context: string,
   build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
 ): Promise<T[]> {
-  // 委派共用 helper：依實際回傳列數推進、空頁才停（max-rows 小於 1000 也不會提早停）。
+  // 委派共用 helper：回傳不足一頁就停（lib/select-all-pages.ts）。
   return selectAllPages<T>(build, context)
 }
 
@@ -251,9 +251,4 @@ export async function loadGrossProfitInput(
     }
   }
   return { billings, allocations, subcontractPayments }
-}
-
-export async function loadProjectGrossProfit(tenantId: string, projectIds: readonly string[], asOf: string): Promise<Map<string, ProjectGrossProfit>> {
-  const input = await loadGrossProfitInput(tenantId, projectIds, asOf)
-  return summarizeProjectGrossProfit(projectIds, input)
 }

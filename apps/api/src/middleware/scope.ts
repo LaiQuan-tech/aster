@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
+import { requestMemo, setActor } from "../lib/request-context.js"
 import { departmentsHaveManagerList } from "../lib/schema-compat.js"
 import { actorIsInactive, actorRoleOf, isActiveStatus } from "../lib/actor-status.js"
 
@@ -33,31 +33,71 @@ export function isFinanceRole(role: string | null | undefined): boolean {
   return !!role && FINANCE_ROLES.includes(role)
 }
 
-export function isAccountantRole(role: string | null | undefined): boolean {
-  return role === "accountant"
+/** 呼叫者自己的 employees 列（原始值：role 是 DB 上的角色、status 未正規化）。 */
+export interface CallerRow {
+  id: string
+  role: string | null
+  status: string | null
+  dept_id: string | null
+  employment_type: string | null
+}
+
+/**
+ * 讀呼叫者自己的 employees 列（`tenant_id` + `user_id`）。**同一個請求只查一次**（lib/request-context.ts
+ * requestMemo）：requireRole／requireHrAdmin／requireFinance、ESS 分頁守門、resolveSelf、loadGroupOverviewAccess
+ * 共用同一份結果——以前一個後台請求會為同一列查 2–3 次。只在請求內共用、不跨請求：停用／改角色在下一個請求
+ * 立即生效（與以前相同）。查詢錯誤不留在 memo（下一次呼叫重查）。
+ *
+ * 回傳 PostgREST 形狀 `{ data, error }`，各呼叫端照原本的錯誤處理（requireRole → 403、resolveSelf → 丟錯）。
+ */
+export function loadCallerRow(
+  tenantId: string,
+  userId: string,
+): Promise<{ data: CallerRow | null; error: { message: string; code?: string } | null }> {
+  return requestMemo(
+    `caller|${tenantId}|${userId}`,
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from("employees")
+        .select("id, role, dept_id, status, employment_type")
+        .eq("tenant_id", tenantId)
+        .eq("user_id", userId)
+        .maybeSingle()
+      if (error) return { data: null, error }
+      if (!data) return { data: null, error: null }
+      const r = data as Record<string, unknown>
+      return {
+        data: {
+          id: r.id as string,
+          role: (r.role as string | null | undefined) ?? null,
+          status: (r.status as string | null | undefined) ?? null,
+          dept_id: (r.dept_id as string | null | undefined) ?? null,
+          employment_type: (r.employment_type as string | null | undefined) ?? null,
+        },
+        error: null,
+      }
+    },
+    (res) => !res.error,
+  )
 }
 
 /**
  * 由 (tenantId, userId) 解出呼叫者的 employee {id, role, deptId, active}；查無回 null。
  * role 是**有效角色**：非在職帳號降成 'employee'（仍可看自己的 ESS 資料），並在本請求標記為非在職
  * （老闆／簽核人判斷會擋，見 lib/actor-status.ts）。
+ * 底層走 loadCallerRow（同一請求只查一次）；以前各 route 的私有 resolveSelf 複本都已收斂到這一支。
  */
-export async function resolveSelf(tenantId: string, userId: string): Promise<SelfEmployee | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, dept_id, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
+export async function resolveSelf(tenantId: string, userId: string | null | undefined): Promise<SelfEmployee | null> {
+  if (!userId) return null
+  const { data, error } = await loadCallerRow(tenantId, userId)
   if (error) throw new Error(`resolveSelf: ${error.message}`)
   if (!data) return null
-  setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  const status = (data.status as string | null | undefined) ?? null
+  setActor(data.id) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
   return {
-    id: data.id as string,
-    role: actorRoleOf(data.id as string, data.role as string, status),
-    deptId: (data.dept_id as string | null) ?? null,
-    active: isActiveStatus(status),
+    id: data.id,
+    role: actorRoleOf(data.id, data.role, data.status),
+    deptId: data.dept_id,
+    active: isActiveStatus(data.status),
   }
 }
 

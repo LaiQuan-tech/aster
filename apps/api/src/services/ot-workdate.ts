@@ -65,11 +65,6 @@ export function allocateOtToWorkDates(
   return out.filter(([, m]) => m > 0)
 }
 
-/** 這張單的分配中「非特休出勤日」的分鐘（轉補休的部分；特休出勤日那段付現）。結算 flags 與補休帳目標值同一口徑。 */
-export function nonPtoCompMinutes(alloc: ReadonlyArray<[string, number]>, isPto: (date: string) => boolean): number {
-  return alloc.reduce((acc, [d, m]) => acc + (isPto(d) ? 0 : m), 0)
-}
-
 /**
  * 讀某位員工在 [startIso, endIso) 前後各一天的打卡，配對成打卡段（核准入帳、補休對帳用；結算本身已有，直接傳）。
  * 讀不到 → 空陣列（allocateOtToWorkDates 退回「開始時間的本地日」）。

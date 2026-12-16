@@ -1,11 +1,10 @@
-import { actorRoleOf } from "../lib/actor-status.js"
+import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
 import { addDaysKey } from "../lib/tz.js"
 import {
   AnnualLeaveError,
@@ -74,24 +73,6 @@ const BASE_COLS =
   "id, tenant_id, employee_id, leave_type_id, year, entitled, used, deferred, created_at, updated_at"
 /** 期間欄是 migration 0050 才加的；未套的庫要退回舊欄位清單，否則 PostgREST 直接 500。 */
 const PERIOD_COLS = `${BASE_COLS}, period_start, period_end, source, note`
-
-// Resolve the caller's own employee row (id + role) in this tenant, or null.
-async function resolveSelf(
-  tenantId: string,
-  userId: string,
-): Promise<{ id: string; role: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`resolve self employee: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
 
 function isHrRole(role: string | undefined): boolean {
   return !!role && ["hr_admin", "platform_admin"].includes(role)

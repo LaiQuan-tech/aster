@@ -63,7 +63,7 @@ import { lateReportLockedReason, loadLateReportLocks, type LateReportRow } from 
  *   • 本月放款支出：disbursements status=paid、匯款日落在本月的 amount 合計與張數（＝GET /disbursements/summary 的 monthTotal）。
  */
 
-/** PostgREST max-rows＝1000：可能超過的查詢一律分頁（lib/select-all-pages：依實際列數推進、讀到空頁才停）。 */
+/** PostgREST max-rows＝1000：可能超過的查詢一律分頁（lib/select-all-pages：回傳不足一頁就停）。 */
 
 /* ──────────────────────────────────────────────────────────────────
  * 角色裁切

@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express"
-import { supabaseAdmin } from "../lib/supabase.js"
+import { loadCallerRow } from "./scope.js"
 import { setActor } from "../lib/request-context.js"
 import { actorRoleOf } from "../lib/actor-status.js"
 
@@ -21,12 +21,8 @@ export function requireRole(roles: string[]) {
       return
     }
 
-    const { data, error } = await supabaseAdmin
-      .from("employees")
-      .select("id, role, status")
-      .eq("tenant_id", tenantId)
-      .eq("user_id", userId)
-      .maybeSingle()
+    // 同一請求只查一次：handler 之後的 resolveSelf 等共用這一份（middleware/scope.ts loadCallerRow）。
+    const { data, error } = await loadCallerRow(tenantId, userId)
 
     if (error || !data) {
       res.status(403).json({ error: "forbidden" })
@@ -34,10 +30,10 @@ export function requireRole(roles: string[]) {
     }
 
     // 稽核：記下呼叫者，之後本請求所有 DB 寫入都由 trigger 記 actor（lib/request-context.ts）。
-    setActor(data.id as string)
+    setActor(data.id)
 
     // 有效角色：非在職（status ≠ 'active'）一律當 employee（lib/actor-status.ts）——停用／離職帳號不得行使管理權限。
-    if (!roles.includes(actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status))) {
+    if (!roles.includes(actorRoleOf(data.id, data.role, data.status))) {
       res.status(403).json({ error: "forbidden" })
       return
     }
@@ -46,7 +42,6 @@ export function requireRole(roles: string[]) {
   }
 }
 
-export const requirePlatformAdmin = requireRole(["platform_admin"])
 export const requireHrAdmin = requireRole(["hr_admin", "platform_admin"])
 /**
  * 財務層（W4，2026-09-22 業主決策 3）：HR／平台管理員＋會計（employees.role='accountant'）。

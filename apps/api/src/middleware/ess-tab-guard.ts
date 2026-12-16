@@ -1,8 +1,7 @@
 import { effectiveRole } from "../lib/actor-status.js"
 import type { Request, Response, NextFunction } from "express"
-import { getUserFromToken } from "../lib/supabase.js"
-import { supabaseAdmin } from "../lib/supabase.js"
-import { isFinanceRole, isHrRole } from "./scope.js"
+import { getUserFromToken, supabaseAdmin } from "../lib/supabase.js"
+import { isFinanceRole, isHrRole, loadCallerRow } from "./scope.js"
 
 /**
  * ESS 分頁限縮的 **API 層**守門（M20）。
@@ -25,18 +24,17 @@ import { isFinanceRole, isHrRole } from "./scope.js"
  * 成本
  * ----
  * 本 middleware 掛在 `app.ts` 所有 feature router **之前**，也就是在 `requireAuth`
- * 之前跑，拿不到 `req.auth`，必須自己解 token。為了不讓每個請求都多一次
- * `auth.getUser` 往返：①對照表沒中的路由完全不做 IO；②中了才解，且 token →
- * 身分、租戶 → essTabs 設定各快取 60 秒（同一個人連續操作只會在每分鐘多付一次）。
+ * 之前跑，拿不到 `req.auth`，必須自己解 token。為了不讓每個請求都多付 IO：①對照表沒中的
+ * 路由完全不做 IO；②中了才解：token → 身分走 lib/supabase.ts `getUserFromToken`（與 requireAuth
+ * 共用同一份 30 秒 token 快取，不再另存一份）；員工列走 middleware/scope.ts `loadCallerRow`（請求內 memo，
+ * 之後的 requireRole／resolveSelf 直接共用，等於不多查）；租戶 → essTabs 設定快取 60 秒。
  *
- * `resolveEssTabs` 的邏輯與 `routes/me.ts:11-24` 相同（同一份 features.essTabs 與
- * intern 預設清單）。刻意在這裡重寫一份而不是從 me.ts 匯出：那個檔案屬於別的工作
- * 包，本輪不動它。**兩邊要一起改**——me.ts 決定前端看得到什麼分頁，這裡決定 API
- * 放不放行，不同步就會出現「看得到但打不開」或反過來。
+ * `essTabsFor` 是唯一一份「身分類別 → 分頁清單」邏輯：routes/me.ts（前端看得到什麼分頁）也呼叫它，
+ * 兩邊不會再出現「看得到但打不開」或反過來。
  */
 
 /**
- * intern 沒另外設定時的 ESS 分頁清單（與 routes/me.ts INTERN_DEFAULT_ESS_TABS 同一份）。
+ * intern 沒另外設定時的 ESS 分頁清單（routes/me.ts 也經由 essTabsFor 用這一份；與 web ess-tabs.ts 同步）。
  * 「個人班表」（schedule）2026-10-11 隨班表功能移除；租戶設定裡還存著也只是沒有路由對得上。
  * 「工作日誌」（worklog）2026-12-07 起預設開（業主：打卡要結合工作日誌，實習生也要寫）。
  */
@@ -188,42 +186,12 @@ function fresh<T>(entry: Cached<T> | undefined): entry is Cached<T> {
   return !!entry && Date.now() - entry.at < TTL_MS
 }
 
-/** token → 身分（解不出來就是 null，交給後面的 requireAuth 回 401）。 */
-const identityCache = new Map<string, Cached<{ tenantId: string; role: string; employmentType: string | null; empId?: string } | null>>()
 /** tenantId → tenants.features.essTabs。 */
 const featureCache = new Map<string, Cached<Record<string, unknown> | null>>()
 
-/** 測試用：清掉兩份快取。 */
+/** 測試用：清掉 essTabs 設定快取。 */
 export function resetEssTabGuardCache(): void {
-  identityCache.clear()
   featureCache.clear()
-}
-
-/**
- * 某員工被停用／改角色／改身分類別時清掉他的身分快取（2026-10-27 安全驗收 Info：TTL 60 秒內不必等過期）。
- * 只清本程序的快取——多個 API 執行個體（serverless）各自還是最多 60 秒後失效；這支 middleware 只做「多擋一層」，
- * 真正的權限判斷（requireRole／resolveSelf）每次請求都即時讀 employees.status，不受此快取影響。
- */
-export function forgetEssIdentityOf(tenantId: string, empId: string): void {
-  const id = empId.toLowerCase()
-  for (const [key, entry] of identityCache) {
-    if (entry.value && entry.value.tenantId === tenantId && entry.value.empId === id) identityCache.delete(key)
-  }
-}
-
-/**
- * token 會輪替（Supabase 預設 1 小時），舊 key 沒人再查也不會自己消失 → 長跑的
- * API 程序會慢慢累積。超過上限就把過期的清掉（都還沒過期就整份丟掉重來）。
- */
-const IDENTITY_CACHE_MAX = 500
-
-function pruneIdentityCache(): void {
-  if (identityCache.size <= IDENTITY_CACHE_MAX) return
-  const now = Date.now()
-  for (const [key, entry] of identityCache) {
-    if (now - entry.at >= TTL_MS) identityCache.delete(key)
-  }
-  if (identityCache.size > IDENTITY_CACHE_MAX) identityCache.clear()
 }
 
 async function essTabsCfgOf(tenantId: string): Promise<Record<string, unknown> | null> {
@@ -238,7 +206,7 @@ async function essTabsCfgOf(tenantId: string): Promise<Record<string, unknown> |
 }
 
 /**
- * 純函式：身分類別 → 可用分頁清單（null＝不限縮）。與 routes/me.ts resolveEssTabs 同義。
+ * 純函式：身分類別 → 可用分頁清單（null＝不限縮）。routes/me.ts resolveEssTabs 也用這支。
  */
 export function essTabsFor(cfg: Record<string, unknown> | null, employmentType: string | null): string[] | null {
   if (employmentType && cfg) {
@@ -265,32 +233,22 @@ export async function essTabEnabledFor(tenantId: string, empId: string, tab: str
   return tabs === null || tabs.includes(tab)
 }
 
-async function identityOf(token: string): Promise<{ tenantId: string; role: string; employmentType: string | null; empId?: string } | null> {
-  const hit = identityCache.get(token)
-  if (fresh(hit)) return hit.value
-  let value: { tenantId: string; role: string; employmentType: string | null; empId?: string } | null = null
+/**
+ * token → 呼叫者身分（解不出來就是 null，交給後面的 requireAuth 回 401）。不另存快取：token 驗證走
+ * getUserFromToken 的共用快取，員工列走 loadCallerRow 的請求內 memo（停用／改角色在下一個請求立即生效）。
+ */
+async function identityOf(token: string): Promise<{ tenantId: string; role: string; employmentType: string | null } | null> {
   const user = await getUserFromToken(token)
   const tenantId = user?.appMetadata?.tenant_id
-  if (user && typeof tenantId === "string" && tenantId) {
-    const { data } = await supabaseAdmin
-      .from("employees")
-      .select("id, role, employment_type, status")
-      .eq("tenant_id", tenantId)
-      .eq("user_id", user.userId)
-      .maybeSingle()
-    if (data) {
-      value = {
-        tenantId,
-        // 有效角色：非在職降成 employee（lib/actor-status.ts）。
-        role: effectiveRole((data.role as string | null) ?? "", (data as { status?: string | null }).status),
-        employmentType: (data.employment_type as string | null) ?? null,
-        empId: typeof (data as { id?: unknown }).id === "string" ? ((data as { id: string }).id).toLowerCase() : undefined,
-      }
-    }
+  if (!user || typeof tenantId !== "string" || !tenantId) return null
+  const { data } = await loadCallerRow(tenantId, user.userId)
+  if (!data) return null
+  return {
+    tenantId,
+    // 有效角色：非在職降成 employee（lib/actor-status.ts）。
+    role: effectiveRole(data.role ?? "", data.status),
+    employmentType: data.employment_type,
   }
-  identityCache.set(token, { value, at: Date.now() })
-  pruneIdentityCache()
-  return value
 }
 
 /**

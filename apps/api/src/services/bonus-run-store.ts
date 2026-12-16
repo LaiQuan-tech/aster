@@ -57,6 +57,7 @@ import {
   type SummaryItemInput,
   type SummaryRunInput,
 } from "./bonus-run.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 獎金季發放批次的 IO（bonus_runs／bonus_run_items）。算法在 bonus-run.ts（純函式），
@@ -290,7 +291,7 @@ export function num(v: string | number | null | undefined): number | null {
  * 這個數字會被「靜默」截斷（不是 error，`data` 就是只剩 1000 列）。任何筆數
  * 會隨資料量長大的查詢（跨專案／跨批次彙總，不是單一 run 的明細）都要繞過這
  * 個上限——樣板同 routes/disbursement-reports.ts 的 loadYearPaidDisbursements：
- * 委派 lib/select-all-pages.ts 的 selectAllPages（依實際列數推進、讀到空頁才停）。
+ * 委派 lib/select-all-pages.ts 的 selectAllPages（回傳不足一頁就停）。
  *
  * `build` 必須自己下穩定的 `.order()`（沒有明確排序，跨頁 `.range()` 不保證
  * 涵蓋所有列）＋`.range(from, to)`；這裡只負責分頁迴圈與錯誤訊息前綴
@@ -300,7 +301,7 @@ async function fetchAll<T>(
   build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
   context: string,
 ): Promise<T[]> {
-  // 委派共用 helper：依實際回傳列數推進、空頁才停（max-rows 小於 1000 也不會提早停）。
+  // 委派共用 helper：回傳不足一頁就停（lib/select-all-pages.ts）。
   return selectAllPages<T>(build, context)
 }
 
@@ -422,7 +423,7 @@ type LoadedInputs = {
 
 /** 租戶獎金池口徑：tenants.features.bonus.poolBasis；沒設／讀不到 → tax_inclusive_receipts（Excel 制）。 */
 export async function loadBonusPoolBasis(tenantId: string): Promise<BonusPoolBasis> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`bonus-run loadBonusPoolBasis: ${error.message}`)
   const bonus = ((data?.features as Record<string, unknown> | null)?.bonus ?? null) as { poolBasis?: unknown } | null
   return parseBonusPoolBasis(bonus?.poolBasis)

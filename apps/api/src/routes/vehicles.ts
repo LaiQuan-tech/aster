@@ -5,10 +5,10 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { requireVehiclesModule } from "../middleware/module.js"
-import { managerChainOfEmployee } from "../middleware/scope.js"
+import { managerChainOfEmployee, resolveSelf as resolveScopeSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { setActor } from "../lib/request-context.js"
-import { actorRoleOf, isActiveStatus } from "../lib/actor-status.js"
+import { isActiveStatus } from "../lib/actor-status.js"
 import { approvalStepsHaveCandidates } from "../lib/schema-compat.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { todayKey } from "../lib/tz.js"
@@ -88,13 +88,9 @@ interface Self {
 }
 
 async function resolveSelf(tenantId: string, userId?: string): Promise<Self | null> {
-  if (!userId) return null
-  const { data, error } = await supabaseAdmin.from("employees").select("id, role, status").eq("tenant_id", tenantId).eq("user_id", userId).maybeSingle()
-  if (error) throw new Error(`vehicles resolve self: ${error.message}`)
-  if (!data) return null
-  setActor(data.id as string)
-  const role = actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status)
-  return { id: data.id as string, role, isHr: HR_ROLES.includes(role) }
+  // 共用 middleware/scope.ts 的 resolveSelf（同一請求只查一次、setActor／非在職標記都在那裡）。
+  const self = await resolveScopeSelf(tenantId, userId)
+  return self ? { id: self.id, role: self.role, isHr: HR_ROLES.includes(self.role) } : null
 }
 
 type Handler = (req: Request, res: Response, ctx: { tenantId: string; self: Self }) => Promise<void>

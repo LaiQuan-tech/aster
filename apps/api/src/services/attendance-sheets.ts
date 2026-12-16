@@ -2527,30 +2527,53 @@ export interface ListFilter {
 export async function listSheets(tenantId: string, filter: ListFilter): Promise<SheetListItem[]> {
   if (!periodRe.test(filter.period)) throw new SheetError("invalid_period", 400)
   if (filter.employeeIds && filter.employeeIds.length === 0) return []
-  let query = supabaseAdmin
-    .from("attendance_sheets")
-    .select(SHEET_COLS)
-    .eq("tenant_id", tenantId)
-    .eq("period", filter.period)
-  if (filter.status) query = query.eq("status", filter.status)
-  if (filter.employeeIds) query = query.in("employee_id", filter.employeeIds)
-  const { data, error } = await query
-  if (error) throw wrapDbError("listSheets", error)
-  let sheets = (data ?? []) as unknown as SheetRow[]
+  // 2026-12：月表與每日列都分頁讀完。以前每日列沒分頁：超過約 32 人（×31 天 > 1000 列）就被 PostgREST 靜默截斷，
+  // 後面員工的異常數與加班時數少算；employee_id／sheet_id 清單也分批，免得 URL 過長。
+  const sheetPages = await Promise.all(
+    (filter.employeeIds ? chunk(filter.employeeIds, 200) : [null]).map(async (ids) => {
+      const res = await fetchAllPages<SheetRow>((from, to) => {
+        let query = supabaseAdmin
+          .from("attendance_sheets")
+          .select(SHEET_COLS)
+          .eq("tenant_id", tenantId)
+          .eq("period", filter.period)
+        if (filter.status) query = query.eq("status", filter.status)
+        if (ids) query = query.in("employee_id", ids)
+        return query.order("id", { ascending: true }).range(from, to)
+      }, "listSheets")
+      if (res.error) throw wrapDbError("listSheets", res.error)
+      return res.data
+    }),
+  )
+  let sheets = sheetPages.flat()
   if (sheets.length === 0) return []
 
   const empInfo = await loadEmployeeInfo(tenantId, Array.from(new Set(sheets.map((s) => s.employee_id))))
   if (filter.deptId) sheets = sheets.filter((s) => empInfo.get(s.employee_id)?.deptId === filter.deptId)
   if (sheets.length === 0) return []
 
-  const { data: dayData, error: dayErr } = await supabaseAdmin
-    .from("attendance_sheet_days")
-    .select("sheet_id, anomalies, overtime_minutes_computed, overtime_minutes_override")
-    .eq("tenant_id", tenantId)
-    .in("sheet_id", sheets.map((s) => s.id))
-  if (dayErr) throw wrapDbError("listSheets (days)", dayErr)
+  const dayPages = await Promise.all(
+    chunk(
+      sheets.map((s) => s.id),
+      200,
+    ).map(async (ids) => {
+      const res = await fetchAllPages<unknown>(
+        (from, to) =>
+          supabaseAdmin
+            .from("attendance_sheet_days")
+            .select("id, sheet_id, anomalies, overtime_minutes_computed, overtime_minutes_override")
+            .eq("tenant_id", tenantId)
+            .in("sheet_id", ids)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "listSheets (days)",
+      )
+      if (res.error) throw wrapDbError("listSheets (days)", res.error)
+      return res.data
+    }),
+  )
   const agg = new Map<string, { error: number; warn: number; info: number; ot: number }>()
-  for (const d of (dayData ?? []) as Array<{ sheet_id: string; anomalies: SheetAnomaly[] | null; overtime_minutes_computed: number | null; overtime_minutes_override: number | null }>) {
+  for (const d of dayPages.flat() as Array<{ sheet_id: string; anomalies: SheetAnomaly[] | null; overtime_minutes_computed: number | null; overtime_minutes_override: number | null }>) {
     let a = agg.get(d.sheet_id)
     if (!a) {
       a = { error: 0, warn: 0, info: 0, ot: 0 }

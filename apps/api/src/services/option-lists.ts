@@ -201,7 +201,7 @@ export async function loadOptionItem(tenantId: string, listKey: string, code: st
  * ────────────────────────────────────────────────────────────────── */
 
 /**
- * PostgREST max-rows＝1000，單次 select 超過會被「靜默」截斷（不是 error）。用 lib/select-all-pages 分頁撈到空頁為止——
+ * PostgREST max-rows＝1000，單次 select 超過會被「靜默」截斷（不是 error）。用 lib/select-all-pages 分頁撈到最後一頁為止——
  * 不分頁的話，使用量大的選項會把別的選項的列擠出第一頁，被誤判成「沒被用過」而允許刪除。
  */
 /** `.in()` 的 URL 有長度上限，code 分批帶。 */

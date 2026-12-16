@@ -12,6 +12,7 @@ import { BOSS_SETTING_MESSAGE, bossChanged, canChangeBoss } from "../services/pr
 import { tenantWeekendPolicy, type WeekendPolicy } from "../services/day-type.js"
 import { parseBonusPoolBasis } from "../services/bonus-run.js"
 import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
+import { forgetTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 改了例假／休息日（features.attendance.regularLeaveWeekday／restDayWeekday）→ 既有行事曆是依舊週休產生的，
@@ -412,6 +413,7 @@ tenantRouter.put(
         next(new Error(`PUT /api/tenant/settings: ${error?.message}`))
         return
       }
+      forgetTenantFeatures(tenantId) // 本請求之後再讀租戶設定要讀到新值（lib/tenant-features.ts 請求內 memo）
       if (bossIsChanging) {
         await writeAuditLog({
           tenantId,

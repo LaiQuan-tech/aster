@@ -447,28 +447,64 @@ reportsRouter.get(
       const fromMs = new Date(dayWindowUtc(from, tz).startIso).getTime()
       const toMsExclusive = new Date(dayWindowUtc(to, tz).endIso).getTime()
 
-      const { data: emps, error: empErr } = await supabaseAdmin
-        .from("employees")
-        .select("id, name")
-        .eq("tenant_id", tenantId)
-      if (empErr) {
-        next(new Error(`GET /reports/leave (employees): ${empErr.message}`))
+      // 2026-12：條件推到 DB 端、分頁讀完。以前撈全租戶所有假單（沒有日期條件、沒有分頁）再在記憶體篩，
+      // 假單總數超過 1000 筆後報表就漏資料。兩個條件（窗內建立／期間重疊）各查一次、以 id 去重；
+      // 下面記憶體篩選保留不動，語意與以前完全相同。
+      const fromIso = new Date(fromMs).toISOString()
+      const toIso = new Date(toMsExclusive).toISOString()
+      const leaveCols = "id, employee_id, kind, status, hours, created_at, start_at, end_at"
+      const [empRes, createdRes, overlapRes] = await Promise.all([
+        fetchAllPages<{ id: string; name: string | null }>(
+          (f, t) => supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).order("id", { ascending: true }).range(f, t),
+          "GET /reports/leave (employees)",
+        ),
+        fetchAllPages<LeaveRow & { id: string }>(
+          (f, t) =>
+            supabaseAdmin
+              .from("leave_requests")
+              .select(leaveCols)
+              .eq("tenant_id", tenantId)
+              .gte("created_at", fromIso)
+              .lt("created_at", toIso)
+              .order("created_at", { ascending: true })
+              .order("id", { ascending: true })
+              .range(f, t),
+          "GET /reports/leave (requests created)",
+        ),
+        fetchAllPages<LeaveRow & { id: string }>(
+          (f, t) =>
+            supabaseAdmin
+              .from("leave_requests")
+              .select(leaveCols)
+              .eq("tenant_id", tenantId)
+              .lt("start_at", toIso)
+              .gte("end_at", fromIso)
+              .order("created_at", { ascending: true })
+              .order("id", { ascending: true })
+              .range(f, t),
+          "GET /reports/leave (requests overlapping)",
+        ),
+      ])
+      if (empRes.error) {
+        next(new Error(`GET /reports/leave (employees): ${empRes.error.message}`))
         return
       }
       const nameById = new Map<string, string>()
-      for (const e of emps ?? []) nameById.set(e.id as string, (e.name as string) ?? "")
+      for (const e of empRes.data) nameById.set(e.id, e.name ?? "")
 
-      const { data: reqs, error: lrErr } = await supabaseAdmin
-        .from("leave_requests")
-        .select("employee_id, kind, status, hours, created_at, start_at, end_at")
-        .eq("tenant_id", tenantId)
+      const lrErr = createdRes.error ?? overlapRes.error
       if (lrErr) {
         next(new Error(`GET /reports/leave (requests): ${lrErr.message}`))
         return
       }
+      const byId = new Map<string, LeaveRow & { id: string }>()
+      for (const r of [...(createdRes.data ?? []), ...(overlapRes.data ?? [])]) byId.set(r.id, r)
+      const reqs = [...byId.values()].sort(
+        (x, y) => new Date(x.created_at).getTime() - new Date(y.created_at).getTime() || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+      )
 
       // Keep rows created in-window OR whose [start,end] overlaps the window.
-      const inWindow = ((reqs ?? []) as LeaveRow[]).filter((r) => {
+      const inWindow = (reqs as LeaveRow[]).filter((r) => {
         const created = new Date(r.created_at).getTime()
         const start = new Date(r.start_at).getTime()
         const end = new Date(r.end_at).getTime()

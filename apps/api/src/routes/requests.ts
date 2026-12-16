@@ -1,10 +1,11 @@
-import { actorIsInactive, actorRoleOf, isActiveStatus } from "../lib/actor-status.js"
+import { actorIsInactive } from "../lib/actor-status.js"
+import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
+import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
 import { applyApprovalEffects } from "../services/ledger.js"
 import { validateLeaveRequestHours } from "../services/leave-hours-validate.js"
 import {
@@ -247,28 +248,42 @@ function asRequestRows(data: unknown): RequestListRow[] {
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000"
 
-// Resolve the caller's own employee row (id + role) in this tenant, or null.
-// role 是有效角色；active=false（停用／離職）→ 不得簽核任何關（stepActorStanding）。
-async function resolveSelf(
-  tenantId: string,
-  userId: string,
-): Promise<{ id: string; role: string; active: boolean } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`resolve self employee: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? {
-        id: data.id as string,
-        // 有效角色：非在職降成 employee、且不得簽核（lib/actor-status.ts）。
-        role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status),
-        active: isActiveStatus((data as { status?: string | null }).status),
-      }
-    : null
+/** GET /requests 各分支共用的篩選（租戶、未刪除、?status／?kind／?from／?to）。 */
+interface RequestListFilter {
+  tenantId: string
+  status?: string
+  kind?: string
+  from?: string
+  to?: string
+}
+
+function leaveRequestsSelect(cols: string) {
+  return supabaseAdmin.from("leave_requests").select(cols)
+}
+type LeaveRequestQuery = ReturnType<typeof leaveRequestsSelect>
+
+/**
+ * 分頁讀完 leave_requests（2026-12：以前 GET /requests 各分支都沒帶 range，超過 1000 筆被 PostgREST 靜默截斷）。
+ * 每頁重建一次查詢：`cols` 欄位＋分支自己的條件（`narrow`），這裡補上共用篩選與穩定排序（新的在前、同時間依 id）。
+ */
+function readAllRequests(cols: string, narrow: (q: LeaveRequestQuery) => LeaveRequestQuery, filter: RequestListFilter, label: string) {
+  return fetchAllPages<unknown>((f, t) => {
+    let q = narrow(leaveRequestsSelect(cols)).eq("tenant_id", filter.tenantId).is("deleted_at", null)
+    if (filter.status) q = q.eq("status", filter.status)
+    if (filter.kind) q = q.eq("kind", filter.kind)
+    if (filter.from) q = q.gte("start_at", `${filter.from}T00:00:00.000Z`)
+    if (filter.to) q = q.lte("start_at", `${filter.to}T23:59:59.999Z`)
+    return q.order("created_at", { ascending: false }).order("id", { ascending: false }).range(f, t)
+  }, label)
+}
+
+/** 新的在前（created_at 由新到舊、同時間依 id 由大到小）——與 readAllRequests 的 DB 排序一致。 */
+function sortNewestFirst<T extends { id: string; created_at?: string }>(rows: T[]): T[] {
+  return rows.sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0
+    return tb - ta || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  })
 }
 
 function isHrRole(role: string | undefined): boolean {
@@ -293,11 +308,17 @@ async function approverNamesById(tenantId: string, approverIds: string[]): Promi
  * 「我有份的關卡」：approver_emp_id 是我、或我在 candidate_emp_ids 內（多級簽核的
  * HR 覆核關）。欄位尚未套用（migration 0049）時退回只看 approver_emp_id。
  */
-function myStepsQuery(tenantId: string, empId: string, opts: { pendingOnly?: boolean } = {}) {
+function myStepsQuery(
+  tenantId: string,
+  empId: string,
+  opts: { pendingOnly?: boolean; requestIds?: string[]; range?: [number, number] } = {},
+) {
   return approvalStepsHaveCandidates().then((multi) => {
     let q = supabaseAdmin.from("approval_steps").select("request_id, step_order").eq("tenant_id", tenantId)
     q = multi ? q.or(`approver_emp_id.eq.${empId},candidate_emp_ids.cs.{${empId}}`) : q.eq("approver_emp_id", empId)
     if (opts.pendingOnly) q = q.eq("decision", "pending")
+    if (opts.requestIds) q = q.in("request_id", opts.requestIds)
+    if (opts.range) q = q.order("request_id", { ascending: true }).order("step_order", { ascending: true }).range(opts.range[0], opts.range[1])
     return q
   })
 }
@@ -1174,6 +1195,7 @@ requestsRouter.get(
       return
     }
     const { status, kind, employeeId, from, to, scope, countOnly } = parsed.data
+    const listFilter: RequestListFilter = { tenantId, status, kind, from, to }
 
     try {
       const self = await resolveSelf(tenantId, userId)
@@ -1201,17 +1223,13 @@ requestsRouter.get(
           return
         }
         // 任何角色都釘在自己；沒有員工列 → 不可能的 id → 空陣列（不外洩）。
-        let query = supabaseAdmin
-          .from("leave_requests")
-          .select(await requestCols())
-          .eq("tenant_id", tenantId)
-          .is("deleted_at", null)
-          .eq("employee_id", self?.id ?? NIL_UUID)
-        if (status) query = query.eq("status", status)
-        if (kind) query = query.eq("kind", kind)
-        if (from) query = query.gte("start_at", `${from}T00:00:00.000Z`)
-        if (to) query = query.lte("start_at", `${to}T23:59:59.999Z`)
-        const { data, error } = await query.order("created_at", { ascending: false })
+        const cols = await requestCols()
+        const { data, error } = await readAllRequests(
+          cols,
+          (q) => q.eq("employee_id", self?.id ?? NIL_UUID),
+          listFilter,
+          "GET /requests (mine)",
+        )
         if (error) {
           next(new Error(`GET /requests (mine): ${error.message}`))
           return
@@ -1240,17 +1258,13 @@ requestsRouter.get(
           res.status(200).json({ count: count ?? 0 })
           return
         }
-        let query = supabaseAdmin
-          .from("leave_requests")
-          .select(await requestCols())
-          .eq("tenant_id", tenantId)
-          .is("deleted_at", null)
-        if (status) query = query.eq("status", status)
-        if (kind) query = query.eq("kind", kind)
-        if (employeeId) query = query.eq("employee_id", employeeId)
-        if (from) query = query.gte("start_at", `${from}T00:00:00.000Z`)
-        if (to) query = query.lte("start_at", `${to}T23:59:59.999Z`)
-        const { data, error } = await query.order("created_at", { ascending: false })
+        const cols = await requestCols()
+        const { data, error } = await readAllRequests(
+          cols,
+          (q) => (employeeId ? q.eq("employee_id", employeeId) : q),
+          listFilter,
+          "GET /requests (hr)",
+        )
         if (error) {
           next(new Error(`GET /requests (hr): ${error.message}`))
           return
@@ -1263,25 +1277,43 @@ requestsRouter.get(
       // Non-HR: own requests ∪ requests currently awaiting my approval.
       const selfId = self?.id ?? NIL_UUID
 
-      // (a) Steps where I am the approver or one of the candidates → which requests, at which step.
-      const { data: mySteps, error: stepErr } = await myStepsQuery(tenantId, selfId)
-      if (stepErr) {
-        next(new Error(`GET /requests (steps): ${stepErr.message}`))
-        return
-      }
+      // (a) 只有「pending 且現行關卡是我」的別人的單會可見（isVisible），所以只需要 pending 單上我的關卡。
+      // 2026-12：以前撈我參與過的**所有歷史**關卡、把 id 全塞進 `id.in.(…)`，主管越資深網址越長；現在先在 DB 端
+      // 篩出 pending 單，再只查這些單上我的關卡（分批、分頁讀完）。可見性判斷（isVisible）完全不變。
       const stepByRequest = new Map<string, Set<number>>()
-      for (const s of mySteps ?? []) {
-        const set = stepByRequest.get(s.request_id) ?? new Set<number>()
-        set.add(s.step_order as number)
-        stepByRequest.set(s.request_id, set)
+      if (!status || status === "pending") {
+        const { data: pendRows, error: pendErr } = await readAllRequests(
+          "id, created_at",
+          (q) => q.eq("status", "pending"),
+          listFilter,
+          "GET /requests (pending ids)",
+        )
+        if (pendErr) {
+          next(new Error(`GET /requests (steps): ${pendErr.message}`))
+          return
+        }
+        const pendingIds = (pendRows as Array<{ id: string }>).map((r) => r.id)
+        const stepPages = await Promise.all(
+          chunk(pendingIds, 200).map((ids) =>
+            fetchAllPages<{ request_id: string; step_order: number }>(
+              (f, t) => myStepsQuery(tenantId, selfId, { requestIds: ids, range: [f, t] }),
+              "GET /requests (steps)",
+            ),
+          ),
+        )
+        for (const page of stepPages) {
+          if (page.error) {
+            next(new Error(`GET /requests (steps): ${page.error.message}`))
+            return
+          }
+          for (const s of page.data) {
+            const set = stepByRequest.get(s.request_id) ?? new Set<number>()
+            set.add(s.step_order as number)
+            stepByRequest.set(s.request_id, set)
+          }
+        }
       }
-
-      // (b) Pull my own requests + any request I have a step on, then filter.
       const candidateIds = Array.from(stepByRequest.keys())
-      const orParts = [`employee_id.eq.${selfId}`]
-      if (candidateIds.length > 0) {
-        orParts.push(`id.in.(${candidateIds.join(",")})`)
-      }
 
       // Keep: my own requests, OR a pending request where my step == current_step.
       // 這個判斷跨了兩份資料（DB 篩不出「current_step 剛好等於我的關卡」），countOnly
@@ -1294,38 +1326,34 @@ requestsRouter.get(
         return !!myStepOrders && myStepOrders.has(r.current_step)
       }
 
+      // (b) 我自己的單 ∪ 我有關卡的 pending 單（各自分頁讀完、以 id 去重，新的在前）。
+      const loadOwnAndCandidates = async (cols: string): Promise<{ data: unknown[]; error: null } | { data: null; error: { message: string } }> => {
+        const parts = await Promise.all([
+          readAllRequests(cols, (q) => q.eq("employee_id", selfId), listFilter, "GET /requests (self)"),
+          ...chunk(candidateIds, 200).map((ids) =>
+            readAllRequests(cols, (q) => q.in("id", ids), listFilter, "GET /requests (self)"),
+          ),
+        ])
+        const byId = new Map<string, { id: string; created_at?: string }>()
+        for (const part of parts) {
+          if (part.error) return { data: null, error: part.error }
+          for (const r of part.data as Array<{ id: string; created_at?: string }>) byId.set(r.id, r)
+        }
+        return { data: sortNewestFirst([...byId.values()]), error: null }
+      }
+
       if (countOnly) {
-        let cq = supabaseAdmin
-          .from("leave_requests")
-          .select("id, employee_id, status, current_step")
-          .eq("tenant_id", tenantId)
-          .is("deleted_at", null)
-          .or(orParts.join(","))
-        if (status) cq = cq.eq("status", status)
-        if (kind) cq = cq.eq("kind", kind)
-        if (from) cq = cq.gte("start_at", `${from}T00:00:00.000Z`)
-        if (to) cq = cq.lte("start_at", `${to}T23:59:59.999Z`)
-        const { data: rows, error } = await cq
+        const { data: rows, error } = await loadOwnAndCandidates("id, employee_id, status, current_step, created_at")
         if (error) {
           next(new Error(`GET /requests (self count): ${error.message}`))
           return
         }
-        const minimalRows = (rows ?? []) as unknown as Array<{ id: string; employee_id: string; status: string; current_step: number }>
+        const minimalRows = rows as unknown as Array<{ id: string; employee_id: string; status: string; current_step: number }>
         res.status(200).json({ count: minimalRows.filter(isVisible).length })
         return
       }
 
-      let query = supabaseAdmin
-        .from("leave_requests")
-        .select(await requestCols())
-        .eq("tenant_id", tenantId)
-        .is("deleted_at", null)
-        .or(orParts.join(","))
-      if (status) query = query.eq("status", status)
-      if (kind) query = query.eq("kind", kind)
-      if (from) query = query.gte("start_at", `${from}T00:00:00.000Z`)
-      if (to) query = query.lte("start_at", `${to}T23:59:59.999Z`)
-      const { data, error } = await query.order("created_at", { ascending: false })
+      const { data, error } = await loadOwnAndCandidates(await requestCols())
       if (error) {
         next(new Error(`GET /requests (self): ${error.message}`))
         return

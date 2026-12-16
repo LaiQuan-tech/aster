@@ -433,10 +433,6 @@ export function compareReceivables<T extends ReceivableSortKey>(a: T, b: T): num
 
 export const ROC_OFFSET = 1911
 
-export function rocYear(adYear: number): number {
-  return adYear - ROC_OFFSET
-}
-
 /** 'YYYY-MM-DD' → 'yyy.m.d'（老闆總表上的日期寫法，不補零）。 */
 export function rocDate(dateKey: string | null | undefined): string | null {
   if (!dateKey) return null

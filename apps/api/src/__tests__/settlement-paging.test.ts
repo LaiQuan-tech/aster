@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
-import { fetchAllPages, MAX_PAGES, selectAllPages } from "../lib/select-all-pages.js"
+import { fetchAllPages, MAX_PAGES, selectAllPages, setPageSizeForTests } from "../lib/select-all-pages.js"
 import { computeAttendanceRows, settleAttendance } from "../services/settlement.js"
 import { loadShiftResolver } from "../services/employee-shifts.js"
 import { zonedTimeToUtc } from "../lib/tz.js"
@@ -68,18 +68,23 @@ describe("lib/select-all-pages", () => {
     return Promise.resolve({ data: rows, error: null })
   }
 
-  it("超過 1000 列（max-rows=1000）：全部讀到，讀到空頁才停", async () => {
+  it("超過 1000 列（max-rows=1000）：全部讀到，最後一頁不足一頁就停（不再多讀空頁）", async () => {
     const calls: Array<[number, number]> = []
     const rows = await selectAllPages<{ i: number }>(makeBuild(2500, 1000, calls), "t")
     expect(rows.map((r) => r.i)).toEqual(Array.from({ length: 2500 }, (_, i) => i))
-    expect(calls).toEqual([[0, 999], [1000, 1999], [2000, 2999], [2500, 3499]])
+    expect(calls).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
   })
 
-  it("伺服器 max-rows=500（小於 PAGE_SIZE）：依實際列數推進 offset，不提早停", async () => {
+  it("頁大小與 max-rows 一致（測試把兩者都設成 500）：依頁推進、讀全", async () => {
     const calls: Array<[number, number]> = []
-    const rows = await selectAllPages<{ i: number }>(makeBuild(1750, 500, calls), "t")
-    expect(rows.map((r) => r.i)).toEqual(Array.from({ length: 1750 }, (_, i) => i))
-    expect(calls.map((c) => c[0])).toEqual([0, 500, 1000, 1500, 1750])
+    setPageSizeForTests(500)
+    try {
+      const rows = await selectAllPages<{ i: number }>(makeBuild(1750, 500, calls), "t")
+      expect(rows.map((r) => r.i)).toEqual(Array.from({ length: 1750 }, (_, i) => i))
+      expect(calls.map((c) => c[0])).toEqual([0, 500, 1000, 1500])
+    } finally {
+      setPageSizeForTests()
+    }
   })
 
   it("剛好 1000 列：多讀一次空頁後停", async () => {
@@ -98,8 +103,14 @@ describe("lib/select-all-pages", () => {
 
   it("超過分頁上限：丟錯（不無限迴圈、不靜默截斷）", async () => {
     let calls = 0
+    // 每頁都回整頁（頁大小 1）→ 永遠不會「不足一頁」，靠分頁上限停。
     const build = () => (calls++, Promise.resolve({ data: [{ x: 1 }], error: null }))
-    await expect(selectAllPages(build, "loop")).rejects.toThrow(/超過分頁上限/)
+    setPageSizeForTests(1)
+    try {
+      await expect(selectAllPages(build, "loop")).rejects.toThrow(/超過分頁上限/)
+    } finally {
+      setPageSizeForTests()
+    }
     expect(calls).toBe(MAX_PAGES)
   })
 })
@@ -110,14 +121,17 @@ describe("出勤結算分頁（fake max-rows）", () => {
   async function settleWith(maxRows: number | null) {
     seed()
     fake.limits.maxRows = maxRows
+    setPageSizeForTests(maxRows ?? undefined)
     const res = await settleAttendance({ tenantId: TENANT_ID, from: "2026-09-01", to: "2026-09-30" })
     fake.limits.maxRows = null
+    setPageSizeForTests()
     return { res, rows: sortRows(fake.db.attendance_days ?? []) }
   }
 
   it("loadShiftResolver：1350 筆排班在 max-rows=1000 與 500 下一筆不漏", async () => {
     for (const maxRows of [1000, 500]) {
       fake.limits.maxRows = maxRows
+      setPageSizeForTests(maxRows ?? undefined)
       const resolver = await loadShiftResolver({ tenantId: TENANT_ID, from: "2026-09-01", to: "2026-09-30" })
       expect(resolver.scheduledKeys(), `maxRows=${maxRows}`).toHaveLength(N_EMP * 30)
       expect(resolver.scheduleOf(empId(N_EMP - 1), "2026-09-30")).toBeTruthy()
@@ -128,6 +142,7 @@ describe("出勤結算分頁（fake max-rows）", () => {
     for (const maxRows of [1000, 500]) {
       seed()
       fake.limits.maxRows = maxRows
+      setPageSizeForTests(maxRows ?? undefined)
       const { rows } = await computeAttendanceRows({ tenantId: TENANT_ID, from: "2026-09-01", to: "2026-09-30" })
       expect(rows, `maxRows=${maxRows}`).toHaveLength(N_EMP * 30)
       const last = rows.find((r) => r.employee_id === empId(N_EMP - 1) && r.work_date === "2026-09-27")

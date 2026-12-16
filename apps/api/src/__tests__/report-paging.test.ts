@@ -10,10 +10,11 @@ import { loadOptionUsage, findOptionList } from "../services/option-lists.js"
 import { contractLinkedDocumentIds } from "../services/knowledge-store.js"
 import { loadCompanyUsage } from "../services/company-lifecycle.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
 
 /**
  * 報表分頁（2026-10-27）：PostgREST max-rows 靜默截斷。每個改用 lib/select-all-pages 的報表查詢，
- * 在 max-rows=1000 與 500（伺服器上限小於頁大小）下都要讀全，且結果與不截斷（maxRows=null）完全相同。
+ * 在 max-rows=1000 與 500（測試把頁大小一併設成 500，見 setPageSizeForTests）下都要讀全，且結果與不截斷（maxRows=null）完全相同。
  */
 const N = 2345
 const pad = (i: number) => String(i).padStart(12, "0")
@@ -22,16 +23,19 @@ const uuid = (p: string, i: number) => `${p}-0000-4000-8000-${pad(i)}`
 async function compare<T>(seed: () => void, run: () => Promise<T>, check?: (r: T) => void) {
   seed()
   fake.limits.maxRows = null
+  setPageSizeForTests()
   const full = await run()
   check?.(full)
   for (const maxRows of [1000, 500]) {
     seed()
     fake.limits.maxRows = maxRows
+    setPageSizeForTests(maxRows ?? undefined)
     try {
       const got = await run()
       expect(got).toEqual(full)
     } finally {
       fake.limits.maxRows = null
+      setPageSizeForTests()
     }
   }
 }

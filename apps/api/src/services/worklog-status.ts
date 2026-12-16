@@ -10,6 +10,7 @@ import { worklogTablesExist } from "../lib/schema-compat.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, dayWindowUtc, localDateKey, todayKey, weekdayOfKey, type DateKey } from "../lib/tz.js"
 import { fetchAllPages } from "../lib/select-all-pages.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 工作日誌／每週計畫的狀態與打卡提示（2026-12-07，migration 0123）。
@@ -133,7 +134,7 @@ export function pickWorklogPrompt(input: Parameters<typeof pickWorklogPrompts>[0
 
 /** 模組開關（程式預設開）＋資料表都在。 */
 export async function worklogEnabled(tenantId: string): Promise<boolean> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`worklog (tenant features): ${error.message}`)
   if (!isWorklogModuleEnabled((data?.features as Record<string, unknown> | null) ?? null)) return false
   return worklogTablesExist()

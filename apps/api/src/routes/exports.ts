@@ -1,12 +1,9 @@
-import { actorRoleOf } from "../lib/actor-status.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
-import { isFinanceRole, isHrRole } from "../middleware/scope.js"
-import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
+import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { buildAttendanceWorkbook, workbookToBuffer, toRocYear } from "../lib/xlsx/index.js"
 import { getSheetView, listSheets, loadSheetLayoutContext, SheetError } from "../services/attendance-sheets.js"
@@ -20,23 +17,6 @@ export const exportsRouter = Router()
  * 要不要含 money、組信頭（lib/letterhead.ts：tenants.name/branding，沒有地址就用常數）、呼叫
  * lib/xlsx 產生 workbook、回傳 xlsx 附件。
  */
-
-// Resolve the caller's own employee row (id + role) in this tenant, or null.
-// 保留本地版（不用 middleware/scope.js 的 resolveSelf）是因為這裡順手 setActor；
-// 角色判斷則一律用 scope.js 的 isFinanceRole／isHrRole，不再自己複製一份清單。
-async function resolveSelf(tenantId: string, userId: string): Promise<{ id: string; role: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`exports (resolve self): ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
 
 /** 'YYYY-MM' → '115-06'（民國年，檔名用）。 */
 function periodLabel(period: string): string {

@@ -1,11 +1,10 @@
-import { actorRoleOf } from "../lib/actor-status.js"
+import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
 import { deliverPendingNotifications } from "../services/notification-delivery.js"
 
 export const notificationsRouter = Router()
@@ -13,12 +12,19 @@ export const notificationsRouter = Router()
 const SELECT_COLS =
   "id, tenant_id, employee_id, type, title, body, channel, status, payload, created_at, sent_at"
 
+/** GET /notifications 每次最多回的列數（＝PostgREST max-rows；以前沒帶 range 時伺服器也是靜默截在這裡）。 */
+export const NOTIFICATION_LIST_MAX = 1000
+
 const listQuery = z.object({
   status: z.enum(["pending", "sent", "failed"]).optional(),
   // scope=mine：任何角色（含 HR）都只回寄給自己的通知——ESS 通知頁用。
   scope: z.enum(["mine"]).optional(),
   // unread=1：只回尚未標記已讀（payload.read 不是 true）的列。
   unread: z.enum(["1", "true"]).optional(),
+  // 分頁（2026-12）：limit 預設＝上限 1000（與 PostgREST max-rows 相同，沒帶參數的舊前端拿到的筆數與以前一樣），
+  // offset 從 0 起算；回應的 nextOffset 不是 null 就表示還有更舊的通知。
+  limit: z.coerce.number().int().min(1).max(NOTIFICATION_LIST_MAX).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 })
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000"
@@ -36,24 +42,6 @@ const deliverSchema = z.object({
 
 const HR_ROLES = ["hr_admin", "platform_admin"]
 
-/** Resolve the caller's own employee row (id + role) in this tenant, or null. */
-async function resolveSelf(
-  tenantId: string,
-  userId: string,
-): Promise<{ id: string; role: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`notifications resolve self: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
-
 /**
  * GET /notifications?status=&scope=&unread= — the caller's notification queue.
  *
@@ -64,6 +52,7 @@ async function resolveSelf(
  *   • Any other role → only notifications addressed to their OWN employee row
  *     (no employee row → empty, never another user's rows).
  * ?unread=1 keeps only rows whose payload.read is not true.
+ * ?limit=&offset= 分頁（limit 預設與上限都是 1000）；回應多帶 `nextOffset`（還有更舊的列時是下一頁的 offset，否則 null）。
  *
  * Uses supabaseAdmin (bypasses RLS); the explicit filters are the load-bearing
  * guard. Newest first.
@@ -102,12 +91,21 @@ notificationsRouter.get(
       if (parsed.data.status) query = query.eq("status", parsed.data.status)
       if (parsed.data.unread) query = query.or(UNREAD_FILTER)
 
-      const { data, error } = await query.order("created_at", { ascending: false })
+      // 多讀一列判斷有沒有下一頁；limit 已是上限（多一列會被 max-rows 截掉）時，讀滿一頁就當作可能還有下一頁。
+      const limit = parsed.data.limit ?? NOTIFICATION_LIST_MAX
+      const offset = parsed.data.offset ?? 0
+      const probe = limit < NOTIFICATION_LIST_MAX ? limit + 1 : limit
+      const { data, error } = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + probe - 1)
       if (error) {
         next(new Error(`GET /notifications: ${error.message}`))
         return
       }
-      res.status(200).json({ notifications: data ?? [] })
+      const rows = (data ?? []) as unknown[]
+      const hasMore = rows.length > limit || (probe === limit && rows.length === limit)
+      res.status(200).json({ notifications: rows.slice(0, limit), nextOffset: hasMore ? offset + limit : null })
     } catch (err) {
       next(err)
     }

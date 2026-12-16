@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js"
-import { contractTotal, loadBillings, num, toScheduleInput, type BillingRow } from "./billing-store.js"
+import { contractTotal, loadBillings, toScheduleInput, type BillingRow } from "./billing-store.js"
 import { computeSchedule, effectiveBillingAmount, summarizeContracts, type ScheduleRowInput } from "./project-money.js"
 import { writeAuditLog } from "./audit.js"
 import { logger } from "../lib/logger.js"
@@ -133,15 +133,6 @@ export async function planInvoicedChanges(
   const afterTotal = next.total === undefined ? total : next.total
   const afterInputs = next.rows ? next.rows(rows) : rows.map(toScheduleInput)
   return { rows, changes: [...diffInvoicedAmounts(rows, afterInputs, afterTotal), ...extra] }
-}
-
-/** 相容舊呼叫：只要變動清單。 */
-export async function invoicedAmountChanges(
-  tenantId: string,
-  projectId: string,
-  next: { total?: number | null; rows?: (rows: BillingRow[]) => ScheduleRowInput[] },
-): Promise<InvoicedAmountChange[]> {
-  return (await planInvoicedChanges(tenantId, projectId, next)).changes
 }
 
 /* ── 確認（ack）與紀錄 ─────────────────────────────────────────────── */

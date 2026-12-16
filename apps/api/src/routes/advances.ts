@@ -1,12 +1,10 @@
-import { actorRoleOf } from "../lib/actor-status.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { setActor } from "../lib/request-context.js"
-import { isFinanceRole } from "../middleware/scope.js"
+import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
 import { writeAuditLog } from "../services/audit.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import {
@@ -61,24 +59,6 @@ const ADV_COLS =
  * **合併成一張表的理由是離職結算**：未核銷預支是離職扣回的依據；
  * 分兩張表，離職結算就要查兩個地方，一定有人漏查其中一張。
  */
-
-async function resolveSelf(
-  tenantId: string,
-  userId?: string,
-): Promise<{ id: string; role: string } | null> {
-  if (!userId) return null
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, role, status")
-    .eq("tenant_id", tenantId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw new Error(`advances resolve self: ${error.message}`)
-  if (data) setActor(data.id as string) // 稽核：本請求後續 DB 寫入由 trigger 記 actor
-  return data
-    ? { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, (data as { status?: string | null }).status) }
-    : null
-}
 
 /**
  * 管理端視角（W4，2026-09-23）：HR／平台管理員**＋會計**。業主決策 3 明訂會計

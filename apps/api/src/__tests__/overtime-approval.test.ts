@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
 import { LEGACY_RULE_CONFIG_2026_09, DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 import { weekdayOfKey, zonedTimeToUtc } from "../lib/tz.js"
 import { parseRuleConfig, type RuleConfig } from "@hr/rules"
@@ -506,10 +507,12 @@ describe("5. 未核准加班月報", () => {
     for (const maxRows of [1000, 500]) {
       seed()
       fake.limits.maxRows = maxRows
+      setPageSizeForTests(maxRows ?? undefined)
       try {
         expect(await loadUnapprovedOvertimeReport(TENANT_ID, "2026-10")).toEqual(full)
       } finally {
         fake.limits.maxRows = null
+        setPageSizeForTests()
       }
     }
   })

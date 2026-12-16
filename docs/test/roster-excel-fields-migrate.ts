@@ -16,7 +16,7 @@
  *   3. 業主確認後（且 migration 0076 已套）才把 --out-sql 的檔案拿去正式庫執行；它是單一交易、
  *      每筆以匯出當下的 updated_at 做樂觀鎖，期間有人改過就整批回滾——那就重跑 1、2 產新計畫。
  *
- * 規則見 apps/api/src/services/roster-excel-migration.ts（純函式＋單元測試）。
+ * 規則見 apps/api/scripts/roster-excel-migration.ts（純函式＋單元測試）。
  * --out-sql／--out-unmatched 含個資：不准寫進 repo 目錄（寫了會直接報錯）。
  */
 import { readFileSync, writeFileSync } from "node:fs"
@@ -26,7 +26,7 @@ import ExcelJS from "exceljs"
 import {
   cellToString, planRosterMigration, planToSql, sheetToRows, summarizePlan,
   type DbClientRow, type DbVendorRow, type ExcelRosterRow,
-} from "../../apps/api/src/services/roster-excel-migration.js"
+} from "../../apps/api/scripts/roster-excel-migration.js"
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 

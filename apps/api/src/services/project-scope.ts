@@ -2,6 +2,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { actorIsInactive } from "../lib/actor-status.js"
 import { resolveSelf, isHrRole, isFinanceRole, managedDeptIds, type SelfEmployee } from "../middleware/scope.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * 專案的三段權限（P3 專案申請單）：
@@ -175,7 +176,7 @@ export async function canSeeBonus(
 
 /** 老闆的員工 id（小寫）；沒設定回 null。 */
 export async function loadProjectBossEmpId(tenantId: string): Promise<string | null> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("features").eq("id", tenantId).maybeSingle()
+  const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`loadProjectBossEmpId: ${error.message}`)
   const approval = ((data?.features as Record<string, unknown> | null | undefined)?.approval ?? null) as
     | { fallbackApproverEmpId?: unknown }

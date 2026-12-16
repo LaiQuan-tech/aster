@@ -16,6 +16,7 @@ import { salaryRouter } from "../routes/salary.js"
 import { renderPayslipHtml, renderPayslipText } from "../services/payslip-html.js"
 import { buildPayrollInputs, computeFromInputs } from "../services/payroll-inputs.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
 
 /**
  * 員工固定津貼 API（/salary/:employeeId/fixed-allowances、/fixed-allowances/:id）＋ 薪資執行帶入 ＋ 雇主勞退提撥（2026-11-08）。
@@ -458,6 +459,7 @@ describe("第二輪：同名津貼同月重疊提醒", () => {
 describe("第三輪：分頁、期間篩選、提醒失敗不 500、勞退設定過期、手填上限、算不出提繳工資", () => {
   it("固定津貼列超過 PostgREST max-rows 也不會漏（分頁），且只撈與該期相關的列（期間條件下推）", async () => {
     fake.limits.maxRows = 2
+    setPageSizeForTests(2)
     fake.db.employee_fixed_allowances = [
       allowanceRow({ id: "fa-a1", name: "舊津貼一", effective_from: "2028-01-01", effective_to: "2028-12-31" }),
       allowanceRow({ id: "fa-a2", name: "舊津貼二", effective_from: "2029-01-01", effective_to: "2029-06-30" }),
@@ -471,6 +473,7 @@ describe("第三輪：分頁、期間篩選、提醒失敗不 500、勞退設定
     expect(fake.orFilters).toContain(`effective_to.is.null,effective_to.gte.${OCT}-01`)
     // 員工薪資資料頁的清單（不帶期間）也分頁撈完
     fake.limits.maxRows = 2
+    setPageSizeForTests(2)
     expect((await as(T.hr).get(`/salary/${EMP}/fixed-allowances`)).body.fixedAllowances).toHaveLength(5)
   })
 
