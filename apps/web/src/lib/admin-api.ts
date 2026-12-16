@@ -11,6 +11,7 @@
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
+import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
 
@@ -76,8 +77,9 @@ export interface Department {
   created_at: string;
 }
 
+/** 走跨頁快取（lib/directory-cache.ts：TTL 60 秒、本分頁任何寫入即失效、登出清空）。 */
 export function getDepartments() {
-  return apiFetch<{ departments: Department[] }>("/departments");
+  return getDepartmentsCached();
 }
 
 /**
@@ -137,8 +139,9 @@ export interface Employee {
   company_name?: string | null;
 }
 
+/** 走跨頁快取（lib/directory-cache.ts：TTL 60 秒、本分頁任何寫入即失效、登出清空）。 */
 export function getEmployees() {
-  return apiFetch<{ employees: Employee[] }>("/employees");
+  return getEmployeesCached();
 }
 
 /**

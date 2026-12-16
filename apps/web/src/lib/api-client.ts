@@ -48,6 +48,25 @@ async function getAuthToken(): Promise<string | null> {
 }
 
 /**
+ * 寫入通知：任何非 GET／HEAD 的 apiFetch 回應之後（成功或失敗都算——失敗也可能已部分寫入）呼叫。
+ * 給跨頁快取（lib/directory-cache.ts 的員工／部門清單）失效用：本分頁有任何異動就不再沿用舊快取。
+ */
+const mutationListeners = new Set<() => void>();
+export function onApiMutation(listener: () => void): () => void {
+  mutationListeners.add(listener);
+  return () => mutationListeners.delete(listener);
+}
+function notifyMutation() {
+  for (const listener of mutationListeners) {
+    try {
+      listener();
+    } catch {
+      /* 快取失效不影響請求本身 */
+    }
+  }
+}
+
+/**
  * Core fetcher: prepends the API base URL, attaches the bearer token, sets a
  * JSON content-type and throws on any non-2xx response (message taken from the
  * API's { error } / { message } body when present).
@@ -65,7 +84,13 @@ export async function apiFetch<T>(
     ...((fetchOptions.headers as Record<string, string>) ?? {}),
   };
 
-  const res = await fetch(`${API_URL}${path}`, { ...fetchOptions, headers });
+  const method = (fetchOptions.method ?? "GET").toUpperCase();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...fetchOptions, headers });
+  } finally {
+    if (method !== "GET" && method !== "HEAD") notifyMutation();
+  }
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));

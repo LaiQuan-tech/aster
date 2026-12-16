@@ -1,0 +1,71 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiFetch } from "../api-client";
+import { clearDirectoryCache, DIRECTORY_TTL_MS, getDepartmentsCached, getEmployeesCached } from "../directory-cache";
+
+let calls: { url: string; method: string }[];
+let fail = false;
+beforeEach(() => {
+  clearDirectoryCache();
+  calls = [];
+  fail = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    calls.push({ url, method: init?.method ?? "GET" });
+    if (fail) return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+    const body = url.endsWith("/employees") ? { employees: [{ id: "e1" }, { id: "e2" }] } : url.endsWith("/departments") ? { departments: [{ id: "d1" }] } : { ok: true };
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+const gets = (suffix: string) => calls.filter((c) => c.method === "GET" && c.url.endsWith(suffix)).length;
+
+describe("directory-cache：員工／部門跨頁快取", () => {
+  it("同時多個呼叫只打一支；TTL 內換頁不重抓；過期重抓", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const [a, b] = await Promise.all([getEmployeesCached(), getEmployeesCached()]);
+    expect(a.employees).toEqual(b.employees);
+    await getEmployeesCached();
+    expect(gets("/employees")).toBe(1);
+    vi.setSystemTime(Date.now() + DIRECTORY_TTL_MS + 1);
+    await getEmployeesCached();
+    expect(gets("/employees")).toBe(2);
+  });
+
+  it("本分頁任何寫入（非 GET）→ 立刻失效", async () => {
+    await getEmployeesCached();
+    await getDepartmentsCached();
+    await apiFetch("/employees/e1", { method: "PATCH", body: "{}" });
+    await getEmployeesCached();
+    await getDepartmentsCached();
+    expect(gets("/employees")).toBe(2);
+    expect(gets("/departments")).toBe(2);
+    // GET 不會讓快取失效
+    await apiFetch("/something");
+    await getEmployeesCached();
+    expect(gets("/employees")).toBe(2);
+  });
+
+  it("寫入失敗也失效（可能已部分寫入）；讀取失敗不快取", async () => {
+    await getEmployeesCached();
+    fail = true;
+    await expect(apiFetch("/departments", { method: "POST", body: "{}" })).rejects.toThrow();
+    await expect(getEmployeesCached()).rejects.toThrow();
+    fail = false;
+    const r = await getEmployeesCached();
+    expect(r.employees).toHaveLength(2);
+    expect(gets("/employees")).toBe(3);
+  });
+
+  it("每次回傳新陣列：呼叫端就地排序／增刪不汙染快取；登出（clear）後重抓", async () => {
+    const a = await getEmployeesCached();
+    a.employees.reverse();
+    a.employees.push({ id: "x" } as never);
+    const b = await getEmployeesCached();
+    expect(b.employees.map((e) => e.id)).toEqual(["e1", "e2"]);
+    clearDirectoryCache();
+    await getEmployeesCached();
+    expect(gets("/employees")).toBe(2);
+  });
+});

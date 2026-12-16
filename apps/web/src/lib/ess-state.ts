@@ -36,6 +36,7 @@ import {
   type Me,
 } from "@/lib/ess-api";
 import { clearBrandingCache, getBrandingCached, resetBrandingCache } from "@/lib/branding-cache";
+import { clearDirectoryCache } from "@/lib/directory-cache";
 import { countPendingLateReports } from "@/lib/ess-badges";
 import { getLateReports } from "@/lib/late-reports-api";
 import { isBossOrPlatformAdmin } from "@/lib/payroll-periods-api";
@@ -274,6 +275,7 @@ export function resetEssState() {
   meCache = null;
   meInflight = null;
   resetBrandingCache();
+  clearDirectoryCache(); // 後台員工／部門清單快取不跨使用者
   countsAt = null;
   loadInflight = null;
   reloadPending = false;
