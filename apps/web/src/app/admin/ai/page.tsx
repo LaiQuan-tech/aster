@@ -9,8 +9,10 @@ import {
   type Department,
 } from "@/lib/admin-api";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 
-const today = new Date().toISOString().slice(0, 10);
+// 「今天」與「本月」都用台北日界（UTC 切片在每天 00:00–07:59 會差一天，1 日早上起訖會倒過來）。
+const today = todayKey(TAIPEI_TZ);
 const month = currentMonthTaipei();
 const monthStart = `${month}-01`;
 

@@ -1,4 +1,4 @@
-import { todayKey } from "./ess-format";
+import { TAIPEI_TZ, todayKey } from "./ess-format";
 
 /**
  * 「本月」（台北時區）的 `YYYY-MM`；`now` 可注入以利測試。
@@ -8,5 +8,5 @@ import { todayKey } from "./ess-format";
  * attendance-sheets-api 的頁面用）。
  */
 export function currentMonthTaipei(now: Date | number | string = new Date()): string {
-  return todayKey("Asia/Taipei", now).slice(0, 7);
+  return todayKey(TAIPEI_TZ, now).slice(0, 7);
 }

@@ -15,7 +15,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../api-client", () => ({ apiFetch: h.apiFetch }));
 vi.mock("../supabase-browser", () => ({
-  getSupabaseBrowser: () => ({ storage: { from: (bucket: string) => ({ uploadToSignedUrl: (...args: unknown[]) => h.uploadToSignedUrl(bucket, ...args) }) } }),
+  // Storage 上傳改走 supabase-browser 的 uploadToSignedUrl(bucket, path, token, body, options)（storage-js 按需載入）。
+  uploadToSignedUrl: (...args: unknown[]) => h.uploadToSignedUrl(...args),
 }));
 
 import {

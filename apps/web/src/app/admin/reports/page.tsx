@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/money";
 import { apiDownload } from "@/lib/api-client";
-import { fmtHm, localDateKey } from "@/lib/ess-format";
+import { fmtHm, localDateKey, TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 import { formatRequestHours } from "@/lib/leave-duration";
 import { Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import {
@@ -20,7 +20,8 @@ import {
 } from "@/lib/admin-api";
 import { currentMonthTaipei } from "@/lib/current-month";
 
-const today = new Date().toISOString().slice(0, 10);
+// 「今天」與「本月」都用台北日界（UTC 切片在每天 00:00–07:59 會差一天，1 日早上起訖會倒過來）。
+const today = todayKey(TAIPEI_TZ);
 const month = currentMonthTaipei();
 const monthStart = `${month}-01`;
 
