@@ -28,15 +28,14 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import {
-  getBranding,
   getMe,
   getPendingApprovals,
   getUnreadNotificationCount,
   isAdminRole,
   type Branding,
-  type BrandingResponse,
   type Me,
 } from "@/lib/ess-api";
+import { clearBrandingCache, getBrandingCached, resetBrandingCache } from "@/lib/branding-cache";
 import { countPendingLateReports } from "@/lib/ess-badges";
 import { getLateReports } from "@/lib/late-reports-api";
 import { isBossOrPlatformAdmin } from "@/lib/payroll-periods-api";
@@ -95,9 +94,6 @@ let generation = 0;
 let meCache: Me | null = null;
 let meInflight: Promise<Me> | null = null;
 
-let brandingCache: BrandingResponse | null = null;
-let brandingInflight: Promise<BrandingResponse> | null = null;
-
 /** 計數最後一次抓取（成功或失敗退化）的時間；null＝從未抓過／已被 invalidate。 */
 let countsAt: number | null = null;
 let loadInflight: Promise<void> | null = null;
@@ -140,27 +136,8 @@ export function peekMeCached(): Me | null {
   return meCache;
 }
 
-/** GET /api/tenant/branding，快取到 reset 為止；in-flight 去重。 */
-export function getBrandingCached(): Promise<BrandingResponse> {
-  if (brandingCache) return Promise.resolve(brandingCache);
-  if (!brandingInflight) {
-    const gen = generation;
-    const p = getBranding()
-      .then((res) => {
-        if (gen === generation) {
-          brandingCache = res;
-          brandingInflight = null;
-        }
-        return res;
-      })
-      .catch((err) => {
-        if (gen === generation) brandingInflight = null;
-        throw err;
-      });
-    brandingInflight = p;
-  }
-  return brandingInflight;
-}
+/** GET /api/tenant/branding（快取本體在 lib/branding-cache.ts，TenantBranding 也直接用那份）。 */
+export { getBrandingCached };
 
 function countsStale(): boolean {
   return countsAt === null || Date.now() - countsAt >= COUNTS_TTL_MS;
@@ -252,8 +229,7 @@ export function invalidateEssState() {
  * AdminShell 的側欄 appName 與分頁列同一頁就會反映。me／計數不動；沒有任何訂閱者時只清快取。
  */
 export function invalidateBranding() {
-  brandingCache = null;
-  brandingInflight = null;
+  clearBrandingCache();
   if (listeners.size === 0) return;
   const gen = generation;
   void getBrandingCached()
@@ -279,8 +255,7 @@ export function resetEssState() {
   generation += 1;
   meCache = null;
   meInflight = null;
-  brandingCache = null;
-  brandingInflight = null;
+  resetBrandingCache();
   countsAt = null;
   loadInflight = null;
   reloadPending = false;
