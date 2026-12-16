@@ -5,7 +5,7 @@
  * 只是照後端回傳渲染，不自行 gate。
  */
 import { apiFetch, type ApiError } from "./api-client"
-import { getSupabaseBrowser } from "./supabase-browser"
+import { uploadToSignedUrl } from "./supabase-browser"
 
 export type ShareMode = "pool_pct" | "fixed_amount"
 
@@ -846,7 +846,7 @@ export async function uploadProjectDocument(projectId: string, file: File, contr
     // supabase-js 對 Blob／File 一律以 FormData 送、MIME 取 blob.type（fileOptions.contentType 不管用），
     // 所以重包一個帶正確 type 的 File（內容不複製、只是參照）。
     const body = new File([file], file.name, { type: contentType })
-    const { error } = await getSupabaseBrowser().storage.from(slot.bucket).uploadToSignedUrl(slot.path, slot.token, body, { contentType })
+    const { error } = await uploadToSignedUrl(slot.bucket, slot.path, slot.token, body, { contentType })
     if (error) throw new Error(`檔案傳到儲存空間失敗：${error.message}`)
     return await apiFetch<{ id: string; sizeBytes: number }>(`/projects/${projectId}/documents`, {
       method: "POST",

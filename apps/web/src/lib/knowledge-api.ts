@@ -1,6 +1,6 @@
 /** AI 知識庫的 typed API 呼叫。後端見 apps/api/src/routes/knowledge.ts。 */
 import { apiFetch, type ApiError } from "./api-client"
-import { getSupabaseBrowser } from "./supabase-browser"
+import { uploadToSignedUrl } from "./supabase-browser"
 
 export interface KnowledgeDocument {
   id: string
@@ -108,7 +108,7 @@ export async function uploadKnowledgeFile(file: File, title?: string): Promise<K
     // supabase-js 對 Blob／File 一律以 FormData 送、MIME 取 blob.type（fileOptions.contentType 不管用），
     // 所以重包一個帶正確 type 的 File（內容不複製、只是參照）。
     const body = new File([file], file.name, { type: contentType })
-    const { error } = await getSupabaseBrowser().storage.from(slot.bucket).uploadToSignedUrl(slot.path, slot.token, body, { contentType })
+    const { error } = await uploadToSignedUrl(slot.bucket, slot.path, slot.token, body, { contentType })
     if (error) throw new Error(`檔案傳到儲存空間失敗：${error.message}`)
     return await apiFetch<KnowledgeCreateResult>("/knowledge/documents", {
       method: "POST",

@@ -5,7 +5,7 @@ import {
   AuthRetryableFetchError,
   AuthSessionMissingError,
   AuthWeakPasswordError,
-} from "@supabase/supabase-js";
+} from "@supabase/auth-js";
 import {
   AUTH_UNKNOWN_ERROR_MESSAGE,
   LOGIN_EMAIL_REQUIRED_MESSAGE,
