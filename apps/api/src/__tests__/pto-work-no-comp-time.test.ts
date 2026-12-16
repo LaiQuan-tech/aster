@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 純測試：supabase 換成記憶體版（helpers/fake-supabase.ts），不連任何 DB。
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
@@ -728,5 +728,66 @@ describe("Z1 完全沒打卡時也要沖回補休", () => {
     fake.db.attendance_sheets = []
     await expectConsistent3x(["r-none"], 0)
     expect(fake.db.attendance_days ?? []).toHaveLength(0)
+  })
+})
+
+describe("W1 對帳讀資料分頁（PostgREST max-rows 截斷）", () => {
+  it("假 DB 每次只回 1 列：3 張沒打卡的補休單全部沖回；付現單不碰", async () => {
+    fake.db.leave_requests = [
+      ot("r-n1", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time"),
+      ot("r-n2", EMP, "2026-09-08", "18:00", "20:00", 2, "comp_time"),
+      ot("r-n3", EMP, "2026-09-09", "18:00", "20:00", 2, "comp_time"),
+      ot("r-pay", EMP, "2026-09-09", "06:00", "07:00", 1, "pay"),
+    ]
+    fake.db.punch_records = []
+    for (const id of ["r-n1", "r-n2", "r-n3", "r-pay"]) await approve(id)
+    expect(["r-n1", "r-n2", "r-n3"].map(netHours)).toEqual([2, 2, 2])
+    fake.limits.maxRows = 1
+    await settle("2026-09-07", "2026-09-09", EMP)
+    fake.limits.maxRows = null
+    expect(["r-n1", "r-n2", "r-n3"].map(netHours)).toEqual([0, 0, 0])
+    expect(ledgerFor("r-pay")).toHaveLength(0)
+    expect(fake.orFilters.some((f) => String(JSON.stringify(f)).includes("payout.neq.pay"))).toBe(true)
+  })
+})
+
+describe("W2 月結涵蓋還沒到的日子：事先核准的補休不先沖回", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("09-10 結算整個 9 月 → 09-15 事先核准的補休維持 2h、不發通知；09-16 結算（當天沒打卡）才沖回 0", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(at("2026-09-10", "12:00")))
+    fake.db.leave_requests = [ot("r-future", EMP, "2026-09-15", "18:00", "20:00", 2, "comp_time")]
+    fake.db.punch_records = [...work(EMP, "2026-09-07", "09:00", "18:00")]
+    await approve("r-future")
+    expect(netHours("r-future")).toBe(2)
+    for (let i = 0; i < 3; i += 1) {
+      const res = await settle("2026-09-01", "2026-09-30")
+      expect(res.compTimeWarnings ?? []).toEqual([])
+      expect(netHours("r-future")).toBe(2)
+    }
+    expect(fake.db.notifications).toHaveLength(0)
+    // 當天（租戶時區）也還沒結算
+    vi.setSystemTime(new Date(at("2026-09-15", "20:30")))
+    await settle("2026-09-01", "2026-09-30")
+    expect(netHours("r-future")).toBe(2)
+    // 隔天結算：當天實際沒打卡 → 照規則沖回
+    vi.setSystemTime(new Date(at("2026-09-16", "03:00")))
+    await expectConsistent3x(["r-future"], 0, "2026-09-01", "2026-09-30")
+  })
+
+  it("那天有打卡（09–20、加班 18–20）→ 結算後照規則維持 2h", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(at("2026-09-10", "12:00")))
+    fake.db.leave_requests = [ot("r-future", EMP, "2026-09-15", "18:00", "20:00", 2, "comp_time")]
+    fake.db.punch_records = []
+    await approve("r-future")
+    await settle("2026-09-01", "2026-09-30")
+    expect(netHours("r-future")).toBe(2)
+    fake.db.punch_records = [...work(EMP, "2026-09-15", "09:00", "20:00")]
+    vi.setSystemTime(new Date(at("2026-09-16", "03:00")))
+    await expectConsistent3x(["r-future"], 2, "2026-09-01", "2026-09-30")
   })
 })

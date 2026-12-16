@@ -3,7 +3,8 @@ import { type RuleConfig } from "@hr/rules"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { createHash } from "node:crypto"
-import { addDaysKey, localDateKey, zonedTimeToUtc } from "../lib/tz.js"
+import { addDaysKey, localDateKey, todayKey, zonedTimeToUtc } from "../lib/tz.js"
+import { selectAllPages } from "../lib/select-all-pages.js"
 import { allocateOtToWorkDates, compDayOf, compUsableByDate, loadWorkSpans, type CompDay, type WorkSpan } from "./ot-workdate.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isPeriodClosed } from "./period-lock.js"
@@ -96,6 +97,9 @@ export async function otCompTargetHours(
   const spans = await loadWorkSpans(supabase, tenantId, req.employee_id, req.start_at, req.end_at, tz)
   const minutes = Math.max(1, Math.round(hours * 60))
   const dates = allocateOtToWorkDates(req, minutes, spans, tz).map(([d]) => d)
+  // W2：碰到今天（含）以後的出勤日＝還沒結算 → 先全額入帳，等那天結算後對帳（與 reconcilePtoWorkCompTime 同口徑）。
+  const today = todayKey(tz)
+  if (dates.some((d) => d >= today)) return { hours, ptoDay: false }
   const { data, error } = await supabase
     .from("attendance_days")
     .select("work_date, overtime_minutes, anomaly")
@@ -221,38 +225,56 @@ export async function reconcilePtoWorkCompTime(
   const settledEmpty = (employeeId: string, date: string) =>
     !!range && date >= range.from && date <= range.to && (!range.employeeId || range.employeeId === employeeId)
   const knownDay = (employeeId: string, date: string) => dayByKey.has(`${employeeId}|${date}`) || settledEmpty(employeeId, date)
-  let reqQuery = supabase
-    .from("leave_requests")
-    .select("id, employee_id, start_at, end_at, hours, payout")
-    .eq("tenant_id", tenantId)
-    .eq("kind", "ot")
-    .eq("status", "approved")
-    .is("deleted_at", null)
-    .lt("start_at", zonedTimeToUtc(addDaysKey(maxDate, 1), 0, 0, tz).toISOString())
-    .gt("end_at", zonedTimeToUtc(minDate, 0, 0, tz).toISOString())
-  if (!allEmployees) reqQuery = reqQuery.in("employee_id", [...employees])
-  const { data: reqs, error: reqErr } = await reqQuery
-  if (reqErr) throw new Error(`ledger reconcilePtoWorkCompTime (ot): ${reqErr.message}`)
+  const reqStart = zonedTimeToUtc(minDate, 0, 0, tz).toISOString()
+  const reqEnd = zonedTimeToUtc(addDaysKey(maxDate, 1), 0, 0, tz).toISOString()
+  const employeeList = [...employees]
   type OtRow = { id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null; payout: string | null }
+  // W1（2026-12-16）：分頁讀完（PostgREST max-rows 會靜默截斷）；付現單在 DB 端排除（payout 為 null＝沒選，照規則判斷）。
+  const reqs = await selectAllPages<OtRow>((rFrom, rTo) => {
+    let q = supabase
+      .from("leave_requests")
+      .select("id, employee_id, start_at, end_at, hours, payout")
+      .eq("tenant_id", tenantId)
+      .eq("kind", "ot")
+      .eq("status", "approved")
+      .is("deleted_at", null)
+      .or("payout.is.null,payout.neq.pay")
+      .lt("start_at", reqEnd)
+      .gt("end_at", reqStart)
+    if (!allEmployees) q = q.in("employee_id", employeeList)
+    return q.order("id", { ascending: true }).range(rFrom, rTo)
+  }, "ledger reconcilePtoWorkCompTime (ot)")
+  // W2（2026-12-16）：租戶時區「今天（含）以後」的出勤日一律視為還沒結算——碰到這種日子的單整張不對帳
+  // （不沖回、不補入、不發通知），等那天實際結算（每日排程隔天結算前一天）後才照規則對帳。
+  // 月結涵蓋還沒到的日子時，事先核准的補休就不會先被沖回。
+  const today = todayKey(tz)
   const candidates: Array<{ r: OtRow; split: Array<[string, number]>; spans: WorkSpan[]; minutes: number }> = []
-  for (const r of (reqs ?? []) as OtRow[]) {
+  for (const r of reqs) {
     if (r.payout === "pay") continue
     const spans = workSpansByEmp?.get(r.employee_id) ?? (await loadWorkSpans(supabase, tenantId, r.employee_id, r.start_at, r.end_at, tz))
     const minutes = Math.max(1, Math.round(resolveHours(r) * 60))
     const split = allocateOtToWorkDates(r, minutes, spans, tz)
+    if (split.some(([d]) => d >= today)) continue
     if (split.some(([d]) => knownDay(r.employee_id, d))) candidates.push({ r, split, spans, minutes })
   }
   if (candidates.length === 0) return { adjusted: 0, warnings }
 
-  const { data: rows, error: rowErr } = await supabase
-    .from("comp_time_ledger")
-    .select("id, source_request_id, hours_earned, hours_used")
-    .eq("tenant_id", tenantId)
-    .in("source_request_id", candidates.map(({ r }) => r.id))
-  if (rowErr) throw new Error(`ledger reconcilePtoWorkCompTime (ledger): ${rowErr.message}`)
+  type LedgerRow = { id: string; source_request_id: string; hours_earned: string | number; hours_used: string | number }
+  const candidateIds = candidates.map(({ r }) => r.id)
+  const rows = await selectAllPages<LedgerRow>(
+    (rFrom, rTo) =>
+      supabase
+        .from("comp_time_ledger")
+        .select("id, source_request_id, hours_earned, hours_used")
+        .eq("tenant_id", tenantId)
+        .in("source_request_id", candidateIds)
+        .order("id", { ascending: true })
+        .range(rFrom, rTo),
+    "ledger reconcilePtoWorkCompTime (ledger)",
+  )
   const others = new Map<string, number>()
   const current = new Map<string, number>()
-  for (const x of (rows ?? []) as Array<{ id: string; source_request_id: string; hours_earned: string | number; hours_used: string | number }>) {
+  for (const x of rows) {
     const amount = Number(x.hours_earned) - Number(x.hours_used)
     if (x.id === reconcileRowId(tenantId, x.source_request_id)) current.set(x.source_request_id, amount)
     else others.set(x.source_request_id, (others.get(x.source_request_id) ?? 0) + amount)
@@ -264,14 +286,22 @@ export async function reconcilePtoWorkCompTime(
   const missing = new Set<string>()
   for (const { r, split } of managed) for (const [d] of split) if (!knownDay(r.employee_id, d)) missing.add(d)
   if (missing.size > 0) {
-    const { data: stored, error: storedErr } = await supabase
-      .from("attendance_days")
-      .select("employee_id, work_date, overtime_minutes, anomaly")
-      .eq("tenant_id", tenantId)
-      .in("employee_id", [...new Set(managed.map(({ r }) => r.employee_id))])
-      .in("work_date", [...missing])
-    if (storedErr) throw new Error(`ledger reconcilePtoWorkCompTime (attendance_days): ${storedErr.message}`)
-    for (const x of (stored ?? []) as Array<{ employee_id: string; work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>) {
+    const managedEmployees = [...new Set(managed.map(({ r }) => r.employee_id))]
+    const missingDates = [...missing]
+    const stored = await selectAllPages<{ employee_id: string; work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>(
+      (rFrom, rTo) =>
+        supabase
+          .from("attendance_days")
+          .select("employee_id, work_date, overtime_minutes, anomaly")
+          .eq("tenant_id", tenantId)
+          .in("employee_id", managedEmployees)
+          .in("work_date", missingDates)
+          .order("employee_id", { ascending: true })
+          .order("work_date", { ascending: true })
+          .range(rFrom, rTo),
+      "ledger reconcilePtoWorkCompTime (attendance_days)",
+    )
+    for (const x of stored) {
       const key = `${x.employee_id}|${x.work_date}`
       if (!dayByKey.has(key)) dayByKey.set(key, compDayOf(x))
     }
@@ -368,14 +398,18 @@ export async function reconcilePtoWorkCompTime(
 
   // 沖回後補休餘額為負 → warning（已動帳）。
   for (const employeeId of reversedFor) {
-    const { data: all, error } = await supabase
-      .from("comp_time_ledger")
-      .select("hours_earned, hours_used")
-      .eq("tenant_id", tenantId)
-      .eq("employee_id", employeeId)
-    if (error) throw new Error(`ledger reconcilePtoWorkCompTime (balance): ${error.message}`)
-    const balance =
-      Math.round(((all ?? []) as Array<{ hours_earned: string | number; hours_used: string | number }>).reduce((acc, x) => acc + Number(x.hours_earned) - Number(x.hours_used), 0) * 100) / 100
+    const all = await selectAllPages<{ id: string; hours_earned: string | number; hours_used: string | number }>(
+      (rFrom, rTo) =>
+        supabase
+          .from("comp_time_ledger")
+          .select("id, hours_earned, hours_used")
+          .eq("tenant_id", tenantId)
+          .eq("employee_id", employeeId)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "ledger reconcilePtoWorkCompTime (balance)",
+    )
+    const balance = Math.round(all.reduce((acc, x) => acc + Number(x.hours_earned) - Number(x.hours_used), 0) * 100) / 100
     if (balance < -0.005) warnings.push({ employeeId, date: "", requestId: "", reason: "balance_negative", deltaHours: balance })
   }
   return { adjusted, warnings }

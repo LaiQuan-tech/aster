@@ -83,6 +83,8 @@ function parseOr(expression: string): (row: Row) => boolean {
     terms.some(({ column, op, value }) => {
       if (op === "ilike") return matchesIlike(row[column], value)
       if (op === "eq") return String(row[column]) === value
+      // 不等於：null 一律不成立（同 Postgres 三值邏輯），要含 null 得另寫 `col.is.null`。
+      if (op === "neq") return row[column] !== null && row[column] !== undefined && String(row[column]) !== value
       if (op === "is") return value === "null" ? (row[column] ?? null) === null : String(row[column]) === value
       // 陣列包含單一值：`col.cs.{x}`（多值的 `{a,b}` 會被上面的逗號切開，不支援）。
       if (op === "cs") {
