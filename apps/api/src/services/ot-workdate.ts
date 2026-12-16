@@ -9,6 +9,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { pairPunchesTz, type PairedDay, type PunchLike } from "./punch-pairing.js"
 import { localDateKey, zonedTimeToUtc } from "../lib/tz.js"
+import { fetchAllPages } from "../lib/select-all-pages.js"
 
 export interface WorkSpan {
   workDate: string
@@ -83,14 +84,21 @@ export async function loadWorkSpans(
 ): Promise<WorkSpan[]> {
   const from = new Date(new Date(startIso).getTime() - 36 * 3_600_000).toISOString()
   const to = new Date(new Date(endIso).getTime() + 36 * 3_600_000).toISOString()
-  const { data, error } = await supabase
-    .from("punch_records")
-    .select("employee_id, type, punch_at")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .gte("punch_at", from)
-    .lt("punch_at", to)
-    .order("punch_at", { ascending: true })
+  // 分頁讀完（2026-12-16 驗收：PostgREST max-rows 會靜默截斷）；讀失敗照舊回空（呼叫端退回全額入帳、結算再對帳）。
+  const { data, error } = await fetchAllPages<PunchLike>(
+    (rFrom, rTo) =>
+      supabase
+        .from("punch_records")
+        .select("id, employee_id, type, punch_at")
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", employeeId)
+        .gte("punch_at", from)
+        .lt("punch_at", to)
+        .order("punch_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(rFrom, rTo),
+    "loadWorkSpans (punch_records)",
+  ).catch((err: unknown) => ({ data: null, error: { message: String(err) } }))
   if (error || !data) return []
   return workSpansOf(pairPunchesTz(data as PunchLike[], tz))
 }

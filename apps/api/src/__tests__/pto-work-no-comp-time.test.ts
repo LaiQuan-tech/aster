@@ -791,3 +791,51 @@ describe("W2 月結涵蓋還沒到的日子：事先核准的補休不先沖回"
     await expectConsistent3x(["r-future"], 2, "2026-09-01", "2026-09-30")
   })
 })
+
+describe("核准路徑讀資料分頁（loadWorkSpans／otCompTargetHours）", () => {
+  it("假 DB 每次只回 1 列：N2 跨日加班單核准當下就是 2h", async () => {
+    fake.db.leave_requests = [
+      annual("r-annual", EMP, "2026-09-08", "09:00", "18:00", 8),
+      ot("r-ot-x", EMP, "2026-09-07", "18:00", "19:00", 25, "comp_time"),
+    ]
+    req("r-ot-x").end_at = at("2026-09-08", "19:00")
+    await settle()
+    expect(flagsOf(row(EMP, "2026-09-08")).ptoWork).toBe(true)
+    fake.limits.maxRows = 1
+    await approve("r-ot-x")
+    fake.limits.maxRows = null
+    expect(netHours("r-ot-x")).toBe(2)
+    await settle()
+    expect(netHours("r-ot-x")).toBe(2)
+  })
+})
+
+describe("結算區間含今天：今天選補休的加班單沒對帳 → 提示（不發站內通知）", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("09-15 白天結算整個 9 月 → compTimeWarnings／warnings 帶一則「今日加班單尚未對帳」，補休維持 2h、沒有通知", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(at("2026-09-15", "12:00")))
+    fake.db.leave_requests = [
+      ot("r-today", EMP, "2026-09-15", "18:00", "20:00", 2, "comp_time"),
+      ot("r-today-2", EMP, "2026-09-15", "20:00", "21:00", 1, "comp_time"),
+    ]
+    fake.db.punch_records = []
+    await approve("r-today")
+    await approve("r-today-2")
+    const res = await settle("2026-09-01", "2026-09-30")
+    expect(res.compTimeWarnings).toEqual([{ employeeId: "", date: "2026-09-15", requestId: "", reason: "today_pending", deltaHours: 0 }])
+    expect(res.warnings).toEqual(["今日加班單尚未對帳，請於次日後再定案薪資"])
+    expect(netHours("r-today")).toBe(2)
+    expect(fake.db.notifications).toHaveLength(0)
+    // 區間不含今天 → 不提示
+    const past = await settle("2026-09-01", "2026-09-14")
+    expect(past.compTimeWarnings ?? []).toEqual([])
+    // 付現單不算
+    fake.db.leave_requests = [ot("r-today-pay", EMP, "2026-09-15", "18:00", "20:00", 2, "pay")]
+    const pay = await settle("2026-09-01", "2026-09-30")
+    expect(pay.compTimeWarnings ?? []).toEqual([])
+  })
+})

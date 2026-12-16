@@ -4,7 +4,7 @@ import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { createHash } from "node:crypto"
 import { addDaysKey, localDateKey, todayKey, zonedTimeToUtc } from "../lib/tz.js"
-import { selectAllPages } from "../lib/select-all-pages.js"
+import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { allocateOtToWorkDates, compDayOf, compUsableByDate, loadWorkSpans, type CompDay, type WorkSpan } from "./ot-workdate.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isPeriodClosed } from "./period-lock.js"
@@ -100,18 +100,24 @@ export async function otCompTargetHours(
   // W2：碰到今天（含）以後的出勤日＝還沒結算 → 先全額入帳，等那天結算後對帳（與 reconcilePtoWorkCompTime 同口徑）。
   const today = todayKey(tz)
   if (dates.some((d) => d >= today)) return { hours, ptoDay: false }
-  const { data, error } = await supabase
-    .from("attendance_days")
-    .select("work_date, overtime_minutes, anomaly")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", req.employee_id)
-    .in("work_date", dates)
-  if (error) {
+  const { data, error } = await fetchAllPages<{ work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>(
+    (rFrom, rTo) =>
+      supabase
+        .from("attendance_days")
+        .select("work_date, overtime_minutes, anomaly")
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", req.employee_id)
+        .in("work_date", dates)
+        .order("work_date", { ascending: true })
+        .range(rFrom, rTo),
+    "ledger otCompTargetHours (attendance_days)",
+  ).catch((err: unknown) => ({ data: null, error: { message: String(err) } }))
+  if (error || !data) {
     logger.warn({ err: error, tenantId, dates }, "ledger otCompTargetHours: attendance_days read failed, crediting as usual")
     return { hours, ptoDay: false }
   }
   const stored = new Map<string, CompDay>()
-  for (const r of (data ?? []) as Array<{ work_date: string; overtime_minutes?: unknown; anomaly?: unknown }>) stored.set(r.work_date, compDayOf(r))
+  for (const r of data) stored.set(r.work_date, compDayOf(r))
   if (stored.size === 0) return { hours, ptoDay: false } // 都還沒結算 → 先全額，結算對帳再修正
   // 已結算的日子（2026-12-16 Y3）：當場用打卡重算（與結算同一支 computeAttendanceRows，不寫入）——加班段、ptoWork、
   // 同一天多張單的分配（applyCompTimeFlags）都與之後的結算一致，不退回「整天加班分鐘」。這張單核准時已是 approved。
@@ -149,7 +155,7 @@ export interface CompReconcileWarning {
    * （薪資讀快照）——這三種都沒動帳。balance_negative：沖回後補休餘額為負（已動帳，requestId 空、deltaHours＝餘額）。
    * failed：對帳失敗（沒動帳）。
    */
-  reason: "period_closed" | "payslip_finalized" | "sheet_frozen" | "balance_negative" | "failed"
+  reason: "period_closed" | "payslip_finalized" | "sheet_frozen" | "balance_negative" | "failed" | "today_pending"
   /** 應調整的補休時數（正＝該補入、負＝該沖回）；balance_negative 時是沖回後的餘額。 */
   deltaHours: number
 }
@@ -160,11 +166,16 @@ const WARNING_TEXT: Record<CompReconcileWarning["reason"], string> = {
   sheet_frozen: "該月月表已核准／鎖定（薪資讀快照）",
   balance_negative: "沖回後補休餘額為負",
   failed: "補休帳對帳失敗",
+  today_pending: "今日加班單尚未對帳",
 }
+
+/** 結算區間含今天、今天有選補休的加班單被跳過時的提示（2026-12-16；不發站內通知，只走 API 回應／畫面提示）。 */
+export const TODAY_PENDING_TEXT = "今日加班單尚未對帳，請於次日後再定案薪資"
 
 /** 給 HR 看的一句話（API 回應 warnings、通知內文共用）。 */
 export function compTimeWarningText(w: CompReconcileWarning, nameOf?: (employeeId: string) => string): string {
   const who = w.employeeId ? (nameOf?.(w.employeeId) ?? "員工") : ""
+  if (w.reason === "today_pending") return TODAY_PENDING_TEXT
   if (w.reason === "failed") return "特休出勤日補休帳對帳失敗，下次結算會再對帳；如持續發生請洽系統管理者"
   if (w.reason === "balance_negative") return `${who}特休出勤日補休沖回後，補休餘額為 ${w.deltaHours} 小時（負數），請確認是否已休掉、需另行處理`
   const verb = w.deltaHours < 0 ? `應沖回 ${-w.deltaHours}` : `應補入 ${w.deltaHours}`
@@ -248,13 +259,26 @@ export async function reconcilePtoWorkCompTime(
   // （不沖回、不補入、不發通知），等那天實際結算（每日排程隔天結算前一天）後才照規則對帳。
   // 月結涵蓋還沒到的日子時，事先核准的補休就不會先被沖回。
   const today = todayKey(tz)
+  let todayPending = false
   const candidates: Array<{ r: OtRow; split: Array<[string, number]>; spans: WorkSpan[]; minutes: number }> = []
   for (const r of reqs) {
     if (r.payout === "pay") continue
     const spans = workSpansByEmp?.get(r.employee_id) ?? (await loadWorkSpans(supabase, tenantId, r.employee_id, r.start_at, r.end_at, tz))
     const minutes = Math.max(1, Math.round(resolveHours(r) * 60))
     const split = allocateOtToWorkDates(r, minutes, spans, tz)
-    if (split.some(([d]) => d >= today)) continue
+    if (split.some(([d]) => d >= today)) {
+      // 區間含今天、今天有選補休的單被跳過 → 提示一次（月結別在當天定案薪資）。
+      if (
+        !todayPending &&
+        r.payout === "comp_time" &&
+        split.some(([d]) => d === today) &&
+        (!range || (range.from <= today && today <= range.to))
+      ) {
+        todayPending = true
+        warnings.push({ employeeId: "", date: today, requestId: "", reason: "today_pending", deltaHours: 0 })
+      }
+      continue
+    }
     if (split.some(([d]) => knownDay(r.employee_id, d))) candidates.push({ r, split, spans, minutes })
   }
   if (candidates.length === 0) return { adjusted: 0, warnings }
@@ -419,7 +443,9 @@ export async function reconcilePtoWorkCompTime(
  * 對帳 warning 通知 HR（站內通知，走既有 notifications 投遞；每日排程等背景結算也看得到）。
  * 去重：同一位 HR、同一個 key（原因｜單號｜時數，或餘額為負的員工｜餘額）62 天內只發一次。失敗只記 log。
  */
-export async function notifyHrOfCompWarnings(tenantId: string, warnings: readonly CompReconcileWarning[]): Promise<number> {
+export async function notifyHrOfCompWarnings(tenantId: string, allWarnings: readonly CompReconcileWarning[]): Promise<number> {
+  // today_pending 只走 API 回應／畫面提示：每日排程等背景結算不發站內通知（不然每天洗版）。
+  const warnings = allWarnings.filter((w) => w.reason !== "today_pending")
   if (warnings.length === 0) return 0
   try {
     const { data: hr, error: hrErr } = await supabaseAdmin
