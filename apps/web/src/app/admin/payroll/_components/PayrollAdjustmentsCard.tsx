@@ -42,9 +42,10 @@ import {
   type PeriodLockState,
 } from "@/lib/payroll-adjustments-api";
 import { columnHasData } from "@/lib/visible-columns";
+import { currentMonthTaipei } from "@/lib/current-month";
 
 function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
+  return currentMonthTaipei();
 }
 
 function money(n: number): string {

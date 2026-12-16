@@ -18,9 +18,10 @@ import {
   type LeaveReport,
   type PayrollReport,
 } from "@/lib/admin-api";
+import { currentMonthTaipei } from "@/lib/current-month";
 
 const today = new Date().toISOString().slice(0, 10);
-const month = new Date().toISOString().slice(0, 7);
+const month = currentMonthTaipei();
 const monthStart = `${month}-01`;
 
 function minutesToHours(minutes: number) {

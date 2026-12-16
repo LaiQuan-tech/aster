@@ -15,8 +15,9 @@ import {
   type SnapshotRunSummary,
   type SnapshotTableEntry,
 } from "@/lib/backup-api";
+import { currentMonthTaipei } from "@/lib/current-month";
 
-const currentPeriod = new Date().toISOString().slice(0, 7);
+const currentPeriod = currentMonthTaipei();
 const ROWS_PAGE_SIZE = 25;
 
 function fmtDateTime(iso: string | null | undefined): string {

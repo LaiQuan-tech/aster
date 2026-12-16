@@ -48,6 +48,7 @@ import { payrollSkipText } from "@/lib/salary-completeness";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
+import { currentMonthTaipei } from "@/lib/current-month";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -89,7 +90,7 @@ function CellView({ cell }: { cell: Cell }) {
 }
 
 export default function PayrollMonthPage() {
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => currentMonthTaipei());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [urlReady, setUrlReady] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);

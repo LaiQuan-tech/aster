@@ -14,7 +14,8 @@ import { errorMessageOf } from "@/lib/period-closed";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
-const monthNow = new Date().toISOString().slice(0, 7);
+import { currentMonthTaipei } from "@/lib/current-month";
+const monthNow = currentMonthTaipei();
 
 type DataType = "all" | "worked" | "late" | "overtime" | "night" | "anomaly";
 type SettlementStatus = "unsettled" | "settled" | "transferred";

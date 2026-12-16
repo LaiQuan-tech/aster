@@ -36,8 +36,9 @@ import {
   type SettlementStatusFilter,
   type RequestAttachment,
 } from "@/lib/leave-settlement-api";
+import { currentMonthTaipei } from "@/lib/current-month";
 
-const currentPeriod = new Date().toISOString().slice(0, 7);
+const currentPeriod = currentMonthTaipei();
 
 const STATUS_FILTER_OPTIONS: { value: SettlementStatusFilter; label: string }[] = [
   { value: "unsettled", label: "未核銷" },
