@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, Empty, ErrorText, Pill } from "@/components/admin-ui";
+import { fmtLocaleDateTime } from "@/lib/ess-format";
 import { AttendanceSheetTable, SheetMonthAnomalies } from "@/components/AttendanceSheetTable";
 import {
   approveAttendanceSheet,
@@ -19,7 +20,7 @@ import {
   type SheetDayPatch,
   type SheetView,
 } from "@/lib/attendance-sheets-api";
-import { getRuleConfigVersions, type RuleConfigVersion } from "@/lib/admin-api";
+import { getRuleConfigVersionsCached, type RuleConfigVersion } from "@/lib/admin-api";
 import { sheetActions } from "@/lib/attendance-statements-page";
 import { SheetSnapshots } from "./SheetSnapshots";
 import {
@@ -57,16 +58,8 @@ function afterPaint(fn: () => void) {
  * 快照＝requireHrAdmin，讀不到就不顯示）。
  */
 
-function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/** 「2026/12/05 上午09:02」；空值 →「—」（共用 ess-format，輸出同舊版）。 */
+const fmtDateTime = fmtLocaleDateTime;
 
 const STATUS_TONE: Record<string, "gray" | "blue" | "green" | "amber" | "red"> = {
   draft: "gray",
@@ -200,7 +193,8 @@ export function SheetReviewBar({
 
   useEffect(() => {
     // 生效日資訊非關鍵路徑：拿不到就跳過顯示。
-    getRuleConfigVersions()
+    // 模組快取：換員工（本元件以 employeeId-period 為 key 重掛）不再重抓；後台存規則時清快取。
+    getRuleConfigVersionsCached()
       .then(setRuleVersions)
       .catch(() => null);
   }, []);

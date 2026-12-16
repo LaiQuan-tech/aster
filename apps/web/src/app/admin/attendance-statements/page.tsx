@@ -32,6 +32,7 @@ import { EmployeeStatementsPanel } from "../employees/_components/EmployeeStatem
 import { EmployeeRoster } from "./_components/EmployeeRoster";
 import { clearSheetFocusHash, requestSheetFocus, setSheetFocusHash, type SheetFocus } from "@/lib/sheet-focus";
 import { SheetReviewBar } from "./_components/SheetReviewBar";
+import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 
 /**
  * 後台「出勤統計表」（2026-11-09 業主：原「出勤月表與月結」/admin/attendance-sheets 併入，一頁完成「看＋簽核＋結算進度」）。
@@ -45,11 +46,6 @@ import { SheetReviewBar } from "./_components/SheetReviewBar";
  *     /admin/attendance-sheets（query 原樣）與 /admin/attendance-sheets/:id（→ ?sheet=:id）由 next.config 轉址過來。
  * 權限：HR／平台管理員／會計（同原兩頁；會計的金額在 API 端遮成「—」，簽核動作的守門在 API）。
  */
-
-function prevPeriod(period: string, back: number): string {
-  const [y, m] = period.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1 - back, 1)).toISOString().slice(0, 7);
-}
 
 /** 月結的唯一入口在月結發薪頁（HR 完成發薪並鎖定；老闆或老闆指定的人重新開放）。 */
 function PayrollLink() {
@@ -170,15 +166,17 @@ export default function AttendanceStatementsPage() {
       if (seq !== sheetsSeq.current) return;
       if (res.sheets.length === 0 && !autoJumped.current && !periodFromUrl.current && !employeeIdRef.current && !filtersActiveRef.current) {
         autoJumped.current = true;
-        for (let back = 1; back <= 12; back += 1) {
-          const candidate = prevPeriod(period, back);
-          const prev = await listAttendanceSheets({ period: candidate });
-          if (seq !== sheetsSeq.current) return;
-          if (prev.sheets.length > 0) {
-            setMessage(`${period} 尚無月表，已切到最近有資料的 ${candidate}`);
-            setPeriod(candidate);
-            return;
-          }
+        // 每批 3 個月並行（lib/latest-sheet-period.ts），取最近的非空月份——規則同以前的逐月序列。
+        const candidate = await findLatestNonEmptyPeriod(
+          period,
+          async (p) => (await listAttendanceSheets({ period: p })).sheets,
+          { isStale: () => seq !== sheetsSeq.current },
+        );
+        if (seq !== sheetsSeq.current) return;
+        if (candidate) {
+          setMessage(`${period} 尚無月表，已切到最近有資料的 ${candidate}`);
+          setPeriod(candidate);
+          return;
         }
       }
       autoJumped.current = true;
@@ -218,21 +216,41 @@ export default function AttendanceStatementsPage() {
     }
   }
 
+  // 清單（整月全員）重抓合併：逐日修改觸發一次、接著統計表重算又觸發一次，300ms 內只打一支。
+  // 計時器一律呼叫「最新」的 loadSheets（ref），換月份時取消尚未發出的那一支，不會抓到舊月份。
+  const loadSheetsRef = useRef(loadSheets);
+  loadSheetsRef.current = loadSheets;
+  const sheetsReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSheetsReload = useCallback(() => {
+    if (sheetsReloadTimer.current) clearTimeout(sheetsReloadTimer.current);
+    sheetsReloadTimer.current = setTimeout(() => {
+      sheetsReloadTimer.current = null;
+      void loadSheetsRef.current();
+    }, 300);
+  }, []);
+  useEffect(
+    () => () => {
+      if (sheetsReloadTimer.current) clearTimeout(sheetsReloadTimer.current);
+      sheetsReloadTimer.current = null;
+    },
+    [period],
+  );
+
   /** 簽核／逐日修改後：重抓清單與統計表。 */
   const onSheetChanged = useCallback(() => {
-    void loadSheets();
+    requestSheetsReload();
     setStatementReload((n) => n + 1);
-  }, [loadSheets]);
+  }, [requestSheetsReload]);
 
   /** 統計表開畫面（或按重新整理）時重算了月表 → 清單與狀態列跟著刷新。 */
   const onStatementLoaded = useCallback(
     (data: EmployeeStatements) => {
       if (data.recompute?.ran) {
-        void loadSheets();
+        requestSheetsReload();
         setBarReload((n) => n + 1);
       }
     },
-    [loadSheets],
+    [requestSheetsReload],
   );
 
   function printSheet() {

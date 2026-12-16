@@ -1856,17 +1856,41 @@ export function getRuleConfigVersions() {
 }
 
 /**
+ * 規則版本清單的模組快取（in-flight 去重）。內容與員工無關：出勤統計表逐一點員工時不再每人重抓。
+ * saveRuleConfig 成功後清掉；失敗不快取（下次再試）。
+ */
+let ruleVersionsCache: Promise<RuleConfigVersion[]> | null = null;
+export function getRuleConfigVersionsCached(): Promise<RuleConfigVersion[]> {
+  if (!ruleVersionsCache) {
+    const p = getRuleConfigVersions();
+    ruleVersionsCache = p;
+    p.catch(() => {
+      if (ruleVersionsCache === p) ruleVersionsCache = null;
+    });
+  }
+  return ruleVersionsCache;
+}
+export function invalidateRuleConfigVersions() {
+  ruleVersionsCache = null;
+}
+
+/**
  * opts.effectiveFrom："now" = 立即生效（今天）、undefined/不傳 = 後端預設下個月1號、
  * "YYYY-MM-DD" = 指定生效日。
  * 不傳 opts 時序列化結果跟改動前完全一樣（JSON.stringify 會省略值為 undefined 的欄位），
  * 舊呼叫端（apps/web/src/app/admin/module-settings/page.tsx 的兩處 saveRuleConfig(...)）
  * 不用跟著改。
  */
-export function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?: string }) {
-  return apiFetch<{ id: string; version: number; effectiveFrom: string }>("/rule-config", {
-    method: "PUT",
-    body: JSON.stringify({ ...config, effectiveFrom: opts?.effectiveFrom }),
-  });
+export async function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?: string }) {
+  try {
+    return await apiFetch<{ id: string; version: number; effectiveFrom: string }>("/rule-config", {
+      method: "PUT",
+      body: JSON.stringify({ ...config, effectiveFrom: opts?.effectiveFrom }),
+    });
+  } finally {
+    // 不論成敗都清（失敗也可能其實已寫入），下次出勤統計表重抓版本清單。
+    invalidateRuleConfigVersions();
+  }
 }
 
 /* ---------------------------------------------------------- 行事曆 / 假日表 --- */
