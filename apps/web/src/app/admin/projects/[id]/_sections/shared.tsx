@@ -3,8 +3,9 @@
  * B0 拆檔時自 page.tsx 原封搬出，內容不變。
  */
 import type { Dispatch, SetStateAction } from "react";
-import { formatMoney } from "@/lib/money";
 import { TAIPEI_TZ, todayKey as essTodayKey } from "@/lib/ess-format";
+/** 專案各卡片的金額顯示（最多 3 位小數），共用 lib/money 的 formatMoney3。 */
+export { formatMoney3 as fmtMoney } from "@/lib/money";
 import { conflictMessageOf } from "@/lib/invoiced-ack";
 import {
   lookupErrorCode,
@@ -53,9 +54,6 @@ export const STATUS_ERRORS: Record<string, string> = {
   stale_schedule: "期程已被別人改過，請按「還原」重新整理後再改一次。",
 };
 
-export function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 /** 今天（台北）'YYYY-MM-DD'。以前用 UTC 切片，台北 00:00–08:00 會拿到昨天。 */
 export const todayKey = (): string => essTodayKey(TAIPEI_TZ);
 

@@ -2,7 +2,7 @@
 
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card, Empty, ErrorText, Segmented, inputCls } from "@/components/admin-ui";
 import { listVendors, type Vendor } from "@/lib/company-api";
@@ -34,10 +34,6 @@ import LedgerView from "./_views/LedgerView";
 import ReceivablesView from "./_views/ReceivablesView";
 import PayablesView, { type PayableGroupView } from "./_views/PayablesView";
 import RecordsView from "./_views/RecordsView";
-
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 
 /**
  * 請款與放款（2026-10-27 業主：「把請款與未收款跟放款融合，讓會計一目瞭然請款細節，並且打勾放款」）。

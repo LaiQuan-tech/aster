@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import {
@@ -14,10 +14,6 @@ import {
 } from "@/lib/projects-ext-api";
 import { matchesKeyword } from "@/lib/billing-disbursement";
 import { columnHasData } from "@/lib/visible-columns";
-
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 
 /** B5 篩選 chips：全部／已請款未開票／已開票未入帳／逾期。 */
 const STATE_CHIPS: Array<{ value: ReceivableState | "all"; label: string }> = [

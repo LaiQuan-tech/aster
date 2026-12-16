@@ -16,14 +16,10 @@ import {
   type SnapshotTableEntry,
 } from "@/lib/backup-api";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
 const currentPeriod = currentMonthTaipei();
 const ROWS_PAGE_SIZE = 25;
-
-function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
 
 /** run 0 ＝ 2026-09-23 之前的舊快照（沒有 r 資料夾）。 */
 function runLabel(run: number): string {

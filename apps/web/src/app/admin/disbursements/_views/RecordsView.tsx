@@ -2,7 +2,7 @@
 
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { vendorOptionLabel, type Vendor } from "@/lib/company-api";
@@ -23,10 +23,6 @@ import {
 } from "@/lib/disbursements-api";
 import { buildRemittanceText, copyText } from "@/lib/remittance";
 import { visibleColumns } from "@/lib/visible-columns";
-
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 
 /** 分攤專案（去重、頓號串）；沒有分攤回空字串（格子留白）。 */
 function allocationProjectsText(d: Disbursement): string {

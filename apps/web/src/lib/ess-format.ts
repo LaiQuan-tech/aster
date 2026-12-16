@@ -74,8 +74,25 @@ function parseDateKey(dateKey: string): { y: number; m: number; d: number } | nu
   return { y, m: mo, d };
 }
 
-function pad2(n: number): string {
+/** 數字補零到兩位（7 → "07"）。 */
+export function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
+}
+
+/**
+ * ISO 時間 → 瀏覽器當地時區的「2026/12/16 上午09:05」（zh-TW toLocaleString，12 小時制）。
+ * 空值（null／undefined／空字串）→ "—"。後台多頁的「建立／送出時間」欄位共用這一份；
+ * 要 24 小時制的地方（例如員工詳情的報表面板）另有自己的版本，不要改用這支。
+ */
+export function fmtLocaleDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-TW", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /* ------------------------------------------------------------ 時間 --- */

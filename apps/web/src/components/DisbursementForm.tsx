@@ -2,7 +2,7 @@
 
 import { splitAccountSnapshot } from "@/lib/payee-account";
 import { useRef, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, inputCls, labelCls, PrimaryButton, ErrorText } from "@/components/admin-ui";
 import { vendorOptionLabel, type Vendor } from "@/lib/company-api";
@@ -72,10 +72,6 @@ function toNum(s: string): number {
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
 }
-function fmtMoney(n: number): string {
-  return formatMoney(n, { maximumFractionDigits: 3 });
-}
-
 /** 從一筆應付清單期款帶出一個分攤列草稿（金額＝毛額、代扣＝該期代扣，比照規劃 §二「金額自動帶」）。 */
 export function allocRowFromPayable(p: Payable): AllocRowDraft {
   return {

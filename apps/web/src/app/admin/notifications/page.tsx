@@ -9,6 +9,7 @@ import {
   type NotificationItem,
   type NotificationStatus,
 } from "@/lib/admin-api";
+import { fmtLocaleDateTime as fmt } from "@/lib/ess-format";
 
 const STATUS_LABEL: Record<NotificationStatus, string> = {
   pending: "待處理",
@@ -26,16 +27,6 @@ const TYPE_LABEL: Record<string, string> = {
 
 function isRead(item: NotificationItem): boolean {
   return item.payload?.read === true;
-}
-
-function fmt(iso: string): string {
-  return new Date(iso).toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export default function AdminNotificationsPage() {

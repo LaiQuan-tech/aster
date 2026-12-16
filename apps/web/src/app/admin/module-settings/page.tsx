@@ -34,6 +34,7 @@ import {
 } from "@/lib/rule-config-api";
 import { parseEmployerRatePct, parseMealTaxFree, parsePensionLevels } from "@/lib/fixed-allowances-api";
 import { RuleConfigDiff } from "@/components/RuleConfigDiff";
+import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
 /**
  * 頁內分頁（2026-09 後台簡化）：八張卡拆成五個面板，一次只畫一個；所有 state／handler 仍在同一個
@@ -520,18 +521,6 @@ function describeSaveResult(version: number, effectiveFrom: string): string {
   return effectiveFrom <= localTodayKey()
     ? `已儲存第 ${version} 版，已立即生效`
     : `已儲存第 ${version} 版，將於 ${effectiveFrom} 生效`;
-}
-
-/** 版本歷史表格的建立時間欄位；沿用原出勤月表詳細頁（現為出勤統計表的月表狀態列）同款格式。 */
-function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function EffectiveDateFields({

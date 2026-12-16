@@ -25,6 +25,7 @@ import type {
 } from "./vehicles-api";
 import { describePeriodClosed } from "./period-closed";
 import { IMAGE_SOURCE_MAX_BYTES } from "./upload-prep";
+import { pad2 } from "./ess-format";
 
 export type Tone = "gray" | "green" | "amber" | "red" | "blue" | "brand";
 
@@ -274,10 +275,6 @@ export function canShowClaimButton(trip: Pick<VehicleTrip, "employeeId" | "retur
 }
 
 /* ------------------------------------------------------------ 時間 --- */
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
 
 /**
  * `<input type="datetime-local">` 的值（`YYYY-MM-DDTHH:mm`，當地時間）→ **UTC** ISO（`toISOString()`，

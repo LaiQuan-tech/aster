@@ -3,7 +3,7 @@
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Card, DetailHeading, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
@@ -42,10 +42,6 @@ import { TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 import { employeeOptionsOf } from "@/lib/employee-combobox";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { columnHasData, hasValue } from "@/lib/visible-columns";
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
-
 /**
  * 放款單明細：分攤表（連回專案頁）、附件、送簽／標記已匯款／作廢／編輯（依狀態限縮）、列印。
  * 對應規劃 §四第 3 條；`.print-sheet` / `.no-print` 沿用出勤月表的列印慣例（globals.css）。

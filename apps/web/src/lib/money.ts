@@ -32,6 +32,11 @@ export function formatMoney(value: number | string | null | undefined, options: 
   return text === "-0" ? "0" : text;
 }
 
+/** 金額最多 3 位小數（「1,234.567」）；null／undefined／非數字 → 「—」。請款、放款、專案、獎金頁共用。 */
+export function formatMoney3(value: number | string | null | undefined): string {
+  return formatMoney(value, { maximumFractionDigits: 3 });
+}
+
 /** 去掉千分位逗號（含全形逗號）與空白；其餘原樣保留，交給原本的驗證判斷。 */
 export function stripMoneyCommas(value: string): string {
   return value.replace(/[,，\s]/g, "");

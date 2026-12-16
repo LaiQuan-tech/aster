@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as money } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { AddDisciplineOptionButton, DesignDisciplineDatalist } from "@/components/DesignDisciplineInput";
 import { ClientCombo } from "@/components/ClientCombo";
@@ -64,10 +64,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <div className="p-4">{children}</div>
     </section>
   );
-}
-
-function money(value: number | null): string {
-  return value == null ? "—" : formatMoney(value, { maximumFractionDigits: 3 });
 }
 
 interface ProjectApplicationFormProps {

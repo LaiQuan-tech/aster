@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as money } from "@/lib/money";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Card, InlineError, Pill, SectionTitle } from "@/components/ess-ui";
@@ -23,10 +23,6 @@ import {
 } from "@/lib/projects-ext-api";
 import { BonusShareCard } from "@/app/admin/projects/[id]/_sections/BonusShareCard";
 import { effectiveRoleSharePct } from "@/lib/project-share-calculation";
-
-function money(n: number | null): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 
 export default function EssProjectDetailPage() {
   const params = useParams<{ id: string }>();

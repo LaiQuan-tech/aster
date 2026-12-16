@@ -5,17 +5,13 @@ import { ErrorText } from "@/components/admin-ui";
 import { AttendanceSheetTable } from "@/components/AttendanceSheetTable";
 import { friendlyError, type SheetView } from "@/lib/attendance-sheets-api";
 import { listSheetSnapshots, type SheetSnapshotSummary } from "@/lib/backup-api";
+import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
 /**
  * M9 歷次核准快照（原 /admin/attendance-sheets/[id] 詳細頁下半部，2026-11-09 搬來出勤統計表合併頁）：
  * 每次核准都凍結一份（退回／重開不刪）；列表不帶 full，點「檢視」才抓整份。非關鍵路徑——讀不到（非 HR、
  * 舊環境沒有快照表）就整塊不顯示。
  */
-
-function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
 
 export function SheetSnapshots({ sheetId, reloadKey }: { sheetId: string; reloadKey: string }) {
   const [snapshots, setSnapshots] = useState<SheetSnapshotSummary[] | null>(null);

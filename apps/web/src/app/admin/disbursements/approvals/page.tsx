@@ -3,7 +3,7 @@
 import { VendorBankChangeReviews } from "@/components/VendorBankChangeReviews";
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
 import { useCallback, useEffect, useState } from "react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, Segmented } from "@/components/admin-ui";
 import { getMeCached } from "@/lib/ess-state";
@@ -20,9 +20,6 @@ import {
 } from "@/lib/disbursements-api";
 import { hasValue } from "@/lib/visible-columns";
 
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
-}
 function fmtWhen(iso: string | null | undefined): string {
   return iso ? iso.slice(0, 16).replace("T", " ") : "—";
 }

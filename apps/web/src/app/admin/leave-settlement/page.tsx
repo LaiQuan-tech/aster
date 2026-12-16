@@ -37,6 +37,7 @@ import {
   type RequestAttachment,
 } from "@/lib/leave-settlement-api";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
 const currentPeriod = currentMonthTaipei();
 
@@ -47,17 +48,6 @@ const STATUS_FILTER_OPTIONS: { value: SettlementStatusFilter; label: string }[] 
 ];
 
 const emptySummary: SettlementSummary = { totalCount: 0, settledCount: 0, unsettledCount: 0, hoursByLeaveType: [] };
-
-function fmtDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 function fmtDateRange(start: string, end: string): string {
   return start === end ? start : `${start} ~ ${end}`;

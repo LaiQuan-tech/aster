@@ -1,7 +1,7 @@
 "use client";
 
 import { sheet } from "@/lib/sheet-styles";
-import { formatMoney } from "@/lib/money";
+import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { listVendors, type Vendor } from "@/lib/company-api";
@@ -37,10 +37,6 @@ function formatDutyRate(rate: number | null | undefined): string {
   if (rate == null) return "—";
   const permille = rate * 1000;
   return `${Number.isInteger(permille) ? permille : permille.toFixed(2)}‰`;
-}
-
-function fmtMoney(n: number | null | undefined): string {
-  return n == null ? "—" : formatMoney(n, { maximumFractionDigits: 3 });
 }
 
 /**

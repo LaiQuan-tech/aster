@@ -25,6 +25,7 @@ import {
   type PunchSummary,
   type PunchType,
 } from "./punch-state";
+import { pad2 } from "./ess-format";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** 補卡段的時間：`HH:MM`（表單一律送這種；容許尾巴帶秒）。 */
@@ -62,10 +63,6 @@ export interface ProvisionalPunch extends PunchLike {
 export function isProvisionalPunch(r: PunchLike): r is ProvisionalPunch {
   const p = (r as Partial<ProvisionalPunch>).pendingFixPunch;
   return typeof p === "object" && p !== null;
-}
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
 }
 
 function normalizeHm(raw: string): string | null {
