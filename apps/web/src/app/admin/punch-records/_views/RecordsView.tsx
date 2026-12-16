@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { BatchImportButton } from "@/components/BatchImport";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -80,7 +80,8 @@ export function RecordsView({
   fEmp: string;
   setFEmp: (value: string) => void;
 }) {
-  const [records, setRecords] = useState<AdminPunchRecord[]>([]);
+  // 原始回應；「有地點」只是前端過濾（下方 useMemo），勾選不再重打 API。
+  const [rawRecords, setRawRecords] = useState<AdminPunchRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -103,7 +104,10 @@ export function RecordsView({
   // 補登結果：成功是綠字；失敗（含送出前的欄位檢查）走 ErrorText（紅字、role="alert"），不能共用綠字。
   const [mMsg, setMMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // 請求序號：日期／篩選連續改動時，慢回來的舊回應不能蓋掉新結果。
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++reqSeq.current;
     setLoading(true);
     try {
       const res = await getPunchRecordsAdmin({
@@ -114,39 +118,45 @@ export function RecordsView({
         from: fFrom || undefined,
         to: fTo || undefined,
       });
-      setRecords(locationOnly ? res.records.filter((record) => record.lat != null && record.lng != null) : res.records);
+      if (seq !== reqSeq.current) return;
+      setRawRecords(res.records);
       setError(null);
     } catch (err) {
+      if (seq !== reqSeq.current) return;
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
-  }, [fDept, fEmp, fFrom, fSource, fTo, fType, locationOnly]);
+  }, [fDept, fEmp, fFrom, fSource, fTo, fType]);
 
+  // 第一次立刻載入；之後篩選／日期變動防抖 250ms（打日期時不會每個字發一支）。按「搜尋」、補登、批次匯入仍立即重抓。
+  const firstLoad = useRef(true);
   useEffect(() => {
-    void load();
+    if (firstLoad.current) {
+      firstLoad.current = false;
+      void load();
+      return;
+    }
+    const t = setTimeout(() => void load(), 250);
+    return () => clearTimeout(t);
   }, [load]);
 
-  const deptName = (employeeId: string) => {
-    const employee = employees.find((item) => item.id === employeeId);
-    return departments.find((dept) => dept.id === employee?.dept_id)?.name ?? "—";
-  };
-  const empLabel = (id: string) => {
-    const employee = employees.find((item) => item.id === id);
-    if (!employee) return id.slice(0, 8);
-    return employee.emp_no ? `${employee.emp_no} / ${employee.name}` : employee.name;
-  };
-  // 2026-09-30：沒座標時不能只顯示「—」，要看得出為什麼（業主追加需求 F）。
-  const locationText = (record: PunchRecord) =>
-    record.lat != null && record.lng != null
-      ? `${record.lat.toFixed(5)}, ${record.lng.toFixed(5)}`
-      : `—（${punchLocationReason(record)}）`;
+  const records = useMemo(
+    () => (locationOnly ? rawRecords.filter((record) => record.lat != null && record.lng != null) : rawRecords),
+    [rawRecords, locationOnly],
+  );
+
+  const { deptName, empLabel } = useMemo(() => punchNameLookups(employees, departments), [employees, departments]);
 
   /** 有資料才顯示（2026-12 業主）：整批都沒單位／都沒 IP（舊資料）就整欄隱藏，部分沒有留白；CSV 匯出欄位不變。 */
-  const show = visibleColumns(records, {
-    dept: (r) => deptName(r.employee_id),
-    ip: (r) => r.ipAddress,
-  });
+  const show = useMemo(
+    () =>
+      visibleColumns(records, {
+        dept: (r) => deptName(r.employee_id),
+        ip: (r) => r.ipAddress,
+      }),
+    [records, deptName],
+  );
 
   const sourceSummary = useMemo(() => {
     const totals = new Map<string, number>();
@@ -380,41 +390,82 @@ export function RecordsView({
         ) : records.length === 0 ? (
           <Empty>查無資料</Empty>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 text-xs text-gray-500">
-                  {show.dept && <th className="py-2 pr-4">單位</th>}
-                  <th className="py-2 pr-4">工號/姓名</th>
-                  <th className="py-2 pr-4">日期</th>
-                  <th className="py-2 pr-4">時間</th>
-                  <th className="py-2 pr-4">資料類型</th>
-                  <th className="py-2 pr-4">地點</th>
-                  {show.ip && <th className="py-2">IP</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((r) => (
-                  <tr key={r.id} className="border-b border-gray-50">
-                    {show.dept && <td className="py-2 pr-4">{blankIfEmpty(deptName(r.employee_id))}</td>}
-                    <td className="py-2 pr-4 font-medium text-gray-800">{empLabel(r.employee_id)}</td>
-                    <td className="py-2 pr-4">{localDateKey(r.punch_at) || r.punch_at.slice(0, 10)}</td>
-                    <td className="py-2 pr-4">{fmtHm(r.punch_at)}</td>
-                    <td className="py-2 pr-4">{TYPE_LABEL[r.type]}</td>
-                    <td className="py-2 pr-4">{locationText(r)}</td>
-                    {show.ip && (
-                      <td className="py-2">
-                        {/* IPv4 一行放得下；IPv6 很長，限寬後折行，免得手機版把表格撐得更寬。 */}
-                        <span className="block max-w-[11rem] break-all font-mono text-xs text-gray-600">{r.ipAddress ?? ""}</span>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <RecordsTable records={records} show={show} deptName={deptName} empLabel={empLabel} />
         )}
       </Card>
     </>
   );
 }
+
+/** 員工／單位名稱查詢：一次建 Map（以前每列各做 employees.find＋departments.find）。輸出規則不變。 */
+export function punchNameLookups(employees: readonly Employee[], departments: readonly Department[]) {
+  const empById = new Map<string, Employee>();
+  for (const e of employees) if (!empById.has(e.id)) empById.set(e.id, e);
+  const deptNameById = new Map<string, string>();
+  for (const d of departments) if (!deptNameById.has(d.id)) deptNameById.set(d.id, d.name);
+  const deptName = (employeeId: string) => {
+    const deptId = empById.get(employeeId)?.dept_id;
+    return (deptId == null ? undefined : deptNameById.get(deptId)) ?? "—";
+  };
+  const empLabel = (id: string) => {
+    const employee = empById.get(id);
+    if (!employee) return id.slice(0, 8);
+    return employee.emp_no ? `${employee.emp_no} / ${employee.name}` : employee.name;
+  };
+  return { deptName, empLabel };
+}
+
+// 2026-09-30：沒座標時不能只顯示「—」，要看得出為什麼（業主追加需求 F）。
+const locationText = (record: PunchRecord) =>
+  record.lat != null && record.lng != null
+    ? `${record.lat.toFixed(5)}, ${record.lng.toFixed(5)}`
+    : `—（${punchLocationReason(record)}）`;
+
+/** 打卡紀錄表（最多上千列）。React.memo：補登表單打字時不重繪整表。 */
+export const RecordsTable = memo(function RecordsTable({
+  records,
+  show,
+  deptName,
+  empLabel,
+}: {
+  records: AdminPunchRecord[];
+  show: { dept: boolean; ip: boolean };
+  deptName: (employeeId: string) => string;
+  empLabel: (id: string) => string;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-gray-200 text-xs text-gray-500">
+            {show.dept && <th className="py-2 pr-4">單位</th>}
+            <th className="py-2 pr-4">工號/姓名</th>
+            <th className="py-2 pr-4">日期</th>
+            <th className="py-2 pr-4">時間</th>
+            <th className="py-2 pr-4">資料類型</th>
+            <th className="py-2 pr-4">地點</th>
+            {show.ip && <th className="py-2">IP</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((r) => (
+            <tr key={r.id} className="border-b border-gray-50">
+              {show.dept && <td className="py-2 pr-4">{blankIfEmpty(deptName(r.employee_id))}</td>}
+              <td className="py-2 pr-4 font-medium text-gray-800">{empLabel(r.employee_id)}</td>
+              <td className="py-2 pr-4">{localDateKey(r.punch_at) || r.punch_at.slice(0, 10)}</td>
+              <td className="py-2 pr-4">{fmtHm(r.punch_at)}</td>
+              <td className="py-2 pr-4">{TYPE_LABEL[r.type]}</td>
+              <td className="py-2 pr-4">{locationText(r)}</td>
+              {show.ip && (
+                <td className="py-2">
+                  {/* IPv4 一行放得下；IPv6 很長，限寬後折行，免得手機版把表格撐得更寬。 */}
+                  <span className="block max-w-[11rem] break-all font-mono text-xs text-gray-600">{r.ipAddress ?? ""}</span>
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
