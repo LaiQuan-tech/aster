@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -347,7 +349,7 @@ function byEmp(rows: AttRow[]): Map<string, AttRow> {
   return m
 }
 
-describe("F1 attendance report", () => {
+describe.skipIf(!LIVE_DB)("F1 attendance report", () => {
   it("aggregates per-employee attendance over from..to (out-of-window ignored)", async () => {
     const res = await request(app)
       .get(`/reports/attendance?from=${FROM}&to=${TO}`)
@@ -405,7 +407,7 @@ describe("F1 attendance report", () => {
   })
 })
 
-describe("F1 payroll report", () => {
+describe.skipIf(!LIVE_DB)("F1 payroll report", () => {
   it("lists each employee's payslip for the period + a total gross row", async () => {
     const res = await request(app)
       .get(`/reports/payroll?period=${PERIOD}`)
@@ -421,7 +423,7 @@ describe("F1 payroll report", () => {
   })
 })
 
-describe("F1 leave report", () => {
+describe.skipIf(!LIVE_DB)("F1 leave report", () => {
   it("counts by kind × status with summed hours", async () => {
     const res = await request(app)
       .get(`/reports/leave?from=${FROM}&to=${TO}`)
@@ -443,7 +445,7 @@ describe("F1 leave report", () => {
   })
 })
 
-describe("F1 headcount report", () => {
+describe.skipIf(!LIVE_DB)("F1 headcount report", () => {
   it("totals + breakdown by status / dept / role", async () => {
     const res = await request(app)
       .get(`/reports/headcount`)
@@ -468,7 +470,7 @@ describe("F1 headcount report", () => {
   })
 })
 
-describe("F1 authorization & cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F1 authorization & cross-tenant isolation", () => {
   it("a plain employee GET /reports/attendance → 403", async () => {
     const res = await request(app)
       .get(`/reports/attendance?from=${FROM}&to=${TO}`)

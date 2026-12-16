@@ -7,6 +7,9 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
+
 /**
  * B4 —— `GET /projects` 排序（`?sort=&dir=`）與 `clients.category` 欄位，
  * live Supabase 整合測試（仿 projects-application-live.test.ts 的既有慣例：
@@ -22,7 +25,7 @@ let tenantId: string
 let adminToken: string
 
 async function signIn(email: string, password: string): Promise<string> {
-  const anon = createClient(process.env.SUPABASE_URL ?? "", process.env.SUPABASE_ANON_KEY ?? "", {
+  const anon = createClient(process.env.TEST_SUPABASE_URL ?? "", process.env.TEST_SUPABASE_ANON_KEY ?? "", {
     auth: { persistSession: false },
   })
   const { data, error } = await anon.auth.signInWithPassword({ email, password })
@@ -63,7 +66,7 @@ afterAll(async () => {
   for (const uid of createdUserIds) await supabaseAdmin.auth.admin.deleteUser(uid)
 }, 60_000)
 
-describe("B4-1 GET /projects 排序", () => {
+describe.skipIf(!LIVE_DB)("B4-1 GET /projects 排序", () => {
   // 刻意用不照建立順序、不照字母順序的名字／開案日，這樣任何一種排序都會
   // 洗出不同的順序，才驗得出「真的照該欄位排」而不是恰好符合建立序。
   const seeds = [
@@ -171,7 +174,7 @@ describe("B4-1 GET /projects 排序", () => {
   })
 })
 
-describe("B4-2 clients.category", () => {
+describe.skipIf(!LIVE_DB)("B4-2 clients.category", () => {
   it("POST 帶 category → GET 回同值", async () => {
     const create = await asAdmin(request(app).post("/clients")).send({ name: `B4客戶 ${stamp}`, category: "architect" })
     expect(create.status).toBe(201)

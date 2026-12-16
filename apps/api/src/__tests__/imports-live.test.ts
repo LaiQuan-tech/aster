@@ -21,9 +21,9 @@ import { app } from "../app"
  * 清理走 purge_test_tenant（helpers/purge）；bulk-invite 建的 auth user 從 employees.user_id 撈回來刪。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
-const ready = !!SUPABASE_URL && !!SUPABASE_ANON_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY !== "placeholder"
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+const ready = !!SUPABASE_URL && !!SUPABASE_ANON_KEY && !!process.env.TEST_SUPABASE_SERVICE_ROLE_KEY
 
 const stamp = Date.now()
 const createdUserIds = new Set<string>()

@@ -18,8 +18,8 @@ import { app } from "../app"
  * rejected／cancelled／deleted／change_approver），trigger 列沒有這個鍵。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 const ready = !!SUPABASE_URL && !!SUPABASE_ANON_KEY
 
 const stamp = Date.now()

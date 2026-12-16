@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -65,7 +67,7 @@ afterAll(async () => {
   for (const uid of createdUserIds) await supabaseAdmin.auth.admin.deleteUser(uid)
 }, 60_000)
 
-describe("M3-1 類別目錄 — nature 決定課稅與投保歸屬", () => {
+describe.skipIf(!LIVE_DB)("M3-1 類別目錄 — nature 決定課稅與投保歸屬", () => {
   it("HR can create a category from its display name without entering an internal code", async () => {
     const label = `自訂交通 ${stamp}`
     const res = await request(app)
@@ -117,7 +119,7 @@ describe("M3-1 類別目錄 — nature 決定課稅與投保歸屬", () => {
   })
 })
 
-describe("M3-1 填報 — nature 凍結在單上，不隨類別事後變更", () => {
+describe.skipIf(!LIVE_DB)("M3-1 填報 — nature 凍結在單上，不隨類別事後變更", () => {
   let claimId: string
 
   it("填報一筆油錢，單上帶走類別當時的 allowance", async () => {
@@ -174,7 +176,7 @@ describe("M3-1 填報 — nature 凍結在單上，不隨類別事後變更", ()
   })
 })
 
-describe("M3-1 月結審視 — 三類異常", () => {
+describe.skipIf(!LIVE_DB)("M3-1 月結審視 — 三類異常", () => {
   it("缺憑證與出勤不符都會被標出來", async () => {
     const res = await request(app)
       .get("/expense-settlements/2026-03/review")
@@ -212,7 +214,7 @@ describe("M3-1 月結審視 — 三類異常", () => {
   })
 })
 
-describe("M3-1 核銷 — 一次性、鎖期、兩種性質分開結", () => {
+describe.skipIf(!LIVE_DB)("M3-1 核銷 — 一次性、鎖期、兩種性質分開結", () => {
   it("HR 一次核銷該期，兩個合計分開", async () => {
     const res = await request(app)
       .post("/expense-settlements/2026-03/settle")

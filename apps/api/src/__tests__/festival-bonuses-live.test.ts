@@ -23,8 +23,8 @@ import { app } from "../app"
  * 套完後直接 `npx vitest run src/__tests__/festival-bonuses-live.test.ts` 即可。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 async function migrated(): Promise<boolean> {
   if (!SUPABASE_URL) return false

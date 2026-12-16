@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -207,7 +209,7 @@ afterAll(async () => {
 
 // --- 忘打卡偵測 ----------------------------------------------------------------
 
-describe("F1 missing-punch scan", () => {
+describe.skipIf(!LIVE_DB)("F1 missing-punch scan", () => {
   interface MissingItem {
     employeeId: string
     issue: string
@@ -290,7 +292,7 @@ describe("F1 missing-punch scan", () => {
 
 // --- 異常出勤偵測 --------------------------------------------------------------
 
-describe("F1 anomaly detection", () => {
+describe.skipIf(!LIVE_DB)("F1 anomaly detection", () => {
   interface Anomaly {
     employeeId: string
     type: string
@@ -332,7 +334,7 @@ describe("F1 anomaly detection", () => {
 
 // --- 遲到統計 ------------------------------------------------------------------
 
-describe("F1 late stats", () => {
+describe.skipIf(!LIVE_DB)("F1 late stats", () => {
   interface LateRow {
     employeeId: string
     lateDays: number
@@ -376,7 +378,7 @@ describe("F1 late stats", () => {
 
 // --- notifications inbox guards ------------------------------------------------
 
-describe("F1 notifications inbox", () => {
+describe.skipIf(!LIVE_DB)("F1 notifications inbox", () => {
   it("unauthenticated GET /notifications → 401", async () => {
     const res = await request(app).get("/notifications")
     expect(res.status).toBe(401)

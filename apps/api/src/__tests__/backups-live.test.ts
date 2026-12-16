@@ -34,8 +34,8 @@ import { app } from "../app"
  * 正式庫尚未套 0044（period_closes 不存在）時整組 describe.skipIf 跳過。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 const PERIOD = "2026-08"
 const FORCE_PERIOD = "2026-07"
 const SNAPSHOT_PERIOD = "2026-09"

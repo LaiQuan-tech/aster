@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -111,7 +113,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F1 departments CRUD — tenant A, HR admin", () => {
+describe.skipIf(!LIVE_DB)("F1 departments CRUD — tenant A, HR admin", () => {
   let deptId: string
 
   it("POST /departments creates a department scoped to A → 201 { id }", async () => {
@@ -216,7 +218,7 @@ describe("F1 departments CRUD — tenant A, HR admin", () => {
   })
 })
 
-describe("F1 employees lifecycle — tenant A, HR admin", () => {
+describe.skipIf(!LIVE_DB)("F1 employees lifecycle — tenant A, HR admin", () => {
   let deptId: string
 
   it("POST /employees creates Auth user + employees row → 201 { employeeId, userId }", async () => {
@@ -328,7 +330,7 @@ describe("F1 employees lifecycle — tenant A, HR admin", () => {
   })
 })
 
-describe("F1 authorization — non-HR employee cannot write", () => {
+describe.skipIf(!LIVE_DB)("F1 authorization — non-HR employee cannot write", () => {
   it("a role='employee' user POST /departments → 403", async () => {
     aEmployeeToken = await signIn(aEmployeeEmail, aEmployeePassword)
 
@@ -354,7 +356,7 @@ describe("F1 authorization — non-HR employee cannot write", () => {
   })
 })
 
-describe("F1 cross-tenant — A cannot mutate B's rows", () => {
+describe.skipIf(!LIVE_DB)("F1 cross-tenant — A cannot mutate B's rows", () => {
   it("PATCH /departments/:id of a B department with A's token does NOT change B's row", async () => {
     const before = await supabaseAdmin
       .from("departments")
@@ -396,7 +398,7 @@ describe("F1 cross-tenant — A cannot mutate B's rows", () => {
   })
 })
 
-describe("F1 公司組織圖 — GET /org-chart builds a nested tree", () => {
+describe.skipIf(!LIVE_DB)("F1 公司組織圖 — GET /org-chart builds a nested tree", () => {
   let parentId: string
   let childId: string
 

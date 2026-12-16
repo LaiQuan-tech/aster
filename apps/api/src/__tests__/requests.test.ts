@@ -8,8 +8,10 @@ import { provisionTenant } from "../services/tenants"
 import { purgeTestTenant } from "./helpers/purge"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -152,7 +154,7 @@ afterAll(async () => {
 // Shared across tests within a tenant's lifecycle.
 let annualTypeId: string
 
-describe("F4 leave_types — HR manages the catalogue", () => {
+describe.skipIf(!LIVE_DB)("F4 leave_types — HR manages the catalogue", () => {
   it("HR can maintain a leave option by its label without entering an internal code", async () => {
     const created = await request(app)
       .post("/leave-types")
@@ -222,7 +224,7 @@ describe("F4 leave_types — HR manages the catalogue", () => {
   })
 })
 
-describe("F4 approval_flows — HR configures approver chains", () => {
+describe.skipIf(!LIVE_DB)("F4 approval_flows — HR configures approver chains", () => {
   it("HR PUT /approval-flows/leave sets a single-step chain [mgr]", async () => {
     const res = await request(app)
       .put("/approval-flows/leave")
@@ -250,7 +252,7 @@ describe("F4 approval_flows — HR configures approver chains", () => {
   })
 })
 
-describe("F4 single-step approval — file, authorise, approve", () => {
+describe.skipIf(!LIVE_DB)("F4 single-step approval — file, authorise, approve", () => {
   let reqId: string
 
   it("emp1 POST /requests (leave) → 201 pending with one step (approver=mgr)", async () => {
@@ -328,7 +330,7 @@ describe("F4 single-step approval — file, authorise, approve", () => {
   })
 })
 
-describe("F4 multi-step approval — advances through the chain", () => {
+describe.skipIf(!LIVE_DB)("F4 multi-step approval — advances through the chain", () => {
   let reqId: string
 
   it("HR sets a two-step chain [mgr, hrEmp]", async () => {
@@ -383,7 +385,7 @@ describe("F4 multi-step approval — advances through the chain", () => {
   })
 })
 
-describe("F4 rejection — any step rejecting ends the request", () => {
+describe.skipIf(!LIVE_DB)("F4 rejection — any step rejecting ends the request", () => {
   it("mgr rejects a fresh single-step request → rejected", async () => {
     // Reset to single-step for clarity.
     await request(app)
@@ -428,7 +430,7 @@ describe("F4 rejection — any step rejecting ends the request", () => {
   })
 })
 
-describe("F4 default flow — no configured chain falls back to an HR admin", () => {
+describe.skipIf(!LIVE_DB)("F4 default flow — no configured chain falls back to an HR admin", () => {
   it("emp1 files an OT request (ot flow empty) → single step approver is an hr_admin", async () => {
     // Ensure the ot flow is empty/unset.
     await request(app)
@@ -462,7 +464,7 @@ describe("F4 default flow — no configured chain falls back to an HR admin", ()
   })
 })
 
-describe("F4 cancel — the filer can cancel a pending request", () => {
+describe.skipIf(!LIVE_DB)("F4 cancel — the filer can cancel a pending request", () => {
   let reqId: string
 
   it("emp1 cancels their own pending request → cancelled", async () => {
@@ -500,7 +502,7 @@ describe("F4 cancel — the filer can cancel a pending request", () => {
   })
 })
 
-describe("F4 GET /requests — role-based visibility", () => {
+describe.skipIf(!LIVE_DB)("F4 GET /requests — role-based visibility", () => {
   it("mgr sees requests where it is their turn to approve", async () => {
     // File a fresh single-step (mgr) request so there is a pending one for mgr.
     await request(app)
@@ -555,7 +557,7 @@ describe("F4 GET /requests — role-based visibility", () => {
   })
 })
 
-describe("F4 公出/出差 — business_trip rides the same approval pipeline", () => {
+describe.skipIf(!LIVE_DB)("F4 公出/出差 — business_trip rides the same approval pipeline", () => {
   it("emp1 files a business_trip; mgr approves it through to approved", async () => {
     // Single-step chain [mgr].
     await request(app)
@@ -606,7 +608,7 @@ describe("F4 公出/出差 — business_trip rides the same approval pipeline", 
   })
 })
 
-describe("F4 表單延伸欄位 — payout / trip extras", () => {
+describe.skipIf(!LIVE_DB)("F4 表單延伸欄位 — payout / trip extras", () => {
   it("business_trip stores tripType/location/remark/agentName and returns them on GET", async () => {
     await request(app)
       .put("/approval-flows/business_trip")
@@ -699,7 +701,7 @@ describe("F4 表單延伸欄位 — payout / trip extras", () => {
   })
 })
 
-describe("F3 打卡補登 — POST /punch/manual (HR only)", () => {
+describe.skipIf(!LIVE_DB)("F3 打卡補登 — POST /punch/manual (HR only)", () => {
   it("HR back-fills a punch for an employee → 201, source='manual'", async () => {
     const res = await request(app)
       .post("/punch/manual")
@@ -735,7 +737,7 @@ describe("F3 打卡補登 — POST /punch/manual (HR only)", () => {
   })
 })
 
-describe("F4 多段日期 + 代申請已移除 (gap A/C)", () => {
+describe.skipIf(!LIVE_DB)("F4 多段日期 + 代申請已移除 (gap A/C)", () => {
   // 2026-10-11 業主要求員工端移除「代同仁申請」：onBehalfOfEmployeeId 對象不是本人 → 一律 400
   // filing_on_behalf_removed（不分角色）；是本人或沒帶 → 照常。純測試見 filing-on-behalf-removed.test.ts；
   // 這裡是打真 DB 的版本（舊的 HR 代申請 201／一般員工 403／不存在 404 三個案例改成新行為）。
@@ -846,7 +848,7 @@ describe("F4 多段日期 + 代申請已移除 (gap A/C)", () => {
   })
 })
 
-describe("F4 附件上傳 (gap D)", () => {
+describe.skipIf(!LIVE_DB)("F4 附件上傳 (gap D)", () => {
   let reqId: string
   const b64 = Buffer.from("hello attachment").toString("base64")
 
@@ -902,7 +904,7 @@ describe("F4 附件上傳 (gap D)", () => {
   })
 })
 
-describe("F4 cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F4 cross-tenant isolation", () => {
   it("A's HR can never see any of B's requests", async () => {
     // Seed a request in tenant B directly (rows only — no token needed).
     const { data: bReq, error: bErr } = await supabaseAdmin
@@ -929,7 +931,7 @@ describe("F4 cross-tenant isolation", () => {
     expect(items.some((r) => r.id === bReq.id)).toBe(false)
   })
 })
-describe("F4 DELETE /requests/:id — 軟刪除，紀錄不滅失", () => {
+describe.skipIf(!LIVE_DB)("F4 DELETE /requests/:id — 軟刪除，紀錄不滅失", () => {
   // 被駁回的申請是勞資爭議中雇主唯一的反證，硬刪等於證據滅失。
   // 端點改為軟刪除：寫 deleted_at/deleted_by_emp_id/delete_reason，
   // 附件與簽核軌跡保留，列表與動作端點以 deleted_at IS NULL 過濾。
@@ -1052,7 +1054,7 @@ describe("F4 DELETE /requests/:id — 軟刪除，紀錄不滅失", () => {
 
 /* ── WP2（ESS 簡化）：scope=mine、列表補齊欄位、segments.type、approverName、通知 ── */
 
-describe("WP2 GET /requests?scope=mine — 任何角色只看自己申請的單", () => {
+describe.skipIf(!LIVE_DB)("WP2 GET /requests?scope=mine — 任何角色只看自己申請的單", () => {
   let hrOwnReqId: string
   let emp1PendingId: string
 
@@ -1208,7 +1210,7 @@ describe("WP2 GET /requests?scope=mine — 任何角色只看自己申請的單"
   })
 })
 
-describe("WP2 POST /requests — segments[].type 放行（補卡指定上／下班）", () => {
+describe.skipIf(!LIVE_DB)("WP2 POST /requests — segments[].type 放行（補卡指定上／下班）", () => {
   it("fix_punch 帶 segments[{type:'out'}] → 201；GET 讀回仍有 type", async () => {
     await request(app)
       .put("/approval-flows/fix_punch")
@@ -1273,7 +1275,7 @@ describe("WP2 POST /requests — segments[].type 放行（補卡指定上／下�
   })
 })
 
-describe("WP2 notifications — scope=mine／unread=1／unread-count／read-all", () => {
+describe.skipIf(!LIVE_DB)("WP2 notifications — scope=mine／unread=1／unread-count／read-all", () => {
   let submittedReqId: string
   let mgrUnreadBefore: number
   let emp1UnreadBefore: number
@@ -1403,7 +1405,7 @@ async function beyondCapMigrated(): Promise<boolean> {
 }
 const beyondCapReady = await beyondCapMigrated()
 
-describe("WP2 wfh／出差／公出／零用金 — 簽核鏈（2026-10-11 起零用金與出差／公出一律主管＋老闆）", () => {
+describe.skipIf(!LIVE_DB)("WP2 wfh／出差／公出／零用金 — 簽核鏈（2026-10-11 起零用金與出差／公出一律主管＋老闆）", () => {
   let bossId: string
   let bossToken: string
   let tripEmpId: string

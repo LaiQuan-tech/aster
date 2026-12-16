@@ -16,8 +16,10 @@ import { app } from "../app"
  * Same bootstrap as the other integration suites (test tenant, cleaned up).
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -87,7 +89,7 @@ async function calendarMigrated(): Promise<boolean> {
   return !error
 }
 
-describe("P0 /calendar", () => {
+describe.skipIf(!LIVE_DB)("P0 /calendar", () => {
   it("PUT /calendar/days rejects an unknown dayType (400) before touching the DB", async () => {
     const res = await request(app)
       .put("/calendar/days")
@@ -171,7 +173,7 @@ describe("P0 /calendar", () => {
   })
 })
 
-describe("P0 fix_punch approval → punch_records → settlement", () => {
+describe.skipIf(!LIVE_DB)("P0 fix_punch approval → punch_records → settlement", () => {
   const WORK_DATE = "2026-08-10"
   // 09:00 / 18:00 Asia/Taipei.
   const IN_AT = `${WORK_DATE}T01:00:00.000Z`

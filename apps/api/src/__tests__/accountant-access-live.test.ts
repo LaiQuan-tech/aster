@@ -19,8 +19,10 @@ import { app } from "../app"
  * projects.test.ts 另測（那邊有 describe.skipIf）。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -110,7 +112,7 @@ afterAll(async () => {
   for (const uid of createdUserIds) await supabaseAdmin.auth.admin.deleteUser(uid)
 }, 120_000)
 
-describe("W4 會計可以用的：專案金流、名冊、人員基本資料", () => {
+describe.skipIf(!LIVE_DB)("W4 會計可以用的：專案金流、名冊、人員基本資料", () => {
   it("GET /employees → 200（人員基本資料是財務作業的必需品）", async () => {
     const res = await as(acctToken, request(app).get("/employees"))
     expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -161,7 +163,7 @@ describe("W4 會計可以用的：專案金流、名冊、人員基本資料", (
   })
 })
 
-describe("W4 會計看不到分潤（獎金區）", () => {
+describe.skipIf(!LIVE_DB)("W4 會計看不到分潤（獎金區）", () => {
   it("GET /projects/:id/members → 有名單、沒有 sharePct／shareAmount／computedAmount，bonusPool 為 null", async () => {
     const res = await as(acctToken, request(app).get(`/projects/${projectId}/members`))
     expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -220,7 +222,7 @@ describe("W4 會計看不到分潤（獎金區）", () => {
   })
 })
 
-describe("W4 會計看不到薪資", () => {
+describe.skipIf(!LIVE_DB)("W4 會計看不到薪資", () => {
   it("POST /payroll/run → 403", async () => {
     const res = await as(acctToken, request(app).post("/payroll/run")).send({ period: "2026-01" })
     expect(res.status).toBe(403)
@@ -243,7 +245,7 @@ describe("W4 會計看不到薪資", () => {
   })
 })
 
-describe("§3.0 E 會計拿得到月表的 HR 操作，但拿不到金額", () => {
+describe.skipIf(!LIVE_DB)("§3.0 E 會計拿得到月表的 HR 操作，但拿不到金額", () => {
   const period = "2026-01"
   let sheetId: string
 

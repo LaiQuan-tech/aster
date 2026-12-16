@@ -22,8 +22,8 @@ import { app } from "../app"
  * `npx vitest run src/__tests__/overtime-settlements-live.test.ts` 即可。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 const TPE = "Asia/Taipei"
 const PERIOD = "2026-08"
 /** 2026-08 的 8 個連續平日（8/3 是週一）。 */

@@ -22,8 +22,8 @@ import { app } from "../app"
  * 草稿帶 `FORCE_ACCEPT`（M5 的驗收檢查建單就跑，見下方說明）。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 async function disbursementsMigrated(): Promise<boolean> {
   if (!SUPABASE_URL) return false

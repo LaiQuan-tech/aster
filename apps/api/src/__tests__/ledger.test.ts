@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 /**
  * 特休週年制（W1，migration 0050）：`leave_balances` 加了 period_start／period_end／
@@ -215,7 +217,7 @@ afterAll(async () => {
   }
 }, 90_000)
 
-describe("F4 leave_balances — HR sets entitlement", () => {
+describe.skipIf(!LIVE_DB)("F4 leave_balances — HR sets entitlement", () => {
   it("HR PUT /leave-balances sets emp1 entitled=80; GET reads back used=0", async () => {
     const put = await request(app)
       .put("/leave-balances")
@@ -257,7 +259,7 @@ describe("F4 leave_balances — HR sets entitlement", () => {
   })
 })
 
-describe("F4 approve leave → debits leave_balances.used", () => {
+describe.skipIf(!LIVE_DB)("F4 approve leave → debits leave_balances.used", () => {
   it("emp1 files 8h leave; mgr approves → used becomes 8 (remainder 72)", async () => {
     const filed = await request(app)
       .post("/requests")
@@ -306,7 +308,7 @@ describe("F4 approve leave → debits leave_balances.used", () => {
   }, 20_000)
 })
 
-describe("F4 approve OT (compTime) → credits comp_time_ledger", () => {
+describe.skipIf(!LIVE_DB)("F4 approve OT (compTime) → credits comp_time_ledger", () => {
   it("emp1 files 2h OT; mgr approves → comp-time balance is 2 (hours_earned 2)", async () => {
     const filed = await request(app)
       .post("/requests")
@@ -339,7 +341,7 @@ describe("F4 approve OT (compTime) → credits comp_time_ledger", () => {
   }, 20_000)
 })
 
-describe("F4 comp-time manual adjustment", () => {
+describe.skipIf(!LIVE_DB)("F4 comp-time manual adjustment", () => {
   it("HR POST /comp-time/adjust uses 1h → balance drops to 1", async () => {
     const adj = await request(app)
       .post("/comp-time/adjust")
@@ -363,7 +365,7 @@ describe("F4 comp-time manual adjustment", () => {
   })
 })
 
-describe("F4 ledger visibility & cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F4 ledger visibility & cross-tenant isolation", () => {
   it("emp1 GET /comp-time sees only their own balance", async () => {
     const res = await request(app)
       .get("/comp-time")

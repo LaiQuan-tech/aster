@@ -26,8 +26,8 @@ import { localDateKey } from "../lib/tz"
  * `npx vitest run src/__tests__/annual-leave-live.test.ts` 即可（欄位自動探測）。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 async function migrated(): Promise<boolean> {
   if (!SUPABASE_URL) return false

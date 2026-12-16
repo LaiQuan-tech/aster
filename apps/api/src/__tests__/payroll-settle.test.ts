@@ -8,8 +8,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -151,7 +153,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F2 rule-config — validate via @hr/rules + upsert active", () => {
+describe.skipIf(!LIVE_DB)("F2 rule-config — validate via @hr/rules + upsert active", () => {
   it("GET /rule-config (no config yet) returns a default template", async () => {
     const res = await request(app)
       .get("/rule-config")
@@ -222,7 +224,7 @@ describe("F2 rule-config — validate via @hr/rules + upsert active", () => {
   })
 })
 
-describe("F2 salary structures — HR upsert + read", () => {
+describe.skipIf(!LIVE_DB)("F2 salary structures — HR upsert + read", () => {
   it("PUT /salary/:employeeId sets the structure → 200, GET returns it", async () => {
     const put = await request(app)
       .put(`/salary/${aEmployeeId}`)
@@ -299,7 +301,7 @@ describe("F2 salary structures — HR upsert + read", () => {
   })
 })
 
-describe("F2 worktime settlement — wired @hr/rules engine", () => {
+describe.skipIf(!LIVE_DB)("F2 worktime settlement — wired @hr/rules engine", () => {
   const workDate = "2026-08-03"
   let shiftId: string
 
@@ -406,7 +408,7 @@ describe("F2 worktime settlement — wired @hr/rules engine", () => {
   })
 })
 
-describe("F2 authorization & cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F2 authorization & cross-tenant isolation", () => {
   it("POST /attendance/settle as a plain employee → 403", async () => {
     const res = await request(app)
       .post("/attendance/settle")

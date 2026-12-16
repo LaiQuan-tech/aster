@@ -5,8 +5,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -61,7 +63,7 @@ afterAll(async () => {
   for (const uid of createdUserIds) await supabaseAdmin.auth.admin.deleteUser(uid)
 }, 60_000)
 
-describe("F-Tax 台灣薪資法規 — 計算端點 (@hr/rules 薄包裝)", () => {
+describe.skipIf(!LIVE_DB)("F-Tax 台灣薪資法規 — 計算端點 (@hr/rules 薄包裝)", () => {
   it("bonus_premium: 100k 先前 + 100k 本次, 投保 40k → 844", async () => {
     const res = await request(app)
       .post("/payroll/tax/compute")
@@ -90,7 +92,7 @@ describe("F-Tax 台灣薪資法規 — 計算端點 (@hr/rules 薄包裝)", () =
   })
 })
 
-describe("F-Tax 資料表 CRUD", () => {
+describe.skipIf(!LIVE_DB)("F-Tax 資料表 CRUD", () => {
   it("HR adds an NHI dependent; ?employeeId lists it", async () => {
     const res = await request(app)
       .post("/nhi-dependents")

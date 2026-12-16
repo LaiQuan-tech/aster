@@ -19,8 +19,8 @@ import { app } from "../app"
  * describe.skipIf 跳過。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 async function migrated(): Promise<boolean> {
   if (!SUPABASE_URL) return false

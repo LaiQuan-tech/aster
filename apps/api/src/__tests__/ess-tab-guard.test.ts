@@ -16,8 +16,8 @@ import { essTabsFor, resetEssTabGuardCache, tabForRoute, tabsForRoute } from "..
  * `/announcements`（永遠可見）仍通。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 describe("tabForRoute（路由 → ESS 分頁對照表，純函式）", () => {
   it("申請與簽核：待我簽核、批次簽核、單筆核准／駁回都是 approvals，其餘 /requests* 是 requests", () => {

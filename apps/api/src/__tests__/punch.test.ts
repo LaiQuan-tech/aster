@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -164,7 +166,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F3 punch in/out — auto-inferred type", () => {
+describe.skipIf(!LIVE_DB)("F3 punch in/out — auto-inferred type", () => {
   it("first POST /punch (no type) → 201 type='in'", async () => {
     // 2026-10-11 起當天第一張上班卡遲到（沒排班的工作日 10:00 後）要帶理由；整合測試在任何時刻跑都要過，
     // 一律帶上（沒遲到時伺服器不理會）。
@@ -267,7 +269,7 @@ describe("F3 punch in/out — auto-inferred type", () => {
   })
 })
 
-describe("F3 anti-proxy-punch — a token only ever punches for itself", () => {
+describe.skipIf(!LIVE_DB)("F3 anti-proxy-punch — a token only ever punches for itself", () => {
   it("emp1 cannot punch for emp2 even by passing employeeId — row is emp1's", async () => {
     const res = await request(app)
       .post("/punch")
@@ -299,7 +301,7 @@ describe("F3 anti-proxy-punch — a token only ever punches for itself", () => {
   })
 })
 
-describe("F3 query scoping — HR sees tenant, employees see only self", () => {
+describe.skipIf(!LIVE_DB)("F3 query scoping — HR sees tenant, employees see only self", () => {
   it("HR GET /punch?employeeId=emp1 returns emp1's punches", async () => {
     const res = await request(app)
       .get(`/punch?employeeId=${emp1Id}`)
@@ -337,7 +339,7 @@ describe("F3 query scoping — HR sees tenant, employees see only self", () => {
   })
 })
 
-describe("F3 cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F3 cross-tenant isolation", () => {
   it("A's HR GET /punch can never see any of B's punches", async () => {
     const res = await request(app)
       .get("/punch")
@@ -367,7 +369,7 @@ function withCooldownSeconds(value: string): () => void {
   }
 }
 
-describe("WP1 punch cooldown — PUNCH_COOLDOWN_SECONDS blocks a double tap", () => {
+describe.skipIf(!LIVE_DB)("WP1 punch cooldown — PUNCH_COOLDOWN_SECONDS blocks a double tap", () => {
   beforeAll(async () => {
     const e3 = await createEmployee(
       A.adminToken,
@@ -446,7 +448,7 @@ describe("WP1 punch cooldown — PUNCH_COOLDOWN_SECONDS blocks a double tap", ()
   })
 })
 
-describe("WP1 GET /punch/today — status derives from in/out only", () => {
+describe.skipIf(!LIVE_DB)("WP1 GET /punch/today — status derives from in/out only", () => {
   it("break_in/break_out after an 'in' keep status 'working'", async () => {
     const res = await request(app)
       .get("/punch/today")
@@ -485,7 +487,7 @@ describe("WP1 GET /punch/today — status derives from in/out only", () => {
   })
 })
 
-describe("WP1 GET /announcements — viewed_at is the caller's own acknowledgement", () => {
+describe.skipIf(!LIVE_DB)("WP1 GET /announcements — viewed_at is the caller's own acknowledgement", () => {
   let annId: string
   let versionId: string
 

@@ -17,8 +17,8 @@ import { app } from "../app"
  * 整組 skipIf 跳過。套完後直接 `npx vitest run src/__tests__/profile-change-live.test.ts`。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 async function probe(): Promise<boolean> {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false

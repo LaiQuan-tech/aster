@@ -17,8 +17,8 @@ import { app } from "../app"
  * 正式庫尚未套 0039 時兩張表不存在：整組用 describe.skipIf 保護（先探測）。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 const TPE = "Asia/Taipei"
 const PERIOD = "2026-08"
 

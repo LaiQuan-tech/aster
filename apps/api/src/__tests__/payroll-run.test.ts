@@ -8,8 +8,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -229,7 +231,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F3 payroll run → payslips (wired payroll-engine)", () => {
+describe.skipIf(!LIVE_DB)("F3 payroll run → payslips (wired payroll-engine)", () => {
   let payslipId: string
 
   it("HR POST /payroll/run generates a draft payslip matching computePayslip", async () => {
@@ -352,7 +354,7 @@ describe("F3 payroll run → payslips (wired payroll-engine)", () => {
   })
 })
 
-describe("F3 authorization & cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F3 authorization & cross-tenant isolation", () => {
   it("POST /payroll/run as a plain employee → 403", async () => {
     const res = await request(app)
       .post("/payroll/run")

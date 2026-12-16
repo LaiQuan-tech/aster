@@ -15,8 +15,10 @@ import { app } from "../app"
  * 純函式的錢在 projects-application.test.ts。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -119,7 +121,7 @@ let mainProjectId: string
 let clientId: string
 let vendorId: string
 
-describe("P3-1 編號 AT-民國年-流水號", () => {
+describe.skipIf(!LIVE_DB)("P3-1 編號 AT-民國年-流水號", () => {
   it("第一個案子拿到 AT-{民國年}-001", async () => {
     const res = await createProject({ name: "某某大樓機電設計" })
     expect(res.status).toBe(201)
@@ -146,7 +148,7 @@ describe("P3-1 編號 AT-民國年-流水號", () => {
 // 年度總表照列並標記 reserved），所以這裡直接寫入「舊資料形狀」的空列當 fixture 來守住它們。
 // 編號刻意取 003–007，與移除前「連號取 5 筆」的結果一致：後面依賴精確流水號的斷言
 // （008、改格式後的 012…）與年度總表那 4 筆 reserved 才不會位移。
-describe("P3-1 舊的預先取號空列（功能已移除，讀取端防護仍在）", () => {
+describe.skipIf(!LIVE_DB)("P3-1 舊的預先取號空列（功能已移除，讀取端防護仍在）", () => {
   let reserved: Array<{ id: string; code: string }>
 
   it("直接寫入 5 筆舊資料形狀的空列（003–007）", async () => {
@@ -217,7 +219,7 @@ describe("P3-1 舊的預先取號空列（功能已移除，讀取端防護仍�
   })
 })
 
-describe("P3-3 案型與母案", () => {
+describe.skipIf(!LIVE_DB)("P3-3 案型與母案", () => {
   // 母案是選填（業主 2026-09-30 會議）：kind≠main 沒帶母案也能建，案例在檔案最後的 describe
   // 「母案選填」——建案會多佔一個流水號，放在這裡會位移後面依賴精確編號的斷言（改回舊格式的 012）。
 
@@ -249,7 +251,7 @@ describe("P3-3 案型與母案", () => {
   })
 })
 
-describe("P3-2 客戶名冊", () => {
+describe.skipIf(!LIVE_DB)("P3-2 客戶名冊", () => {
   it("統編檢查碼錯 → 400；正確 → 201", async () => {
     const bad = await asAdmin(request(app).post("/clients")).send({ name: "檢查碼錯", taxId: "12345678" })
     expect(bad.status).toBe(400)
@@ -297,7 +299,7 @@ describe("P3-2 客戶名冊", () => {
   })
 })
 
-describe("P3-2 我方主體", () => {
+describe.skipIf(!LIVE_DB)("P3-2 我方主體", () => {
   it("整批 upsert；isDefault 只能一筆", async () => {
     const two = await asAdmin(request(app).put("/companies")).send({
       companies: [
@@ -332,7 +334,7 @@ describe("P3-2 我方主體", () => {
   })
 })
 
-describe("P3-3 申請單欄位與三段權限", () => {
+describe.skipIf(!LIVE_DB)("P3-3 申請單欄位與三段權限", () => {
   it("建案帶 clientId：請款慣例從業主預填", async () => {
     const res = await createProject({
       name: "帶業主的案子",
@@ -383,7 +385,7 @@ describe("P3-3 申請單欄位與三段權限", () => {
   })
 })
 
-describe("P3-4 合約 → 期程 → 請款／開票／入帳 → money", () => {
+describe.skipIf(!LIVE_DB)("P3-4 合約 → 期程 → 請款／開票／入帳 → money", () => {
   let installments: Array<{ id: string; installmentNo: number }>
 
   function schedule(body: Record<string, unknown>) {
@@ -548,7 +550,7 @@ describe("P3-4 合約 → 期程 → 請款／開票／入帳 → money", () => 
   })
 })
 
-describe("P3-5 副委託與期款", () => {
+describe.skipIf(!LIVE_DB)("P3-5 副委託與期款", () => {
   let technicianId: string
   let subcontractId: string
 
@@ -705,7 +707,7 @@ describe("P3-5 副委託與期款", () => {
   })
 })
 
-describe("P3-6 年度總表與未收款", () => {
+describe.skipIf(!LIVE_DB)("P3-6 年度總表與未收款", () => {
   it("json：一列一案，含 reserved 空列；金額／稅／備註／科別發包／期數", async () => {
     const res = await asAdmin(request(app).get(`/projects/annual?year=${ROC}`))
     expect(res.status).toBe(200)
@@ -938,7 +940,7 @@ describe("P3-6 年度總表與未收款", () => {
   })
 })
 
-describe("P3-1 編號格式可設定", () => {
+describe.skipIf(!LIVE_DB)("P3-1 編號格式可設定", () => {
   it("改成 XY／西元／4 位 → 新案 XY-{西元}-0001；既有編號不動", async () => {
     const put = await asAdmin(request(app).put("/project-settings")).send({ codePrefix: "XY", codeYearStyle: "ad", codeSeqDigits: 4 })
     expect(put.status).toBe(200)
@@ -964,7 +966,7 @@ describe("P3-1 編號格式可設定", () => {
 
 // 這個 describe 刻意放在檔案最後——它另外 createProject 兩次，若插在中段會
 // 讓後面依賴精確流水號（如上面「改回舊格式的案子」的 011）的斷言全部位移。
-describe("A5 開案日期", () => {
+describe.skipIf(!LIVE_DB)("A5 開案日期", () => {
   it("POST 不帶 openedOn → 預設租戶今天", async () => {
     const res = await createProject({ name: "開案日期預設今天" })
     expect(res.status).toBe(201)
@@ -995,7 +997,7 @@ describe("A5 開案日期", () => {
 
 // ─── B 批次驗收修正（fresh-context 驗收抓到的問題 1／2／6）─────────────────
 // 一樣放在檔案最後：會另外 createProject，插在中段會位移前面依賴精確流水號的斷言。
-describe("B 批次驗收修正：改角色重算期程／部分入帳可逾期／缺簽訂日排除不用貼", () => {
+describe.skipIf(!LIVE_DB)("B 批次驗收修正：改角色重算期程／部分入帳可逾期／缺簽訂日排除不用貼", () => {
   it("問題 1：PATCH 合約 ourRole client→both，期程的 calculated_amount 跟著重算（分母從 null 變合約額）；改回 client 再清掉", async () => {
     const proj = await createProject({ name: "B 批次：改角色重算期程" })
     expect(proj.status).toBe(201)
@@ -1124,7 +1126,7 @@ describe("B 批次驗收修正：改角色重算期程／部分入帳可逾期�
 
 // ─── 母案選填（業主 2026-09-30 會議：拿掉「必須先有母案」）──────────────────────
 // 放在檔案最後：會另外 createProject，插在中段會位移前面依賴精確流水號的斷言（012）。
-describe("母案選填：沒母案也能建追加減／加做／代墊，事後 PATCH 補母案", () => {
+describe.skipIf(!LIVE_DB)("母案選填：沒母案也能建追加減／加做／代墊，事後 PATCH 補母案", () => {
   let orphanId: string
 
   it("kind=addition 沒帶母案 → 201，parentProjectId 是 null（過去回 400 parent_required）", async () => {

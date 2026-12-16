@@ -18,8 +18,10 @@ import { app } from "../app"
  * 順便釘住「沒填預支金額就不開列」的 amount ≤ 0 守門。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -198,7 +200,7 @@ afterAll(async () => {
   }
 }, 90_000)
 
-describe("F4 零用金核准 → 自動開出 advances（單筆 POST /requests/:id/approve）", () => {
+describe.skipIf(!LIVE_DB)("F4 零用金核准 → 自動開出 advances（單筆 POST /requests/:id/approve）", () => {
   it("emp1 files petty_cash advanceRequested=1500; mgr approves → GET /advances has status='requested' amount=1500", async () => {
     const reqId = await fileAsEmp1({
       kind: "petty_cash",
@@ -231,7 +233,7 @@ describe("F4 零用金核准 → 自動開出 advances（單筆 POST /requests/:
   }, 20_000)
 })
 
-describe("F4 出差核准 → 自動開出 advances（單筆 POST /requests/:id/approve）", () => {
+describe.skipIf(!LIVE_DB)("F4 出差核准 → 自動開出 advances（單筆 POST /requests/:id/approve）", () => {
   it("emp1 files business_trip advanceRequested=3000; mgr approves → kind='trip' status='requested' amount=3000", async () => {
     const reqId = await fileAsEmp1({
       kind: "business_trip",
@@ -262,7 +264,7 @@ describe("F4 出差核准 → 自動開出 advances（單筆 POST /requests/:id/
   }, 20_000)
 })
 
-describe("F4 batch-decision 走同一個 decideOneRequest → 也會開出 advances", () => {
+describe.skipIf(!LIVE_DB)("F4 batch-decision 走同一個 decideOneRequest → 也會開出 advances", () => {
   it("mgr batch-approves a petty_cash advanceRequested=800 → advances row amount=800", async () => {
     const reqId = await fileAsEmp1({
       kind: "petty_cash",
@@ -289,7 +291,7 @@ describe("F4 batch-decision 走同一個 decideOneRequest → 也會開出 advan
   }, 20_000)
 })
 
-describe("F4 沒填預支金額就不開 advances", () => {
+describe.skipIf(!LIVE_DB)("F4 沒填預支金額就不開 advances", () => {
   it("business_trip without advanceRequested; mgr approves → no advances row for that request", async () => {
     const reqId = await fileAsEmp1({
       kind: "business_trip",

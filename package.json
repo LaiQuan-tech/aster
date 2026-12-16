@@ -9,6 +9,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "test": "turbo run test",
+    "test:live": "npm -w @hr/api run test:live --",
     "typecheck": "turbo run typecheck",
     "db:generate": "npm -w @hr/db run generate",
     "db:migrate": "npm -w @hr/db run migrate",

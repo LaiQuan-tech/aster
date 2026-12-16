@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 // Platform-operator allow-list used by the onboarding route test.
 const PLATFORM_OPERATOR_EMAIL = `platform-op-${Date.now()}@example.com`
@@ -132,7 +134,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("cross-tenant isolation — API layer", () => {
+describe.skipIf(!LIVE_DB)("cross-tenant isolation — API layer", () => {
   it("GET /employees as A's HR admin returns ONLY tenant A employees, never B", async () => {
     const res = await request(app)
       .get("/employees")
@@ -156,7 +158,7 @@ describe("cross-tenant isolation — API layer", () => {
   })
 })
 
-describe("cross-tenant isolation — RLS backstop (direct PostgREST as A)", () => {
+describe.skipIf(!LIVE_DB)("cross-tenant isolation — RLS backstop (direct PostgREST as A)", () => {
   function anonAsA(): SupabaseClient {
     return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: false },
@@ -187,7 +189,7 @@ describe("cross-tenant isolation — RLS backstop (direct PostgREST as A)", () =
   })
 })
 
-describe("tenant onboarding route — platform-operator gating", () => {
+describe.skipIf(!LIVE_DB)("tenant onboarding route — platform-operator gating", () => {
   it("POST /admin/tenants without a platform-operator token is rejected", async () => {
     // A's HR admin is NOT a platform operator.
     const res = await request(app)
@@ -210,7 +212,7 @@ describe("tenant onboarding route — platform-operator gating", () => {
   })
 })
 
-describe("white-label branding read", () => {
+describe.skipIf(!LIVE_DB)("white-label branding read", () => {
   it("GET /api/tenant/branding returns A's branding + features for A's token", async () => {
     const res = await request(app)
       .get("/api/tenant/branding")

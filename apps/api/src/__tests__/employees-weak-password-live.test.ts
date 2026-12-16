@@ -24,8 +24,8 @@ import { app } from "../app"
  * email 一律 `weakpw-${stamp}-*@example.com`（example.com 不會投遞）；結束時清掉租戶與 auth user。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
 
 /** 常見密碼：在 HIBP 名單上（業主實際踩到的那組）。長度 ≥ 8 才過得了 zod。 */
 const WEAK_PASSWORD = "password123"

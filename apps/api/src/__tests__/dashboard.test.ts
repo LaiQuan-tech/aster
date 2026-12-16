@@ -5,8 +5,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -60,7 +62,7 @@ afterAll(async () => {
   for (const uid of createdUserIds) await supabaseAdmin.auth.admin.deleteUser(uid)
 }, 60_000)
 
-describe("F-Dash 在職人數分析 — GET /dashboard/headcount", () => {
+describe.skipIf(!LIVE_DB)("F-Dash 在職人數分析 — GET /dashboard/headcount", () => {
   it("computes opening/hires/exits/closing per month", async () => {
     const res = await request(app)
       .get("/dashboard/headcount?from=2026-05&to=2026-06")

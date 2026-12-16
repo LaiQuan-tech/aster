@@ -23,8 +23,10 @@ import { makeProvisionedAdminBoss } from "./helpers/live-boss"
  * → 主案 B 自掛 change_order 又有子案 → 總表備註有重複採計警告。
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -129,7 +131,7 @@ let dup2Id: string
 let dup2Code: string
 let clientId: string
 
-describe("C2-0 主案：2 期款、1 副委託、1 合約 100 萬、1 成員", () => {
+describe.skipIf(!LIVE_DB)("C2-0 主案：2 期款、1 副委託、1 合約 100 萬、1 成員", () => {
   it("建主案（帶業主、現場、工程師）", async () => {
     const c = await asAdmin(request(app).post("/clients")).send({ name: "惠特科技股份有限公司", taxId: "22099131" })
     expect(c.status).toBe(201)
@@ -195,7 +197,7 @@ describe("C2-0 主案：2 期款、1 副委託、1 合約 100 萬、1 成員", (
   })
 })
 
-describe("C2-1 複製為追加減（change 120 萬）", () => {
+describe.skipIf(!LIVE_DB)("C2-1 複製為追加減（change 120 萬）", () => {
   it("非 finance 的一般員工 → 403；kind 不合法／缺理由 → 400；不存在 → 404", async () => {
     expect(
       (await asEmployee(request(app).post(`/projects/${mainId}/duplicate`)).send({ kind: "change", amount: 1, reason: "x" })).status,
@@ -364,7 +366,7 @@ describe("C2-1 複製為追加減（change 120 萬）", () => {
   })
 })
 
-describe("C2-2 從新案再複製一次（addition 5 萬，不封存原案）", () => {
+describe.skipIf(!LIVE_DB)("C2-2 從新案再複製一次（addition 5 萬，不封存原案）", () => {
   it("→ `${root}-2`，parent 仍是根 main 案；不帶 copy 的項目就不複製", async () => {
     const res = await asAdmin(request(app).post(`/projects/${dup1Id}/duplicate`)).send({
       kind: "addition",
@@ -399,7 +401,7 @@ describe("C2-2 從新案再複製一次（addition 5 萬，不封存原案）", 
   })
 })
 
-describe("C2-3 年度總表：不含封存原案、含新案；重複採計防呆", () => {
+describe.skipIf(!LIVE_DB)("C2-3 年度總表：不含封存原案、含新案；重複採計防呆", () => {
   it("不含已封存原案（100 萬），含 -1（120 萬）與 -2（5 萬）", async () => {
     const res = await asAdmin(request(app).get(`/projects/annual?year=${ROC}`))
     expect(res.status).toBe(200)
@@ -455,7 +457,7 @@ describe("C2-3 年度總表：不含封存原案、含新案；重複採計防�
   })
 })
 
-describe("C2-4 變更歷史 GET /projects/:id/lineage", () => {
+describe.skipIf(!LIVE_DB)("C2-4 變更歷史 GET /projects/:id/lineage", () => {
   it("從任一案出發三案都在，依編號排；封存案帶 archivedAt 與理由；finance 看得到合約總額", async () => {
     for (const startId of [mainId, dup1Id, dup2Id]) {
       const res = await asAdmin(request(app).get(`/projects/${startId}/lineage`))
@@ -505,7 +507,7 @@ describe("C2-4 變更歷史 GET /projects/:id/lineage", () => {
   })
 })
 
-describe("M23 複製即封存：非 HR 的 finance lead 也會封存原案（不再回 archive_requires_hr）", () => {
+describe.skipIf(!LIVE_DB)("M23 複製即封存：非 HR 的 finance lead 也會封存原案（不再回 archive_requires_hr）", () => {
   it("一般員工設為 -2 的 lead（取得 finance）→ duplicate 預設就把原案封存，archived 非 null＋warnings 空陣列", async () => {
     const { error } = await supabaseAdmin.from("projects").update({ lead_emp_id: employeeEmpId }).eq("tenant_id", tenantId).eq("id", dup2Id)
     expect(error).toBeNull()

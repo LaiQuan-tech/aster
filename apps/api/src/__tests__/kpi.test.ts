@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -154,7 +156,7 @@ afterAll(async () => {
 let templateId: string
 let reviewId: string
 
-describe("F2 kpi_templates — HR manages the 考核表 catalogue", () => {
+describe.skipIf(!LIVE_DB)("F2 kpi_templates — HR manages the 考核表 catalogue", () => {
   it("HR POST /kpi-templates creates a weighted template; GET lists it", async () => {
     const res = await request(app)
       .post("/kpi-templates")
@@ -194,7 +196,7 @@ describe("F2 kpi_templates — HR manages the 考核表 catalogue", () => {
   })
 })
 
-describe("F2 assign — HR assigns a review to an appraiser", () => {
+describe.skipIf(!LIVE_DB)("F2 assign — HR assigns a review to an appraiser", () => {
   it("HR POST /kpi-reviews assigns {emp1, mgr, template, period} → 201 draft", async () => {
     const res = await request(app)
       .post("/kpi-reviews")
@@ -232,7 +234,7 @@ describe("F2 assign — HR assigns a review to an appraiser", () => {
   })
 })
 
-describe("F2 score — the appraiser fills scores; weighted total is computed", () => {
+describe.skipIf(!LIVE_DB)("F2 score — the appraiser fills scores; weighted total is computed", () => {
   it("mgr PATCH scores → total_score = 8/10*60 + 9/10*40 = 84", async () => {
     const res = await request(app)
       .patch(`/kpi-reviews/${reviewId}`)
@@ -268,7 +270,7 @@ describe("F2 score — the appraiser fills scores; weighted total is computed", 
   })
 })
 
-describe("F2 lifecycle — draft → submitted → finalized (terminal)", () => {
+describe.skipIf(!LIVE_DB)("F2 lifecycle — draft → submitted → finalized (terminal)", () => {
   it("mgr submits → status submitted", async () => {
     const res = await request(app)
       .post(`/kpi-reviews/${reviewId}/submit`)
@@ -310,7 +312,7 @@ describe("F2 lifecycle — draft → submitted → finalized (terminal)", () => 
   })
 })
 
-describe("F2 visibility — HR / appraiser / reviewee scoping", () => {
+describe.skipIf(!LIVE_DB)("F2 visibility — HR / appraiser / reviewee scoping", () => {
   it("mgr (appraiser) sees the review assigned to them", async () => {
     const res = await request(app)
       .get("/kpi-reviews")
@@ -366,7 +368,7 @@ describe("F2 visibility — HR / appraiser / reviewee scoping", () => {
   })
 })
 
-describe("F2 cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F2 cross-tenant isolation", () => {
   it("A's HR can never see any of B's reviews", async () => {
     // Seed a template + review directly in tenant B (rows only).
     const { data: bTpl, error: bTplErr } = await supabaseAdmin

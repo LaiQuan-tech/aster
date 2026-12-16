@@ -29,8 +29,10 @@ import { makeProvisionedAdminBoss } from "./helpers/live-boss"
  */
 const server = http.createServer(app)
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -92,7 +94,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
 }, 60_000)
 
-describe("M4-1 專案編號 — 系統產號", () => {
+describe.skipIf(!LIVE_DB)("M4-1 專案編號 — 系統產號", () => {
   let firstId: string
 
   it("第一個案子拿到 AT-{民國建立年}-001", async () => {
@@ -129,7 +131,7 @@ describe("M4-1 專案編號 — 系統產號", () => {
   })
 })
 
-describe("M4-1 專案編號 — 人工指定（匯入舊案）", () => {
+describe.skipIf(!LIVE_DB)("M4-1 專案編號 — 人工指定（匯入舊案）", () => {
   it("可人工指定編號", async () => {
     const res = await createProject({ name: "民國 112 年舊案", code: "ABC-999" })
     expect(res.status).toBe(201)
@@ -156,7 +158,7 @@ describe("M4-1 專案編號 — 人工指定（匯入舊案）", () => {
   })
 })
 
-describe("M4-1 專案編號 — 不可變更", () => {
+describe.skipIf(!LIVE_DB)("M4-1 專案編號 — 不可變更", () => {
   let projectId: string
   let originalCode: string
 
@@ -210,7 +212,7 @@ describe("M4-1 專案編號 — 不可變更", () => {
   })
 })
 
-describe("M4-1 專案編號 — 租戶隔離", () => {
+describe.skipIf(!LIVE_DB)("M4-1 專案編號 — 租戶隔離", () => {
   it("另一租戶的流水號從 001 重新開始", async () => {
     const otherEmail = `proj-${stamp}-b@example.com`
     const otherPassword = `Pw-${stamp}-Bb1!`
@@ -233,7 +235,7 @@ describe("M4-1 專案編號 — 租戶隔離", () => {
   }, 60_000)
 })
 
-describe("M4-2 案情狀態", () => {
+describe.skipIf(!LIVE_DB)("M4-2 案情狀態", () => {
   let projectId: string
 
   beforeAll(async () => {
@@ -347,7 +349,7 @@ describe("M4-2 案情狀態", () => {
   })
 })
 
-describe("M4-2 自動封存", () => {
+describe.skipIf(!LIVE_DB)("M4-2 自動封存", () => {
   let projectId: string
 
   beforeAll(async () => {
@@ -447,7 +449,7 @@ describe("M4-2 自動封存", () => {
   })
 })
 
-describe("M4-2 專案參數", () => {
+describe.skipIf(!LIVE_DB)("M4-2 專案參數", () => {
   it("沒有設定列時回預設值", async () => {
     const res = await request(server)
       .get("/project-settings")
@@ -495,7 +497,7 @@ describe("M4-2 專案參數", () => {
   })
 })
 
-describe("M4-3 合約／報價單與印花稅", () => {
+describe.skipIf(!LIVE_DB)("M4-3 合約／報價單與印花稅", () => {
   let projectId: string
   let contractId: string
 
@@ -670,7 +672,7 @@ describe("M4-3 合約／報價單與印花稅", () => {
   })
 })
 
-describe("M4-4 分期請款期程", () => {
+describe.skipIf(!LIVE_DB)("M4-4 分期請款期程", () => {
   let projectId: string
   let installmentIds: string[] = []
 
@@ -909,7 +911,7 @@ async function shareDefaultsMigrated(): Promise<boolean> {
 }
 const shareDefaultsReady = await shareDefaultsMigrated()
 
-describe("W3 專案成員四角色（manager／lead／support／member）", () => {
+describe.skipIf(!LIVE_DB)("W3 專案成員四角色（manager／lead／support／member）", () => {
   let projectId: string
   let empId: string
 
@@ -1013,7 +1015,7 @@ describe.skipIf(!shareDefaultsReady)("W3 角色預設分潤趴數（pool_pct 未
   })
 })
 
-describe("W4 列表不回獎金池 ＋ M14 年度篩選", () => {
+describe.skipIf(!LIVE_DB)("W4 列表不回獎金池 ＋ M14 年度篩選", () => {
   it("GET /projects 每一列的 bonusPool 都是 null（列表沒有逐案算權限）", async () => {
     await createProject({ name: "有獎金池的案", shareMode: "pool_pct", bonusPool: 999_000 })
     const res = await request(server).get("/projects").set("Authorization", `Bearer ${adminToken}`)
@@ -1051,7 +1053,7 @@ describe("W4 列表不回獎金池 ＋ M14 年度篩選", () => {
   })
 })
 
-describe("W8 技師科別依租戶設定（不再是 electrical／hvac／fire）", () => {
+describe.skipIf(!LIVE_DB)("W8 技師科別依租戶設定（不再是 electrical／hvac／fire）", () => {
   it("中文科別 key 存得進去、讀得回來", async () => {
     const created = await createProject({ name: "科別測試案", engineers: { 空調: { name: "李技師" } } })
     expect(created.status, JSON.stringify(created.body)).toBe(201)

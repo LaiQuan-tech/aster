@@ -5,8 +5,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -74,7 +76,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F-MyData 履歷 — employee profile aggregate + sub-resources", () => {
+describe.skipIf(!LIVE_DB)("F-MyData 履歷 — employee profile aggregate + sub-resources", () => {
   it("PUT /employees/:id/profile (self) upserts contact info", async () => {
     const res = await request(app)
       .put(`/employees/${empId}/profile`)

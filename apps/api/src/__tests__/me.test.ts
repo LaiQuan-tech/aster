@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 // Supabase lowercases stored emails — keep the local-part lowercase so our
 // equality assertions against the address match what /me returns.
@@ -96,7 +98,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F7 GET /me — caller's own employee profile", () => {
+describe.skipIf(!LIVE_DB)("F7 GET /me — caller's own employee profile", () => {
   it("an employee GET /me returns their own role/name/email", async () => {
     const res = await request(app).get("/me").set("Authorization", `Bearer ${empToken}`)
     expect(res.status).toBe(200)

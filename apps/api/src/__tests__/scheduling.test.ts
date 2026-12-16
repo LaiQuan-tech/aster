@@ -7,8 +7,10 @@ import { supabaseAdmin } from "../lib/supabase"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -150,7 +152,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F2 shifts CRUD — tenant A, HR admin", () => {
+describe.skipIf(!LIVE_DB)("F2 shifts CRUD — tenant A, HR admin", () => {
   let shiftId: string
 
   it("POST /shifts creates a shift scoped to A → 201 { id }", async () => {
@@ -227,7 +229,7 @@ describe("F2 shifts CRUD — tenant A, HR admin", () => {
   })
 })
 
-describe("F2 authorization — non-HR employee cannot write shifts", () => {
+describe.skipIf(!LIVE_DB)("F2 authorization — non-HR employee cannot write shifts", () => {
   it("a role='employee' user POST /shifts → 403", async () => {
     const res = await request(app)
       .post("/shifts")
@@ -239,7 +241,7 @@ describe("F2 authorization — non-HR employee cannot write shifts", () => {
 
 })
 
-describe("F2 cross-tenant — A cannot mutate B's shift", () => {
+describe.skipIf(!LIVE_DB)("F2 cross-tenant — A cannot mutate B's shift", () => {
   it("PATCH /shifts/:id of a B shift with A's token does NOT change B's row", async () => {
     const before = await supabaseAdmin
       .from("shifts")
@@ -279,7 +281,7 @@ describe("F2 cross-tenant — A cannot mutate B's shift", () => {
   })
 })
 
-describe("班表端點已移除（2026-10-11，業主：不需要）→ 404", () => {
+describe.skipIf(!LIVE_DB)("班表端點已移除（2026-10-11，業主：不需要）→ 404", () => {
   it.each([
     ["GET", "/schedules"],
     ["POST", "/schedules"],

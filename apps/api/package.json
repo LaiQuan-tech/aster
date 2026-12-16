@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "vitest run",
+    "test:live": "node scripts/test-live.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

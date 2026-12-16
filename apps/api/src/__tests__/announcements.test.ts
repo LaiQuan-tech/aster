@@ -8,8 +8,10 @@ import { purgeTestTenant } from "./helpers/purge"
 import { provisionTenant } from "../services/tenants"
 import { app } from "../app"
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? ""
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? ""
+const SUPABASE_URL = process.env.TEST_SUPABASE_URL ?? ""
+const SUPABASE_ANON_KEY = process.env.TEST_SUPABASE_ANON_KEY ?? ""
+// test-db-guard：沒設 TEST_SUPABASE_URL（測試庫）就整檔 skip；頂層 beforeAll 也因此不會跑。
+const LIVE_DB = !!process.env.TEST_SUPABASE_URL && !!process.env.TEST_SUPABASE_ANON_KEY
 
 const stamp = Date.now()
 const createdUserIds: string[] = []
@@ -99,7 +101,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-describe("F5 announcements — HR publishes, employees read", () => {
+describe.skipIf(!LIVE_DB)("F5 announcements — HR publishes, employees read", () => {
   let annId: string
 
   it("HR POST /announcements → 201; an employee GET sees it", async () => {
@@ -184,7 +186,7 @@ describe("F5 announcements — HR publishes, employees read", () => {
   })
 })
 
-describe("F5 permissions — only HR may write", () => {
+describe.skipIf(!LIVE_DB)("F5 permissions — only HR may write", () => {
   it("a normal employee cannot POST → 403", async () => {
     const res = await request(app)
       .post("/announcements")
@@ -214,7 +216,7 @@ describe("F5 permissions — only HR may write", () => {
   })
 })
 
-describe("F5 cross-tenant isolation", () => {
+describe.skipIf(!LIVE_DB)("F5 cross-tenant isolation", () => {
   it("A's HR cannot PATCH/DELETE B's announcement (→404) and B's row is untouched", async () => {
     // Seed an announcement directly in tenant B.
     const { data: bAnn, error: bErr } = await supabaseAdmin
@@ -254,7 +256,7 @@ describe("F5 cross-tenant isolation", () => {
     expect(items.every((a) => a.tenant_id === A.tenantId)).toBe(true)
   })
 })
-describe("F5 版本鏈 — PATCH 發新版，不覆寫歷史（模組二第 2 條）", () => {
+describe.skipIf(!LIVE_DB)("F5 版本鏈 — PATCH 發新版，不覆寫歷史（模組二第 2 條）", () => {
   let annId: string
   let v1Id: string
 
