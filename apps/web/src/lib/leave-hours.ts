@@ -512,10 +512,6 @@ const SKIP_LABEL: Record<SkipReason, string> = {
   fixed_holiday: "國定假日",
 };
 
-export function skipReasonLabel(reason: SkipReason): string {
-  return SKIP_LABEL[reason];
-}
-
 function segmentFor(date: string, shift: ShiftLike, input: LeaveHoursInput): LeaveSegment | { error: string } {
   const w = shiftWindow(shift);
   switch (input.period) {

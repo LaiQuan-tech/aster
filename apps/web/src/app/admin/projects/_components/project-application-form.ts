@@ -100,9 +100,6 @@ const DEFAULT_STAGES: ReadonlyArray<Pick<ProjectApplicationBillingDraft, "kind" 
   { kind: "guild_advance", milestone: "技師公會代墊", percentage: "" },
 ];
 
-/** 預設付款階段數（訂金款…技師公會代墊）。付款階段不限期數（2026-11-18 業主），這只是起始模板。 */
-export const DEFAULT_STAGE_COUNT = DEFAULT_STAGES.length;
-
 let addedStageSeq = 0;
 
 /** 新增的列整列都沒填（名稱、%、指定金額／理由、預計日、備註都空）。 */

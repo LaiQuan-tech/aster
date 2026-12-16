@@ -48,14 +48,6 @@ export function gridGeometry(grid: StatementGrid): GridGeometry {
   return { colX, rowY, width: colX[colX.length - 1], height: rowY[rowY.length - 1] };
 }
 
-/** 每列的格子（依欄排序）；被合併蓋掉的位置不在清單裡。 */
-export function cellsByRow(grid: StatementGrid): GridCell[][] {
-  const rows: GridCell[][] = Array.from({ length: gridRowCount(grid) }, () => []);
-  for (const cell of grid.cells) rows[cell.row]?.push(cell);
-  for (const row of rows) row.sort((a, b) => a.col - b.col);
-  return rows;
-}
-
 /** 被合併範圍蓋住的位置（"r:c"），畫 HTML table 時這些位置不輸出 <td>。 */
 export function coveredPositions(grid: StatementGrid): Set<string> {
   const covered = new Set<string>();

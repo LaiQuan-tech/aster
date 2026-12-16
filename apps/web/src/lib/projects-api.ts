@@ -46,11 +46,6 @@ export const PROJECT_SORT_LABELS: Record<ProjectSort, string> = {
   status: "狀態",
 }
 
-/** 終止狀態：案子已結束（正常完工或中途解約）。 */
-export function isTerminalStatus(s: string): boolean {
-  return s === "closed" || s === "terminated"
-}
-
 export function statusLabel(s: string | null): string {
   return s && s in PROJECT_STATUS_LABELS
     ? PROJECT_STATUS_LABELS[s as ProjectStatus]
@@ -452,20 +447,6 @@ export interface Installment {
   effectiveAmount: number | null
 }
 
-export interface BillingSchedule {
-  /** 分母的組成攤開顯示——看不到組成就會有人去試算表對帳。 */
-  contract: { total: number | null; base: number; changeOrders: number }
-  installments: Installment[]
-  summary: {
-    percentageTotal: number
-    effectiveTotal: number
-    /** 非 0 代表所有期別都已請款或已覆寫，尾差沒地方放。 */
-    unallocatedResidue: number
-    billedTotal: number
-    unbilledTotal: number
-  }
-}
-
 export interface InstallmentInput {
   id?: string
   installmentNo: number
@@ -476,35 +457,6 @@ export interface InstallmentInput {
   overrideAmount?: number | null
   overrideReason?: string | null
   note?: string | null
-}
-
-export function getBillings(projectId: string) {
-  return apiFetch<BillingSchedule>(`/projects/${projectId}/billings`)
-}
-
-/** 整批存：改一期的百分比會牽動尾差落點，逐筆存會出現假的中間狀態。 */
-export function saveBillings(projectId: string, installments: InstallmentInput[]) {
-  return apiFetch<BillingSchedule>(`/projects/${projectId}/billings`, {
-    method: "PUT",
-    body: JSON.stringify({ installments }),
-  })
-}
-
-export function billInstallment(
-  id: string,
-  body: { billedOn?: string; billedAmount?: number | null } = {},
-) {
-  return apiFetch<BillingSchedule>(`/billings/${id}/bill`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  })
-}
-
-export function unbillInstallment(id: string, reason: string) {
-  return apiFetch<BillingSchedule>(`/billings/${id}/unbill`, {
-    method: "POST",
-    body: JSON.stringify({ reason }),
-  })
 }
 
 /* --------------------------------------------------------------- settings -- */
@@ -545,32 +497,6 @@ export function listProjects(includeArchived = false, opts?: { sort?: ProjectSor
   return apiFetch<{ projects: Project[] }>(`/projects${qs ? `?${qs}` : ""}`)
 }
 
-export function getProject(id: string) {
-  return apiFetch<{ project: Project }>(`/projects/${id}`)
-}
-
-export function createProject(body: {
-  name: string
-  /** 省略＝系統產號（`P{建立年}-{流水號}`）；填了就是人工指定，撞號回 409。 */
-  code?: string | null
-  /** 省略＝同編號的年度（建立年）。 */
-  fiscalYear?: number | null
-  description?: string | null
-  deptId?: string | null
-  leadEmpId?: string | null
-  shareMode?: ShareMode
-  bonusPool?: number | null
-  startsOn?: string | null
-  endsOn?: string | null
-  /** 開案日期（A5）。省略／null＝伺服器補租戶今天。 */
-  openedOn?: string | null
-}) {
-  return apiFetch<{ id: string; code: string | null }>("/projects", {
-    method: "POST",
-    body: JSON.stringify(body),
-  })
-}
-
 /**
  * 編輯專案。**`code` 不在參數裡**——編號是識別碼，已印在合約與請款單上，
  * 不可變更；後端帶了 code 會回 409。要調歸屬年度請用 `fiscalYear`。
@@ -608,43 +534,6 @@ export function updateProject(
 
 export function getProjectMembers(projectId: string) {
   return apiFetch<MembersResponse>(`/projects/${projectId}/members`)
-}
-
-export function addProjectMember(
-  projectId: string,
-  body: {
-    employeeId: string
-    roleInProject?: ProjectMemberRole
-    sharePct?: number | null
-    shareAmount?: number | null
-  },
-) {
-  return apiFetch<{ id: string }>(`/projects/${projectId}/members`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  })
-}
-
-export function updateProjectMember(
-  projectId: string,
-  memberId: string,
-  body: {
-    roleInProject?: ProjectMemberRole
-    sharePct?: number | null
-    shareAmount?: number | null
-    reason?: string
-  },
-) {
-  return apiFetch<{ id: string }>(`/projects/${projectId}/members/${memberId}`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  })
-}
-
-export function removeProjectMember(projectId: string, memberId: string) {
-  return apiFetch<{ id: string }>(`/projects/${projectId}/members/${memberId}`, {
-    method: "DELETE",
-  })
 }
 
 export function getProjectAdjustments(projectId: string) {

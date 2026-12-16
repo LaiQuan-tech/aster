@@ -131,9 +131,3 @@ export function balancePeriodLabel(balance: {
   }
   return `${balance.year} 年`;
 }
-
-/** 小時 → 天（顯示用；dailyRegularHours 省略＝8）。 */
-export function hoursToDays(hours: number, dailyRegularHours = 8): number {
-  if (!Number.isFinite(hours) || dailyRegularHours <= 0) return 0;
-  return Math.round((hours / dailyRegularHours) * 100) / 100;
-}

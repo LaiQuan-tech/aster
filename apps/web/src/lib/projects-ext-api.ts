@@ -34,9 +34,6 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   check: "支票",
 }
 
-/** project_settings.disciplines 的預設值，datalist 建議用；非強制清單。 */
-export const COMMON_DISCIPLINES = ["電機", "空調", "消防", "汙水"] as const
-
 /* ================================================================ 客戶 == */
 
 /**
@@ -210,7 +207,6 @@ export interface EngineerAssignment {
  * 成中文；`ENGINEER_DISCIPLINE_LABELS` 仍保留那三個英文 key 的中文對照，讓 backfill
  * 之前（或尚未套遷移的環境）讀到舊資料時不會顯示成原始英文。
  */
-export type EngineerDiscipline = string
 export type ProjectEngineers = Record<string, EngineerAssignment | null>
 
 export const ENGINEER_DISCIPLINE_LABELS: Record<string, string> = {
@@ -326,10 +322,6 @@ export interface MainContractInput {
 
 export type MainContract = Contract & { isPrimary: true }
 
-export function getMainContract(projectId: string) {
-  return apiFetch<{ contract: MainContract | null }>(`/projects/${projectId}/main-contract`)
-}
-
 export function upsertMainContract(projectId: string, body: MainContractInput, ack?: InvoicedAckBody) {
   return apiFetch<{ contract: MainContract }>(`/projects/${projectId}/main-contract`, {
     method: "PUT",
@@ -412,11 +404,6 @@ export function listProjectsExt(opts?: {
   if (opts?.view) q.set("view", opts.view)
   const qs = q.toString()
   return apiFetch<{ projects: ProjectListItem[]; registerDisciplines?: string[] }>(`/projects${qs ? `?${qs}` : ""}`)
-}
-
-/** 統一取客戶顯示名稱：list 端點給平面 clientName，detail 端點給巢狀 client。 */
-export function clientNameOf(p: { client?: { name: string } | null; clientName?: string | null }): string {
-  return p.client?.name ?? p.clientName ?? "—"
 }
 
 /* ------------------------------------------------------------ 專案明細 -- */
@@ -515,7 +502,7 @@ export interface InstallmentInputExt extends InstallmentInput {
 export function getBillingSchedule(projectId: string) {
   return apiFetch<BillingScheduleExt>(`/projects/${projectId}/billings`)
 }
-/** 整批存：跟原本 saveBillings 同一個端點，型別多帶 kind。 */
+/** 整批存（PUT /projects/:id/billings）：改一期的百分比會牽動尾差落點，逐筆存會出現假的中間狀態；型別多帶 kind。 */
 /**
  * opts.expectedVersion：讀取時的期程版本（樂觀鎖；不符 → 409 conflict_retry）；opts.ack：確認已開票期別金額變動後重送。
  */

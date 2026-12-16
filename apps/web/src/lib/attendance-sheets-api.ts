@@ -330,16 +330,6 @@ export function hourlyRateRows(
   return out;
 }
 
-/** 合法狀態轉移（用來決定按鈕 disabled，不是本檔案唯一真相——後端仍會再擋一次）。 */
-export const SHEET_TRANSITIONS: Record<SheetStatus, SheetStatus[]> = {
-  draft: ["submitted"],
-  returned: ["submitted"],
-  submitted: ["manager_reviewed", "returned"],
-  manager_reviewed: ["approved", "returned"],
-  approved: ["locked", "returned", "draft"],
-  locked: [],
-};
-
 /** GET /attendance-sheets 清單端點的精簡列，不是完整 SheetView。 */
 export interface SheetListItem {
   id: string;

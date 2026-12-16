@@ -33,8 +33,6 @@ export interface PrivilegeTarget {
 export const BOSS_SETTING_LOCKED_NOTE = "只有平台管理員可設定或更換老闆";
 /** 還沒有老闆時的提示（2026-11-17 起第一次設定也只限平台管理員）。 */
 export const BOSS_SETTING_BOOTSTRAP_NOTE = "目前還沒有設定老闆；只有平台管理員可設定或更換老闆，請聯絡平台管理員。";
-/** 老闆本人看到的提示（交棒後自己就不能再改回來）。 */
-export const BOSS_SETTING_HANDOVER_NOTE = "你是目前的老闆，可以交棒給別人；交棒之後就不能再自己改回來。";
 /** 員工列表：重設密碼、寄重設／邀請信這幾個動作被停用時的說明。 */
 export const CREDENTIALS_LOCKED_NOTE = "只有平台管理員（老闆）可以重設老闆、HR、平台管理員（以及老闆指定的人）的密碼";
 /** 角色下拉：沒有權限指派平台管理員時的說明。 */

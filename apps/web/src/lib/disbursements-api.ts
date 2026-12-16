@@ -391,12 +391,6 @@ export function getDisbursement(id: string) {
   return apiFetch<{ disbursement: Disbursement }>(`/disbursements/${id}`)
 }
 
-/** GET /disbursements/:id/attachments：跟 GET /disbursements/:id 的 attachments[] 同形狀，
- * 明細頁目前直接靠 getDisbursement() 整包重讀取得附件，這支是額外提供的獨立端點。 */
-export function listDisbursementAttachments(id: string) {
-  return apiFetch<{ attachments: Attachment[] }>(`/disbursements/${id}/attachments`)
-}
-
 export function createDisbursement(body: DisbursementInput) {
   return apiFetch<{ disbursement: Disbursement }>("/disbursements", {
     method: "POST",

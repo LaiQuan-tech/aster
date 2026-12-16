@@ -65,7 +65,6 @@ export const MARRIAGE_LEAVE_NEW_FROM = "2026-10-01";
 export const PRENATAL_LEAVE_DAYS = 7;
 export const PATERNITY_LEAVE_DAYS = 7;
 
-export const PARENTAL_LEAVE_WHOLE_DAYS = "parental_leave_whole_days";
 export const PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE = "育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）";
 
 const KINDS: ReadonlySet<string> = new Set([

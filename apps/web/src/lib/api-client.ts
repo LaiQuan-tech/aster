@@ -86,9 +86,6 @@ export async function apiFetch<T>(
   return res.json() as Promise<T>;
 }
 
-// Back-compat alias for existing callers.
-export const apiClient = apiFetch;
-
 /**
  * Download an authenticated file (e.g. CSV export): fetches with the bearer
  * token and triggers a browser download. Throws on non-2xx.

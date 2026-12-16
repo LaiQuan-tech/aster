@@ -3,8 +3,6 @@
 /**
  * 後台頁面的共用元件——2026-09 後台簡化後改成 ess-ui 的 re-export＋少量後台專用 shim，
  * 讓 54 頁在遷移前後都能編譯、視覺對齊員工端：
- *   - `PageHeader`：標題／說明改由 AdminShell 依 lib/admin-nav.ts 路由表渲染，這裡永遠回 null
- *     （尚未遷移的頁不會出現雙標題）；頁面遷移時直接刪掉 import 與用法。
  *   - `DetailHeading`：detail 頁（專案／匯款單／出勤月表／獎金批次）的動態標題＋說明＋右側動作。
  *   - `Card`／`PrimaryButton`／`ErrorText`／`Empty`／`inputCls`／`labelCls`：舊名稱保留，底層換成 ess-ui。
  * 新寫的頁面直接用 ess-ui 的名稱（Button／Field／Input／Segmented／useToast…），這裡都有 re-export。
@@ -47,11 +45,6 @@ export function Card({
   children: ReactNode;
 }) {
   return <EssCard {...props} className={["ios-card overflow-hidden md:rounded-2xl md:p-5", className].filter(Boolean).join(" ")} />;
-}
-
-/** 標題／說明改由 AdminShell 依路由表渲染；保留給尚未遷移的頁，永遠不畫。 */
-export function PageHeader(_props: { title: string; desc?: string }) {
-  return null;
 }
 
 /** detail 頁的動態標題（h2）＋說明＋右側動作鈕（children）。 */

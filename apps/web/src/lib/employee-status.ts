@@ -39,11 +39,6 @@ export function isEmployeeActive(employee: Omit<EmployeeStatusFields, "id">, tod
   return !term || term >= today;
 }
 
-/** 已離職（＝不在職）。 */
-export function isEmployeeTerminated(employee: Omit<EmployeeStatusFields, "id">, today: string = todayTaipei()): boolean {
-  return !isEmployeeActive(employee, today);
-}
-
 /** 離職標籤：「已離職（2026-10-31）」；沒有離職日的停用帳號 →「已離職（停用）」。在職回 null。 */
 export function terminatedLabel(employee: Omit<EmployeeStatusFields, "id">, today: string = todayTaipei()): string | null {
   if (isEmployeeActive(employee, today)) return null;

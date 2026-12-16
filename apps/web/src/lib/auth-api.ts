@@ -1,32 +1,10 @@
 /**
  * 帳號／密碼相關的 API client（A1）：忘記密碼、改密碼、首次設密碼完成、HR 寄邀請信／
  * 重設密碼信、CSV 批次邀請。
- *
- * 刻意不動 ess-api.ts / admin-api.ts 的 Me 型別：/me 新增的欄位（mustChangePassword、
- * employmentType、essTabs）在這裡用自己的型別擴充，讀取時一律 optional，舊 API
- * 部署前後都不會炸。
  */
 import { apiFetch, type ApiError } from "./api-client";
 import type { AccountsFeatureSettings } from "./admin-api";
 import { passwordRejectedMessage } from "./auth-error-messages";
-
-/* ------------------------------------------------------------------ me ----- */
-
-export interface MeAuth {
-  id: string;
-  name: string;
-  role: string;
-  email: string | null;
-  /** HR 配發暫時密碼後為 true；AuthGate 據此導去 /auth/set-password?mode=change。 */
-  mustChangePassword?: boolean;
-  employmentType?: string | null;
-  /** null＝全部分頁；陣列＝只顯示這些 ESS 分頁 key（intern 預設六個）。 */
-  essTabs?: string[] | null;
-}
-
-export function getMeAuth() {
-  return apiFetch<MeAuth>("/me");
-}
 
 /**
  * 舊密碼換新密碼。舊密碼錯 → 401 invalid_current_password；新密碼被擋（太短／字元不足／外洩名單，或超過

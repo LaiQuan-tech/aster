@@ -13,7 +13,6 @@
  * 數字（含 0）與布林一律算有值——數字欄位是否該隱藏請呼叫端自己決定（通常不該）。
  * 計數型欄位（附件數）請用 `hasCount`：只有 > 0 才算有。
  */
-import { useMemo } from "react";
 
 /** 被當成「沒填」的顯示佔位符。 */
 const PLACEHOLDERS = new Set(["—", "-", "–", "－"]);
@@ -54,18 +53,6 @@ export function visibleColumns<T, K extends string>(
   const out = {} as Record<K, boolean>;
   for (const key of Object.keys(accessors) as K[]) out[key] = columnHasData(rows, accessors[key]);
   return out;
-}
-
-/**
- * `visibleColumns` 的 hook 版（依 rows 重算）。accessors 每次 render 都是新物件也沒關係——
- * 只拿 rows 當依賴；accessor 應該是純取值函式。
- */
-export function useVisibleColumns<T, K extends string>(
-  rows: readonly T[],
-  accessors: Record<K, (row: T) => unknown>,
-): Record<K, boolean> {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => visibleColumns(rows, accessors), [rows]);
 }
 
 /**

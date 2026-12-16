@@ -318,10 +318,6 @@ export function listVehicleBookings(
   return apiFetch<{ bookings: VehicleBooking[] }>(`/vehicle-bookings${qs(params)}`);
 }
 
-export function getVehicleBooking(id: string) {
-  return apiFetch<{ booking: VehicleBooking }>(`/vehicle-bookings/${encodeURIComponent(id)}`);
-}
-
 export function cancelVehicleBooking(id: string, reason?: string) {
   return apiFetch<{ booking: VehicleBooking }>(`/vehicle-bookings/${encodeURIComponent(id)}/cancel`, {
     method: "POST",
@@ -382,10 +378,6 @@ export async function uploadTripPhoto(tripId: string, phase: TripPhotoPhase, fil
       dataBase64: await fileToBase64(upload),
     }),
   });
-}
-
-export function listTripPhotos(tripId: string) {
-  return apiFetch<{ photos: TripPhoto[] }>(`/vehicle-trips/${encodeURIComponent(tripId)}/photos`);
 }
 
 /** 轉報銷（只有用車人本人）；省略 costIds＝全部 paidBy=employee 且未請款的行。逐行成敗，整批 HTTP 200。 */
