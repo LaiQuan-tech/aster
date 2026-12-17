@@ -1,4 +1,5 @@
 import { selectAllPages } from "../lib/select-all-pages.js"
+import { early } from "../lib/parallel.js"
 import type { DayType, ShiftDef } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
@@ -151,25 +152,28 @@ export async function loadShiftResolver(opts: {
 }): Promise<ShiftResolver> {
   const { tenantId, from, to, employeeIds, activeOnly } = opts
 
+  // 2026-12-16（稽核 H7）：schedules、個人預設班別、兼職三個讀取互不相依 → 一起發出（lib/parallel.ts early），
+  // 再照原本的順序 await／處理結果：錯誤訊息與缺欄位容錯和序列版相同。shifts 要等前兩個的班別 id，留在後面。
   // PostgREST 每次最多回 max-rows 列、超過靜默截斷 → 分頁撈完（40 人×30 天就超過 1000）；排序以主鍵 id 收尾，頁間穩定。
-  const schedules = await selectAllPages<{ employee_id: string; work_date: string; shift_id: string | null }>((rFrom, rTo) => {
-    let q = supabaseAdmin
-      .from("schedules")
-      .select("employee_id, work_date, shift_id")
-      .eq("tenant_id", tenantId)
-      .gte("work_date", from)
-      .lte("work_date", to)
-    if (employeeIds) q = q.in("employee_id", employeeIds)
-    return q
-      .order("employee_id", { ascending: true })
-      .order("work_date", { ascending: true })
-      .order("id", { ascending: true })
-      .range(rFrom, rTo)
-  }, "loadShiftResolver (schedules)")
-
-  const defaultShiftIdByEmp = new Map<string, string>()
-  const employmentByEmp = new Map<string, EmploymentWindow>()
-  if (await employeesHavePersonalSettings()) {
+  const schedulesP = early(() =>
+    selectAllPages<{ employee_id: string; work_date: string; shift_id: string | null }>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("schedules")
+        .select("employee_id, work_date, shift_id")
+        .eq("tenant_id", tenantId)
+        .gte("work_date", from)
+        .lte("work_date", to)
+      if (employeeIds) q = q.in("employee_id", employeeIds)
+      return q
+        .order("employee_id", { ascending: true })
+        .order("work_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(rFrom, rTo)
+    }, "loadShiftResolver (schedules)"),
+  )
+  // 0068 未套 → null（不查、沒有個人預設班別）。
+  const empP = early(async () => {
+    if (!(await employeesHavePersonalSettings())) return null
     let empQuery = supabaseAdmin
       .from("employees")
       .select("id, default_shift_id, hire_date, terminated_at")
@@ -177,7 +181,27 @@ export async function loadShiftResolver(opts: {
       .not("default_shift_id", "is", null)
     if (employeeIds) empQuery = empQuery.in("id", employeeIds)
     if (activeOnly) empQuery = empQuery.eq("status", "active")
-    const { data: empData, error: empErr } = await empQuery
+    return await empQuery
+  })
+  // 兼職員工（isUnscheduledPartTime）：employment_type 是 NOT NULL 預設 'regular' 的老欄位；
+  // 萬一舊庫沒有 → 視為沒有兼職（維持原行為）。
+  const ptP = early(() => {
+    let ptQuery = supabaseAdmin
+      .from("employees")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("employment_type", PART_TIME_EMPLOYMENT_TYPE)
+    if (employeeIds) ptQuery = ptQuery.in("id", employeeIds)
+    return ptQuery
+  })
+
+  const schedules = await schedulesP
+
+  const defaultShiftIdByEmp = new Map<string, string>()
+  const employmentByEmp = new Map<string, EmploymentWindow>()
+  const empRes = await empP
+  if (empRes) {
+    const { data: empData, error: empErr } = empRes
     if (empErr) throw new Error(`loadShiftResolver (employees): ${empErr.message}`)
     for (const e of (empData ?? []) as Array<{
       id: string
@@ -191,17 +215,9 @@ export async function loadShiftResolver(opts: {
     }
   }
 
-  // 兼職員工（isUnscheduledPartTime）：employment_type 是 NOT NULL 預設 'regular' 的老欄位；
-  // 萬一舊庫沒有 → 視為沒有兼職（維持原行為）。
   const partTimeEmpIds = new Set<string>()
   {
-    let ptQuery = supabaseAdmin
-      .from("employees")
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .eq("employment_type", PART_TIME_EMPLOYMENT_TYPE)
-    if (employeeIds) ptQuery = ptQuery.in("id", employeeIds)
-    const { data: ptData, error: ptErr } = await ptQuery
+    const { data: ptData, error: ptErr } = await ptP
     if (ptErr && isMissingColumnError(ptErr)) warnSchemaGapOnce("employees.employment_type", ptErr)
     else if (ptErr) throw new Error(`loadShiftResolver (employees.employment_type): ${ptErr.message}`)
     for (const e of (ptData ?? []) as Array<{ id: string }>) partTimeEmpIds.add(e.id)

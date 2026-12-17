@@ -227,6 +227,15 @@ export function buildDayTypeResolver(input: {
 }
 
 /**
+ * 單一員工單一天日別的請求內 memo key（lib/request-context.ts requestMemo）。2026-12-16（稽核 H6）：POST /punch 的遲到判斷
+ * （settlement.lateMinutesForArrival）與加班事前核准提醒（overtime-approval.punchOvertimeNotice）查的是同一份
+ * loadDayTypeResolver({ tenantId, from: date, to: date, employeeIds: [employeeId] })，同一請求內共用一次查詢。
+ */
+export function dayTypeForDayMemoKey(tenantId: string, employeeId: string, date: DateKey): string {
+  return `dayTypeForDay|${tenantId}|${employeeId}|${date}`
+}
+
+/**
  * 一次載入 [from, to] 的行事曆、公司週休設定、（`employeeIds` 內或全租戶）員工個人例假／休息日與特殊假日，回傳查詢器。
  * 表／欄位缺漏容錯：tenant_calendar_days 未建 → 全走星期；employees.features 未套 → 沒有個人設定；
  * special_leave_days 未建（0110 前）→ 沒有特殊假日。

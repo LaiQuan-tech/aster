@@ -31,6 +31,7 @@ import {
 } from "../services/late-reports.js"
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
+import { early } from "../lib/parallel.js"
 import { worklogOutWorkDate, worklogPromptsForPunch } from "../services/worklog-status.js"
 import type { WorklogPrompt } from "@hr/rules"
 
@@ -127,22 +128,37 @@ function pad2(n: number): string {
  * 判斷本身出錯時記 warn 並放行（null）——不能讓打卡因為遲到檢查掛掉；月表照樣會記遲到。
  */
 async function firstInLateness(tenantId: string, employeeId: string, now: Date): Promise<ArrivalLateness | null> {
+  return settleFirstInLateness(early(() => firstInLatenessRaw(tenantId, employeeId, now)), tenantId, employeeId)
+}
+
+/**
+ * firstInLateness 的本體（會丟錯；記 log／放行由 settleFirstInLateness 做）。2026-12-16（稽核 H6）：拆開是為了讓
+ * POST /punch 在冷卻、發薪鎖定等檢查還沒判完時就先發出讀取（純讀取），真的走到遲到判斷才 settle——被前面的檢查擋下就不
+ * settle，也就不會多記一筆 warn。「當天已有上班卡」的查詢與遲到計算的讀取一起發出；已有上班卡 → 照舊回 null、不用遲到結果。
+ */
+async function firstInLatenessRaw(tenantId: string, employeeId: string, now: Date): Promise<ArrivalLateness | null> {
+  const latenessP = early(() => lateMinutesForArrival({ tenantId, employeeId, arrivalAt: now }))
+  const { start, end } = await todayWindow(tenantId)
+  const { data: prior, error: priorErr } = await supabaseAdmin
+    .from("punch_records")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .eq("type", "in")
+    .gte("punch_at", start)
+    .lt("punch_at", end)
+    .limit(1)
+    .maybeSingle()
+  if (priorErr) throw new Error(`first in: ${priorErr.message}`)
+  if (prior) return null
+  const lateness = await latenessP
+  return lateness.lateMinutes > 0 ? lateness : null
+}
+
+/** 判斷本身出錯時記 warn 並放行（null）——不能讓打卡因為遲到檢查掛掉；月表照樣會記遲到。 */
+async function settleFirstInLateness(raw: Promise<ArrivalLateness | null>, tenantId: string, employeeId: string): Promise<ArrivalLateness | null> {
   try {
-    const { start, end } = await todayWindow(tenantId)
-    const { data: prior, error: priorErr } = await supabaseAdmin
-      .from("punch_records")
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .eq("employee_id", employeeId)
-      .eq("type", "in")
-      .gte("punch_at", start)
-      .lt("punch_at", end)
-      .limit(1)
-      .maybeSingle()
-    if (priorErr) throw new Error(`first in: ${priorErr.message}`)
-    if (prior) return null
-    const lateness = await lateMinutesForArrival({ tenantId, employeeId, arrivalAt: now })
-    return lateness.lateMinutes > 0 ? lateness : null
+    return await raw
   } catch (err) {
     logger.warn({ err, tenantId, employeeId }, "POST /punch: late check failed — punch allowed without late reason")
     return null
@@ -347,6 +363,9 @@ punchRouter.post(
     const now = new Date()
 
     try {
+      // 2026-12-16（稽核 H6）：租戶時區（lib/tenant-tz.ts 有 60 秒快取）與查員工身分同時先讀，後面每個檢查都要用；
+      // 這裡只是暖快取、不 await，失敗時後面的呼叫端照原樣自己重查、自己處理錯誤。
+      void early(() => getTenantTimezone(tenantId))
       const self = await resolveSelf(tenantId, userId)
       if (!self) {
         // No employee identity in this tenant → cannot punch (and definitely
@@ -355,10 +374,69 @@ punchRouter.post(
         return
       }
 
+      // 2026-12-16（稽核 H6）：寫入前的檢查全部是讀取、彼此不相依 → 一起發出（lib/parallel.ts early），下面再**照原本的順序**
+      // await、照原本的順序判斷要回哪個狀態碼（200 冪等 → 400 wfh → 409 period_closed → 409 punch_too_soon → 推斷 → 遲到理由），
+      // 回應與錯誤優先序都不變。被前面的檢查擋下時，後面提早發出的讀取結果直接丟掉（純讀取，沒有副作用）。
+      // 遲到判斷要看這張是不是上班卡：body 帶 type='in' 就先發出（見 latenessRawP）。
+      const idempotentP = clientRequestId ? early(() => punchRecordsHaveClientRequestId()) : null
+      const priorByRequestIdP =
+        clientRequestId && idempotentP
+          ? early(async () => ((await idempotentP) ? findPunchByClientRequestId(tenantId, self.id, clientRequestId, now) : null))
+          : null
+      const wfhRequested = wfh === true
+      const featuresP = wfhRequested ? early(() => loadEmployeeFeatures(tenantId, self.id)) : null
+      const periodOpenP = early(() => assertInstantsOpen(tenantId, now.toISOString()))
+      const seconds = cooldownSeconds()
+      const recentP =
+        seconds > 0
+          ? early(() =>
+              supabaseAdmin
+                .from("punch_records")
+                .select("id, type, punch_at")
+                .eq("tenant_id", tenantId)
+                .eq("employee_id", self.id)
+                .order("punch_at", { ascending: false })
+                .limit(1)
+                .maybeSingle(),
+            )
+          : null
+      const inferP = !type
+        ? early(async () => {
+            const { start, end, today } = await todayWindow(tenantId)
+            const lastRes = await supabaseAdmin
+              .from("punch_records")
+              .select("type")
+              .eq("tenant_id", tenantId)
+              .eq("employee_id", self.id)
+              .in("type", ["in", "out"]) // break/outing punches don't flip work state
+              .gte("punch_at", start)
+              .lt("punch_at", end)
+              .order("punch_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+            // 今天還沒有 in／out：前一天 16 小時內的上班卡還開著（跨午夜加班）→ 這張是下班卡。
+            // 判斷規則（16 小時上限＋班別結束 6 小時／沒班別 06:00）見 services/punch-carry-over.ts；查詢失敗回 null。
+            const carried =
+              !lastRes.error && !lastRes.data
+                ? await findCarryOverIn({
+                    tenantId,
+                    employeeId: self.id,
+                    todayStartIso: start,
+                    today,
+                    now,
+                    cols: "id, type, punch_at",
+                  })
+                : null
+            return { lastRes, carried }
+          })
+        : null
+      // 只在 body 明示 type='in' 時提早發（ESS 一律帶 type）；沒帶 type 的要等推斷完才知道是不是上班卡，照原順序在推斷之後才查。
+      const latenessRawP = type === "in" ? early(() => firstInLatenessRaw(tenantId, self.id, now)) : null
+
       // 打卡冪等（2026-10-26）：逾時重送的同一次打卡 → 回原本那筆，不新增、也不跑冷卻／遲到檢查。
-      const idempotent = clientRequestId ? await punchRecordsHaveClientRequestId() : false
+      const idempotent = idempotentP ? await idempotentP : false
       if (clientRequestId && idempotent) {
-        const prior = await findPunchByClientRequestId(tenantId, self.id, clientRequestId, now)
+        const prior = await priorByRequestIdP
         if (prior) {
           res.status(200).json(punchResponseBody(prior, { deduplicated: true }))
           return
@@ -366,9 +444,8 @@ punchRouter.post(
       }
 
       // 在家上班打卡：沒開通卻帶 wfh=true → 400，不寫打卡（services/employee-features.ts）。
-      const wfhRequested = wfh === true
-      if (wfhRequested) {
-        const guard = checkWfhPunch(wfh, await loadEmployeeFeatures(tenantId, self.id))
+      if (wfhRequested && featuresP) {
+        const guard = checkWfhPunch(wfh, await featuresP)
         if (!guard.ok) {
           res.status(400).json({ error: guard.error })
           return
@@ -376,22 +453,14 @@ punchRouter.post(
       }
 
       // 發薪鎖定：當下所在的月份（租戶時區）已結算 → 409 period_closed（提早結算的特例；services/period-lock.ts）。
-      await assertInstantsOpen(tenantId, now.toISOString())
+      await periodOpenP
 
       // Cooldown check against the employee's most recent punch of ANY type on
       // ANY day (a double tap does not care about the tenant's day boundary).
       // Runs before inference so a refused request never reads as "out".
       // Skipped entirely when the window is 0 (disabled / test setup).
-      const seconds = cooldownSeconds()
-      if (seconds > 0) {
-        const { data: recent, error: recentErr } = await supabaseAdmin
-          .from("punch_records")
-          .select("id, type, punch_at")
-          .eq("tenant_id", tenantId)
-          .eq("employee_id", self.id)
-          .order("punch_at", { ascending: false })
-          .limit(1)
-          .maybeSingle()
+      if (seconds > 0 && recentP) {
+        const { data: recent, error: recentErr } = await recentP
         if (recentErr) {
           next(new Error(`POST /punch (cooldown): ${recentErr.message}`))
           return
@@ -414,41 +483,24 @@ punchRouter.post(
 
       // Infer in/out from today's last punch when the client didn't specify.
       let resolvedType = type
-      if (!resolvedType) {
-        const { start, end, today } = await todayWindow(tenantId)
-        const { data: last, error: lastErr } = await supabaseAdmin
-          .from("punch_records")
-          .select("type")
-          .eq("tenant_id", tenantId)
-          .eq("employee_id", self.id)
-          .in("type", ["in", "out"]) // break/outing punches don't flip work state
-          .gte("punch_at", start)
-          .lt("punch_at", end)
-          .order("punch_at", { ascending: false })
-          .limit(1)
-          .maybeSingle()
+      if (!resolvedType && inferP) {
+        const { lastRes, carried } = await inferP
+        const { data: last, error: lastErr } = lastRes
         if (lastErr) {
           next(new Error(`POST /punch (infer): ${lastErr.message}`))
           return
         }
         if (last) resolvedType = last.type === "in" ? "out" : "in"
-        else {
-          // 今天還沒有 in／out：前一天 16 小時內的上班卡還開著（跨午夜加班）→ 這張是下班卡。
-          // 判斷規則（16 小時上限＋班別結束 6 小時／沒班別 06:00）見 services/punch-carry-over.ts；查詢失敗回 null。
-          const carried = await findCarryOverIn({
-            tenantId,
-            employeeId: self.id,
-            todayStartIso: start,
-            today,
-            now,
-            cols: "id, type, punch_at",
-          })
-          resolvedType = carried ? "out" : "in"
-        }
+        else resolvedType = carried ? "out" : "in"
       }
 
       // 遲到理由：當天第一張上班卡遲到 → 沒帶理由就擋下（不寫打卡）。
-      const lateness = resolvedType === "in" ? await firstInLateness(tenantId, self.id, now) : null
+      const lateness =
+        resolvedType === "in"
+          ? latenessRawP
+            ? await settleFirstInLateness(latenessRawP, tenantId, self.id)
+            : await firstInLateness(tenantId, self.id, now)
+          : null
       let lateReason: string | null = null
       let punchTime = ""
       if (lateness) {
@@ -531,6 +583,15 @@ punchRouter.post(
         return
       }
 
+      // 工作日誌提示（2026-12-07）：上班卡→補寫提醒；下班卡→今日日誌／最後機會／每週計畫。失敗＝不帶欄位，照回 201。
+      // 2026-12-16（稽核 H6）：純讀取、不會丟錯（worklogPromptField／outPunchWorkDate 都自己 catch），要讀到剛寫入的卡 →
+      // 打卡寫入後立刻發出，與下面的遲到說明掛 id／通知、加班提醒同時跑；那些寫入彼此的先後順序不變。
+      const worklogP = early(async () =>
+        resolvedType === "out"
+          ? worklogPromptField(tenantId, self.id, resolvedType, now, await outPunchWorkDate(tenantId, self.id, punchAtOf(data, now)))
+          : worklogPromptField(tenantId, self.id, resolvedType, now),
+      )
+
       // 打卡已經寫進去了：之後的掛 id／通知出錯只記 warn、照樣回 201（回 500 會讓員工重試、
       // 多出一張上班卡）。
       if (lateReport && lateness && lateReason) {
@@ -567,11 +628,7 @@ punchRouter.post(
           ? await punchOvertimeNotice({ tenantId, employeeId: self.id, now })
           : null
 
-      // 工作日誌提示（2026-12-07）：上班卡→補寫提醒；下班卡→今日日誌／最後機會／每週計畫。失敗＝不帶欄位，照回 201。
-      const worklog =
-        resolvedType === "out"
-          ? await worklogPromptField(tenantId, self.id, resolvedType, now, await outPunchWorkDate(tenantId, self.id, punchAtOf(data, now)))
-          : await worklogPromptField(tenantId, self.id, resolvedType, now)
+      const worklog = await worklogP
 
       res.status(201).json(
         punchResponseBody(data, {

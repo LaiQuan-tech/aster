@@ -24,6 +24,7 @@ import {
   type SalaryStructure,
 } from "@hr/rules"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
+import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { formatLeaveDurationMinutes } from "../lib/leave-duration.js"
@@ -1044,9 +1045,15 @@ function hhmmToMinutes(hhmm: string): number {
 
 /** Everything a rebuild of `employeeIds`' sheets for `period` needs, in one pass. */
 export async function loadMonthFacts(tenantId: string, period: string, employeeIds: string[]): Promise<MonthFacts> {
-  const tz = await getTenantTimezone(tenantId)
+  // 2026-12-16（稽核 H7）：讀取並行化。下面的讀取彼此沒有依賴（或只依賴 tz／班別查詢器），先一起發出（lib/parallel.ts early），
+  // 再**照原本的順序** await、照原本的順序處理結果（facts 各 Map／Set 的插入順序不變）——同時失敗時丟出的仍是
+  // 原順序裡第一個錯誤，計算與輸出逐位元不變。查詢內容（表、欄位、條件、排序、分頁）與序列版完全相同，只是發出的時間提早。
   const { from, to } = monthRangeKeys(period)
-  const { rules, version } = await loadRuleConfigFor(tenantId, period)
+  const tzP = early(() => getTenantTimezone(tenantId))
+  const rulesP = early(() => loadRuleConfigFor(tenantId, period))
+  const reads = employeeIds.length === 0 ? null : startMonthFactReads(tenantId, period, employeeIds, from, to, tzP)
+  const tz = await tzP
+  const { rules, version } = await rulesP
   const facts: MonthFacts = {
     tz,
     rules,
@@ -1067,34 +1074,10 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
     lateReportsByEmp: new Map(),
     priorWorkedByEmp: new Map(),
   }
-  if (employeeIds.length === 0) return facts
+  if (employeeIds.length === 0 || !reads) return facts
 
-  // attendance_days (+anomaly), P0 columns with fallback
-  const nextFirst = addDaysKey(to, 1)
-  // 整租戶一個月＝員工數×天數，40 人就超過 PostgREST max-rows（1000）→ 分頁撈完（以主鍵 id 排序）。
-  const loadAd = (cols: string) =>
-    fetchAllPages<AttendanceRowWithAnomaly>(
-      (rFrom, rTo) =>
-        supabaseAdmin
-          .from("attendance_days")
-          .select(cols)
-          .eq("tenant_id", tenantId)
-          .in("employee_id", employeeIds)
-          .gte("work_date", from)
-          .lt("work_date", nextFirst)
-          .order("id", { ascending: true })
-          .range(rFrom, rTo),
-      "attendance-sheets (attendance_days)",
-    )
-  const P0 = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly, leave_minutes, leave_breakdown, outing_minutes, early_leave_minutes"
-  const BASE = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly"
-  // 晚餐勾選（attendance_days.dinner_taken，晚餐功能另加；未加 → 不撈）。
-  const dinnerCol = (await columnsExist("attendance_days", "dinner_taken")) ? ", dinner_taken" : ""
-  let ad = await loadAd(P0 + dinnerCol)
-  if (ad.error && isMissingColumnError(ad.error)) {
-    warnSchemaGapOnce("attendance_days.p0_columns", ad.error)
-    ad = await loadAd(BASE)
-  }
+  // attendance_days (+anomaly), P0 columns with fallback（查詢見 startMonthFactReads）
+  const ad = await reads.ad
   if (ad.error) throw new Error(`attendance-sheets (attendance_days): ${ad.error.message}`)
   for (const row of ad.data ?? []) {
     facts.attendanceByKey.set(`${row.employee_id}|${row.work_date}`, row)
@@ -1103,36 +1086,10 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   // 七休一跨月（2026-10-17）：月初前 6 天有出勤的日子（上月尾）。「有出勤」＝有工時或有打卡
   // （compliance.attendedDay，與 detection 同口徑）：attendance_days 的工時／未配對打卡，加上那幾天的打卡。
   const lookback = sevenDayLookbackFrom(from)
-  const priorData = await selectAllPages<{ employee_id: string; work_date: string; worked_minutes: number | null; anomaly: unknown }>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("attendance_days")
-        .select("employee_id, work_date, worked_minutes, anomaly")
-        .eq("tenant_id", tenantId)
-        .in("employee_id", employeeIds)
-        .gte("work_date", lookback)
-        .lt("work_date", from)
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (prior attendance_days)",
-  )
+  const priorData = await reads.priorData
   const priorPunched = new Map<string, Set<DateKey>>()
   {
-    // 月初前 7～8 天 × 全公司 × 每天 2～4 張卡，40 人就可能超過 1000 → 分頁。
-    const priorPunchData = await selectAllPages<{ employee_id: string; type: string; punch_at: string }>(
-      (rFrom, rTo) =>
-        supabaseAdmin
-          .from("punch_records")
-          .select("employee_id, type, punch_at")
-          .eq("tenant_id", tenantId)
-          .in("employee_id", employeeIds)
-          .gte("punch_at", dayWindowUtc(addDaysKey(lookback, -1), tz).startIso)
-          .lt("punch_at", dayWindowUtc(from, tz).endIso)
-          .order("punch_at", { ascending: true })
-          .order("id", { ascending: true })
-          .range(rFrom, rTo),
-      "attendance-sheets (prior punch_records)",
-    )
+    const priorPunchData = await reads.priorPunchData
     const byEmp = new Map<string, Array<{ type: string; punch_at: string }>>()
     for (const p of priorPunchData) {
       const arr = byEmp.get(p.employee_id)
@@ -1157,26 +1114,8 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   for (const [empId, dates] of priorPunched) for (const d of dates) addPrior(empId, d)
   for (const [empId, dates] of priorByEmp) facts.priorWorkedByEmp.set(empId, [...dates].sort())
 
-  // punches: local-day window widened by one day each side (cross-midnight pairs)
-  const winStart = dayWindowUtc(addDaysKey(from, -1), tz).startIso
-  const winEnd = dayWindowUtc(addDaysKey(to, 1), tz).endIso
-  // wfh：在家上班打卡（migration 0068；未套 → 不撈，當天就只看 wfh 申請單）。
-  const punchCols = (await punchRecordsHaveWfh()) ? "employee_id, type, punch_at, source, wfh" : "employee_id, type, punch_at, source"
-  // 全公司一個月的打卡遠超過 1000 張 → 分頁（與 settleAttendance 同排序：punch_at、id）。
-  const punchData = await selectAllPages<PunchRow>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("punch_records")
-        .select(punchCols)
-        .eq("tenant_id", tenantId)
-        .in("employee_id", employeeIds)
-        .gte("punch_at", winStart)
-        .lt("punch_at", winEnd)
-        .order("punch_at", { ascending: true })
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (punches)",
-  )
+  // punches: local-day window widened by one day each side (cross-midnight pairs)（查詢見 startMonthFactReads）
+  const punchData = await reads.punchData
   const punchesByEmp = new Map<string, PunchRow[]>()
   for (const p of punchData) {
     const arr = punchesByEmp.get(p.employee_id)
@@ -1193,14 +1132,14 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   }
 
   // 日別（行事曆＋例假／休息日星期＋員工個人設定）
-  facts.dayTypes = await loadDayTypeResolver({ tenantId, from, to, employeeIds })
+  facts.dayTypes = await reads.dayTypes
 
   // 當天班別 → 淨工時（services/employee-shifts.ts，與結算／打卡遲到判斷／缺卡掃描同一支）：
   // 排班列（班表功能 2026-10-11 已移除，只剩歷史資料）→ 員工個人預設班別（2026-10-13，只限工作日）。
   // 有班別的日子＝「有應到」：沒打卡、沒假、沒在家 → absent_scheduled。都沒有 → 淨工時退回規則的正常工時。
   // 個人預設班別只標到昨天（租戶時區）為止：今天還在進行中、之後的日子還沒到，都不該冒出曠職；
   // 在職期間（到職日～離職日）外的日子 resolver 不給班別（employee-shifts.ts withinEmployment）。
-  const resolver = await loadShiftResolver({ tenantId, from, to, employeeIds })
+  const resolver = await reads.resolver
   const shiftNetOf = (shift: { start: string; end: string; breakMinutes: number } | null): number | null => {
     if (!shift) return null
     const start = hhmmToMinutes(shift.start)
@@ -1218,7 +1157,7 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   // 出差／公出、在家工作單蓋滿班別的日子也不算有應到（月表本身只看得到請假分鐘與 wfh 申請單，看不到出差）。
   const today = todayKey(tz)
   const defaultEmpIds = resolver.employeesWithDefault()
-  const offsiteRequests = (await loadApprovedAbsences(tenantId, defaultEmpIds, from, to, tz)).filter((r) => r.kind !== "leave")
+  const offsiteRequests = (await reads.absences).filter((r) => r.kind !== "leave")
   for (const empId of defaultEmpIds) {
     for (let d = from; d <= to && d < today; d = addDaysKey(d, 1)) {
       const key = `${empId}|${d}`
@@ -1233,34 +1172,14 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   }
 
   // leave type names (for the leave summary text)
-  const { data: ltData, error: ltErr } = await supabaseAdmin
-    .from("leave_types")
-    .select("code, name")
-    .eq("tenant_id", tenantId)
+  const { data: ltData, error: ltErr } = await reads.leaveTypes
   if (ltErr) throw new Error(`attendance-sheets (leave_types): ${ltErr.message}`)
   for (const lt of (ltData ?? []) as Array<{ code: string; name: string }>) facts.leaveNameByCode.set(lt.code, lt.name)
 
   // wfh: approved kind='wfh' requests sliced per local day.
   // NOTE: routes/requests.ts 目前的 KINDS 沒有 'wfh'，所以這個查詢恆為空 →
   // wfh 恆 false；等假單種類加了 'wfh' 這裡不用改就會生效。
-  const rangeStart = dayWindowUtc(from, tz).startIso
-  const rangeEnd = dayWindowUtc(to, tz).endIso
-  const wfhData = await selectAllPages<{ employee_id: string; start_at: string; end_at: string }>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("leave_requests")
-        .select("employee_id, start_at, end_at")
-        .eq("tenant_id", tenantId)
-      .eq("kind", "wfh")
-      .eq("status", "approved")
-      .is("deleted_at", null)
-        .in("employee_id", employeeIds)
-        .lt("start_at", rangeEnd)
-        .gt("end_at", rangeStart)
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (wfh)",
-  )
+  const wfhData = await reads.wfhData
   for (const r of wfhData) {
     const first = localDateKey(r.start_at, tz)
     // end_at is exclusive-ish: an end exactly at local midnight belongs to the previous day.
@@ -1273,22 +1192,7 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
 
   // M1：已核准的加班單（kind='ot'），切成覆蓋到的本地日——月表用它判斷「超過月上限
   // 的那幾天有沒有事先送加班單」。切法與上面的 wfh 相同（加班單幾乎都是單日）。
-  const otData = await selectAllPages<{ employee_id: string; start_at: string; end_at: string }>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("leave_requests")
-        .select("employee_id, start_at, end_at")
-        .eq("tenant_id", tenantId)
-      .eq("kind", "ot")
-      .eq("status", "approved")
-      .is("deleted_at", null)
-        .in("employee_id", employeeIds)
-        .lt("start_at", rangeEnd)
-        .gt("end_at", rangeStart)
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (approved ot)",
-  )
+  const otData = await reads.otData
   for (const r of otData) {
     const list = facts.approvedOtSpansByEmp.get(r.employee_id) ?? []
     list.push(r)
@@ -1296,62 +1200,238 @@ export async function loadMonthFacts(tenantId: string, period: string, employeeI
   }
 
   // pending leave requests overlapping the period
-  const pendData = await selectAllPages<{ employee_id: string }>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("leave_requests")
-        .select("employee_id")
-        .eq("tenant_id", tenantId)
-      .eq("kind", "leave")
-      .eq("status", "pending")
-      .is("deleted_at", null)
-        .in("employee_id", employeeIds)
-        .lt("start_at", rangeEnd)
-        .gt("end_at", rangeStart)
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (pending leave)",
-  )
+  const pendData = await reads.pendData
   for (const r of pendData) {
     facts.pendingLeaveByEmp.set(r.employee_id, (facts.pendingLeaveByEmp.get(r.employee_id) ?? 0) + 1)
   }
 
   // B8：已核准但尚未核銷（settled_at IS NULL）的假單，overlap 語意同上一段的 pending leave 查詢。
-  const unsettledData = await selectAllPages<{ employee_id: string }>(
-    (rFrom, rTo) =>
-      supabaseAdmin
-        .from("leave_requests")
-        .select("employee_id")
-        .eq("tenant_id", tenantId)
-      .eq("kind", "leave")
-      .eq("status", "approved")
-      .is("settled_at", null)
-      .is("deleted_at", null)
-        .in("employee_id", employeeIds)
-        .lt("start_at", rangeEnd)
-        .gt("end_at", rangeStart)
-        .order("id", { ascending: true })
-        .range(rFrom, rTo),
-    "attendance-sheets (unsettled leave)",
-  )
+  const unsettledData = await reads.unsettledData
   for (const r of unsettledData) {
     facts.unsettledLeaveByEmp.set(r.employee_id, (facts.unsettledLeaveByEmp.get(r.employee_id) ?? 0) + 1)
   }
-  facts.blockApproveOnUnsettledLeave = await tenantBlocksApproveOnUnsettledLeave(tenantId)
+  facts.blockApproveOnUnsettledLeave = await reads.blockApprove
 
   // salary structures present?
-  const { data: salData, error: salErr } = await supabaseAdmin
-    .from("salary_structures")
-    .select("employee_id")
-    .eq("tenant_id", tenantId)
-    .in("employee_id", employeeIds)
+  const { data: salData, error: salErr } = await reads.salary
   if (salErr) throw new Error(`attendance-sheets (salary_structures): ${salErr.message}`)
   for (const r of (salData ?? []) as Array<{ employee_id: string }>) facts.salaryEmpIds.add(r.employee_id)
 
   // 遲到說明（2026-10-11；表不存在 → 空）
-  facts.lateReportsByEmp = await loadLateReportsForPeriod(tenantId, period, employeeIds)
+  facts.lateReportsByEmp = await reads.lateReports
 
   return facts
+}
+
+/**
+ * loadMonthFacts 的讀取（2026-12-16 稽核 H7）：全部立刻發出、回傳各自的 promise（lib/parallel.ts early），
+ * 由 loadMonthFacts 照原本的順序 await／處理。只依賴 tz 的查詢在 tz 回來後自動接著發；出差／公出（loadApprovedAbsences）
+ * 要班別查詢器的「有個人預設班別」名單，等 resolver 回來再發。全部是純讀取。
+ */
+function startMonthFactReads(
+  tenantId: string,
+  period: string,
+  employeeIds: string[],
+  from: DateKey,
+  to: DateKey,
+  tzP: Promise<string>,
+) {
+  const nextFirst = addDaysKey(to, 1)
+  // 整租戶一個月＝員工數×天數，40 人就超過 PostgREST max-rows（1000）→ 分頁撈完（以主鍵 id 排序）。
+  const loadAd = (cols: string) =>
+    fetchAllPages<AttendanceRowWithAnomaly>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("attendance_days")
+          .select(cols)
+          .eq("tenant_id", tenantId)
+          .in("employee_id", employeeIds)
+          .gte("work_date", from)
+          .lt("work_date", nextFirst)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (attendance_days)",
+    )
+  const P0 = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly, leave_minutes, leave_breakdown, outing_minutes, early_leave_minutes"
+  const BASE = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly"
+  const ad = early(async () => {
+    // 晚餐勾選（attendance_days.dinner_taken，晚餐功能另加；未加 → 不撈）。
+    const dinnerCol = (await columnsExist("attendance_days", "dinner_taken")) ? ", dinner_taken" : ""
+    let res = await loadAd(P0 + dinnerCol)
+    if (res.error && isMissingColumnError(res.error)) {
+      warnSchemaGapOnce("attendance_days.p0_columns", res.error)
+      res = await loadAd(BASE)
+    }
+    return res
+  })
+
+  const lookback = sevenDayLookbackFrom(from)
+  const priorData = early(() =>
+    selectAllPages<{ employee_id: string; work_date: string; worked_minutes: number | null; anomaly: unknown }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("attendance_days")
+          .select("employee_id, work_date, worked_minutes, anomaly")
+          .eq("tenant_id", tenantId)
+          .in("employee_id", employeeIds)
+          .gte("work_date", lookback)
+          .lt("work_date", from)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (prior attendance_days)",
+    ),
+  )
+  // 月初前 7～8 天 × 全公司 × 每天 2～4 張卡，40 人就可能超過 1000 → 分頁。
+  const priorPunchData = early(async () => {
+    const tz = await tzP
+    return selectAllPages<{ employee_id: string; type: string; punch_at: string }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("punch_records")
+          .select("employee_id, type, punch_at")
+          .eq("tenant_id", tenantId)
+          .in("employee_id", employeeIds)
+          .gte("punch_at", dayWindowUtc(addDaysKey(lookback, -1), tz).startIso)
+          .lt("punch_at", dayWindowUtc(from, tz).endIso)
+          .order("punch_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (prior punch_records)",
+    )
+  })
+  // wfh：在家上班打卡（migration 0068；未套 → 不撈，當天就只看 wfh 申請單）。
+  // 全公司一個月的打卡遠超過 1000 張 → 分頁（與 settleAttendance 同排序：punch_at、id）。
+  const punchData = early(async () => {
+    const tz = await tzP
+    const winStart = dayWindowUtc(addDaysKey(from, -1), tz).startIso
+    const winEnd = dayWindowUtc(addDaysKey(to, 1), tz).endIso
+    const punchCols = (await punchRecordsHaveWfh()) ? "employee_id, type, punch_at, source, wfh" : "employee_id, type, punch_at, source"
+    return selectAllPages<PunchRow>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("punch_records")
+          .select(punchCols)
+          .eq("tenant_id", tenantId)
+          .in("employee_id", employeeIds)
+          .gte("punch_at", winStart)
+          .lt("punch_at", winEnd)
+          .order("punch_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (punches)",
+    )
+  })
+  const dayTypes = early(() => loadDayTypeResolver({ tenantId, from, to, employeeIds }))
+  const resolver = early(() => loadShiftResolver({ tenantId, from, to, employeeIds }))
+  const absences = early(async () => {
+    const tz = await tzP
+    const defaultEmpIds = (await resolver).employeesWithDefault()
+    return loadApprovedAbsences(tenantId, defaultEmpIds, from, to, tz)
+  })
+  const leaveTypes = early(() => supabaseAdmin.from("leave_types").select("code, name").eq("tenant_id", tenantId))
+  const range = async () => {
+    const tz = await tzP
+    return { rangeStart: dayWindowUtc(from, tz).startIso, rangeEnd: dayWindowUtc(to, tz).endIso }
+  }
+  const wfhData = early(async () => {
+    const { rangeStart, rangeEnd } = await range()
+    return selectAllPages<{ employee_id: string; start_at: string; end_at: string }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("leave_requests")
+          .select("employee_id, start_at, end_at")
+          .eq("tenant_id", tenantId)
+          .eq("kind", "wfh")
+          .eq("status", "approved")
+          .is("deleted_at", null)
+          .in("employee_id", employeeIds)
+          .lt("start_at", rangeEnd)
+          .gt("end_at", rangeStart)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (wfh)",
+    )
+  })
+  const otData = early(async () => {
+    const { rangeStart, rangeEnd } = await range()
+    return selectAllPages<{ employee_id: string; start_at: string; end_at: string }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("leave_requests")
+          .select("employee_id, start_at, end_at")
+          .eq("tenant_id", tenantId)
+          .eq("kind", "ot")
+          .eq("status", "approved")
+          .is("deleted_at", null)
+          .in("employee_id", employeeIds)
+          .lt("start_at", rangeEnd)
+          .gt("end_at", rangeStart)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (approved ot)",
+    )
+  })
+  const pendData = early(async () => {
+    const { rangeStart, rangeEnd } = await range()
+    return selectAllPages<{ employee_id: string }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("leave_requests")
+          .select("employee_id")
+          .eq("tenant_id", tenantId)
+          .eq("kind", "leave")
+          .eq("status", "pending")
+          .is("deleted_at", null)
+          .in("employee_id", employeeIds)
+          .lt("start_at", rangeEnd)
+          .gt("end_at", rangeStart)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (pending leave)",
+    )
+  })
+  const unsettledData = early(async () => {
+    const { rangeStart, rangeEnd } = await range()
+    return selectAllPages<{ employee_id: string }>(
+      (rFrom, rTo) =>
+        supabaseAdmin
+          .from("leave_requests")
+          .select("employee_id")
+          .eq("tenant_id", tenantId)
+          .eq("kind", "leave")
+          .eq("status", "approved")
+          .is("settled_at", null)
+          .is("deleted_at", null)
+          .in("employee_id", employeeIds)
+          .lt("start_at", rangeEnd)
+          .gt("end_at", rangeStart)
+          .order("id", { ascending: true })
+          .range(rFrom, rTo),
+      "attendance-sheets (unsettled leave)",
+    )
+  })
+  const blockApprove = early(() => tenantBlocksApproveOnUnsettledLeave(tenantId))
+  const salary = early(() =>
+    supabaseAdmin.from("salary_structures").select("employee_id").eq("tenant_id", tenantId).in("employee_id", employeeIds),
+  )
+  const lateReports = early(() => loadLateReportsForPeriod(tenantId, period, employeeIds))
+  return {
+    ad,
+    priorData,
+    priorPunchData,
+    punchData,
+    dayTypes,
+    resolver,
+    absences,
+    leaveTypes,
+    wfhData,
+    otData,
+    pendData,
+    unsettledData,
+    blockApprove,
+    salary,
+    lateReports,
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -30,7 +30,8 @@ import { managerOfEmployee } from "../middleware/scope.js"
 import { buildNotificationRows } from "./notify.js"
 import { capMinutesFor } from "./overtime-cap.js"
 import { DAILY_TOTAL_CAP_MINUTES } from "./compliance.js"
-import { asDayTypeOrWorkday, loadDayTypeResolver, REGULAR_LEAVE } from "./day-type.js"
+import { asDayTypeOrWorkday, dayTypeForDayMemoKey, loadDayTypeResolver, REGULAR_LEAVE } from "./day-type.js"
+import { requestMemo } from "../lib/request-context.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 
 /** 開關：該規則版本是否啟用加班事前核准制。 */
@@ -279,7 +280,11 @@ export async function punchOvertimeNotice(input: { tenantId: string; employeeId:
     workDate = todayKey(tz, now)
     const { rules } = await loadRuleConfigFor(tenantId, workDate.slice(0, 7))
     if (!preApprovalRequired(rules)) return null
-    const resolver = await loadDayTypeResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
+    // 單日日別走請求內 memo：同一請求的打卡遲到判斷（settlement.lateMinutesForArrival）已查過就共用。
+    const day = workDate
+    const resolver = await requestMemo(dayTypeForDayMemoKey(tenantId, employeeId, day), () =>
+      loadDayTypeResolver({ tenantId, from: day, to: day, employeeIds: [employeeId] }),
+    )
     const dayType = resolver.forDay(employeeId, workDate)
     if (dayType === "workday") return null
     const approved = await approvedOtCoveringFrom(tenantId, employeeId, workDate, tz, now)

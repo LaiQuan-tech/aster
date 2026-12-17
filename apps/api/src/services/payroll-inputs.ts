@@ -12,6 +12,7 @@ import {
   type SalaryStructure,
 } from "@hr/rules"
 import { fetchAllPages } from "../lib/select-all-pages.js"
+import { early } from "../lib/parallel.js"
 import { forgetRequestMemo, requestMemo } from "../lib/request-context.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
@@ -462,35 +463,92 @@ export async function loadPayrollInputs(
   period: string,
   employeeIds?: string[],
 ): Promise<PayrollInputs> {
+  // 2026-12-16（稽核 H7）：讀取並行化。彼此沒有依賴的讀取先一起發出（lib/parallel.ts early），之後**照原本的順序**
+  // await、照原本的順序處理結果——同時失敗時丟出的仍是原順序裡第一個錯誤，計算與輸出逐位元不變。
+  //   第 1 波：規則版本、salary_structures；有指定 employeeIds 時（scope 已知）連同下面全部 scope 讀取一起發。
+  //   第 2 波：調薪（要 salary 的員工 id＋規則）；沒指定 employeeIds 時，scope＝salary 的 key → scope 讀取在這波發。
   // 規則依「計算月份」選版，不是「今天」——重算舊月份要拿當時的規則。
-  const { rules, version } = await loadRuleConfigFor(tenantId, period)
+  const rulesP = early(() => loadRuleConfigFor(tenantId, period))
 
   // --- salary structures (the run is salary-driven) --------------------------
-  let salQuery = supabaseAdmin.from("salary_structures").select(await salarySelectCols()).eq("tenant_id", tenantId)
-  if (employeeIds) {
-    if (employeeIds.length === 0) {
-      return {
-        rules,
-        ruleConfigVersion: version,
-        salaryByEmployee: new Map(),
-        deductRateByCode: new Map(),
-        dependentsByEmployee: new Map(),
-        expensesByEmployee: new Map(),
-        allowancesByEmployee: new Map(),
-        advanceRecoveryByEmployee: new Map(),
-        adjustmentsByEmployee: new Map(),
-      }
+  // employeeIds＝[] → 不查（與序列版相同，下面直接回空結果）。
+  const noScope = !!employeeIds && employeeIds.length === 0
+  const salaryP = noScope
+    ? null
+    : early(async () => {
+        let salQuery = supabaseAdmin.from("salary_structures").select(await salarySelectCols()).eq("tenant_id", tenantId)
+        if (employeeIds) salQuery = salQuery.in("employee_id", employeeIds)
+        return await salQuery
+      })
+
+  // scope（employeeIds 已知時）以外不依賴其他結果的讀取：假別主檔（扣薪比例；產假類的名稱另由 loadMaternityDeductOverrides 讀）。
+  // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
+  // （NULL 時 paid→0、unpaid→1）。
+  const deductRateP = noScope ? null : early(() => loadDeductRateByCode(tenantId))
+  const startScopeReads = (scopeIds: string[]) => ({
+    maternity: early(() => loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateP!)),
+    // --- 健保眷屬人數（僅計 insured = true）--------------------------------
+    // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
+    dep: early(() =>
+      supabaseAdmin
+        .from("nhi_dependents")
+        .select("employee_id")
+        .eq("tenant_id", tenantId)
+        .in("employee_id", scopeIds)
+        .eq("insured", true),
+    ),
+    overrides: early(() => loadNhiDependentsOverrides(tenantId, scopeIds)),
+    exp: early(() =>
+      supabaseAdmin
+        .from("expense_claims")
+        .select("employee_id, nature, amount, advance_id")
+        .eq("tenant_id", tenantId)
+        .eq("period", period)
+        .eq("status", "settled")
+        .in("employee_id", scopeIds),
+    ),
+    adv: early(() =>
+      supabaseAdmin
+        .from("advances")
+        .select("employee_id, balance")
+        .eq("tenant_id", tenantId)
+        .eq("status", "settled")
+        .eq("balance_handling", "payroll")
+        .eq("recovery_period", period)
+        .in("employee_id", scopeIds),
+    ),
+    adjustments: early(() => loadAdjustmentsByEmployee(tenantId, period, scopeIds)),
+    features: early(() => loadEmployeeFeaturesMap(tenantId, scopeIds)),
+    fixedAllowances: early(() => loadFixedAllowancesByEmployee(tenantId, period, scopeIds)),
+  })
+  let scopeReads = employeeIds && employeeIds.length > 0 ? startScopeReads(employeeIds) : null
+
+  const { rules, version } = await rulesP
+  if (noScope || !salaryP) {
+    // 與序列版相同：salary 欄位探測仍要跑完（錯誤照丟），但不查任何員工資料。
+    await salarySelectCols()
+    return {
+      rules,
+      ruleConfigVersion: version,
+      salaryByEmployee: new Map(),
+      deductRateByCode: new Map(),
+      dependentsByEmployee: new Map(),
+      expensesByEmployee: new Map(),
+      allowancesByEmployee: new Map(),
+      advanceRecoveryByEmployee: new Map(),
+      adjustmentsByEmployee: new Map(),
     }
-    salQuery = salQuery.in("employee_id", employeeIds)
   }
-  const { data: salData, error: salErr } = await salQuery
+  const { data: salData, error: salErr } = await salaryP
   if (salErr) throw new Error(`loadPayrollInputs (salaries): ${salErr.message}`)
   const salaryByEmployee = new Map<string, SalaryRow>()
   for (const row of (salData ?? []) as unknown as SalaryRow[]) salaryByEmployee.set(row.employee_id, row)
+  // applySalaryRaises 只改既有 key 的值（Map.set 同 key 不改順序、不增刪）→ scope 可在調薪前決定、與調薪並行。
+  const scopeIds = employeeIds ?? Array.from(salaryByEmployee.keys())
+  if (!scopeReads && scopeIds.length > 0) scopeReads = startScopeReads(scopeIds)
   // 調薪中（2026-11-17）：該月適用的員工改用新本薪＋舊投保（services/salary-raises.ts）。
   await applySalaryRaises(tenantId, period, salaryByEmployee, rules)
 
-  const scopeIds = employeeIds ?? Array.from(salaryByEmployee.keys())
   const empty: PayrollInputs = {
     rules,
     ruleConfigVersion: version,
@@ -502,24 +560,17 @@ export async function loadPayrollInputs(
     advanceRecoveryByEmployee: new Map(),
     adjustmentsByEmployee: new Map(),
   }
-  if (scopeIds.length === 0) return empty
+  if (scopeIds.length === 0 || !scopeReads) return empty
+  const reads = scopeReads
 
-  // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
-  // （NULL 時 paid→0、unpaid→1）。
-  const deductRateByCode = await loadDeductRateByCode(tenantId)
-  const maternity = await loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateByCode)
+  const deductRateByCode = await deductRateP!
+  const maternity = await reads.maternity
   const deductRateByEmployee = maternity.overrides
   const maternityHireDateMissing = maternity.hireDateMissing
   const leaveNameByCode = maternity.nameByCode
 
   // --- 健保眷屬人數（僅計 insured = true）--------------------------------
-  // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
-  const { data: depData, error: depErr } = await supabaseAdmin
-    .from("nhi_dependents")
-    .select("employee_id")
-    .eq("tenant_id", tenantId)
-    .in("employee_id", scopeIds)
-    .eq("insured", true)
+  const { data: depData, error: depErr } = await reads.dep
   if (depErr) throw new Error(`loadPayrollInputs (nhi_dependents): ${depErr.message}`)
   const detailCountByEmployee = new Map<string, number>()
   for (const row of (depData ?? []) as Array<{ employee_id: string }>) {
@@ -527,7 +578,7 @@ export async function loadPayrollInputs(
   }
   // 2026-11-17 直接輸入的眷屬人數（employees.nhi_dependents_override）：有填以此為準，沒填沿用明細筆數
   // （services/nhi-dependents-count.ts；migration 0108 未套用 → 只看明細）。試算與薪資執行都經這裡，健保欄一致。
-  const overrideByEmployee = await loadNhiDependentsOverrides(tenantId, scopeIds)
+  const overrideByEmployee = await reads.overrides
   const dependentsByEmployee = new Map<string, number>()
   for (const id of new Set([...detailCountByEmployee.keys(), ...overrideByEmployee.keys()])) {
     const n = resolveNhiDependents(overrideByEmployee.get(id), detailCountByEmployee.get(id) ?? 0)
@@ -547,13 +598,7 @@ export async function loadPayrollInputs(
   // 那一軌只結差額（balance），見下方 advances 區塊。**自行墊付**的出差憑證（只綁出差單、
   // 沒綁預支）沒有預支可沖抵，照常在這裡給付——舊的 trip_request_id 判準會讓它永遠不付。
   // 判準與加總在 services/payroll-claims.ts（純函式，有單元測試）；這裡把 advance_id 一起讀回來。
-  const { data: expData, error: expErr } = await supabaseAdmin
-    .from("expense_claims")
-    .select("employee_id, nature, amount, advance_id")
-    .eq("tenant_id", tenantId)
-    .eq("period", period)
-    .eq("status", "settled")
-    .in("employee_id", scopeIds)
+  const { data: expData, error: expErr } = await reads.exp
   if (expErr) throw new Error(`loadPayrollInputs (expense_claims): ${expErr.message}`)
   const { expensesByEmployee, allowancesByEmployee } = sumClaimsForPayroll(
     (expData ?? []) as unknown as PayrollClaimRow[],
@@ -569,14 +614,7 @@ export async function loadPayrollInputs(
   // 註：`advance` 不該是 salary_structures 的固定欄位——預支沖抵是逐期
   // 發生的事件，放在薪資結構上會變成人工改且無歷史。正確來源就是這裡，
   // 與 expenses / allowances 同一個模式。（修正帳本待辦 #3 的一半。）
-  const { data: advData, error: advErr } = await supabaseAdmin
-    .from("advances")
-    .select("employee_id, balance")
-    .eq("tenant_id", tenantId)
-    .eq("status", "settled")
-    .eq("balance_handling", "payroll")
-    .eq("recovery_period", period)
-    .in("employee_id", scopeIds)
+  const { data: advData, error: advErr } = await reads.adv
   if (advErr) throw new Error(`loadPayrollInputs (advances): ${advErr.message}`)
   const advanceRecoveryByEmployee = new Map<string, number>()
   for (const row of (advData ?? []) as Array<{
@@ -598,10 +636,10 @@ export async function loadPayrollInputs(
 
   // --- 本期一次性加減項（前期更正）----------------------------------------
   // 放進哪一期由那一列的 period 決定（HR 在薪資作業頁逐人維護）；軟刪除的不算。見 services/payroll-adjustments.ts。
-  const adjustmentsByEmployee = await loadAdjustmentsByEmployee(tenantId, period, scopeIds)
-  const featuresByEmployee = await loadEmployeeFeaturesMap(tenantId, scopeIds)
+  const adjustmentsByEmployee = await reads.adjustments
+  const featuresByEmployee = await reads.features
   // --- 本期有效的員工固定津貼（2026-11-08）：每月自動帶入；生效期間判斷見 @hr/rules activeFixedAllowancesForPeriod。
-  const fixedAllowancesByEmployee = await loadFixedAllowancesByEmployee(tenantId, period, scopeIds)
+  const fixedAllowancesByEmployee = await reads.fixedAllowances
 
   return {
     featuresByEmployee,
@@ -631,7 +669,8 @@ async function loadMaternityDeductOverrides(
   tenantId: string,
   period: string,
   scopeIds: string[],
-  deductRateByCode: Map<string, number>,
+  /** 假別 code → 扣薪比例；可傳 promise（與這裡的讀取並行，呼叫端必須先 await 過它，錯誤順序才與序列版相同）。 */
+  deductRateByCodeIn: Map<string, number> | Promise<Map<string, number>>,
 ): Promise<{ overrides: Map<string, Map<string, number>>; hireDateMissing: string[]; nameByCode: Map<string, string> }> {
   const out = new Map<string, Map<string, number>>()
   const hireDateMissing: string[] = []
@@ -647,18 +686,29 @@ async function loadMaternityDeductOverrides(
   const lastDay = `${period}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, "0")}`
   const nextFirst = m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`
   // 本期有重疊的已核准產假類假單 → 每人最早起日。查詢失敗不擋薪資（退回期末日判斷）。
+  // 2026-12-16（稽核 H7）：假單與到職日兩個讀取互不相依 → 一起發出，照原順序處理。
+  const lrP = early(() =>
+    supabaseAdmin
+      .from("leave_requests")
+      .select("employee_id, start_at")
+      .eq("tenant_id", tenantId)
+      .eq("kind", "leave")
+      .eq("status", "approved")
+      .is("deleted_at", null)
+      .in("leave_type_id", maternityTypes.map((t) => t.id))
+      .in("employee_id", scopeIds)
+      .lt("start_at", `${nextFirst}T00:00:00+08:00`)
+      .gte("end_at", `${period}-01T00:00:00+08:00`),
+  )
+  const empP = early(() =>
+    supabaseAdmin
+      .from("employees")
+      .select("id, hire_date")
+      .eq("tenant_id", tenantId)
+      .in("id", scopeIds),
+  )
   const startByEmployee = new Map<string, string>()
-  const { data: lrData, error: lrErr } = await supabaseAdmin
-    .from("leave_requests")
-    .select("employee_id, start_at")
-    .eq("tenant_id", tenantId)
-    .eq("kind", "leave")
-    .eq("status", "approved")
-    .is("deleted_at", null)
-    .in("leave_type_id", maternityTypes.map((t) => t.id))
-    .in("employee_id", scopeIds)
-    .lt("start_at", `${nextFirst}T00:00:00+08:00`)
-    .gte("end_at", `${period}-01T00:00:00+08:00`)
+  const { data: lrData, error: lrErr } = await lrP
   if (!lrErr) {
     for (const r of (lrData ?? []) as Array<{ employee_id: string; start_at: string }>) {
       const d = localDateKey(r.start_at, DEFAULT_TIMEZONE)
@@ -666,16 +716,13 @@ async function loadMaternityDeductOverrides(
       if (!prev || d < prev) startByEmployee.set(r.employee_id, d)
     }
   }
-  const { data: empData, error: empErr } = await supabaseAdmin
-    .from("employees")
-    .select("id, hire_date")
-    .eq("tenant_id", tenantId)
-    .in("id", scopeIds)
+  const { data: empData, error: empErr } = await empP
   if (empErr) {
     // hire_date 欄位不存在（42703）：無法判斷年資 → 照給，並提醒本期有產假的人（warnings maternity_hire_date_missing）。
     if (isMissingColumnError(empErr)) return { overrides: out, hireDateMissing: [...startByEmployee.keys()], nameByCode }
     throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
   }
+  const deductRateByCode = await deductRateByCodeIn
   for (const e of (empData ?? []) as Array<{ id: string; hire_date: string | null }>) {
     if (!e.hire_date) {
       // 沒填到職日：無法判斷是否未滿 6 個月 → 照給；本期有產假單的人列入提醒。

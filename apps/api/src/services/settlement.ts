@@ -17,6 +17,7 @@ import {
   type TimeInterval,
 } from "@hr/rules"
 import { selectAllPages } from "../lib/select-all-pages.js"
+import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { logger } from "../lib/logger.js"
@@ -31,7 +32,8 @@ import {
   type DateKey,
 } from "../lib/tz.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
-import { loadDayTypeResolver } from "./day-type.js"
+import { dayTypeForDayMemoKey, loadDayTypeResolver } from "./day-type.js"
+import { requestMemo } from "../lib/request-context.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { assertDateRangeOpen } from "./period-lock.js"
 import { isFullDayPto } from "./pto-work-day.js"
@@ -542,17 +544,40 @@ export async function lateMinutesForArrival(input: {
   const arrivalIso = new Date(input.arrivalAt).toISOString()
   const tz = await getTenantTimezone(tenantId)
   const workDate = localDateKey(arrivalIso, tz)
-  const { rules } = await loadRuleConfigFor(tenantId, workDate.slice(0, 7))
+  // 2026-12-16（稽核 H6）：規則、日別、班別、當天已核准請假四個讀取只依賴 workDate → 一起發出（lib/parallel.ts early），
+  // 再照原本的順序 await／判斷：特殊假日、mode 'none' 仍在讀請假之前就回傳（提早發出的請假查詢結果不用、錯誤也不丟）。
+  // 規則（rule_configs）與單日日別走請求內 memo（lib/request-context.ts）：同一請求的 punchOvertimeNotice 共用，不重查。
+  const rulesP = early(() => loadRuleConfigFor(tenantId, workDate.slice(0, 7)))
+  const dayTypesP = early(() =>
+    requestMemo(dayTypeForDayMemoKey(tenantId, employeeId, workDate), () =>
+      loadDayTypeResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] }),
+    ),
+  )
+  const resolverP = early(() => loadShiftResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] }))
+  const day = dayWindowUtc(workDate, tz)
+  const leaveP = early(() =>
+    supabaseAdmin
+      .from("leave_requests")
+      .select("id, employee_id, leave_type_id, start_at, end_at, hours, segments")
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", employeeId)
+      .eq("kind", "leave")
+      .eq("status", "approved")
+      .is("deleted_at", null)
+      .lt("start_at", day.endIso)
+      .gt("end_at", day.startIso),
+  )
+  const { rules } = await rulesP
 
   // 日屬性（services/day-type.ts，與結算／月表／缺卡掃描同一支）
-  const dayTypes = await loadDayTypeResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
+  const dayTypes = await dayTypesP
   const dayType: DayType = dayTypes.forDay(employeeId, workDate)
   // 特殊假日（颱風假等，services/special-leave-days.ts）：當天沒有應上班時間 → 不判遲到、不要求遲到說明。
   if (dayTypes.specialFor(employeeId, workDate)) return { workDate, lateMinutes: 0, threshold: null, mode: "none" }
 
   // 當天班別（services/employee-shifts.ts，與結算／月表／缺卡掃描同一支）：排班（歷史資料）→ 個人預設班別
   // （只限工作日）→ 沒有＝工作日走彈性上班。
-  const resolver = await loadShiftResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
+  const resolver = await resolverP
   const resolvedShift = resolver.forDay(employeeId, workDate, dayType)
   const scheduledShift = resolvedShift.shift
 
@@ -567,17 +592,7 @@ export async function lateMinutesForArrival(input: {
   if (mode === "none") return { workDate, lateMinutes: 0, threshold: null, mode }
 
   // 已核准請假覆蓋當天的時段
-  const day = dayWindowUtc(workDate, tz)
-  const { data: leaveData, error: leaveErr } = await supabaseAdmin
-    .from("leave_requests")
-    .select("id, employee_id, leave_type_id, start_at, end_at, hours, segments")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .eq("kind", "leave")
-    .eq("status", "approved")
-    .is("deleted_at", null)
-    .lt("start_at", day.endIso)
-    .gt("end_at", day.startIso)
+  const { data: leaveData, error: leaveErr } = await leaveP
   if (leaveErr) throw new Error(`lateMinutesForArrival (leave_requests): ${leaveErr.message}`)
   const leaveIntervals: TimeInterval[] = []
   for (const req of (leaveData ?? []) as LeaveRequestRow[]) {
@@ -873,9 +888,11 @@ export async function settleAttendance({ tenantId, from, to, employeeId, special
   if (from > to) throw new Error("settleAttendance: from must be <= to")
   // 發薪鎖定：結算區間碰到已結算月 → 409 period_closed（services/period-lock.ts）。每日 cron、POST /attendance/settle、
   // 月表產生／重算／送出都走這支，所以守門放在這裡一處，不會漏掉任何一條路。
+  // 2026-12-16（稽核 H7）：計算只讀不寫 → 與守門的查詢同時發出；仍先 await 守門（已結算 → 照樣丟 409、不寫任何東西）。
+  const computedP = early(() => computeAttendanceRows({ tenantId, from, to, employeeId }))
   await assertDateRangeOpen(tenantId, from, to)
 
-  const computed = await computeAttendanceRows({ tenantId, from, to, employeeId })
+  const computed = await computedP
   const { rows, specialInRange } = computed
   // 特殊假日刪除／改範圍後，原本只因特殊假日而寫的列（沒打卡、沒假）不會再出現在 rows → 清掉殘留旗標（含無薪扣薪）。
   // 只在區間內仍有特殊假日、或呼叫端明示（剛刪除）時跑。
@@ -1142,50 +1159,140 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     throw new Error("computeAttendanceRows: from/to must be YYYY-MM-DD")
   }
   if (from > to) throw new Error("computeAttendanceRows: from must be <= to")
-  const tz = await getTenantTimezone(tenantId)
+  // 2026-12-16（稽核 H7）：讀取並行化。以下讀取只依賴 tz／規則（或什麼都不依賴），先一起發出（lib/parallel.ts early），
+  // 下面再**照原本的順序** await、照原本的順序處理——同時失敗時丟出的仍是原順序裡第一個錯誤，計算結果逐位元不變。
+  // 查詢內容（表、欄位、條件、排序、分頁）與序列版完全相同，只是發出的時間提早。
+  const scopeIds = () => (employeeId ? [employeeId] : undefined)
+  const tzP = early(() => getTenantTimezone(tenantId))
+  const rulesP = early(() => loadRuleConfigFor(tenantId, to.slice(0, 7)))
+  const hourlyP = early(async () => loadHourlyEmployeeIds(tenantId, (await rulesP).rules, scopeIds()))
+  const agreedP = early(() => loadAgreedDailyMinutes(tenantId, scopeIds()))
+  const featuresP = early(() => loadEmployeeFeaturesMap(tenantId, scopeIds()))
+  const punchHasDinnerP = early(() => columnsExist("punch_records", "dinner_taken"))
+  // punches: local-day window widened by one day each side so a pair that crosses midnight at either edge can still be closed.
+  const punchesP = early(async () => {
+    const tz = await tzP
+    const winStart = dayWindowUtc(addDaysKey(from, -1), tz).startIso
+    const winEnd = dayWindowUtc(addDaysKey(to, 1), tz).endIso
+    const punchHasDinner = await punchHasDinnerP
+    return selectAllPages<PunchRow>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("punch_records")
+        .select(punchHasDinner ? "employee_id, type, punch_at, dinner_taken" : "employee_id, type, punch_at")
+        .eq("tenant_id", tenantId)
+        .gte("punch_at", winStart)
+        .lt("punch_at", winEnd)
+      if (employeeId) q = q.eq("employee_id", employeeId)
+      return q.order("punch_at", { ascending: true }).order("id", { ascending: true }).range(rFrom, rTo)
+    }, "settleAttendance (punches)")
+  })
+  const dayTypesP = early(() => loadDayTypeResolver({ tenantId, from, to, employeeIds: scopeIds() }))
+  const resolverP = early(() => loadShiftResolver({ tenantId, from, to, employeeIds: scopeIds() }))
+  const leaveTypesP = early(() => loadLeaveTypes(tenantId))
+  const rangeOf = async () => {
+    const tz = await tzP
+    return { rangeStart: dayWindowUtc(from, tz).startIso, rangeEnd: dayWindowUtc(to, tz).endIso }
+  }
+  // 假單／在家／補休加班單：全公司整月通常數百張，但大公司或長區間重跑可達上千 → 一律分頁（排序以主鍵 id，頁間穩定）。
+  const leaveDataP = early(async () => {
+    const { rangeStart, rangeEnd } = await rangeOf()
+    return selectAllPages<LeaveRequestRow>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("leave_requests")
+        .select("id, employee_id, leave_type_id, start_at, end_at, hours, segments")
+        .eq("tenant_id", tenantId)
+        .eq("kind", "leave")
+        .eq("status", "approved")
+        .is("deleted_at", null)
+        .lt("start_at", rangeEnd)
+        .gt("end_at", rangeStart)
+      if (employeeId) q = q.eq("employee_id", employeeId)
+      return q.order("id", { ascending: true }).range(rFrom, rTo)
+    }, "settleAttendance (leave_requests)")
+  })
+  const wfhDataP = early(async () => {
+    const { rangeStart, rangeEnd } = await rangeOf()
+    return selectAllPages<{ employee_id: string; start_at: string; end_at: string }>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("leave_requests")
+        .select("employee_id, start_at, end_at")
+        .eq("tenant_id", tenantId)
+        .eq("kind", "wfh")
+        .eq("status", "approved")
+        .is("deleted_at", null)
+        .lt("start_at", rangeEnd)
+        .gt("end_at", rangeStart)
+      if (employeeId) q = q.eq("employee_id", employeeId)
+      return q.order("id", { ascending: true }).range(rFrom, rTo)
+    }, "settleAttendance (wfh)")
+  })
+  const compDataP = early(async () => {
+    const { rangeStart, rangeEnd } = await rangeOf()
+    return selectAllPages<{ id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null }>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("leave_requests")
+        .select("id, employee_id, start_at, end_at, hours")
+        .eq("tenant_id", tenantId)
+        .eq("kind", "ot")
+        .eq("status", "approved")
+        .eq("payout", "comp_time")
+        .is("deleted_at", null)
+        .lt("start_at", rangeEnd)
+        .gt("end_at", rangeStart)
+      if (employeeId) q = q.eq("employee_id", employeeId)
+      return q.order("id", { ascending: true }).range(rFrom, rTo)
+    }, "settleAttendance (comp-time ot)")
+  })
+  // 月表手動晚餐值（attendance_days.dinner_taken，migration 0070）：沒套 → null（不查）。
+  const dinnerDataP = early(async () => {
+    if (!(await columnsExist("attendance_days", "dinner_taken"))) return null
+    // attendance_days 一個月＝員工數×天數，超過 1000 列要分頁。
+    return selectAllPages<{ employee_id: string; work_date: string; dinner_taken: boolean | null }>((rFrom, rTo) => {
+      let q = supabaseAdmin
+        .from("attendance_days")
+        .select("employee_id, work_date, dinner_taken")
+        .eq("tenant_id", tenantId)
+        .gte("work_date", from)
+        .lte("work_date", to)
+      if (employeeId) q = q.eq("employee_id", employeeId)
+      return q.order("employee_id", { ascending: true }).order("work_date", { ascending: true }).range(rFrom, rTo)
+    }, "settleAttendance (dinner_taken)")
+  })
+
+  const tz = await tzP
   // 規則依「結算的是哪個月」選版（以結束日期所屬月份為準）——重跑舊月份的結算
   // 必須拿當時生效的規則，不能拿今天的。attendance-sheets 的 generateSheets /
   // recomputeSheet 都是 monthRangeKeys(period) 算出 from/to，故 to 恆落在
   // period 當月，與那邊 loadMonthFacts(period) 的選版一致。
-  const { rules } = await loadRuleConfigFor(tenantId, to.slice(0, 7))
+  const { rules } = await rulesP
   const regularMinutes = Math.round(rules.payroll.dailyRegularHours * 60)
   const dailyCap = resolveOvertimeDailyCapMinutes(rules)
   // 時薪制出勤口徑（2026-12-11）：選項沒開＝空集合，以下 hourlyPay 一律 false。
-  const hourlyEmpIds = await loadHourlyEmployeeIds(tenantId, rules, employeeId ? [employeeId] : undefined)
-  const agreedDailyByEmp = await loadAgreedDailyMinutes(tenantId, employeeId ? [employeeId] : undefined)
+  const hourlyEmpIds = await hourlyP
+  const agreedDailyByEmp = await agreedP
   // 員工個人開關（employees.features）：凌晨 ×2 要記凌晨分鐘（anomaly.flags）、個人加班最低門檻換規則。
-  const featuresByEmp = await loadEmployeeFeaturesMap(tenantId, employeeId ? [employeeId] : undefined)
+  const featuresByEmp = await featuresP
   // W9：加班起算基準（法定 8 小時 vs 班表淨工時）。規則依「結算的是哪個月」選版，
   // 所以改成 'shift' 只對新版生效日之後的月份生效（重跑舊月份仍用當時的設定）。
   const basis = resolveOvertimeBasis(rules)
 
   // --- punches: local-day window widened by one day each side so a pair that
   //     crosses midnight at either edge can still be closed -------------------
-  const winStart = dayWindowUtc(addDaysKey(from, -1), tz).startIso
-  const winEnd = dayWindowUtc(addDaysKey(to, 1), tz).endIso
+  // 視窗＝前後各多一天（查詢見上方 punchesP）。
   // 晚餐勾選（punch_records.dinner_taken，migration 0070）：套了才撈。
-  const punchHasDinner = await columnsExist("punch_records", "dinner_taken")
+  const punchHasDinner = await punchHasDinnerP
   // PostgREST 每次最多回 1000 列、超過靜默截斷 → .range() 分頁撈完（全公司一個月很容易超過 1000 張卡）。
-  const punches = await selectAllPages<PunchRow>((rFrom, rTo) => {
-    let q = supabaseAdmin
-      .from("punch_records")
-      .select(punchHasDinner ? "employee_id, type, punch_at, dinner_taken" : "employee_id, type, punch_at")
-      .eq("tenant_id", tenantId)
-      .gte("punch_at", winStart)
-      .lt("punch_at", winEnd)
-    if (employeeId) q = q.eq("employee_id", employeeId)
-    return q.order("punch_at", { ascending: true }).order("id", { ascending: true }).range(rFrom, rTo)
-  }, "settleAttendance (punches)")
+  const punches = await punchesP
 
   // --- 日別（services/day-type.ts，與打卡遲到判斷／月表／缺卡掃描同一支）--------------------
   // 行事曆有列就用；沒有＝依例假／休息日星期（員工個人設定優先，預設週日例假、週六休息日）。
-  const dayTypes = await loadDayTypeResolver({ tenantId, from, to, employeeIds: employeeId ? [employeeId] : undefined })
+  const dayTypes = await dayTypesP
   const dayTypeFor = (empId: string, date: DateKey): DayType => dayTypes.forDay(empId, date)
 
   // --- 當天班別（services/employee-shifts.ts，與打卡遲到判斷／月表／缺卡掃描同一支）---------------
   // 排班列（班表功能 2026-10-11 已移除，只剩 2026-08 測試資料）→ 員工個人預設班別（2026-10-13，只限工作日）→
   // 都沒有＝「沒排班」：工作日＝彈性上班、例假日＝整天不扣午休。
-  const resolver = await loadShiftResolver({ tenantId, from, to, employeeIds: employeeId ? [employeeId] : undefined })
+  const resolver = await resolverP
   const shiftFor = (empId: string, date: DateKey): ShiftDef | null => resolver.forDay(empId, date, dayTypeFor(empId, date)).shift
   // 兼職不排班（employee-shifts.ts isUnscheduledPartTime）→ 不套彈性上班：改用「整天、不扣預設午休」
   // （unscheduledFallbackShift，2026-11-09 起照實際打卡段算，休息卡已切掉），沒有應上下班時間 →
@@ -1199,23 +1306,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   const defaultLunch = resolveDefaultLunch(rules)
 
   // --- approved leave overlapping the window, sliced per local day ---------------
-  const leaveTypes = await loadLeaveTypes(tenantId)
-  const rangeStart = dayWindowUtc(from, tz).startIso
-  const rangeEnd = dayWindowUtc(to, tz).endIso
-  // 假單／在家／補休加班單：全公司整月通常數百張，但大公司或長區間重跑可達上千 → 一律分頁（排序以主鍵 id，頁間穩定）。
-  const leaveData = await selectAllPages<LeaveRequestRow>((rFrom, rTo) => {
-    let q = supabaseAdmin
-      .from("leave_requests")
-      .select("id, employee_id, leave_type_id, start_at, end_at, hours, segments")
-      .eq("tenant_id", tenantId)
-      .eq("kind", "leave")
-      .eq("status", "approved")
-      .is("deleted_at", null)
-      .lt("start_at", rangeEnd)
-      .gt("end_at", rangeStart)
-    if (employeeId) q = q.eq("employee_id", employeeId)
-    return q.order("id", { ascending: true }).range(rFrom, rTo)
-  }, "settleAttendance (leave_requests)")
+  const leaveTypes = await leaveTypesP
+  const leaveData = await leaveDataP
   const leaveByKey = new Map<string, DayLeave>()
   // 已核准請假覆蓋的時段（遲到／早退免計；這個查詢只撈 status='approved'，pending 不會進來）。
   const leaveIntervalsByKey = new Map<string, TimeInterval[]>()
@@ -1242,19 +1334,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
 
   // --- approved 在家工作單（M2）：攤成本地日 ------------------------------------
   // kind='wfh' 是 2026-09 才加的假單種類；舊資料查不到列，wfhByKey 就是空的。
-  const wfhData = await selectAllPages<{ employee_id: string; start_at: string; end_at: string }>((rFrom, rTo) => {
-    let q = supabaseAdmin
-      .from("leave_requests")
-      .select("employee_id, start_at, end_at")
-      .eq("tenant_id", tenantId)
-      .eq("kind", "wfh")
-      .eq("status", "approved")
-      .is("deleted_at", null)
-      .lt("start_at", rangeEnd)
-      .gt("end_at", rangeStart)
-    if (employeeId) q = q.eq("employee_id", employeeId)
-    return q.order("id", { ascending: true }).range(rFrom, rTo)
-  }, "settleAttendance (wfh)")
+  const wfhData = await wfhDataP
   const wfhByKey = new Set<string>()
   for (const req of wfhData) {
     for (const d of sliceWfhDates(req, { tz, from, to })) wfhByKey.add(`${req.employee_id}|${d}`)
@@ -1267,20 +1347,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   // （AttendanceDay.compTimeMinutes）。只認員工明示選補休的單；規則層 compTime=true 的整日轉補休由引擎自己處理。
   // 歸屬（2026-12-15 驗收 N1）：與 attendance_days 同口徑，落在哪個出勤日（上班那天）的打卡段就歸哪天——
   // 一般跨夜加班整段歸上班那天；只有真的落在兩個出勤日時才拆（ot-workdate.ts，applyCompTimeFlags）。
-  const compData = await selectAllPages<{ id: string; employee_id: string; start_at: string; end_at: string; hours: string | number | null }>((rFrom, rTo) => {
-    let q = supabaseAdmin
-      .from("leave_requests")
-      .select("id, employee_id, start_at, end_at, hours")
-      .eq("tenant_id", tenantId)
-      .eq("kind", "ot")
-      .eq("status", "approved")
-      .eq("payout", "comp_time")
-      .is("deleted_at", null)
-      .lt("start_at", rangeEnd)
-      .gt("end_at", rangeStart)
-    if (employeeId) q = q.eq("employee_id", employeeId)
-    return q.order("id", { ascending: true }).range(rFrom, rTo)
-  }, "settleAttendance (comp-time ot)")
+  const compData = await compDataP
   // 歸日（出勤日口徑）與每日上限在逐日迴圈之後做（要先知道每天的 ptoWork 與加班分鐘），見 applyCompTimeFlags。
   // 選補休的加班單時段（UTC ms，依開始時間、單號）：加班段優先認在這些時段內（Y4，overtimeIntervalsOfPairs）。
   const compSpansByEmp = new Map<string, Array<[number, number]>>()
@@ -1300,18 +1367,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   // 這裡只讀手動值，upsert 不寫 dinner_taken 欄位（PostgREST upsert 只更新帶來的欄位），月表手動值不會被結算洗掉；
   // 最終值另記在 anomaly.flags.dinnerTaken／dinnerSource 供月表顯示。
   const dinnerByKey = new Map<string, boolean>()
-  if (await columnsExist("attendance_days", "dinner_taken")) {
-    // 同上：attendance_days 一個月＝員工數×天數，超過 1000 列要分頁。
-    const dinnerData = await selectAllPages<{ employee_id: string; work_date: string; dinner_taken: boolean | null }>((rFrom, rTo) => {
-      let q = supabaseAdmin
-        .from("attendance_days")
-        .select("employee_id, work_date, dinner_taken")
-        .eq("tenant_id", tenantId)
-        .gte("work_date", from)
-        .lte("work_date", to)
-      if (employeeId) q = q.eq("employee_id", employeeId)
-      return q.order("employee_id", { ascending: true }).order("work_date", { ascending: true }).range(rFrom, rTo)
-    }, "settleAttendance (dinner_taken)")
+  const dinnerData = await dinnerDataP
+  if (dinnerData) {
     for (const r of dinnerData) {
       if (r.dinner_taken != null) dinnerByKey.set(`${r.employee_id}|${r.work_date}`, r.dinner_taken === true)
     }

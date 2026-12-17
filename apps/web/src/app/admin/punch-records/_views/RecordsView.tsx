@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { BatchImportButton } from "@/components/BatchImport";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
-import { fmtHm, localDateKey } from "@/lib/ess-format";
+import { TAIPEI_TZ, addDays, fmtHm, localDateKey, todayKey } from "@/lib/ess-format";
 import { errorMessageOf } from "@/lib/period-closed";
 import { punchLocationReason } from "@/lib/punch-location-reason";
 import {
@@ -65,6 +65,15 @@ function csvCell(value: string | number | null | undefined): string {
  */
 const SELF_PUNCH_TEXT = "自己的打卡請到員工端送補卡申請";
 
+/**
+ * 打卡紀錄維護的預設日期區間：今天（台北）往前 6 天～今天。2026-12-17：以前用 UTC 切日期，
+ * 台北 00:00–08:00 會拿到前一天；改用 ess-format 的 todayKey(TAIPEI_TZ)。`now` 可注入以利測試。
+ */
+export function defaultRecordsRange(now: Date | number | string = new Date()): { today: string; weekAgo: string } {
+  const today = todayKey(TAIPEI_TZ, now);
+  return { today, weekAgo: addDays(today, -6) };
+}
+
 export function RecordsView({
   employees,
   departments,
@@ -86,8 +95,7 @@ export function RecordsView({
   const [loading, setLoading] = useState(true);
 
   // 打卡紀錄維護 filters: 資料類型/日期/單位/工號姓名/地點/打卡方式.
-  const today = new Date().toISOString().slice(0, 10);
-  const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  const { today, weekAgo } = defaultRecordsRange();
   const [fType, setFType] = useState<"" | PunchRecord["type"]>("");
   const [fSource, setFSource] = useState<"" | "gps" | "web" | "line" | "manual">("");
   const [locationOnly, setLocationOnly] = useState(false);

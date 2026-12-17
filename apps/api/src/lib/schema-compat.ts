@@ -59,6 +59,17 @@ export function warnSchemaGapOnce(key: string, err: PgErrorLike | null | undefin
  */
 
 const NEGATIVE_TTL_MS = 60_000
+/**
+ * 延遲載入 lib/supabase（見下方探測）：共用同一個 import promise。2026-12-16 讀取並行化後，幾個探測會在同一刻發出；
+ * vitest 的 vi.mock 在「同一個被 mock 的模組被並行動態 import」時會載到真模組（測試才有的問題），共用一個 promise 就不會。
+ * 正式環境 ES module 本來就只載入一次，行為不變；載入失敗不快取，下次重試。
+ */
+let supabaseModule: Promise<typeof import("./supabase.js")> | null = null
+const loadSupabaseModule = () =>
+  (supabaseModule ??= import("./supabase.js").catch((err: unknown) => {
+    supabaseModule = null
+    throw err
+  }))
 const probeCache = new Map<string, { exists: boolean; at: number }>()
 const probeInflight = new Map<string, Promise<boolean>>()
 
@@ -74,7 +85,7 @@ export async function columnsExist(table: string, columns: string): Promise<bool
   if (!inflight) {
     inflight = (async () => {
       // 延遲載入：schema-compat 是 lib 底層，避免與 lib/supabase 形成載入環。
-      const { supabaseAdmin } = await import("./supabase.js")
+      const { supabaseAdmin } = await loadSupabaseModule()
       const { error } = await supabaseAdmin.from(table).select(columns).limit(1)
       const exists = !error || !isMissingColumnError(error)
       if (!exists) warnSchemaGapOnce(key, error)
@@ -132,7 +143,7 @@ export async function tablesExist(...tables: string[]): Promise<boolean> {
     let inflight = probeInflight.get(key)
     if (!inflight) {
       inflight = (async () => {
-        const { supabaseAdmin } = await import("./supabase.js")
+        const { supabaseAdmin } = await loadSupabaseModule()
         const { error } = await supabaseAdmin.from(table).select("id").limit(1)
         const exists = !error || (!isMissingTableError(error) && !isMissingColumnError(error))
         if (!exists) warnSchemaGapOnce(key, error)
