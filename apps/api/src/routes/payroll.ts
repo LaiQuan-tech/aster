@@ -712,10 +712,16 @@ payrollRouter.post(
         .update({ status: "finalized", updated_at: new Date().toISOString() })
         .eq("tenant_id", tenantId)
         .eq("id", id)
+        // 冪等（2026-12-17）：只有草稿能定稿。上面讀到草稿之後、這裡更新之前被別人先定稿 → 0 列 → 409，不重寫稽核紀錄。
+        .eq("status", "draft")
         .select("id, status, employee_id, period")
-        .single()
-      if (updErr || !updated) {
-        next(new Error(`POST /payslips/${id}/finalize (update): ${updErr?.message}`))
+        .maybeSingle()
+      if (updErr) {
+        next(new Error(`POST /payslips/${id}/finalize (update): ${updErr.message}`))
+        return
+      }
+      if (!updated) {
+        res.status(409).json({ error: "already_finalized" })
         return
       }
       // 更新之後再比對一次加減項：上面「檢查」與這裡「更新」之間剛好有人新增／修改／刪除的話，退回草稿並回 409
