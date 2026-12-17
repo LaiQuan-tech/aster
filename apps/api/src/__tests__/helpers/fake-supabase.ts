@@ -24,6 +24,7 @@
  *     其餘組仍會 23505。可驗證「同一批改名不會在中途撞到唯一索引」。
  *   • `limits.maxRows = 1000`：仿 PostgREST max-rows——每次 select 最多回這麼多列、多的**靜默截斷**
  *     （預設 null＝不限，與舊測試相容；reset 會清回 null）。用來驗證「沒分頁的查詢會漏資料」。
+ *     select 帶 `Prefer: count=exact`（`setHeader`）時另回 `count`＝截斷前的總列數，仿真實 PostgREST。
  *   • delete 若先呼叫了 `select()`，回傳被刪掉的列（仿 PostgREST `Prefer: return=representation`）。
  *
  * 用法（每個測試檔）：
@@ -170,10 +171,12 @@ export function createFakeSupabase() {
     let rangeTo: number | null = null
     /** `select("a, b")` 的欄位清單；null＝沒呼叫過 select()（或不帶參數）→ 回整列。 */
     let columns: string | null = null
+    /** `Prefer: count=exact`（`setHeader` 或 `select(cols, { count })`）→ select 回傳 count（套 range／limit／maxRows 之前的總列數）。 */
+    let wantCount = false
 
     const matches = (row: Row) => predicates.every((predicate) => predicate(row))
 
-    const execute = async (mode: "many" | "maybeSingle" | "single"): Promise<{ data: unknown; error: PgError | null }> => {
+    const execute = async (mode: "many" | "maybeSingle" | "single"): Promise<{ data: unknown; error: PgError | null; count?: number }> => {
       const stored = (db[table] ??= [])
       const respond = (rows: Row[]) => {
         if (mode === "many") return { data: rows, error: null }
@@ -299,15 +302,20 @@ export function createFakeSupabase() {
           return 0
         })
       }
+      const total = rows.length
       if (rangeFrom !== null && rangeTo !== null) rows = rows.slice(rangeFrom, rangeTo + 1)
       if (max !== null) rows = rows.slice(0, max)
       if (limits.maxRows !== null) rows = rows.slice(0, limits.maxRows)
-      return respond(rows.map((row) => projectColumns(row, columns)))
+      const result = respond(rows.map((row) => projectColumns(row, columns)))
+      return wantCount && mode === "many" ? { ...result, count: total } : result
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const builder: any = {
-      select: (cols?: string) => ((columns = cols ?? null), builder),
+      select: (cols?: string, opts?: { count?: string }) => ((columns = cols ?? null), opts?.count && (wantCount = true), builder),
+      setHeader: (name: string, value: string) => (
+        name.toLowerCase() === "prefer" && /count=(exact|planned|estimated)/.test(value) && (wantCount = true), builder
+      ),
       insert: (value: Row | Row[]) => ((action = "insert"), (payload = value), builder),
       upsert: (value: Row | Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => (
         (action = "upsert"), (payload = value), (upsertOptions = opts ?? {}), builder
