@@ -799,9 +799,16 @@ export interface NotificationItem {
   sent_at: string | null;
 }
 
-export function getNotifications(status?: NotificationStatus) {
-  const qs = status ? `?status=${status}` : "";
-  return apiFetch<{ notifications: NotificationItem[] }>(`/notifications${qs}`);
+/**
+ * GET /notifications（HR：全租戶）。一頁最多 1000 則；回應的 `nextOffset` 不是 null 就還有更舊的，
+ * 帶 `offset` 讀下一頁（見 lib/notification-paging）。
+ */
+export function getNotifications(status?: NotificationStatus, offset?: number) {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  if (offset) params.set("offset", String(offset));
+  const qs = params.toString();
+  return apiFetch<{ notifications: NotificationItem[]; nextOffset?: number | null }>(`/notifications${qs ? `?${qs}` : ""}`);
 }
 
 export function markNotificationRead(id: string) {

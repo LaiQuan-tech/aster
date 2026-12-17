@@ -520,11 +520,13 @@ export interface NotificationQuery {
   scope?: "mine";
   /** 只要未讀。 */
   unread?: boolean;
+  /** 分頁：從第幾則開始（上一頁回應的 nextOffset）。 */
+  offset?: number;
 }
 
 /**
  * GET /notifications。相容舊呼叫法（只傳 status 字串）；新呼叫法傳物件
- * `{ status?, scope?: "mine", unread? }`。
+ * `{ status?, scope?: "mine", unread?, offset? }`。回應的 `nextOffset` 不是 null 就還有下一頁（一頁最多 1000 則）。
  */
 export function getNotifications(opts?: NotificationStatus | NotificationQuery) {
   const query: NotificationQuery = typeof opts === "string" ? { status: opts } : (opts ?? {});
@@ -532,8 +534,10 @@ export function getNotifications(opts?: NotificationStatus | NotificationQuery) 
   if (query.status) params.set("status", query.status);
   if (query.scope) params.set("scope", query.scope);
   if (query.unread) params.set("unread", "1");
+  if (query.offset) params.set("offset", String(query.offset));
   const qs = params.toString();
-  return apiFetch<{ notifications: NotificationItem[] }>(`/notifications${qs ? `?${qs}` : ""}`);
+  // nextOffset：還有更舊的通知時是下一頁的 offset，否則 null（舊後端沒有這個欄位；見 lib/notification-paging）。
+  return apiFetch<{ notifications: NotificationItem[]; nextOffset?: number | null }>(`/notifications${qs ? `?${qs}` : ""}`);
 }
 
 export function markNotificationRead(id: string) {

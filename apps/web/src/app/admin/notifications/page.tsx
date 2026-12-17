@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import {
   deliverPendingNotifications,
@@ -10,6 +10,7 @@ import {
   type NotificationStatus,
 } from "@/lib/admin-api";
 import { fmtLocaleDateTime as fmt } from "@/lib/ess-format";
+import { appendNotificationPage, nextOffsetOf } from "@/lib/notification-paging";
 
 const STATUS_LABEL: Record<NotificationStatus, string> = {
   pending: "待處理",
@@ -38,19 +39,45 @@ export default function AdminNotificationsPage() {
   const [delivering, setDelivering] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 分頁（一頁最多 1000 則）：nextOffset 不是 null 就顯示「載入更多」。
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // 換篩選／重新整理之後，還在途的舊請求結果丟掉。
+  const seq = useRef(0);
 
   const load = useCallback(async (status = statusFilter) => {
+    const mine = ++seq.current;
     setLoading(true);
     try {
       const res = await getNotifications(status === "all" ? undefined : status);
+      if (mine !== seq.current) return;
       setRows(res.notifications);
+      setNextOffset(nextOffsetOf(res));
       setError(null);
     } catch (err) {
+      if (mine !== seq.current) return;
       setError(err instanceof Error ? err.message : "載入通知失敗");
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }, [statusFilter]);
+
+  async function loadMore() {
+    if (nextOffset === null || loadingMore) return;
+    const mine = seq.current;
+    setLoadingMore(true);
+    try {
+      const res = await getNotifications(statusFilter === "all" ? undefined : statusFilter, nextOffset);
+      if (mine !== seq.current) return;
+      setRows((current) => appendNotificationPage(current, res.notifications));
+      setNextOffset(nextOffsetOf(res));
+    } catch (err) {
+      if (mine !== seq.current) return;
+      setError(err instanceof Error ? err.message : "載入更多通知失敗");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     void load("all");
@@ -205,6 +232,19 @@ export default function AdminNotificationsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && nextOffset !== null && (
+          <div className="mt-4 flex items-center justify-center gap-3">
+            <span className="text-xs text-gray-400">已載入 {rows.length} 筆</span>
+            <button
+              type="button"
+              onClick={() => void loadMore()}
+              disabled={loadingMore}
+              className="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
+            >
+              {loadingMore ? "載入中…" : "載入更多"}
+            </button>
           </div>
         )}
       </Card>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   getNotifications,
@@ -11,6 +11,7 @@ import {
 import { invalidateEssState } from "@/lib/ess-state";
 import { relativeTime } from "@/lib/ess-format";
 import { isUnread, notificationLink, typeLabel } from "@/lib/ess-notifications";
+import { appendNotificationPage, nextOffsetOf } from "@/lib/notification-paging";
 import {
   Button,
   EmptyState,
@@ -56,20 +57,47 @@ export default function NotificationsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
+  // 分頁（一頁最多 1000 則）：nextOffset 不是 null 就顯示「載入更多」。重抓之後在途的舊「載入更多」結果丟掉。
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setLoading(true);
     try {
       const res = await getNotifications({ scope: "mine" });
+      if (mine !== seq.current) return;
       setItems(res.notifications);
+      setNextOffset(nextOffsetOf(res));
       setUnreadSnapshot((prev) => (prev ? new Set(res.notifications.filter(isUnread).map((n) => n.id)) : null));
       setError(null);
     } catch (err) {
+      if (mine !== seq.current) return;
       setError(err instanceof Error ? err.message : "載入通知失敗");
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }, []);
+
+  async function loadMore() {
+    if (nextOffset === null || loadingMore) return;
+    const mine = seq.current;
+    setLoadingMore(true);
+    try {
+      const res = await getNotifications({ scope: "mine", offset: nextOffset });
+      if (mine !== seq.current) return;
+      setItems((current) => appendNotificationPage(current, res.notifications));
+      setNextOffset(nextOffsetOf(res));
+      // 「只看未讀」中載入的更舊未讀也要列進來。
+      setUnreadSnapshot((prev) => (prev ? new Set([...prev, ...res.notifications.filter(isUnread).map((n) => n.id)]) : null));
+    } catch (err) {
+      if (mine !== seq.current) return;
+      toast.show(err instanceof Error ? err.message : "載入更多通知失敗", "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -256,6 +284,13 @@ export default function NotificationsPage() {
               );
             })}
           </ul>
+        )}
+        {!loading && nextOffset !== null && (
+          <div className="flex justify-center border-t border-gray-100 px-4 py-3">
+            <Button variant="secondary" size="sm" onClick={() => void loadMore()} loading={loadingMore}>
+              載入更多（已顯示 {items.length} 則）
+            </Button>
+          </div>
         )}
       </section>
     </div>
