@@ -45,4 +45,29 @@ describe("findLatestNonEmptyPeriod", () => {
   it("isStale（已換月份／重抓）→ 丟棄結果", async () => {
     expect(await findLatestNonEmptyPeriod("2026-12", async () => [1], { isStale: () => true })).toBeNull();
   });
+
+  it("同一批較舊月份失敗、較新月份有資料 → 照序列版回傳較新月份（不丟錯）", async () => {
+    const f = async (p: string) => {
+      if (p === "2026-10" || p === "2026-09") throw new Error(`boom ${p}`);
+      return p === "2026-11" ? [1] : [];
+    };
+    expect(await findLatestNonEmptyPeriod("2026-12", f)).toBe("2026-11");
+  });
+
+  it("較新月份失敗 → 丟錯（與序列版相同，即使同批較舊月份有資料）", async () => {
+    const f = async (p: string) => {
+      if (p === "2026-11") throw new Error("boom newer");
+      return p === "2026-10" ? [1] : [];
+    };
+    await expect(findLatestNonEmptyPeriod("2026-12", f)).rejects.toThrow("boom newer");
+  });
+
+  it("較新月份空、中間月份有資料、最舊月份失敗 → 回中間月份", async () => {
+    const f = async (p: string) => {
+      if (p === "2026-09") throw new Error("boom oldest");
+      return p === "2026-10" ? [1] : [];
+    };
+    expect(await findLatestNonEmptyPeriod("2026-12", f)).toBe("2026-10");
+  });
 });
+

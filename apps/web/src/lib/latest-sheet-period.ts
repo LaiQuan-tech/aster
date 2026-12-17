@@ -3,7 +3,7 @@
  *
  * 以前是 1、2、3…個月前逐支序列試（月初最多 12 個 RTT 白畫面）；現在每批 3 個月並行，
  * 一批裡有任何非空就停，取「最近」的那個——選取規則與序列版完全相同（最近的非空月份；都沒有 → null），
- * 只是最多多抓同一批裡較舊的 1～2 個月。
+ * 只是最多多抓同一批裡較舊的 1～2 個月。錯誤語意也與序列版相同：較新的月份有資料就成功（同批較舊月份失敗不管）。
  */
 export function prevPeriod(period: string, back: number): string {
   const [y, m] = period.split("-").map(Number);
@@ -19,10 +19,15 @@ export async function findLatestNonEmptyPeriod<T>(
   const batch = Math.max(1, opts.batch ?? 3);
   for (let start = 1; start <= maxBack; start += batch) {
     const backs = Array.from({ length: Math.min(batch, maxBack - start + 1) }, (_, i) => start + i);
-    const results = await Promise.all(backs.map((back) => fetchPeriod(prevPeriod(period, back))));
+    // allSettled ＋ 由新到舊逐一看：與序列版同語意——較新的月份有資料就回傳，同批較舊月份的失敗不影響；
+    // 較新的月份失敗（序列版會在這裡丟錯）才丟錯。
+    const results = await Promise.allSettled(backs.map((back) => fetchPeriod(prevPeriod(period, back))));
     if (opts.isStale?.()) return null;
-    const hit = results.findIndex((rows) => rows.length > 0);
-    if (hit >= 0) return prevPeriod(period, backs[hit]!);
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i]!;
+      if (r.status === "rejected") throw r.reason;
+      if (r.value.length > 0) return prevPeriod(period, backs[i]!);
+    }
   }
   return null;
 }

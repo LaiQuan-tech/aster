@@ -68,4 +68,19 @@ describe("directory-cache：員工／部門跨頁快取", () => {
     await getEmployeesCached();
     expect(gets("/employees")).toBe(2);
   });
+
+  it("回傳深拷貝：呼叫端改員工／部門物件的欄位不汙染快取，兩次呼叫拿到的不是同一個物件", async () => {
+    const a = await getEmployeesCached();
+    (a.employees[0] as { name?: string }).name = "被改掉";
+    (a.employees[1] as { id: string }).id = "zz";
+    const b = await getEmployeesCached();
+    expect(b.employees).toEqual([{ id: "e1" }, { id: "e2" }]);
+    expect(b.employees[0]).not.toBe(a.employees[0]);
+    const d1 = await getDepartmentsCached();
+    (d1.departments[0] as { id: string }).id = "dz";
+    const d2 = await getDepartmentsCached();
+    expect(d2.departments).toEqual([{ id: "d1" }]);
+    expect(gets("/employees")).toBe(1);
+    expect(gets("/departments")).toBe(1);
+  });
 });
