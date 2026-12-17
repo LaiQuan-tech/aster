@@ -20,7 +20,7 @@ import {
   type OurRole,
 } from "@/lib/projects-api";
 import type { ProjectDetail } from "@/lib/projects-ext-api";
-import { fmtMoney, humanError, type Setter } from "./shared";
+import { fmtMoney, humanError, todayKey, type Setter } from "./shared";
 import { columnHasData } from "@/lib/visible-columns";
 import { quotationNotLatestHint } from "@/lib/project-application-sheet";
 
@@ -366,7 +366,7 @@ export function ContractsCard({
                           <button
                             type="button"
                             className="rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-50"
-                            onClick={() => markStamped(c, new Date().toISOString().slice(0, 10))}
+                            onClick={() => markStamped(c, todayKey())}
                           >
                             標記已貼花
                           </button>

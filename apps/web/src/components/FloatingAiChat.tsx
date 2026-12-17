@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { apiFetch } from "@/lib/api-client";
 import { getSupabaseBrowser } from "@/lib/supabase-browser";
+import { TAIPEI_TZ, monthToDate } from "@/lib/ess-format";
 
 interface AiAskResponse {
   answer: string;
@@ -16,9 +17,6 @@ interface Message {
   text: string;
 }
 
-const today = new Date().toISOString().slice(0, 10);
-const month = new Date().toISOString().slice(0, 7);
-const monthStart = `${month}-01`;
 
 const EXAMPLES = [
   "這個月誰遲到最多？",
@@ -54,8 +52,6 @@ export function FloatingAiChat() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, open]);
 
-  const period = useMemo(() => month, []);
-
   async function ask(question = input.trim()) {
     if (!question || loading) return;
     setInput("");
@@ -64,7 +60,9 @@ export function FloatingAiChat() {
     try {
       const res = await apiFetch<AiAskResponse>("/ai/ask", {
         method: "POST",
-        body: JSON.stringify({ question, from: monthStart, to: today, period }),
+        // 查詢區間＝台北的本月 1 日～今天，每次發問時才算（以前模組載入時用 UTC 切片：台北 00:00–08:00 差一天、
+        // 月初落到上個月；分頁開著跨日也不更新）。
+        body: JSON.stringify({ question, ...monthToDate(TAIPEI_TZ) }),
       });
       setMessages((items) => [
         ...items,

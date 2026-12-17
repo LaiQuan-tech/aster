@@ -10,6 +10,7 @@ import {
   type HeadcountMonth,
   type Department,
 } from "@/lib/admin-api";
+import { TAIPEI_TZ, addMonths, monthKey } from "@/lib/ess-format";
 
 const inputCls =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
@@ -33,10 +34,6 @@ const DEFAULT_WIDGETS: DashboardWidget[] = [
   { id: "movement", visible: true },
   { id: "filters", visible: true },
 ];
-
-function ym(date: Date): string {
-  return date.toISOString().slice(0, 7);
-}
 
 function normalizeWidgets(value: unknown): DashboardWidget[] {
   try {
@@ -65,9 +62,9 @@ function loadStoredWidgets(): DashboardWidget[] {
 }
 
 export default function DashboardPage() {
-  const now = new Date();
-  const [from, setFrom] = useState(ym(new Date(now.getFullYear(), now.getMonth() - 5, 1)));
-  const [to, setTo] = useState(ym(now));
+  // 預設區間：台北的本月往前 6 個月（以前用 UTC 切片：月初台北 00:00–08:00 會判成上個月，from 也早一個月）。
+  const [to, setTo] = useState(() => monthKey(TAIPEI_TZ));
+  const [from, setFrom] = useState(() => addMonths(to, -5));
   const [deptId, setDeptId] = useState("");
   const [empType, setEmpType] = useState("");
   const [jobGroup, setJobGroup] = useState("");

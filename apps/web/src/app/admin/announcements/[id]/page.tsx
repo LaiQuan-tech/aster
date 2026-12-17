@@ -26,6 +26,7 @@ import { getAnnouncementAckSummary, seedAnnouncementAcks } from "@/lib/people-ex
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
+import { TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 const CHANGE_LABEL: Record<AnnouncementVersion["change_type"], string> = {
   initial: "首版",
   amendment: "條款增修",
@@ -383,7 +384,8 @@ function PaperSignatureForm({
   onError: (msg: string) => void;
 }) {
   const [employeeId, setEmployeeId] = useState("");
-  const [signedAt, setSignedAt] = useState(new Date().toISOString().slice(0, 10));
+  // 預設今天＝台北日期（以前 UTC 切片，台北 00:00–08:00 會預設成昨天）。
+  const [signedAt, setSignedAt] = useState(() => todayKey(TAIPEI_TZ));
   const [kind, setKind] = useState<"consent_to_change" | "accept_on_hire">(
     "consent_to_change",
   );

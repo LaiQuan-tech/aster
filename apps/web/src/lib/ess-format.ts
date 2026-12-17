@@ -164,6 +164,30 @@ export function todayKey(tz?: string, now: Date | number | string = new Date()):
   return localDateKey(d.toISOString(), tz);
 }
 
+/** 這個月（指定時區）的 `YYYY-MM`；`now` 可注入以利測試。月初台北 00:00–08:00 不會像 UTC 切片那樣拿到上個月。 */
+export function monthKey(tz?: string, now: Date | number | string = new Date()): string {
+  return todayKey(tz, now).slice(0, 7);
+}
+
+/** 本月 1 日～今天（指定時區）：`{ from, to, period }`（period＝`YYYY-MM`）。`now` 可注入以利測試。 */
+export function monthToDate(
+  tz?: string,
+  now: Date | number | string = new Date(),
+): { from: string; to: string; period: string } {
+  const to = todayKey(tz, now);
+  const period = to.slice(0, 7);
+  return { from: `${period}-01`, to, period };
+}
+
+/** `YYYY-MM` 加減月數（純日曆運算，不受時區影響）。無效輸入 → 原字串。 */
+export function addMonths(ym: string, months: number): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  if (!m) return ym;
+  const total = Number(m[1]) * 12 + (Number(m[2]) - 1) + months;
+  const y = Math.floor(total / 12);
+  return `${String(y).padStart(4, "0")}-${pad2(total - y * 12 + 1)}`;
+}
+
 /* ------------------------------------------------------------ 日曆 --- */
 
 /** dateKey 加減天數（純日曆運算，不受時區與 DST 影響）。無效輸入 → 原字串。 */
