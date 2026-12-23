@@ -1,5 +1,6 @@
 "use client";
 
+import { pensionDaysNote } from "@/lib/payroll-insurance";
 import { Fragment, useEffect, useState } from "react";
 import { formatMoney } from "@/lib/money";
 import { Card, InlineError, Pill } from "@/components/ess-ui";
@@ -11,6 +12,7 @@ import { fixedAllowanceDisplayOf, pensionRatePct, type BreakdownAllowanceFields 
 
 /** 薪資單 breakdown 上員工端用得到的欄位（API 的 GET /payslips?scope=mine 本來就帶 breakdown；舊資料可能是 {}）。 */
 interface MyBreakdown extends BreakdownAllowanceFields {
+  pensionDays?: number;
   totalDeductions?: number;
   expenses?: number;
   net?: number;
@@ -86,7 +88,7 @@ function PayslipDetail({ p }: { p: MyPayslipRow }) {
           <p className="mb-1 text-xs font-semibold text-gray-500">公司負擔（不從實發扣除）</p>
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-gray-700">
-              雇主勞退提撥（月提繳工資 {fmt(Number(b.pensionWage ?? 0))} × {pensionRatePct(b.employerPensionRate)}）
+              雇主勞退提撥（月提繳工資 {fmt(Number(b.pensionWage ?? 0))} × {pensionRatePct(b.employerPensionRate)}{pensionDaysNote(b.pensionDays)}）
             </span>
             <span className="tabular-nums">{fmt(b.employerPension)}</span>
           </div>

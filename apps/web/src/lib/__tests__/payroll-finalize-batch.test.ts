@@ -85,9 +85,9 @@ describe("和月表核准時金額不同（409 approved_amount_changed）", () =
   const diff = { employeeId: "e1", approvedNet: 42000, currentNet: 40299, items: [{ label: "勞保", approved: 0, current: 1050 }, { label: "實發", approved: 42000, current: 40299 }] };
   const nameOf = (id: string) => `測試${id}`;
   function server() {
-    const calls: Array<[string, boolean]> = [];
-    const finalize = async (id: string, opts?: { confirmApprovedDiff?: boolean }) => {
-      calls.push([id, opts?.confirmApprovedDiff === true]);
+    const calls: Array<[string, unknown]> = [];
+    const finalize = async (id: string, opts?: { confirmApprovedDiff?: unknown }) => {
+      calls.push([id, opts?.confirmApprovedDiff]);
       if (id === "stale") throw Object.assign(new Error("[409] payslip_outdated"), { code: "payslip_outdated" });
       if (id === "changed" && !opts?.confirmApprovedDiff) throw Object.assign(new Error("[409]"), { code: "approved_amount_changed", body: { differences: [diff] } });
     };
@@ -101,7 +101,7 @@ describe("和月表核准時金額不同（409 approved_amount_changed）", () =
     expect(text).toContain("測試e1：實發 核准時 42,000、現在 40,299（勞保 0→1,050）");
     expect(r.succeeded).toEqual(["ok", "changed"]);
     expect(r.failed.map((f) => f.id)).toEqual(["stale"]);
-    expect(s.calls.filter(([, c]) => c)).toEqual([["changed", true]]);
+    expect(s.calls.filter(([, c]) => c)).toEqual([["changed", diff]]);
   });
 
   it("不確認 → 不重送、留在失敗清單；沒有差異就不問", async () => {
@@ -110,6 +110,23 @@ describe("和月表核准時金額不同（409 approved_amount_changed）", () =
     expect(r.failed.map((f) => f.id)).toEqual(["changed"]);
     expect(s.calls).toHaveLength(1);
     await finalizeBatchWithConfirm(["ok", "stale"], s.finalize, nameOf, () => { throw new Error("不該問"); });
+  });
+
+  it("確認後金額又變（再回 409）→ 用新的差異再問一次，不沿用舊的確認", async () => {
+    const newer = { ...diff, currentNet: 57000 };
+    const sent: unknown[] = [];
+    const finalize = async (_id: string, opts?: { confirmApprovedDiff?: { currentNet: number } }) => {
+      sent.push(opts?.confirmApprovedDiff?.currentNet);
+      if (opts?.confirmApprovedDiff?.currentNet === 57000) return;
+      throw Object.assign(new Error("[409]"), { code: "approved_amount_changed", body: { differences: [opts ? newer : diff] } });
+    };
+    const asked: string[] = [];
+    expect(await finalizeWithConfirm("p", finalize, nameOf, (t) => asked.push(t) > 0)).toBe(true);
+    expect(sent).toEqual([undefined, 40299, 57000]);
+    expect(asked[0]).toContain("現在 40,299");
+    expect(asked[1]).toContain("現在 57,000");
+    asked.length = 0;
+    expect(await finalizeWithConfirm("p", finalize, nameOf, (t) => asked.push(t) < 2)).toBe(false);
   });
 
   it("單張：確認才定案；其他錯誤照丟", async () => {

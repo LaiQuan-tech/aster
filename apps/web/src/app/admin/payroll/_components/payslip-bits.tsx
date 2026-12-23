@@ -11,7 +11,7 @@ import { formatMoney } from "@/lib/money";
 import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
 import type { PayslipSendFields } from "@/lib/cash-payouts-api";
-import { payslipInsuranceNote } from "@/lib/payroll-insurance";
+import { payslipInsuranceNote, pensionDaysNote } from "@/lib/payroll-insurance";
 import { adjustmentDisplayOf, adjustmentPrintRows, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
 import {
   hourlyRateText,
@@ -134,7 +134,7 @@ export function payslipPrintHtml(p: Payslip, name: string): string {
   const employerSection =
     typeof b.employerPension === "number"
       ? `<h2>公司負擔（不從實發扣除）</h2><table>
-<tr><td>雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRatePct(b.employerPensionRate)}）</td><td style="text-align:right">${money(b.employerPension)}</td></tr>
+<tr><td>雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRatePct(b.employerPensionRate)}${pensionDaysNote(b.pensionDays)}）</td><td style="text-align:right">${money(b.employerPension)}</td></tr>
 <tr class="sum"><td>公司負擔合計</td><td style="text-align:right">${money(b.employerPension)}</td></tr></table>`
       : "";
   const ot = (b.overtimeSegments ?? []).map(
@@ -250,7 +250,7 @@ export function PayslipDetailGrid({ b }: { b: Breakdown }) {
             <tbody>
               <tr>
                 <td className="py-0.5 pr-3 text-gray-700">
-                  雇主勞退提撥（月提繳工資 {money(n(b.pensionWage))} × {pensionRatePct(b.employerPensionRate)}）
+                  雇主勞退提撥（月提繳工資 {money(n(b.pensionWage))} × {pensionRatePct(b.employerPensionRate)}{pensionDaysNote(b.pensionDays)}）
                 </td>
                 <td className="py-0.5 text-right text-violet-700">{money(n(b.employerPension))}</td>
               </tr>

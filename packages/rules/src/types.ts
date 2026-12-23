@@ -493,7 +493,7 @@ export interface PayslipBreakdown {
   fixedAllowancesInsurable?: number;
   /**
    * 雇主勞退提撥 (公司負擔,2026-11-08)。**不從員工實發扣除、不在 lines 裡**;只有適用勞退新制且月提繳工資 > 0 時才有。
-   *   employerPension = round(pensionWage × employerPensionRate) (四捨五入到元)
+   *   employerPension = round(pensionWage × employerPensionRate × 提繳日數 ÷ 30) (四捨五入到元;整月 = 30 日)
    * 勞工自提 pensionVoluntary 用同一個 pensionWage 當基數。
    */
   employerPension?: number;
@@ -503,6 +503,8 @@ export interface PayslipBreakdown {
   pensionWage?: number;
   /** pensionWage 的來源:manual = 員工薪資資料有填;auto = 依分級表自動算。 */
   pensionWageSource?: "manual" | "auto";
+  /** 勞退提繳日數 (0–29;月中到職／離職才有,整月不帶)。雇主提繳與勞工自提都按這個日數。 */
+  pensionDays?: number;
   /** 只有「不適用勞退新制」時才有 (= false):雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: false;
   /** 員工薪資資料手填的月提繳工資原值 (有填才有;夾到分級表最高級之前的值)。草稿過期比對用。 */

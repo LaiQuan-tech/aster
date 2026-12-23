@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sheetMoneySections } from "../attendance-sheet-money";
 import type { SheetMoney } from "../attendance-sheets-api";
-import { autoInsuredText, payslipInsuranceNote } from "../payroll-insurance";
+import { autoInsuredText, payslipInsuranceNote, pensionDaysNote } from "../payroll-insurance";
 
 // ⚠️ 名稱與金額都是假值。
 describe("計費日數標示", () => {
@@ -32,4 +32,10 @@ describe("autoInsuredText", () => {
     expect(text).toContain("測試b 健保級距 38,200 扣 592");
     expect(autoInsuredText(undefined, (x) => x)).toBe("");
   });
+});
+
+it("勞退提繳日數：整月不標", () => {
+  expect(pensionDaysNote(undefined)).toBe("");
+  expect(pensionDaysNote(15)).toBe(" × 15/30 日");
+  expect(pensionDaysNote(0)).toBe(" × 0/30 日");
 });

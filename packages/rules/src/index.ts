@@ -182,6 +182,7 @@ export {
 export {
   insuredBaseFor,
   insuranceCoverageFor,
+  pensionDaysFor,
   resolveInsuredSalaries,
   employeePremiums,
   statutoryOfRules,

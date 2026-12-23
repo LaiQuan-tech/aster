@@ -38,6 +38,15 @@ const inputCls =
   "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 
+/** 系統沒有留職停薪狀態：整月留停且退保的人靠投保薪資設 0。 */
+export function InsuredLeaveHint() {
+  return (
+    <p className="text-xs text-gray-500 sm:col-span-2">
+      整月留職停薪且已退保的人，請把勞保、健保都設為 0（勾「不在本公司投保」）；復職後取消勾選、清空，就會恢復自動計算。
+    </p>
+  );
+}
+
 /** 投保薪資欄：空白＝自動、勾「不在本公司投保」＝0、有值＝申報值。 */
 function InsuredSalaryField({
   id,
@@ -427,6 +436,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
               auto={allowanceSummary?.pension?.autoHealthInsured}
               onChange={setHealthGrade}
             />
+            <InsuredLeaveHint />
             <div>
               <label className={labelCls}>勞退自提率（%，0–6）</label>
               <input type="number" min={0} max={6} step={0.5} className={inputCls} value={pensionPct} onChange={(e) => setPensionPct(e.target.value)} />

@@ -6,7 +6,10 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { writeAuditLog } from "../services/audit.js"
+import { isDateKey, todayKey } from "../lib/tz.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
+import { REACTIVATE_CONTEXT } from "../services/employment-warnings.js"
 import { belongsToTenant } from "../services/auth-invite.js"
 import { emailsByUserId } from "../services/employee-emails.js"
 import { allowWeakInitialPassword, createUserPasswordAttributes, setPasswordDirect } from "../services/password-policy.js"
@@ -521,6 +524,7 @@ employeesRouter.patch(
     if (parsed.data.terminatedAt !== undefined) patch.terminated_at = parsed.data.terminatedAt
     if (parsed.data.defaultShiftId !== undefined) patch.default_shift_id = parsed.data.defaultShiftId
     if (parsed.data.companyId !== undefined) patch.company_id = parsed.data.companyId
+    let reactivated: { oldStatus: string; oldEnd: string } | null = null
 
     try {
       // 員工所屬公司（2026-10-25）：欄位未套（0072）→ 409 schema_not_ready。
@@ -647,7 +651,7 @@ employeesRouter.patch(
       if (parsed.data.status !== undefined) {
         const { data: target, error: targetErr } = await supabaseAdmin
           .from("employees")
-          .select("id, role, status")
+          .select("id, role, status, terminated_at")
           .eq("tenant_id", tenantId)
           .eq("id", id)
           .maybeSingle()
@@ -665,6 +669,12 @@ employeesRouter.patch(
           { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
           parsed.data.status,
         )
+        // 改回在職：清掉舊離職日（留著會被當成已離職、不扣勞健保與勞退）；同時帶了新離職日就用新的。
+        const oldEnd = (target.terminated_at as string | null)?.slice(0, 10) ?? null
+        if (parsed.data.status === "active" && target.status && target.status !== "active" && oldEnd) {
+          if (parsed.data.terminatedAt === undefined) patch.terminated_at = null
+          reactivated = { oldStatus: target.status as string, oldEnd }
+        }
       }
 
       if (parsed.data.role !== undefined) {
@@ -687,6 +697,18 @@ employeesRouter.patch(
           assertCanAssignRole(caller, parsed.data.role)
         }
         await assertCanChangeRole(tenantId, caller, { id: String(id), role: target.role as string }, parsed.data.role)
+      }
+      // 先寫稽核再改資料、寫不進去就不改：薪資執行靠這筆提醒「當月離職又再任」（services/employment-warnings.ts）。
+      if (reactivated) {
+        await writeAuditLogStrict({
+          tenantId,
+          tableName: "employees",
+          recordId: String(id),
+          action: "UPDATE",
+          oldRow: { status: reactivated.oldStatus, terminated_at: reactivated.oldEnd },
+          newRow: { status: "active", terminated_at: patch.terminated_at ?? null, reactivated_on: todayKey(await getTenantTimezone(tenantId)) },
+          context: REACTIVATE_CONTEXT,
+        })
       }
       const { data, error } = await supabaseAdmin
         .from("employees")
@@ -897,9 +919,14 @@ employeesRouter.post(
   },
 )
 
+const deactivateSchema = z.object({ terminatedAt: z.string().refine(isDateKey, "YYYY-MM-DD").optional() })
+
 /**
  * POST /employees/:id/deactivate — soft-disable an employee (status='inactive')
  * within this tenant. 404 when the id is not in this tenant.
+ *
+ * 離職日（2026-12-24；勞健保與勞退按它計日數）：body `{ terminatedAt }` 優先 → 已填的離職日保留 → 都沒有才用今天
+ * （公司時區，預設台北）。已填的早於到職日＝上一段任職留下的，不採用。早於到職日的輸入 → 400 terminated_before_hire。
  */
 employeesRouter.post(
   "/employees/:id/deactivate",
@@ -909,11 +936,16 @@ employeesRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const { id } = req.params
+    const parsed = deactivateSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
     try {
       // 受保護帳號只有老闆或 platform_admin 能停用（追加 G）。
       const { data: target, error: targetErr } = await supabaseAdmin
         .from("employees")
-        .select("id, role, status")
+        .select("id, role, status, hire_date, terminated_at")
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .maybeSingle()
@@ -931,9 +963,17 @@ employeesRouter.post(
         { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
         "inactive",
       )
+      const hired = (target.hire_date as string | null)?.slice(0, 10) ?? ""
+      const recorded = (target.terminated_at as string | null)?.slice(0, 10) ?? null
+      const terminatedAt =
+        parsed.data.terminatedAt ?? (recorded && recorded >= hired ? recorded : todayKey(await getTenantTimezone(tenantId)))
+      if (parsed.data.terminatedAt && parsed.data.terminatedAt < hired) {
+        res.status(400).json({ error: "terminated_before_hire", message: `離職日不能早於到職日 ${hired}` })
+        return
+      }
       const { data, error } = await supabaseAdmin
         .from("employees")
-        .update({ status: "inactive", terminated_at: new Date().toISOString().slice(0, 10) })
+        .update({ status: "inactive", terminated_at: terminatedAt })
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .select("id")
@@ -952,11 +992,11 @@ employeesRouter.post(
         tableName: "employees",
         recordId: data.id as string,
         action: "UPDATE",
-        oldRow: { status: "active" },
-        newRow: { status: "inactive" },
+        oldRow: { status: target.status ?? "active", terminated_at: recorded },
+        newRow: { status: "inactive", terminated_at: terminatedAt },
         context: "POST /employees/:id/deactivate — 停用員工",
       })
-      res.status(200).json({ id: data.id, status: "inactive" })
+      res.status(200).json({ id: data.id, status: "inactive", terminatedAt })
     } catch (err) {
       next(err)
     }

@@ -537,7 +537,7 @@ describe("第三輪：分頁、期間篩選、提醒失敗不 500、勞退設定
 })
 
 describe("最後一輪：定案後複查失敗退回草稿、定案中勞退設定被改、afterWrite 過期檢查出錯不 500", () => {
-  /** 讓第 n 次對 table 的查詢之前執行 hook（fake.from 每次呼叫都會經過這裡）。 */
+  /** 讓第 n 次對 table 的查詢之前執行 hook（定案：第 1 次＝各項檢查、第 2 次＝輸入摘要比對、第 3 次起＝更新後複查）（fake.from 每次呼叫都會經過這裡）。 */
   function hookFrom(table: string, hook: (nth: number) => void): () => void {
     const orig = fake.from
     let n = 0
@@ -553,7 +553,7 @@ describe("最後一輪：定案後複查失敗退回草稿、定案中勞退設�
   it("定案更新後複查固定津貼時讀取失敗 → 薪資單退回草稿、回 500", async () => {
     await runPayroll(OCT, EMP)
     const restore = hookFrom("employee_fixed_allowances", (nth) => {
-      if (nth === 2) fake.injectError({ table: "employee_fixed_allowances", action: "select", error: { code: "XX000", message: "boom" } })
+      if (nth === 3) fake.injectError({ table: "employee_fixed_allowances", action: "select", error: { code: "XX000", message: "boom" } })
     })
     try {
       const res = await as(T.hr).post(`/payslips/${slipOf(EMP).id as string}/finalize`)
@@ -568,10 +568,12 @@ describe("最後一輪：定案後複查失敗退回草稿、定案中勞退設�
   it("定案更新後複查加減項時讀取失敗（既有加減項那支）→ 同樣退回草稿、回 500", async () => {
     await runPayroll(OCT, EMP)
     const restore = hookFrom("payroll_adjustments", (nth) => {
-      if (nth === 2) fake.injectError({ table: "payroll_adjustments", action: "select", error: { code: "XX000", message: "boom" } })
+      if (nth === 3) fake.injectError({ table: "payroll_adjustments", action: "select", error: { code: "XX000", message: "boom" } })
     })
     try {
-      expect((await as(T.hr).post(`/payslips/${slipOf(EMP).id as string}/finalize`)).status).toBe(500)
+      const res = await as(T.hr).post(`/payslips/${slipOf(EMP).id as string}/finalize`)
+      expect(res.status).toBe(500)
+      expect(res.body.error).toContain("已退回草稿")
     } finally {
       restore()
     }

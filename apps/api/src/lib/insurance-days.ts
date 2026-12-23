@@ -16,6 +16,15 @@ export function partialInsuranceOf(insuredSalary: unknown): PartialInsurance {
   }
 }
 
+/** 出勤統計表附註列：「勞保計費 10 日、健保本月免繳」；整月在保＝null。 */
+export function insuranceDaysRemark(p: PartialInsurance | null | undefined): string | null {
+  const parts = [
+    p?.laborInsuranceDays !== undefined ? `勞保計費 ${p.laborInsuranceDays} 日` : null,
+    p?.healthInsuranceExempt ? "健保本月免繳" : null,
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join("、") : null
+}
+
 /** 接在「勞保費」「健保費」後面的字；整月在保＝空字串。 */
 export function insuranceDaysNote(p: PartialInsurance | null | undefined): { labor: string; health: string } {
   return {

@@ -625,8 +625,12 @@ export default function EmployeeDetailPage() {
                 ))}
               </select>
             </Row>
-            <Row label="狀態" htmlFor="emp-status">
-              <select id="emp-status" className={inputCls} value={form.status} onChange={(e) => set("status", e.target.value)}>
+            <Row label="狀態" htmlFor="emp-status" hint="改回在職會清掉離職日；離職後再任，請一併把到職日改成再任日。">
+              <select id="emp-status" className={inputCls} value={form.status} onChange={(e) => {
+                  set("status", e.target.value);
+                  if (e.target.value === "active" && employee.status !== "active") set("terminatedAt", "");
+                }}
+              >
                 <option value="active">在職</option>
                 <option value="inactive">停用</option>
               </select>
@@ -831,7 +835,7 @@ export default function EmployeeDetailPage() {
                 size="sm"
                 disabled={spec.disabled || saving}
                 title={spec.title}
-                onClick={() => actions.run(spec.key, { id: employee.id, name: employee.name })}
+                onClick={() => actions.run(spec.key, employee)}
               >
                 {spec.key === "profile" ? "My Data（照片、學歷、證照、經歷）" : spec.label}
               </Button>

@@ -5,6 +5,7 @@ import {
   employeePremiums,
   insuranceCoverageFor,
   parseRuleConfig,
+  pensionDaysFor,
   resolveInsuredSalaries,
   resolvePensionWage,
   statutoryTwFor,
@@ -258,6 +259,62 @@ describe("月中到職、離職", () => {
       expect([gone.laborInsurance, gone.healthInsurance, gone.insuredSalaryMissing]).toEqual([0, 0, undefined]);
     }
     expect(slip("2026-11", { baseSalary: 42000 }).lines.map((l) => l.label)).toContain("勞保費");
+  });
+});
+
+describe("勞退提繳日數", () => {
+  it.each([
+    ["沒有日期", "2026-11", {}, 30],
+    ["2/25 到職（勞保局例）", "2026-02", { from: "2026-02-25" }, 6],
+    ["2/28 到職（勞保局例）", "2026-02", { from: "2026-02-28" }, 3],
+    ["31 日到職", "2026-12", { from: "2026-12-31" }, 1],
+    ["1 日到職", "2026-11", { from: "2026-11-01" }, 30],
+    ["月中離職", "2026-11", { to: "2026-11-10" }, 10],
+    ["大月 30 日離職", "2026-12", { to: "2026-12-30" }, 30],
+    ["31 日離職", "2026-12", { to: "2026-12-31" }, 30],
+    ["平年 2/28 離職＝30（勞保局例；勞保是 28）", "2026-02", { to: "2026-02-28" }, 30],
+    ["閏年 2/28 離職＝28（勞保局例）", "2028-02", { to: "2028-02-28" }, 28],
+    ["閏年 2/29 離職＝30", "2028-02", { to: "2028-02-29" }, 30],
+    ["同月到離職", "2026-11", { from: "2026-11-05", to: "2026-11-14" }, 10],
+    ["離職後的月份", "2026-11", { to: "2026-10-31" }, 0],
+    ["還沒到職", "2026-11", { from: "2026-12-01" }, 0],
+    ["停用沒有離職日", "2026-11", { ended: true }, 0],
+  ])("%s", (_name, period, insured, days) => {
+    expect(pensionDaysFor(period, insured)).toBe(days);
+  });
+
+  it("勞保局例：2/25 到職、36,300、6% → 436；自提 2% → 145", () => {
+    const b = slip("2026-02", { baseSalary: 36300, pensionWage: 36300, pensionVoluntaryRate: 0.02, insuredPeriod: { from: "2026-02-25" } });
+    expect(b).toMatchObject({ employerPension: 436, pensionVoluntary: 145, pensionDays: 6, pensionWage: 36300 });
+    expect(b.lines.map((l) => l.label)).toContain("勞工自願提繳退休金(提繳 6 日)");
+  });
+
+  it("離職後的月份：不提也不扣，不當成缺月提繳工資", () => {
+    const b = slip("2026-11", { baseSalary: 42000, pensionVoluntaryRate: 0.06, insuredPeriod: { to: "2026-10-31" } });
+    expect(b.pensionVoluntary).toBe(0);
+    expect(b.employerPension ?? 0).toBe(0);
+    expect(b.pensionWageMissing).toBeUndefined();
+  });
+
+  it("整月在職（到職日、離職日都在月外或月底）→ 結果與沒有日期完全相同", () => {
+    const s = { baseSalary: 42000, pensionVoluntaryRate: 0.06 };
+    const plain = slip("2026-11", s);
+    expect(plain.pensionDays).toBeUndefined();
+    for (const insuredPeriod of [{ from: "2020-01-01" }, { from: "2026-11-01", to: "2026-11-30" }, { to: "2027-01-05" }]) {
+      expect(slip("2026-11", { ...s, insuredPeriod })).toEqual(plain);
+    }
+  });
+
+  it("2025-12 以前不按日", () => {
+    const s = { baseSalary: 42000, pensionVoluntaryRate: 0.06 };
+    expect(slip("2025-11", { ...s, insuredPeriod: { from: "2025-11-16" } })).toEqual(slip("2025-11", s));
+  });
+
+  it("日薪制用當月實際工資：先還原整月再對級距、按日計，不折兩次", () => {
+    const day = (n: number) => ({ date: `2026-11-${n}`, dayType: "workday" as const, workedMinutes: 480, lateMinutes: 0, earlyLeaveMinutes: 0, overtimeMinutes: 0, nightMinutes: 0 });
+    const b = computePayslip([16, 17, 18, 19, 20, 23, 24, 25, 26, 27].map(day) as never, { method: "by_attendance_days", dailyWage: 1500, hourlyWage: 187.5, insuredPeriod: { from: "2026-11-16" } }, withStatutoryInsurance(base, "2026-11"), 0, 0, [], { period: "2026-11" });
+    // 本俸 15,000 ÷ 15 日 × 30 ＝ 30,000 → 級距 30,300；30,300 × 6% × 15/30 ＝ 909
+    expect(b).toMatchObject({ base: 15000, pensionWage: 30300, pensionDays: 15, employerPension: 909 });
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Server } from "node:http"
 import express, { type NextFunction, type Request, type Response } from "express"
 import request from "supertest"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 純測試：supabase 換成記憶體版（helpers/fake-supabase.ts），不連任何 DB。
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
@@ -10,6 +10,7 @@ import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { periodClosedErrorHandler } from "../middleware/period-closed.js"
+import { employeesRouter } from "../routes/employees.js"
 import { fixedAllowancesRouter } from "../routes/fixed-allowances.js"
 import { payrollRouter } from "../routes/payroll.js"
 import { ruleConfigRouter } from "../routes/rule-config.js"
@@ -24,6 +25,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 const app = express()
 app.use(express.json())
+app.use(employeesRouter)
 app.use(fixedAllowancesRouter)
 app.use(payrollRouter)
 app.use(salaryRouter)
@@ -48,7 +50,7 @@ const B = "e1000000-0000-4000-8000-000000000003"
 const NOV = "2026-11"
 
 const employee = (id: string, userId: string | null, role: string, features: Row = {}): Row => ({
-  id, tenant_id: TENANT_ID, user_id: userId, role, name: `測試${id.slice(-1)}`, emp_no: null, dept_id: null, status: "active", features,
+  id, tenant_id: TENANT_ID, user_id: userId, role, name: `測試${id.slice(-1)}`, emp_no: null, dept_id: null, status: "active", hire_date: "2020-01-01", terminated_at: null, features,
 })
 const salary = (id: string, over: Row = {}): Row => ({
   id: `s-${id.slice(-1)}`, tenant_id: TENANT_ID, employee_id: id, method: "monthly", base_salary: "42000", daily_wage: null, hourly_wage: null,
@@ -227,11 +229,27 @@ describe("定案前比對", () => {
     expect(blocked.status).toBe(409)
     expect(blocked.body).toMatchObject({ error: "approved_amount_changed", differences: [diff] })
     expect(row().status).toBe("draft")
-    expect((await finalize({ confirmApprovedDiff: "yes" })).status).toBe(400)
-    const ok = await finalize({ confirmApprovedDiff: true })
+    // 只有「我確認」沒有金額 → 不收；要帶回看過的那一筆。
+    expect((await finalize({ confirmApprovedDiff: true })).status).toBe(400)
+    const seen = blocked.body.differences[0]
+    const ok = await finalize({ confirmApprovedDiff: seen })
     expect(ok.status, JSON.stringify(ok.body)).toBe(200)
-    expect(JSON.stringify(fake.db.audit_logs)).toContain("confirmed_approved_diff")
+    expect(fake.db.audit_logs!.find((x) => x.table_name === "payslips")!.new_row).toMatchObject({ confirmed_approved_diff: { seen, finalNet: 40299 } })
     expect(fake.db.attendance_sheets![0]!.status).toBe("locked")
+  })
+
+  it("確認後金額又變（改本薪重跑）→ 舊的確認無效，再回 409 附新差異", async () => {
+    approve({ gross: 42000, laborInsurance: 0, healthInsurance: 0, totalDeductions: 0, net: 42000, netPlusExpenses: 42000 })
+    await run()
+    const seen = (await finalize()).body.differences[0]
+    fake.db.salary_structures = [salary(A, { base_salary: "60000" })]
+    await run()
+    const again = await finalize({ confirmApprovedDiff: seen })
+    expect(again.status).toBe(409)
+    expect(again.body).toMatchObject({ error: "approved_amount_changed", message: expect.stringContaining("確認之後金額又有變動") })
+    expect(again.body.differences[0].currentNet).not.toBe(seen.currentNet)
+    expect(row().status).toBe("draft")
+    expect((await finalize({ confirmApprovedDiff: again.body.differences[0] })).status).toBe(200)
   })
 
   it("金額相同 → 直接定案", async () => {
@@ -247,14 +265,19 @@ describe("定案前比對", () => {
   })
 
   it.each([
-    ["法定勞健保之前算的（沒有 insuredSalary）", (b: Row) => { delete b.insuredSalary; delete b.ruleConfigVersion }],
-    ["沒有計費日數", (b: Row) => { delete (b.insuredSalary as Row).laborDays; delete b.ruleConfigVersion }],
-    ["規則版本不同", (b: Row) => { b.ruleConfigVersion = 99 }],
+    ["沒有輸入摘要", (b: Row) => { delete b.inputsRef }],
+    ["規則改了", () => { fake.db.rule_configs = [ruleRow({ ...DEFAULT_RULE_CONFIG, night: { ...DEFAULT_RULE_CONFIG.night, multiplier: 9 } })]; forgetRuleConfigRows(TENANT_ID) }],
     ["之後才補離職日", () => { fake.db.employees![1]!.terminated_at = "2026-11-10" }],
+    ["投保薪資", () => { fake.db.salary_structures![0]!.labor_insured_salary = "0" }],
+    ["本薪", () => { fake.db.salary_structures![0]!.base_salary = "50000" }],
+    ["定額補貼", () => { fake.db.expense_claims = [{ id: "c1", tenant_id: TENANT_ID, employee_id: A, period: NOV, status: "settled", nature: "allowance", amount: 500, advance_id: null }] }],
+    ["公司負擔勞健保", () => { fake.db.employees![1]!.features = { employerPaysInsurance: true } }],
+    ["代墊款", () => { fake.db.expense_claims = [{ id: "c2", tenant_id: TENANT_ID, employee_id: A, period: NOV, status: "settled", nature: "reimbursement", amount: 500, advance_id: null }] }],
+    ["不適用就保", () => { fake.db.employees![1]!.features = { employmentInsuranceExempt: true } }],
   ])("舊草稿：%s → 409，帶確認旗標也不放行；重跑後可定案", async (_name, age) => {
     await run()
     age(row().breakdown as Row)
-    const res = await finalize({ confirmApprovedDiff: true })
+    const res = await finalize({ confirmApprovedDiff: { employeeId: A, approvedNet: 1, currentNet: 2, items: [] } })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe("payslip_outdated")
     expect(res.body.message).toContain("重新執行 2026-11")
@@ -263,11 +286,107 @@ describe("定案前比對", () => {
     expect((await finalize()).status).toBe(200)
   })
 
-  it("已定案的舊薪資單 → 照舊回 already_finalized；2025 年的草稿不受影響", async () => {
+  it("已定案的舊薪資單 → 照舊回 already_finalized；補填早年的到職日（不影響日數）不算過期", async () => {
     fake.db.payslips = [{ id: "p1", tenant_id: TENANT_ID, employee_id: A, period: NOV, status: "finalized", breakdown: { net: 1 } }]
     expect((await finalize()).body.error).toBe("already_finalized")
-    fake.db.payslips = [{ id: "p2", tenant_id: TENANT_ID, employee_id: A, period: "2025-11", status: "draft", breakdown: { net: 1 } }]
+    fake.db.payslips = []
+    fake.db.employees![1]!.hire_date = null
+    await run()
+    fake.db.employees![1]!.hire_date = "2019-03-05"
     expect((await finalize()).status).toBe(200)
+  })
+})
+
+describe("到離職日：停用、復職與薪資執行的提醒", () => {
+  const emp = () => fake.db.employees![1]!
+  const set = (over: Row) => Object.assign(emp(), over)
+  const codes = async () => ((await run()).body.warnings as Row[]).map((w) => w.code)
+  const deactivate = (body: object = {}) => auth(request(server).post(`/employees/${A}/deactivate`)).send(body)
+  const patch = (body: object) => auth(request(server).patch(`/employees/${A}`)).send(body)
+  afterEach(() => void vi.useRealTimers())
+
+  it("停用：已填離職日保留；沒有才帶台北的今天；可指定；早於到職日 → 400", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T17:00:00Z") }) // UTC 12/23、台北 12/24
+    set({ terminated_at: "2026-11-10" })
+    expect((await deactivate()).body).toMatchObject({ status: "inactive", terminatedAt: "2026-11-10" })
+    expect(emp()).toMatchObject({ status: "inactive", terminated_at: "2026-11-10" })
+
+    set({ status: "active", terminated_at: null })
+    expect((await deactivate()).body.terminatedAt).toBe("2026-12-24")
+
+    set({ status: "active", terminated_at: "2026-11-10" })
+    expect((await deactivate({ terminatedAt: "2026-11-15" })).body.terminatedAt).toBe("2026-11-15")
+    expect(fake.db.audit_logs!.at(-1)!.new_row).toEqual({ status: "inactive", terminated_at: "2026-11-15" })
+
+    set({ status: "active", hire_date: "2026-12-01", terminated_at: "2026-11-10" }) // 上一段任職留下的
+    expect((await deactivate()).body.terminatedAt).toBe("2026-12-24")
+
+    set({ status: "active" })
+    expect((await deactivate({ terminatedAt: "2026-11-01" })).body.error).toBe("terminated_before_hire")
+    expect((await deactivate({ terminatedAt: "2026-02-31" })).status).toBe(400)
+    expect(emp().status).toBe("active")
+  })
+
+  it("復職：清掉舊離職日並記稽核；同時給新離職日就用新的；沒改狀態不動", async () => {
+    set({ status: "inactive", terminated_at: "2026-10-20" })
+    expect((await patch({ status: "active" })).status).toBe(200)
+    expect(emp()).toMatchObject({ status: "active", terminated_at: null })
+    expect(fake.db.audit_logs!.find((x) => String(x.context).includes("改回在職"))).toMatchObject({ old_row: { status: "inactive", terminated_at: "2026-10-20" }, new_row: { terminated_at: null } })
+    await run()
+    expect(slip()).toMatchObject({ laborInsurance: 1050, healthInsurance: 651 })
+
+    set({ status: "inactive", terminated_at: "2026-10-20" })
+    await patch({ status: "active", terminatedAt: "2027-01-31" })
+    expect(emp().terminated_at).toBe("2027-01-31")
+    await patch({ status: "active", name: "改名" })
+    expect(emp().terminated_at).toBe("2027-01-31")
+  })
+
+  it("在職但離職日早於或落在本月 → 警告；之後的月份、已停用 → 不警告", async () => {
+    set({ terminated_at: "2026-11-10" })
+    expect(await codes()).toEqual(["active_with_end_date"])
+    set({ terminated_at: "2026-10-10" })
+    const res = await run()
+    expect(res.body.warnings).toEqual([expect.objectContaining({ code: "insurance_not_covered", message: expect.stringContaining("狀態是在職，但離職日 2026-10-10") })])
+    // 不在本公司投保的人不會有上一則，仍要提醒
+    fake.db.salary_structures = [salary(A, { labor_insured_salary: "0", health_insured_salary: "0" })]
+    expect(await codes()).toEqual(["active_with_end_date"])
+    fake.db.salary_structures = [salary(A)]
+    set({ terminated_at: "2026-12-05" })
+    expect(await codes()).toEqual([])
+    set({ terminated_at: "2026-11-10", status: "inactive" })
+    expect(await codes()).toEqual([])
+  })
+
+  it("同月離職又再任 → 警告，復職清掉離職日後仍看得出來；不同月、到職日已改成再任日 → 不警告", async () => {
+    set({ hire_date: "2026-11-20", terminated_at: "2026-11-05" })
+    expect(await codes()).toContain("rehired_in_period")
+
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-20T02:00:00Z") })
+    set({ status: "inactive", hire_date: "2020-01-01", terminated_at: "2026-11-05" })
+    await patch({ status: "active", hireDate: "2026-11-20" })
+    expect(emp().terminated_at).toBeNull()
+    expect(await codes()).toEqual(["rehired_in_period"])
+
+    fake.db.audit_logs = []
+    set({ status: "inactive", hire_date: "2020-01-01", terminated_at: "2026-08-31" })
+    await patch({ status: "active", hireDate: "2026-11-20" })
+    expect(await codes()).toEqual([])
+  })
+
+  it("沒有到職日 → 警告並先以整月計；2025 年的月份不提醒", async () => {
+    set({ hire_date: null })
+    expect(await codes()).toEqual(["hire_date_missing"])
+    expect(slip()).toMatchObject({ laborInsurance: 1050 })
+    expect(((await run("2025-11")).body.warnings as Row[])).toEqual([])
+  })
+
+  it("勞退按在職日數：月中離職的雇主提繳與自提都是 10/30；薪資單列印標出日數", async () => {
+    fake.db.salary_structures = [salary(A, { pension_voluntary_rate: "0.06" })]
+    set({ status: "inactive", terminated_at: "2026-11-10" })
+    await run()
+    expect(slip()).toMatchObject({ pensionWage: 42000, pensionDays: 10, employerPension: 840, pensionVoluntary: 840 })
+    expect(renderPayslipHtml({ payslip: { period: NOV }, employeeName: "測試員工", breakdown: slip() as never })).toContain("× 10/30 日")
   })
 })
 

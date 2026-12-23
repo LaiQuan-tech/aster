@@ -159,6 +159,32 @@ export function insuranceCoverageFor(period: string | undefined, insured: Insure
   return { laborDays: end - start + 1, healthCharged: !to || to >= last };
 }
 
+/**
+ * 某月的勞退提繳日數 (0–30);雇主提繳與勞工自提同一個日數。
+ *   • 到職日起提繳至離職當日止 (勞工退休金條例 §16);每月以 30 日計 (施行細則 §22)
+ *   • 月中到職 = 30 − 到職日 + 1 (31 日到職 = 1 日)
+ *   • 月中離職 = 實際在職日數;**月末日離職 = 算到 30**
+ *   ⚠️ 2 月底與勞保不同:平年 2/28 離職,勞退 30 日、勞保 28 日;閏年 2/28 離職兩者都是 28 日,2/29 離職勞退 30 日
+ *   勞退條例 §16 https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=N0030020
+ *   施行細則 §22 https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=N0030021
+ *   勞保局計算說明 (2/25 到職 = 6 日;月提繳工資×提繳率×日數÷30,四捨五入到元) https://www.bli.gov.tw/0012976.html
+ *   勞保局手冊「伍、勞工退休金繳納」(2 月底離職的例子) https://www.bli.gov.tw/Files/18079
+ */
+export function pensionDaysFor(period: string | undefined, insured: InsuredPeriod | undefined): number {
+  if (insured?.ended) return 0;
+  const from = insured?.from?.slice(0, 10) || null;
+  const to = insured?.to?.slice(0, 10) || null;
+  if (!period || (!from && !to)) return 30;
+  const [y, m] = period.split("-").map(Number);
+  const first = `${period}-01`;
+  const last = `${period}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, "0")}`;
+  if ((from && from > last) || (to && to < first) || (from && to && to < from)) return 0;
+  const dayOf = (date: string) => Math.min(30, Number(date.slice(8, 10)));
+  const start = from && from > first ? dayOf(from) : 1;
+  const end = to && to < last ? dayOf(to) : 30;
+  return end - start + 1;
+}
+
 export interface EmployeePremiums {
   /** 勞保普通事故自付額。 */
   laborOrdinary: number;

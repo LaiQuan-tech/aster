@@ -81,6 +81,8 @@ export interface PayslipBreakdownLike {
   employerPension?: number
   employerPensionRate?: number
   pensionWage?: number
+  /** 勞退提繳日數（月中到職／離職才有）。 */
+  pensionDays?: number
 }
 
 /** PostgREST 的 numeric 欄位回字串；這裡一律接受 string | number | null。 */
@@ -267,7 +269,7 @@ function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: strin
             title: "公司負擔（不從實發扣除）",
             rows: [
               [
-                `雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRateLabel(b.employerPensionRate)}）`,
+                `雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRateLabel(b.employerPensionRate)}${b.pensionDays !== undefined ? ` × ${b.pensionDays}/30 日` : ""}）`,
                 money(b.employerPension),
               ] as Row,
               ["公司負擔合計", money(b.employerPension)] as Row,

@@ -11,7 +11,7 @@
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
-import type { AutoInsuredSalary } from "./payroll-insurance";
+import type { ApprovedAmountDiff, AutoInsuredSalary } from "./payroll-insurance";
 import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
@@ -231,10 +231,10 @@ export function assignEmployeesCompany(employeeIds: string[], companyId: string 
   });
 }
 
-export function deactivateEmployee(id: string) {
-  return apiFetch<{ id: string; status: string }>(`/employees/${id}/deactivate`, {
+export function deactivateEmployee(id: string, terminatedAt: string) {
+  return apiFetch<{ id: string; status: string; terminatedAt: string }>(`/employees/${id}/deactivate`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ terminatedAt }),
   });
 }
 
@@ -1448,6 +1448,7 @@ export interface PayrollRunWarning {
    * unknown_leave_type：時薪制有假別代碼查不到的請假（2026-12-11），以不給薪計，請 HR 確認假別。
    * maternity_hire_date_missing：本期有產假但沒有到職日，無法判斷年資未滿 6 個月減半，先照全薪計。
    * insurance_not_covered：依到職日／離職日本月不在保，沒扣勞健保（2026-12-24）。
+   * hire_date_missing／active_with_end_date／rehired_in_period：到離職日缺漏、矛盾或同月離職又再任，日數要人工核對（2026-12-24）。
    * approved_amount_changed：和出勤月表核准時的金額不同，定案時要確認（2026-12-24）。
    */
   code:
@@ -1456,7 +1457,10 @@ export interface PayrollRunWarning {
     | "unknown_leave_type"
     | "maternity_hire_date_missing"
     | "insurance_not_covered"
-    | "approved_amount_changed";
+    | "approved_amount_changed"
+    | "hire_date_missing"
+    | "active_with_end_date"
+    | "rehired_in_period";
   count: number;
   message: string;
 }
@@ -1480,11 +1484,11 @@ export function getPayslips(period?: string) {
   return apiFetch<{ payslips: Payslip[] }>(`/payslips${qs}`);
 }
 
-/** confirmApprovedDiff：已看過「和月表核准時金額不同」的清單，仍要定案（沒帶會回 409 approved_amount_changed）。 */
-export function finalizePayslip(id: string, opts?: { confirmApprovedDiff?: boolean }) {
+/** confirmApprovedDiff：HR 看過的那筆差異原樣帶回；沒帶、或金額又變了會回 409 approved_amount_changed。 */
+export function finalizePayslip(id: string, opts?: { confirmApprovedDiff?: ApprovedAmountDiff }) {
   return apiFetch<{ id: string; status: string }>(`/payslips/${id}/finalize`, {
     method: "POST",
-    ...(opts?.confirmApprovedDiff ? { body: JSON.stringify({ confirmApprovedDiff: true }) } : {}),
+    ...(opts?.confirmApprovedDiff ? { body: JSON.stringify({ confirmApprovedDiff: opts.confirmApprovedDiff }) } : {}),
   });
 }
 
@@ -2025,6 +2029,8 @@ export interface PayslipBreakdown {
   healthInsurance?: number;
   /** 法定勞健保的計算依據（2026-12-24）；畫面只用計費日數。 */
   insuredSalary?: { laborDays?: number; healthCharged?: boolean };
+  /** 勞退提繳日數（月中到職／離職才有；2026-12-24）。 */
+  pensionDays?: number;
   pensionVoluntary?: number;
   advance?: number;
   totalDeductions?: number;

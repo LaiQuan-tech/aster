@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Disclosure, InfoTip, ListRow, SectionRow } from "../payroll-ui";
 import { NhiDependentsCountField } from "../NhiDependentsCountField";
+import { InsuredLeaveHint } from "../EmployeePayrollPanel";
 
 describe("payroll-ui", () => {
   it("SectionRow：一行標題＋摘要＋動作，沒有 children 就不畫表格／「無」列", () => {
@@ -14,6 +15,12 @@ describe("payroll-ui", () => {
     // ⓘ 提示預設收起：說明字只在 title（滑過）裡，不佔版面
     expect(html).toContain("ⓘ");
     expect(html).not.toContain('role="note"');
+  });
+  it("投保薪資旁說明：整月留停且退保 → 設 0，復職清空", () => {
+    const html = renderToStaticMarkup(<InsuredLeaveHint />);
+    expect(html).toContain("留職停薪且已退保");
+    expect(html).toContain("設為 0");
+    expect(html).toContain("復職後取消勾選、清空");
   });
   it("InfoTip：預設不展開", () => {
     const html = renderToStaticMarkup(<InfoTip text="每月自動帶入" />);

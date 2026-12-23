@@ -1,3 +1,4 @@
+import { insuranceDaysRemark } from "../insurance-days.js"
 import type { SheetDayView } from "../../services/attendance-sheet-types.js"
 import { localParts } from "../tz.js"
 import {
@@ -358,7 +359,7 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
   g.set(H + 1, 13, moneyCell(money ? netPay(money) : null, { format: "intSp", bold: true, color: RED, ...center }))
   g.thinGrid(H, 0, H + 1, LAST)
   // 小結列沒有勞退自提／預支／遲到早退／前期更正扣回欄 → 下一列補「其他扣款 −X」，小結＋差額＋其他＝實領（2026-11-17 驗收）。
-  const notes = [salaryRaiseNote(raise), money ? otherDeductionsNote(money) : null].filter((n): n is string => !!n)
+  const notes = [salaryRaiseNote(raise), insuranceDaysRemark(money), money ? otherDeductionsNote(money) : null].filter((n): n is string => !!n)
   if (notes.length > 0) g.set(H + 2, 0, { value: notes.join("；"), colSpan: LAST + 1, align: "left", color: RED, size: 10, money: true })
 
   // 列 44：支出／薪資+支出

@@ -20,6 +20,11 @@ export function payslipInsuranceNote(insured: { laborDays?: number; healthCharge
   });
 }
 
+/** 接在「月提繳工資 × 提撥率」後面：月中到職／離職「 × 15/30 日」；整月＝空字串。 */
+export function pensionDaysNote(days: number | undefined): string {
+  return days === undefined ? "" : ` × ${days}/30 日`;
+}
+
 export interface AutoInsuredSalary {
   employeeId: string;
   laborInsuredSalary: number | null;

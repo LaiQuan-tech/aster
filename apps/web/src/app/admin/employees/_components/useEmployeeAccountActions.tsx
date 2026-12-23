@@ -16,10 +16,14 @@ import { deactivateEmployee, resetEmployeePassword } from "@/lib/admin-api";
 import { accountErrorMessage, sendEmployeeInvite, sendEmployeeReset, type AccountLinkResult } from "@/lib/auth-api";
 import { generateRandomPassword, type EmployeeActionKey } from "@/lib/employee-actions";
 import { describeEmployeeError } from "@/lib/employee-errors";
+import { defaultTerminationDate } from "@/lib/employee-status";
 
 export interface AccountActionTarget {
   id: string;
   name: string;
+  /** 停用視窗預填離職日用。 */
+  hire_date?: string | null;
+  terminated_at?: string | null;
 }
 
 export interface UseEmployeeAccountActionsOptions {
@@ -49,6 +53,8 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
   useEffect(() => {
     if (setPwTarget && !setPwDone) setPwInputRef.current?.focus();
   }, [setPwTarget, setPwDone]);
+  // 停用確認視窗：顯示將使用的離職日，可修改。
+  const [deactivating, setDeactivating] = useState<{ target: AccountActionTarget; date: string; error?: string } | null>(null);
   // C1 稽核：右側抽屜顯示該員工 employees 列的異動時間線
   const [auditTarget, setAuditTarget] = useState<AccountActionTarget | null>(null);
 
@@ -60,15 +66,17 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
     }
   }
 
-  async function onDeactivate(target: AccountActionTarget) {
-    if (!window.confirm(`確定停用「${target.name}」？`)) return;
+  async function confirmDeactivate() {
+    if (!deactivating || busyId) return;
+    const { target, date } = deactivating;
     setBusyId(target.id);
     try {
-      await deactivateEmployee(target.id);
-      toast.show(`已停用 ${target.name}`, "success");
+      const res = await deactivateEmployee(target.id, date);
+      setDeactivating(null);
+      toast.show(`已停用 ${target.name}，離職日 ${res.terminatedAt}`, "success");
       await reload();
     } catch (err) {
-      toast.show(describeEmployeeError(err, "停用失敗"), "error");
+      setDeactivating({ target, date, error: describeEmployeeError(err, "停用失敗") });
     } finally {
       setBusyId(null);
     }
@@ -219,7 +227,7 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
         void onSendInvite(target);
         break;
       case "deactivate":
-        void onDeactivate(target);
+        setDeactivating({ target, date: defaultTerminationDate(target) });
         break;
       case "audit":
         setAuditTarget({ id: target.id, name: target.name });
@@ -283,6 +291,41 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
           onClose={() => setAuditTarget(null)}
         />
       )}
+
+      <BottomSheet open={deactivating !== null} onClose={() => !busyId && setDeactivating(null)} title="停用員工">
+        {deactivating && (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void confirmDeactivate();
+            }}
+          >
+            <p className="text-sm leading-6 text-gray-600">
+              確定停用 <span className="font-medium text-gray-800">{deactivating.target.name}</span>？停用後無法登入，勞健保與勞退算到離職日當天。
+            </p>
+            <Field label="離職日（最後在職日）" required htmlFor="employees-deactivate-date" error={deactivating.error}>
+              <Input
+                id="employees-deactivate-date"
+                type="date"
+                required
+                min={deactivating.target.hire_date?.slice(0, 10)}
+                value={deactivating.date}
+                disabled={busyId !== null}
+                onChange={(event) => setDeactivating({ target: deactivating.target, date: event.target.value })}
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Button variant="secondary" size="lg" onClick={() => setDeactivating(null)} disabled={busyId !== null}>
+                取消
+              </Button>
+              <Button type="submit" variant="danger" size="lg" loading={busyId !== null} disabled={!deactivating.date}>
+                停用
+              </Button>
+            </div>
+          </form>
+        )}
+      </BottomSheet>
 
       <BottomSheet open={setPwTarget !== null} onClose={closeSetPassword} title="設定密碼">
         {setPwTarget && setPwDone && (

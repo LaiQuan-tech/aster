@@ -64,7 +64,7 @@ export interface SalaryRow {
   /** 調薪中（2026-11-17，services/salary-raises.ts applySalaryRaises 掛上；不是 DB 欄位）。 */
   salary_raise?: SalaryRowRaise
   /** 在保期間＝到職日～離職日（2026-12-24，loadPayrollInputs 從 employees 帶入；不是 DB 欄位）。沒有＝整月在保。 */
-  insured_period?: InsuredPeriod
+  insured_period?: EmploymentPeriod
 }
 
 export const SALARY_COLS =
@@ -679,14 +679,21 @@ export async function loadPayrollInputs(
   }
 }
 
+/** 在保期間＋原始的在職狀態與日期（薪資執行的提醒用，services/employment-warnings.ts；引擎只看 from／to／ended）。 */
+export interface EmploymentPeriod extends InsuredPeriod {
+  active: boolean
+  hireDate: string | null
+  terminatedAt: string | null
+}
+
 /**
- * 員工的在保期間：預設以到職日當加保日、離職日（最後在職日，當天仍在職）當退保日。沒有日期的人不收（＝整月在保）。
+ * 員工的在保期間：預設以到職日當加保日、離職日（最後在職日，當天仍在職）當退保日。沒有日期＝整月在保。
  *   • 已停用但沒有離職日 → ended：不知道哪天退保，不扣（薪資執行 warnings 提醒補離職日）
  *   • 在職且離職日早於到職日 → 上一段任職留下的離職日，不採用
  * 欄位不存在（舊庫）→ 空 Map。
  */
-export async function loadInsuredPeriods(tenantId: string, employeeIds: string[]): Promise<Map<string, InsuredPeriod>> {
-  const out = new Map<string, InsuredPeriod>()
+export async function loadInsuredPeriods(tenantId: string, employeeIds: string[]): Promise<Map<string, EmploymentPeriod>> {
+  const out = new Map<string, EmploymentPeriod>()
   const { data, error } = await supabaseAdmin
     .from("employees")
     .select("id, status, hire_date, terminated_at")
@@ -703,7 +710,14 @@ export async function loadInsuredPeriods(tenantId: string, employeeIds: string[]
     const active = (e.status || "active") === "active"
     if (active && from && to && to < from) to = undefined
     const ended = !active && !to
-    if (from || to || ended) out.set(e.id, { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(ended ? { ended } : {}) })
+    out.set(e.id, {
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(ended ? { ended } : {}),
+      active,
+      hireDate: from ?? null,
+      terminatedAt: e.terminated_at?.slice(0, 10) || null,
+    })
   }
   return out
 }

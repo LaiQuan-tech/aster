@@ -1104,7 +1104,7 @@ export default function EmployeesPage() {
                                   tone: spec.tone,
                                   disabled: spec.disabled,
                                   title: spec.title,
-                                  onSelect: () => actions.run(spec.key, { id: employee.id, name: employee.name }),
+                                  onSelect: () => actions.run(spec.key, employee),
                                 }))}
                               />
                             </div>
