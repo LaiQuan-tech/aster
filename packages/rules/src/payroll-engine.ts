@@ -73,7 +73,7 @@ import {
   type OvertimeWhen,
   type RuleConfig,
 } from "./rules-schema.js";
-import { employeePremiums, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
+import { employeePremiums, insuranceCoverageFor, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
 import {
   overtimeWhenFor,
   type AttendanceDay,
@@ -871,7 +871,12 @@ export function computePayslip(
   const insured = statutory
     ? resolveInsuredSalaries(salary, insurableFixedAllowanceTotal(extras.fixedAllowances ?? []), statutory, { method })
     : null;
-  const premiums = statutory && insured ? employeePremiums(insured, statutory, salary.nhiDependents ?? 0) : null;
+  // 月中到職／離職:勞保、就保按在保日數,健保整月或免繳 (insuranceCoverageFor)。
+  const coverage = insuranceCoverageFor(extras.period, salary.insuredPeriod);
+  const premiums = statutory && insured ? employeePremiums(insured, statutory, salary.nhiDependents ?? 0, coverage) : null;
+  const unresolved = (source: string | undefined) => source === "missing" || source === "invalid";
+  const insuredSalaryMissing =
+    (coverage.laborDays > 0 && unresolved(insured?.laborSource)) || (coverage.healthCharged && unresolved(insured?.healthSource));
   const laborInsuranceRaw = premiums
     ? premiums.labor
     : ins && salary.laborInsuredSalary
@@ -922,7 +927,9 @@ export function computePayslip(
   const expensesTotal = round(expenses);
   const net = round(gross - totalDeductions + expensesTotal + adjustmentNonTaxable + fixedTaxFree);
 
-  if (laborInsurance !== 0) lines.push({ label: "勞保費", amount: -laborInsurance });
+  // 不足整月才標計費日數 (整月 = 30 日,明細與以前相同)。
+  if (laborInsurance !== 0)
+    lines.push({ label: premiums && coverage.laborDays < 30 ? `勞保費(計費 ${coverage.laborDays} 日)` : "勞保費", amount: -laborInsurance });
   if (healthInsurance !== 0) lines.push({ label: "健保費", amount: -healthInsurance });
   if (pensionVoluntary !== 0)
     lines.push({ label: "勞工自願提繳退休金", amount: -pensionVoluntary });
@@ -978,10 +985,12 @@ export function computePayslip(
             effectiveFrom: statutory.effectiveFrom,
             laborOrdinaryPremium: premiums.laborOrdinary,
             employmentPremium: premiums.employment,
+            laborDays: coverage.laborDays,
+            healthCharged: coverage.healthCharged,
           },
         }
       : {}),
-    ...(insured && (insured.laborSource === "missing" || insured.healthSource === "missing") ? { insuredSalaryMissing: true as const } : {}),
+    ...(insuredSalaryMissing ? { insuredSalaryMissing: true as const } : {}),
     advance,
     leaveDeduction,
     lateEarlyDeduction,

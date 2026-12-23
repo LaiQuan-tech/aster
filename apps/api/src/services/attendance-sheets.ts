@@ -87,6 +87,7 @@ import {
   type SheetView,
 } from "./attendance-sheet-types.js"
 import { engineRejects } from "./salary-completeness.js"
+import { partialInsuranceOf } from "../lib/insurance-days.js"
 import { modernizeOtTierLabels, otTierLabelsFor, sheetColumnNotes } from "./attendance-sheet-notes.js"
 import { hourlyLayoutOf } from "./hourly-sheet-layout.js"
 
@@ -2198,6 +2199,7 @@ export function toMoney(
     ...(breakdown.ptoWorkTopUp ? { ptoWorkTopUp: breakdown.ptoWorkTopUp } : {}),
     lateEarlyDeduction: breakdown.lateEarlyDeduction,
     laborInsurance: breakdown.laborInsurance,
+    ...partialInsuranceOf(breakdown.insuredSalary),
     healthInsurance: breakdown.healthInsurance,
     ...(breakdown.insuranceBorneByEmployer ? { insuranceBorneByEmployer: breakdown.insuranceBorneByEmployer } : {}),
     pensionVoluntary: breakdown.pensionVoluntary,

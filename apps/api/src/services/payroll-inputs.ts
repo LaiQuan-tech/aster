@@ -8,6 +8,7 @@ import {
   type AttendanceDay,
   type DayType,
   type FixedAllowanceInput,
+  type InsuredPeriod,
   type PayrollAdjustment,
   type RuleConfig,
   type SalaryStructure,
@@ -62,6 +63,8 @@ export interface SalaryRow {
   agreed_hours_per_week?: string | number | null
   /** 調薪中（2026-11-17，services/salary-raises.ts applySalaryRaises 掛上；不是 DB 欄位）。 */
   salary_raise?: SalaryRowRaise
+  /** 在保期間＝到職日～離職日（2026-12-24，loadPayrollInputs 從 employees 帶入；不是 DB 欄位）。沒有＝整月在保。 */
+  insured_period?: InsuredPeriod
 }
 
 export const SALARY_COLS =
@@ -147,6 +150,7 @@ export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0
       ? { agreedHoursPerWeek: Number(row.agreed_hours_per_week) }
       : {}),
     ...(row.salary_raise && row.salary_raise.mode !== "revert" ? { salaryRaise: { prevBase: row.salary_raise.prev_base, since: row.salary_raise.since } } : {}),
+    ...(row.insured_period ? { insuredPeriod: row.insured_period } : {}),
   }
 }
 
@@ -326,7 +330,7 @@ export function forgetRuleConfigRows(tenantId: string): void {
  * 選到了但 jsonb 壞掉 → 一樣退回 DEFAULT_RULE_CONFIG，但保留查到的
  * version / effectiveFrom（壞掉的 config 不該擋住薪資或結算）。
  */
-async function loadStoredRuleConfigFor(
+export async function loadStoredRuleConfigFor(
   tenantId: string,
   period: string,
 ): Promise<RuleConfigResult> {
@@ -508,6 +512,7 @@ export async function loadPayrollInputs(
         .eq("insured", true),
     ),
     overrides: early(() => loadNhiDependentsOverrides(tenantId, scopeIds)),
+    insuredPeriods: early(() => loadInsuredPeriods(tenantId, scopeIds)),
     exp: early(() =>
       supabaseAdmin
         .from("expense_claims")
@@ -650,6 +655,11 @@ export async function loadPayrollInputs(
   const featuresByEmployee = await reads.features
   // --- 本期有效的員工固定津貼（2026-11-08）：每月自動帶入；生效期間判斷見 @hr/rules activeFixedAllowancesForPeriod。
   const fixedAllowancesByEmployee = await reads.fixedAllowances
+  // --- 加退保日（到職日、離職日）：掛在薪資結構上，薪資執行、月表試算、報表、即時健保費都經 toSalaryStructure 帶進引擎。
+  for (const [id, insuredPeriod] of await reads.insuredPeriods) {
+    const row = salaryByEmployee.get(id)
+    if (row) salaryByEmployee.set(id, { ...row, insured_period: insuredPeriod })
+  }
 
   return {
     featuresByEmployee,
@@ -667,6 +677,35 @@ export async function loadPayrollInputs(
     advanceRecoveryByEmployee,
     adjustmentsByEmployee,
   }
+}
+
+/**
+ * 員工的在保期間：預設以到職日當加保日、離職日（最後在職日，當天仍在職）當退保日。沒有日期的人不收（＝整月在保）。
+ *   • 已停用但沒有離職日 → ended：不知道哪天退保，不扣（薪資執行 warnings 提醒補離職日）
+ *   • 在職且離職日早於到職日 → 上一段任職留下的離職日，不採用
+ * 欄位不存在（舊庫）→ 空 Map。
+ */
+export async function loadInsuredPeriods(tenantId: string, employeeIds: string[]): Promise<Map<string, InsuredPeriod>> {
+  const out = new Map<string, InsuredPeriod>()
+  const { data, error } = await supabaseAdmin
+    .from("employees")
+    .select("id, status, hire_date, terminated_at")
+    .eq("tenant_id", tenantId)
+    .in("id", employeeIds)
+  if (error) {
+    if (!isMissingColumnError(error)) throw new Error(`loadPayrollInputs (employment dates): ${error.message}`)
+    warnSchemaGapOnce("employees.employment_dates", error)
+    return out
+  }
+  for (const e of (data ?? []) as Array<{ id: string; status?: string | null; hire_date?: string | null; terminated_at?: string | null }>) {
+    const from = e.hire_date?.slice(0, 10) || undefined
+    let to = e.terminated_at?.slice(0, 10) || undefined
+    const active = (e.status || "active") === "active"
+    if (active && from && to && to < from) to = undefined
+    const ended = !active && !to
+    if (from || to || ended) out.set(e.id, { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(ended ? { ended } : {}) })
+  }
+  return out
 }
 
 /**

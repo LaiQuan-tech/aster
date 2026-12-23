@@ -11,6 +11,7 @@
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
+import type { AutoInsuredSalary } from "./payroll-insurance";
 import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
@@ -1446,8 +1447,16 @@ export interface PayrollRunWarning {
    * negative_net：實發為負數（例如前期更正的扣回比當月薪資還大），薪資單照算，請 HR 確認金額。
    * unknown_leave_type：時薪制有假別代碼查不到的請假（2026-12-11），以不給薪計，請 HR 確認假別。
    * maternity_hire_date_missing：本期有產假但沒有到職日，無法判斷年資未滿 6 個月減半，先照全薪計。
+   * insurance_not_covered：依到職日／離職日本月不在保，沒扣勞健保（2026-12-24）。
+   * approved_amount_changed：和出勤月表核准時的金額不同，定案時要確認（2026-12-24）。
    */
-  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing";
+  code:
+    | "late_reports_undecided"
+    | "negative_net"
+    | "unknown_leave_type"
+    | "maternity_hire_date_missing"
+    | "insurance_not_covered"
+    | "approved_amount_changed";
   count: number;
   message: string;
 }
@@ -1459,6 +1468,7 @@ export function runPayroll(period: string, employeeId?: string) {
     /** 略過原因（finalized／hourly_wage_missing＝缺本薪時薪／sheet_not_approved）；舊 API 沒有。 */
     skippedDetails?: Array<{ employeeId: string; reason: string }>;
     warnings?: PayrollRunWarning[];
+    autoInsuredSalary?: AutoInsuredSalary[];
   }>(`/payroll/run`, {
     method: "POST",
     body: JSON.stringify({ period, employeeId }),
@@ -1470,9 +1480,11 @@ export function getPayslips(period?: string) {
   return apiFetch<{ payslips: Payslip[] }>(`/payslips${qs}`);
 }
 
-export function finalizePayslip(id: string) {
+/** confirmApprovedDiff：已看過「和月表核准時金額不同」的清單，仍要定案（沒帶會回 409 approved_amount_changed）。 */
+export function finalizePayslip(id: string, opts?: { confirmApprovedDiff?: boolean }) {
   return apiFetch<{ id: string; status: string }>(`/payslips/${id}/finalize`, {
     method: "POST",
+    ...(opts?.confirmApprovedDiff ? { body: JSON.stringify({ confirmApprovedDiff: true }) } : {}),
   });
 }
 
@@ -2011,6 +2023,8 @@ export interface PayslipBreakdown {
   adjustmentEarnings?: number;
   laborInsurance?: number;
   healthInsurance?: number;
+  /** 法定勞健保的計算依據（2026-12-24）；畫面只用計費日數。 */
+  insuredSalary?: { laborDays?: number; healthCharged?: boolean };
   pensionVoluntary?: number;
   advance?: number;
   totalDeductions?: number;

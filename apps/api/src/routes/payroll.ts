@@ -54,6 +54,13 @@ import {
   staleDraftPayslipsSafe,
   type PensionSettingsRow,
 } from "../services/fixed-allowances.js"
+import {
+  approvedAmountDiffOf,
+  approvedDiffText,
+  loadApprovedMoney,
+  outdatedDraftReason,
+  type ApprovedAmountDiff,
+} from "../services/payslip-finalize-checks.js"
 import { effectiveSalaryRowFor, salaryRaiseRefOf, salaryRaiseStale } from "../services/salary-raises.js"
 
 /**
@@ -82,6 +89,9 @@ const runSchema = z.object({
   employeeId: z.string().uuid().optional(),
   period: z.string().regex(PERIOD_RE, "period must be YYYY-MM"),
 })
+
+/** 定案：confirmApprovedDiff＝HR 已看過「和月表核准時金額不同」的清單，仍要定案。 */
+const finalizeSchema = z.object({ confirmApprovedDiff: z.boolean().optional() })
 
 const listQuerySchema = z.object({
   employeeId: z.string().uuid().optional(),
@@ -194,6 +204,7 @@ payrollRouter.post(
       // 不再讀 attendance_days；沒有核准月表的人照舊讀 attendance_days，並在
       // 回應列出 unapprovedSheets；規則 requireApprovedSheet=true 時改列 skipped。
       const snapshotDaysByEmployee = new Map<string, AttendanceDay[]>()
+      const approvedMoneyByEmployee = new Map<string, unknown>()
       {
         const { data: sheetData, error: sheetErr } = await supabaseAdmin
           .from("attendance_sheets")
@@ -210,6 +221,7 @@ payrollRouter.post(
           warnSchemaGapOnce("attendance_sheets", sheetErr)
         } else {
           for (const row of (sheetData ?? []) as Array<{ employee_id: string; status: string; snapshot: SheetSnapshot | null }>) {
+            approvedMoneyByEmployee.set(row.employee_id, row.snapshot?.money ?? null)
             const days = row.snapshot?.payrollDays
             if (Array.isArray(days)) snapshotDaysByEmployee.set(row.employee_id, days as AttendanceDay[])
           }
@@ -336,8 +348,20 @@ payrollRouter.post(
       let adjustmentCount = 0 // 這次併進薪資單的一次性加減項（前期更正）筆數，回給畫面核對
       const negativeNetWarnings: Array<{
         employeeId: string
-        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing"
+        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing" | "insurance_not_covered" | "approved_amount_changed"
         message: string
+      }> = []
+      // 和月表核准快照金額不同的人（誰、核准時、現在）；定案時要 HR 確認。
+      const approvedDiffs: ApprovedAmountDiff[] = []
+      // 投保薪資沒填、由系統自動對級距而扣勞健保的人與金額：HR 看得到誰是自動開始扣的。
+      const autoInsuredSalary: Array<{
+        employeeId: string
+        /** 自動對到的投保薪資；null＝這一項不是自動（HR 有申報、不投保或本月不計費）。 */
+        laborInsuredSalary: number | null
+        healthInsuredSalary: number | null
+        /** 從實發扣的自付額（由公司負擔＝0）。 */
+        laborInsurance: number
+        healthInsurance: number
       }> = []
       // 產假年資（2026-12-11 驗收）：本期有產假單但沒有到職日 → 無法判斷是否未滿 6 個月，照給並提醒 HR 補到職日。
       for (const id of inputs.maternityHireDateMissing ?? []) {
@@ -404,9 +428,43 @@ payrollRouter.post(
         // 明細「請假扣款(code)」「給薪假工資(code)」改顯示假別中文名稱（2026-12-11 驗收）。
         relabelLeaveLines(breakdown, inputs.leaveNameByCode)
         adjustmentCount += breakdown.adjustments?.length ?? 0
-        // 法定勞健保：投保薪資沒填、又算不出投保基數（時薪制缺每週時數…）→ 勞保或健保沒扣，列出來給 HR 補。
+        // 法定勞健保：投保薪資沒填、又算不出投保基數（時薪制缺每週時數…）或填了負數 → 勞保或健保沒扣，列出來給 HR 補。
         if (breakdown.insuredSalaryMissing) missingInsuredSalary.push(sal.employee_id)
+        const insured = breakdown.insuredSalary
+        if (insured) {
+          const laborAuto = insured.laborSource === "auto" && insured.laborDays > 0
+          const healthAuto = insured.healthSource === "auto" && insured.healthCharged
+          if (laborAuto || healthAuto) {
+            autoInsuredSalary.push({
+              employeeId: sal.employee_id,
+              laborInsuredSalary: laborAuto ? insured.labor : null,
+              healthInsuredSalary: healthAuto ? insured.health : null,
+              laborInsurance: laborAuto ? breakdown.laborInsurance : 0,
+              healthInsurance: healthAuto ? breakdown.healthInsurance : 0,
+            })
+          }
+          // 本月不在保（已離職、尚未到職）卻有薪資單：沒扣勞健保，提醒 HR 核對到職日與離職日。
+          const insuredHere = insured.laborSource !== "not_insured" || insured.healthSource !== "not_insured"
+          if (insured.laborDays === 0 && insuredHere) {
+            const p = sal.insured_period
+            const reason = p?.ended ? "員工已停用但沒有離職日" : p?.from && p.from >= nextFirst ? `到職日 ${p.from} 晚於本月` : `離職日 ${p?.to ?? ""} 早於本月`
+            negativeNetWarnings.push({
+              employeeId: sal.employee_id,
+              code: "insurance_not_covered",
+              message: `${reason}，本月沒扣勞健保；日期不對請到員工資料更正後重算`,
+            })
+          }
+        }
         if (breakdown.pensionWageMissing) missingPensionWage.push(sal.employee_id)
+        const diff = approvedAmountDiffOf(sal.employee_id, approvedMoneyByEmployee.get(sal.employee_id), breakdown)
+        if (diff) {
+          approvedDiffs.push(diff)
+          negativeNetWarnings.push({
+            employeeId: sal.employee_id,
+            code: "approved_amount_changed",
+            message: `和出勤月表核准時的金額不同：${approvedDiffText(diff)}`,
+          })
+        }
         // 實發為負（例如扣回比當月薪資還大）：薪資單照算，但提醒 HR 確認金額。
         if (breakdown.net < 0) {
           negativeNetWarnings.push({
@@ -432,10 +490,10 @@ payrollRouter.post(
           night_pay: breakdown.nightPay,
           attendance_bonus: breakdown.attendanceBonus,
           gross: breakdown.gross,
-          // 調薪中參照（2026-11-17）：定稿時比對該月應適用的調薪中有沒有變。
+          // 定稿時比對用：規則版本（2026-12-24）、調薪中參照（2026-11-17；該月應適用的調薪中有沒有變）。
           breakdown: (() => {
             const ref = salaryRaiseRefOf(sal)
-            return ref ? { ...breakdown, salaryRaiseRef: ref } : breakdown
+            return { ...breakdown, ruleConfigVersion: inputs.ruleConfigVersion, ...(ref ? { salaryRaiseRef: ref } : {}) }
           })(),
           status: "draft",
           updated_at: now,
@@ -489,6 +547,8 @@ payrollRouter.post(
         skipped,
         skippedDetails,
         missingInsuredSalary,
+        autoInsuredSalary,
+        approvedDiffs,
         missingPensionWage,
         allowanceReview,
         insuredSalaryReview,
@@ -638,6 +698,9 @@ payrollRouter.get(
  * payroll runs (they skip it). Already-finalized → 409; missing/cross-tenant →
  * 404. Tenant-scoped via res.locals.tenantId. 該月已發薪鎖定 → 409 period_closed。
  * 一次性加減項（前期更正）有異動而草稿沒重新執行薪資作業 → 409 adjustments_stale（見 routes/payroll-adjustments.ts）。
+ * 草稿是舊算法或舊規則算的 → 409 payslip_outdated（一定要重跑薪資）。
+ * 金額和月表核准時不同 → 409 `{ error: "approved_amount_changed", message, differences: [ApprovedAmountDiff] }`；
+ * 看過後帶 `{ confirmApprovedDiff: true }` 再送才定案（services/payslip-finalize-checks.ts）。
  */
 payrollRouter.post(
   "/payslips/:id/finalize",
@@ -647,6 +710,11 @@ payrollRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const { id } = req.params
+    const parsed = finalizeSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
 
     try {
       const { data: existing, error: selErr } = await supabaseAdmin
@@ -710,6 +778,34 @@ payrollRouter.post(
             error: "adjustments_stale",
             period: existing.period,
             message: `${existing.period as string} 的加減項（前期更正）有異動，薪資單還沒跟上，請先回薪資作業重新執行 ${existing.period as string} 的薪資再定稿`,
+          })
+          return
+        }
+      }
+
+      let approvedDiff: ApprovedAmountDiff | null = null
+      if (typeof existing.employee_id === "string") {
+        const period = existing.period as string
+        const outdated = await outdatedDraftReason(tenantId, existing.employee_id, period, existing.breakdown)
+        if (outdated) {
+          res.status(409).json({
+            error: "payslip_outdated",
+            period,
+            message: `${outdated}，這張草稿是舊的計算結果，請先重新執行 ${period} 的薪資再定稿`,
+          })
+          return
+        }
+        approvedDiff = approvedAmountDiffOf(
+          existing.employee_id,
+          await loadApprovedMoney(tenantId, existing.employee_id, period),
+          existing.breakdown,
+        )
+        if (approvedDiff && parsed.data.confirmApprovedDiff !== true) {
+          res.status(409).json({
+            error: "approved_amount_changed",
+            period,
+            message: `和出勤月表核准時的金額不同：${approvedDiffText(approvedDiff)}。請確認後再定稿`,
+            differences: [approvedDiff],
           })
           return
         }
@@ -810,7 +906,7 @@ payrollRouter.post(
         recordId: updated.id as string,
         action: "UPDATE",
         oldRow: { status: existing.status },
-        newRow: { status: "finalized", employee_id: updated.employee_id, period: updated.period, sheet_locked: sheetLocked },
+        newRow: { status: "finalized", employee_id: updated.employee_id, period: updated.period, sheet_locked: sheetLocked, ...(approvedDiff ? { confirmed_approved_diff: approvedDiff } : {}) },
         context: "POST /payslips/:id/finalize — 薪資單定稿",
       })
       res.status(200).json({ id: updated.id, status: updated.status, sheetLocked })

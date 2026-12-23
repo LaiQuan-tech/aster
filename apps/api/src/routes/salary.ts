@@ -87,8 +87,9 @@ const upsertSchema = z
     dailyWage: z.number().nullable().optional(),
     hourlyWage: z.number().optional(),
     allowances: z.record(z.unknown()).optional(),
-    laborInsuredSalary: z.number().nullable().optional(),
-    healthInsuredSalary: z.number().nullable().optional(),
+    // 投保薪資：null＝系統自動對級距、0＝不在本公司投保；負數一律擋。
+    laborInsuredSalary: z.number().min(0).nullable().optional(),
+    healthInsuredSalary: z.number().min(0).nullable().optional(),
     // 勞退自提比例 (0–0.06)，以比例而非百分比儲存，與引擎 SalaryStructure 一致。
     pensionVoluntaryRate: z
       .number()

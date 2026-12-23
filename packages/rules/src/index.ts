@@ -181,10 +181,13 @@ export {
 } from "./statutory-tw.js";
 export {
   insuredBaseFor,
+  insuranceCoverageFor,
   resolveInsuredSalaries,
   employeePremiums,
   statutoryOfRules,
   withStatutoryInsurance,
+  type InsuranceCoverage,
+  type InsuredPeriod,
   type InsuredSalaries,
   type InsuredSource,
   type EmployeePremiums,

@@ -12,6 +12,7 @@ import {
   type CellInput,
   type StatementGrid,
 } from "./grid.js"
+import { insuranceDaysNote } from "../insurance-days.js"
 import { netPay } from "./attendance-statement.js"
 import type { StatementData, StatementMoney } from "./types.js"
 
@@ -248,8 +249,8 @@ export function absenceRows(data: Pick<StatementData, "money" | "attendance" | "
 /** 勞健保自付額區。 */
 export function insuranceRows(money: StatementMoney | null): AmountRow[] {
   const rows: AmountRow[] = [
-    { label: "勞保費", amount: money ? money.laborInsurance : null },
-    { label: "健保費", amount: money ? money.healthInsurance : null },
+    { label: `勞保費${insuranceDaysNote(money).labor}`, amount: money ? money.laborInsurance : null },
+    { label: `健保費${insuranceDaysNote(money).health}`, amount: money ? money.healthInsurance : null },
     { label: "勞工自願提繳退休金", amount: money ? money.pensionVoluntary : null },
     { label: "預支", amount: money ? money.advance : null },
   ]

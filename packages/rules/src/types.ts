@@ -5,7 +5,7 @@
  * `Date` objects or ISO-8601 strings; the engines normalise on the way in.
  */
 
-import type { InsuredSalaries } from "./insured-salary.js";
+import type { InsuranceCoverage, InsuredPeriod, InsuredSalaries } from "./insured-salary.js";
 import type { FlexWindow, OvertimeWhen } from "./rules-schema.js";
 
 /** A single in/out punch pair for one working day. */
@@ -234,8 +234,10 @@ export interface SalaryStructure {
    * 照算自付額但不從實發扣 (laborInsurance／healthInsurance = 0),金額改記在 insuranceBorneByEmployer。
    */
   employerPaysInsurance?: boolean;
-  /** 不適用就業保險 (個人開關 employees.features.employmentInsuranceExempt;例:雇主、已領老年給付):只扣勞保普通事故。 */
+  /** 不適用就業保險 (個人開關 employees.features.employmentInsuranceExempt;例:雇主):只扣勞保普通事故。已領勞保老年給付者不得再參加勞保 → laborInsuredSalary 設 0。 */
   employmentInsuranceExempt?: boolean;
+  /** 在保期間 (預設 = 到職日、離職日);省略 = 整月在保。只影響法定勞健保的計費日數,不影響本薪。 */
+  insuredPeriod?: InsuredPeriod;
   /** 是否適用勞退新制;預設 true。false (例:無永久居留的外籍員工) → 雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: boolean;
   /** 本期預支金額 (扣項)。 */
@@ -273,8 +275,8 @@ export interface FixedAllowanceInput {
   /** 月金額 (整數元,>= 0);0 的略過。 */
   amount: number;
   /**
-   * 是否計入投保薪資 (勞健保／勞退提繳工資的經常性給與)。**引擎不會因此改保費**——投保薪資是 HR 另行申報的
-   * 級距 (salary_structures.labor_insured_salary),這個旗標只用來在介面／薪資執行回應提示「底薪 + 計入投保津貼」合計。
+   * 是否計入投保薪資 (勞健保／勞退提繳工資的經常性給與)。投保薪資留空 (系統自動) 時,
+   * 用「底薪 + 計入投保津貼」對級距;有申報值時照申報值算,合計只用來在介面／薪資執行回應提示。
    */
   insurable: boolean;
   taxType: FixedAllowanceTaxType;
@@ -415,8 +417,8 @@ export interface PayslipBreakdown {
    * 法定勞健保的計算依據 (2026-12-24;薪資月份 2026-01 起才帶):採用版本、投保薪資與來源、勞保／就保各自的自付額。
    * 勞健保自付額由公司負擔時仍帶原始金額 (實扣看 laborInsurance／healthInsurance)。
    */
-  insuredSalary?: InsuredSalaries & { effectiveFrom: string; laborOrdinaryPremium: number; employmentPremium: number };
-  /** 投保薪資沒填、又算不出投保基數 → 勞保或健保沒扣,要 HR 補資料。沒有就不帶。 */
+  insuredSalary?: InsuredSalaries & InsuranceCoverage & { effectiveFrom: string; laborOrdinaryPremium: number; employmentPremium: number };
+  /** 投保薪資沒填又算不出投保基數、或填了負數 → 勞保或健保沒扣,要 HR 補資料。沒有就不帶。 */
   insuredSalaryMissing?: true;
   /** 勞保自付額 (正值;含就保)。 */
   laborInsurance: number;

@@ -9,6 +9,8 @@
  * 失敗的可以在工資清冊逐張重新定案，或再按一次「全部定案」只重試剩下的草稿。
  * 每一張的結果與「序列逐張、失敗略過」完全相同（彼此獨立）。
  */
+import { approvedDiffConfirmText, approvedDiffsOf } from "./payroll-insurance";
+
 export const FINALIZE_CONCURRENCY = 3;
 
 export interface FinalizeBatchResult {
@@ -48,4 +50,47 @@ export async function finalizePayslipsBatch(
     else result.failed.push({ id, error: o.error });
   }
   return result;
+}
+
+type Finalize = (id: string, opts?: { confirmApprovedDiff?: boolean }) => Promise<unknown>;
+
+/**
+ * 全部定案，遇到「和月表核准時金額不同」（409 approved_amount_changed）的那幾張：列出誰、核准時、現在，
+ * ask 回 true 才帶確認旗標再送一次；不確認就留在 failed、薪資單維持草稿（2026-12-24）。
+ */
+export async function finalizeBatchWithConfirm(
+  ids: readonly string[],
+  finalize: Finalize,
+  nameOf: (employeeId: string) => string,
+  ask: (text: string) => boolean,
+): Promise<FinalizeBatchResult> {
+  const first = await finalizePayslipsBatch(ids, (id) => finalize(id));
+  const changed = first.failed.filter((f) => approvedDiffsOf(f.error) !== null);
+  if (changed.length === 0 || !ask(approvedDiffConfirmText(changed.flatMap((f) => approvedDiffsOf(f.error) ?? []), nameOf))) return first;
+  const again = await finalizePayslipsBatch(
+    changed.map((f) => f.id),
+    (id) => finalize(id, { confirmApprovedDiff: true }),
+  );
+  return {
+    succeeded: [...first.succeeded, ...again.succeeded],
+    failed: [...first.failed.filter((f) => !changed.includes(f)), ...again.failed],
+  };
+}
+
+/** 單張定案，同樣的確認流程。回 false＝HR 沒確認、沒有定案；其他錯誤照丟。 */
+export async function finalizeWithConfirm(
+  id: string,
+  finalize: Finalize,
+  nameOf: (employeeId: string) => string,
+  ask: (text: string) => boolean,
+): Promise<boolean> {
+  try {
+    await finalize(id);
+  } catch (err) {
+    const diffs = approvedDiffsOf(err);
+    if (diffs === null) throw err;
+    if (!ask(approvedDiffConfirmText(diffs, nameOf))) return false;
+    await finalize(id, { confirmApprovedDiff: true });
+  }
+  return true;
 }

@@ -62,7 +62,7 @@ const updateSchema = z
         noNightPremium: z.boolean().optional(),
         // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
         employerPaysInsurance: z.boolean().optional(),
-        // 2026-12-24 不適用就業保險（勞保費不含就保；雇主、已領老年給付者）。
+        // 2026-12-24 不適用就業保險（勞保費不含就保；例：雇主。已領勞保老年給付者要把勞保設為不在本公司投保）。
         employmentInsuranceExempt: z.boolean().optional(),
         // 2026-12-11 凌晨 00–06 全額 ×2、取代加班倍率（預設關；services/employee-features.ts applyNightPolicy）。
         earlyMorningDouble: z.boolean().optional(),

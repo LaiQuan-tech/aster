@@ -28,6 +28,7 @@ import { KIND_LABEL, currentCandidateIds, isOwnRequestError, OWN_REQUEST_TEXT } 
 import { sendPayslip } from "@/lib/cash-payouts-api";
 import { getLateReports, type LateReport } from "@/lib/late-reports-api";
 import { listLeaveSettlements, settleLeaveRequests, summarizeSkipped, friendlySettlementError, type SettlementItem } from "@/lib/leave-settlement-api";
+import { finalizeWithConfirm } from "@/lib/payroll-finalize-batch";
 import { payrollGateText } from "@/lib/payroll-gate";
 import { BLOCKER_LABEL, rosterLabel, type PeriodEmployeeRow } from "@/lib/payroll-month-api";
 import { errorMessageOf } from "@/lib/period-closed";
@@ -430,7 +431,7 @@ export function EmployeeMonthPanel({
               onClick={() =>
                 void act("定案", async () => {
                   try {
-                    await finalizePayslip(payslip.id);
+                    if (!(await finalizeWithConfirm(payslip.id, finalizePayslip, empName, (text) => window.confirm(text)))) return "未定案";
                   } catch (err) {
                     // 例：409 adjustments_stale／fixed_allowances_stale——顯示 API 的中文說明。
                     throw new Error(apiErrorMessage(err, "定案失敗"));

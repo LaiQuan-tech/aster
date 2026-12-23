@@ -799,7 +799,7 @@ export default function EmployeeDetailPage() {
               <Toggle
                 id="emp-employment-insurance-exempt"
                 label="不適用就業保險"
-                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、已領老年給付、年滿 65 歲（2027 年起不再看年齡）、一般外籍移工。"
+                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、一般外籍移工、2026 年底以前年滿 65 歲者（2027 年起不再看年齡，請重新檢視這個開關）。已領勞保老年給付者請改到「薪資」分頁，把勞保設為不在本公司投保。"
                 checked={form.employmentInsuranceExempt}
                 onChange={(checked) => set("employmentInsuranceExempt", checked)}
               />

@@ -97,10 +97,11 @@ export function nonResidentWithholding(amount: number, rate: number = 0.18): num
 /**
  * 保費自付額 = 投保金額 × 費率 × 自付比例，四捨五入到元。
  * 以整數運算（費率取到百萬分之一、自付比例取到萬分之一），避免浮點誤差讓剛好 .5 的金額少進 1 元。
+ * days＝計費日數（勞保、就保按日計，每月以 30 日計）：先乘日數再除 30，最後才取整一次。省略＝整月。
  */
-export function premiumShare(insuredSalary: number, rate: number, employeeShareRatio: number): number {
-  if (!(insuredSalary > 0)) return 0
-  return Math.round((insuredSalary * Math.round(rate * 1e6) * Math.round(employeeShareRatio * 1e4)) / 1e10)
+export function premiumShare(insuredSalary: number, rate: number, employeeShareRatio: number, days = 30): number {
+  if (!(insuredSalary > 0) || !(days > 0)) return 0
+  return Math.round((insuredSalary * Math.round(rate * 1e6) * Math.round(employeeShareRatio * 1e4) * days) / (1e10 * 30))
 }
 
 /* ----------------------------------------------- 健保費（本人 + 眷屬） ----- */

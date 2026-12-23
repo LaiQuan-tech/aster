@@ -13,7 +13,7 @@ import { employeesHavePersonalSettings } from "./employee-shifts.js"
  *                        兩者的解讀見 services/day-type.ts（2026-10-17 一例一休）。
  *   seeGroupFinancials   可看集團財務（2026-10-26；只對 hr_admin 有效、只有老闆／platform_admin 能改）。
  *   overtimeMinimumMinutes 個人加班最低門檻（分鐘；取代規則 overtime.rounding.minimumMinutes，見 rulesForEmployee）。
- *   employmentInsuranceExempt 不適用就業保險（2026-12-24；例：雇主、已領老年給付）：勞保費只算普通事故、不算就保。
+ *   employmentInsuranceExempt 不適用就業保險（2026-12-24；例：雇主。已領勞保老年給付者不用這個開關，勞保設為不在本公司投保）：勞保費只算普通事故、不算就保。
  *   earlyMorningDouble   凌晨 00:00–06:00 全額 ×2、取代加班倍率（2026-12-11，預設關；見 applyNightPolicy）。
  * 未知鍵原樣保留（PATCH 是合併寫入），讀取時只吐出已知鍵。
  */

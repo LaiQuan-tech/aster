@@ -48,7 +48,7 @@ export interface SalaryRaiseHints {
   pensionManual: number | null;
   /** 新本薪對應的建議勞退月提繳工資（分級表）。 */
   suggestedPensionWage: number | null;
-  /** 新本薪對應的法定投保級距；算不出來＝null，舊 API 沒有。 */
+  /** 調薪完成的預設投保薪資：原本不投保＝0、原本系統自動＝null、有申報值＝新本薪對應的法定級距。舊 API 沒有。 */
   suggestedLaborInsured?: number | null;
   suggestedHealthInsured?: number | null;
 }
@@ -58,6 +58,16 @@ export function defaultCompletePension(pendingNew: number | null, hints: SalaryR
   if (pendingNew != null) return { value: String(pendingNew), suggested: false };
   if (hints?.pensionManual != null && hints.suggestedPensionWage != null) return { value: String(hints.suggestedPensionWage), suggested: true };
   return { value: "", suggested: false };
+}
+
+/**
+ * 「調薪完成」表單的投保薪資預設值：標記時預填的新值 → 用它；否則維持原本的投保方式（0 仍是 0、自動仍是自動）。
+ * 留空＝系統自動對級距。純函式。
+ */
+export function defaultCompleteInsured(pendingNew: number | null, prev: number | null, suggested: number | null | undefined): string {
+  if (pendingNew != null) return String(pendingNew);
+  if (prev === 0) return "0";
+  return String(suggested ?? prev ?? "");
 }
 
 export function getSalaryRaises(employeeId: string) {
@@ -79,8 +89,9 @@ export function createSalaryRaise(employeeId: string, body: CreateRaiseBody) {
 
 export interface CompleteRaiseBody {
   completedPeriod?: string;
-  laborInsuredSalary?: number;
-  healthInsuredSalary?: number;
+  /** null＝系統自動對級距、0＝不在本公司投保。 */
+  laborInsuredSalary?: number | null;
+  healthInsuredSalary?: number | null;
   pensionWage?: number | null;
 }
 
@@ -138,7 +149,7 @@ export function buildRaiseBody(
   };
 }
 
-/** 「調薪完成」表單 → API body（純函式）。勞保／健保必填（0＝不在本公司投保）。 */
+/** 「調薪完成」表單 → API body（純函式）。勞保／健保留空＝系統自動對級距（null）、0＝不在本公司投保。 */
 export function buildCompleteBody(
   form: { completedPeriod: string; labor: string; health: string; pension: string },
 ): { ok: true; body: CompleteRaiseBody } | { ok: false; error: string } {
@@ -146,8 +157,8 @@ export function buildCompleteBody(
   const labor = money(form.labor);
   const health = money(form.health);
   const pension = money(form.pension);
-  if (labor === null || Number.isNaN(labor) || !Number.isInteger(labor) || labor < 0) return { ok: false, error: "請填新勞保投保薪資（整數元）" };
-  if (health === null || Number.isNaN(health) || !Number.isInteger(health) || health < 0) return { ok: false, error: "請填新健保投保金額（整數元）" };
+  if (labor !== null && (!Number.isInteger(labor) || labor < 0)) return { ok: false, error: "新勞保投保薪資須為整數元，不可為負數" };
+  if (health !== null && (!Number.isInteger(health) || health < 0)) return { ok: false, error: "新健保投保金額須為整數元，不可為負數" };
   if (pension !== null && (Number.isNaN(pension) || !Number.isInteger(pension) || pension <= 0 || pension > 150_000))
     return { ok: false, error: "新勞退月提繳工資須為 1–150,000 的整數元" };
   return {

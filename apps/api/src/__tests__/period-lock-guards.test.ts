@@ -928,10 +928,12 @@ describe("月表核准：已結算月先答 period_closed，不讓 unsettled_lea
 describe("薪資單定稿：POST /payslips/:id/finalize", () => {
   const P_SEP = "9a000000-0000-4000-8000-000000000001"
   const P_OCT = "9a000000-0000-4000-8000-000000000002"
+  // 現行算法的草稿會記錄投保薪資與計費日數；沒有就會被擋下要求重跑（見 statutory-insurance.test.ts）。
+  const breakdown = { insuredSalary: { labor: 42000, health: 42000, laborDays: 30, healthCharged: true, effectiveFrom: "2026-01-01" } }
   beforeEach(() => {
     fake.db.payslips = [
-      { id: P_SEP, tenant_id: TENANT_ID, employee_id: EMP, period: SEP, status: "draft" },
-      { id: P_OCT, tenant_id: TENANT_ID, employee_id: EMP, period: OCT, status: "draft" },
+      { id: P_SEP, tenant_id: TENANT_ID, employee_id: EMP, period: SEP, status: "draft", breakdown },
+      { id: P_OCT, tenant_id: TENANT_ID, employee_id: EMP, period: OCT, status: "draft", breakdown },
     ]
   })
 

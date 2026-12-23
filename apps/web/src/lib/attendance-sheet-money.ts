@@ -6,6 +6,7 @@
  * 畫面上 應發合計 − 應扣合計 ＋ 免稅津貼 ＝ 實發金額 對得起來。沒有免稅津貼時版面與以前相同（不多一列）。
  */
 import type { SheetMoney } from "./attendance-sheets-api";
+import { insuranceDaysNote } from "./payroll-insurance";
 
 export const SHEET_MONEY_STRONG = ["應發合計", "應扣合計", "實發金額", "薪資＋代墊"];
 
@@ -48,8 +49,8 @@ export function sheetMoneySections(
     {
       title: "應扣",
       rows: [
-        ["勞保自付", m.laborInsurance],
-        ["健保自付", m.healthInsurance],
+        [`勞保自付${insuranceDaysNote(m).labor}`, m.laborInsurance],
+        [`健保自付${insuranceDaysNote(m).health}`, m.healthInsurance],
         ["勞退自提", m.pensionVoluntary],
         ["預支扣回", m.advance],
         ["請假扣款", m.leaveDeduction],

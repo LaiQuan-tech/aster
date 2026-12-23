@@ -3,6 +3,7 @@ import {
   STATUTORY_TW,
   computePayslip,
   employeePremiums,
+  insuranceCoverageFor,
   parseRuleConfig,
   resolveInsuredSalaries,
   resolvePensionWage,
@@ -179,6 +180,84 @@ describe("投保薪資：留空＝自動、0＝不投保、有值＝申報值", 
   it("調薪中：以調薪前本薪對級距", () => {
     const b = slip("2026-11", { baseSalary: 48000, salaryRaise: { prevBase: 36000, since: "2026-11" } });
     expect(b.insuredSalary).toMatchObject({ base: 36000, labor: 36300 });
+  });
+
+  it("調薪中跨年：當月本薪 30,900 已達最低工資 → 留空或申報 29,500 都用 30,900、扣 804", () => {
+    const raise = { baseSalary: 30900, salaryRaise: { prevBase: 29500, since: "2027-01" } };
+    for (const labor of [undefined, 29500]) {
+      const b = slip("2027-01", { ...raise, laborInsuredSalary: labor });
+      expect([b.insuredSalary?.labor, b.laborInsurance]).toEqual([30900, 804]);
+    }
+    expect(slip("2027-01", { baseSalary: 30900, salaryRaise: { prevBase: 28590, since: "2027-01" } }).insuredSalary?.labor).toBe(30900);
+  });
+
+  it("本薪加計入投保的津貼才達最低工資：也不得低於第 1 級；不計入投保的津貼不算", () => {
+    const allowance = (insurable: boolean): FixedAllowanceInput[] => [{ name: "職務津貼", amount: 2000, taxType: "taxable", insurable }];
+    const salary = { baseSalary: 29000, laborInsuredSalary: 28590 };
+    expect(slip("2027-01", salary, allowance(true)).insuredSalary?.labor).toBe(30900);
+    expect(slip("2027-01", salary, allowance(false)).insuredSalary?.labor).toBe(28590);
+    // 調薪中＋津貼：調薪前本薪＋津貼仍不到第 1 級，留空也套地板。
+    const raising = { baseSalary: 29000, salaryRaise: { prevBase: 27000, since: "2027-01" } };
+    expect(slip("2027-01", raising, allowance(true)).insuredSalary).toMatchObject({ base: 29000, labor: 30900 });
+  });
+
+  it("負數不是「不投保」：不扣並標記要修正", () => {
+    const b = slip("2026-11", { baseSalary: 42000, laborInsuredSalary: -1, healthInsuredSalary: 42000 });
+    expect(b.insuredSalary).toMatchObject({ labor: 0, employment: 0, laborSource: "invalid", healthSource: "declared" });
+    expect([b.laborInsurance, b.healthInsurance, b.insuredSalaryMissing]).toEqual([0, 651, true]);
+  });
+});
+
+describe("月中到職、離職", () => {
+  it.each([
+    // 月份、加保日、退保日、勞保計費日數、健保是否繳
+    ["2026-11", null, null, 30, true],
+    ["2026-11", "2020-01-01", null, 30, true],
+    ["2026-11", "2026-11-01", null, 30, true],
+    ["2026-02", "2026-02-01", null, 30, true],
+    ["2026-12", "2026-12-01", null, 30, true],
+    ["2026-11", "2026-11-16", null, 15, true],
+    ["2026-12", "2026-12-16", null, 15, true],
+    ["2026-12", "2026-12-30", null, 1, true],
+    ["2026-12", "2026-12-31", null, 1, true],
+    ["2026-02", "2026-02-28", null, 3, true],
+    ["2028-02", "2028-02-29", null, 2, true],
+    ["2026-11", null, "2026-11-15", 15, false],
+    ["2026-11", null, "2026-11-30", 30, true],
+    ["2026-12", null, "2026-12-30", 30, false],
+    ["2026-12", null, "2026-12-31", 30, true],
+    ["2026-02", null, "2026-02-28", 28, true],
+    ["2028-02", null, "2028-02-28", 28, false],
+    ["2028-02", null, "2028-02-29", 29, true],
+    ["2026-01", "2026-01-02", "2026-01-30", 29, false],
+    ["2026-02", "2026-02-08", "2026-02-27", 20, false],
+    ["2026-12", "2026-12-31", "2026-12-31", 1, true],
+    ["2026-11", "2026-11-10", "2026-12-05", 21, true],
+    ["2026-11", null, "2026-10-31", 0, false],
+    ["2026-11", "2026-12-01", null, 0, false],
+  ])("%s 加保 %s 退保 %s → 勞保 %i 日、健保 %s", (period, from, to, laborDays, healthCharged) => {
+    expect(insuranceCoverageFor(period, { from, to })).toEqual({ laborDays, healthCharged });
+  });
+
+  it("金額與勞保局分擔表的日數列一致（2026 年 29,500 級）", () => {
+    const v = statutoryTwFor("2026-11")!;
+    const insured = resolveInsuredSalaries({ baseSalary: 29500 }, 0, v);
+    const labor = (laborDays: number) => employeePremiums(insured, v, 0, { laborDays, healthCharged: true }).labor;
+    expect([1, 2, 5, 15, 28, 29, 30].map(labor)).toEqual([25, 49, 123, 369, 688, 713, 738]);
+  });
+
+  it("薪資單：明細標計費日數、本薪不受影響；離職當月免健保；已離職的人都不扣也不算缺資料", () => {
+    const hired = slip("2026-11", { baseSalary: 42000, insuredPeriod: { from: "2026-11-16" } });
+    expect([hired.base, hired.laborInsurance, hired.healthInsurance]).toEqual([42000, 525, 651]);
+    expect(hired.lines.map((l) => l.label)).toContain("勞保費(計費 15 日)");
+    expect(hired.insuredSalary).toMatchObject({ laborDays: 15, healthCharged: true });
+    const left = slip("2026-11", { baseSalary: 42000, nhiDependents: 2, insuredPeriod: { to: "2026-11-20" } });
+    expect([left.laborInsurance, left.healthInsurance]).toEqual([700, 0]);
+    for (const insuredPeriod of [{ to: "2026-10-31" }, { ended: true }]) {
+      const gone = slip("2026-11", { method: "hourly", hourlyWage: 200, insuredPeriod });
+      expect([gone.laborInsurance, gone.healthInsurance, gone.insuredSalaryMissing]).toEqual([0, 0, undefined]);
+    }
+    expect(slip("2026-11", { baseSalary: 42000 }).lines.map((l) => l.label)).toContain("勞保費");
   });
 });
 

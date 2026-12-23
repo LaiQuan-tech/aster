@@ -57,8 +57,9 @@ const createSchema = z.object({
 
 const completeSchema = z.object({
   completedPeriod: periodSchema.optional(),
-  laborInsuredSalary: amount.optional(),
-  healthInsuredSalary: amount.optional(),
+  // null＝系統自動對級距、0＝不在本公司投保；沒帶＝用標記調薪中時預填的新投保。
+  laborInsuredSalary: amount.nullable().optional(),
+  healthInsuredSalary: amount.nullable().optional(),
   pensionWage: z.number().int().positive().max(150_000).nullable().optional(),
 })
 
@@ -155,7 +156,8 @@ async function loadRaise(tenantId: string, employeeId: string, id: string): Prom
  * UI 提示（驗收建議 1、2）：
  *   • hourlyNegotiated：目前手填時薪 ≠ 本薪 ÷ 除數（議定時薪）→ 調薪中仍用手填值、完成時不覆蓋，請 HR 確認
  *   • pensionManual／suggestedPensionWage：目前勞退月提繳工資是手填 → 調薪完成表單預設帶入新本薪對應的建議級距
- *   • suggestedLaborInsured／suggestedHealthInsured：新本薪＋計入投保津貼對應的法定級距 → 調薪完成表單預設帶入
+ *   • suggestedLaborInsured／suggestedHealthInsured：調薪完成表單的預設投保薪資，維持原本的投保方式——
+ *     原值 0（不在本公司投保）→ 0；原值空白（系統自動對級距）→ null；有申報值 → 新本薪＋計入投保津貼對應的法定級距
  * 算不出來的項目回 null，不擋。
  */
 async function raiseHints(tenantId: string, employeeId: string, newBase: number | null) {
@@ -174,8 +176,9 @@ async function raiseHints(tenantId: string, employeeId: string, newBase: number 
       const fixed = (await loadFixedAllowancesByEmployee(tenantId, period, [employeeId])).get(employeeId) ?? []
       out.suggestedPensionWage = resolvePensionWage({ method: "monthly", baseSalary: newBase }, fixed, rules, period)?.wage ?? null
       const auto = insuredSalariesOf(rules, { method: "monthly", baseSalary: newBase }, fixed)?.insured
-      out.suggestedLaborInsured = auto?.labor ?? null
-      out.suggestedHealthInsured = auto?.health ?? null
+      const keep = (current: number | null, level: number | undefined) => (current === null || current === 0 ? current : (level ?? null))
+      out.suggestedLaborInsured = keep(num(s.labor_insured_salary), auto?.labor)
+      out.suggestedHealthInsured = keep(num(s.health_insured_salary), auto?.health)
     }
   } catch {
     /* 提示是輔助，失敗不擋 */
@@ -335,9 +338,11 @@ salaryRaisesRouter.post(
         return
       }
       await assertPeriodOpen(tenantId, monthsBetween(completedPeriod, current))
-      const labor = parsed.data.laborInsuredSalary ?? num(raise.new_labor_insured_salary)
-      const health = parsed.data.healthInsuredSalary ?? num(raise.new_health_insured_salary)
-      if (labor === null || health === null) {
+      const { laborInsuredSalary: laborInput, healthInsuredSalary: healthInput } = parsed.data
+      const labor = laborInput !== undefined ? laborInput : num(raise.new_labor_insured_salary)
+      const health = healthInput !== undefined ? healthInput : num(raise.new_health_insured_salary)
+      // 明確帶 null＝改由系統自動對級距；沒帶、標記時也沒預填 → 不猜，要求填。
+      if ((labor === null && laborInput === undefined) || (health === null && healthInput === undefined)) {
         res.status(400).json({ error: "insured_required", message: "調薪完成需填新勞保投保薪資與新健保投保金額" })
         return
       }
@@ -364,6 +369,14 @@ salaryRaisesRouter.post(
         p_note: `調薪完成（調薪中 ${raise.start_period} 起，${completedPeriod} 起套用新投保）`,
       })
       if (error) {
+        // 舊版函式不收 null（migration 0180 放寬）：函式一開始就擋下、什麼都沒寫。
+        if ((labor === null || health === null) && /insured_required/.test(error.message ?? "")) {
+          res.status(409).json({
+            error: "migration_required",
+            message: "投保薪資留空（系統自動）需要先套用資料庫更新（migration 0180）；這次沒有任何變更。套用前可改填投保薪資，或填 0（不在本公司投保）",
+          })
+          return
+        }
         const mapped = mapRaiseFnError(error, raise.start_period)
         if (mapped) {
           res.status(mapped.status).json(mapped.body)

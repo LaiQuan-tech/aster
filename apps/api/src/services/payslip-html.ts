@@ -21,6 +21,7 @@
  */
 
 import { adjustmentDisplayLabel } from "@hr/rules"
+import { insuranceDaysNote, partialInsuranceOf } from "../lib/insurance-days.js"
 
 /** 薪資單上的一筆一次性加減項（前期更正；引擎 PayslipAdjustmentLine 的子集，舊薪資單沒有）。 */
 export interface PayslipAdjustmentLike {
@@ -58,6 +59,8 @@ export interface PayslipBreakdownLike {
   /** hourlyLeavePay 裡「特休日出勤補足」的部分。 */
   ptoWorkTopUp?: number
   laborInsurance?: number
+  /** 法定勞健保的計算依據；這裡只用計費日數。 */
+  insuredSalary?: { laborDays?: number; healthCharged?: boolean }
   healthInsurance?: number
   pensionVoluntary?: number
   advance?: number
@@ -238,8 +241,8 @@ function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: strin
     {
       title: "應扣",
       rows: [
-        ["勞保自付", money(n(b.laborInsurance))],
-        ["健保自付", money(n(b.healthInsurance))],
+        [`勞保自付${insuranceDaysNote(partialInsuranceOf(b.insuredSalary)).labor}`, money(n(b.laborInsurance))],
+        [`健保自付${insuranceDaysNote(partialInsuranceOf(b.insuredSalary)).health}`, money(n(b.healthInsurance))],
         ["勞退自提", money(n(b.pensionVoluntary))],
         ["預支扣回", money(n(b.advance))],
         ["請假扣款", money(n(b.leaveDeduction))],

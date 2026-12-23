@@ -335,6 +335,11 @@ describe("出勤統計表 healthMismatch：薪資單／核准快照的健保 ≠
   it("核准快照（frozen 的試算）不一致 → 也提示", () => {
     expect(healthMismatchOf(data({ source: "preview", frozen: true, shown: 1244, live: 2488 }), true)).toEqual({ shown: 1244, live: 2488 })
   })
+  it("勞健保由公司負擔的人不提示", () => {
+    const d = data({ source: "payslip", shown: 0, live: 622 })
+    ;(d.money as { insuranceBorneByEmployer?: number }).insuranceBorneByEmployer = 1604
+    expect(healthMismatchOf(d, true)).toBeNull()
+  })
   it("一致、即時試算（未凍結）、看不到金額、算不出即時值 → null", () => {
     expect(healthMismatchOf(data({ source: "payslip", shown: 622, live: 622 }), true)).toBeNull()
     expect(healthMismatchOf(data({ source: "preview", shown: 622, live: 1244 }), true)).toBeNull()
@@ -354,6 +359,28 @@ describe("出勤統計表（loadStatementData → attendanceStatementOf）實際
     expect(attendanceStatementOf(data!, true).healthMismatch).toEqual({ shown: 622, live: 1244 })
     setOverride(EMP, 0)
     data = await loadStatementData(TENANT_ID, EMP, OCT, { includeMoney: true })
+    expect(attendanceStatementOf(data!, true).healthMismatch).toBeNull()
+  })
+
+  it("已定案：投保薪資只用薪資單當時記錄的，沒有記錄就不顯示；不拿現在的算法比對健保", async () => {
+    const slip = (breakdown: Row) => {
+      fake.db.payslips = [{ id: "p1", tenant_id: TENANT_ID, employee_id: EMP, period: OCT, status: "finalized", breakdown: { gross: 40000, healthInsurance: 622, ...breakdown } }]
+    }
+    setOverride(EMP, 1)
+    slip({})
+    let data = await loadStatementData(TENANT_ID, EMP, OCT, { includeMoney: true })
+    expect(data?.salary).toMatchObject({ laborInsuredSalary: null, liveHealthInsurance: null })
+    expect(attendanceStatementOf(data!, true).healthMismatch).toBeNull()
+    slip({ insuredSalary: { labor: 38200, health: 38200 } })
+    data = await loadStatementData(TENANT_ID, EMP, OCT, { includeMoney: true })
+    expect(data?.salary?.laborInsuredSalary).toBe(38200)
+  })
+
+  it("由公司負擔（員工功能設定）→ 沒有即時健保、不提示", async () => {
+    fake.db.employees.find((e) => e.id === EMP)!.features = { employerPaysInsurance: true }
+    fake.db.payslips = [{ id: "p1", tenant_id: TENANT_ID, employee_id: EMP, period: OCT, status: "draft", breakdown: { gross: 40000, healthInsurance: 0 } }]
+    const data = await loadStatementData(TENANT_ID, EMP, OCT, { includeMoney: true })
+    expect(data?.salary?.liveHealthInsurance ?? null).toBeNull()
     expect(attendanceStatementOf(data!, true).healthMismatch).toBeNull()
   })
 })

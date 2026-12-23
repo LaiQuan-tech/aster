@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCompleteBody, buildRaiseBody, defaultCompletePension, raisePeriodText, raiseSummary } from "../salary-raises";
+import { buildCompleteBody, buildRaiseBody, defaultCompleteInsured, defaultCompletePension, raisePeriodText, raiseSummary } from "../salary-raises";
 import { sheetMoneySections } from "../attendance-sheet-money";
 import type { SheetMoney } from "../attendance-sheets-api";
 
@@ -21,8 +21,8 @@ describe("buildRaiseBody", () => {
 });
 
 describe("buildCompleteBody", () => {
-  it("勞保／健保必填；勞退留空不帶", () => {
-    expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "", health: "48200", pension: "" }).ok).toBe(false);
+  it("勞保／健保留空＝系統自動（null）；勞退留空不帶", () => {
+    expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "", health: "", pension: "" })).toEqual({ ok: true, body: { completedPeriod: "2030-07", laborInsuredSalary: null, healthInsuredSalary: null } });
     expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "-1", health: "48200", pension: "" }).ok).toBe(false);
     expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "0", health: "0", pension: "" })).toMatchObject({ ok: true, body: { laborInsuredSalary: 0, healthInsuredSalary: 0 } });
     expect(buildCompleteBody({ completedPeriod: "2030-7", labor: "48200", health: "48200", pension: "" }).ok).toBe(false);
@@ -30,6 +30,17 @@ describe("buildCompleteBody", () => {
       ok: true,
       body: { completedPeriod: "2030-07", laborInsuredSalary: 48200, healthInsuredSalary: 48200 },
     });
+  });
+});
+
+describe("defaultCompleteInsured", () => {
+  it("維持原本的投保方式：0 仍是 0、自動留空、有申報值帶建議級距；標記時填過的優先", () => {
+    expect(defaultCompleteInsured(null, 0, 45800)).toBe("0"); // 舊 API 會回建議 45,800，也不能帶
+    expect(defaultCompleteInsured(null, 0, 0)).toBe("0");
+    expect(defaultCompleteInsured(null, null, null)).toBe("");
+    expect(defaultCompleteInsured(null, 36300, 45800)).toBe("45800");
+    expect(defaultCompleteInsured(null, 36300, null)).toBe("36300");
+    expect(defaultCompleteInsured(0, 36300, 45800)).toBe("0");
   });
 });
 

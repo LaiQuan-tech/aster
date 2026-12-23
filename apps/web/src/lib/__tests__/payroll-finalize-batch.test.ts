@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINALIZE_CONCURRENCY, finalizePayslipsBatch } from "../payroll-finalize-batch";
+import { FINALIZE_CONCURRENCY, finalizeBatchWithConfirm, finalizePayslipsBatch, finalizeWithConfirm } from "../payroll-finalize-batch";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -78,5 +78,43 @@ describe("finalizePayslipsBatch", () => {
     const t = fakeServer();
     expect(await finalizePayslipsBatch([], t.finalize)).toEqual({ succeeded: [], failed: [] });
     expect(t.calls).toEqual([]);
+  });
+});
+
+describe("和月表核准時金額不同（409 approved_amount_changed）", () => {
+  const diff = { employeeId: "e1", approvedNet: 42000, currentNet: 40299, items: [{ label: "勞保", approved: 0, current: 1050 }, { label: "實發", approved: 42000, current: 40299 }] };
+  const nameOf = (id: string) => `測試${id}`;
+  function server() {
+    const calls: Array<[string, boolean]> = [];
+    const finalize = async (id: string, opts?: { confirmApprovedDiff?: boolean }) => {
+      calls.push([id, opts?.confirmApprovedDiff === true]);
+      if (id === "stale") throw Object.assign(new Error("[409] payslip_outdated"), { code: "payslip_outdated" });
+      if (id === "changed" && !opts?.confirmApprovedDiff) throw Object.assign(new Error("[409]"), { code: "approved_amount_changed", body: { differences: [diff] } });
+    };
+    return { calls, finalize };
+  }
+
+  it("全部定案：列出誰、核准時、現在；確認後只重送那幾張", async () => {
+    const s = server();
+    let text = "";
+    const r = await finalizeBatchWithConfirm(["ok", "changed", "stale"], s.finalize, nameOf, (t) => ((text = t), true));
+    expect(text).toContain("測試e1：實發 核准時 42,000、現在 40,299（勞保 0→1,050）");
+    expect(r.succeeded).toEqual(["ok", "changed"]);
+    expect(r.failed.map((f) => f.id)).toEqual(["stale"]);
+    expect(s.calls.filter(([, c]) => c)).toEqual([["changed", true]]);
+  });
+
+  it("不確認 → 不重送、留在失敗清單；沒有差異就不問", async () => {
+    const s = server();
+    const r = await finalizeBatchWithConfirm(["changed"], s.finalize, nameOf, () => false);
+    expect(r.failed.map((f) => f.id)).toEqual(["changed"]);
+    expect(s.calls).toHaveLength(1);
+    await finalizeBatchWithConfirm(["ok", "stale"], s.finalize, nameOf, () => { throw new Error("不該問"); });
+  });
+
+  it("單張：確認才定案；其他錯誤照丟", async () => {
+    expect(await finalizeWithConfirm("changed", server().finalize, nameOf, () => true)).toBe(true);
+    expect(await finalizeWithConfirm("changed", server().finalize, nameOf, () => false)).toBe(false);
+    await expect(finalizeWithConfirm("stale", server().finalize, nameOf, () => true)).rejects.toThrow("payslip_outdated");
   });
 });

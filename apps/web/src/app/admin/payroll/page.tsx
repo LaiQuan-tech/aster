@@ -50,7 +50,8 @@ import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
 import { currentMonthTaipei } from "@/lib/current-month";
 import { makeEmpNameLookup, sortByEmpName } from "@/lib/payroll-emp-name";
-import { finalizePayslipsBatch } from "@/lib/payroll-finalize-batch";
+import { finalizeBatchWithConfirm, finalizeWithConfirm } from "@/lib/payroll-finalize-batch";
+import { autoInsuredText } from "@/lib/payroll-insurance";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -212,8 +213,9 @@ export default function PayrollMonthPage() {
             ? `；算不出勞退提繳工資（雇主提撥與自提為 0，請到員工內頁的「薪資」分頁手填）：${missingPension.map((id) => empName(id)).join("、")}`
             : "") +
           (missingInsured.length > 0
-            ? `；算不出勞健保投保薪資（本期沒扣，請到員工內頁的「薪資」分頁填投保薪資或約定每週工時）：${missingInsured.map((id) => empName(id)).join("、")}`
+            ? `；算不出勞健保投保薪資（本期沒扣，請到員工內頁的「薪資」分頁填投保薪資或約定每週工時；投保薪資是負數也要改正）：${missingInsured.map((id) => empName(id)).join("、")}`
             : "") +
+          autoInsuredText(result.autoInsuredSalary, empName) +
           (statutoryWarnings.length > 0 ? `；勞健保法定數值：${statutoryWarnings.join("；")}` : "") +
           (insuredReview.length > 0
             ? `；請確認投保級距（底薪＋計入投保的固定津貼高於勞保級距）：${insuredReview
@@ -238,9 +240,11 @@ export default function PayrollMonthPage() {
     setBusy(true);
     try {
       // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
-      const { succeeded, failed } = await finalizePayslipsBatch(
+      const { succeeded, failed } = await finalizeBatchWithConfirm(
         drafts.map((p) => p.id),
         finalizePayslip,
+        empName,
+        (text) => confirm(text),
       );
       // 已定案成功的那幾張要看得到：先重新載入，再顯示失敗訊息（帶上是哪幾位；例如 409 adjustments_stale＝加減項有異動，
       // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。
@@ -296,14 +300,13 @@ export default function PayrollMonthPage() {
   const finalizeOne = useCallback(async (id: string) => {
     setBusy(true);
     try {
-      await finalizePayslip(id);
-      afterChange();
+      if (await finalizeWithConfirm(id, finalizePayslip, empName, (text) => confirm(text))) afterChange();
     } catch (err) {
       setError(apiErrorMessage(err, "定案失敗"));
     } finally {
       setBusy(false);
     }
-  }, [afterChange]);
+  }, [afterChange, empName]);
 
   const sendOne = useCallback(async (p: PayslipRow) => {
     setBusy(true);

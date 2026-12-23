@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/money";
 import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
 import type { PayslipSendFields } from "@/lib/cash-payouts-api";
+import { payslipInsuranceNote } from "@/lib/payroll-insurance";
 import { adjustmentDisplayOf, adjustmentPrintRows, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
 import {
   hourlyRateText,
@@ -158,8 +159,8 @@ ${fixedTaxableRows}
 ${adjustmentPrintRows(b, "earning", { money, esc })}
 <tr class="sum"><td>應發合計</td><td style="text-align:right">${money(n(p.gross))}</td></tr></table>
 <h2>應扣</h2><table>
-<tr><td>勞保自付</td><td style="text-align:right">${money(n(b.laborInsurance))}</td></tr>
-<tr><td>健保自付</td><td style="text-align:right">${money(n(b.healthInsurance))}</td></tr>
+<tr><td>勞保自付${payslipInsuranceNote(b.insuredSalary).labor}</td><td style="text-align:right">${money(n(b.laborInsurance))}</td></tr>
+<tr><td>健保自付${payslipInsuranceNote(b.insuredSalary).health}</td><td style="text-align:right">${money(n(b.healthInsurance))}</td></tr>
 <tr><td>勞退自提</td><td style="text-align:right">${money(n(b.pensionVoluntary))}</td></tr>
 <tr><td>預支扣回</td><td style="text-align:right">${money(n(b.advance))}</td></tr>
 <tr><td>請假扣款</td><td style="text-align:right">${money(n(b.leaveDeduction))}</td></tr>
@@ -373,8 +374,8 @@ export function PayslipLedgerRow({
         <td className="py-2 pr-3 text-right">{money(n(b.fixedAllowancesTaxable))}</td>
         {showAdjustmentEarnings && <td className="py-2 pr-3 text-right">{money(n(b.adjustmentEarnings))}</td>}
         <td className="py-2 pr-3 text-right font-medium">{money(n(p.gross))}</td>
-        <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.laborInsurance))}</td>
-        <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.healthInsurance))}</td>
+        <td className="py-2 pr-3 text-right text-rose-700" title={payslipInsuranceNote(b.insuredSalary).labor || undefined}>{money(n(b.laborInsurance))}</td>
+        <td className="py-2 pr-3 text-right text-rose-700" title={payslipInsuranceNote(b.insuredSalary).health || undefined}>{money(n(b.healthInsurance))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.pensionVoluntary))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.advance))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.leaveDeduction))}</td>

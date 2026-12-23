@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
-import { parseRuleConfig } from "@hr/rules"
+import { STATUTORY_TW_FIRST_PERIOD, parseRuleConfig, type RuleConfig } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
@@ -12,7 +12,7 @@ import {
 } from "../services/payroll-inputs.js"
 import { writeAuditLog } from "../services/audit.js"
 import { insertRuleConfigVersion } from "../services/rule-config-version.js"
-import { forgetRuleConfigRows } from "../services/payroll-inputs.js"
+import { forgetRuleConfigRows, loadStoredRuleConfigFor } from "../services/payroll-inputs.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 
 export const ruleConfigRouter = Router()
@@ -46,6 +46,24 @@ function isValidCalendarDate(input: string): boolean {
   const [y, m, d] = input.split("-").map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d))
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
+/**
+ * 生效日早於 2026-01 的版本會套用到「還用租戶費率」的舊月份，而畫面存檔不送勞健保費率與勞退分級表（2026-01 起由系統帶入）
+ * → 沿用那個月份原本的設定，否則舊月份重算會變成不扣保費。有自己送公司費率的不覆蓋；法定標記不是公司設定，不存。
+ */
+async function keepOldMonthRates(tenantId: string, config: RuleConfig, effectiveFrom: string): Promise<RuleConfig> {
+  const period = effectiveFrom.slice(0, 7)
+  if (period >= STATUTORY_TW_FIRST_PERIOD) return config
+  const { rules: old } = await loadStoredRuleConfigFor(tenantId, period)
+  const { insurance: sent, ...rest } = config
+  const insurance = sent && !sent.statutory ? sent : old.insurance
+  const wageBrackets = config.pension?.wageBrackets ?? old.pension?.wageBrackets
+  return {
+    ...rest,
+    ...(insurance ? { insurance } : {}),
+    ...(wageBrackets ? { pension: { ...config.pension, wageBrackets } } : {}),
+  } as RuleConfig
 }
 
 /** GET /rule-config/versions 的一列。`summary` 目前 schema 無對應欄位，故不回。 */
@@ -204,7 +222,7 @@ ruleConfigRouter.put(
     const ruleInput: unknown = isPlainBody ? ruleBody : req.body
 
     // Validate via the engine's own parser — this is the load-bearing guard.
-    let config
+    let config: RuleConfig
     try {
       config = parseRuleConfig(ruleInput)
     } catch (err) {
@@ -223,6 +241,7 @@ ruleConfigRouter.put(
     }
 
     try {
+      config = await keepOldMonthRates(tenantId, config, resolvedEffectiveFrom)
       // nextVersion 取這個租戶「所有版本」（不篩 active）的最大值＋1。C4 之後
       // active 只代表「最後存的那版」，跟「現在生效的那版」在生效日之前必然
       // 不同——若還用 active 篩，一旦曾經發生過下面 insert 失敗、active 被清空
