@@ -96,6 +96,11 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
       {source.overdue && source.status !== "failed" && (
         <p className="mt-2 text-sm text-red-700">太久沒有成功檢查，目前無法確認有沒有變動；上次成功檢查：{taipeiTime(source.lastSuccessAt)}</p>
       )}
+      {source.awaitedYear && (
+        <p className="mt-2 text-sm text-amber-700">
+          官網還找不到 {source.awaitedYear - 1911} 年度的表，可能尚未公布，也可能換了頁面，請人工確認。
+        </p>
+      )}
       {source.effectiveNote && <p className="mt-2 text-sm text-amber-700">{source.effectiveNote}</p>}
       {(source.group === "gazette" || source.group === "dot") && source.latestItems.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm text-gray-600">

@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "../../lib/supabase.js"
 import { logger } from "../../lib/logger.js"
 import { CRON_RUN_ID, isDailySeason, lawWatchReady, taipeiDate, type SourceRow } from "./run.js"
+import type { LawSnapshot } from "./parse.js"
 import { LAW_SOURCES, type LawSource } from "./sources.js"
 
 /**
@@ -14,6 +15,9 @@ export const OVERDUE_WEEKLY_DAYS = 10
 /** 排程每天都會跑（沒有到期來源的日子也會留下執行時間）。 */
 export const CRON_STALE_DAYS = 3
 const NOTICE_TTL_MS = 10 * 60_000
+/** 首頁最多等這麼久；逾時就先不顯示，1 分鐘後再試。 */
+export const NOTICE_TIMEOUT_MS = 1_500
+const NOTICE_RETRY_MS = 60_000
 
 type Freshness = Pick<SourceRow, "last_success_at" | "created_at">
 
@@ -29,6 +33,14 @@ export function isOverdue(row: Freshness | undefined, source: Pick<LawSource, "c
     source.cadence === "daily" ||
     (source.cadence !== "weekly" && isDailySeason(taipeiDate(now)) && isDailySeason(taipeiDate(new Date(now.getTime() - OVERDUE_DAILY_DAYS * DAY))))
   return olderThan(row.last_success_at ?? row.created_at, daily ? OVERDUE_DAILY_DAYS : OVERDUE_WEEKLY_DAYS, now)
+}
+
+/** 每年出新表的來源：應該已經公布、清單裡卻還沒有的西元年度；沒有就 null。12/20 起看次年度，其餘看當年度。 */
+export function awaitedYear(source: Pick<LawSource, "yearly">, snapshot: LawSnapshot | null | undefined, now: Date): number | null {
+  if (!source.yearly || snapshot?.mode !== "additive") return null
+  const today = taipeiDate(now)
+  const year = Number(today.slice(0, 4)) + (today.slice(5) >= "12-20" ? 1 : 0)
+  return snapshot.items.some((i) => Number(source.yearly!.exec(i.title)?.[1]) + 1911 === year) ? null : year
 }
 
 export interface CronStatus {
@@ -54,27 +66,47 @@ async function buildNotice(now: Date): Promise<string | null> {
   const rows = new Map(((data ?? []) as Array<Freshness & { id: string }>).map((r) => [r.id, r]))
   const cron = await cronStatus(rows.values(), now)
   const overdue = LAW_SOURCES.filter((s) => isOverdue(rows.get(s.key), s, now)).length
-  if (rows.size > 0 && overdue === 0 && !cron.stale) return null
+  // 從沒執行過就直接提示，不等 3 天：密鑰沒設時排程永遠不會來。
+  if (cron.lastRunAt && overdue === 0 && !cron.stale) return null
   const parts = [
-    !cron.enabled ? `法規自動檢查已關閉${rows.size === 0 ? "、尚未檢查過" : ""}` : rows.size === 0 ? "法規自動檢查尚未執行過" : cron.stale ? "法規自動檢查已停擺" : null,
+    !cron.enabled ? `法規自動檢查已關閉${rows.size === 0 ? "、尚未檢查過" : ""}` : !cron.lastRunAt ? "法規自動檢查尚未執行過" : cron.stale ? "法規自動檢查已停擺" : null,
     overdue > 0 ? `${overdue} 個法規來源逾期未檢查` : null,
   ]
-  return `${parts.filter(Boolean).join("，")}，目前無法確認法規有沒有變動`
+  const tail = rows.size === 0 || overdue > 0 ? "目前無法確認法規有沒有變動" : "請確認排程設定"
+  return `${parts.filter(Boolean).join("，")}，${tail}`
 }
 
-let cached: { at: number; text: string | null } | null = null
+let cached: { until: number; text: string | null } | null = null
 export function resetLawWatchNoticeCache(): void {
   cached = null
 }
 
-/** 後台首頁用的一句提示；正常回 null。每個執行個體 10 分鐘才查一次資料庫，查不到只記 log、不影響首頁。 */
-export async function lawWatchNotice(now: Date = new Date()): Promise<string | null> {
-  if (cached && Math.abs(now.getTime() - cached.at) < NOTICE_TTL_MS) return cached.text
+/**
+ * 後台首頁用的一句提示；正常回 null。每個執行個體 10 分鐘才查一次資料庫。
+ * 查不到只記 log、太慢（超過 timeoutMs）就先不顯示，都不影響首頁。
+ */
+export async function lawWatchNotice(now: Date = new Date(), timeoutMs: number = NOTICE_TIMEOUT_MS): Promise<string | null> {
+  const at = now.getTime()
+  if (cached && at < cached.until) return cached.text
+  const query = buildNotice(now).then(
+    (text) => (cached = { until: at + NOTICE_TTL_MS, text }).text,
+    (err: unknown) => {
+      logger.warn({ err }, "law watch: 首頁逾期檢查失敗")
+      return (cached = { until: at + NOTICE_RETRY_MS, text: cached?.text ?? null }).text
+    },
+  )
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      // 先記成「沒有」，接下來一分鐘的首頁都不必再等；查詢若之後完成會覆蓋。
+      cached = { until: at + NOTICE_RETRY_MS, text: null }
+      logger.warn({ timeoutMs }, "law watch: 首頁逾期檢查逾時，先不顯示")
+      resolve(null)
+    }, timeoutMs)
+  })
   try {
-    cached = { at: now.getTime(), text: await buildNotice(now) }
-  } catch (err) {
-    logger.warn({ err }, "law watch: 首頁逾期檢查失敗")
-    cached = { at: now.getTime(), text: cached?.text ?? null }
+    return await Promise.race([query, timeout])
+  } finally {
+    clearTimeout(timer)
   }
-  return cached.text
 }

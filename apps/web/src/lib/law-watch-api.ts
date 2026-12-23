@@ -22,6 +22,8 @@ export interface LawWatchSource {
   status: "never" | "ok" | "failed";
   /** 太久沒有成功檢查（每天查的超過 3 天、每週查的超過 10 天；時間不足被延後的也算）。 */
   overdue: boolean;
+  /** 每年出新表的來源：應該已公布、官網清單卻還找不到的西元年度；沒有＝null。 */
+  awaitedYear: number | null;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
   amendedOn: string | null;
@@ -79,9 +81,10 @@ export const lawWatchError = (err: unknown) => apiErrorMessage(err, "操作失�
 export type LawTone = "gray" | "green" | "amber" | "red";
 
 /** 來源狀態 Pill：失敗、逾期優先於「有待處理變動」，因為這兩種代表目前無法確認有沒有變動。 */
-export function sourceStatus(s: Pick<LawWatchSource, "status" | "overdue" | "openChanges" | "consecutiveFailures">): { text: string; tone: LawTone } {
+export function sourceStatus(s: Pick<LawWatchSource, "status" | "overdue" | "awaitedYear" | "openChanges" | "consecutiveFailures">): { text: string; tone: LawTone } {
   if (s.status === "failed") return { text: s.consecutiveFailures > 1 ? `檢查失敗（連續 ${s.consecutiveFailures} 次）` : "檢查失敗", tone: "red" };
   if (s.overdue) return { text: "逾期未檢查", tone: "red" };
+  if (s.awaitedYear) return { text: "待確認", tone: "amber" };
   if (s.openChanges > 0) return { text: `${s.openChanges} 筆變動待處理`, tone: "amber" };
   if (s.status === "never") return { text: "尚未檢查", tone: "gray" };
   return { text: "無待處理變動", tone: "green" };

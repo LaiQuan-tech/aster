@@ -185,26 +185,30 @@ const WAGE_FIRST_ROC_YEAR = 67
 function parseMinimumWage(html: string, source: LawSource): ListSnapshot {
   const at = html.indexOf('<section class="cp">')
   if (at < 0) throw new LawParseError("找不到內文區塊")
-  // 每個段落（或段落內的 ♦、句號後的「民國」）算一則。
+  // 每個段落（或段落內的 ♦、句號後接日期）算一則；「116.10.15」「116/10/15」先統一成年月日。
   const section = html.slice(at, html.indexOf("</section>", at)).replace(/<(?:p|li|br|div|tr|h\d)\b[^>]*>/gi, "♦")
-  const lines = compact(section).split(/[♦◆]|(?<=。)(?=民國)/)
+  const lines = compact(section)
+    .replace(/(?<![\d.])(\d{2,3})([./-])(\d{1,2})\2(\d{1,2})(?![\d.])日?/g, "$1年$3月$4日")
+    .split(/[♦◆]|(?<=。)(?=(?:中華)?民國|\d{2,4}年)/)
   const items = new Map<string, LawItem>()
   let candidates = 0
   for (const line of lines) {
-    const year = /(\d{2,3})年\d/.exec(line)?.[1]
-    if (!year || Number(year) < WAGE_FIRST_ROC_YEAR || !/(?:最低|基本)工資/.test(line) || !/\d元/.test(line)) continue
+    // 提到工資又有數字的都算候選；只有寫明民國 67 年以前的沿革文字除外。讀不懂的會讓筆數對不上＝失敗。
+    if (!/工資/.test(line) || !/\d|[一二三四五六七八九十百千萬]+元/.test(line)) continue
+    const year = /^\D*民國(\d{1,3})年/.exec(line)?.[1]
+    if (year && Number(year) < WAGE_FIRST_ROC_YEAR) continue
     candidates++
-    const m = /民國(\d+)年(\d+)月(\d+)日(?:發布|公告)[,，]?自(?:民國)?(?:(\d+)年)?(\d+)月(\d+)日起?(?:實施|生效|施行|適用)/.exec(line)
+    const m = /(?:(?:中華)?民國)?(?<!\d)(\d{2,3})年(\d+)月(\d+)日(?:發布|公告)[,，]?自(?:民國)?(?:(\d+)年)?(\d+)月(\d+)日起?(?:實施|生效|施行|適用)/.exec(line)
     // 每個金額都要看得懂是月薪、日薪或時薪，否則整頁記失敗。
     const read = line.match(/每(?:月|日|小時)(?:(?:最低|基本)工資)?(?:調整)?為?[\d,.]+元/g)?.length ?? 0
-    const amount = read > 0 && read === line.match(/\d元/g)!.length
+    const amount = read > 0 && read === line.match(/元/g)!.length
     const date = m && rocDate(m[1]!, m[2]!, m[3]!)
     const effectiveFrom = m && rocDate(m[4] ?? m[1]!, m[5]!, m[6]!)
     if (!m || !amount || !date || !effectiveFrom) continue
     // 以發布日＋實施日辨識同一則公告；文字小修不會變成新的一則。
     let id = `${date}|${effectiveFrom}`
     for (let n = 2; items.has(id); n++) id = `${date}|${effectiveFrom}|${n}`
-    items.set(id, { id, title: line.slice(line.indexOf("民國")).slice(0, MAX_TITLE), date, effectiveFrom, url: source.url })
+    items.set(id, { id, title: line.slice(m.index).slice(0, MAX_TITLE), date, effectiveFrom, url: source.url })
   }
   if (items.size === 0) throw new LawParseError("找不到最低工資公告文字")
   assertCount(items.size, candidates, "最低工資公告")
@@ -239,22 +243,25 @@ function parseGazette(html: string, include: RegExp[]): ListSnapshot {
   return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
 }
 
-/** 財政部賦稅署「重要公告」分類清單（每頁 10 筆，新到舊）。 */
+/** 財政部賦稅署「重要措施及公告」站內搜尋結果（每頁 10 筆，新到舊）；有些公告直接連到行政院公報。 */
 function parseDotList(html: string, include: RegExp): ListSnapshot {
   const total = /共\s*\d+\s*頁[,，]\s*(\d+)\s*筆資料/.exec(plainText(html))?.[1]
   if (!total) throw new LawParseError("找不到公告筆數")
   const rows = html.split('<td data-title="序號：">').slice(1)
   const items: LawItem[] = []
   for (const row of rows) {
-    const tag = anchors(row).find((a) => /[?&]cntId=[0-9a-f]{32}/.test(a))
-    const id = tag && /cntId=([0-9a-f]{32})/.exec(tag)?.[1]
-    const text = title(decodeEntities((tag && attr(tag, "title")) ?? ""))
+    const tag = anchors(row).find((a) => /[?&](?:cntId=[0-9a-f]{32}|metaid=\d+)/.test(a))
+    const id = tag && /[?&](?:cntId|metaid)=([0-9a-f]+)/.exec(tag)?.[1]
+    const text = title(decodeEntities((tag && attr(tag, "title")) ?? "")).replace(/\(另開視窗\)$/, "")
     const d = /data-title="發布日期：">\s*<span>\s*(\d+)-(\d+)-(\d+)/.exec(row)
     const date = d && rocDate(d[1]!, d[2]!, d[3]!)
     if (!id || !text || !date) throw new LawParseError("公告清單格式改變")
-    items.push({ id, title: text, date, url: `https://www.dot.gov.tw/singlehtml/06afbfc0e60e4ccb88f3f7f956aaacc7?cntId=${id}` })
+    const url = tag.includes("cntId=") ? `https://www.dot.gov.tw/singlehtml/ch_313?cntId=${id}` : `https://gazette.nat.gov.tw/egFront/detail.do?metaid=${id}`
+    items.push({ id, title: text, date, url })
   }
-  if (!items.some((i) => include.test(i.title))) throw new LawParseError("找不到預期的公告")
+  if (items.length === 0) throw new LawParseError("找不到預期的公告")
+  // 搜尋條件失效會回全部公告，新表可能被擠到第 2 頁：寧可記失敗。
+  if (!items.every((i) => include.test(i.title))) throw new LawParseError("站內搜尋沒有生效，列出了不相關的公告")
   assertCount(rows.length, Math.min(PAGE_SIZE, Number(total)), "公告")
   return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
 }
