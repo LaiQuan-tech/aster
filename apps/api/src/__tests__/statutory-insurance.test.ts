@@ -17,7 +17,7 @@ import { ruleConfigRouter } from "../routes/rule-config.js"
 import { salaryRouter } from "../routes/salary.js"
 import { buildPayrollInputs, computeFromInputs, forgetRuleConfigRows, loadRuleConfigFor } from "../services/payroll-inputs.js"
 import { insuredSalariesOf } from "../services/insured-salary.js"
-import { approvedAmountDiffOf } from "../services/payslip-finalize-checks.js"
+import { approvedAmountDiffOf, payslipInputsRef } from "../services/payslip-finalize-checks.js"
 import { renderPayslipHtml } from "../services/payslip-html.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -411,5 +411,17 @@ describe("PUT /rule-config：2025 年以前的月份保留既有費率", () => {
     expect(newest().insurance).toEqual(mine)
     await put("2026-01-01")
     expect(newest().insurance).toBeUndefined()
+  })
+})
+
+describe("草稿輸入摘要", () => {
+  it("小數加總的浮點尾數不同 → 摘要相同；差一分錢 → 不同", () => {
+    const ref = (expenses: number, advance: number) =>
+      payslipInputsRef({ period: "2026-11", rules: DEFAULT_RULE_CONFIG, salary: { baseSalary: 42000, advance }, fixedAllowances: [], allowances: 0, expenses })
+    const a = ref(0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1)
+    expect(0.1 + 0.2 + 0.3).not.toBe(0.3 + 0.2 + 0.1)
+    expect(ref(0.3 + 0.2 + 0.1, 0.1 + 0.2 + 0.3)).toEqual(a)
+    expect(ref(0.61, 0.6).allowances).not.toBe(a.allowances)
+    expect(ref(0.6, 0.61).salary).not.toBe(a.salary)
   })
 })

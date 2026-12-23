@@ -34,6 +34,14 @@ const REASONS: Array<[keyof PayslipInputsRef, string]> = [
   ["coverage", "員工的到職日或離職日有異動，勞健保或勞退計費日數不同"],
 ]
 
+/** 金額加總的浮點尾數會隨資料列順序不同（0.1＋0.2＋0.3），取摘要前先去掉，否則沒改東西也會被當成過期。 */
+function dropFloatNoise(v: unknown): unknown {
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : v
+  if (Array.isArray(v)) return v.map(dropFloatNoise)
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dropFloatNoise(x)]))
+  return v
+}
+
 /** 純函式。salary＝已套用員工個人設定、直接交給引擎的那一份；rules＝引擎實際用的規則。 */
 export function payslipInputsRef(i: {
   period: string
@@ -44,9 +52,9 @@ export function payslipInputsRef(i: {
   allowances: number
   expenses: number
 }): PayslipInputsRef {
-  const hash = (v: unknown) => sha256Hex(stableStringify(v)).slice(0, 16)
+  const hash = (v: unknown) => sha256Hex(stableStringify(dropFloatNoise(v))).slice(0, 16)
   const { insuredPeriod, ...salary } = i.salary
-  const fixed = i.fixedAllowances.map((f) => stableStringify(f)).sort()
+  const fixed = i.fixedAllowances.map((f) => stableStringify(dropFloatNoise(f))).sort()
   return {
     rules: hash(i.rules),
     salary: hash(salary),

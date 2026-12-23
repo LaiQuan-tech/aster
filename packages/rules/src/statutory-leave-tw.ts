@@ -845,6 +845,7 @@ export function sameBirth(a: string, b: string): "same" | "unsure" | "different"
  * 婚假、陪產假的請假期限（只提示，由簽核人決定）：有請假日超過期限 → 說明；沒有問題或不適用 → null。
  *   • 婚假：結婚登記日前 10 日起 3 個月內；雇主同意可延至 1 年。
  *   • 陪產：分娩日與前後合計 15 日（2027-01-01 起 60 日）；分娩日以前可能是陪產檢，不檢查。
+ *     過渡：2027-01-01 時 15 日已經過完的（2026-12-17 以前分娩）不適用 60 日 https://www.mol.gov.tw/1607/28162/28166/90735/102471/
  */
 export function leaveDeadlineNotice(kind: StatutoryLeaveKind, eventDate: string | null | undefined, dates: readonly string[]): string | null {
   if ((kind !== "marriage" && kind !== "paternity") || dates.length === 0) return null;
@@ -862,7 +863,7 @@ export function leaveDeadlineNotice(kind: StatutoryLeaveKind, eventDate: string 
       : `婚假已超過結婚登記日 ${eventDate} 起 1 年的最長期限，這張單請到 ${last}。`;
   }
   for (const d of sorted) {
-    const window = d >= GENDER_LAW_2027_FROM ? 60 : 15;
+    const window = d >= GENDER_LAW_2027_FROM && addDaysKey(eventDate, 14) >= GENDER_LAW_2027_FROM ? 60 : 15;
     if (d > addDaysKey(eventDate, window - 1)) {
       return `陪產假應在分娩日與前後合計 ${window} 日內請，這張單有 ${d} 的假，已超過（填的預產期或分娩日是 ${eventDate}）。`;
     }

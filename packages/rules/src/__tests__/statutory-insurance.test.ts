@@ -310,11 +310,20 @@ describe("勞退提繳日數", () => {
     expect(slip("2025-11", { ...s, insuredPeriod: { from: "2025-11-16" } })).toEqual(slip("2025-11", s));
   });
 
-  it("日薪制用當月實際工資：先還原整月再對級距、按日計，不折兩次", () => {
+  it("日薪制月中到職：日薪 × 30 對級距、按日計，不受當月出勤天數影響", () => {
     const day = (n: number) => ({ date: `2026-11-${n}`, dayType: "workday" as const, workedMinutes: 480, lateMinutes: 0, earlyLeaveMinutes: 0, overtimeMinutes: 0, nightMinutes: 0 });
     const b = computePayslip([16, 17, 18, 19, 20, 23, 24, 25, 26, 27].map(day) as never, { method: "by_attendance_days", dailyWage: 1500, hourlyWage: 187.5, insuredPeriod: { from: "2026-11-16" } }, withStatutoryInsurance(base, "2026-11"), 0, 0, [], { period: "2026-11" });
-    // 本俸 15,000 ÷ 15 日 × 30 ＝ 30,000 → 級距 30,300；30,300 × 6% × 15/30 ＝ 909
-    expect(b).toMatchObject({ base: 15000, pensionWage: 30300, pensionDays: 15, employerPension: 909 });
+    // 日薪 1,500 × 30 ＝ 45,000 → 級距 45,800；45,800 × 6% × 15/30 ＝ 1,374
+    expect(b).toMatchObject({ base: 15000, pensionWage: 45800, pensionDays: 15, employerPension: 1374 });
+    const late = computePayslip([30, 31].map((n) => ({ ...day(n), date: `2026-12-${n}` })) as never, { method: "by_attendance_days", dailyWage: 1500, hourlyWage: 187.5, insuredPeriod: { from: "2026-12-30" } }, withStatutoryInsurance(base, "2026-12"), 0, 0, [], { period: "2026-12" });
+    expect(late).toMatchObject({ pensionWage: 45800, pensionDays: 1, employerPension: 92 });
+  });
+
+  it("時薪制月中到職：依約定週時數換算整月", () => {
+    const day = (n: number) => ({ date: `2026-11-${n}`, dayType: "workday" as const, workedMinutes: 480, lateMinutes: 0, earlyLeaveMinutes: 0, overtimeMinutes: 0, nightMinutes: 0 });
+    const b = computePayslip([26, 27].map(day) as never, { method: "hourly", hourlyWage: 200, agreedHoursPerWeek: 20, insuredPeriod: { from: "2026-11-26" } }, withStatutoryInsurance(base, "2026-11"), 0, 0, [], { period: "2026-11" });
+    // 200 × 20 × 52 ÷ 12 ＝ 17,333 → 級距 17,880；× 6% × 5/30 ＝ 178.8
+    expect(b).toMatchObject({ pensionWage: 17880, pensionDays: 5, employerPension: 179 });
   });
 });
 

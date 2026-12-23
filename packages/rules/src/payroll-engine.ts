@@ -77,7 +77,7 @@ import {
   type OvertimeWhen,
   type RuleConfig,
 } from "./rules-schema.js";
-import { employeePremiums, insuranceCoverageFor, pensionDaysFor, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
+import { employeePremiums, insuranceCoverageFor, insuredBaseFor, pensionDaysFor, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
 import {
   overtimeWhenFor,
   type AttendanceDay,
@@ -930,10 +930,13 @@ export function computePayslip(
   const pensionNewSystem = salary.pensionNewSystem !== false;
   // 提繳日數 (薪資月份 2026-01 起才按日;更早維持整月):到職日起至離職當日止,離職後的月份 = 0。
   const pensionDays = statutory ? pensionDaysFor(extras.period, salary.insuredPeriod) : 30;
-  // 時薪／日薪制的當月本俸只含在職那幾天 → 先還原成整月工資再對級距、按日數計,才不會折兩次
+  // 時薪／日薪制的當月本俸只含在職那幾天 → 先換算整月工資再對級距、按日數計,才不會折兩次:
+  // 日薪制 = 日薪 × 30;時薪制 = 時薪 × 約定週時數 × 52 ÷ 12;沒有約定時數才用當月工資 ÷ 提繳日數 × 30 估算
   // (勞動部:未全月在職者以日薪 × 30 換算月薪資後對級距,再按提繳日數計收 https://www.mol.gov.tw/1607/28690/87756/87796/87812/)。
   const actualBase = base + hourlyLeavePay;
-  const monthlyActualBase = pensionDays > 0 && pensionDays < 30 ? (actualBase * 30) / pensionDays : actualBase;
+  const agreedMonthly = method === "by_attendance_days" ? (salary.dailyWage ?? 0) * 30 : (insuredBaseFor({ ...salary, method }) ?? 0);
+  const partialMonth = pensionDays > 0 && pensionDays < 30;
+  const monthlyActualBase = !partialMonth || actualBase <= 0 ? actualBase : agreedMonthly || (actualBase * 30) / pensionDays;
   const pension = pensionNewSystem
     ? // 時薪制給薪假工資也是當月工資 (2026-12-11 驗收):勞退自動算的基數 = 本俸 + 給薪假工資 (月薪制不受影響)。
       resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: monthlyActualBase })

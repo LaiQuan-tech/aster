@@ -628,7 +628,7 @@ export default function EmployeeDetailPage() {
             <Row label="狀態" htmlFor="emp-status" hint="改回在職會清掉離職日；離職後再任，請一併把到職日改成再任日。">
               <select id="emp-status" className={inputCls} value={form.status} onChange={(e) => {
                   set("status", e.target.value);
-                  if (e.target.value === "active" && employee.status !== "active") set("terminatedAt", "");
+                  if (employee.status !== "active") set("terminatedAt", e.target.value === "active" ? "" : (employee.terminated_at?.slice(0, 10) ?? ""));
                 }}
               >
                 <option value="active">在職</option>

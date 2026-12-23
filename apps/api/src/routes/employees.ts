@@ -6,7 +6,8 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { isDateKey, todayKey } from "../lib/tz.js"
+import { todayKey } from "../lib/tz.js"
+import { isRealDateKey } from "../services/period-lock.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
 import { REACTIVATE_CONTEXT } from "../services/employment-warnings.js"
@@ -921,7 +922,7 @@ employeesRouter.post(
   },
 )
 
-const deactivateSchema = z.object({ terminatedAt: z.string().refine(isDateKey, "YYYY-MM-DD").optional() })
+const deactivateSchema = z.object({ terminatedAt: z.string().refine(isRealDateKey, "YYYY-MM-DD").optional() })
 
 /**
  * POST /employees/:id/deactivate — soft-disable an employee (status='inactive')

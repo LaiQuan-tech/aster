@@ -273,6 +273,10 @@ describe("給薪、期限、分娩日（2026-12-24 驗收）", () => {
     expect(leaveDeadlineNotice("paternity", "2026-12-20", ["2027-02-01"])).toBeNull();
     expect(leaveDeadlineNotice("paternity", "2026-12-20", ["2027-02-18"])).toContain("60 日");
     expect(leaveDeadlineNotice("paternity", "2027-03-01", ["2026-12-01"])).toBeNull();
+    // 過渡：2027-01-01 時 15 日已過完 → 不適用 60 日
+    expect(leaveDeadlineNotice("paternity", "2026-11-20", ["2027-01-04"])).toContain("15 日");
+    expect(leaveDeadlineNotice("paternity", "2026-12-17", ["2027-01-04"])).toContain("15 日");
+    expect(leaveDeadlineNotice("paternity", "2026-12-18", ["2027-01-04"])).toBeNull();
   });
   it("預產期與實際分娩日差一個月內＝同一次；喪假關係對應日數", () => {
     expect(sameBirth("2026-12-01", "2026-12-20")).toBe("same");
