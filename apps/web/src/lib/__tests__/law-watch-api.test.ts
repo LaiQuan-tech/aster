@@ -5,10 +5,11 @@ import { checkSummary, cronSummary, safeUrl, sourceStatus, taipeiTime } from "..
 
 describe("法規更新頁的顯示規則", () => {
   it("檢查失敗、逾期優先於待處理變動，且不會是綠色", () => {
-    const base = { status: "ok" as const, overdue: false, openChanges: 0, consecutiveFailures: 0 };
+    const base = { status: "ok" as const, overdue: false, awaitedYear: null, openChanges: 0, consecutiveFailures: 0 };
     expect(sourceStatus({ ...base, status: "failed", overdue: true, openChanges: 2, consecutiveFailures: 3 })).toEqual({ text: "檢查失敗（連續 3 次）", tone: "red" });
     expect(sourceStatus({ ...base, overdue: true, openChanges: 2 })).toEqual({ text: "逾期未檢查", tone: "red" });
     expect(sourceStatus({ ...base, status: "never", overdue: true }).text).toBe("逾期未檢查");
+    expect(sourceStatus({ ...base, awaitedYear: 2027, openChanges: 1 })).toEqual({ text: "待確認", tone: "amber" });
     expect(sourceStatus({ ...base, openChanges: 2 })).toEqual({ text: "2 筆變動待處理", tone: "amber" });
     expect(sourceStatus({ ...base, status: "never" })).toEqual({ text: "尚未檢查", tone: "gray" });
     expect(sourceStatus(base).tone).toBe("green");

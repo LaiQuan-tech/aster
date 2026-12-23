@@ -11,7 +11,7 @@ export type LawSourceParser =
   | { kind: "law"; lawName: string; minArticles: number }
   /** 勞動部勞動法令查詢系統「所有條文」頁（行政規則，以點計）。 */
   | { kind: "mol_rule"; ruleName: string; minPoints: number }
-  /** 財政部賦稅署公告分類清單：至少要有一個標題符合 include。 */
+  /** 財政部賦稅署公告的站內搜尋結果：每一筆標題都要符合 include（不符＝搜尋沒生效）。 */
   | { kind: "dot_list"; include: RegExp }
   /** 勞保局下載頁：附件標題至少要有一個符合 titlePattern。 */
   | { kind: "attachments"; titlePattern: RegExp }
@@ -36,6 +36,8 @@ export interface LawSource {
   parser: LawSourceParser
   /** 省略＝旺季（10 月～隔年 1 月）每天、其餘每週；daily＝全年每天；weekly＝全年每週。 */
   cadence?: "daily" | "weekly"
+  /** 每年都會出新表的來源：標題第一個括號是民國年度。12/20 起找不到次年度的表＝「待確認」（health.ts awaitedYear）。 */
+  yearly?: RegExp
   timeoutMs: number
 }
 
@@ -128,11 +130,14 @@ export const LAW_SOURCES: readonly LawSource[] = [
     key: "dot_withholding_table",
     name: "薪資所得扣繳稅額表（財政部賦稅署）",
     group: "dot",
-    url: "https://www.dot.gov.tw/multiplehtml/06afbfc0e60e4ccb88f3f7f956aaacc7?categoryCode=4",
-    purpose: "每年度薪資所得扣繳稅額表與免稅額申報表",
+    // 「重要措施及公告」混有兩百多筆其他公告（每頁 10 筆），用站內標題搜尋，新表一定在第一頁。
+    // 另一個「重要公告」舊頁（06afbfc0…）2024-12 之後就沒有再更新，不要改回去。
+    url: `https://www.dot.gov.tw/multiplehtml/ch_313?title=${encodeURIComponent("扣繳稅額表")}`,
+    purpose: "每年度的薪資所得扣繳稅額表（通常 12 月上旬公布次年度）",
     impacts: ["薪資所得稅扣繳", "獎金扣繳起扣點"],
-    method: "比對賦稅署「薪資所得扣繳稅額表」分類的公告清單，出現新的公告即視為變動",
-    parser: { kind: "dot_list", include: /薪資所得扣繳稅額表/ },
+    method: "以標題「扣繳稅額表」搜尋賦稅署「重要措施及公告」，出現新的公告即視為變動；12 月 20 日後還沒有次年度的表會標「待確認」",
+    parser: { kind: "dot_list", include: /扣繳稅額表/ },
+    yearly: /^(\d+)年度薪資所得扣繳稅額表/,
     timeoutMs: 20_000,
   },
   {

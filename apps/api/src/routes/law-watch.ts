@@ -8,7 +8,7 @@ import { resolveSelf } from "../middleware/scope.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { writeAuditLog } from "../services/audit.js"
 import { getBuiltinStatutoryInfo, officialAhead } from "../services/law-watch/builtin.js"
-import { cronStatus, isOverdue, lawWatchEnabled } from "../services/law-watch/health.js"
+import { awaitedYear, cronStatus, isOverdue, lawWatchEnabled } from "../services/law-watch/health.js"
 import {
   annualGap,
   CHANGE_COLS,
@@ -112,6 +112,7 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
           impacts: s.impacts,
           status: !row || row.status === "pending" ? "never" : row.status,
           overdue: isOverdue(row, s, now),
+          awaitedYear: awaitedYear(s, row?.snapshot, now),
           lastAttemptAt: row?.last_attempt_at ?? null,
           lastSuccessAt: row?.last_success_at ?? null,
           amendedOn,

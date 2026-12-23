@@ -17,7 +17,7 @@ import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { lawWatchRouter } from "../routes/law-watch.js"
 import { builtinStatutoryInfo, createBuiltinProvider } from "../services/law-watch/builtin-provider.js"
 import { setStatutoryVersionProvider } from "../services/law-watch/builtin.js"
-import { isOverdue, lawWatchNotice, resetLawWatchNoticeCache } from "../services/law-watch/health.js"
+import { awaitedYear, isOverdue, lawWatchNotice, resetLawWatchNoticeCache } from "../services/law-watch/health.js"
 import { assertAllowedUrl, fetchOfficialPage, type FetchLike } from "../services/law-watch/fetch.js"
 import { diffSnapshots, mergeSnapshot, parseSource, textEdits, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
 import { annualGap, isDue, runLawWatch, type LawWatchRun, type SourceRow } from "../services/law-watch/run.js"
@@ -519,6 +519,36 @@ describe("停擺與逾期", () => {
     await expect(lawWatchNotice(later(6))).resolves.toBeDefined()
   })
 
+  it("首頁提示逾時：先回沒有、一分鐘內不再等；查詢晚點完成就用它的結果", async () => {
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    const real = fake.from
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const spy = vi.spyOn(fake, "from").mockImplementation(((table: string) => {
+      const query = real(table)
+      const run = query.then.bind(query)
+      query.then = ((ok: never, bad: never) => gate.then(() => run(ok, bad))) as typeof query.then
+      return query
+    }) as typeof fake.from)
+    const started = Date.now()
+    expect(await lawWatchNotice(later(5), 30)).toBeNull()
+    expect(Date.now() - started).toBeLessThan(1000)
+    const calls = spy.mock.calls.length
+    expect(await lawWatchNotice(later(5), 30)).toBeNull()
+    expect(spy.mock.calls.length).toBe(calls)
+    spy.mockRestore()
+    release()
+    await vi.waitFor(async () => expect(await lawWatchNotice(later(5), 30)).toContain("已停擺"))
+  })
+
+  it("排程從沒執行過：手動檢查過、當天就提示，不等 3 天", async () => {
+    await runLawWatch({ trigger: "manual", now: T0, fetchImpl: site().impl })
+    expect(await lawWatchNotice(later(0, 1))).toBe("法規自動檢查尚未執行過，請確認排程設定")
+    await runLawWatch({ trigger: "cron", now: later(0, 5), fetchImpl: site().impl })
+    resetLawWatchNoticeCache()
+    expect(await lawWatchNotice(later(0, 6))).toBeNull()
+  })
+
   it("只靠手動檢查時來源不逾期，但仍提示排程停擺", async () => {
     await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
     await runLawWatch({ trigger: "manual", now: later(5), fetchImpl: site().impl })
@@ -592,11 +622,46 @@ describe("清單筆數、標題與最低工資句型", () => {
     const d = src("dot_withholding_table")
     const b = parseSource(DOT, d) as ListSnapshot
     expect(b.items).toHaveLength(10)
-    expect(b.items[1]).toMatchObject({ title: "114年度薪資所得扣繳稅額表", date: "2024-12-06" })
+    expect(b.amendedOn).toBe("2026-12-09")
+    expect(b.items[0]).toMatchObject({ title: "116年度薪資所得扣繳稅額表", date: "2026-12-09", url: "https://www.dot.gov.tw/singlehtml/ch_313?cntId=e0b58bf8365b46069b38672f16e99d41" })
     expect(diffSnapshots(b, parseSource(DOT, d))).toBeNull()
-    expect(diffSnapshots(b, parseSource(DOT.replaceAll("d8b68b83df0b4847a36e217c1e5df9b3", "a".repeat(32)).replaceAll("114年度薪資所得扣繳稅額表", "116年度薪資所得扣繳稅額表"), d))?.summary).toContain("116年度")
+    expect(diffSnapshots(b, parseSource(DOT.replaceAll("e0b58bf8365b46069b38672f16e99d41", "a".repeat(32)).replaceAll("116年度薪資所得扣繳稅額表", "117年度薪資所得扣繳稅額表"), d))?.summary).toContain("117年度")
     expect(() => parseSource(DOT.replace(/發布日期：/g, "日期"), d)).toThrow("格式改變")
-    expect(() => parseSource(DOT.replace("11 筆資料", "0 筆資料"), d)).toThrow("筆數對不上")
+    expect(() => parseSource(DOT.replace("12 筆資料", "0 筆資料"), d)).toThrow("筆數對不上")
+    // 搜尋條件失效、列出全部公告 → 失敗，不當成沒有變動
+    expect(() => parseSource(DOT.replaceAll("113年度薪資所得扣繳稅額表", "115年11月份重要措施"), d)).toThrow("搜尋沒有生效")
+  })
+
+  it("最低工資：點號與斜線日期讀得到；其他寫法讀不懂＝失敗，不當成沒有變動", () => {
+    const hit = { amendedOn: "2027-10-15", items: [{ date: "2027-10-15", effectiveFrom: "2028-01-01" }] }
+    for (const text of [
+      "116.10.15發布，自117.1.1起實施，訂定每月最低工資為32,000元，每小時最低工資為212元。",
+      "民國116.10.15發布，自117.01.01起實施，每月最低工資為32,000元。",
+      "116/10/15公告，自117/1/1生效，每小時最低工資調整為212.5元。",
+      "１１６．１０．１５發布，自１１７．１．１起實施，每月最低工資為３２，０００元。",
+    ]) expect(diffWage(text), text).toMatchObject(hit)
+    for (const text of [
+      "2027年10月15日發布，自2028年1月1日起實施，每月最低工資為32,000元。",
+      "一百十六年十月十五日發布，每月最低工資為三萬二千元。",
+      "116.10.15發布，自117.1.1起實施，最低工資每月新臺幣32,000元。",
+      "116.13.15發布，自117.1.1起實施，每月最低工資為32,000元。",
+    ]) expect(() => parseSource(add(text), wage), text).toThrow("筆數對不上")
+    // 67 年以前的沿革文字不列入
+    expect(diffWage("民國53年調整基本工資為每月450元。")).toBeNull()
+  })
+
+  it("扣繳稅額表新鮮度：12/20 起沒有次年度的表＝待確認；年中看當年度", () => {
+    const d = src("dot_withholding_table")
+    const a = parseSource(DOT, d)
+    const without = parseSource(DOT.replaceAll("116年度薪資", "105年度薪資"), d)
+    const at = (day: string) => new Date(`${day}T04:00:00Z`)
+    expect(awaitedYear(d, a, at("2026-12-24"))).toBeNull()
+    expect(awaitedYear(d, without, at("2026-12-19"))).toBeNull()
+    expect(awaitedYear(d, without, at("2026-12-20"))).toBe(2027)
+    expect(awaitedYear(d, without, at("2027-02-01"))).toBe(2027)
+    expect(awaitedYear(d, a, at("2027-12-20"))).toBe(2028)
+    expect(awaitedYear(LEAVE, a, at("2027-12-20"))).toBeNull()
+    expect(awaitedYear(d, null, at("2027-12-20"))).toBeNull()
   })
 
   it("新制定法律名稱後的「（112.12.27制定）」註記不影響比對", () => {
