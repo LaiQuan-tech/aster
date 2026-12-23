@@ -9,6 +9,7 @@ import { fmtHm } from "@/lib/ess-format";
 import { formatLeaveDurationMinutes, reformatLeaveSummary } from "@/lib/leave-duration";
 import {
   SHEET_FILTER_TEXT,
+  SPARSE_FILTER_TEXT,
   SHEET_SHOW_ALL_STORAGE_KEY,
   browserStorage,
   partitionSheetDays,
@@ -16,6 +17,7 @@ import {
   writeStoredFlag,
   type SheetFilterScope,
 } from "@/lib/attendance-day-filter";
+import { sheetDayRuleNotes } from "@/lib/sheet-day-notes";
 import {
   dayAnomalyText,
   friendlyError,
@@ -247,8 +249,9 @@ export function AttendanceSheetTable({
         sheet.days,
         showAll,
         noPunchDates && noPunchDates.size > 0 ? (day) => ({ noPunch: noPunchDates.has(day.date) }) : undefined,
+        sheet.sparseDays === true,
       ),
-    [sheet.days, showAll, noPunchDates],
+    [sheet.days, sheet.sparseDays, showAll, noPunchDates],
   );
 
   async function patch(date: string, value: SheetDayPatch) {
@@ -278,7 +281,7 @@ export function AttendanceSheetTable({
           </label>
           {!showAll && partition.hiddenCount > 0 && (
             <span className="text-gray-500" aria-live="polite">
-              {SHEET_FILTER_TEXT.hidden(partition.hiddenCount)}
+              {(sheet.sparseDays ? SPARSE_FILTER_TEXT : SHEET_FILTER_TEXT).hidden(partition.hiddenCount)}
             </span>
           )}
         </div>
@@ -577,6 +580,7 @@ function DayRow({
   const anomalyCell = (
     <td className="py-2 pr-3">
       <AnomalyCell day={day} noPunch={noPunch} editable={editable} onPatch={onPatch} />
+      <DayRuleNotes day={day} />
     </td>
   );
   if (hourly) {
@@ -697,6 +701,7 @@ function DayRow({
       </td>
       <td className="py-2 pr-3">
         <AnomalyCell day={day} noPunch={noPunch} editable={editable} onPatch={onPatch} />
+        <DayRuleNotes day={day} />
       </td>
     </tr>
   );
@@ -1117,5 +1122,18 @@ function MoneyRow({
         {value}
       </p>
     </div>
+  );
+}
+
+/** 規則造成的說明（未核准未計入、假日扣休息；2026-12-24），沒有就不畫。 */
+function DayRuleNotes({ day }: { day: SheetDayView }) {
+  return (
+    <>
+      {sheetDayRuleNotes(day).map((text) => (
+        <div key={text} className="mt-0.5 text-[11px] text-gray-500">
+          {text}
+        </div>
+      ))}
+    </>
   );
 }

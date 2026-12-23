@@ -726,6 +726,20 @@ describe("PUT /employees/:empId/profile — 匯款四欄", () => {
       expect(h.db.employee_profile_change_requests).toHaveLength(0)
     })
 
+    it("LINE ID 只能由綁定寫入：員工自填忽略（其他欄位照存、開審核也不進待審單），HR 照舊可改", async () => {
+      storedStaff()!.line_user_id = "Ufake-bound"
+      setForm({ myDataRequiresApproval: false })
+      expect((await put(`/employees/${ids.staff}/profile`, "user-staff", { lineUserId: "Ufake-typed", phone: "0911111111" })).status).toBe(200)
+      expect((await put(`/employees/${ids.staff}/profile`, "user-staff", { lineUserId: null })).status).toBe(200)
+      expect(storedStaff()).toMatchObject({ line_user_id: "Ufake-bound", phone: "0911111111" })
+      setForm({ myDataRequiresApproval: true })
+      const res = await put(`/employees/${ids.staff}/profile`, "user-staff", { lineUserId: "Ufake-typed", phone: "0922222222" })
+      expect(res.status, JSON.stringify(res.body)).toBe(202)
+      expect(res.body.fields).toEqual(["phone"])
+      expect((await put(`/employees/${ids.staff}/profile`, "user-hr", { lineUserId: "Ufake-hr" })).status).toBe(200)
+      expect(storedStaff()!.line_user_id).toBe("Ufake-hr")
+    })
+
     it("別人的 profile 仍是 403 forbidden（不因這次改動變成 field_not_editable）", async () => {
       setForm({ myDataRequiresApproval: false, editableFields: ["bank"] })
       const res = await put(`/employees/${ids.other}/profile`, "user-staff", { bankAccount: "1111111111" })

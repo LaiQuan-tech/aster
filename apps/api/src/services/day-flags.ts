@@ -45,6 +45,8 @@ export interface DayFlags {
   earlyMorningMinutes?: number
   /** 逐段打卡落在 00–06 的出勤分鐘（出勤統計表「凌晨加班」欄顯示用；2026-12-11 起結算才記）。 */
   earlyMorningWorkedMinutes?: number
+  /** 休息日／例假／國定假日「連續工作滿 4 小時休息 30 分」自動扣掉的分鐘（2026-12-24，規則 attendance.offDayBreak）。 */
+  offDayBreakMinutes?: number
 }
 
 function record(v: unknown): Record<string, unknown> | null {
@@ -63,6 +65,7 @@ export function dayFlagsOf(anomaly: unknown): DayFlags {
   if (src.wfh === true) out.wfh = true
   if (typeof src.earlyMorningMinutes === "number" && src.earlyMorningMinutes > 0) out.earlyMorningMinutes = src.earlyMorningMinutes
   if (typeof src.earlyMorningWorkedMinutes === "number" && src.earlyMorningWorkedMinutes > 0) out.earlyMorningWorkedMinutes = src.earlyMorningWorkedMinutes
+  if (typeof src.offDayBreakMinutes === "number" && src.offDayBreakMinutes > 0) out.offDayBreakMinutes = src.offDayBreakMinutes
   const sd = record(src.specialDay)
   if (sd && typeof sd.name === "string" && sd.name) {
     const paid = sd.paid === true

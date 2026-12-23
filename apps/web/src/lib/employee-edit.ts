@@ -18,6 +18,8 @@ import type { PrivilegePolicy, PrivilegeViewer } from "./privileged-accounts";
 export interface EmployeeFeatureFlags {
   wfhPunch?: boolean;
   noNightPremium?: boolean;
+  /** 遲到時不強制填理由（2026-12-24；遲到仍照常計算）。 */
+  skipLateReason?: boolean;
   seeGroupFinancials?: boolean;
   /** 勞健保自付額由公司負擔（2026-12-11）。 */
   employerPaysInsurance?: boolean;
@@ -54,6 +56,7 @@ export interface EmployeeForm {
   defaultShiftId: string;
   wfhPunch: boolean;
   noNightPremium: boolean;
+  skipLateReason: boolean;
   seeGroupFinancials: boolean;
   employerPaysInsurance: boolean;
   employmentInsuranceExempt: boolean;
@@ -91,6 +94,7 @@ export function employeeFormFrom(employee: EditableEmployee): EmployeeForm {
     defaultShiftId: employee.default_shift_id ?? "",
     wfhPunch: employee.features?.wfhPunch === true,
     noNightPremium: employee.features?.noNightPremium === true,
+    skipLateReason: employee.features?.skipLateReason === true,
     seeGroupFinancials: employee.features?.seeGroupFinancials === true,
     employerPaysInsurance: (employee.features as EmployeeFeatureFlags | null | undefined)?.employerPaysInsurance === true,
     employmentInsuranceExempt: (employee.features as EmployeeFeatureFlags | null | undefined)?.employmentInsuranceExempt === true,
@@ -149,6 +153,7 @@ export function employeePatch(employee: EditableEmployee, form: EmployeeForm): E
   const features: EmployeeFeatureFlags = {};
   if (form.wfhPunch !== base.wfhPunch) features.wfhPunch = form.wfhPunch;
   if (form.noNightPremium !== base.noNightPremium) features.noNightPremium = form.noNightPremium;
+  if (form.skipLateReason !== base.skipLateReason) features.skipLateReason = form.skipLateReason;
   if (form.seeGroupFinancials !== base.seeGroupFinancials) features.seeGroupFinancials = form.seeGroupFinancials;
   if (form.employerPaysInsurance !== base.employerPaysInsurance) features.employerPaysInsurance = form.employerPaysInsurance;
   if (form.employmentInsuranceExempt !== base.employmentInsuranceExempt) features.employmentInsuranceExempt = form.employmentInsuranceExempt;

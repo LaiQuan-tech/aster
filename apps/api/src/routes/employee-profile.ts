@@ -527,6 +527,9 @@ employeeProfileRouter.put(
         const v = (d as Record<string, unknown>)[field]
         if (v !== undefined) patch[col] = v
       }
+      // LINE ID 只能由綁定流程寫入（services/line-binding.ts，由 LINE 簽章證明是本人）：員工自填的一律忽略，
+      // 不擋整張表單——舊版畫面會把整頁欄位一起送，擋掉就連電話都存不了。HR 維護的行為不變。
+      if (!auth.isHr) delete patch.line_user_id
 
       // 租戶設定只有非 HR 用得到（HR 不受審核／白名單約束，也就不多一次查詢）。
       const form = auth.isHr ? null : await loadFormParameters(tenantId)

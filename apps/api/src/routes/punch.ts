@@ -329,7 +329,7 @@ function punchResponseBody(data: Record<string, unknown>, extra: Record<string, 
  *   400 { error: "late_reason_required", lateMinutes, threshold, punchTime, workDate }
  * 而且**不寫打卡**。帶了就先寫 late_reports（一人一天一筆，老闆的決定欄位不動）、再寫打卡、
  * 把打卡 id 掛回去，第一次寫入時通知直屬主管與老闆；201 多帶 `lateReport: { id, lateMinutes }`。
- * 手動補登（/punch/manual）與匯入不要求理由。
+ * 手動補登（/punch/manual）與匯入不要求理由。員工個人開關 `skipLateReason`（2026-12-10）開了就不擋、不寫說明。
  *
  * 發薪鎖定（2026-10-11）：當下所在的月份（租戶時區）已結算 → 409 `{ error: "period_closed", period }`，
  * 不寫打卡也不寫遲到說明（正常情況當月不會是已結算月，這是提早結算的特例）。
@@ -516,14 +516,19 @@ punchRouter.post(
             })
             return
           }
-          res.status(400).json({
-            error: "late_reason_required",
-            lateMinutes: lateness.lateMinutes,
-            threshold: lateness.threshold,
-            punchTime,
-            workDate: lateness.workDate,
-          })
-          return
+          // 個人開關「不提示遲到理由」（2026-12-10）：不擋、不寫遲到說明；遲到分鐘由結算照常算。
+          // 開關讀不到 → 當作沒開（照舊要求理由，員工填了就能打卡）。
+          const skip = await loadEmployeeFeatures(tenantId, self.id).then((f) => f.skipLateReason === true, () => false)
+          if (!skip) {
+            res.status(400).json({
+              error: "late_reason_required",
+              lateMinutes: lateness.lateMinutes,
+              threshold: lateness.threshold,
+              punchTime,
+              workDate: lateness.workDate,
+            })
+            return
+          }
         }
       }
 

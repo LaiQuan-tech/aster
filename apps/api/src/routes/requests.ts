@@ -78,6 +78,9 @@ import {
   type BeyondCapResult,
 } from "../services/overtime-cap.js"
 import { loadRuleConfigFor } from "../services/payroll-inputs.js"
+import { fixPunchNote, loadFixPunchContext, prepareFixPunch, withLateReason, type FixPunchSegment } from "../services/fix-punch-policy.js"
+import { LATE_REASON_MAX, normalizeLateReason } from "../services/late-reports.js"
+import { loadEmployeeFeatures } from "../services/employee-features.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { formatLeaveDuration } from "../lib/leave-duration.js"
 import { localDateKey } from "../lib/tz.js"
@@ -159,6 +162,8 @@ const createSchema = z.object({
   // ── 公務車預約（2026-11-05），僅 kind='vehicle_booking' 採用 ──────────
   vehicleId: z.string().uuid().optional(),
   passengers: z.number().int().min(1).max(60).optional(),
+  // ── 補卡（2026-12-10），僅 kind='fix_punch' 採用：上班補卡遲到時的理由（與 POST /punch 的 lateReason 同一套）──
+  lateReason: z.string().max(5000).optional(),
 }).superRefine((value, ctx) => {
   if (value.kind === "vehicle_booking") return
   const utcOnly = z.string().datetime()
@@ -766,9 +771,9 @@ requestsRouter.post(
     // 公務車預約不吃請假／加班欄位（segments、假別、時數、出差欄位一律不寫）。
     const isVehicle = kind === "vehicle_booking"
     // 公務車預約可帶 +08:00 位移；一律正規化成 UTC ISO 再往下用（其他 kind 本來就只收 Z）。
-    const startAt = isVehicle ? new Date(parsed.data.startAt).toISOString() : parsed.data.startAt
-    const endAt = isVehicle ? new Date(parsed.data.endAt).toISOString() : parsed.data.endAt
-    const segments = isVehicle ? undefined : parsed.data.segments
+    let startAt = isVehicle ? new Date(parsed.data.startAt).toISOString() : parsed.data.startAt
+    let endAt = isVehicle ? new Date(parsed.data.endAt).toISOString() : parsed.data.endAt
+    let segments: FixPunchSegment[] | undefined = isVehicle ? undefined : parsed.data.segments
 
     try {
       const self = await resolveSelf(tenantId, userId)
@@ -807,6 +812,38 @@ requestsRouter.post(
       // 發薪鎖定（2026-10-11）：任何日期或 segment 落在已結算月就擋，跨月單只要碰到已結算月也擋
       // → 409 `{ error: "period_closed", period }`（services/period-lock.ts；全域錯誤處理轉成回應）。
       await assertRequestOpen(tenantId, { start_at: startAt, end_at: endAt, segments })
+
+      // 補卡（2026-12-10 會議，services/fix-punch-policy.ts）：當日的上班補卡以送出當下為上班時間（前端送的時間不採用）；
+      // 隔日以後補的標「事後補卡」。晚於 10:00／班別上班時間 → 同正常打卡，沒帶理由 400 late_reason_required（不建單），
+      // 除非員工開了「不提示遲到理由」。核准後由 ledger 寫 late_reports。
+      if (kind === "fix_punch") {
+        const prepared = await prepareFixPunch({ tenantId, employeeId: self.id, startAt, endAt, segments })
+        if (!prepared.ok) {
+          res.status(prepared.error === "fix_punch_duplicate_pending" ? 409 : 400).json({ error: prepared.error, message: prepared.message })
+          return
+        }
+        ;({ startAt, endAt, segments } = prepared)
+        if (prepared.lateness) {
+          const lateReason = normalizeLateReason(parsed.data.lateReason)
+          if (lateReason) segments = withLateReason(segments, lateReason)
+          else if ((parsed.data.lateReason ?? "").trim().length > LATE_REASON_MAX) {
+            res.status(400).json({
+              error: "invalid_body",
+              details: { formErrors: [], fieldErrors: { lateReason: [`遲到原因最多 ${LATE_REASON_MAX} 字`] } },
+            })
+            return
+          } else if (!(await loadEmployeeFeatures(tenantId, self.id)).skipLateReason) {
+            res.status(400).json({
+              error: "late_reason_required",
+              lateMinutes: prepared.lateness.lateMinutes,
+              threshold: prepared.lateness.threshold,
+              punchTime: prepared.lateness.punchTime,
+              workDate: prepared.lateness.workDate,
+            })
+            return
+          }
+        }
+      }
 
       // 加班單時數以伺服器算的起訖差為準（2026-11-01 驗收）：用戶端 hours 由員工自填，可送 0／負數繞過上限、
       // 又讓整段日期算成「已核准」。起訖顛倒 → 400 invalid_ot_range；跨度 > 24h → 400 ot_span_too_long；
@@ -1122,7 +1159,7 @@ requestsRouter.post(
           actedByEmpId: self.id,
           extraNote: slot
             ? `車輛：${slot.vehicle.plateNo}（${slot.vehicle.model}）；目的地：${location ?? "—"}`
-            : beyondCapNote(beyondCap),
+            : (beyondCapNote(beyondCap) ?? fixPunchNote(kind === "fix_punch" ? segments : undefined)),
           beyondCap,
         })
       } catch (notifyErr) {
@@ -1156,6 +1193,34 @@ requestsRouter.post(
           }
         }),
       })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/**
+ * GET /requests/fix-punch-context?date=YYYY-MM-DD — 補卡表單要的規則（2026-12-10，本人）：
+ * `{ date, today, inTimeSource, outDefault, outDefaultSource }`（services/fix-punch-policy.ts）。
+ */
+requestsRouter.get(
+  "/requests/fix-punch-context",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const date = typeof req.query.date === "string" ? req.query.date : ""
+    if (!isRealDateKey(date)) {
+      res.status(400).json({ error: "invalid_date" })
+      return
+    }
+    try {
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      if (!self) {
+        res.status(403).json({ error: "not_an_employee" })
+        return
+      }
+      res.status(200).json(await loadFixPunchContext(tenantId, self.id, date))
     } catch (err) {
       next(err)
     }

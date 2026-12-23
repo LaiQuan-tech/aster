@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getCalendar, getPunchRecords, getRequests, getShifts } from "@/lib/ess-api";
 import { addDays, fmtDateWithWeekday, fmtHm, fmtHoursMinutes, todayKey } from "@/lib/ess-format";
 import { WFH_SUFFIX } from "@/lib/wfh-punch";
-import { getMeCached } from "@/lib/ess-state";
+import { getMeCached, useEssState } from "@/lib/ess-state";
 import type { DayType, ShiftLike } from "@/lib/leave-hours";
 import { buildDayRows, fixPunchHref, type DayRow, type PunchHistoryRecord } from "@/lib/punch-history";
 import { getMySpecialDays } from "@/lib/special-leave-days-api";
@@ -25,6 +25,7 @@ import {
 import {
   PUNCHES_SHOW_ALL_STORAGE_KEY,
   PUNCH_FILTER_TEXT,
+  SPARSE_FILTER_TEXT,
   browserStorage,
   partitionPunchRows,
   readStoredFlag,
@@ -186,6 +187,9 @@ export default function PunchesPage() {
 
   const rangeError = useMemo(() => rangeErrorOf(from, to), [from, to]);
 
+  // 時薪／兼職人員（2026-12-24）：預設列出有打卡（含正常打卡日）或有核准單的日子，完全沒紀錄的收起。
+  const sparse = useEssState().me?.sparseDays === true;
+
   // 「顯示全部日期」：初始一律關；掛載後才讀 localStorage（避免 SSR 與掛載後內容對不上）。
   // 只在按開關時寫回（見 changeShowAll），不在 effect 裡寫，StrictMode 重複執行也不會蓋掉記憶。
   const [showAll, setShowAll] = useState(false);
@@ -278,8 +282,8 @@ export default function PunchesPage() {
     [coverage, loaded],
   );
   const partition = useMemo(
-    () => partitionPunchRows(rows, showAll, today, loaded?.dayTypeByDate, coveredDates),
-    [rows, showAll, today, loaded, coveredDates],
+    () => partitionPunchRows(rows, showAll, today, loaded?.dayTypeByDate, coveredDates, sparse),
+    [rows, showAll, today, loaded, coveredDates, sparse],
   );
   const visibleRows = useMemo(() => partition.entries.filter((entry) => !entry.hidden).map((entry) => entry.item), [partition]);
 
@@ -348,13 +352,13 @@ export default function PunchesPage() {
               </label>
               {!showAll && partition.hiddenCount > 0 && (
                 <span className="text-gray-500" aria-live="polite">
-                  {PUNCH_FILTER_TEXT.hidden(partition.hiddenCount)}
+                  {(sparse ? SPARSE_FILTER_TEXT : PUNCH_FILTER_TEXT).hidden(partition.hiddenCount)}
                 </span>
               )}
             </div>
 
             {visibleRows.length === 0 ? (
-              <EmptyState title={PUNCH_FILTER_TEXT.emptyTitle} hint={PUNCH_FILTER_TEXT.emptyHint(rows.length)} />
+              <EmptyState title={(sparse ? SPARSE_FILTER_TEXT : PUNCH_FILTER_TEXT).emptyTitle} hint={(sparse ? SPARSE_FILTER_TEXT : PUNCH_FILTER_TEXT).emptyHint(rows.length)} />
             ) : (
               <>
                 {/* 手機：卡片式 */}

@@ -108,7 +108,14 @@ export interface SheetDayView {
      * label 是畫面／匯出直接顯示的說明（例「依休息日分段計價」「例假：給一日工資」）。舊快照沒有這欄。
      */
     pricing?: { basis: "statutory" | "alternative"; label: string }
+    /**
+     * 2026-12-24 規則 overtime.excludeUnapproved（預設關）：當天沒有已核准加班單、未計入薪資的分鐘。
+     * 有值時 effective／tier1-3＝0，computed 仍是打卡算出的原始分鐘（資料不刪）。
+     */
+    unapprovedExcluded?: number
   }
+  /** 2026-12-24 休息日／例假／國定假日自動扣掉的休息分鐘（規則 attendance.offDayBreak）；沒扣＝沒有這欄。 */
+  offDayBreakMinutes?: number
   content: string | null
   outingNote: string | null
   projectId: string | null
@@ -276,6 +283,11 @@ export interface SheetView {
   monthAnomalies: SheetAnomaly[]
   /** 2026-12-11：時薪制員工的月表版型（後台）；月薪制／看不到金額／舊版 API 沒有。 */
   hourlyLayout?: SheetHourlyLayout
+  /**
+   * 2026-12-24：時薪／兼職人員 → 畫面預設只顯示有紀錄的日子（正常打卡日也顯示）。兼職看身分類別；「時薪制」屬薪資資訊，
+   * 只有看得到金額的視圖才據以帶（主管／會計看不到；本人由 GET /me 的 sparseDays 得知）。
+   */
+  sparseDays?: true
   totals: SheetTotals
   money: SheetMoney | null
   /**

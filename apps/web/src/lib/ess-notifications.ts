@@ -46,6 +46,7 @@ export const TYPE_LABEL: Record<string, string> = {
   overtime_unapproved_punch: "未核准出勤",
   // 2026-12-07 工作日誌：本人提醒（日誌／每週計畫未填）、主管／老闆的面談通知。
   worklog_reminder: "工作日誌提醒",
+  punch_reminder: "未打卡提醒",
   worklog_interview: "工作日誌面談",
 };
 

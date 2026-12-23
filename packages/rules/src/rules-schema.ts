@@ -169,6 +169,9 @@ export type HolidayPricing = z.infer<typeof HolidayPricingSchema>;
 //   requirePreApproval 加班事前核准制 (2026-11-01;省略 = false)。true 時 API 才判月表 overtime_unapproved、
 //                     打卡提醒/主管通知、加班單核准上限 (月 monthlyCapHours、日 12h)。只看該月選到的規則版本,
 //                     所以由版本生效日控制從哪個月開始,歷史月份不受影響。引擎本身不讀。
+//   excludeUnapproved 未核准的加班不計入薪資 (2026-12-10 會議;省略 = false = 現行:照打卡計入)。true 時 API 把「沒有已核准加班單」
+//                     的日子的加班分鐘從月表有效加班與計薪拿掉 (出勤紀錄不刪、月表標示「未核准 X 分鐘,未計入」)。
+//                     **有勞動法風險** (勞動事件法 §38:出勤紀錄推定為經雇主同意執行職務),預設關。引擎本身不讀。
 //   includeAttendanceBonus 全勤獎金計入加班費基數 (2026-11-11 業主決定;省略 = false,不計入;需明確設 true 才開啟,避免重算舊月份改變金額)。月薪制加班時薪
 //                     = (本薪 + 計入的固定津貼 + 當月實發全勤獎金淨額) ÷ hourlyWageDivisor。依版本生效日選月份。
 const OvertimeSchema = z.object({
@@ -184,6 +187,7 @@ const OvertimeSchema = z.object({
   fixedHolidayPay: FixedHolidayPaySchema.optional(),
   holidayPricing: HolidayPricingSchema.optional(),
   requirePreApproval: z.boolean().optional(),
+  excludeUnapproved: z.boolean().optional(),
   includeAttendanceBonus: z.boolean().optional(),
 });
 
@@ -353,12 +357,24 @@ export type FlexWindow = z.infer<typeof FlexWindowSchema>;
 //                               判斷不變)。省略 = false (現行:08:00 前不計)。
 // 為什麼只對時薪制:工時同時決定月薪員工的加班分鐘與遲到早退,改全域會動到月薪員工的加班費;業主的 Excel
 // 差異只出現在時薪制本俸,所以限縮在時薪制。
+//   offDayBreak                 休息日／例假／國定假日出勤的休息時間 (2026-12-10 會議,勞基法 §35「繼續工作四小時,至少應有
+//                               三十分鐘之休息」):每連續工作滿 everyMinutes 之後,從超過的部分扣最多 breakMinutes (剛好滿不扣;
+//                               offDayBreakDeduction)。
+//                               省略 = 預設 240／30、**2027-01-01 起** (resolveOffDayBreak;之前的日子完全不變);null = 關閉。
+const OffDayBreakSchema = z.object({
+  everyMinutes: z.number().int().min(60).max(1440),
+  breakMinutes: z.number().int().min(0).max(240),
+  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected 'YYYY-MM-DD'"),
+});
+export type OffDayBreak = z.infer<typeof OffDayBreakSchema>;
+
 const AttendanceSchema = z
   .object({
     defaultLunch: DefaultLunchSchema.optional(),
     flex: FlexWindowSchema.nullable().optional(),
     hourlyLunchDeductMode: z.enum(["overlap", "full_span_only"]).optional(),
     hourlyIgnoreFlexStartCutoff: z.boolean().optional(),
+    offDayBreak: OffDayBreakSchema.nullable().optional(),
   })
   .optional();
 
@@ -687,6 +703,17 @@ export function resolveFlexWindow(rules: RuleConfig, date?: string): FlexWindow 
   return flex;
 }
 
+/** 假日出勤休息時間的預設值 (2026-12-10 會議):連續工作滿 4 小時後,超過的部分最多扣 30 分,2027-01-01 起。 */
+export const DEFAULT_OFF_DAY_BREAK: OffDayBreak = { everyMinutes: 240, breakMinutes: 30, effectiveFrom: "2027-01-01" };
+
+/** 某天適用的假日出勤休息規則;明示 null、扣 0 分、或早於生效日 → null (不扣)。 */
+export function resolveOffDayBreak(rules: RuleConfig, date: string): OffDayBreak | null {
+  const v = rules.attendance?.offDayBreak;
+  const rule = v === undefined ? DEFAULT_OFF_DAY_BREAK : v;
+  if (!rule || rule.breakMinutes <= 0 || date < rule.effectiveFrom) return null;
+  return rule;
+}
+
 /* ------------------------------------ 2026-09-23 需求補齊:加班上限/特休/級距 ----- */
 
 export const DEFAULT_OVERTIME_BASIS: OvertimeBasis = "regularHours";
@@ -724,6 +751,11 @@ export function resolveOvertimeMonthlyCapHours(rules: RuleConfig): number {
 /** 加班事前核准制 (省略 → false:沒設的規則版本一律不判,歷史月份不會突然冒出異常)。 */
 export function resolveOvertimeRequirePreApproval(rules: RuleConfig): boolean {
   return rules.overtime.requirePreApproval === true;
+}
+
+/** 未核准加班不計入薪資 (省略 → false:照打卡計入)。 */
+export function resolveOvertimeExcludeUnapproved(rules: RuleConfig): boolean {
+  return rules.overtime.excludeUnapproved === true;
 }
 
 export const DEFAULT_REGULAR_LEAVE_PAY: RegularLeavePay = "max_rest_day";

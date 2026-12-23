@@ -11,6 +11,7 @@ import { normalizeEmployeeFeatures } from "../services/employee-features.js"
 import { canGrantGroupFinancials, canSeeGroupFinancials, canSeeGroupOverview } from "../services/financial-visibility.js"
 import { loadProjectBossEmpId } from "../services/project-scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
+import { isSparseDaysEmployee } from "../services/attendance-sheets.js"
 import { essTabsFor } from "../middleware/ess-tab-guard.js"
 
 export const meRouter = Router()
@@ -172,6 +173,8 @@ meRouter.get(
         bossLookupOk = false
         logger.warn({ tenantId, empId: data.id, err: err instanceof Error ? err.message : String(err) }, "GET /me: 讀老闆設定失敗，集團財務旗標回 false")
       }
+      // 時薪／兼職：月表與打卡紀錄頁預設只列有紀錄的日子（2026-12-24）。讀不到 → false（照月薪員工的顯示）。
+      const sparseDays = await isSparseDaysEmployee(tenantId, data.id as string, true).catch(() => false)
       res.status(200).json({
         id: data.id,
         name: data.name,
@@ -185,6 +188,7 @@ meRouter.get(
         essTabs: await resolveEssTabs(tenantId, employmentType),
         isManager: active && (await isDeptManager(tenantId, data.id as string)),
         features,
+        sparseDays,
         defaultShift,
         companyId,
         companyName,

@@ -62,6 +62,8 @@ const updateSchema = z
     features: z
       .object({
         wfhPunch: z.boolean().optional(),
+        // 2026-12-24 不提示遲到理由（遲到照算，只是不強制填）。
+        skipLateReason: z.boolean().optional(),
         noNightPremium: z.boolean().optional(),
         // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
         employerPaysInsurance: z.boolean().optional(),

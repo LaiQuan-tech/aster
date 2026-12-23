@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { supabaseAdmin } from "../lib/supabase.js"
@@ -7,6 +8,8 @@ import { runVehicleReminders } from "../services/vehicle-reminders.js"
 import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
 import { isWorklogModuleEnabled } from "@hr/rules"
 import { worklogTablesExist } from "../lib/schema-compat.js"
+import { tablesExist } from "../lib/schema-compat.js"
+import { runPunchReminders } from "../services/punch-reminders.js"
 import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult } from "../services/worklog-jobs.js"
 
 /**
@@ -17,6 +20,8 @@ import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult 
  *   POST /internal/vehicles/reminders        body {date?, dryRun?}   worker 每日 08:00 台北（公務車到期提醒，2026-11-05）
  *   POST /internal/worklog/weekly-reminder   body {date?, dryRun?}   worker 每週二 12:00 台北（本週工作計畫未交提醒，2026-12-07）
  *   POST /internal/worklog/overdue-scan      body {date?, dryRun?}   worker 每日 07:30 台北（日誌連續缺寫 > 2 日建面談紀錄，2026-12-07）
+ *   POST /internal/attendance/punch-reminders body {dryRun?}        worker 每 5 分鐘（未打卡提醒，到點才發，2026-12-24）
+ *   GET  /internal/cron/punch-reminders      同上，給 Vercel Cron（Authorization: Bearer CRON_SECRET；一樣要 ENABLE_INTERNAL_JOBS=true）
  *
  * 兩支都是「迴圈所有 `tenants.status='active'` 租戶、逐租戶 try/catch、一個租戶失敗
  * 不影響其他租戶」。日期一律**用租戶自己的時區**算今天（不是伺服器時區也不是寫死台北）：
@@ -330,3 +335,69 @@ function worklogJobHandler(path: string, run: typeof runWorklogWeeklyReminder) {
  */
 worklogJobHandler("/internal/worklog/weekly-reminder", runWorklogWeeklyReminder)
 worklogJobHandler("/internal/worklog/overdue-scan", runWorklogOverdueScan)
+
+// ── 未打卡每日提醒（2026-12-24）────────────────────────────────────────
+
+const punchReminderSchema = z.object({ dryRun: z.boolean().optional() })
+
+/** 所有 active 租戶跑一輪；一個租戶失敗不影響其他。到點判斷與去重在 services/punch-reminders.ts，可重入。 */
+async function punchRemindersForAll(dryRun: boolean) {
+  if (!(await tablesExist("punch_reminder_log"))) return { skipped: "punch_reminders_not_migrated" as const }
+  const results: Array<{ tenantId: string; ok: boolean; slots?: string[]; sent?: number; error?: string }> = []
+  for (const tenantId of await activeTenantIds("punch-reminders")) {
+    try {
+      const r = await runPunchReminders(tenantId, { dryRun })
+      results.push({ tenantId, ok: true, slots: r.slots, sent: r.sent })
+    } catch (err) {
+      results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : "punch_reminders_failed" })
+    }
+  }
+  return {
+    dryRun,
+    tenants: results.length,
+    sent: results.reduce((sum, r) => sum + (r.sent ?? 0), 0),
+    failed: results.filter((r) => !r.ok).length,
+    results,
+  }
+}
+
+internalCronRouter.post("/internal/attendance/punch-reminders", async (req: Request, res: Response, next: NextFunction) => {
+  if (!requireInternalToken(req, res)) return
+  if (!requireInternalJobsEnabled(res)) return
+  const parsed = punchReminderSchema.safeParse(req.body ?? {})
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+    return
+  }
+  try {
+    res.status(200).json(await punchRemindersForAll(parsed.data.dryRun === true))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** Vercel Cron 守門：CRON_SECRET 沒設 503；不符 401。先雜湊成等長再常數時間比對。 */
+function requireCronSecret(req: Request, res: Response): boolean {
+  const expected = process.env.CRON_SECRET?.trim()
+  if (!expected) {
+    res.status(503).json({ error: "cron_not_configured" })
+    return false
+  }
+  const digest = (v: string) => createHash("sha256").update(v).digest()
+  if (!timingSafeEqual(digest(req.header("authorization") ?? ""), digest(`Bearer ${expected}`))) {
+    res.status(401).json({ error: "unauthorized" })
+    return false
+  }
+  return true
+}
+
+internalCronRouter.get("/internal/cron/punch-reminders", async (req: Request, res: Response, next: NextFunction) => {
+  if (!requireCronSecret(req, res)) return
+  if (!requireInternalJobsEnabled(res)) return
+  try {
+    res.setHeader("cache-control", "no-store")
+    res.status(200).json(await punchRemindersForAll(false))
+  } catch (err) {
+    next(err)
+  }
+})

@@ -53,6 +53,7 @@ describe("employeeFormFrom", () => {
       defaultShiftId: "",
       wfhPunch: true,
       noNightPremium: false,
+      skipLateReason: false,
       seeGroupFinancials: false,
       employerPaysInsurance: false,
       employmentInsuranceExempt: false,
@@ -115,6 +116,7 @@ describe("employeePatch：只送有變更的欄位", () => {
   it("功能開關只帶有變的鍵（合併寫入）；可看集團財務沒動就絕不送", () => {
     const form = { ...employeeFormFrom(base), noNightPremium: true };
     expect(employeePatch(base, form)).toEqual({ features: { noNightPremium: true } });
+    expect(employeePatch(base, { ...employeeFormFrom(base), skipLateReason: true })).toEqual({ features: { skipLateReason: true } });
     expect(employeePatch(base, form).features).not.toHaveProperty("seeGroupFinancials");
     expect(employeePatch(base, form).features).not.toHaveProperty("wfhPunch");
   });

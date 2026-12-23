@@ -6,6 +6,7 @@ import { partitionSheetDays } from "@/lib/attendance-day-filter";
 import type { SheetDayPatch, SheetDayView, SheetView } from "@/lib/attendance-sheets-api";
 import { getMyWorklogProjects } from "@/lib/ess-api";
 import { essExcelRow } from "@/lib/ess-excel-sheet";
+import { sheetDayRuleNotes } from "@/lib/sheet-day-notes";
 import type { WorklogProject } from "@/lib/worklog";
 
 /** Excel「出勤統計表」A:J 表頭（照業主 Excel；三個時數欄名照規則 hourlyLayout.labels）。 */
@@ -24,11 +25,14 @@ export function EssExcelSheetTable({
   editable,
   onPatchDay,
   tz,
+  sparse = false,
 }: {
   sheet: SheetView;
   editable: boolean;
   onPatchDay?: (date: string, patch: SheetDayPatch) => void | Promise<void>;
   tz?: string;
+  /** 時薪／兼職人員：預設只顯示有紀錄的日子（GET /me sparseDays）。 */
+  sparse?: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const [openDate, setOpenDate] = useState<string | null>(null);
@@ -43,7 +47,7 @@ export function EssExcelSheetTable({
       alive = false;
     };
   }, [editable]);
-  const partition = useMemo(() => partitionSheetDays(sheet.days, showAll), [sheet.days, showAll]);
+  const partition = useMemo(() => partitionSheetDays(sheet.days, showAll, undefined, sparse || sheet.sparseDays === true), [sheet.days, sheet.sparseDays, showAll, sparse]);
   const headers = essExcelHeaders(sheet);
   const patch = async (date: string, value: SheetDayPatch) => {
     if (onPatchDay) await onPatchDay(date, value);
@@ -107,7 +111,7 @@ export function EssExcelSheetTable({
                       <td className="px-2 py-2 text-right tabular-nums">{r.tier2}</td>
                       <td className="px-2 py-2" />
                       <td className="px-2 py-2">
-                        <span className="text-xs">{r.remark}</span>
+                        <span className="text-xs">{[r.remark, ...sheetDayRuleNotes(day)].filter(Boolean).join("；")}</span>
                       </td>
                     </tr>
                     {open && (

@@ -273,9 +273,10 @@ describe("請假、加班、補卡不受影響（仍是直屬主管單關）", (
       {
         kind: "fix_punch",
         reason: "忘記打卡",
-        startAt: WHEN.startAt,
-        endAt: WHEN.startAt,
-        segments: [{ date: "2027-06-03", startTime: "09:00", endTime: "09:00", hours: 0, type: "in" }],
+        // 2026-12-24：上班補卡不收未來日期（以送出時間或事後補卡認定）→ 用過去的日子。
+        startAt: "2026-06-03T01:00:00.000Z",
+        endAt: "2026-06-03T01:00:00.000Z",
+        segments: [{ date: "2026-06-03", startTime: "09:00", endTime: "09:00", hours: 0, type: "in" }],
       },
     ],
   ])("%s → 只有主管一關", async (_label, body) => {

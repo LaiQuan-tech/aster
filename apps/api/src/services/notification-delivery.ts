@@ -37,6 +37,8 @@ interface ProfileRow {
  * 沒設過（多數人）維持既有行為（依 payload.channels／env 預設投遞），
  * 不會因為新增這個設定就讓所有人突然收不到信。
  */
+/** 真正的 LINE 使用者 id（U＋32 個十六進位）；個人資料裡手填的 LINE ID 不能推播。 */
+const LINE_USER_ID_RE = /^U[0-9a-f]{32}$/
 const CHANNEL_PREF_KEY = "notify.channels.v1"
 
 interface ChannelPrefs {
@@ -245,13 +247,15 @@ async function resolveRecipients(rows: NotificationRow[]) {
 function lineUserId(row: NotificationRow, profile?: ProfileRow): string | null {
   const value = row.payload?.lineUserId ?? row.payload?.line_user_id
   if (typeof value === "string" && value.trim()) return value.trim()
-  return profile?.line_user_id?.trim() || null
+  const id = profile?.line_user_id?.trim()
+  return id && LINE_USER_ID_RE.test(id) ? id : null
 }
 
 async function updateDeliveryState(
   row: NotificationRow,
   result: DeliveryResult,
   optedOut: DeliveryChannel[] = [],
+  notBound: DeliveryChannel[] = [],
 ) {
   const now = new Date().toISOString()
   const delivery = {
@@ -265,6 +269,9 @@ async function updateDeliveryState(
   }
   for (const channel of optedOut) {
     delivery[channel] = { status: "skipped", at: now, reason: "opt_out" }
+  }
+  for (const channel of notBound) {
+    delivery[channel] = { status: "skipped", at: now, reason: "not_bound" }
   }
   const payload = { ...(row.payload ?? {}), delivery }
 
@@ -328,6 +335,7 @@ export async function deliverPendingNotifications(
 
     const employee = employees.get(row.employee_id)
     const profile = profiles.get(row.employee_id)
+    const notBound: DeliveryChannel[] = []
     for (const channel of channels) {
       try {
         if (channel === "email") {
@@ -339,7 +347,11 @@ export async function deliverPendingNotifications(
           await sendNotificationEmail(to, row)
         } else {
           const to = lineUserId(row, profile)
-          if (!to) throw new Error("LINE user id missing in notification payload")
+          // 沒綁定 LINE 的人不是投遞失敗：略過這個通道就好（其他通道照送）。
+          if (!to) {
+            notBound.push(channel)
+            continue
+          }
           await sendNotificationLine(to, row)
         }
         result.sent.push(channel)
@@ -350,7 +362,8 @@ export async function deliverPendingNotifications(
         })
       }
     }
-    await updateDeliveryState(row, result, optedOut)
+    if (notBound.length > 0 && result.sent.length === 0 && result.failed.length === 0) result.skipped = "not_bound"
+    await updateDeliveryState(row, result, optedOut, notBound)
     results.push(result)
   }
 

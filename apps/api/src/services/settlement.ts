@@ -1520,6 +1520,7 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
     if (wfhCredited) flags.wfh = true
     if (result.ptoWork) flags.ptoWork = true
     if (result.compDayOwed) flags.compDayOwed = result.compDayOwed
+    if (result.offDayBreakMinutes) flags.offDayBreakMinutes = result.offDayBreakMinutes
     // 晚餐最終值（月表顯示「晚餐」用；手動值本身在 dinner_taken 欄位，不在這裡寫）。
     if (dinner.taken !== undefined) {
       flags.dinnerTaken = dinner.taken

@@ -214,7 +214,7 @@ export default function AttendanceSheetPage() {
         ) : sheet ? (
           <>
             {/* 2026-12-11 業主：員工端只顯示公司 Excel 欄位（A:J）；異常標籤、超額、ⓘ、月加班警示只在後台。 */}
-            <EssExcelSheetTable sheet={sheet} editable={editable} onPatchDay={handlePatchDay} tz={tz} />
+            <EssExcelSheetTable sheet={sheet} editable={editable} onPatchDay={handlePatchDay} tz={tz} sparse={me?.sparseDays === true} />
             {/* 異常區（月份級異常、無打卡摘要、送出前檢查、送出鈕）整塊不印：印出來的出勤統計表跟 10/12 改版前一樣。 */}
             <div className="no-print mt-4 space-y-2">
               {noPunchText && (

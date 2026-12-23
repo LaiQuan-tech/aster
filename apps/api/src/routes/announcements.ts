@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { enqueue } from "../services/notify.js"
 import { writeAuditLog } from "../services/audit.js"
 import { activeEmployeeIds, seedVersionAcknowledgements } from "../services/hire-acknowledgements.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -490,6 +491,41 @@ announcementsRouter.post(
 )
 
 /**
+ * 公告發布／進版 → 通知全體在職員工（2026-12-10 會議：站內＋員工選的通道）。best-effort：
+ * enqueue 自己吞錯、名單讀不到回空陣列，發佈本身不受影響。
+ */
+async function notifyAnnouncement(input: {
+  tenantId: string
+  announcementId: string
+  versionId: string
+  title: string
+  body: string
+  requiresSignature: boolean
+  isNewVersion: boolean
+}): Promise<number> {
+  try {
+    const employeeIds = await activeEmployeeIds(input.tenantId)
+    const excerpt = input.body.replace(/\s+/g, " ").trim()
+    return await enqueue({
+      tenantId: input.tenantId,
+      employeeIds,
+      type: "announcement",
+      title: `${input.requiresSignature ? "公告（需簽核）" : "公告"}：${input.title}${input.isNewVersion ? "（更新版）" : ""}`,
+      body: [excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt, input.requiresSignature ? "請詳閱後完成簽核。" : ""].filter(Boolean).join("\n"),
+      payload: {
+        announcementId: input.announcementId,
+        versionId: input.versionId,
+        requiresSignature: input.requiresSignature,
+        recipientRole: "self",
+      },
+    })
+  } catch (err) {
+    console.error(`[announcements] notify failed: ${err instanceof Error ? err.message : String(err)}`)
+    return 0
+  }
+}
+
+/**
  * POST /announcements — 發佈公告（HR）。同時建立第一版（version_no = 1，
  * change_type = 'initial'）並把 current_version_id 指過去。
  */
@@ -574,11 +610,21 @@ announcementsRouter.post(
         context: "POST /announcements",
       })
 
+      const notified = await notifyAnnouncement({
+        tenantId,
+        announcementId,
+        versionId: version.id as string,
+        title,
+        body,
+        requiresSignature: parsed.data.requiresSignature ?? false,
+        isNewVersion: false,
+      })
       res.status(201).json({
         id: announcementId,
         versionId: version.id,
         versionNo: version.version_no,
         seeded,
+        notified,
       })
     } catch (err) {
       next(err)
@@ -703,7 +749,16 @@ announcementsRouter.patch(
         context: "PATCH /announcements/:id",
       })
 
-      res.status(200).json({ id, versionId: version.id, versionNo: version.version_no, seeded })
+      const notified = await notifyAnnouncement({
+        tenantId,
+        announcementId: id,
+        versionId: version.id as string,
+        title,
+        body,
+        requiresSignature,
+        isNewVersion: true,
+      })
+      res.status(200).json({ id, versionId: version.id, versionNo: version.version_no, seeded, notified })
     } catch (err) {
       next(err)
     }

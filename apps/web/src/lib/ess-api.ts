@@ -43,7 +43,9 @@ export interface Me {
   isManager?: boolean;
   mustChangePassword?: boolean;
   /** 員工個人功能開關（2026-10-13；舊 API 沒有，讀取要 optional）。wfhPunch＝可勾「在家上班」打卡。 */
-  features?: { wfhPunch?: boolean; noNightPremium?: boolean } | null;
+  features?: { wfhPunch?: boolean; noNightPremium?: boolean; skipLateReason?: boolean } | null;
+  /** 2026-12-24 時薪／兼職人員：月表與打卡紀錄頁預設只列有紀錄的日子。舊 API 沒有＝false。 */
+  sparseDays?: boolean;
   /** 個人預設班別（null＝依公司規則／彈性上班）。 */
   defaultShift?: { id: string; name: string; start: string; end: string } | null;
   /** 看得到集團財務（2026-10-26；老闆／platform_admin／授權 HR）。舊 API 沒有。 */
@@ -335,6 +337,10 @@ export interface LeaveSegment {
    * 但 API 也收休息／外出對（匯入），顯示端要全部認得。
    */
   type?: PunchSegmentType;
+  /** 上班補卡（2026-12-24，API 寫入）：submission＝送出當下的時間；backfill＝事後補卡，員工填寫。舊單沒有。 */
+  timeSource?: "submission" | "backfill";
+  lateReason?: string;
+  lateMinutes?: number;
 }
 
 export interface CreateRequestBody {
@@ -347,6 +353,8 @@ export interface CreateRequestBody {
   segments?: LeaveSegment[];
   // 表單延伸欄位
   agentName?: string;
+  /** 上班補卡遲到時的理由（API 判斷需要而沒帶 → 400 late_reason_required）。 */
+  lateReason?: string;
   payout?: "pay" | "comp_time";
   tripType?: "outing" | "business_trip";
   location?: string;
@@ -618,6 +626,54 @@ export interface CreateRequestResult {
     beyondCap: boolean;
     beyondCapMinutes: number;
   } | null;
+}
+
+/** GET /requests/fix-punch-context：補卡表單規則（apps/api services/fix-punch-policy.ts）。 */
+export interface FixPunchContext {
+  date: string;
+  today: string;
+  inTimeSource: "submission" | "backfill";
+  outDefault: string;
+  outDefaultSource: "shift" | "punch_in" | "fallback";
+}
+
+export function getFixPunchContext(date: string) {
+  return apiFetch<FixPunchContext>(`/requests/fix-punch-context?date=${encodeURIComponent(date)}`);
+}
+
+/* 打卡後宣導彈窗（apps/api routes/punch-notice.ts）。 */
+export interface PunchNoticeInfo {
+  show: boolean;
+  title?: string;
+  body?: string;
+  version?: string;
+}
+
+export function getPunchNotice() {
+  return apiFetch<PunchNoticeInfo>("/punch/notice");
+}
+
+export function ackPunchNotice(version: string, dismiss: boolean) {
+  return apiFetch<{ ok: boolean }>("/punch/notice/ack", { method: "POST", body: JSON.stringify({ version, dismiss }) });
+}
+
+/* LINE 通知綁定（apps/api routes/line-binding.ts）。available=false＝環境變數沒設，整個功能不顯示。 */
+export interface LineBindingStatus {
+  available: boolean;
+  bound: boolean;
+  addFriendUrl: string | null;
+}
+
+export function getLineBinding() {
+  return apiFetch<LineBindingStatus>("/me/line-binding");
+}
+
+export function createLineBindCode() {
+  return apiFetch<{ code: string; expiresAt: string }>("/me/line-binding/code", { method: "POST", body: "{}" });
+}
+
+export function removeLineBinding() {
+  return apiFetch<{ ok: boolean }>("/me/line-binding", { method: "DELETE" });
 }
 
 export function createRequest(body: CreateRequestBody) {

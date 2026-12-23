@@ -12,6 +12,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "@/lib/use-session";
+import { useRejectNonEmployee } from "@/lib/use-reject-non-employee";
 import { apiErrorMessage } from "@/lib/api-client";
 import { decideConsent, describeConsent, type ConsentInfo } from "@/lib/mcp-access-api";
 import { consentTrust } from "@/lib/mcp-safety";
@@ -21,6 +22,7 @@ function ConsentInner() {
   const params = useSearchParams();
   const req = params.get("req") ?? "";
   const { session, loading } = useSession();
+  useRejectNonEmployee(session);
   const [info, setInfo] = useState<ConsentInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -109,7 +109,11 @@ export interface SheetDayView {
      * alternative＝依休息日／平日分段計價（三欄照實際計價段切）；statutory＝給一日工資。
      */
     pricing?: { basis: "statutory" | "alternative"; label: string };
+    /** 2026-12-24 規則「未核准不計入」（預設關）：沒有已核准加班單、未計入薪資的分鐘；computed 仍是原始分鐘。 */
+    unapprovedExcluded?: number;
   };
+  /** 2026-12-24 休息日／例假／國定假日自動扣掉的休息分鐘（連續工作滿 4 小時後，超過的部分最多扣 30 分）。 */
+  offDayBreakMinutes?: number;
   content: string | null;
   outingNote: string | null;
   projectId: string | null;
@@ -259,6 +263,8 @@ export interface SheetView {
   ruleConfigVersion: number | null;
   /** 2026-12-11：時薪制員工的月表版型（後台看得到金額時才有；月薪制／舊版 API 沒有）。 */
   hourlyLayout?: SheetHourlyLayout;
+  /** 2026-12-24 時薪／兼職人員：預設只顯示有紀錄的日子（正常打卡日也顯示）。 */
+  sparseDays?: true;
 }
 
 /**

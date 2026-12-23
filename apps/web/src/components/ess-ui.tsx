@@ -337,16 +337,19 @@ export function Segmented<T extends string>({
  * 手機（<lg）從底部滑出、桌機置中的 modal。Esc／點遮罩關閉、開著時鎖 body 捲動、
  * 開啟時把焦點移進面板、關閉還原。用 portal 掛在 body 上，避免被
  * sticky header 的 backdrop-filter 建立的 containing block 夾住。
+ * `footer`（按鈕列）固定在面板底部、不隨內容捲動。
  */
 export function BottomSheet({
   open,
   onClose,
   title,
+  footer,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -409,10 +412,20 @@ export function BottomSheet({
             </span>
           </button>
         </div>
-        <div className="overflow-y-auto px-4 pb-4">{children}</div>
+        <SheetContent footer={footer}>{children}</SheetContent>
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** BottomSheet 標題以下的部分：內容自己捲動，footer 不捲。 */
+export function SheetContent({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <div className="min-h-0 overflow-y-auto px-4 pb-4">{children}</div>
+      {footer ? <div className="shrink-0 border-t border-gray-100 px-4 py-3">{footer}</div> : null}
+    </>
   );
 }
 

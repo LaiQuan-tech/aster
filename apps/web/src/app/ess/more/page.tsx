@@ -12,6 +12,8 @@ import {
   putNotifyChannels,
   type NotifyChannelPrefs,
 } from "@/lib/people-extras-api";
+import { getLineBinding, type LineBindingStatus } from "@/lib/ess-api";
+import { LineBindingBlock } from "./_components/LineBindingBlock";
 
 /** tenants.features.internalLinks 的一筆（後台「模組設定」維護）。 */
 interface InternalLink {
@@ -43,8 +45,8 @@ const rowCls =
 /**
  * 通知偏好（M13）：站內通知一律照收，這裡只管**外部通道**。
  *
- * 2026-09-30 業主指示只留 Email：LINE 通道正式站沒接，開關拿掉不顯示；
- * 設定鍵 `notify.channels.v1` 的 `line` 欄位保留，投遞端邏輯不動。
+ * LINE（2026-12-24 恢復）：伺服器設好 LINE 環境變數（GET /me/line-binding 回 available）才顯示開關與綁定；
+ * 沒設好就跟以前一樣只有 Email。
  *
  * 語意是「只有明示關掉才停送」——所以沒設過的人顯示為開啟，存的是明確的
  * true／false。設定存在 `user_preferences` 的 `notify.channels.v1`，投遞端
@@ -54,6 +56,7 @@ function NotifyChannelCard() {
   const [prefs, setPrefs] = useState<NotifyChannelPrefs | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [line, setLine] = useState<LineBindingStatus | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -64,12 +67,17 @@ function NotifyChannelCard() {
       .catch(() => {
         if (active) setPrefs({});
       });
+    getLineBinding()
+      .then((value) => {
+        if (active && value?.available) setLine(value);
+      })
+      .catch(() => undefined); // 舊 API／未設定：不顯示 LINE
     return () => {
       active = false;
     };
   }, []);
 
-  async function toggle(channel: "email") {
+  async function toggle(channel: "email" | "line") {
     if (!prefs) return;
     const next = { ...prefs, [channel]: prefs[channel] === false };
     setPrefs(next);
@@ -85,8 +93,9 @@ function NotifyChannelCard() {
     }
   }
 
-  const rows: Array<{ key: "email"; label: string; hint: string }> = [
+  const rows: Array<{ key: "email" | "line"; label: string; hint: string }> = [
     { key: "email", label: "Email 通知", hint: "簽核、公告、提醒寄到你的公司信箱" },
+    ...(line ? [{ key: "line" as const, label: "LINE 通知", hint: "綁定後，提醒會傳到你的 LINE" }] : []),
   ];
 
   return (
@@ -126,6 +135,7 @@ function NotifyChannelCard() {
           })}
         </ul>
       )}
+      {line && prefs !== null && <LineBindingBlock status={line} onChange={setLine} />}
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
       <p className="mt-3 text-xs text-gray-400">站內通知不受這裡影響，一律會收到。</p>
     </Card>

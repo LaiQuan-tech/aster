@@ -89,7 +89,15 @@ export function normalizeLateReason(value: unknown): string | null {
 }
 
 /** 通知內文：「○○ 今天 HH:MM 上班（遲到 N 分），原因：…」。純函式。 */
-export function lateReportMessage(input: { name: string; punchHm: string; lateMinutes: number; reason: string }): string {
+export function lateReportMessage(input: {
+  name: string
+  punchHm: string
+  lateMinutes: number
+  reason: string
+  /** 補卡核准後才通知（2026-12-10）：帶上班日，不說「今天」。 */
+  fixPunchDate?: string
+}): string {
+  if (input.fixPunchDate) return `${input.name} ${input.fixPunchDate} ${input.punchHm} 上班（補卡，遲到 ${input.lateMinutes} 分），原因：${input.reason}`
   return `${input.name} 今天 ${input.punchHm} 上班（遲到 ${input.lateMinutes} 分），原因：${input.reason}`
 }
 
@@ -180,6 +188,8 @@ export async function notifyLateReport(input: {
   punchHm: string
   lateMinutes: number
   reason: string
+  /** true＝這筆來自核准的補卡單。 */
+  fromFixPunch?: boolean
 }): Promise<number> {
   const [manager, boss] = await Promise.all([
     managerOfEmployee(input.tenantId, input.employeeId),
@@ -201,6 +211,7 @@ export async function notifyLateReport(input: {
       punchHm: input.punchHm,
       lateMinutes: input.lateMinutes,
       reason: input.reason,
+      ...(input.fromFixPunch ? { fixPunchDate: input.workDate } : {}),
     }),
     payload: {
       lateReportId: input.reportId,
