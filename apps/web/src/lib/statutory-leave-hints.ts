@@ -7,6 +7,7 @@ import {
   STATUTORY_LEAVES,
   favorableDeductRate,
   statutoryDeductRate,
+  statutoryEventLabel,
   statutoryLeaveAvailable,
   statutoryLeaveDef,
   statutoryLeaveKindOf,
@@ -49,10 +50,7 @@ export function isBereavementLeaveType(type: TypeLike | null | undefined): boole
 /** 事件型假別的日期欄位名稱；不需要 → null。 */
 export function statutoryEventDateLabel(type: TypeLike | null | undefined): string | null {
   const kind = kindOf(type);
-  if (kind === "marriage") return "結婚登記日";
-  if (kind?.startsWith("bereavement_")) return "往生日期";
-  if (kind === "prenatal" || kind === "paternity") return "預產期或分娩日";
-  return null;
+  return kind ? statutoryEventLabel(kind) : null;
 }
 
 /** 公司設定的扣薪比例（deduct_rate；空＝依「支薪」：支薪 0、不支薪 1）；讀不到 → null。 */
@@ -74,7 +72,7 @@ function rateText(rate: number): string {
 function payText(type: TypeLike, kind: StatutoryLeaveKind, dateKey: string): string {
   const legal = statutoryDeductRate(kind, dateKey);
   const company = companyRateOf(type);
-  const rate = company === null ? legal : favorableDeductRate(kind, company, legal);
+  const rate = company === null ? legal : favorableDeductRate(kind, company, legal, dateKey);
   const text = rateText(rate);
   if (rate === 0.5 && (kind === "sick" || kind === "pregnancy_rest")) return `一年 30 日內${text}，超過不給薪`;
   const junior = statutoryDeductRate(kind, dateKey, true);

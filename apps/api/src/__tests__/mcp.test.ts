@@ -402,6 +402,26 @@ describe("權限沿用既有 route（以本人身分派送）", () => {
     expect(other.text, other.text).toMatch(/^HTTP 200/)
   })
 
+  it("帶「超過額度的同意／拆分確認」的呼叫一律拒絕、不會送到 API，請本人到畫面操作", async () => {
+    const key = await createPat(T.hr)
+    const id = "aaaaaaaa-0000-4000-8000-0000000000aa"
+    const calls = [
+      { method: "POST", path: `/requests/${id}/approve`, body: { overLimitConsent: true } },
+      { method: "POST", path: `/requests/${id}/approve`, body: { overLimitConsent: false } },
+      { method: "POST", path: "/requests/batch-decision", body: { ids: [id], action: "approve", OverLimitConsent: true } },
+      { method: "POST", path: "/requests", body: { kind: "leave", acknowledgeStatutorySplit: true } },
+      { method: "POST", path: "/requests", body: { wrap: [{ acknowledgeStatutorySplit: true }] } },
+      { method: "POST", path: `/requests/${id}/confirm-statutory-split`, body: {} },
+      { method: "POST", path: `/requests/${id}/confirm%2Dstatutory-split`, body: {} },
+    ]
+    for (const c of calls) {
+      const r = await callTool(key.token, "call_api", c)
+      expect(r.isError, JSON.stringify(c)).toBe(true)
+      expect(r.text, JSON.stringify(c)).toMatch(/本人登入系統|path/)
+      expect(r.text).not.toMatch(/^HTTP/)
+    }
+  })
+
   it("經 MCP 的寫入：audit_logs 有 mcp_calls（via=mcp、用戶端名稱），route 自己的稽核 context 也標 [mcp:…]", async () => {
     const key = await createPat(T.hr, "My Laptop")
     await callTool(key.token, "call_api", {

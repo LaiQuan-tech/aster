@@ -8,6 +8,7 @@
  * (except GET /me, GET /announcements and GET /leave-types, which any tenant
  * member may read) and is tenant-scoped server-side.
  */
+import type { StatutoryLeaveKind } from "@hr/rules";
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
@@ -657,6 +658,13 @@ export interface LeaveRequest {
   vehicle_booking?: RequestVehicleBooking | null;
   /** 附件數（API enrichRequestRows 一次批次查回；舊 API 缺席＝未知）。0＝沒附件，列表不顯示「查看附件」。 */
   attachment_count?: number | null;
+  /** 法定假：事件日期、會不會拆成事假、員工確認了沒（請假單才有）。 */
+  statutory_info?: import("./statutory-request-info").StatutoryRequestInfo | null;
+}
+
+/** HR 補登法定假的事件日期與往生者關係（喪假必填）；不重算已核准的單。 */
+export function setStatutoryEvent(id: string, body: { eventDate: string; relation?: string }) {
+  return apiFetch<{ id: string }>(`/requests/${id}/statutory-event`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
 export interface RequestQuery {
@@ -680,7 +688,7 @@ export function getRequests(params?: RequestStatus | RequestQuery) {
   );
 }
 
-/** overLimitConsent：事假一年超過 14 日時主管的明確同意（沒帶會回 409 personal_over_limit_consent_required）。 */
+/** overLimitConsent：事假一年超過 14 日、或法定假期限／資料要確認時，簽核人的明確同意（沒帶會回 409）。 */
 export function approveRequest(id: string, comment?: string, overLimitConsent = false) {
   return apiFetch<{ status: RequestStatus; currentStep: number }>(`/requests/${id}/approve`, {
     method: "POST",
@@ -856,13 +864,16 @@ export interface LeaveType {
   deduct_rate: string | null;
   /** 核准前是否須附憑證（例如病假須附診所收據）。 */
   requiresAttachment: boolean;
-  /** 法定假別語意（2026-11-17）：menstrual＝生理假（每月 1 日、全年超過 3 日併入病假）、sick＝普通傷病假、null＝一般；舊 API 缺席。 */
-  statutoryKind?: "sick" | "menstrual" | null;
+  /** HR 指定的法定假別種類；null＝沒指定（系統只認內建代碼與精確名稱）；舊 API 缺席。 */
+  statutoryKind?: StatutoryLeaveKind | null;
+  /** 停用時間（只有 getLeaveTypes(true) 會回）；null＝使用中。 */
+  disabledAt?: string | null;
   created_at: string;
 }
 
-export function getLeaveTypes() {
-  return apiFetch<{ leaveTypes: LeaveType[] }>("/leave-types");
+/** includeDisabled：假別管理頁才用，連停用的一起回。 */
+export function getLeaveTypes(includeDisabled = false) {
+  return apiFetch<{ leaveTypes: LeaveType[] }>(`/leave-types${includeDisabled ? "?includeDisabled=true" : ""}`);
 }
 
 export function createLeaveType(body: {
@@ -871,7 +882,7 @@ export function createLeaveType(body: {
   special?: boolean;
   deductRate?: number | null;
   requiresAttachment?: boolean;
-  statutoryKind?: "sick" | "menstrual" | null;
+  statutoryKind?: StatutoryLeaveKind | null;
 }) {
   return apiFetch<{ id: string }>("/leave-types", {
     method: "POST",
@@ -888,7 +899,9 @@ export function updateLeaveType(
     special?: boolean;
     deductRate?: number | null;
     requiresAttachment?: boolean;
-    statutoryKind?: "sick" | "menstrual" | null;
+    statutoryKind?: StatutoryLeaveKind | null;
+    /** true＝停用（不能再請、不會自動建回）；false＝恢復。 */
+    disabled?: boolean;
   },
 ) {
   return apiFetch<{ id: string }>(`/leave-types/${id}`, {
@@ -897,8 +910,9 @@ export function updateLeaveType(
   });
 }
 
+/** 法定假別不會真的刪除，改為停用（回 disabled: true）。 */
 export function deleteLeaveType(id: string) {
-  return apiFetch<{ id: string }>(`/leave-types/${id}`, { method: "DELETE" });
+  return apiFetch<{ id: string; disabled?: boolean }>(`/leave-types/${id}`, { method: "DELETE" });
 }
 
 /** 法定假別清單與狀態（唯讀；假別由系統自動建立，API services/statutory-leave-presets.ts）。 */
@@ -912,7 +926,7 @@ export interface StatutoryPresetItem {
   rule: string;
   law: string;
   /** 對應到的公司假別（不覆寫）；null＝下次讀取假別時自動新增。 */
-  existing: { id: string; code: string; name: string } | null;
+  existing: { id: string; code: string; name: string; disabled?: boolean } | null;
   /** 名稱／代碼相近比對到的既有假別（預覽列「疑似重複」）。 */
   suspectedDuplicate?: boolean;
   /** 預覽附註（例：既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
@@ -928,8 +942,16 @@ export interface DeductRateIssue {
   law: string;
 }
 
+export interface StatutoryPresets {
+  asOf: string;
+  items: StatutoryPresetItem[];
+  deductRateIssues: DeductRateIssue[];
+  /** 名稱相近、但系統不會自動套法定的公司假別；由 HR 指定種類。 */
+  possibleMatches?: Array<{ id: string; code: string; name: string; suggested: StatutoryLeaveKind }>;
+}
+
 export function getStatutoryLeavePresets() {
-  return apiFetch<{ asOf: string; items: StatutoryPresetItem[]; deductRateIssues: DeductRateIssue[] }>(
+  return apiFetch<StatutoryPresets>(
     "/leave-types/statutory-presets",
   );
 }
@@ -1445,8 +1467,9 @@ export interface PayrollRunWarning {
    * negative_net：實發為負數（例如前期更正的扣回比當月薪資還大），薪資單照算，請 HR 確認金額。
    * unknown_leave_type：時薪制有假別代碼查不到的請假（2026-12-11），以不給薪計，請 HR 確認假別。
    * maternity_hire_date_missing：本期有產假但沒有到職日，無法判斷年資未滿 6 個月減半，先照全薪計。
+   * daily_wage_leave：日薪制員工本期有請假，有薪假應補的工資請人工核對。
    */
-  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing";
+  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing" | "daily_wage_leave";
   count: number;
   message: string;
 }

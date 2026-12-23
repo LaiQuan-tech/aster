@@ -105,6 +105,12 @@ describe("KIND_LABEL／KIND_SHORT／KIND_ORDER（2026-09-23 起含 wfh）", () =
 });
 
 describe("buildCreateBody（六種 kind）", () => {
+  it("喪假：往生日期與關係一起送；其他假不帶", () => {
+    const body = ok(buildCreateBody("leave", { ...LEAVE, statutoryEventDate: "2027-05-30", bereavementRelation: "sibling" }));
+    expect(body).toMatchObject({ statutoryEventDate: "2027-05-30", bereavementRelation: "sibling" });
+    expect(ok(buildCreateBody("leave", LEAVE))).not.toHaveProperty("bereavementRelation");
+  });
+
   it("請假：segments＋startAt/endAt 取首尾段、hours 加總、reason trim、假別帶上", () => {
     const body = ok(buildCreateBody("leave", LEAVE));
     expect(body.kind).toBe("leave");

@@ -205,12 +205,12 @@ describe("loadLeaveBalanceSummaries", () => {
   it("attachLeaveBalances：only 篩掉的列不附；讀取失敗回原列不丟錯", async () => {
     fake.db.leave_balances = [bucket({})]
     const rows = [req("a1"), req("a2", { employee_id: EMP_B })]
-    const out = await attachLeaveBalances(TENANT_ID, rows, (r) => r.employee_id !== EMP_B)
+    const out = await attachLeaveBalances(TENANT_ID, rows, { only: (r) => r.employee_id !== EMP_B, hr: false })
     expect(out[0].leaveBalance?.remainingHours).toBe(56)
     expect(out[1].leaveBalance).toBeUndefined()
 
     fake.injectError({ table: "leave_balances", action: "select", error: { message: "boom" } })
-    const failed = await attachLeaveBalances(TENANT_ID, rows)
+    const failed = await attachLeaveBalances(TENANT_ID, rows, { hr: false })
     expect(failed.every((r) => r.leaveBalance === undefined)).toBe(true)
   })
 
@@ -283,9 +283,9 @@ describe("loadLeaveBalanceSummaries", () => {
     it("attachLeaveBalances 附 leaveBalancesByType；只含該列申請人；多人多單查詢數固定", async () => {
       const rows = [req("m1"), req("m2", { leave_type_id: LT_SICK }), req("m3", { employee_id: EMP_B })]
       fake.db.leave_requests = rows
-      await attachLeaveBalances(TENANT_ID, rows)
+      await attachLeaveBalances(TENANT_ID, rows, { hr: false })
       fake.reads.length = 0
-      const out = await attachLeaveBalances(TENANT_ID, rows)
+      const out = await attachLeaveBalances(TENANT_ID, rows, { hr: false })
       const perTable = (t: string) => fake.reads.filter((x) => x === t).length
       // 沒有生理假的單：leave_requests 只查一次（簽核中假單）。
       for (const t of ["leave_balances", "leave_types", "comp_time_ledger"]) expect(perTable(t), t).toBe(1)

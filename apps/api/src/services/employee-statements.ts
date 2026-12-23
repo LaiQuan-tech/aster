@@ -21,6 +21,7 @@ import type {
   StatementMoney,
   StatementSalaryInfo,
 } from "../lib/statements/types.js"
+import { leaveRequestsHaveStatutorySplit, parseStatutorySplit, splitMinutesByDate, takeSplitMinutes } from "./statutory-split-record.js"
 import type { MoneyPreviewError, SheetMoney, SheetView } from "./attendance-sheet-types.js"
 import { engineRejects } from "./salary-completeness.js"
 import { findSheet, generateSheets, sheetViewFromRow, type SheetSnapshot } from "./attendance-sheets.js"
@@ -355,23 +356,42 @@ function hmOf(iso: string, tz: string): string {
   return `${String(p.hh).padStart(2, "0")}:${String(p.mm).padStart(2, "0")}`
 }
 
+interface LeaveDayRow {
+  start_at: string
+  end_at: string
+  hours: number | string | null
+  reason: string | null
+  segments: unknown
+  leave_type_id: string | null
+  statutory_split?: unknown
+}
+
 /**
  * 該月核准假單逐日明細（請假單工作表的「請假時間／公司假別／請假事由」）。
  * 有 segments（跨日假單逐日時段）就照 segments；單日假單用起訖；跨日沒有 segments → 每天一筆、時段空白。
+ * 超過法定額度、薪資以事假計的時數（statutory_split）另列一筆事假，與薪資單一致。
  */
 export function leaveDaysOf(
-  rows: Array<{ start_at: string; end_at: string; hours: number | string | null; reason: string | null; segments: unknown; leave_type_id: string | null }>,
+  rows: LeaveDayRow[],
   typeName: Map<string, string>,
   tz: string,
   period: string,
 ): Record<string, StatementLeaveDay[]> {
   const { from, to } = monthRangeKeys(period)
   const out: Record<string, StatementLeaveDay[]> = {}
-  const push = (date: string, item: StatementLeaveDay) => {
+  const pushRaw = (date: string, item: StatementLeaveDay) => {
     if (date < from || date > to) return
     ;(out[date] ??= []).push(item)
   }
   for (const r of rows) {
+    const split = splitMinutesByDate(r.statutory_split)
+    const push = (date: string, item: StatementLeaveDay) => {
+      const total = item.hours === null ? null : Math.round(item.hours * 60)
+      const moved = split ? takeSplitMinutes(split.minutes, date, total ?? Number.MAX_SAFE_INTEGER) : 0
+      if (moved <= 0) return pushRaw(date, item)
+      if (total === null || moved < total) pushRaw(date, { ...item, hours: total === null ? null : (total - moved) / 60 })
+      pushRaw(date, { ...item, name: typeName.get(split!.toLeaveTypeId) ?? "事假", hours: moved / 60 })
+    }
     const name = (r.leave_type_id && typeName.get(r.leave_type_id)) || "請假"
     const reason = r.reason?.trim() || null
     const segs = Array.isArray(r.segments) ? (r.segments as Array<{ date?: unknown; startTime?: unknown; endTime?: unknown; hours?: unknown }>) : []
@@ -404,7 +424,7 @@ async function loadLeaveDays(tenantId: string, employeeId: string, period: strin
   // 月份前後各放寬一天（時區差）；逐日歸屬由 leaveDaysOf 依當地日期再過濾。
   const { data, error } = await supabaseAdmin
     .from("leave_requests")
-    .select("id, leave_type_id, start_at, end_at, hours, reason, segments")
+    .select(`id, leave_type_id, start_at, end_at, hours, reason, segments${(await leaveRequestsHaveStatutorySplit()) ? ", statutory_split" : ""}`)
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
     .eq("kind", "leave")
@@ -413,8 +433,8 @@ async function loadLeaveDays(tenantId: string, employeeId: string, period: strin
     .lt("start_at", `${addDaysKey(to, 2)}T00:00:00Z`)
     .gt("end_at", `${addDaysKey(from, -1)}T00:00:00Z`)
   if (error) throw new Error(error.message)
-  const rows = (data ?? []) as Array<{ start_at: string; end_at: string; hours: number | string | null; reason: string | null; segments: unknown; leave_type_id: string | null }>
-  const typeIds = [...new Set(rows.map((r) => r.leave_type_id).filter((id): id is string => !!id))]
+  const rows = (data ?? []) as unknown as LeaveDayRow[]
+  const typeIds = [...new Set(rows.flatMap((r) => [r.leave_type_id, parseStatutorySplit(r.statutory_split)?.toLeaveTypeId ?? null]).filter((id): id is string => !!id))]
   const typeName = new Map<string, string>()
   if (typeIds.length > 0) {
     const { data: types } = await supabaseAdmin.from("leave_types").select("id, name").eq("tenant_id", tenantId).in("id", typeIds)

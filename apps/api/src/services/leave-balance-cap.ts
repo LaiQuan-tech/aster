@@ -250,7 +250,7 @@ export async function checkLeaveBalanceForApproval(
 export type CheckedDebitResult =
   /** 有額度、已扣。ledger：'balance'＝扣在 leave_balances（呼叫端不能再扣）；'comp'＝補休帳已記一筆 hours_used。 */
   | { status: "debited"; ledger: "balance"; bucketId: string; usedAfter: number }
-  | { status: "debited"; ledger: "comp"; compRowId: string | null }
+  | { status: "debited"; ledger: "comp"; compRowId: string | null; hours: number }
   /** 不限額：沒扣，呼叫端照舊走 applyApprovalEffects 的一般扣假。 */
   | { status: "uncapped" }
   /** 不足：沒扣。 */
@@ -272,7 +272,7 @@ async function debitCompTimeChecked(
   const before = await compTimeAvailable(t.tenantId, t.employeeId, supabase)
   const pre = evaluateLeaveCap({ leaveTypeId: t.leaveTypeId, remainingHours: before, requestedHours })
   if (pre) return { status: "insufficient", info: pre }
-  if (requestedHours <= 0) return { status: "debited", ledger: "comp", compRowId: null }
+  if (requestedHours <= 0) return { status: "debited", ledger: "comp", compRowId: null, hours: 0 }
   const { data: inserted, error: insErr } = await supabase
     .from("comp_time_ledger")
     .insert({
@@ -295,7 +295,7 @@ async function debitCompTimeChecked(
     await rollbackCompRow(t, rowId, requestedHours, supabase, "沖回：補休額度重查失敗，假單核准已退回")
     throw err
   }
-  if (after >= -EPS) return { status: "debited", ledger: "comp", compRowId: rowId }
+  if (after >= -EPS) return { status: "debited", ledger: "comp", compRowId: rowId, hours: requestedHours }
 
   // 超過了（併發）→ 撤掉自己這一列。
   await rollbackCompRow(t, rowId, requestedHours, supabase, "沖回：補休額度不足，假單核准已退回")
@@ -306,6 +306,11 @@ async function debitCompTimeChecked(
     availableHours: Math.max(0, round2(after + requestedHours)),
   }
   return { status: "insufficient", info }
+}
+
+/** 最終核准後面的步驟失敗、要退回待簽核時，撤掉這次扣的補休。 */
+export async function undoCompDebit(t: CapTarget & { requestId?: string }, rowId: string, hours: number, supabase: SupabaseClient = supabaseAdmin): Promise<void> {
+  await rollbackCompRow(t, rowId, hours, supabase, "沖回：假單核准已退回")
 }
 
 /**

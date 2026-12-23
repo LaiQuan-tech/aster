@@ -41,7 +41,12 @@ export interface SettlementItem {
   leaveType: SettlementLeaveType;
   startDate: string;
   endDate: string;
+  /** 整張單的時數。 */
   hours: number;
+  /** 落在查詢月份的時數（與當月薪資單一致）；舊 API 缺席。 */
+  periodHours?: number;
+  /** 超過法定額度、薪資單改以另一個假別計的時數（整張單）。 */
+  split?: { leaveTypeId: string; leaveTypeName: string; hours: number } | null;
   requiresAttachment: boolean;
   attachmentCount: number;
   settledAt: string | null;

@@ -45,7 +45,7 @@ import {
 import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, type FormCommonProps } from "./form-shared";
 import { useLeaveCalendar } from "./use-leave-calendar";
 import { specialDayHint, useMySpecialDays } from "./use-my-special-days";
-import { statutoryLeaveKindOf } from "@hr/rules";
+import { BEREAVEMENT_RELATION_OPTIONS, statutoryLeaveKindOf } from "@hr/rules";
 import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryEventDateLabel, statutoryLeaveHint } from "@/lib/statutory-leave-hints";
 
 type DateMode = "single" | "range";
@@ -88,9 +88,10 @@ export function LeaveForm({
   submitError,
   onSubmit,
 }: LeaveFormProps) {
-  const ids = { type: useId(), start: useId(), hStart: useId(), hCount: useId(), day: useId(), event: useId() };
+  const ids = { type: useId(), start: useId(), hStart: useId(), hCount: useId(), day: useId(), event: useId(), relation: useId() };
   const [leaveTypeId, setLeaveTypeId] = useState("");
   const [eventDate, setEventDate] = useState("");
+  const [relation, setRelation] = useState("");
   const [mode, setMode] = useState<DateMode>("single");
   const [startDate, setStartDate] = useState(initialDate || todayKey());
   const [period, setPeriod] = useState<LeavePeriod>("full");
@@ -253,6 +254,7 @@ export function LeaveForm({
     if (formError) return setLocalError(formError);
     if (notEffective) return setLocalError(legalHint!.text);
     if (overBalance) return setLocalError(overBalanceText);
+    if (isBereavement && (!eventDate || !relation)) return setLocalError("請填往生日期與往生者跟你的關係");
     if (parentalNotWhole) return setLocalError(PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE);
     if (requiresAttachment && files.length === 0) return setLocalError("此假別需要附上憑證");
     const fileError = validateFiles(files);
@@ -263,6 +265,7 @@ export function LeaveForm({
       hours: totalHours,
       reason,
       ...(eventLabel && eventDate ? { statutoryEventDate: eventDate } : {}),
+      ...(isBereavement && relation ? { bereavementRelation: relation } : {}),
     });
     if (isBuildError(body)) return setLocalError(body.error);
     const summary = `${selectedType?.name ?? "請假"} · ${describeBody(body, { shift: defaultShift, hoursPerDay })}`;
@@ -292,6 +295,7 @@ export function LeaveForm({
             onChange={(e) => {
               setLeaveTypeId(e.target.value);
               setEventDate("");
+              setRelation("");
               setLocalError(null);
             }}
             aria-invalid={localError === "請選擇假別" ? true : undefined}
@@ -313,7 +317,7 @@ export function LeaveForm({
         )}
         {isBereavement && (
           <ul className="mt-2 space-y-0.5 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700" aria-label="喪假親屬關係對照">
-            <li className="font-medium">喪假依親屬關係選對應的項目：</li>
+            <li className="font-medium">可請日數依親屬關係：</li>
             {BEREAVEMENT_RELATIONS.map((r) => (
               <li key={r.days}>{`${r.relations}：${r.days} 日`}</li>
             ))}
@@ -322,8 +326,26 @@ export function LeaveForm({
       </Field>
 
       {eventLabel && (
-        <Field label={`${eventLabel}（選填）`} htmlFor={ids.event} hint="分次請假時請填同一天，系統才會算在同一次額度裡">
+        <Field
+          label={isBereavement ? eventLabel : `${eventLabel}（選填）`}
+          required={isBereavement}
+          htmlFor={ids.event}
+          hint="分次請假時請填同一天，系統才會算在同一次額度裡"
+        >
           <Input id={ids.event} type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
+        </Field>
+      )}
+
+      {isBereavement && (
+        <Field label="往生者是你的" required htmlFor={ids.relation} hint="可請日數依這個關係計算">
+          <Select id={ids.relation} value={relation} onChange={(e) => setRelation(e.target.value)}>
+            <option value="">請選擇</option>
+            {BEREAVEMENT_RELATION_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {`${o.label}（${o.days} 日）`}
+              </option>
+            ))}
+          </Select>
         </Field>
       )}
 

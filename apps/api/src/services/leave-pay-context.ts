@@ -1,7 +1,7 @@
 /**
  * 請假給薪背景（2026-12-24）：把每位員工本期計算請假扣款需要的資料組成 @hr/rules 的 LeavePayContext——
  *   • 假別 code → 法定種類、公司設定的扣薪比例（薪資逐日取對員工有利者）；
- *   • 到職日與產假類請假起日（年資未滿 6 個月減半，勞基法 §50）；
+ *   • 到職日與產假類請假整段的起日（年資未滿 6 個月減半，勞基法 §50；分多張單時看第一張）；
  *   • 該年度病假＋住院＋安胎＋第 4 日起生理假超過 30 日半薪額度的時數（逐日）。
  * 只讀已核准的假單，不寫任何資料。
  */
@@ -21,10 +21,14 @@ import { early } from "../lib/parallel.js"
 import { isMissingColumnError } from "../lib/schema-compat.js"
 import { fetchAllPages } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { DEFAULT_TIMEZONE, localDateKey } from "../lib/tz.js"
+import { DEFAULT_TIMEZONE, diffDaysKey, localDateKey } from "../lib/tz.js"
 import { spreadLeaveHours } from "./leave-hours-by-date.js"
+import { leaveTypeColsWithKind } from "./menstrual-leave.js"
 
 const isSeniorityKind = (k: StatutoryLeaveKind) => statutoryLeaveDef(k).versions.some((v) => v.deductRateUnderSixMonths !== undefined)
+
+/** 產假、流產假分幾張單請時，相隔幾天內算同一段（年資以整段的起日判斷）。產假可分產前產後、中間隔著復職。 */
+const chainGapDays = (k: StatutoryLeaveKind): number => (k === "maternity" ? 98 : 14)
 
 export interface LeavePayRaw {
   kindByCode: Map<string, StatutoryLeaveKind>
@@ -32,7 +36,7 @@ export interface LeavePayRaw {
   hireDateByEmployee: Map<string, string | null>
   /** 到職日讀不到（欄位不存在）。 */
   hireDateUnavailable: boolean
-  /** 員工 → code → 本期產假類請假最早起日。 */
+  /** 員工 → code → 本期產假類請假所屬「整段」的起日（分多張單時往前接到第一張）。 */
   startsByEmployee: Map<string, Map<string, string>>
   /** 員工 → 本年度（到本期末）併入病假額度的已核准假單。 */
   sickByEmployee: Map<string, Array<{ code: string; kind: StatutoryLeaveKind; row: SickRow }>>
@@ -60,10 +64,10 @@ export async function loadLeavePayRaw(tenantId: string, period: string, scopeIds
     startsByEmployee: new Map(),
     sickByEmployee: new Map(),
   }
-  const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId)
+  const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select(await leaveTypeColsWithKind("id, code, name")).eq("tenant_id", tenantId)
   if (ltErr) throw new Error(`loadPayrollInputs (leave types): ${ltErr.message}`)
   const typeById = new Map<string, { code: string; kind: StatutoryLeaveKind }>()
-  for (const t of (ltData ?? []) as Array<{ id: string; code: string; name: string }>) {
+  for (const t of (ltData ?? []) as unknown as Array<{ id: string; code: string; name: string }>) {
     if (t.code && t.name) raw.nameByCode.set(t.code, t.name)
     const kind = statutoryLeaveKindOf(t)
     if (!kind || !t.code) continue
@@ -85,7 +89,8 @@ export async function loadLeavePayRaw(tenantId: string, period: string, scopeIds
         .in("leave_type_id", [...typeById.keys()])
         .in("employee_id", scopeIds)
         .lt("start_at", `${next}T00:00:00+08:00`)
-        .gte("end_at", `${period.slice(0, 4)}-01-01T00:00:00+08:00`)
+        // 前一年起：產假可能跨年、分多張單，要往前找到整段的起日；病假額度只取本年（下面 pool 判斷）。
+        .gte("end_at", `${Number(period.slice(0, 4)) - 1}-01-01T00:00:00+08:00`)
         .order("id", { ascending: true })
         .range(from, to),
       "leave requests of the year",
@@ -95,19 +100,35 @@ export async function loadLeavePayRaw(tenantId: string, period: string, scopeIds
 
   const { data: reqData, error: reqErr } = await requestsP
   if (reqErr) throw new Error(`loadPayrollInputs (leave requests of the year): ${reqErr.message}`)
+  const yearStart = `${period.slice(0, 4)}-01-01`
+  const episodes = new Map<string, Array<{ code: string; kind: StatutoryLeaveKind; start: string; end: string }>>()
   for (const r of reqData ?? []) {
     const type = typeById.get(r.leave_type_id)
     if (!type) continue
+    const end = localDateKey(r.end_at, DEFAULT_TIMEZONE)
     if (inSickPool(type.kind)) {
+      if (end < yearStart) continue
       const list = raw.sickByEmployee.get(r.employee_id) ?? []
       list.push({ ...type, row: r })
       raw.sickByEmployee.set(r.employee_id, list)
-    } else if (localDateKey(r.end_at, DEFAULT_TIMEZONE) >= first) {
-      const starts = raw.startsByEmployee.get(r.employee_id) ?? new Map<string, string>()
-      const start = localDateKey(r.start_at, DEFAULT_TIMEZONE)
-      if (!starts.has(type.code) || start < starts.get(type.code)!) starts.set(type.code, start)
-      raw.startsByEmployee.set(r.employee_id, starts)
+    } else {
+      const list = episodes.get(r.employee_id) ?? []
+      list.push({ ...type, start: localDateKey(r.start_at, DEFAULT_TIMEZONE), end })
+      episodes.set(r.employee_id, list)
     }
+  }
+  for (const [employeeId, list] of episodes) {
+    const starts = new Map<string, string>()
+    list.sort((a, b) => (a.start < b.start ? 1 : -1)) // 由晚到早，一張一張往前接
+    for (const cur of list) {
+      if (cur.end < first) continue
+      let start = cur.start
+      for (const prev of list) {
+        if (prev.kind === cur.kind && prev.start < start && diffDaysKey(prev.end, start) <= chainGapDays(cur.kind)) start = prev.start
+      }
+      if (!starts.has(cur.code) || start < starts.get(cur.code)!) starts.set(cur.code, start)
+    }
+    if (starts.size > 0) raw.startsByEmployee.set(employeeId, starts)
   }
 
   const { data: empData, error: empErr } = await hireP

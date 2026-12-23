@@ -22,6 +22,8 @@
  * （含病假單）一律不回生理假那一列、病假列不帶 menstrualMergedHours／menstrualPendingMergeHours
  * （病假已請／剩餘數字本身仍含已核准的併入，可接受）。HR 的 GET /requests 走同一支，規則相同；
  * 員工本人的 ESS 假別額度頁（GET /leave-balances）不受影響。後端直接不回，不靠前端隱藏。
+ * 2026-12-24：①假別主檔沒標 statutory_kind 的「生理假」以前認不出來、會列給主管看，改用與計薪相同的判斷；
+ * ②安胎、流產、產檢比照處理，只有 HR（opts.hr）看得到全部，主管只在本單就是該假別時看得到。
  *
  * ── 生理假預估併入 ────────────────────────────────────────────────────
  * 本單為生理假時：以同年已核准生理假為已用，其他簽核中生理假依日期先後、本單排最後吃 3 日門檻，
@@ -34,6 +36,7 @@
  * 只是顯示與提示，送單／核准不擋（leave-balance-cap 只看 leave_balances 的額度桶，這裡不影響它）。
  * 育嬰假本單非整日（以班別整天工時判斷，services/full-day-hours.ts）→ unitNonCompliant=true（簽核卡標「單位不合規（應以日計）」）。
  */
+import { statutoryLeaveKindOf, suggestStatutoryKind } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -58,7 +61,7 @@ import {
   leaveTypesHaveStatutoryKind,
   menstrualMergedByBucket,
   parseMergeEntries,
-  statutoryKindOf,
+  pickStatutoryTypes,
   sumByPrefix,
   type PendingMergeEstimate,
 } from "./menstrual-leave.js"
@@ -120,6 +123,11 @@ export interface SummarizableRow {
   hours?: string | number | null
   segments?: unknown
 }
+
+const SENSITIVE_KINDS: ReadonlySet<string> = new Set(["menstrual", "pregnancy_rest", "miscarriage_4w", "miscarriage_short", "prenatal"])
+/** 看得出健康或懷孕狀況的假別；公司自訂、名稱相近的也算（寧可少給主管看）。 */
+const isSensitiveLeave = (t: { code?: string | null; name?: string | null; statutory_kind?: string | null }): boolean =>
+  SENSITIVE_KINDS.has(statutoryLeaveKindOf(t) ?? suggestStatutoryKind(t) ?? "")
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 const numOr0 = (v: unknown) => {
@@ -183,6 +191,7 @@ export async function loadLeaveBalanceSummaries(tenantId: string, rows: Summariz
 export async function loadLeaveBalanceDetails(
   tenantId: string,
   rows: SummarizableRow[],
+  opts: { hr?: boolean } = {},
 ): Promise<{ summaries: Map<string, LeaveBalanceSummary>; byType: Map<string, LeaveTypeBalanceEntry[]> }> {
   const out = new Map<string, LeaveBalanceSummary>()
   const byTypeOut = new Map<string, LeaveTypeBalanceEntry[]>()
@@ -241,14 +250,11 @@ export async function loadLeaveBalanceDetails(
   }
   const typeRows = (typeRes.data ?? []) as unknown as Array<{ id: string; code?: string | null; name?: string | null; statutory_kind?: string | null; created_at?: string | null }>
   const compTypeIds = new Set(typeRows.filter((t) => isCompLeaveType(t)).map((t) => t.id))
-  // 生理假／要併入的病假（同 menstrual-leave.loadStatutoryTypes：最早建立的 sick 假別）。
-  const menstrualIds = new Set<string>()
-  let sickTypeId: string | null = null
-  for (const t of [...typeRows].sort((a, b) => ((a.created_at ?? "") < (b.created_at ?? "") ? -1 : (a.created_at ?? "") > (b.created_at ?? "") ? 1 : 0))) {
-    const kind = statutoryKindOf(t, haveStatutory)
-    if (kind === "menstrual") menstrualIds.add(t.id)
-    else if (kind === "sick" && !sickTypeId) sickTypeId = t.id
-  }
+  // 生理假／要併入的病假（同 menstrual-leave.loadStatutoryTypes）。
+  const { menstrualIds, sickTypeId } = pickStatutoryTypes(
+    [...typeRows].sort((a, b) => ((a.created_at ?? "") < (b.created_at ?? "") ? -1 : (a.created_at ?? "") > (b.created_at ?? "") ? 1 : 0)),
+  )
+  const sensitiveIds = new Set(typeRows.filter((t) => isSensitiveLeave(t)).map((t) => t.id))
   const menstrualTargets = targets.filter((r) => menstrualIds.has(r.leave_type_id))
   // 法定額度假別（事假／家庭照顧假／育嬰假／婚假）。事假與家庭照顧假共用事假 14 日（pool）。
   const statKindById = new Map<string, StatutoryCapKind>()
@@ -352,8 +358,8 @@ export async function loadLeaveBalanceDetails(
     let pending = 0
     for (const p of pendingByKey.get(key(employeeId, leaveTypeId)) ?? []) {
       if (p.id === excludeId) continue
-      if (localDateKey(p.start_at, tz).slice(0, 4) !== dateKey.slice(0, 4)) continue
-      pending += resolveHours(p)
+      // 跨年的單依實際請假日分年算。
+      for (const [d, h] of hoursByDate(p, tz)) if (d.slice(0, 4) === dateKey.slice(0, 4)) pending += h
     }
     return { used: bucket?.used ?? 0, pending }
   }
@@ -497,6 +503,8 @@ export async function loadLeaveBalanceDetails(
       const current = e.leaveTypeId === r.leave_type_id
       // 隱私：本單不是生理假 → 生理假那一列不回。
       if (!isMenstrual && menstrualIds.has(e.leaveTypeId)) continue
+      // 安胎、流產、產檢等：只有 HR 看得到全部；主管只在簽「那一張」時看得到那個假別。
+      if (!opts.hr && !current && sensitiveIds.has(e.leaveTypeId)) continue
       let s = current ? own : e.s
       if (!isMenstrual) s = stripMenstrual(s)
       else if (e.leaveTypeId === sickTypeId && sickPendingMerge > 0) {
@@ -521,10 +529,10 @@ export async function loadLeaveBalanceDetails(
 export async function attachLeaveBalances<T extends SummarizableRow>(
   tenantId: string,
   rows: T[],
-  only?: (r: T) => boolean,
+  opts: { only?: (r: T) => boolean; hr: boolean },
 ): Promise<Array<T & { leaveBalance?: LeaveBalanceSummary; leaveBalancesByType?: LeaveTypeBalanceEntry[] }>> {
   try {
-    const { summaries: map, byType } = await loadLeaveBalanceDetails(tenantId, only ? rows.filter(only) : rows)
+    const { summaries: map, byType } = await loadLeaveBalanceDetails(tenantId, opts.only ? rows.filter(opts.only) : rows, { hr: opts.hr })
     if (map.size === 0) return rows
     return rows.map((r) => {
       const s = map.get(r.id)

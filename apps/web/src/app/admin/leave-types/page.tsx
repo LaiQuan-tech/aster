@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
+import { STATUTORY_LEAVES, statutoryLeaveDef, statutoryLeaveKindOf, type StatutoryLeaveKind } from "@hr/rules";
 import { StatutoryPresetsCard, deductRateErrorText } from "./_statutory-presets";
 import {
   getLeaveTypes,
@@ -84,15 +85,20 @@ function normalizeMode(mode: string | null | undefined): ApprovalFlowMode {
 }
 
 /** 扣薪比例顯示用：deduct_rate 為 null 時依 paid 推算（有薪 0、無薪 1），與 DB 欄位註解一致。 */
-/** 法定假別語意下拉（2026-11-17）：生理假每月 1 日、全年超過 3 日的部分併入「病假」計算。 */
-type StatutoryKindValue = "" | "sick" | "menstrual";
+/** 法定假別種類：指定後給薪與額度照該種類的法規；不指定時系統只認內建代碼與精確名稱。 */
+type StatutoryKindValue = "" | StatutoryLeaveKind;
 const STATUTORY_KIND_OPTIONS: { value: StatutoryKindValue; label: string }[] = [
-  { value: "", label: "無" },
-  { value: "sick", label: "病假" },
-  { value: "menstrual", label: "生理假" },
+  { value: "", label: "不指定" },
+  ...STATUTORY_LEAVES.map((d) => ({ value: d.kind, label: d.name })),
 ];
-const STATUTORY_KIND_LABEL: Record<string, string> = { sick: "法定：病假", menstrual: "法定：生理假" };
-const toStatutoryKind = (v: StatutoryKindValue): "sick" | "menstrual" | null => (v === "" ? null : v);
+const toStatutoryKind = (v: StatutoryKindValue): StatutoryLeaveKind | null => (v === "" ? null : v);
+/** 指定失敗、扣薪比例不合法定等：API 附的中文說明優先。 */
+const saveErrorText = (err: unknown, fallback: string): string => {
+  const message = (err as { body?: { message?: unknown } | null } | null)?.body?.message;
+  return deductRateErrorText(err) ?? (typeof message === "string" && message ? message : err instanceof Error ? err.message : fallback);
+};
+
+const kindOfType = (lt: LeaveType): StatutoryLeaveKind | null => statutoryLeaveKindOf({ ...lt, statutory_kind: lt.statutoryKind });
 
 function effectiveDeductRate(lt: Pick<LeaveType, "deduct_rate" | "paid">): number {
   if (lt.deduct_rate !== null && lt.deduct_rate !== undefined && lt.deduct_rate !== "") {
@@ -151,7 +157,7 @@ export default function LeaveTypesPage() {
     setLoading(true);
     try {
       const [ltRes, flowRes, empRes, brandRes, me] = await Promise.all([
-        getLeaveTypes(),
+        getLeaveTypes(true),
         getApprovalFlows(),
         getEmployees(),
         getBranding(),
@@ -210,7 +216,7 @@ export default function LeaveTypesPage() {
       setStatutoryKind("");
       await load();
     } catch (err) {
-      setFormError(deductRateErrorText(err) ?? (err instanceof Error ? err.message : "新增失敗"));
+      setFormError(saveErrorText(err, "新增失敗"));
     } finally {
       setSubmitting(false);
     }
@@ -230,17 +236,28 @@ export default function LeaveTypesPage() {
       setEditingId(null);
       await load();
     } catch (err) {
-      setError(deductRateErrorText(err) ?? (err instanceof Error ? err.message : "更新失敗"));
+      setError(saveErrorText(err, "更新失敗"));
     }
   }
 
-  async function onDelete(id: string) {
-    if (!confirm("確定刪除此假別？")) return;
+  /** 法定假別只能停用（可恢復、不會自動建回）；公司自訂的才真的刪除。 */
+  async function onDelete(lt: LeaveType) {
+    const statutory = kindOfType(lt) !== null;
+    if (!confirm(statutory ? `停用「${lt.name}」？員工不能再請這個假，舊假單不受影響，之後可以恢復。` : "確定刪除此假別？")) return;
     try {
-      await deleteLeaveType(id);
+      await deleteLeaveType(lt.id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "刪除失敗");
+      setError(saveErrorText(err, statutory ? "停用失敗" : "刪除失敗"));
+    }
+  }
+
+  async function onRestore(id: string) {
+    try {
+      await updateLeaveType(id, { disabled: false });
+      await load();
+    } catch (err) {
+      setError(saveErrorText(err, "恢復失敗"));
     }
   }
 
@@ -310,8 +327,8 @@ export default function LeaveTypesPage() {
 
   return (
     <>
-      {/* 法定假別：系統自動建立，這裡只顯示規則與狀態（唯讀） */}
-      <StatutoryPresetsCard />
+      {/* 法定假別：系統自動建立，這裡顯示規則與狀態，並讓 HR 指定名稱相近的公司假別 */}
+      <StatutoryPresetsCard onChanged={load} />
 
       {/* Leave types */}
       <CollapsibleCard title="新增假別">
@@ -348,7 +365,7 @@ export default function LeaveTypesPage() {
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-gray-400">生理假：每月 1 日為限，全年超過 3 日的部分併入「病假」計算</p>
+              <p className="mt-1 text-xs text-gray-400">指定後，給薪與可請日數照這種法定假的規定；公司設定比法定好就用公司的</p>
             </div>
             <div className="flex items-end gap-4">
               <label className="flex items-center gap-2 pb-2 text-sm text-gray-700">
@@ -454,7 +471,7 @@ export default function LeaveTypesPage() {
                   </>
                 ) : (
                   <>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-gray-800">{lt.name}</span>
                       <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">{lt.code}</span>
                       {lt.paid ? (
@@ -468,16 +485,17 @@ export default function LeaveTypesPage() {
                       {lt.requiresAttachment && (
                         <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">必附憑證</span>
                       )}
-                      {lt.statutoryKind && STATUTORY_KIND_LABEL[lt.statutoryKind] && (
+                      {kindOfType(lt) && (
                         <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">
-                          {STATUTORY_KIND_LABEL[lt.statutoryKind]}
+                          法定：{statutoryLeaveDef(kindOfType(lt)!).name}
                         </span>
                       )}
+                      {lt.disabledAt && <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs text-gray-600">已停用</span>}
                       {statutoryKindMissingWarning(lt) && (
                         <span
                           className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800"
                           role="note"
-                          title="按「編輯」把法定假別設成病假或生理假"
+                          title="按「編輯」指定是哪一種法定假別；公司自己給的假可以不指定"
                         >
                           {statutoryKindMissingWarning(lt)}
                         </span>
@@ -504,9 +522,15 @@ export default function LeaveTypesPage() {
                       >
                         編輯
                       </button>
-                      <button onClick={() => onDelete(lt.id)} className="text-sm text-red-600 hover:underline">
-                        刪除
-                      </button>
+                      {lt.disabledAt ? (
+                        <button onClick={() => onRestore(lt.id)} className="text-sm text-green-700 hover:underline">
+                          恢復
+                        </button>
+                      ) : (
+                        <button onClick={() => onDelete(lt)} className="text-sm text-red-600 hover:underline">
+                          {kindOfType(lt) ? "停用" : "刪除"}
+                        </button>
+                      )}
                     </div>
                   </>
                 )}

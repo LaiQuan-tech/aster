@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryEventDateLabel, statutoryLeaveHint } from "../statutory-leave-hints";
-import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, STATUTORY_SPLIT_CONFIRM_REQUIRED, overLimitConsentItemText, statutoryPromptText } from "../statutory-split-prompt";
+import {
+  PERSONAL_OVER_LIMIT_CONSENT_REQUIRED,
+  SPLIT_EMPLOYEE_CONFIRM_REQUIRED,
+  STATUTORY_REVIEW_CONSENT_REQUIRED,
+  STATUTORY_SPLIT_CONFIRM_REQUIRED,
+  consentPromptText,
+  employeeConfirmText,
+  overLimitConsentItemText,
+  promptSplitHours,
+  statutoryPromptText,
+} from "../statutory-split-prompt";
+import { needsSplitConfirm, statutoryInfoLines, type StatutoryRequestInfo } from "../statutory-request-info";
 
 describe("ESS 法定假別說明", () => {
   it("喪假顯示親屬關係與可請天數、證明", () => {
@@ -63,5 +74,31 @@ describe("超額確認的錯誤碼", () => {
     expect(statutoryPromptText(err("not_pending"), PERSONAL_OVER_LIMIT_CONSENT_REQUIRED)).toBeNull();
     expect(overLimitConsentItemText({ error: PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, message: "請同意" })).toBe("請同意");
     expect(overLimitConsentItemText({ error: "not_pending" })).toBeNull();
+  });
+  it("簽核人能同意的（14 日、期限）跳同意；員工還沒確認拆分的不能代為同意，只顯示說明", () => {
+    expect(consentPromptText(err(STATUTORY_REVIEW_CONSENT_REQUIRED, "期限已過"))).toBe("期限已過");
+    expect(overLimitConsentItemText({ error: STATUTORY_REVIEW_CONSENT_REQUIRED })).toContain("期限");
+    expect(consentPromptText(err(SPLIT_EMPLOYEE_CONFIRM_REQUIRED, "待確認"))).toBeNull();
+    expect(overLimitConsentItemText({ error: SPLIT_EMPLOYEE_CONFIRM_REQUIRED })).toBeNull();
+    expect(employeeConfirmText(err(SPLIT_EMPLOYEE_CONFIRM_REQUIRED, "待確認"))).toBe("待確認");
+    expect(employeeConfirmText({ error: SPLIT_EMPLOYEE_CONFIRM_REQUIRED })).toContain("員工還沒確認");
+    expect(employeeConfirmText(err("not_pending"))).toBeNull();
+    expect(promptSplitHours(Object.assign(new Error("x"), { body: { split: { hours: 16 } } }))).toBe(16);
+    expect(promptSplitHours(Object.assign(new Error("x"), { body: { split: null } }))).toBe(0);
+  });
+});
+
+describe("簽核卡與清單的法定假資訊", () => {
+  const info: StatutoryRequestInfo = {
+    eventLabel: "往生日期", eventDate: "2027-05-30", relation: "sibling", relationLabel: "兄弟姊妹",
+    message: "喪假 3 天、事假 2 天。", splitHours: 16, employeeConfirmed: false, needsConsent: false, infos: ["視為另一次事件"],
+  };
+  it("顯示事件日期、關係、另一次事件、拆分與確認狀態；其他種類的單不顯示", () => {
+    const row = { kind: "leave", status: "pending", statutory_info: info };
+    expect(statutoryInfoLines(row)).toEqual(["往生日期：2027-05-30（兄弟姊妹）", "視為另一次事件", "喪假 3 天、事假 2 天。", "員工尚未確認這個拆法，確認後才能核准"]);
+    expect(needsSplitConfirm(row)).toBe(true);
+    expect(needsSplitConfirm({ ...row, status: "approved" })).toBe(false);
+    expect(statutoryInfoLines({ kind: "leave", statutory_info: { ...info, eventDate: null, relationLabel: null, message: null, employeeConfirmed: null, infos: [] } })).toEqual(["往生日期：未填"]);
+    expect(statutoryInfoLines({ kind: "ot", statutory_info: null })).toEqual([]);
   });
 });

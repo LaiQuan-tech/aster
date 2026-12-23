@@ -374,6 +374,34 @@ export function dangerOf(method: string, path: string, body?: unknown): Danger |
   return null
 }
 
+/** 只能本人在畫面上看過說明再按的確認（2026-12-24）：簽核人同意超過額度、員工同意把超過的部分改成事假扣薪。 */
+const PERSONAL_CONSENT_KEYS: ReadonlySet<string> = new Set(["overlimitconsent", "acknowledgestatutorysplit", "acknowledgedsplithours"])
+const PERSONAL_CONSENT_PATH = /^\/requests\/[^/]+\/confirm-statutory-split\/?$/i
+
+function hasConsentKey(value: unknown): boolean {
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) {
+    try {
+      return hasConsentKey(JSON.parse(value))
+    } catch {
+      return false
+    }
+  }
+  if (!value || typeof value !== "object") return false
+  return Object.entries(value).some(([k, v]) => PERSONAL_CONSENT_KEYS.has(k.toLowerCase()) || hasConsentKey(v))
+}
+
+/** AI 不能代替本人同意 → 回拒絕說明；可以執行 → null。不看旗標的值：帶了就拒絕。 */
+export function personalConsentBlock(path: string, body: unknown): string | null {
+  let plain = path
+  try {
+    plain = decodeURIComponent(path)
+  } catch {
+    /* 解不開的路徑照原樣比對 */
+  }
+  if (!PERSONAL_CONSENT_PATH.test(plain.replace(/\/{2,}/g, "/")) && !hasConsentKey(body)) return null
+  return "未執行：超過法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
+}
+
 /** list_endpoints 用：靜態 pattern 是不是危險（不看 body）。 */
 export function isDangerousPattern(method: string, pattern: string): boolean {
   return dangerOf(method, pattern, { role: "x" }) !== null

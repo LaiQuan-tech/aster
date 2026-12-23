@@ -100,11 +100,29 @@ export interface StatutoryLeaveDef {
 const NO_BONUS_IMPACT = "不得影響全勤獎金";
 
 /**
+ * 自動套用法定只認三種依據（2026-12-24 驗收）：主檔 statutory_kind、系統內建代碼、下列精確名稱（只忽略「法定」二字與全半形括號）。
+ * 其他名稱（過年假、週年假、子女婚假、半薪病假、工傷假…）一律保留公司設定；可能相關的由 suggestStatutoryKind 列給 HR 指定。
+ */
+const canonicalName = (n: string): string => n.replace(/^法定/, "").replace(/（/g, "(").replace(/）/g, ")");
+const named = (names: string, codes: RegExp) => {
+  const set = new Set(names.split(" "));
+  return (n: string, c: string): boolean => set.has(canonicalName(n)) || codes.test(c);
+};
+/** 流產假：清單以外的寫法多半是妊娠月數，整個名稱只由「流產假」與月數／日數組成才算。 */
+const isMiscarriageName = (n: string): boolean =>
+  /^流產假?(?:[（(\-－]?(?:妊娠|懷孕|未滿|滿|以上|以內|不足|至|到|\d+|[一二三四五六七八九十兩]+|個月|月|週|日|天|[、，,～~\-])*[）)]?)$/.test(n);
+
+/** 喪假：名稱只由「喪假」與法定親屬（可加日數）組成才算；寵物喪假、同事喪假等不算。 */
+const REL = "(?:外?曾?祖父母?|外?曾?祖母|養父母|繼父母|父母|父親?|母親?|兄弟姊妹|兄弟姐妹|兄弟|姊妹|姐妹|子女|配偶|之|的|及|與|或|等|[、，,／/]|\\d+[日天]|[三六八][日天])+";
+const BEREAVEMENT_NAME = new RegExp(`^(?:喪假|喪假\\(${REL}\\)|喪假[-－]?${REL}|${REL}喪假)$`);
+export const isBereavementName = (name: string): boolean => BEREAVEMENT_NAME.test(canonicalName(name));
+
+/**
  * 喪假名稱看得出哪一種親屬關係 → 8／6／3；泛用「喪假」（看不出來）→ null。
  */
 export function bereavementDaysOfName(name: string): 8 | 6 | 3 | null {
-  if (!/喪假/.test(name)) return null;
-  if (/曾祖|兄弟|姊妹|姐妹|(^|[^0-9])3\s*日|三日/.test(name)) return 3;
+  if (!isBereavementName(name)) return null;
+  if (/曾祖|兄弟|姊妹|姐妹|配偶之?的?祖父母|(^|[^0-9])3\s*日|三日/.test(name)) return 3;
   if (/祖父母|子女|配偶之父母|(^|[^0-9])6\s*日|六日/.test(name)) return 6;
   if (/父母|配偶|(^|[^0-9])8\s*日|八日/.test(name)) return 8;
   return null;
@@ -159,7 +177,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "滿 6 個月 3 日、1 年 7 日、2 年 10 日、3 年 14 日、5 年 15 日、10 年起每年加 1 日至 30 日；工資照給，未休折發工資",
       },
     ],
-    matches: (n, c) => /^特休|特別休假|年假/.test(n) || /^(annual(_leave)?|pto)$/i.test(c),
+    matches: named("特休 特休假 特別休假 年假 年休假", /^annual(_leave)?$/i),
   },
   {
     kind: "sick",
@@ -183,7 +201,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "未住院一年 30 日，住院二年內合計 1 年；一年內合計 30 日（含住院、安胎、第 4 日起生理假）工資減半，超過不給薪",
       },
     ],
-    matches: (n, c) => /^(普通)?(傷)?病假|^住院/.test(n) || /^sick$/i.test(c),
+    matches: named("病假 普通病假 傷病假 普通傷病假 住院傷病假", /^sick(_leave)?$/i),
   },
   {
     kind: "menstrual",
@@ -206,7 +224,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "每月 1 日；全年 3 日內不併入病假，第 4 日起併入病假；工資減半，不需證明",
       },
     ],
-    matches: (n, c) => /生理假/.test(n) || /^menstrual/i.test(c),
+    matches: named("生理假", /^menstrual(_leave)?$/i),
   },
   {
     kind: "personal",
@@ -228,7 +246,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "一年 14 日（含家庭照顧假），不給薪；超過請改特休或由主管明確同意",
       },
     ],
-    matches: (n, c) => (/^事假/.test(n) && !/家庭照顧/.test(n)) || /^personal(_leave)?$/i.test(c),
+    matches: named("事假 普通事假", /^personal(_leave)?$/i),
   },
   {
     kind: "family_care",
@@ -259,7 +277,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "一年 7 日（56 小時），可按小時請，併入事假 14 日計算；不給薪；超過 7 日改以事假計",
       },
     ],
-    matches: (n, c) => /家庭照顧/.test(n) || /^family_care$/i.test(c),
+    matches: named("家庭照顧假 事假(家庭照顧) 事假(家庭照顧假) 事假-家庭照顧", /^family_care(_leave)?$/i),
   },
   {
     kind: "marriage",
@@ -293,7 +311,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "14 日，工資照給；2026-10-01 前已請完 8 日的不適用",
       },
     ],
-    matches: (n, c) => /婚假/.test(n) || /^marriage(_leave)?$/i.test(c),
+    matches: named("婚假 結婚假 本人婚假", /^marriage(_leave)?$/i),
   },
   bereavement(8, "父母、養父母、繼父母、配偶", 1),
   bereavement(6, "祖父母、子女、配偶之父母／養父母／繼父母", 2),
@@ -319,7 +337,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "依實際需要（兵役召集、依法令應給公假者），工資照給",
       },
     ],
-    matches: (n, c) => /^公假/.test(n) || /^official(_leave)?$/i.test(c),
+    matches: named("公假", /^official(_leave)?$/i),
   },
   {
     kind: "occupational_injury",
@@ -343,7 +361,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "職業災害醫療期間依實際需要，雇主按原領工資補償",
       },
     ],
-    matches: (n, c) => /公傷/.test(n) || /^occupational_injury$/i.test(c),
+    matches: named("公傷假 公傷病假", /^occupational_injury$/i),
   },
   {
     kind: "maternity",
@@ -378,8 +396,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "分娩前後 14 週（依曆連續計算）；到職滿 6 個月工資照給，未滿減半；2027-01-01 仍在 8 週產假中的適用",
       },
     ],
-    matches: (n, c) =>
-      (/^產假|分娩/.test(n) && !/陪產|產檢/.test(n)) || /^maternity(_leave)?$/i.test(c),
+    matches: named("產假 分娩假", /^maternity(_leave)?$/i),
   },
   {
     kind: "miscarriage_4w",
@@ -404,7 +421,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
       },
     ],
     matches: (n, c) =>
-      /^miscarriage(_4w)?$/i.test(c) || (/流產/.test(n) && !/未滿/.test(n) && !/1週|一週|5日|五日/.test(n)),
+      /^miscarriage(_4w)?$/i.test(c) || (isMiscarriageName(n) && !/未滿/.test(n) && !/1週|一週|5日|五日/.test(n)),
   },
   {
     kind: "miscarriage_short",
@@ -438,7 +455,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "妊娠 2～3 個月 2 週、未滿 2 個月 10 日；工資比照產假（滿 6 個月照給，未滿減半）",
       },
     ],
-    matches: (n, c) => /^miscarriage_short$/i.test(c) || (/流產/.test(n) && /未滿|1週|一週|5日|五日/.test(n)),
+    matches: (n, c) => /^miscarriage_short$/i.test(c) || (isMiscarriageName(n) && /未滿|1週|一週|5日|五日/.test(n)),
   },
   {
     kind: "pregnancy_rest",
@@ -461,7 +478,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "依醫囑，併入住院病假；與病假合計一年 30 日內工資減半，超過不給薪",
       },
     ],
-    matches: (n, c) => /安胎/.test(n) || /^pregnancy_rest$/i.test(c),
+    matches: named("安胎假 安胎休養 安胎休養假", /^pregnancy_rest$/i),
   },
   {
     kind: "prenatal",
@@ -493,7 +510,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "妊娠期間 7 日，工資照給；未請完可於產假後續請",
       },
     ],
-    matches: (n, c) => /^產檢/.test(n) || /^prenatal(_leave)?$/i.test(c),
+    matches: named("產檢假 產前檢查假", /^prenatal(_leave)?$/i),
   },
   {
     kind: "paternity",
@@ -528,7 +545,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "合計 14 日，工資照給；2027-01-01 前已請完 7 日的不適用",
       },
     ],
-    matches: (n, c) => /陪產/.test(n) || /^paternity(_leave)?$/i.test(c),
+    matches: named("陪產假 陪產檢假 陪產檢及陪產假 陪產檢與陪產假 陪產檢假及陪產假 陪產(檢)假", /^paternity(_leave)?$/i),
   },
   {
     kind: "childcare_leave",
@@ -553,7 +570,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "每名子女 60 日（滿 3 歲前最多 30 日），以整日請；雇主得不給薪，可申請津貼",
       },
     ],
-    matches: (n, c) => /育兒假/.test(n) || (/^childcare(_leave)?$/i.test(c) && !/育嬰/.test(n)),
+    matches: (n, c) => canonicalName(n) === "育兒假" || (/^childcare(_leave)?$/i.test(c) && !/育嬰/.test(n)),
   },
   {
     kind: "parental",
@@ -586,7 +603,7 @@ export const STATUTORY_LEAVES: readonly StatutoryLeaveDef[] = [
         rule: "2027 年起改稱育兒留職停薪，最長 2 年；以日請的部分改為育兒假 60 日；不給薪，可申請津貼",
       },
     ],
-    matches: (n, c) => (/育嬰|育兒/.test(n) && !/育兒假/.test(n)) || /^parental(_leave)?$/i.test(c),
+    matches: named("育嬰假 育嬰留職停薪 育嬰留停 育兒留職停薪", /^parental(_leave)?$/i),
   },
 ];
 
@@ -620,7 +637,7 @@ export const normLeaveName = (s: string | null | undefined): string => (s ?? "")
 
 /**
  * 假別 → 法定種類；公司自訂假別 → null。
- * 順序：主檔標記（sick／menstrual）→ code 完全相同 → 名稱／代碼相近。泛用「喪假」看不出親屬關係 → 以最寬的 8 日。
+ * 順序：主檔標記 → 內建代碼 → 精確名稱。泛用「喪假」看不出親屬關係 → 以最寬的 8 日（實際日數依申請單填的關係）。
  */
 export function statutoryLeaveKindOf(type: LeaveTypeLike | null | undefined): StatutoryLeaveKind | null {
   if (!type) return null;
@@ -633,7 +650,38 @@ export function statutoryLeaveKindOf(type: LeaveTypeLike | null | undefined): St
   if (exact) return exact.kind;
   const similar = STATUTORY_LEAVES.find((d) => d.matches(name, code));
   if (similar) return similar.kind;
-  return /喪假/.test(name) ? "bereavement_8" : null;
+  return isBereavementName(name) ? "bereavement_8" : null;
+}
+
+const LOOSE_NAMES: ReadonlyArray<[RegExp, StatutoryLeaveKind]> = [
+  [/生理/, "menstrual"],
+  [/安胎/, "pregnancy_rest"],
+  [/流產.*未滿/, "miscarriage_short"],
+  [/流產/, "miscarriage_4w"],
+  [/陪產/, "paternity"],
+  [/產檢|產前檢查/, "prenatal"],
+  [/產假|分娩|娩假/, "maternity"],
+  [/育嬰|留職停薪|留停/, "parental"],
+  [/育兒/, "childcare_leave"],
+  [/家庭照顧|照顧假|陪伴假/, "family_care"],
+  [/公傷|工傷|職災|職業災害|職業傷病/, "occupational_injury"],
+  [/病假|住院/, "sick"],
+  [/婚/, "marriage"],
+  [/喪/, "bereavement_8"],
+  [/公假/, "official"],
+  [/事假/, "personal"],
+  [/特休|特別休假|年假|年休/, "annual"],
+];
+
+/**
+ * 自訂假別「可能」是哪一種法定假別：只給後台列出、由 HR 指定，不參與任何計算。已認得出來的、看不出關聯的 → null。
+ */
+export function suggestStatutoryKind(type: LeaveTypeLike | null | undefined): StatutoryLeaveKind | null {
+  if (!type || statutoryLeaveKindOf(type)) return null;
+  const name = normLeaveName(type.name);
+  if (/津貼|補休/.test(name)) return null;
+  const byName = LOOSE_NAMES.find(([re]) => re.test(name))?.[1];
+  return byName ?? (/^pto$/i.test((type.code ?? "").trim()) ? "annual" : null);
 }
 
 /* ───────────────────────── 額度 ───────────────────────── */
@@ -738,7 +786,7 @@ export function isWholeDayLeave(input: { hours?: number | string | null; segment
 /** 逐日時數（YYYY-MM-DD → 小時）。 */
 export type HoursByDate = ReadonlyMap<string, number>;
 
-/** 事件型假別往前看幾天算同一次事件（沒有填事件日期的單用；填了事件日期就只認同一天的）。 */
+/** 事件型假別往前看幾天算同一次事件（婚假、產檢、陪產沒有填事件日期的單用；喪假是「多久以內的單要一起看」）。 */
 export const EVENT_LOOKBACK_DAYS: Partial<Record<StatutoryLeaveKind, number>> = {
   marriage: 365,
   bereavement_8: 100,
@@ -747,6 +795,80 @@ export const EVENT_LOOKBACK_DAYS: Partial<Record<StatutoryLeaveKind, number>> = 
   prenatal: 300,
   paternity: 300,
 };
+
+/** 往生者與員工的關係 → 喪假日數（勞工請假規則 §3）。分得越細，越不會把同一天的兩次喪事算成一次。 */
+export const BEREAVEMENT_RELATION_OPTIONS = [
+  { value: "father", label: "父親", days: 8 },
+  { value: "mother", label: "母親", days: 8 },
+  { value: "adoptive_father", label: "養父", days: 8 },
+  { value: "adoptive_mother", label: "養母", days: 8 },
+  { value: "step_father", label: "繼父", days: 8 },
+  { value: "step_mother", label: "繼母", days: 8 },
+  { value: "spouse", label: "配偶", days: 8 },
+  { value: "grandfather", label: "祖父", days: 6 },
+  { value: "grandmother", label: "祖母", days: 6 },
+  { value: "maternal_grandfather", label: "外祖父", days: 6 },
+  { value: "maternal_grandmother", label: "外祖母", days: 6 },
+  { value: "child", label: "子女", days: 6 },
+  { value: "spouse_father", label: "配偶之父（含養父、繼父）", days: 6 },
+  { value: "spouse_mother", label: "配偶之母（含養母、繼母）", days: 6 },
+  { value: "great_grandparent", label: "曾祖父母（含外曾祖父母）", days: 3 },
+  { value: "sibling", label: "兄弟姊妹", days: 3 },
+  { value: "spouse_grandparent", label: "配偶之祖父母（含外祖父母）", days: 3 },
+] as const satisfies ReadonlyArray<{ value: string; label: string; days: 8 | 6 | 3 }>;
+export type BereavementRelation = (typeof BEREAVEMENT_RELATION_OPTIONS)[number]["value"];
+
+export function bereavementRelation(value: unknown): { value: BereavementRelation; label: string; days: 8 | 6 | 3 } | null {
+  return BEREAVEMENT_RELATION_OPTIONS.find((o) => o.value === value) ?? null;
+}
+
+export const isBereavementKind = (kind: StatutoryLeaveKind | null | undefined): boolean => !!kind && kind.startsWith("bereavement_");
+
+/** 事件型假別要填的日期名稱；不需要 → null。 */
+export function statutoryEventLabel(kind: StatutoryLeaveKind | null | undefined): string | null {
+  if (kind === "marriage") return "結婚登記日";
+  if (isBereavementKind(kind)) return "往生日期";
+  if (kind === "prenatal" || kind === "paternity") return "預產期或分娩日";
+  return null;
+}
+
+/**
+ * 產檢／陪產：兩張單填的日期差幾天。預產期與實際分娩日通常差一個月內 → 同一次；
+ * 差 1～5 個月（早產、流產後再孕都可能）→ 不能自動判斷，要人確認；更久 → 不同次。
+ */
+export function sameBirth(a: string, b: string): "same" | "unsure" | "different" {
+  const days = Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+  return days <= 30 ? "same" : days <= 150 ? "unsure" : "different";
+}
+
+/**
+ * 婚假、陪產假的請假期限（只提示，由簽核人決定）：有請假日超過期限 → 說明；沒有問題或不適用 → null。
+ *   • 婚假：結婚登記日前 10 日起 3 個月內；雇主同意可延至 1 年。
+ *   • 陪產：分娩日與前後合計 15 日（2027-01-01 起 60 日）；分娩日以前可能是陪產檢，不檢查。
+ */
+export function leaveDeadlineNotice(kind: StatutoryLeaveKind, eventDate: string | null | undefined, dates: readonly string[]): string | null {
+  if ((kind !== "marriage" && kind !== "paternity") || dates.length === 0) return null;
+  const sorted = [...dates].sort();
+  const last = sorted[sorted.length - 1]!;
+  if (!eventDate) return `沒有填${statutoryEventLabel(kind)}，系統無法判斷是否在法定請假期限內。`;
+  if (kind === "marriage") {
+    const start = addDaysKey(eventDate, -10);
+    const end = addDaysKey(addMonthsKey(start, 3), -1);
+    if (sorted[0]! < start) return `婚假最早從結婚登記日前 10 日（${start}）起才能請，這張單有 ${sorted[0]} 的假。`;
+    if (last <= end) return null;
+    const yearEnd = addDaysKey(addMonthsKey(eventDate, 12), -1);
+    return last <= yearEnd
+      ? `婚假應在 ${end} 以前請完（結婚登記日 ${eventDate} 前 10 日起 3 個月內），這張單請到 ${last}，要雇主同意才能延到 1 年內。`
+      : `婚假已超過結婚登記日 ${eventDate} 起 1 年的最長期限，這張單請到 ${last}。`;
+  }
+  for (const d of sorted) {
+    const window = d >= GENDER_LAW_2027_FROM ? 60 : 15;
+    if (d > addDaysKey(eventDate, window - 1)) {
+      return `陪產假應在分娩日與前後合計 ${window} 日內請，這張單有 ${d} 的假，已超過（填的預產期或分娩日是 ${eventDate}）。`;
+    }
+  }
+  return null;
+}
 
 /** 超額要自動轉事假的種類。 */
 export function splitsToPersonal(kind: StatutoryLeaveKind | null): kind is StatutoryCapKind {
@@ -810,6 +932,13 @@ function addDaysKey(dateKey: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** 加幾個月；當月沒有那一天 → 月底。 */
+function addMonthsKey(dateKey: string, months: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number) as [number, number, number];
+  const lastDay = new Date(Date.UTC(y, m - 1 + months + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + months, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
 /** 產假日數（依曆）：產假起日的 8 週內跨到 2027-01-01（含最後一日）→ 14 週；在那之前已請完 → 8 週。 */
 export function maternityEntitlementDays(startDateKey: string): number {
   const old = statutoryLeaveDef("maternity").versions[0]!.days!;
@@ -842,11 +971,12 @@ export function statutoryDeductRate(kind: StatutoryLeaveKind, dateKey: string, i
 
 /**
  * 公司設定與法定取對員工有利者。
- * 公司比例低於系統預設值（自動建立假別時寫入的法定值）＝公司特別優待 → 與法定取低；等於或高於預設 → 直接用法定
- * （所以年資未滿 6 個月的產假會是減半、超過 30 日的病假會是不給薪，不會被主檔的一般比例蓋掉）。
+ * 公司比例低於「請假日以前各版本的法定比例」＝公司特別優待 → 與法定取低；等於其中任一版（系統自動建立假別時寫入的值）
+ * 或更高 → 直接用法定（所以年資未滿 6 個月的產假、流產假會是減半、超過 30 日的病假會是不給薪，不會被主檔的一般比例蓋掉）。
  */
-export function favorableDeductRate(kind: StatutoryLeaveKind, companyRate: number, statutoryRate: number): number {
-  const preset = statutoryLeaveDef(kind).versions[0]!.deductRate;
+export function favorableDeductRate(kind: StatutoryLeaveKind, companyRate: number, statutoryRate: number, dateKey: string): number {
+  const versions = statutoryLeaveDef(kind).versions;
+  const preset = Math.min(...versions.filter((v, i) => i === 0 || v.from <= dateKey).map((v) => v.deductRate));
   return companyRate < preset - EPS ? Math.min(companyRate, statutoryRate) : statutoryRate;
 }
 
@@ -912,10 +1042,10 @@ export function leavePortions(ctx: LeavePayContext, date: string, code: string, 
   const kind = ctx.kindByCode.get(code);
   if (!kind || minutes <= 0) return [{ minutes, deductRate: company }];
   const junior = underSixMonths(ctx.hireDate, ctx.leaveStartByCode?.get(code) ?? date);
-  const rate = favorableDeductRate(kind, company, statutoryDeductRate(kind, date, junior));
+  const rate = favorableDeductRate(kind, company, statutoryDeductRate(kind, date, junior), date);
   const over = Math.min(minutes, Math.round((ctx.sickOver?.get(`${date}|${code}`) ?? 0) * 60));
   if (over <= 0) return [{ minutes, deductRate: rate }];
-  const overRate = favorableDeductRate(kind, company, 1);
+  const overRate = favorableDeductRate(kind, company, 1, date);
   if (over >= minutes || overRate === rate) return [{ minutes, deductRate: overRate }];
   return [
     { minutes: minutes - over, deductRate: rate },

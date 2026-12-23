@@ -1,15 +1,16 @@
 "use client";
 
 /**
- * 法定假別（唯讀，2026-12-24）：假別由系統自動建立、給薪依請假日期套用當時法規，這裡只列出目前的規則、
+ * 法定假別（2026-12-24）：假別由系統自動建立、給薪依請假日期套用當時法規，這裡只列出目前的規則、
  * 對應到哪個公司假別、即將生效的變更，以及查不到明文、以保守方式處理的項目。
+ * 名稱只是相近的公司假別不會自動套法定，列出來由 HR 按「指定」。
  */
 
 import { useEffect, useState } from "react";
-import { STATUTORY_LEAVES } from "@hr/rules";
+import { STATUTORY_LEAVES, statutoryLeaveDef } from "@hr/rules";
 import { ErrorText } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
-import { getStatutoryLeavePresets, type DeductRateIssue, type StatutoryPresetItem } from "@/lib/admin-api";
+import { getStatutoryLeavePresets, updateLeaveType, type StatutoryPresetItem, type StatutoryPresets } from "@/lib/admin-api";
 import { friendlyError } from "@/lib/attendance-sheets-api";
 
 const HAS_CJK = /[\u4e00-\u9fff]/;
@@ -25,11 +26,14 @@ const payText = (rate: number) => (rate <= 0 ? "全薪" : rate >= 1 ? "不給薪
 
 function statusText(i: StatutoryPresetItem): string {
   if (!i.existing) return "系統會自動新增";
+  if (i.existing.disabled) return "已停用";
   return i.existing.name === i.name ? "已啟用" : `使用公司假別「${i.existing.name}」`;
 }
 
-export function StatutoryPresetsCard() {
-  const [data, setData] = useState<{ asOf: string; items: StatutoryPresetItem[]; deductRateIssues: DeductRateIssue[] } | null>(null);
+export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) {
+  const [data, setData] = useState<StatutoryPresets | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,7 +49,23 @@ export function StatutoryPresetsCard() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reload]);
+
+  async function assign(m: NonNullable<StatutoryPresets["possibleMatches"]>[number]) {
+    if (!window.confirm(`把「${m.name}」指定為法定的「${statutoryLeaveDef(m.suggested).name}」？之後的給薪與可請日數會照法規計算。`)) return;
+    setSavingId(m.id);
+    setError(null);
+    try {
+      await updateLeaveType(m.id, { statutoryKind: m.suggested });
+      setReload((n) => n + 1);
+      onChanged?.();
+    } catch (err) {
+      const message = (err as { body?: { message?: unknown } | null } | null)?.body?.message;
+      setError(deductRateErrorText(err) ?? (typeof message === "string" ? message : "指定失敗，請稍後再試"));
+    } finally {
+      setSavingId(null);
+    }
+  }
 
   const upcoming = data
     ? STATUTORY_LEAVES.flatMap((d) => d.versions.filter((v) => v.from > data.asOf).map((v) => ({ from: v.from, name: d.name, rule: v.rule })))
@@ -56,7 +76,7 @@ export function StatutoryPresetsCard() {
     <CollapsibleCard title="法定假別（系統自動維護）" hint="依勞基法、勞工請假規則、性別平等工作法" defaultOpen>
       <div className="space-y-3 text-sm text-gray-700">
         <p>
-          法定假別由系統自動建立，不需要設定。計薪時依請假日期套用當時的法規；公司設定比法定好就用公司的，比法定差就用法定的。
+          法定假別由系統自動建立，不需要設定；停用的不會再建回來。計薪時依請假日期套用當時的法規；公司設定比法定好就用公司的，比法定差就用法定的。
         </p>
         {error && <ErrorText>{error}</ErrorText>}
         {!data && !error && <p className="text-gray-500">讀取中…</p>}
@@ -68,6 +88,26 @@ export function StatutoryPresetsCard() {
                 <ul className="mt-1 list-disc pl-5">
                   {data.deductRateIssues.map((x) => (
                     <li key={x.id}>{`${x.name}：設定 ${x.current}，計薪用 ${x.expected}（${x.law}）`}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(data.possibleMatches ?? []).length > 0 && (
+              <div className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900">
+                <p className="font-medium">以下公司假別可能是法定假別，目前照公司設定計算；是的話請按「指定」：</p>
+                <ul className="mt-1 space-y-1">
+                  {data.possibleMatches!.map((m) => (
+                    <li key={m.id} className="flex flex-wrap items-center gap-2">
+                      <span>{`${m.name} → ${statutoryLeaveDef(m.suggested).name}`}</span>
+                      <button
+                        type="button"
+                        className="rounded border border-blue-300 bg-white px-2 py-0.5 text-xs disabled:opacity-50"
+                        disabled={savingId !== null}
+                        onClick={() => void assign(m)}
+                      >
+                        指定
+                      </button>
+                    </li>
                   ))}
                 </ul>
               </div>

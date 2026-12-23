@@ -360,7 +360,17 @@ export default function LeaveSettlementPage() {
                           </span>
                         )}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{formatLeaveDuration(item.hours, hoursPerDay)}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">
+                        {formatLeaveDuration(item.hours, hoursPerDay)}
+                        {item.periodHours !== undefined && item.periodHours !== item.hours && (
+                          <span className="block text-xs text-gray-500">本月 {formatLeaveDuration(item.periodHours, hoursPerDay)}</span>
+                        )}
+                        {item.split && (
+                          <span className="block text-xs text-amber-700">
+                            其中 {formatLeaveDuration(item.split.hours, hoursPerDay)}以{item.split.leaveTypeName}計
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2 pr-3 text-right tabular-nums">{fmtDeductRate(item.leaveType.deductRate)}</td>
                       {showAttachmentCol && (
                       <td className="py-2 pr-3">

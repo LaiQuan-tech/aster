@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   auditDeductRates,
   planStatutoryPresets,
+  possibleStatutoryMatches,
   presetRowsToInsert,
   statutoryPresetsAt,
   worseThanStatutory,
@@ -114,15 +115,16 @@ describe("既有假別比對放寬與疑似重複（2026-12-11 第二次驗收�
     expect(statutoryCapKindOf({ code: "funeral_gp", name: "喪假（祖父母）" })).toBe("bereavement_6")
     expect(statutoryCapKindOf({ code: "funeral", name: "喪假" })).toBe("bereavement_8")
   })
-  it("特休比對年假／annual／pto；病假(半薪) 視為病假；皆列疑似重複", () => {
+  it("年假視為特休；pto、病假(半薪) 只列為「可能對應」由 HR 指定，不佔掉法定名額", () => {
     const plan = planStatutoryPresets([T("leave_y", "年假"), T("pto", "Paid time off"), T("sick_half", "病假(半薪)")], D)
+    const possible = possibleStatutoryMatches([T("pto", "Paid time off"), T("sick_half", "病假(半薪)"), T("x", "生日假")])
+    expect(possible.map((p) => [p.code, p.suggested])).toEqual([["pto", "annual"], ["sick_half", "sick"]])
     const annual = plan.find((i) => i.code === "annual")!
     expect(annual.existing?.code).toBe("leave_y")
     expect(annual.suspectedDuplicate).toBe(true)
-    expect(planStatutoryPresets([T("pto", "PTO")], D).find((i) => i.code === "annual")?.existing?.code).toBe("pto")
+    expect(planStatutoryPresets([T("pto", "PTO")], D).find((i) => i.code === "annual")?.existing).toBeNull()
     const sick = plan.find((i) => i.code === "sick")!
-    expect(sick.existing?.code).toBe("sick_half")
-    expect(sick.suspectedDuplicate).toBe(true)
+    expect(sick.existing).toBeNull()
   })
   it("同 code 的既有假別不算疑似重複", () => {
     expect(planStatutoryPresets(EXISTING, D).some((i) => i.suspectedDuplicate)).toBe(false)

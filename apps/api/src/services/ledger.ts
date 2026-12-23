@@ -613,14 +613,12 @@ async function debitLeaveBalance(
   req: ApprovedRequest,
   leaveTypeId: string,
   hours: number,
-): Promise<void> {
-  const tz = await getTenantTimezone(tenantId)
-  const startDate = localDateKey(req.start_at, tz)
-
+  startDate: string,
+): Promise<string> {
   const bucket = await resolveBalanceBucket(supabase, tenantId, req.employee_id, leaveTypeId, startDate)
   if (bucket) {
     await addUsedWithCas(supabase, tenantId, req, bucket, hours)
-    return
+    return bucket.id
   }
 
   // 一個桶都沒有 → 建曆年桶（舊行為）。期間欄已套就順手補上，這一列之後才搬得動
@@ -639,18 +637,55 @@ async function debitLeaveBalance(
     row.period_start = `${year}-01-01`
     row.period_end = `${year}-12-31`
   }
-  const { error: insErr } = await supabase.from("leave_balances").insert(row)
-  if (!insErr) return
+  const { data: inserted, error: insErr } = await supabase.from("leave_balances").insert(row).select("id").single()
+  if (!insErr && inserted) return (inserted as { id: string }).id
   // 建桶並發（2026-11-17 複驗）：另一個寫入者（另一張單核准、生理假併入）剛好先建了同一桶 →
   // 唯一索引 leave_balances_tenant_emp_type_period_uq 擋下（23505）→ 重讀那個桶，改走樂觀鎖累加，不丟掉本單時數。
-  if ((insErr as { code?: string }).code === "23505") {
+  if ((insErr as { code?: string } | null)?.code === "23505") {
     const existing = await resolveBalanceBucket(supabase, tenantId, req.employee_id, leaveTypeId, startDate)
     if (existing) {
       await addUsedWithCas(supabase, tenantId, req, existing, hours)
-      return
+      return existing.id
     }
   }
-  throw new Error(`ledger debitLeaveBalance (insert): ${insErr.message}`)
+  throw new Error(`ledger debitLeaveBalance (insert): ${insErr?.message}`)
+}
+
+/**
+ * 不限額假別最終核准時記「已請」：依實際請假日分年各記各的桶（跨年的單不會整張記在起日那一年），
+ * 扣掉已改記到事假的時數（splitByDate）。任何一筆寫入失敗 → 已寫的沖回後丟例外，呼叫端退回核准。
+ */
+export async function debitUncappedLeave(
+  supabase: SupabaseClient,
+  tenantId: string,
+  req: ApprovedRequest,
+  splitByDate: ReadonlyArray<{ date: string; hours: number }> = [],
+): Promise<void> {
+  if (!req.leave_type_id) return
+  const tz = await getTenantTimezone(tenantId)
+  const { spreadLeaveHours } = await import("./leave-hours-by-date.js")
+  const { loadDailyRegularHours } = await import("./daily-regular-hours.js")
+  const byYear = new Map<string, { date: string; hours: number }>()
+  const add = (date: string, h: number) => {
+    const y = byYear.get(date.slice(0, 4))
+    byYear.set(date.slice(0, 4), { date: y && y.date < date ? y.date : date, hours: Math.round(((y?.hours ?? 0) + h) * 100) / 100 })
+  }
+  for (const [date, h] of spreadLeaveHours(req, tz, await loadDailyRegularHours(tenantId))) add(date, h)
+  for (const e of splitByDate) add(e.date, -e.hours)
+  const done: Array<{ bucketId: string; hours: number }> = []
+  try {
+    for (const { date, hours } of byYear.values()) {
+      if (hours > 0) done.push({ bucketId: await debitLeaveBalance(supabase, tenantId, req, req.leave_type_id, hours, date), hours })
+    }
+  } catch (err) {
+    const { adjustBucketUsed } = await import("./menstrual-leave.js")
+    for (const d of done) {
+      await adjustBucketUsed(supabase, d.bucketId, -d.hours).catch((undoErr: unknown) =>
+        logger.error({ err: undoErr, tenantId, requestId: req.id, ...d }, "debitUncappedLeave undo FAILED — 已請時數多記，需人工處理"),
+      )
+    }
+    throw err
+  }
 }
 
 /**
@@ -875,15 +910,14 @@ async function materializeFixPunch(
  * MUST be best-effort: a ledger failure logs and returns without throwing so it
  * can never turn a successful approval into a 500. Reject/cancel never call this.
  *
- * `opts.leaveAlreadyDebited`：有額度假別（services/leave-balance-cap.ts）在最終核准時已經「檢查＋扣」
- * 過餘額（樂觀鎖、不足就退回核准），呼叫端傳 true，這裡就不再扣。
- * `opts.splitHours`：超過法定額度、已改記到事假桶的時數（services/statutory-leave-split.ts），原假別只扣其餘的。
+ * `opts.leaveAlreadyDebited`：最終核准時已經扣過（有額度的「檢查＋扣」、不限額的 debitUncappedLeave；失敗會退回核准），
+ * 呼叫端傳 true，這裡就不再扣。
  */
 export async function applyApprovalEffects(
   supabase: SupabaseClient,
   tenantId: string,
   req: ApprovedRequest,
-  opts: { leaveAlreadyDebited?: boolean; splitHours?: number } = {},
+  opts: { leaveAlreadyDebited?: boolean } = {},
 ): Promise<void> {
   try {
     const hours = resolveHours(req)
@@ -891,10 +925,7 @@ export async function applyApprovalEffects(
     if (req.kind === "leave" && req.leave_type_id) {
       // 有額度假別：核准時已由 services/leave-balance-cap.ts 以樂觀鎖「檢查＋扣」一起做掉，這裡不能再扣一次。
       if (opts.leaveAlreadyDebited) return
-      const own = Math.round((hours - (opts.splitHours ?? 0)) * 100) / 100
-      if (own > 0) {
-        await debitLeaveBalance(supabase, tenantId, req, req.leave_type_id, own)
-      }
+      await debitUncappedLeave(supabase, tenantId, req)
       return
     }
 

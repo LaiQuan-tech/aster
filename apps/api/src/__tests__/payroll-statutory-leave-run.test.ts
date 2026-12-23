@@ -227,3 +227,17 @@ describe("POST /payroll/run — 產假年資未滿 6 個月減半（以產假起
     )
   })
 })
+
+describe("POST /payroll/run — 日薪制員工有請假", () => {
+  it("列警告請人工核對、金額照舊；沒請假的日薪制不列", async () => {
+    fake.db.salary_structures = [salaryRow(MOM, { method: "by_attendance_days", daily_wage: "1600", hourly_wage: "200" })]
+    fake.db.attendance_days = [day(MOM, "2026-12-01", 480, null), day(MOM, "2026-12-02", 0, { marriage: 480 })]
+    const res = await runPayroll(MOM)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(res.body.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ employeeId: MOM, code: "daily_wage_leave", message: expect.stringContaining("8 小時") })]))
+    expect(bd(MOM).base).toBe(1600)
+    fake.db.attendance_days = [day(MOM, "2026-12-01", 480, null)]
+    fake.db.payslips = []
+    expect((await runPayroll(MOM)).body.warnings ?? []).toEqual([])
+  })
+})

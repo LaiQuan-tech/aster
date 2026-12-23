@@ -14,7 +14,6 @@ import {
   estimatePendingMergeFrom,
   evaluateMonthlyCap,
   hoursByDate,
-  inferStatutoryKind,
   menstrualMergedByBucket,
   mergedHoursByDate,
   parseMergeEntries,
@@ -241,17 +240,18 @@ describe("純函式", () => {
     ).toBe("2027-07")
   })
 
-  it("inferStatutoryKind／statutoryKindOf：公傷病假不算病假；欄位已套以欄位為準", () => {
-    expect(inferStatutoryKind({ name: "生理假", code: "x" })).toBe("menstrual")
-    expect(inferStatutoryKind({ name: "女性假", code: "menstrual_leave" })).toBe("menstrual")
-    expect(inferStatutoryKind({ name: "病假", code: "x" })).toBe("sick")
-    expect(inferStatutoryKind({ name: "普通傷病假", code: "x" })).toBe("sick")
-    expect(inferStatutoryKind({ name: "其他", code: "SICK" })).toBe("sick")
-    expect(inferStatutoryKind({ name: "公傷病假", code: "injury" })).toBeNull()
-    expect(inferStatutoryKind({ name: "住院病假", code: "x" })).toBeNull()
-    expect(statutoryKindOf({ name: "生理假", statutory_kind: null }, true)).toBeNull()
-    expect(statutoryKindOf({ name: "生理假" }, false)).toBe("menstrual")
-    expect(statutoryKindOf({ name: "x", statutory_kind: "bogus" }, true)).toBeNull()
+  it("statutoryKindOf：HR 指定的種類優先，沒指定才看內建代碼與精確名稱；公傷病假、半薪病假不算病假", () => {
+    expect(statutoryKindOf({ name: "生理假", code: "x" })).toBe("menstrual")
+    expect(statutoryKindOf({ name: "女性假", code: "menstrual_leave" })).toBe("menstrual")
+    expect(statutoryKindOf({ name: "病假", code: "x" })).toBe("sick")
+    expect(statutoryKindOf({ name: "普通傷病假", code: "x" })).toBe("sick")
+    expect(statutoryKindOf({ name: "其他", code: "SICK" })).toBe("sick")
+    expect(statutoryKindOf({ name: "公傷病假", code: "injury" })).toBeNull()
+    expect(statutoryKindOf({ name: "住院病假", code: "x" })).toBeNull()
+    expect(statutoryKindOf({ name: "生理假", statutory_kind: null })).toBe("menstrual")
+    expect(statutoryKindOf({ name: "病假（半薪）", code: "x" })).toBeNull()
+    expect(statutoryKindOf({ name: "身心調適假", code: "x", statutory_kind: "sick" })).toBe("sick")
+    expect(statutoryKindOf({ name: "x", statutory_kind: "bogus" })).toBeNull()
   })
 
   it("parseMergeEntries：壞資料略過", () => {

@@ -103,7 +103,9 @@ import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
 import { AttachmentToggle, showAttachmentToggle } from "@/components/AttachmentToggle";
 import { visibleColumns } from "@/lib/visible-columns";
-import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, overLimitConsentItemText, statutoryPromptText } from "@/lib/statutory-split-prompt";
+import { consentPromptText, employeeConfirmText, overLimitConsentItemText } from "@/lib/statutory-split-prompt";
+import { StatutoryInfoText } from "@/components/StatutoryInfo";
+import { StatutoryEventSheet } from "./_StatutoryEventSheet";
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
 const BUCKET_TONE: Record<ApprovalBucket, PillTone> = {
@@ -120,7 +122,7 @@ function errMsg(err: unknown, fallback: string): string {
   if (isOwnRequestError(err)) return OWN_REQUEST_TEXT;
   // 409 overtime_cap_exceeded（加班單核准會超過月 40／日 12 小時上限）→ 帶數字的人話。
   // 409 leave_balance_insufficient（有額度假別核准會超過剩餘）→「此假別剩餘 X，申請 Y，超過額度無法核准」。
-  return overtimeCapErrorText(err, "核准") ?? leaveBalanceErrorText(err, "核准") ?? errorMessageOf(err, fallback);
+  return employeeConfirmText(err) ?? overtimeCapErrorText(err, "核准") ?? leaveBalanceErrorText(err, "核准") ?? errorMessageOf(err, fallback);
 }
 
 function dateOnly(iso: string): string {
@@ -186,6 +188,7 @@ function ApprovalsView() {
   const [approverDrafts, setApproverDrafts] = useState<Record<string, string>>({});
   /** 事假超過 14 日：看過說明、明確同意才核准。 */
   const [consent, setConsent] = useState<{ message: string; approve: () => Promise<void> } | null>(null);
+  const [eventTarget, setEventTarget] = useState<LeaveRequest | null>(null);
   const [proxyTarget, setProxyTarget] = useState<LeaveRequest | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeaveRequest | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
@@ -326,7 +329,7 @@ function ApprovalsView() {
       toast.show(action === "approve" ? "已核准 1 張表單" : "已駁回 1 張表單", "success");
       await afterDecision();
     } catch (err) {
-      const message = statutoryPromptText(err, PERSONAL_OVER_LIMIT_CONSENT_REQUIRED);
+      const message = consentPromptText(err);
       if (message) setConsent({ message, approve: () => decide(id, "approve", true) });
       else setError(errMsg(err, "處理失敗"));
     } finally {
@@ -389,7 +392,7 @@ function ApprovalsView() {
           }
           if (failed.error === "period_closed") throw new Error(periodClosedMessage(failed.period));
           // 加班上限（數字在 failed.cap，日／月上限分開說）／上限檢查失敗 → 與 ESS 批次同一套人話。
-          throw new Error(overtimeBatchItemText(failed, "核准") ?? leaveBalanceBatchItemText(failed, "核准") ?? failed.error);
+          throw new Error(employeeConfirmText(failed) ?? overtimeBatchItemText(failed, "核准") ?? leaveBalanceBatchItemText(failed, "核准") ?? failed.error);
         }
         throw new Error("代理簽核失敗");
       }
@@ -758,6 +761,13 @@ function ApprovalsView() {
                             {line}
                           </p>
                         ))}
+                        <StatutoryInfoText row={row} className="mt-1 text-xs" />
+                        {row.statutory_info?.eventLabel && (
+                          <button type="button" onClick={() => setEventTarget(row)} className="mt-1 text-xs text-blue-700 underline">
+                            {row.statutory_info.eventDate ? "更正" : "補"}
+                            {row.statutory_info.eventLabel}
+                          </button>
+                        )}
                         {row.kind === "leave" && row.leaveBalance && (
                           <LeaveBalanceSummaryText
                             balance={row.leaveBalance}
@@ -933,7 +943,7 @@ function ApprovalsView() {
 
       <ConfirmDialog
         open={consent !== null}
-        title="事假超過一年 14 日"
+        title="這張單需要主管同意"
         message={consent?.message}
         confirmLabel="同意並核准"
         onConfirm={() => {
@@ -943,6 +953,20 @@ function ApprovalsView() {
         }}
         onCancel={() => setConsent(null)}
       />
+
+      {eventTarget && (
+        <StatutoryEventSheet
+          row={eventTarget}
+          name={lookup.employeeName(eventTarget.employee_id) ?? eventTarget.employee_id.slice(0, 8)}
+          onClose={() => setEventTarget(null)}
+          onSaved={() => {
+            setEventTarget(null);
+            toast.show("已儲存事件日期", "success");
+            void load().catch((err: unknown) => setError(errMsg(err, "重新整理失敗")));
+          }}
+          errorText={(err) => errMsg(err, "儲存失敗")}
+        />
+      )}
 
       <BottomSheet open={deleteTarget !== null} onClose={closeDelete} title="註銷表單紀錄">
         {deleteTarget && (

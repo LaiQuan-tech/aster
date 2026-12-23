@@ -338,7 +338,7 @@ payrollRouter.post(
       let adjustmentCount = 0 // 這次併進薪資單的一次性加減項（前期更正）筆數，回給畫面核對
       const negativeNetWarnings: Array<{
         employeeId: string
-        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing"
+        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing" | "daily_wage_leave"
         message: string
       }> = []
       // 產假年資（2026-12-11 驗收）：本期有產假單但沒有到職日 → 無法判斷是否未滿 6 個月，照給並提醒 HR 補到職日。
@@ -420,6 +420,15 @@ payrollRouter.post(
             employeeId: sal.employee_id,
             code: "unknown_leave_type",
             message: `假別不明（${breakdown.unknownLeaveCodes.join("、")}）：時薪制以不給薪計，請確認假單的假別`,
+          })
+        }
+        // 日薪制的本俸只算有出勤的天數，有薪假、半薪假目前不會另外補回（既有算法未改）→ 請 HR 人工核對（2026-12-24）。
+        const leaveMinutes = policy.days.reduce((sum, d) => sum + (d.leaves ?? []).reduce((x, l) => x + l.minutes, 0), 0)
+        if ((sal.method ?? rules.payroll.method) === "by_attendance_days" && leaveMinutes > 0) {
+          negativeNetWarnings.push({
+            employeeId: sal.employee_id,
+            code: "daily_wage_leave",
+            message: `日薪制員工本期有請假 ${Math.round(leaveMinutes / 6) / 10} 小時：系統只依出勤天數計本俸，有薪假或半薪假應補的工資請人工核對`,
           })
         }
         rows.push({

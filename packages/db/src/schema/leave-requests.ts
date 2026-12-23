@@ -101,11 +101,11 @@ export const leaveRequests = pgTable("leave_requests", {
    */
   menstrualSickMerge: jsonb("menstrual_sick_merge"),
   /**
-   * 超過法定額度、改以事假計的部分（migration 0150）：`{ kind, toLeaveTypeId, entries: [{date, hours}], hours, debits }`。
-   * 最終核准時由後端寫入；退回時照 debits 沖回後清成 null。null＝沒有拆。
+   * 法定假附加資料（migration 0150）：relation（往生者關係）、confirmed（員工確認過的拆分）、
+   * 以及最終核准時寫入的 `{ kind, toLeaveTypeId, entries: [{date, hours}], hours, debits }`（改以事假計的部分，退回時沖回）。
    */
   statutorySplit: jsonb("statutory_split"),
-  /** 事件日期（結婚登記、往生、預產／分娩）：同一天的婚／喪／產檢／陪產假算同一次額度。 */
+  /** 事件日期（結婚登記、往生、預產／分娩）：用來判斷是不是同一次事件。 */
   statutoryEventDate: date("statutory_event_date"),
 }, (table) => ({
   tenantSettledPeriodIdx: index("leave_requests_tenant_settled_period_idx").on(

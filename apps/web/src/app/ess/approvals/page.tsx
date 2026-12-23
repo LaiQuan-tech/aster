@@ -72,7 +72,9 @@ import {
   Textarea,
   useToast,
 } from "@/components/ess-ui";
-import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, statutoryPromptText } from "@/lib/statutory-split-prompt";
+import { consentPromptText, employeeConfirmText } from "@/lib/statutory-split-prompt";
+import { StatutoryInfoText } from "@/components/StatutoryInfo";
+import { statutoryInfoLines } from "@/lib/statutory-request-info";
 
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
@@ -319,9 +321,9 @@ export default function ApprovalsPage() {
       setCommentOpenId((cur) => (cur === row.id ? null : cur));
       await afterDecision(res.status === "approved" ? { requestId: row.id } : undefined);
     } catch (err) {
-      const message = statutoryPromptText(err, PERSONAL_OVER_LIMIT_CONSENT_REQUIRED);
+      const message = consentPromptText(err);
       if (message) setConsent({ row, message });
-      else setError(friendlyError(err));
+      else setError(employeeConfirmText(err) ?? friendlyError(err));
     } finally {
       setBusyId(null);
     }
@@ -677,6 +679,14 @@ export default function ApprovalsPage() {
                     <dt className="text-gray-400">期間</dt>
                     {/* 期間文字由 lib/request-forms.ts 的 approvalPeriodText 組（可單測）：整天型（出差、在家工作）只有日期，公出保留時刻 */}
                     <dd className="whitespace-pre-line">{approvalPeriodText(row)}</dd>
+                    {statutoryInfoLines(row).length > 0 && (
+                      <>
+                        <dt className="text-gray-400">法定假</dt>
+                        <dd>
+                          <StatutoryInfoText row={row} />
+                        </dd>
+                      </>
+                    )}
                     {row.kind === "leave" && row.leaveBalance && (
                       <>
                         <dt className="text-gray-400">剩餘假</dt>
@@ -949,7 +959,7 @@ export default function ApprovalsPage() {
 
       <ConfirmDialog
         open={consent !== null}
-        title="事假超過一年 14 日"
+        title="這張單需要你同意"
         message={consent?.message}
         confirmLabel="我同意，核准"
         onConfirm={() => {

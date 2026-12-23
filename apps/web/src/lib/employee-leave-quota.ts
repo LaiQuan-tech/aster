@@ -15,6 +15,7 @@
  * 「有額度」的定義與擋額度（lib/leave-balance-cap.ts bucketHasQuota）一致：桶的 entitled＋deferred > 0；
  * 沒有桶或 entitled＝0 的記帳桶＝不限額（或依法另有規則，例如生理假、補休）。數字一律是**小時**。
  */
+import { statutoryLeaveKindOf } from "@hr/rules";
 import type { LeaveBalance, LeaveRequest, LeaveType } from "./admin-api";
 import type { AnnualGrantResult } from "./leave-balances-api";
 import { formatLeaveDuration } from "./leave-duration";
@@ -62,8 +63,9 @@ export function approxDays(hours: number, hoursPerDay?: number): number {
 
 /** 不限額假別的說明（依法另有規則者寫出規則；其他＝不限額）。 */
 export function unlimitedLabel(type: Pick<LeaveType, "code" | "name"> & { statutoryKind?: LeaveType["statutoryKind"] }): string {
-  if (type.statutoryKind === "menstrual" || /生理/.test(type.name)) return "依法：每月 1 日，全年超過 3 日併入病假";
-  if (type.statutoryKind === "sick") return "依法：未住院全年 30 日（未設額度不擋）";
+  const kind = statutoryLeaveKindOf(type);
+  if (kind === "menstrual") return "依法：每月 1 日，全年超過 3 日併入病假";
+  if (kind === "sick") return "依法：未住院全年 30 日（未設額度不擋）";
   // 2026-12-08 法定額度（lib/statutory-leave-cap.ts）：未設額度時簽核卡／假勤餘額以法定額度顯示剩餘，超過只提示不擋。
   switch (statutoryCapKindOf(type)) {
     case "personal":

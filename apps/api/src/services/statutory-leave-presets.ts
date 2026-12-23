@@ -5,7 +5,8 @@
  * 實際寫入在 services/statutory-leave-sync.ts：讀假別、跑薪資時自動補缺的，不需要管理員按按鈕。
  *
  * ── 冪等 ────────────────────────────────────────────────────────────
- *   • 租戶已有同 code、同名（去空白）、或語意相近（matches）的假別 → 視為已存在，不覆寫、不新增。
+ *   • 租戶已有同 code、同名（去空白）、或 HR 已指定／明確對應到同一種法定假別的（@hr/rules statutoryLeaveKindOf）→ 視為已存在，
+ *     不覆寫、不新增；停用的也算已存在，不會再建回來。名稱只是相近的公司自訂假不算，另列給 HR 指定（possibleStatutoryMatches）。
  *   • 泛用「喪假」→ 視為 8／6／3 日三項都已存在。
  *   • 寫入用 upsert(onConflict tenant_id,code, ignoreDuplicates)：同時觸發也不會重複。
  *   • 還沒生效的假別（育兒假 2027-01-01）到日期才建立。
@@ -17,11 +18,13 @@
 import {
   STATUTORY_LEAVES,
   bereavementDaysOfName,
+  isBereavementName,
   statutoryDeductRate,
   statutoryLeaveAvailable,
   statutoryLeaveDef,
   statutoryLeaveKindOf,
   statutoryLeaveVersion,
+  suggestStatutoryKind,
   type StatutoryLeaveKind,
 } from "@hr/rules"
 
@@ -33,11 +36,11 @@ export interface StatutoryLeavePreset {
   special: boolean
   deductRate: number
   requiresAttachment: boolean
-  /** 只有 DB CHECK 允許的值（sick／menstrual）；其他法定語意靠 code／名稱推斷。 */
+  /** 自動建立時只標 sick／menstrual；其他種類的 code 就是法定種類，不用另外標。 */
   statutoryKind: "sick" | "menstrual" | null
   rule: string
   law: string
-  matches: (name: string, code: string) => boolean
+  kind: StatutoryLeaveKind
 }
 
 /** asOf（YYYY-MM-DD）當天適用的法定假別；還沒生效的不列。 */
@@ -54,7 +57,7 @@ export function statutoryPresetsAt(asOf: string): StatutoryLeavePreset[] {
       statutoryKind: d.kind === "sick" || d.kind === "menstrual" ? d.kind : null,
       rule: v.rule,
       law: d.law,
-      matches: d.matches,
+      kind: d.kind,
     }
   })
 }
@@ -65,6 +68,8 @@ export interface ExistingLeaveTypeLike {
   name: string
   paid?: boolean | null
   deduct_rate?: string | number | null
+  statutory_kind?: string | null
+  disabled_at?: string | null
 }
 
 export interface PresetPlanItem {
@@ -77,7 +82,7 @@ export interface PresetPlanItem {
   rule: string
   law: string
   /** 已存在 → 既有假別的 id／名稱（不新增、不覆寫）。 */
-  existing: { id: string; code: string; name: string } | null
+  existing: { id: string; code: string; name: string; disabled: boolean } | null
   /** 既有假別是用「名稱／代碼相近」比對到的（不是同 code、同名）→ 預覽列為「疑似重複」，請業主確認。 */
   suspectedDuplicate?: boolean
   /** 附註（例如既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
@@ -107,12 +112,12 @@ export function effectiveRate(t: Pick<ExistingLeaveTypeLike, "paid" | "deduct_ra
 
 const isBereavementPreset = (code: string) => /^bereavement_[863]$/.test(code)
 
-/** 名稱含「喪假」、但看不出是哪一種親屬關係（8/6/3 日）的既有假別，例如公司自建的「喪假」。 */
+/** 看不出是哪一種親屬關係（8/6/3 日）的既有假別，例如公司自建的「喪假」。 */
 function genericBereavement(existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
   return (
     existing.find((t) => {
       const n = norm(t.name)
-      return /喪假/.test(n) && !/^bereavement_[863]$/i.test(t.code.trim()) && bereavementDaysOfName(n) === null
+      return !t.statutory_kind && isBereavementName(n) && !/^bereavement_[863]$/i.test(t.code.trim()) && bereavementDaysOfName(n) === null
     }) ?? null
   )
 }
@@ -129,17 +134,15 @@ function findExistingHit(preset: StatutoryLeavePreset, existing: readonly Existi
   if (byCode) return { type: byCode, fuzzy: false }
   const byName = existing.find((t) => norm(t.name) === norm(preset.name))
   if (byName) return { type: byName, fuzzy: false }
-  const similar = existing.find((t) => preset.matches(norm(t.name), t.code.trim()))
-  if (similar) return { type: similar, fuzzy: true }
+  const similar = existing.find((t) => statutoryLeaveKindOf(t) === preset.kind)
+  const generic = isBereavementPreset(preset.code) ? genericBereavement(existing) : null
+  if (similar && similar !== generic) return { type: similar, fuzzy: true }
   // 泛用「喪假」：視為三項喪假都已存在（保留既有、不再新增 8/6/3 日三項）。
-  if (isBereavementPreset(preset.code)) {
-    const generic = genericBereavement(existing)
-    if (generic) {
-      return {
-        type: generic,
-        fuzzy: true,
-        note: `既有「${generic.name}」將保留，如需分 8/6/3 日請自行改名或停用`,
-      }
+  if (generic) {
+    return {
+      type: generic,
+      fuzzy: true,
+      note: `既有「${generic.name}」將保留，如需分 8/6/3 日請自行改名或停用`,
     }
   }
   return null
@@ -158,7 +161,7 @@ export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[],
       requiresAttachment: p.requiresAttachment,
       rule: p.rule,
       law: p.law,
-      existing: hit ? { id: hit.type.id, code: hit.type.code, name: hit.type.name } : null,
+      existing: hit ? { id: hit.type.id, code: hit.type.code, name: hit.type.name, disabled: !!hit.type.disabled_at } : null,
       ...(hit?.fuzzy ? { suspectedDuplicate: true } : {}),
       ...(hit?.note ? { note: hit.note } : {}),
     }
@@ -186,6 +189,14 @@ export function worseThanStatutory(
   if (!kind) return null
   const expected = statutoryDeductRate(kind, asOf)
   return effectiveRate(t) > expected + 0.001 ? { kind, expected, law: statutoryLeaveDef(kind).law } : null
+}
+
+/** 公司自訂假別裡名稱可能相關、但系統不敢自動套用的 → 列給 HR 指定。停用的不列。 */
+export function possibleStatutoryMatches(existing: readonly ExistingLeaveTypeLike[]): Array<{ id: string; code: string; name: string; suggested: StatutoryLeaveKind }> {
+  return existing.flatMap((t) => {
+    const suggested = t.disabled_at ? null : suggestStatutoryKind(t)
+    return suggested ? [{ id: t.id, code: t.code, name: t.name, suggested }] : []
+  })
 }
 
 /** 要寫的列（只含目前不存在的）。 */

@@ -120,9 +120,10 @@ const SPECIFIC: Record<string, string> = {
   "GET /employees": "員工名冊（財務層以上）",
   "GET /requests": "申請單清單；query: status, kind, employeeId, from, to, scope=mine",
   "GET /requests/pending-approvals": "輪到我簽的申請單",
-  "POST /requests": "送出申請（本人）；請假：hours＞0 且不超過起訖，跨日須帶 segments[{date,startTime,endTime,hours}]、hours＝各段加總",
-  "POST /requests/:id/approve": "核准申請單（body: comment?）",
+  "POST /requests": "送出申請（本人）；請假：hours＞0 且不超過起訖，跨日須帶 segments[{date,startTime,endTime,hours}]、hours＝各段加總；喪假另帶 statutoryEventDate（往生日期）與 bereavementRelation。超過法定額度會回 409，須由本人到畫面確認",
+  "POST /requests/:id/approve": "核准申請單（body: comment?）；回 409 要求同意或員工確認時，須由本人到畫面操作",
   "POST /requests/:id/reject": "駁回申請單（body: comment?）",
+  "PATCH /requests/:id/statutory-event": "HR 補法定假事件日期（body: eventDate, relation?〔喪假必填〕）；不重算已核准的單",
   "POST /requests/batch-decision": "批次簽核（body: ids[], action, comment?）",
   "PUT /projects/:id/subcontracts":
     "副委託整批（body: subcontracts[], deleteReason?）：未列出的既有列會被軟刪（需 deleteReason）；既有列沒帶的欄位保留原值、帶 null 清空；amount 必填。換廠商須同時送新廠商的 vendorId 與它在名冊上的名稱；非登錄廠商送 vendorId: null + vendorName：只有與名冊廠商「名稱」完全相同（只差空白／全形／標點／大小寫／臺台）才硬擋 → 409 must_bind_vendor（回 matchedVendorName／index），請改送該廠商的 vendorId；與簡稱或帳戶戶名相同、或名稱包含／相近（去公司後綴、分公司、地名、括號段）→ 409 vendor_name_similar（回 matchedVendorName／index），同一家請改送該廠商 vendorId，確為不同公司則在該列帶 confirmDistinctReason 說明（寫嚴格稽核）。既有列原本綁名冊廠商、vendorId 有變（改綁或解除綁定成 null），不論有無未付期款，該列都須帶 rebindReason（否則 400 rebind_reason_required），會寫嚴格稽核。已綁定名冊廠商的副委託，解除綁定、改綁另一家或刪除（含省略列）一律只限老闆／平台管理員（不論有無未付期款；否則 403 rebind_requires_boss／subcontract_delete_requires_boss）；第一次綁定不受限。任一列帶 rebindReason 或 confirmDistinctReason 為最高風險。新建／改名列名稱含不可見字元或西里爾／希臘字母 → 400 invalid_subcontract_vendor_name。沒帶 kind 時，事務所列不可送發票欄位、其他列不可送代扣日期（回 400 field_not_applicable）。",

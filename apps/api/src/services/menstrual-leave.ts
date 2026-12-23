@@ -28,6 +28,7 @@
  * 退回待簽核」時發生。之後若開放撤銷已核准，呼叫 reverseMenstrualSickMerge 即可（冪等）。
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { statutoryLeaveKindOf } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -56,26 +57,12 @@ const EPS = 0.001
 // 純函式
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 名稱／code 推斷（與 migration 0102 的回填同一組規則：公傷病假、住院病假不算 sick）。 */
-export function inferStatutoryKind(type: { code?: string | null; name?: string | null } | null | undefined): StatutoryKind | null {
-  if (!type) return null
-  const name = (type.name ?? "").trim()
-  const code = (type.code ?? "").trim()
-  if (/生理假/.test(name) || /^menstrual/i.test(code)) return "menstrual"
-  if (/^(普通)?(傷)?病假$/.test(name) || /^sick$/i.test(code)) return "sick"
-  return null
-}
-
-/**
- * 假別的法定語意：欄位已套（hasColumn）→ 以 statutory_kind 為準（null＝一般假別）；未套 → 用名稱推斷。
- */
+/** 是不是生理假／病假：與計薪、拆段用同一個判斷（@hr/rules：HR 指定 → 內建代碼 → 精確名稱）。 */
 export function statutoryKindOf(
   type: { code?: string | null; name?: string | null; statutory_kind?: string | null } | null | undefined,
-  hasColumn: boolean,
 ): StatutoryKind | null {
-  if (!type) return null
-  if (hasColumn) return type.statutory_kind === "sick" || type.statutory_kind === "menstrual" ? type.statutory_kind : null
-  return inferStatutoryKind(type)
+  const kind = statutoryLeaveKindOf(type)
+  return kind === "sick" || kind === "menstrual" ? kind : null
 }
 
 /**
@@ -241,6 +228,16 @@ export function activeMergeEntries(entries: MergeEntry[]): MergeEntry[] {
 // 讀取
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 讀假別要用來判斷法定種類時，一律用這個組欄位（statutory_kind 未套就不帶）。 */
+export async function leaveTypeColsWithKind(cols: string): Promise<string> {
+  return (await leaveTypesHaveStatutoryKind()) ? `${cols}, statutory_kind` : cols
+}
+
+/** leave_types.disabled_at（migration 0150）是否已在。 */
+export function leaveTypesHaveDisabledAt(): Promise<boolean> {
+  return columnsExist("leave_types", "disabled_at")
+}
+
 /** leave_types.statutory_kind（migration 0102）是否已在。 */
 export function leaveTypesHaveStatutoryKind(): Promise<boolean> {
   return columnsExist("leave_types", "statutory_kind")
@@ -258,21 +255,24 @@ export interface StatutoryTypes {
 }
 
 export async function loadStatutoryTypes(tenantId: string, supabase: SupabaseClient = supabaseAdmin): Promise<StatutoryTypes> {
-  const hasColumn = await leaveTypesHaveStatutoryKind()
   const { data, error } = await supabase
     .from("leave_types")
-    .select(hasColumn ? "id, code, name, statutory_kind, created_at" : "id, code, name, created_at")
+    .select(await leaveTypeColsWithKind("id, code, name, created_at"))
     .eq("tenant_id", tenantId)
     .order("created_at", { ascending: true })
   if (error) throw new Error(`menstrual leave_types: ${error.message}`)
-  const menstrualIds = new Set<string>()
-  let sickTypeId: string | null = null
-  for (const row of (data ?? []) as unknown as Array<{ id: string; code?: string | null; name?: string | null; statutory_kind?: string | null }>) {
-    const kind = statutoryKindOf(row, hasColumn)
-    if (kind === "menstrual") menstrualIds.add(row.id)
-    else if (kind === "sick" && !sickTypeId) sickTypeId = row.id
+  return pickStatutoryTypes((data ?? []) as unknown as StatutoryTypeRow[])
+}
+
+type StatutoryTypeRow = { id: string; code?: string | null; name?: string | null; statutory_kind?: string | null }
+
+/** rows 依建立時間由舊到新。病假有多個（HR 另指定了自訂假別）→ 併入內建代碼 sick 那個，沒有才取最早的。 */
+export function pickStatutoryTypes(rows: readonly StatutoryTypeRow[]): StatutoryTypes {
+  const sick = rows.filter((r) => statutoryKindOf(r) === "sick")
+  return {
+    menstrualIds: new Set(rows.filter((r) => statutoryKindOf(r) === "menstrual").map((r) => r.id)),
+    sickTypeId: (sick.find((r) => (r.code ?? "").trim().toLowerCase() === "sick") ?? sick[0])?.id ?? null,
   }
-  return { menstrualIds, sickTypeId }
 }
 
 /** 某員生理假（已核准／簽核中）逐日時數，排除某張。 */

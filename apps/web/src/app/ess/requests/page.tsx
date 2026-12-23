@@ -75,7 +75,7 @@ import { OvertimeForm } from "./_components/OvertimeForm";
 import { SubmitSuccess } from "./_components/SubmitSuccess";
 import { TripForm } from "./_components/TripForm";
 import { describeError } from "./_components/form-shared";
-import { STATUTORY_SPLIT_CONFIRM_REQUIRED, statutoryPromptText } from "@/lib/statutory-split-prompt";
+import { STATUTORY_SPLIT_CONFIRM_REQUIRED, promptSplitHours, statutoryPromptText } from "@/lib/statutory-split-prompt";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -172,7 +172,7 @@ function RequestsView() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [success, setSuccess] = useState<SuccessInfo | null>(null);
   // 超過法定額度：API 算好怎麼拆、各扣多少，員工確認後才帶 acknowledgeStatutorySplit 重送。
-  const [splitPrompt, setSplitPrompt] = useState<{ body: CreateRequestBody; files: File[]; summary: string; message: string } | null>(null);
+  const [splitPrompt, setSplitPrompt] = useState<{ body: CreateRequestBody; files: File[]; summary: string; message: string; splitHours: number } | null>(null);
   const [formKey, setFormKey] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -277,7 +277,7 @@ function RequestsView() {
         if (!result.ok) {
           const splitText = statutoryPromptText(result.error, STATUTORY_SPLIT_CONFIRM_REQUIRED);
           if (splitText) {
-            setSplitPrompt({ body, files, summary, message: splitText });
+            setSplitPrompt({ body, files, summary, message: splitText, splitHours: promptSplitHours(result.error) });
             return;
           }
           setSubmitError(
@@ -433,13 +433,13 @@ function RequestsView() {
 
       <ConfirmDialog
         open={splitPrompt !== null}
-        title="超過法定額度"
+        title="請確認請假內容"
         message={splitPrompt?.message}
         confirmLabel="確認並送出"
         onConfirm={() => {
           const p = splitPrompt;
           setSplitPrompt(null);
-          if (p) void submit({ ...p.body, acknowledgeStatutorySplit: true }, p.files, p.summary);
+          if (p) void submit({ ...p.body, acknowledgeStatutorySplit: true, acknowledgedSplitHours: p.splitHours }, p.files, p.summary);
         }}
         onCancel={() => setSplitPrompt(null)}
       />

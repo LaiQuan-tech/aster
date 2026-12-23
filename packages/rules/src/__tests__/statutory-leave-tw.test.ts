@@ -13,6 +13,10 @@ import {
   statutoryDeductRate,
   statutoryLeaveAvailable,
   statutoryLeaveKindOf,
+  bereavementRelation,
+  leaveDeadlineNotice,
+  sameBirth,
+  suggestStatutoryKind,
   statutoryLeaveVersion,
   underSixMonths,
   type LeavePayContext,
@@ -132,10 +136,10 @@ describe("給薪取對員工有利者", () => {
     ...over,
   });
   it("公司設得比法定差 → 用法定；公司特別優待 → 用公司的", () => {
-    expect(favorableDeductRate("sick", 1, 0.5)).toBe(0.5);
-    expect(favorableDeductRate("sick", 0, 1)).toBe(0);
-    expect(favorableDeductRate("personal", 0, 1)).toBe(0);
-    expect(favorableDeductRate("marriage", 1, 0)).toBe(0);
+    expect(favorableDeductRate("sick", 1, 0.5, "2026-12-01")).toBe(0.5);
+    expect(favorableDeductRate("sick", 0, 1, "2026-12-01")).toBe(0);
+    expect(favorableDeductRate("personal", 0, 1, "2026-12-01")).toBe(0);
+    expect(favorableDeductRate("marriage", 1, 0, "2026-12-01")).toBe(0);
   });
   it("同一天跨過 30 日 → 拆成半薪與不給薪兩段；自訂假別照公司設定", () => {
     expect(leavePortions(ctx({ sickOver: new Map([["2026-12-01|sick", 3]]) }), "2026-12-01", "sick", 480)).toEqual([
@@ -216,5 +220,76 @@ describe("請假扣款時薪（月工資總額 ÷ 240）", () => {
     const b = run({ base: 37000, bonus: 0, minutes: 300, rate: 0.5, allowance: 2000, legacy: true });
     expect(b.leaveDeduction).toBeCloseTo((37000 / 240) * 5 * 0.5, 1);
     expect(b.leaveHourlyBase).toBeUndefined();
+  });
+});
+
+describe("自動套用只認明確依據（2026-12-24 驗收）", () => {
+  const custom = (name: string) => ({ code: "custom_x", name });
+  it.each([
+    "過年假", "新年假", "跨年假", "週年假", "特別假", "子女婚假", "兄弟姊妹婚假", "離婚假", "寵物喪假", "同事喪假", "喪假慰問假",
+    "住院陪伴假", "育兒彈性工時", "育兒照顧假", "產檢陪同假", "半薪病假", "全薪病假", "病假（半薪）", "無薪事假", "工傷假", "職災假",
+    "補休", "防疫照顧假", "疫苗接種假", "天然災害假", "謀職假", "生日假", "公出", "哺乳假", "家庭日", "心理假", "育嬰津貼",
+  ])("%s 保留公司設定", (name) => {
+    expect(statutoryLeaveKindOf(custom(name))).toBeNull();
+  });
+  it("彈性休假 code pto 不是特休", () => expect(statutoryLeaveKindOf({ code: "pto", name: "彈性休假" })).toBeNull());
+  it.each([
+    ["特別休假", "annual"], ["法定特休", "annual"], ["普通傷病假", "sick"], ["公傷病假", "occupational_injury"], ["事假（家庭照顧）", "family_care"],
+    ["喪假(曾祖父母)", "bereavement_3"], ["喪假-兄弟姊妹", "bereavement_3"], ["祖父母喪假", "bereavement_6"], ["喪假（配偶之父母）", "bereavement_6"],
+    ["喪假（父母、養父母、繼父母、配偶）", "bereavement_8"], ["流產假", "miscarriage_4w"], ["流產假（未滿3個月）", "miscarriage_short"],
+    ["陪產假", "paternity"], ["育嬰留職停薪", "parental"],
+  ] as const)("%s → %s", (name, kind) => expect(statutoryLeaveKindOf(custom(name))).toBe(kind));
+  it("HR 指定（statutory_kind）優先於代碼與名稱", () => {
+    expect(statutoryLeaveKindOf({ code: "custom_x", name: "半薪病假", statutory_kind: "sick" })).toBe("sick");
+    expect(statutoryLeaveKindOf({ code: "personal", name: "事假", statutory_kind: "family_care" })).toBe("family_care");
+  });
+  it("可能相關的只列給 HR；已認得或無關的不列", () => {
+    expect(suggestStatutoryKind(custom("半薪病假"))).toBe("sick");
+    expect(suggestStatutoryKind(custom("工傷假"))).toBe("occupational_injury");
+    expect(suggestStatutoryKind(custom("子女婚假"))).toBe("marriage");
+    expect(suggestStatutoryKind(custom("寵物喪假"))).toBe("bereavement_8");
+    expect(suggestStatutoryKind(custom("病假"))).toBeNull();
+    expect(suggestStatutoryKind(custom("生日假"))).toBeNull();
+    expect(suggestStatutoryKind(custom("補休"))).toBeNull();
+  });
+});
+
+describe("給薪、期限、分娩日（2026-12-24 驗收）", () => {
+  it("2027 年自動建立的流產假（主檔 0）不算公司優待：未滿 6 個月仍減半", () => {
+    expect(favorableDeductRate("miscarriage_short", 0, 0.5, "2027-02-01")).toBe(0.5);
+    expect(favorableDeductRate("miscarriage_short", 1, 0, "2027-02-01")).toBe(0);
+    expect(favorableDeductRate("miscarriage_short", 0, 1, "2026-06-01")).toBe(0); // 2027 以前就給薪＝公司優待
+  });
+  it("婚假期限", () => {
+    expect(leaveDeadlineNotice("marriage", "2026-10-11", ["2026-10-01", "2026-12-31"])).toBeNull();
+    expect(leaveDeadlineNotice("marriage", "2026-10-11", ["2027-01-01"])).toContain("雇主同意");
+    expect(leaveDeadlineNotice("marriage", "2025-10-11", ["2026-12-01"])).toContain("1 年");
+    expect(leaveDeadlineNotice("marriage", "2026-10-11", ["2026-09-30"])).toContain("最早");
+    expect(leaveDeadlineNotice("marriage", null, ["2026-10-01"])).toContain("沒有填");
+  });
+  it("陪產假期限：2026 為 15 日、2027 起 60 日；分娩前不檢查", () => {
+    expect(leaveDeadlineNotice("paternity", "2026-12-01", ["2026-12-15"])).toBeNull();
+    expect(leaveDeadlineNotice("paternity", "2026-12-01", ["2026-12-16"])).toContain("15 日");
+    expect(leaveDeadlineNotice("paternity", "2026-12-20", ["2027-02-01"])).toBeNull();
+    expect(leaveDeadlineNotice("paternity", "2026-12-20", ["2027-02-18"])).toContain("60 日");
+    expect(leaveDeadlineNotice("paternity", "2027-03-01", ["2026-12-01"])).toBeNull();
+  });
+  it("預產期與實際分娩日差一個月內＝同一次；喪假關係對應日數", () => {
+    expect(sameBirth("2026-12-01", "2026-12-20")).toBe("same");
+    expect(sameBirth("2026-12-01", "2027-02-20")).toBe("unsure");
+    expect(sameBirth("2026-01-01", "2026-12-20")).toBe("different");
+    expect(bereavementRelation("grandmother")?.days).toBe(6);
+    expect(bereavementRelation("pet")).toBeNull();
+  });
+});
+
+describe("沒有代碼的假別", () => {
+  it("代碼空白或缺席時只看名稱，不會被當成育兒假", () => {
+    for (const code of [undefined, null, ""]) {
+      expect(statutoryLeaveKindOf({ name: "半薪病假", code })).toBeNull();
+      expect(statutoryLeaveKindOf({ name: "生日假", code })).toBeNull();
+      expect(statutoryLeaveKindOf({ name: "育兒假", code })).toBe("childcare_leave");
+      expect(suggestStatutoryKind({ name: "半薪病假", code })).toBe("sick");
+    }
   });
 });

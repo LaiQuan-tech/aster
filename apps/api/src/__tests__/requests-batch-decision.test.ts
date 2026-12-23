@@ -265,6 +265,12 @@ describe("POST /requests/batch-decision — 主管（非 HR）批次簽自己待
   })
 })
 
+/** 核准請假會先取得、再釋放「同一員工一次一張」的鎖；鎖列用完即刪，不算寫入資料。 */
+const businessWrites = (from: number) => {
+  expect(fake.db.leave_approval_locks ?? []).toEqual([])
+  return fake.writes.slice(from).filter((w) => w.table !== "leave_approval_locks")
+}
+
 describe("POST /requests/batch-decision — 一般員工呼叫", () => {
   // 申請人本人另見下一個測試（2026-10-27 起回 own_request）。
   it.each([
@@ -284,7 +290,7 @@ describe("POST /requests/batch-decision — 一般員工呼叫", () => {
       { ok: false, id: r1, error: "not_current_approver" },
       { ok: false, id: r2, error: "not_current_approver" },
     ])
-    expect(fake.writes.slice(writesBefore)).toEqual([])
+    expect(businessWrites(writesBefore)).toEqual([])
     for (const id of [r1, r2]) {
       expect(requestRow(id).status).toBe("pending")
       expect(stepRows(id)[0].decision).toBe("pending")
@@ -302,7 +308,7 @@ describe("POST /requests/batch-decision — 一般員工呼叫", () => {
       { ok: false, id: r1, error: "own_request" },
       { ok: false, id: r2, error: "own_request" },
     ])
-    expect(fake.writes.slice(writesBefore)).toEqual([])
+    expect(businessWrites(writesBefore)).toEqual([])
     for (const id of [r1, r2]) expect(requestRow(id).status).toBe("pending")
   })
 
@@ -315,7 +321,7 @@ describe("POST /requests/batch-decision — 一般員工呼叫", () => {
     expect(res.status).toBe(200)
     expect(res.body.results).toEqual([{ ok: false, id: r1, error: "not_current_approver" }])
     expect(requestRow(r1).status).toBe("pending")
-    expect(fake.writes.slice(writesBefore)).toEqual([])
+    expect(businessWrites(writesBefore)).toEqual([])
   })
 })
 
@@ -401,7 +407,7 @@ describe("POST /requests/batch-decision — HR 代簽與請求格式", () => {
 
     expect(res.status).toBe(403)
     expect(res.body.error).toBe("not_an_employee")
-    expect(fake.writes.slice(writesBefore)).toEqual([])
+    expect(businessWrites(writesBefore)).toEqual([])
   })
 
   it("未帶 token → 401；請求格式錯（空 ids、非 uuid、超過 100 張、action 不認得）→ 400 invalid_body", async () => {

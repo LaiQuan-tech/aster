@@ -201,6 +201,8 @@ export const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   parental_leave_whole_days: "育嬰假、育兒假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）",
   // 2026-12-24 法定假別依請假日期套用；正常會顯示 API 附的說明，這兩條是保底。
   leave_type_not_effective: "這個假別在你選的日期還沒有生效，請改選其他假別或日期",
+  leave_type_disabled: "這個假別已停用，請改選其他假別",
+  statutory_event_required: "請填往生日期與往生者跟你的關係",
   statutory_split_confirm_required: "這張假單超過法定額度，請確認拆分方式後再送出",
   // 2026-11-08 請假時數伺服器端驗證（API services/leave-hours-validate.ts）；表單正常操作不會遇到。
   invalid_leave_range: "請假結束時間必須晚於開始時間",
@@ -251,8 +253,10 @@ export interface LeaveFormValues extends CommonFormValues {
   leaveTypeId: string;
   segments: LeaveSegment[];
   hours: number;
-  /** 婚假、喪假、產檢假、陪產假的事件日期（選填，YYYY-MM-DD）。 */
+  /** 婚假、喪假、產檢假、陪產假的事件日期（喪假必填，YYYY-MM-DD）。 */
   statutoryEventDate?: string;
+  /** 往生者與員工的關係（喪假必填）。 */
+  bereavementRelation?: string;
 }
 
 export interface FixPunchFormValues extends CommonFormValues {
@@ -387,6 +391,7 @@ function buildLeave(form: LeaveFormValues): BuildResult {
     if (!DATE_RE.test(eventDate)) return { error: "事件日期格式不正確" };
     body.statutoryEventDate = eventDate;
   }
+  if (form.bereavementRelation) body.bereavementRelation = form.bereavementRelation;
   if (reason) body.reason = reason;
   return body;
 }

@@ -12,7 +12,7 @@ import { requestsRouter } from "../routes/requests.js"
 import { leaveEntriesOf, leavePayContextFor, loadLeavePayRaw } from "../services/leave-pay-context.js"
 import { buildLeaveRegister } from "../services/leave-register.js"
 import { settleAttendance } from "../services/settlement.js"
-import { applyStatutorySplit, planStatutoryLeave, reverseStatutorySplit } from "../services/statutory-leave-split.js"
+import { planStatutoryLeave, reverseStatutorySplit } from "../services/statutory-leave-split.js"
 import { ensureStatutoryLeaveTypes, forgetStatutorySync } from "../services/statutory-leave-sync.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -104,6 +104,15 @@ const file = async (b: Row): Promise<string> => {
   return res.body.requestId as string
 }
 
+/** 員工在「我的申請」確認：先看說明（409），再確認。 */
+const confirmSplit = async (id: string) => {
+  const post = (b: Row) => request(server).post(`/requests/${id}/confirm-statutory-split`).set(auth("u-staff")).send(b)
+  const ask = await post({})
+  expect(ask.status, JSON.stringify(ask.body)).toBe(409)
+  const ok = await post({ acknowledgeStatutorySplit: true, acknowledgedSplitHours: ask.body.split.hours })
+  expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+}
+
 describe("法定假別自動建立", () => {
   const codes = (tenant: string) => (fake.db.leave_types ?? []).filter((t) => t.tenant_id === tenant).map((t) => t.code)
 
@@ -167,7 +176,7 @@ describe("超額拆段", () => {
     expect(fake.db.leave_requests).toHaveLength(1)
 
     const id = await file({ ...b, acknowledgeStatutorySplit: true })
-    expect(row(id).statutory_split ?? null).toBeNull()
+    expect(row(id).statutory_split.confirmed).toMatchObject({ byEmpId: STAFF, toLeaveTypeId: LT.personal, hours: 16 })
     expect((await approve(id)).status).toBe(200)
     expect(row(id).statutory_split).toMatchObject({ kind: "family_care", toLeaveTypeId: LT.personal, hours: 16 })
     expect(row(id).statutory_split.entries).toEqual([{ date: "2027-06-02", hours: 8 }, { date: "2027-06-03", hours: 8 }])
@@ -187,12 +196,13 @@ describe("超額拆段", () => {
   })
 
   it("喪假 3 日請 5 日 → 2 日轉事假；另一次喪事（不同往生日期）額度重新算", async () => {
-    const ask = await send(body(LT.bereave, "2027-06-01", 5, { statutoryEventDate: "2027-05-30" }))
+    const dead = (d: string) => ({ statutoryEventDate: d, bereavementRelation: "sibling" })
+    const ask = await send(body(LT.bereave, "2027-06-01", 5, dead("2027-05-30")))
     expect(ask.body.split?.hours ?? ask.body.message).toBeTruthy()
     expect(ask.status).toBe(409)
-    fake.db.leave_requests = [approved("old", LT.bereave, "2027-06-01", 3, { statutory_event_date: "2027-05-30" })]
-    expect((await send(body(LT.bereave, "2027-06-20", 1, { statutoryEventDate: "2027-05-30" }))).status).toBe(409)
-    expect((await send(body(LT.bereave, "2027-06-20", 3, { statutoryEventDate: "2027-06-18" }))).status).toBe(201)
+    fake.db.leave_requests = [approved("old", LT.bereave, "2027-06-01", 3, { statutory_event_date: "2027-05-30", statutory_split: { relation: "sibling" } })]
+    expect((await send(body(LT.bereave, "2027-06-20", 1, dead("2027-05-30")))).status).toBe(409)
+    expect((await send(body(LT.bereave, "2027-06-20", 3, dead("2027-06-18")))).status).toBe(201)
   })
 
   it("HR 自設額度的假別不足 → 照現行 400 擋，不拆", async () => {
@@ -213,16 +223,20 @@ describe("超額拆段", () => {
     expect(plan).toBeNull()
   })
 
-  it("兩張單同時核准：合計只拆出超過的那 2 日，不重複", async () => {
-    fake.db.leave_requests = [approved("a", LT.family, "2027-06-01", 5), approved("b", LT.family, "2027-07-01", 4)]
-    const target = (id: string) => {
-      const r = row(id)
-      return { tenantId: TENANT_ID, employeeId: STAFF, leaveTypeId: LT.family, startAt: r.start_at, endAt: r.end_at, hours: r.hours, segments: r.segments, requestId: id }
-    }
-    await Promise.all([applyStatutorySplit(target("a")), applyStatutorySplit(target("b"))])
-    const split = ["a", "b"].reduce((s, id) => s + Number(row(id).statutory_split?.hours ?? 0), 0)
-    expect(split).toBe(16)
-    expect(usedOf(LT.personal)).toBe(16)
+  it("兩張單同時核准：沒確認過的拆段不套用；員工確認後才拆，合計只有超過的 2 日", async () => {
+    fake.uniques.leave_approval_locks = [["tenant_id", "employee_id"]]
+    const [a, b] = [await file(body(LT.family, "2027-06-01", 5)), await file(body(LT.family, "2027-07-01", 4, { acknowledgeStatutorySplit: true }))]
+    row(b).statutory_split = null // 相當於上線前送出、沒有確認紀錄的單
+    const res = await Promise.all([approve(a), approve(b)])
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(res.find((r) => r.status === 409)!.body.error).toBe("statutory_split_employee_confirm_required")
+    expect(usedOf(LT.personal)).toBe(0)
+    const waiting = row(a).status === "pending" ? a : b
+    await confirmSplit(waiting)
+    expect((await approve(waiting)).status).toBe(200)
+    expect(row(waiting).statutory_split.hours).toBe(16)
+    expect([usedOf(LT.family), usedOf(LT.personal)]).toEqual([56, 16])
+    expect(fake.db.leave_approval_locks ?? []).toEqual([])
   })
 
   it("最終核准時事假記帳失敗 → 退回待簽核，已拆去事假的時數一併沖回", async () => {
@@ -236,8 +250,10 @@ describe("超額拆段", () => {
     const res = await approve(id)
     expect(res.status).toBe(503)
     expect(row(id).status).toBe("pending")
-    expect(row(id).statutory_split ?? null).toBeNull()
+    expect(row(id).statutory_split.toLeaveTypeId).toBeUndefined()
+    expect(row(id).statutory_split.confirmed.hours).toBe(16)
     expect(usedOf(LT.personal)).toBe(0)
+    expect(usedOf(LT.family)).toBe(48)
   })
 
   it("別的員工、別的租戶的假單不算進來", async () => {

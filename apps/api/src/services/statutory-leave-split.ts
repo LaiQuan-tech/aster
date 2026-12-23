@@ -9,19 +9,28 @@
  * 餘額也分開記（原假別只扣額度內、超過的扣事假桶），退回時用 reverseStatutorySplit 沖回（冪等）。
  *
  * 只在原假別**沒有 HR 自設額度**時處理；HR 有設額度 → 照 leave-balance-cap 擋。migration 0150 還沒套 → 不拆（記 warn）。
- * 送單只算給員工看並要求確認；真正的拆分在最終核准時由後端以「已核准的其他假單」重算。以前核准的單不會回頭改。
+ * 沒有員工確認過的拆段不會套用：送單時（或之後在「我的申請」）確認的內容存在 statutory_split.confirmed，核准時由後端以
+ * 「已核准的其他假單」重算，沒確認過或內容不同 → 擋下、通知員工重新確認。以前核准的單不會回頭改。
  *
- * 事件型假別：填了事件日期（登記、往生、預產／分娩）的，只有同一天的算同一次事件；沒填的以請假日相近判斷
- *（@hr/rules EVENT_LOOKBACK_DAYS）。額度依請假日選版，切點前已請完舊額度的不補（婚假 2026-10-01、陪產假 2027-01-01）。
+ * 是不是同一次事件：
+ *   • 喪假：往生日期與關係都相同才算；日數依關係（8／6／3），不看選了哪一項喪假。任一張缺資料 → 不拆，提示簽核人／HR 確認。
+ *   • 產檢、陪產：填的日期差一個月內＝同一次（預產期與實際分娩日）；差 1～5 個月 → 不拆，提示確認；沒填 → 看請假日相近。
+ *   • 婚假：登記日相同；沒填 → 看請假日相近。
+ * 婚假、陪產假過了請假期限只提示，由簽核人決定。額度依請假日選版，切點前已請完舊額度的不補（婚假 2026-10-01、陪產假 2027-01-01）。
  */
 import {
   EVENT_LOOKBACK_DAYS,
+  bereavementRelation,
   deductRateText,
+  isBereavementKind,
+  leaveDeadlineNotice,
   overLimitHoursByDate,
   partTimeFactor,
   resolveLeaveHourlyBase,
+  sameBirth,
   splitsToPersonal,
   statutoryCapHours,
+  statutoryEventLabel,
   statutoryLeaveAvailable,
   statutoryLeaveDef,
   statutoryLeaveKindOf,
@@ -38,11 +47,24 @@ import { loadDailyRegularHours } from "./daily-regular-hours.js"
 import { bucketHasQuota, type LeaveBalanceInsufficient } from "./leave-balance-cap.js"
 import { spreadLeaveHours } from "./leave-hours-by-date.js"
 import { resolveBalanceBucket } from "./ledger.js"
-import { leaveRequestsHaveStatutorySplit, parseStatutorySplit, type StatutorySplitRecord } from "./statutory-split-record.js"
-import { adjustBucketUsed, debitQuotaBucketChecked, insertLedgerBucket } from "./menstrual-leave.js"
+import {
+  leaveRequestsHaveStatutorySplit,
+  parseSplitMeta,
+  parseStatutorySplit,
+  splitKey,
+  type SplitConfirmation,
+  type SplitMeta,
+  type StatutorySplitRecord,
+} from "./statutory-split-record.js"
+import { adjustBucketUsed, debitQuotaBucketChecked, insertLedgerBucket, leaveTypeColsWithKind } from "./menstrual-leave.js"
 
 export const STATUTORY_SPLIT_CONFIRM_REQUIRED = "statutory_split_confirm_required"
 export const PERSONAL_OVER_LIMIT_CONSENT_REQUIRED = "personal_over_limit_consent_required"
+/** 法定假要簽核人看過再決定（期限已過、資料不全），用同一個 overLimitConsent 同意。 */
+export const STATUTORY_REVIEW_CONSENT_REQUIRED = "statutory_leave_review_required"
+/** 拆段沒有員工確認、或內容與確認的不同。 */
+export const SPLIT_EMPLOYEE_CONFIRM_REQUIRED = "statutory_split_employee_confirm_required"
+export const STATUTORY_EVENT_REQUIRED = "statutory_event_required"
 export const LEAVE_TYPE_NOT_EFFECTIVE = "leave_type_not_effective"
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -58,6 +80,8 @@ export interface SplitTarget {
   segments?: unknown
   /** 事件日期 YYYY-MM-DD（結婚登記、往生、預產／分娩）。 */
   eventDate?: string | null
+  /** 往生者與員工的關係（喪假）。 */
+  relation?: string | null
   requestId?: string
 }
 
@@ -70,6 +94,12 @@ export interface StatutoryPlan {
   split: { personalTypeId: string; personalName: string; entries: Array<{ date: string; hours: number }>; hours: number; capHours: number } | null
   /** 事假（含家庭照顧假）該年合計超過 14 日的時數；沒有 → null。 */
   personalOver: { year: string; hours: number; capHours: number } | null
+  /** 系統不能替人決定的事（請假期限已過、事件資料不全）：送單時告知、核准時要簽核人明確同意。 */
+  notices: string[]
+  /** 事件型假別：同一次事件已請的時數與額度（畫面的剩餘假用）。 */
+  event?: { usedHours: number; capHours: number }
+  /** 只顯示給簽核人看的說明（例如視為另一次事件）。 */
+  infos: string[]
 }
 
 interface TypeRow {
@@ -91,11 +121,14 @@ interface HistoryRow {
   statutory_event_date?: string | null
 }
 
-async function loadTypes(tenantId: string): Promise<TypeRow[]> {
-  const { data, error } = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId)
+export async function loadStatutoryTypeRows(tenantId: string): Promise<TypeRow[]> {
+  const { data, error } = await supabaseAdmin.from("leave_types").select(await leaveTypeColsWithKind("id, code, name")).eq("tenant_id", tenantId)
   if (error) throw new Error(`statutory split leave_types: ${error.message}`)
-  return ((data ?? []) as Array<{ id: string; code: string; name: string }>).map((t) => ({ ...t, kind: statutoryLeaveKindOf(t) }))
+  return ((data ?? []) as unknown as Array<{ id: string; code: string; name: string }>).map((t) => ({ ...t, kind: statutoryLeaveKindOf(t) }))
 }
+
+/** 這個種類會不會進拆段／14 日檢查。 */
+export const planAppliesTo = (kind: StatutoryLeaveKind | null): kind is StatutoryLeaveKind => !!kind && (kind === "personal" || splitsToPersonal(kind))
 
 async function loadPartTimeFactor(tenantId: string, employeeId: string): Promise<number> {
   const { data, error } = await supabaseAdmin
@@ -111,15 +144,18 @@ async function loadPartTimeFactor(tenantId: string, employeeId: string): Promise
   return partTimeFactor(Number((data as Array<{ agreed_hours_per_week: unknown }> | null)?.[0]?.agreed_hours_per_week ?? 0))
 }
 
-/** 這張單要不要拆、事假會不會超過 14 日。不是相關假別、或原假別有 HR 自設額度 → null。 */
+/**
+ * 這張單要不要拆、事假會不會超過 14 日、有沒有要人確認的事。不是相關假別 → null；
+ * 原假別有 HR 自設額度 → 不拆也不看 14 日（照 HR 的額度擋），只留期限與資料不全的提示。
+ */
 export async function planStatutoryLeave(
   t: SplitTarget,
-  opts: { statuses: Array<"approved" | "pending"> },
+  opts: { statuses: Array<"approved" | "pending">; types?: TypeRow[] },
 ): Promise<StatutoryPlan | null> {
-  const types = await loadTypes(t.tenantId)
+  const types = opts.types ?? (await loadStatutoryTypeRows(t.tenantId))
   const type = types.find((x) => x.id === t.leaveTypeId)
-  const kind = type?.kind ?? null
-  if (!type || !kind || (kind !== "personal" && !splitsToPersonal(kind))) return null
+  const typeKind = type?.kind ?? null
+  if (!type || !planAppliesTo(typeKind)) return null
   if (!(await leaveRequestsHaveStatutorySplit())) {
     logger.warn({ tenantId: t.tenantId }, "statutory split skipped: migration 0150 尚未套用")
     return null
@@ -132,10 +168,24 @@ export async function planStatutoryLeave(
   ])
   const hpd = dayHours > 0 ? dayHours : 8
   const startKey = localDateKey(t.startAt, tz)
-  if (bucketHasQuota(await resolveBalanceBucket(supabaseAdmin, t.tenantId, t.employeeId, t.leaveTypeId, startKey))) return null
-
   const mine = spreadLeaveHours({ hours: (t.hours as string | number | null) ?? null, start_at: t.startAt, end_at: t.endAt, segments: t.segments }, tz, hpd)
   if (mine.size === 0) return null
+  const totalHours = round2([...mine.values()].reduce((a, b) => a + b, 0))
+
+  const relation = bereavementRelation(t.relation)
+  const bereaved = isBereavementKind(typeKind)
+  // 喪假日數依關係，不看選了哪一項喪假。
+  const kind: StatutoryLeaveKind = bereaved && relation ? `bereavement_${relation.days}` : typeKind
+  const notices: string[] = []
+  const infos: string[] = []
+  const deadline = leaveDeadlineNotice(kind, t.eventDate, [...mine.keys()])
+  if (deadline) notices.push(deadline)
+  const infoMissing = bereaved && (!t.eventDate || !relation)
+  if (infoMissing) notices.push("這張喪假沒有填往生日期或與往生者的關係，系統無法判斷可請日數，超過的部分不會自動改成事假；請確認日數，或由人資補上資料。")
+
+  if (bucketHasQuota(await resolveBalanceBucket(supabaseAdmin, t.tenantId, t.employeeId, t.leaveTypeId, startKey))) {
+    return notices.length > 0 ? { kind, typeName: type.name, hoursPerDay: hpd, totalHours, split: null, personalOver: null, notices, infos } : null
+  }
 
   // 其他假單：同一種假、事假與家庭照顧假（14 日合計）。
   const personalType = types.find((x) => x.kind === "personal") ?? null
@@ -144,35 +194,68 @@ export async function planStatutoryLeave(
   const kindById = new Map(types.map((x) => [x.id, x.kind]))
 
   let split: StatutoryPlan["split"] = null
-  if (splitsToPersonal(kind) && personalType) {
+  let event: StatutoryPlan["event"]
+  if (splitsToPersonal(kind) && personalType && !infoMissing) {
     const used = new Map<string, number>()
+    let unsureHours = 0
     for (const r of history) {
-      if (kindById.get(r.leave_type_id) !== kind || !sameEvent(kind, t.eventDate ?? null, startKey, r, tz)) continue
-      for (const [d, h] of withinByDate(r)) add(used, d, h)
+      const k = kindById.get(r.leave_type_id) ?? null
+      if (bereaved ? !isBereavementKind(k) : k !== kind) continue
+      const hours = withinByDate(r)
+      const same = eventRelationOf(r)
+      if (same === "same") for (const [d, h] of hours) add(used, d, h)
+      else if (same === "unsure") unsureHours += [...hours.values()].reduce((x, y) => x + y, 0)
     }
     if (kind === "family_care") {
-      for (const year of yearsOf(mine)) add(used, `${year}-01-01`, await bookedExtra([t.leaveTypeId], year, sumYear(history, (r) => (kindById.get(r.leave_type_id) === kind ? withinByDate(r) : null), year)))
+      for (const year of yearsOf(mine)) add(used, `${year}-01-01`, await bookedExtra([t.leaveTypeId], year, (r) => (kindById.get(r.leave_type_id) === kind ? withinByDate(r) : null)))
     }
-    const over = overLimitHoursByDate({ kind, mine, used, hoursPerDay: hpd, factor })
-    if (over.size > 0) {
-      const entries = [...over].map(([date, hours]) => ({ date, hours }))
-      split = {
-        personalTypeId: personalType.id,
-        personalName: personalType.name,
-        entries,
-        hours: round2(entries.reduce((s, e) => s + e.hours, 0)),
-        capHours: statutoryCapHours(kind, startKey, hpd, factor),
+    const capHours = statutoryCapHours(kind, startKey, hpd, factor)
+    const usedHours = [...used.values()].reduce((x, y) => x + y, 0)
+    if (kind !== "family_care") event = { usedHours: round2(usedHours), capHours }
+    if (unsureHours > EPS && usedHours + unsureHours + totalHours > capHours + EPS) {
+      notices.push(
+        bereaved
+          ? "近期還有別的喪假沒有填往生日期或關係，無法判斷是不是同一次喪事，超過的部分不會自動改成事假；請確認日數，或由人資補上資料。"
+          : `近期另一張「${type.name}」填的預產期或分娩日與這張差超過一個月，無法判斷是不是同一次，超過的部分不會自動改成事假；請確認。`,
+      )
+    } else {
+      const over = overLimitHoursByDate({ kind, mine, used, hoursPerDay: hpd, factor })
+      if (over.size > 0) {
+        const entries = [...over].map(([date, hours]) => ({ date, hours }))
+        split = {
+          personalTypeId: personalType.id,
+          personalName: personalType.name,
+          entries,
+          hours: round2(entries.reduce((x, e) => x + e.hours, 0)),
+          capHours,
+        }
       }
     }
   }
 
-  return {
-    kind,
-    typeName: type.name,
-    hoursPerDay: hpd,
-    totalHours: round2([...mine.values()].reduce((a, b) => a + b, 0)),
-    split,
-    personalOver: await personalOverOf(),
+  return { kind, typeName: type.name, hoursPerDay: hpd, totalHours, split, personalOver: await personalOverOf(), notices, ...(event ? { event } : {}), infos }
+
+  /** 別張同類假單跟這張是不是同一次事件；不同 → 記一筆說明給簽核人看。 */
+  function eventRelationOf(r: HistoryRow): "same" | "unsure" | "different" {
+    const lookback = EVENT_LOOKBACK_DAYS[kind]
+    if (!lookback) return "same"
+    const near = Math.abs(diffDaysKey(localDateKey(r.start_at, tz), startKey)) <= lookback
+    const theirs = r.statutory_event_date?.slice(0, 10) ?? null
+    const theirRelation = parseSplitMeta(r.statutory_split).relation ?? null
+    let result: "same" | "unsure" | "different"
+    if (bereaved) {
+      if (!theirs || !theirRelation) return near ? "unsure" : "different"
+      result = theirs === t.eventDate && theirRelation === relation?.value ? "same" : "different"
+    } else if (!theirs || !t.eventDate) {
+      return near ? "same" : "different"
+    } else {
+      result = kind === "marriage" ? (theirs === t.eventDate ? "same" : "different") : sameBirth(theirs, t.eventDate)
+    }
+    if (result === "different" && near) {
+      const rel = bereavementRelation(theirRelation)
+      infos.push(`視為另一次事件，額度重新計算：${localDateKey(r.start_at, tz)} 已請的「${types.find((x) => x.id === r.leave_type_id)?.name ?? ""}」${statutoryEventLabel(kind)}為 ${theirs}${rel ? `（${rel.label}）` : ""}。`)
+    }
+    return result
   }
 
   /** 額度內（沒被拆去事假）的逐日時數。 */
@@ -183,11 +266,20 @@ export async function planStatutoryLeave(
     return out
   }
 
-  /** 餘額桶的已請比假單合計多的部分（HR 手動登記的已請、匯入的舊資料）；與畫面上的「已請」同一個數字。 */
-  async function bookedExtra(typeIds: string[], year: string, approvedHours: number): Promise<number> {
+  /**
+   * 餘額桶的已請比已核准假單多的部分（HR 手動登記的已請、匯入的舊資料）。
+   * 假單依實際請假日分年；跨年的舊單當初整張記在起日那一年，所以起日年以整張計，不會把隔年那幾天又算成多出來的。
+   */
+  async function bookedExtra(typeIds: string[], year: string, byDate: (r: HistoryRow) => Map<string, number> | null): Promise<number> {
     let booked = 0
     for (const id of typeIds) booked += (await resolveBalanceBucket(supabaseAdmin, t.tenantId, t.employeeId, id, `${year}-12-31`))?.used ?? 0
-    return Math.max(0, round2(booked - approvedHours))
+    let fromRequests = 0
+    for (const r of history) {
+      if (r.status !== "approved") continue
+      const wholeRequest = localDateKey(r.start_at, tz).startsWith(year)
+      for (const [d, h] of byDate(r) ?? []) if (wholeRequest || d.startsWith(year)) fromRequests += h
+    }
+    return Math.max(0, round2(booked - fromRequests))
   }
 
   /** 事假合計：事假＋家庭照顧假全部時數＋其他假別轉成事假的時數；事假有 HR 自設額度 → 以 HR 為準，不看 14 日。 */
@@ -205,7 +297,7 @@ export async function planStatutoryLeave(
     for (const r of history) for (const [d, h] of personalByDate(r)) add(usedByYear, d.slice(0, 4), h)
     const pool = types.filter((x) => x.kind === "personal" || x.kind === "family_care").map((x) => x.id)
     for (const year of yearsOf(toPersonal)) {
-      add(usedByYear, year, await bookedExtra(pool, year, sumYear(history, personalByDate, year)))
+      add(usedByYear, year, await bookedExtra(pool, year, personalByDate))
       const adding = [...toPersonal].reduce((s, [d, h]) => s + (d.startsWith(year) ? h : 0), 0)
       const cap = statutoryCapHours("personal", `${year}-12-31`, hpd, factor)
       const over = round2(Math.min(adding, (usedByYear.get(year) ?? 0) + adding - cap))
@@ -217,16 +309,6 @@ export async function planStatutoryLeave(
 
 const yearsOf = (m: Map<string, number>) => [...new Set([...m.keys()].map((d) => d.slice(0, 4)))]
 
-/** 已核准假單在某年的時數（byDate 回 null＝不算這張）。 */
-function sumYear(rows: HistoryRow[], byDate: (r: HistoryRow) => Map<string, number> | null, year: string): number {
-  let total = 0
-  for (const r of rows) {
-    if (r.status !== "approved") continue
-    for (const [d, h] of byDate(r) ?? []) if (d.startsWith(year)) total += h
-  }
-  return round2(total)
-}
-
 function add(m: Map<string, number>, k: string, h: number): void {
   if (h > 0) m.set(k, round2((m.get(k) ?? 0) + h))
 }
@@ -235,13 +317,6 @@ function overByDate(r: HistoryRow): Map<string, number> {
   const out = new Map<string, number>()
   for (const e of parseStatutorySplit(r.statutory_split)?.entries ?? []) add(out, e.date, e.hours)
   return out
-}
-
-function sameEvent(kind: StatutoryLeaveKind, eventDate: string | null, startKey: string, r: HistoryRow, tz: string): boolean {
-  const lookback = EVENT_LOOKBACK_DAYS[kind]
-  if (!lookback) return true
-  if (eventDate && r.statutory_event_date) return r.statutory_event_date.slice(0, 10) === eventDate
-  return Math.abs(diffDaysKey(localDateKey(r.start_at, tz), startKey)) <= lookback
 }
 
 async function loadHistory(
@@ -298,13 +373,38 @@ export function statutoryPlanMessage(plan: StatutoryPlan, hourly: number | null 
       `${plan.personalOver.year} 年事假（含家庭照顧假）合計會超過 ${dur(plan.personalOver.capHours)}，超出 ${dur(plan.personalOver.hours)}。建議改請特休；仍要請事假需主管明確同意。`,
     )
   }
+  lines.push(...plan.notices)
   return lines.join("")
 }
 
-export const needsConfirm = (plan: StatutoryPlan | null): plan is StatutoryPlan => !!plan && (!!plan.split || !!plan.personalOver)
+/** 送單前要先給員工看過。 */
+export const needsConfirm = (plan: StatutoryPlan | null): plan is StatutoryPlan => !!plan && (!!plan.split || needsApproverConsent(plan))
+
+/** 核准時要簽核人明確同意（事假超過 14 日、期限已過、資料不全）。 */
+export const needsApproverConsent = (plan: StatutoryPlan): boolean => !!plan.personalOver || plan.notices.length > 0
+
+export function confirmationOf(plan: StatutoryPlan, byEmpId: string): SplitConfirmation | null {
+  const s = plan.split
+  return s ? { at: new Date().toISOString(), byEmpId, toLeaveTypeId: s.personalTypeId, entries: s.entries, hours: s.hours } : null
+}
+
+const planSplitKey = (plan: StatutoryPlan): string => splitKey({ toLeaveTypeId: plan.split!.personalTypeId, entries: plan.split!.entries })
+
+/** 要拆的內容員工都確認過了（不用拆也算）。 */
+export const splitConfirmed = (plan: StatutoryPlan | null, meta: SplitMeta): boolean =>
+  !plan?.split || (!!meta.confirmed && splitKey(meta.confirmed) === planSplitKey(plan))
+
+/** 記下已就這個拆分通知過員工；以前通知過同樣內容 → false（不用再發）。 */
+export async function markSplitAsked(tenantId: string, requestId: string, plan: StatutoryPlan): Promise<boolean> {
+  const key = planSplitKey(plan)
+  const { meta } = await readSplitMeta(tenantId, requestId)
+  if (meta.asked === key) return false
+  await writeRaw({ tenantId, requestId }, { ...meta, asked: key })
+  return true
+}
 
 /** 還沒生效的法定假別（育兒假 2027-01-01 起）→ 說明；可以請 → null。 */
-export function notEffectiveMessage(type: { code?: string | null; name?: string | null }, dateKey: string): string | null {
+export function notEffectiveMessage(type: { code?: string | null; name?: string | null; statutory_kind?: string | null }, dateKey: string): string | null {
   const kind = statutoryLeaveKindOf(type)
   if (!kind || statutoryLeaveAvailable(kind, dateKey)) return null
   return `「${type.name ?? ""}」自 ${statutoryLeaveDef(kind).availableFrom} 起才能請`
@@ -328,33 +428,38 @@ export async function estimateLeaveHourly(tenantId: string, employeeId: string, 
 
 /* ───────────────────────── 最終核准／沖回 ───────────────────────── */
 
-export type SplitApplyResult = { status: "none" } | { status: "ok"; record: StatutorySplitRecord; plan: StatutoryPlan } | { status: "insufficient"; info: LeaveBalanceInsufficient }
+export type SplitApplyResult = { status: "none"; plan: StatutoryPlan | null } | { status: "unconfirmed"; plan: StatutoryPlan } | { status: "ok"; record: StatutorySplitRecord; plan: StatutoryPlan } | { status: "insufficient"; info: LeaveBalanceInsufficient }
 
 const MAX_ROUNDS = 12
 
 /**
- * 最終核准（單子已是 approved）：以其他已核准假單重算 → 寫 statutory_split → 事假桶記帳。
- * 兩張單同時核准：各自寫入後重算一次，結果有變就改寫，直到前後一致才記帳，不會重複拆。
- * 事假有 HR 自設額度且不足 → 已寫的全部沖回，回 insufficient。DB 錯誤 → 沖回後丟例外。
+ * 最終核准（單子已是 approved）：以其他已核准假單重算 → 跟員工確認的一致才寫 statutory_split → 事假桶記帳。
+ * 呼叫端持有員工鎖（leave-approval-lock.ts）；鎖的表還沒套用時靠「寫入後重算一次，前後一致才記帳」避免重複拆。
+ * 沒確認過、或內容不同 → 不寫，回 unconfirmed。事假有 HR 自設額度且不足 → 已寫的全部沖回，回 insufficient。
  */
 export async function applyStatutorySplit(t: SplitTarget & { requestId: string }): Promise<SplitApplyResult> {
   // 退回過的單可能還留著沒沖完的紀錄 → 先清掉再重算。
   await reverseStatutorySplit(t.tenantId, t.requestId)
   let plan = await planStatutoryLeave(t, { statuses: ["approved"] })
-  if (!plan?.split) return { status: "none" }
+  if (!plan?.split) return { status: "none", plan }
+  const { meta } = await readSplitMeta(t.tenantId, t.requestId)
   // 每次寫入後都重算一次，跟寫的一樣才算定案（改成「不拆」也要驗，否則兩張單會互相讓、結果都沒拆）。
   for (let round = 0; ; round += 1) {
-    await writeSplit(t, plan?.split ? recordOf(plan) : null)
+    if (plan && !splitConfirmed(plan, meta)) {
+      await writeSplit(t, meta, null)
+      return { status: "unconfirmed", plan }
+    }
+    await writeSplit(t, meta, plan?.split ? recordOf(plan) : null)
     const again = await planStatutoryLeave(t, { statuses: ["approved"] })
     if (JSON.stringify(again?.split ?? null) === JSON.stringify(plan?.split ?? null)) break
     if (round >= MAX_ROUNDS) {
-      await writeSplit(t, null)
+      await writeSplit(t, meta, null)
       throw new Error("statutory split: concurrent approvals did not settle")
     }
     plan = again
     await new Promise((r) => setTimeout(r, 10 + Math.random() * 60))
   }
-  if (!plan?.split) return { status: "none" }
+  if (!plan?.split) return { status: "none", plan }
 
   const record = recordOf(plan)
   try {
@@ -366,7 +471,7 @@ export async function applyStatutorySplit(t: SplitTarget & { requestId: string }
     for (const { date, hours } of byYear.values()) {
       const debit = await debitPersonal(t, record.toLeaveTypeId, date, hours)
       if ("available" in debit) {
-        await undo(t, record)
+        await undo(t, meta, record)
         return {
           status: "insufficient",
           info: { error: "leave_balance_insufficient", leaveTypeId: record.toLeaveTypeId, requestedHours: hours, availableHours: debit.available },
@@ -374,10 +479,10 @@ export async function applyStatutorySplit(t: SplitTarget & { requestId: string }
       }
       record.debits.push({ bucketId: debit.bucketId, hours })
     }
-    await writeSplit(t, record)
+    await writeSplit(t, meta, record)
     return { status: "ok", record, plan }
   } catch (err) {
-    await undo(t, record)
+    await undo(t, meta, record)
     throw err
   }
 }
@@ -387,10 +492,28 @@ function recordOf(plan: StatutoryPlan): StatutorySplitRecord {
   return { kind: plan.kind, toLeaveTypeId: s.personalTypeId, entries: s.entries, hours: s.hours, debits: [] }
 }
 
-async function writeSplit(t: { tenantId: string; requestId: string }, record: StatutorySplitRecord | null): Promise<void> {
+export async function readSplitMeta(tenantId: string, requestId: string): Promise<{ meta: SplitMeta; raw: unknown }> {
+  const { data, error } = await supabaseAdmin.from("leave_requests").select("id, statutory_split").eq("tenant_id", tenantId).eq("id", requestId).maybeSingle()
+  if (error) throw new Error(`statutory split read: ${error.message}`)
+  const raw = (data as { statutory_split?: unknown } | null)?.statutory_split ?? null
+  return { meta: parseSplitMeta(raw), raw }
+}
+
+const orNull = (o: object): object | null => (Object.keys(o).length > 0 ? o : null)
+
+const writeSplit = (t: { tenantId: string; requestId: string }, meta: SplitMeta, record: StatutorySplitRecord | null): Promise<void> =>
+  writeRaw(t, { ...meta, ...record })
+
+/** 改關係或確認紀錄，已核准的拆段原樣保留。 */
+export async function updateSplitMeta(tenantId: string, requestId: string, patch: Partial<SplitMeta>): Promise<void> {
+  const { meta, raw } = await readSplitMeta(tenantId, requestId)
+  await writeSplit({ tenantId, requestId }, { ...meta, ...patch }, parseStatutorySplit(raw))
+}
+
+async function writeRaw(t: { tenantId: string; requestId: string }, value: object): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("leave_requests")
-    .update({ statutory_split: record })
+    .update({ statutory_split: orNull(value) })
     .eq("tenant_id", t.tenantId)
     .eq("id", t.requestId)
     .select("id")
@@ -419,9 +542,9 @@ async function debitPersonal(t: SplitTarget, typeId: string, date: string, hours
   return { bucketId: bucket.id }
 }
 
-async function undo(t: { tenantId: string; requestId: string }, record: StatutorySplitRecord): Promise<void> {
+async function undo(t: { tenantId: string; requestId: string }, meta: SplitMeta, record: StatutorySplitRecord): Promise<void> {
   try {
-    await writeSplit(t, record)
+    await writeSplit(t, meta, record)
     await reverseStatutorySplit(t.tenantId, t.requestId)
   } catch (err) {
     logger.error({ err, ...t, debits: record.debits }, "statutory split undo FAILED — 事假桶可能多記，需人工處理")
@@ -429,21 +552,20 @@ async function undo(t: { tenantId: string; requestId: string }, record: Statutor
 }
 
 /**
- * 沖回拆段：把 statutory_split 清成 null（只有清得到的那一次才沖），再把事假桶減回。重複呼叫回 0。
+ * 沖回拆段：把拆段從 statutory_split 拿掉、保留關係與確認紀錄（只有清得到的那一次才沖），再把事假桶減回。重複呼叫回 0。
  * 有桶沖不回 → 剩下的寫回單上並丟例外，下次可重試。
  */
 export async function reverseStatutorySplit(tenantId: string, requestId: string): Promise<number> {
   if (!(await leaveRequestsHaveStatutorySplit())) return 0
-  const { data, error } = await supabaseAdmin.from("leave_requests").select("id, statutory_split").eq("tenant_id", tenantId).eq("id", requestId).maybeSingle()
-  if (error) throw new Error(`statutory split reverse read: ${error.message}`)
-  const record = parseStatutorySplit((data as { statutory_split?: unknown } | null)?.statutory_split)
+  const { meta, raw } = await readSplitMeta(tenantId, requestId)
+  const record = parseStatutorySplit(raw)
   if (!record) return 0
   const { data: cleared, error: clrErr } = await supabaseAdmin
     .from("leave_requests")
-    .update({ statutory_split: null })
+    .update({ statutory_split: orNull(meta) })
     .eq("tenant_id", tenantId)
     .eq("id", requestId)
-    .not("statutory_split", "is", null)
+    .not("statutory_split->>toLeaveTypeId", "is", null)
     .select("id")
   if (clrErr) throw new Error(`statutory split reverse clear: ${clrErr.message}`)
   if ((cleared ?? []).length === 0) return 0
@@ -460,7 +582,7 @@ export async function reverseStatutorySplit(tenantId: string, requestId: string)
   }
   if (left.length > 0) {
     logger.error({ err: firstErr, tenantId, requestId, left }, "statutory split reverse FAILED — 未沖回的事假時數寫回單上")
-    await writeSplit({ tenantId, requestId }, { ...record, debits: left })
+    await writeSplit({ tenantId, requestId }, meta, { ...record, debits: left })
     throw new Error("statutory split reverse: bucket(s) not reversed")
   }
   return round2(total)

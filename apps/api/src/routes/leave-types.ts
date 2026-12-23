@@ -1,16 +1,17 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
-import { deductRateText } from "@hr/rules"
+import { STATUTORY_LEAVES, deductRateText, statutoryLeaveKindOf, type StatutoryLeaveKind } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { catalogCode } from "../services/catalog-code.js"
-import { inferStatutoryKind, leaveTypesHaveStatutoryKind } from "../services/menstrual-leave.js"
+import { leaveTypeColsWithKind, leaveTypesHaveDisabledAt, leaveTypesHaveStatutoryKind, statutoryKindOf } from "../services/menstrual-leave.js"
 import {
   auditDeductRates,
   effectiveRate,
   planStatutoryPresets,
+  possibleStatutoryMatches,
   worseThanStatutory,
   type ExistingLeaveTypeLike,
 } from "../services/statutory-leave-presets.js"
@@ -22,8 +23,9 @@ export const leaveTypesRouter = Router()
 // leave_types schema 註解），故顯式允許 null（清空覆寫、退回用 paid 推算）。
 const deductRateSchema = z.number().min(0).max(1).nullable()
 
-// 法定假別語意（migration 0102）：null＝一般；sick＝普通傷病假；menstrual＝生理假（services/menstrual-leave.ts）。
-const statutoryKindSchema = z.enum(["sick", "menstrual"]).nullable()
+// 對應的法定假別（migration 0102、0150）：null＝沒有指定。HR 指定後，額度、超額處理與計薪都照那一種法定假別。
+const STATUTORY_KINDS = STATUTORY_LEAVES.map((d) => d.kind) as [StatutoryLeaveKind, ...StatutoryLeaveKind[]]
+const statutoryKindSchema = z.enum(STATUTORY_KINDS).nullable()
 
 const createSchema = z.object({
   /** Kept optional for older API clients; new admin UI lets the server create it. */
@@ -48,6 +50,8 @@ const updateSchema = z
     deductRate: deductRateSchema.optional(),
     requiresAttachment: z.boolean().optional(),
     statutoryKind: statutoryKindSchema.optional(),
+    /** 停用／恢復使用（法定假別不刪除）。 */
+    disabled: z.boolean().optional(),
   })
   .refine((b) => Object.keys(b).length > 0, { message: "no fields to update" })
 
@@ -57,11 +61,11 @@ const listQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+  /** 後台假別管理頁才帶：連停用的一起回（多帶 disabledAt）。 */
+  includeDisabled: z.enum(["true"]).optional(),
 })
 
 const SELECT_COLS = "id, tenant_id, code, name, paid, special, deduct_rate, requires_attachment, created_at"
-/** statutory_kind 是 migration 0102 才加的；未套的庫退回 SELECT_COLS，statutoryKind 改用名稱推斷。 */
-const SELECT_COLS_WITH_KIND = `${SELECT_COLS}, statutory_kind`
 
 /**
  * Leave-type routes are HR-admin-only and tenant-scoped. The tenant boundary is
@@ -86,10 +90,10 @@ leaveTypesRouter.get(
     }
     try {
       await ensureStatutoryLeaveTypes(tenantId)
-      const hasKind = await leaveTypesHaveStatutoryKind()
+      const [hasKind, hasDisabled] = await Promise.all([leaveTypesHaveStatutoryKind(), leaveTypesHaveDisabledAt()])
       let query = supabaseAdmin
         .from("leave_types")
-        .select(hasKind ? SELECT_COLS_WITH_KIND : SELECT_COLS)
+        .select(`${await leaveTypeColsWithKind(SELECT_COLS)}${hasDisabled ? ", disabled_at" : ""}`)
         .eq("tenant_id", tenantId)
       if (parsed.data.special !== undefined) query = query.eq("special", parsed.data.special)
 
@@ -100,16 +104,20 @@ leaveTypesRouter.get(
         return
       }
       // requires_attachment (DB) → requiresAttachment (API)，其餘欄位維持原樣。
-      // statutory_kind (DB) → statutoryKind (API)；欄位未套時用名稱／code 推斷（與 migration 回填同規則）。
-      const leaveTypes = (data ?? []).map((row) => {
-        const { requires_attachment, statutory_kind, ...rest } = row as unknown as Record<string, unknown>
-        const statutoryKind = hasKind
-          ? statutory_kind === "sick" || statutory_kind === "menstrual"
-            ? statutory_kind
-            : null
-          : inferStatutoryKind(rest as { code?: string; name?: string })
-        return { ...rest, requiresAttachment: requires_attachment === true, statutoryKind }
-      })
+      // statutory_kind (DB) → statutoryKind (API)；欄位未套時病假、生理假用代碼／名稱判斷。
+      const rows = (data ?? []) as unknown as Array<Record<string, unknown>>
+      const leaveTypes = rows
+        .filter((row) => parsed.data.includeDisabled || !row.disabled_at)
+        .map((row) => {
+          const { requires_attachment, statutory_kind, disabled_at, ...rest } = row
+          const statutoryKind = hasKind ? (statutory_kind ?? null) : statutoryKindOf(rest as { code?: string; name?: string })
+          return {
+            ...rest,
+            requiresAttachment: requires_attachment === true,
+            statutoryKind,
+            ...(parsed.data.includeDisabled ? { disabledAt: disabled_at ?? null } : {}),
+          }
+        })
       res.status(200).json({ leaveTypes })
     } catch (err) {
       next(err)
@@ -182,10 +190,16 @@ leaveTypesRouter.get(
     try {
       await ensureStatutoryLeaveTypes(tenantId)
       const asOf = await tenantToday(tenantId)
-      const { data, error } = await supabaseAdmin.from("leave_types").select("id, code, name, paid, deduct_rate").eq("tenant_id", tenantId)
+      const cols = `${await leaveTypeColsWithKind("id, code, name, paid, deduct_rate")}${(await leaveTypesHaveDisabledAt()) ? ", disabled_at" : ""}`
+      const { data, error } = await supabaseAdmin.from("leave_types").select(cols).eq("tenant_id", tenantId)
       if (error) throw new Error(`leave-types statutory presets (load): ${error.message}`)
-      const existing = (data ?? []) as ExistingLeaveTypeLike[]
-      res.status(200).json({ asOf, items: planStatutoryPresets(existing, asOf), deductRateIssues: auditDeductRates(existing, asOf) })
+      const existing = (data ?? []) as unknown as ExistingLeaveTypeLike[]
+      res.status(200).json({
+        asOf,
+        items: planStatutoryPresets(existing, asOf),
+        deductRateIssues: auditDeductRates(existing, asOf),
+        possibleMatches: possibleStatutoryMatches(existing),
+      })
     } catch (err) {
       next(err)
     }
@@ -234,6 +248,13 @@ leaveTypesRouter.patch(
 
     try {
       if (parsed.data.statutoryKind !== undefined && (await leaveTypesHaveStatutoryKind())) patch.statutory_kind = parsed.data.statutoryKind
+      if (parsed.data.disabled !== undefined) {
+        if (!(await leaveTypesHaveDisabledAt())) {
+          res.status(409).json(DISABLE_UNAVAILABLE)
+          return
+        }
+        patch.disabled_at = parsed.data.disabled ? new Date().toISOString() : null
+      }
     } catch (err) {
       next(err)
       return
@@ -247,10 +268,9 @@ leaveTypesRouter.patch(
     try {
       // 改到給薪或「它是哪一種假」時，用改完的樣子比對法規。
       if (["paid", "deduct_rate", "code", "name", "statutory_kind"].some((k) => k in patch)) {
-        const hasKind = await leaveTypesHaveStatutoryKind()
         const { data: cur, error: curErr } = await supabaseAdmin
           .from("leave_types")
-          .select(hasKind ? "code, name, paid, deduct_rate, statutory_kind" : "code, name, paid, deduct_rate")
+          .select(await leaveTypeColsWithKind("code, name, paid, deduct_rate"))
           .eq("tenant_id", tenantId)
           .eq("id", id)
           .maybeSingle()
@@ -277,6 +297,11 @@ leaveTypesRouter.patch(
           res.status(409).json({ error: "code_already_exists" })
           return
         }
+        // 0150 還沒套用：DB 只收 sick／menstrual。
+        if (error.code === "23514") {
+          res.status(409).json({ error: "statutory_kind_unavailable", message: "資料庫尚未更新，暫時不能指定這種法定假別" })
+          return
+        }
         next(new Error(`PATCH /leave-types/${id}: ${error.message}`))
         return
       }
@@ -292,7 +317,9 @@ leaveTypesRouter.patch(
   },
 )
 
-// DELETE /leave-types/:id — remove a leave type (this tenant only).
+const DISABLE_UNAVAILABLE = { error: "disable_unavailable", message: "資料庫尚未更新，暫時不能停用假別" }
+
+// DELETE /leave-types/:id — 公司自訂假別直接刪除；法定假別改為停用（保留列，系統不會再自動建回來，可用 PATCH disabled=false 恢復）。
 leaveTypesRouter.delete(
   "/leave-types/:id",
   requireAuth,
@@ -302,6 +329,27 @@ leaveTypesRouter.delete(
     const tenantId = res.locals.tenantId as string
     const { id } = req.params
     try {
+      const { data: cur, error: curErr } = await supabaseAdmin
+        .from("leave_types")
+        .select(await leaveTypeColsWithKind("id, code, name"))
+        .eq("tenant_id", tenantId)
+        .eq("id", id)
+        .maybeSingle()
+      if (curErr) throw new Error(`DELETE /leave-types/${id} (load): ${curErr.message}`)
+      if (cur && statutoryLeaveKindOf(cur as unknown as { code: string; name: string })) {
+        if (!(await leaveTypesHaveDisabledAt())) {
+          res.status(409).json(DISABLE_UNAVAILABLE)
+          return
+        }
+        const { error: disErr } = await supabaseAdmin
+          .from("leave_types")
+          .update({ disabled_at: new Date().toISOString() })
+          .eq("tenant_id", tenantId)
+          .eq("id", id)
+        if (disErr) throw new Error(`DELETE /leave-types/${id} (disable): ${disErr.message}`)
+        res.status(200).json({ id, disabled: true })
+        return
+      }
       const { data, error } = await supabaseAdmin
         .from("leave_types")
         .delete()
