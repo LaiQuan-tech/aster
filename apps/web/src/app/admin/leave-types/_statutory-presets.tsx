@@ -52,7 +52,7 @@ export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) 
   }, [reload]);
 
   async function assign(m: NonNullable<StatutoryPresets["possibleMatches"]>[number]) {
-    if (!window.confirm(`把「${m.name}」指定為法定的「${statutoryLeaveDef(m.suggested).name}」？之後的給薪與可請日數會照法規計算。`)) return;
+    if (!window.confirm(`把「${m.name}」指定為法定的「${statutoryLeaveDef(m.suggested).name}」？給薪與可請日數會照法規計算；還沒定案的月份重算薪資時，已核准的假單也會套用。`)) return;
     setSavingId(m.id);
     setError(null);
     try {

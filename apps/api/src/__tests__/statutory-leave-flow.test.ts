@@ -353,3 +353,19 @@ describe("計薪背景", () => {
     expect(leaveEntriesOf("2026-12-01", { sick: 60 }, new Map([["sick", 0.5]]))).toEqual([{ code: "sick", minutes: 60, deductRate: 0.5 }])
   })
 })
+
+describe("拆分目標與確認的鎖", () => {
+  it("公司有兩個「事假」：不管資料庫回傳順序，都拆到內建的事假", async () => {
+    const extra = { ...type("70000000-0000-4000-8000-0000000000aa", "aa_paid_personal", "有薪事假", "0.00"), statutory_kind: "personal" }
+    fake.db.leave_types = [extra, ...fake.db.leave_types!]
+    const names = async () => {
+      const id = await file(body(LT.family, "2026-11-02", 9, { acknowledgeStatutorySplit: true }))
+      const res = await request(server).post(`/requests/${id}/confirm-statutory-split`).set(auth("u-staff")).send({})
+      return res.body.split.personalName as string
+    }
+    const first = await names()
+    fake.db.leave_requests = []
+    fake.db.leave_types = [...fake.db.leave_types!].reverse()
+    expect([first, await names()]).toEqual(["事假", "事假"])
+  })
+})

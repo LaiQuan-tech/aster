@@ -628,17 +628,24 @@ async function pruneStaleFiles(manifest: SnapshotManifest): Promise<string[]> {
   return stale
 }
 
-/** count(*)；表不存在 → null。 */
+/**
+ * count(*)；表不存在 → null。
+ * HEAD 查詢遇到不存在的表時沒有回應本文，supabase-js 會回「沒有錯誤、count 為 null」→ 改用 GET 再問一次才看得到真正的錯誤。
+ */
 async function countRows(spec: SnapshotTableSpec, tenantId: string): Promise<number | null> {
-  const { count, error } = await supabaseAdmin
-    .from(spec.name)
-    .select(spec.keyColumn ?? "id", { count: "exact", head: true })
-    .eq(spec.tenantColumn ?? "tenant_id", tenantId)
-  if (error) {
-    if (isMissingTableError(error)) return null
-    throw new Error(`backup-snapshot (count ${spec.name}): ${error.message}`)
+  for (const head of [true, false]) {
+    const query = supabaseAdmin
+      .from(spec.name)
+      .select(spec.keyColumn ?? "id", { count: "exact", head })
+      .eq(spec.tenantColumn ?? "tenant_id", tenantId)
+    const { count, error } = await (head ? query : query.limit(1))
+    if (error) {
+      if (isMissingTableError(error)) return null
+      throw new Error(`backup-snapshot (count ${spec.name}): ${error.message}`)
+    }
+    if (count !== null && count !== undefined) return count
   }
-  return count ?? 0
+  throw new Error(`backup-snapshot (count ${spec.name}): 查不到筆數`)
 }
 
 async function fetchPage(spec: SnapshotTableSpec, tenantId: string, offset: number, pageSize: number): Promise<Record<string, unknown>[]> {

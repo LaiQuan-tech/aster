@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 /** 月備份納入廠商額外收款帳號（0127）：有表就備、沒表就略過、讀取權限與 vendors 相同。假資料、Storage 用記憶體版。 */
 const store = vi.hoisted(() => new Map<string, Buffer>())
+/** 這些表的 HEAD 查詢照真實 supabase-js 的行為回「沒有錯誤、count null」（404 沒有本文）。 */
+const headless = vi.hoisted(() => new Set<string>())
 vi.mock("../lib/supabase.js", async () => {
   const mod = (await import("./helpers/fake-supabase.js")).fakeSupabaseModule()
   const bucket = {
@@ -28,7 +30,16 @@ vi.mock("../lib/supabase.js", async () => {
     },
     remove: async () => ({ data: [], error: null }),
   }
-  return { ...mod, supabaseAdmin: Object.assign(Object.create(mod.supabaseAdmin), mod.supabaseAdmin, { storage: { from: () => bucket } }) }
+  const admin = mod.supabaseAdmin as unknown as { from: (t: string) => { select: (c: string, o?: { head?: boolean }) => unknown } }
+  const from = (table: string) => {
+    const builder = admin.from(table)
+    if (!headless.has(table)) return builder
+    const select = builder.select.bind(builder)
+    return Object.assign(builder, {
+      select: (c: string, o?: { head?: boolean }) => (o?.head ? { eq: async () => ({ data: null, count: null, error: null }) } : select(c, o)),
+    })
+  }
+  return { ...mod, supabaseAdmin: Object.assign(Object.create(mod.supabaseAdmin), mod.supabaseAdmin, { from, storage: { from: () => bucket } }) }
 })
 
 import { internalJobsRouter } from "../routes/internal-jobs.js"
@@ -42,6 +53,7 @@ const emp = (id: string, user: string, role: string): Row => ({ id, tenant_id: T
 
 beforeEach(() => {
   store.clear()
+  headless.clear()
   fake.reset()
   for (const t of SNAPSHOT_TABLES) fake.db[t.name] = []
   fake.db.tenants = [{ id: TENANT_ID, name: "測試公司", features: {} }]
@@ -67,10 +79,17 @@ describe("月備份：廠商收款帳號", () => {
   })
 
   it("表還沒建立（migration 未套用）→ 記略過，備份照樣完成", async () => {
+    headless.add("vendor_bank_accounts")
     fake.injectError({ table: "vendor_bank_accounts", action: "select", error: { code: "PGRST205", message: "Could not find the table 'public.vendor_bank_accounts' in the schema cache" } })
     expect((await run()).done).toBe(true)
     expect(manifest().status).toBe("complete")
     expect(manifest().tables.find((t) => t.name === "vendor_bank_accounts")).toMatchObject({ skipped: "table_missing" })
+  })
+
+  it("HEAD 沒回筆數但表存在 → 用 GET 補問，照常備份", async () => {
+    headless.add("vendor_bank_accounts")
+    expect((await run()).done).toBe(true)
+    expect(manifest().tables.find((t) => t.name === "vendor_bank_accounts")).toMatchObject({ rows: 1 })
   })
 
   it("讀取權限與 vendors 相同：只有 hr_admin，會計 403", async () => {

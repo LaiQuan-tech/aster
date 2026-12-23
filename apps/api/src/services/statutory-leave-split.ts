@@ -124,7 +124,11 @@ interface HistoryRow {
 export async function loadStatutoryTypeRows(tenantId: string): Promise<TypeRow[]> {
   const { data, error } = await supabaseAdmin.from("leave_types").select(await leaveTypeColsWithKind("id, code, name")).eq("tenant_id", tenantId)
   if (error) throw new Error(`statutory split leave_types: ${error.message}`)
-  return ((data ?? []) as unknown as Array<{ id: string; code: string; name: string }>).map((t) => ({ ...t, kind: statutoryLeaveKindOf(t) }))
+  // 內建事假排最前、其餘照代碼：公司有兩個「事假」時，超額一律拆到內建那個，不隨資料庫回傳順序改變。
+  const rank = (t: { code: string }) => (t.code === "personal" ? 0 : 1)
+  return ((data ?? []) as unknown as Array<{ id: string; code: string; name: string }>)
+    .map((t) => ({ ...t, kind: statutoryLeaveKindOf(t) }))
+    .sort((a, b) => rank(a) - rank(b) || String(a.code ?? "").localeCompare(String(b.code ?? "")) || a.id.localeCompare(b.id))
 }
 
 /** 這個種類會不會進拆段／14 日檢查。 */

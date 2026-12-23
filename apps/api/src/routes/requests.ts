@@ -1355,49 +1355,60 @@ requestsRouter.post(
     try {
       const self = await resolveSelf(tenantId, userId)
       const requestId = req.params.id as string
-      const { data, error } = (await leaveRequestsHaveStatutorySplit())
-        ? await supabaseAdmin
-            .from("leave_requests")
-            .select(`${DECIDE_COLS}, statutory_event_date, statutory_split`)
-            .eq("tenant_id", tenantId)
-            .eq("id", requestId)
-            .is("deleted_at", null)
-            .maybeSingle()
-        : { data: null, error: null }
-      if (error) throw new Error(`confirm statutory split (load): ${error.message}`)
-      const lr = data as unknown as DecideRow | null
-      // 不是本人的單 → 當作不存在（HR 也不能代為確認）。
-      if (!lr || !self || lr.employee_id !== self.id || lr.kind !== "leave" || !lr.leave_type_id) {
+      if (!self) {
         res.status(404).json({ error: "not_found" })
         return
       }
-      if (lr.status !== "pending") {
-        res.status(409).json({ error: "not_pending" })
-        return
-      }
-      const plan = await planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })
-      if (!plan?.split) {
-        res.status(200).json({ confirmed: true, splitHours: 0 })
-        return
-      }
-      if (!acknowledges(plan, parsed.data)) {
-        const hourly = await estimateLeaveHourly(tenantId, self.id, localDateKey(lr.start_at, await getTenantTimezone(tenantId)).slice(0, 7))
-        res.status(409).json(splitPromptBody(plan, hourly))
-        return
-      }
-      await updateSplitMeta(tenantId, requestId, { confirmed: confirmationOf(plan, self.id)! })
-      await writeAuditLog({
-        tenantId,
-        tableName: "leave_requests",
-        recordId: requestId,
-        action: "UPDATE",
-        actorEmpId: self.id,
-        context: `員工確認拆分：${plan.split.hours} 小時改以「${plan.split.personalName}」計`,
-        oldRow: null,
-        newRow: { splitHours: plan.split.hours, entries: plan.split.entries },
+      // 和核准用同一把鎖：確認到一半主管核准，會把核准寫上的拆段紀錄蓋掉。
+      await withEmployeeLeaveLock(tenantId, self.id, async () => {
+        const { data, error } = (await leaveRequestsHaveStatutorySplit())
+          ? await supabaseAdmin
+              .from("leave_requests")
+              .select(`${DECIDE_COLS}, statutory_event_date, statutory_split`)
+              .eq("tenant_id", tenantId)
+              .eq("id", requestId)
+              .is("deleted_at", null)
+              .maybeSingle()
+          : { data: null, error: null }
+        if (error) throw new Error(`confirm statutory split (load): ${error.message}`)
+        const lr = data as unknown as DecideRow | null
+        // 不是本人的單 → 當作不存在（HR 也不能代為確認）。
+        if (!lr || lr.employee_id !== self.id || lr.kind !== "leave" || !lr.leave_type_id) {
+          res.status(404).json({ error: "not_found" })
+          return
+        }
+        if (lr.status !== "pending") {
+          res.status(409).json({ error: "not_pending" })
+          return
+        }
+        const plan = await planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })
+        if (!plan?.split) {
+          res.status(200).json({ confirmed: true, splitHours: 0 })
+          return
+        }
+        if (!acknowledges(plan, parsed.data)) {
+          const hourly = await estimateLeaveHourly(tenantId, self.id, localDateKey(lr.start_at, await getTenantTimezone(tenantId)).slice(0, 7))
+          res.status(409).json(splitPromptBody(plan, hourly))
+          return
+        }
+        await updateSplitMeta(tenantId, requestId, { confirmed: confirmationOf(plan, self.id)! })
+        await writeAuditLog({
+          tenantId,
+          tableName: "leave_requests",
+          recordId: requestId,
+          action: "UPDATE",
+          actorEmpId: self.id,
+          context: `員工確認拆分：${plan.split.hours} 小時改以「${plan.split.personalName}」計`,
+          oldRow: null,
+          newRow: { splitHours: plan.split.hours, entries: plan.split.entries },
+        })
+        res.status(200).json({ confirmed: true, splitHours: plan.split.hours })
       })
-      res.status(200).json({ confirmed: true, splitHours: plan.split.hours })
     } catch (err) {
+      if (err instanceof LeaveLockBusyError) {
+        res.status(503).json({ error: "leave_lock_busy", message: "這張單正在處理中，請稍後再確認一次" })
+        return
+      }
       next(err)
     }
   },
