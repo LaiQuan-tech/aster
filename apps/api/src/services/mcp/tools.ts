@@ -108,9 +108,10 @@ export async function runApi(
   const normalized: ApiCall = { ...call, method }
   const { identity } = ctx
 
-  // 「和核准時金額不同、仍要定案」只能由使用者本人在確認頁看過差異後決定，AI 不能代填。
-  if (call.body && typeof call.body === "object" && "confirmApprovedDiff" in call.body) {
-    return textResult("不接受 confirmApprovedDiff：金額差異會列在後台確認頁，由使用者本人確認。請拿掉這個欄位再送一次。", true)
+  // 「和核准時金額不同」「日薪制請假重複扣」仍要定案，只能由使用者本人在確認頁看過後決定，AI 不能代填。
+  const selfConfirm = ["confirmApprovedDiff", "confirmDailyWageLeave"].find((k) => call.body && typeof call.body === "object" && k in call.body)
+  if (selfConfirm) {
+    return textResult(`不接受 ${selfConfirm}：要確認的金額會列在後台確認頁，由使用者本人確認。請拿掉這個欄位再送一次。`, true)
   }
 
   const danger = dangerOf(method, call.path, call.body)

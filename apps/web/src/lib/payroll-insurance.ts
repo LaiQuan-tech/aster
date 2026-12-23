@@ -54,6 +54,28 @@ export interface ApprovedAmountDiff {
   items: Array<{ label: string; approved: number; current: number }>;
 }
 
+/** 日薪制請假重複扣（409 daily_wage_leave_unconfirmed 的 dailyWageLeave）：多扣的金額、本期已補發合計。 */
+export interface DailyWageLeave {
+  employeeId: string;
+  doubleDeducted: number;
+  added: number;
+}
+
+/** 定案時帶回的確認：HR 看過的內容原樣送出。 */
+export interface FinalizeConfirm {
+  confirmApprovedDiff?: ApprovedAmountDiff;
+  confirmDailyWageLeave?: DailyWageLeave;
+}
+
+/** 定案失敗是不是需要 HR 確認（金額和核准時不同、日薪制請假重複扣）；是 → 看過後要帶回的內容，不是 → null。 */
+export function finalizeConfirmOf(err: unknown): FinalizeConfirm | null {
+  const diff = approvedDiffsOf(err)?.[0];
+  if (diff) return { confirmApprovedDiff: diff };
+  const e = err as { code?: string; body?: unknown } | null;
+  const leave = e?.code === "daily_wage_leave_unconfirmed" ? (e.body as { dailyWageLeave?: DailyWageLeave } | undefined)?.dailyWageLeave : undefined;
+  return leave ? { confirmDailyWageLeave: leave } : null;
+}
+
 /** 定案失敗是不是「金額和核准時不同、需要確認」；是 → 差異清單，不是 → null。 */
 export function approvedDiffsOf(err: unknown): ApprovedAmountDiff[] | null {
   const e = err as { code?: string; body?: unknown } | null;
@@ -69,4 +91,10 @@ export function approvedDiffConfirmText(diffs: readonly ApprovedAmountDiff[], na
     return `${nameOf(d.employeeId)}：實發 核准時 ${yuan(d.approvedNet)}、現在 ${yuan(d.currentNet)}${items.length > 0 ? `（${items.join("、")}）` : ""}`;
   });
   return `以下薪資單和出勤月表核准時的金額不同：\n${lines.join("\n")}\n\n確定照現在的金額定案？定案後不可再重算。`;
+}
+
+/** 日薪制請假重複扣的定案確認文字。 */
+export function dailyWageLeaveConfirmText(list: readonly DailyWageLeave[], nameOf: (employeeId: string) => string): string {
+  const lines = list.map((leave) => `${nameOf(leave.employeeId)}：多扣 ${yuan(leave.doubleDeducted)} 元，本期加減項已補發 ${yuan(leave.added)} 元`);
+  return `以下日薪制員工的請假已從本俸少算、系統又扣了一次：\n${lines.join("\n")}\n\n還沒補回的請按「取消」，用加減項（前期更正）補回並重新執行薪資。確定照現在的金額定案？定案後不可再重算。`;
 }

@@ -8,7 +8,6 @@ import {
   resolvePayrollGates,
   statutoryTwWarnings,
   undecidedLateWarning,
-  type AttendanceDay,
 } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
@@ -22,8 +21,6 @@ import {
   isMissingTableError,
   warnSchemaGapOnce,
 } from "../lib/schema-compat.js"
-import { resolveOvertimeExcludeUnapproved } from "@hr/rules"
-import { applyUnapprovedOvertimePolicy } from "../services/unapproved-overtime-report.js"
 import { logger } from "../lib/logger.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import {
@@ -33,20 +30,19 @@ import {
   type PayslipBreakdownLike,
 } from "../services/payslip-html.js"
 import {
-  loadAttendanceDays,
   loadPayrollInputs,
+  nextPeriodFirstDay,
   relabelLeaveLines,
-  toAttendanceDay,
   toSalaryStructure,
 } from "../services/payroll-inputs.js"
+import { dailyWageDoubleDeducted, loadEngineDays } from "../services/payroll-days.js"
 import { ensureStatutoryLeaveTypes } from "../services/statutory-leave-sync.js"
 import {
   SheetError,
   lockApprovedSheetFor,
   unacknowledgedErrorsForPeriod,
-  type SheetSnapshot,
 } from "../services/attendance-sheets.js"
-import { exemptDatesOf, loadLateReportsForPeriod, undecidedCountOf } from "../services/late-reports.js"
+import { undecidedCountOf } from "../services/late-reports.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import { adjustmentsStale, embeddedAdjustmentsOf, loadAdjustmentsByEmployee } from "../services/payroll-adjustments.js"
 import {
@@ -60,12 +56,14 @@ import {
 import {
   approvedAmountDiffOf,
   approvedDiffText,
+  dailyWageLeaveText,
   payslipInputsRef,
   reviewDraft,
   sameApprovedDiff,
   type ApprovedAmountDiff,
+  type DailyWageLeave,
 } from "../services/payslip-finalize-checks.js"
-import { employmentWarnings, loadReactivations, type EmploymentWarning, type Reactivation } from "../services/employment-warnings.js"
+import { employmentWarnings, loadReactivations, partialMonthWarning, type EmploymentWarning, type Reactivation } from "../services/employment-warnings.js"
 import { stableStringify } from "../services/mcp/crypto.js"
 import { effectiveSalaryRowFor, salaryRaiseRefOf, salaryRaiseStale } from "../services/salary-raises.js"
 
@@ -99,8 +97,10 @@ const runSchema = z.object({
 /**
  * 定案：confirmApprovedDiff＝HR 看過的那一筆差異（409 approved_amount_changed 的 differences[0] 原樣帶回）。
  * 和現在的差異不同（看過之後又重跑、金額變了）→ 再回 409，不能用舊的確認放行。
+ * confirmDailyWageLeave＝HR 看過的日薪制請假重複扣金額與本期補發合計，同樣要和現在的相同。
  */
 const finalizeSchema = z.object({
+  confirmDailyWageLeave: z.object({ employeeId: z.string(), doubleDeducted: z.number(), added: z.number() }).optional(),
   confirmApprovedDiff: z
     .object({
       employeeId: z.string(),
@@ -131,18 +131,6 @@ const SEND_COLS = "sent_at, sent_to"
  */
 async function payslipSelectCols(): Promise<string> {
   return (await columnsExist("payslips", SEND_COLS)) ? `${BASE_SELECT_COLS}, ${SEND_COLS}` : BASE_SELECT_COLS
-}
-
-/** Inclusive [first, lastExclusive) day bounds for a 'YYYY-MM' period, used to
- * filter attendance_days by work_date. lastExclusive is the 1st of next month so
- * the upper bound is a clean `< first-of-next-month` (no end-of-month math). */
-function monthBounds(period: string): { first: string; nextFirst: string } {
-  const [y, m] = period.split("-").map((s) => Number(s))
-  const first = `${period}-01`
-  const ny = m === 12 ? y + 1 : y
-  const nm = m === 12 ? 1 : m + 1
-  const nextFirst = `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-01`
-  return { first, nextFirst }
 }
 
 function isHrRole(role: string | undefined): boolean {
@@ -189,7 +177,7 @@ payrollRouter.post(
       return
     }
     const { employeeId, period } = parsed.data
-    const { first, nextFirst } = monthBounds(period)
+    const nextFirst = nextPeriodFirstDay(period)
 
     try {
       // 發薪鎖定（2026-10-11）：該月已結算 → 409 `{ error: "period_closed", period }`，不重算任何人的薪資單
@@ -223,61 +211,18 @@ payrollRouter.post(
       // （有效加班＝人工覆寫 ?? 系統試算、請假、早退、外出都凍結在核准當下），
       // 不再讀 attendance_days；沒有核准月表的人照舊讀 attendance_days，並在
       // 回應列出 unapprovedSheets；規則 requireApprovedSheet=true 時改列 skipped。
-      const snapshotDaysByEmployee = new Map<string, AttendanceDay[]>()
-      const approvedMoneyByEmployee = new Map<string, unknown>()
-      {
-        const { data: sheetData, error: sheetErr } = await supabaseAdmin
-          .from("attendance_sheets")
-          .select("employee_id, status, snapshot")
-          .eq("tenant_id", tenantId)
-          .eq("period", period)
-          .in("employee_id", employeeIds)
-          .in("status", ["approved", "locked"])
-        if (sheetErr) {
-          if (!isMissingTableError(sheetErr)) {
-            next(new Error(`POST /payroll/run (attendance_sheets): ${sheetErr.message}`))
-            return
-          }
-          warnSchemaGapOnce("attendance_sheets", sheetErr)
-        } else {
-          for (const row of (sheetData ?? []) as Array<{ employee_id: string; status: string; snapshot: SheetSnapshot | null }>) {
-            approvedMoneyByEmployee.set(row.employee_id, row.snapshot?.money ?? null)
-            const days = row.snapshot?.payrollDays
-            if (Array.isArray(days)) snapshotDaysByEmployee.set(row.employee_id, days as AttendanceDay[])
-          }
-        }
-      }
-      const unapprovedSheets = employeeIds.filter((id) => !snapshotDaysByEmployee.has(id))
+      // 遲到免扣（老闆決定「不影響全勤」）與未核准加班排除也在這裡套用；定案時用同一支重新取一次比對。
+      const {
+        daysByEmployee,
+        fromSnapshot,
+        approvedMoneyByEmployee,
+        lateReportsByEmployee,
+      } = await loadEngineDays(tenantId, period, employeeIds, {
+        rules,
+        leaveRatesOf: (id) => inputs.leavePayByEmployee?.get(id) ?? deductRateByCode,
+      })
+      const unapprovedSheets = employeeIds.filter((id) => !fromSnapshot.has(id))
       const requireApprovedSheet = resolvePayrollGates(rules).requireApprovedSheet
-
-      // --- this period's attendance_days for employees without a snapshot ------
-      // (P0 columns first; fall back to the pre-0038 column set on a live DB
-      // that has not been migrated yet — leave/early-leave deductions are then 0.)
-      const adData = await loadAttendanceDays(tenantId, unapprovedSheets, first, nextFirst)
-
-      const daysByEmployee = new Map<string, AttendanceDay[]>()
-      for (const row of adData) {
-        const arr = daysByEmployee.get(row.employee_id)
-        // 請假扣薪依請假日套用當時法規（年資、病假 30 日額度等逐人不同；services/leave-pay-context.ts）。
-        const day = toAttendanceDay(row, inputs.leavePayByEmployee?.get(row.employee_id) ?? deductRateByCode)
-        if (arr) arr.push(day)
-        else daysByEmployee.set(row.employee_id, [day])
-      }
-      // 規則「未核准不計入」（2026-12-24，預設關）：沒有核准月表的人在這裡排除（HR 在月表覆寫過的日子照覆寫計，與月表試算相同）；有快照的人核准當下已排除。
-      if (resolveOvertimeExcludeUnapproved(rules)) {
-        await applyUnapprovedOvertimePolicy(tenantId, period, unapprovedSheets, daysByEmployee)
-      }
-      for (const [id, days] of snapshotDaysByEmployee) daysByEmployee.set(id, days)
-
-      // --- 遲到說明（2026-10-11）：老闆決定「不影響全勤」的日子全勤不累計（lateExempt）；
-      //     沒決定視為影響，並在回應 warnings 提醒 HR。快照的 payrollDays 在核准當下已凍結
-      //     lateExempt（services/attendance-sheets.ts buildPayrollDays），這裡不再改。
-      const lateReportsByEmployee = await loadLateReportsForPeriod(tenantId, period, employeeIds)
-      for (const [id, days] of daysByEmployee) {
-        if (snapshotDaysByEmployee.has(id)) continue
-        const exempt = exemptDatesOf(lateReportsByEmployee.get(id))
-        if (exempt.size > 0) daysByEmployee.set(id, days.map((d) => (exempt.has(d.date) ? { ...d, lateExempt: true } : d)))
-      }
       const lateWarningFor = (id: string) => {
         const stillLate = new Set((daysByEmployee.get(id) ?? []).filter((d) => d.lateMinutes > 0).map((d) => d.date))
         const count = undecidedCountOf(lateReportsByEmployee.get(id), stillLate)
@@ -403,7 +348,7 @@ payrollRouter.post(
           skippedDetails.push({ employeeId: sal.employee_id, reason: "finalized" })
           continue
         }
-        if (requireApprovedSheet && !snapshotDaysByEmployee.has(sal.employee_id)) {
+        if (requireApprovedSheet && !fromSnapshot.has(sal.employee_id)) {
           skipped.push(sal.employee_id)
           skippedDetails.push({ employeeId: sal.employee_id, reason: "sheet_not_approved" })
           continue
@@ -430,19 +375,20 @@ payrollRouter.post(
             advanceRecoveryByEmployee.get(sal.employee_id) ?? 0,
           ),
         )
+        const engineArgs: Parameters<typeof computePayslip> = [
+          policy.days,
+          salaryInput,
+          policy.rules,
+          expensesByEmployee.get(sal.employee_id) ?? 0,
+          allowancesByEmployee.get(sal.employee_id) ?? 0,
+          // 一次性加減項（前期更正）：課稅補發進 gross、扣回進應扣、不課稅補發只加實發（引擎檔頭）。
+          adjustmentsByEmployee.get(sal.employee_id) ?? [],
+          // 員工固定津貼（2026-11-08）：當月有效的自動帶入；應稅進 gross、伙食費 2,400 內免稅只加實發（引擎檔頭）。
+          { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [], period },
+        ]
         let breakdown: ReturnType<typeof computePayslip>
         try {
-          breakdown = computePayslip(
-            policy.days,
-            salaryInput,
-            policy.rules,
-            expensesByEmployee.get(sal.employee_id) ?? 0,
-            allowancesByEmployee.get(sal.employee_id) ?? 0,
-            // 一次性加減項（前期更正）：課稅補發進 gross、扣回進應扣、不課稅補發只加實發（引擎檔頭）。
-            adjustmentsByEmployee.get(sal.employee_id) ?? [],
-            // 員工固定津貼（2026-11-08）：當月有效的自動帶入；應稅進 gross、伙食費 2,400 內免稅只加實發（引擎檔頭）。
-            { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [], period },
-          )
+          breakdown = computePayslip(...engineArgs)
         } catch (err) {
           // The engine refuses to guess a wage (no hourly_wage AND no base
           // salary). Skip this employee, keep the batch going.
@@ -514,15 +460,25 @@ payrollRouter.post(
             message: `假別不明（${breakdown.unknownLeaveCodes.join("、")}）：時薪制以不給薪計，請確認假單的假別`,
           })
         }
-        // 日薪制的本俸只算有出勤的天數，有薪假、半薪假目前不會另外補回（既有算法未改）→ 請 HR 人工核對（2026-12-24）。
+        const method = sal.method ?? rules.payroll.method
+        // 日薪制的本俸只算有出勤的天數：整天請假的扣款是重複扣，有薪假、半薪假也不會補回（既有算法未改）→ 列金額請 HR 處理，定案時要確認。
         const leaveMinutes = policy.days.reduce((sum, d) => sum + (d.leaves ?? []).reduce((x, l) => x + l.minutes, 0), 0)
-        if ((sal.method ?? rules.payroll.method) === "by_attendance_days" && leaveMinutes > 0) {
+        let doubleDeducted = 0
+        if (method === "by_attendance_days" && leaveMinutes > 0) {
+          doubleDeducted = dailyWageDoubleDeducted(breakdown.leaveDeduction, engineArgs)
+          const hours = Math.round(leaveMinutes / 6) / 10
           negativeNetWarnings.push({
             employeeId: sal.employee_id,
             code: "daily_wage_leave",
-            message: `日薪制員工本期有請假 ${Math.round(leaveMinutes / 6) / 10} 小時：系統只依出勤天數計本俸，有薪假或半薪假應補的工資請人工核對`,
+            message:
+              doubleDeducted > 0
+                ? `日薪制員工本期有請假 ${hours} 小時：${dailyWageLeaveText(doubleDeducted, breakdown)}；定案時要確認。有薪假或半薪假應補的工資也請一併核對`
+                : `日薪制員工本期有請假 ${hours} 小時：系統只依出勤天數計本俸，有薪假或半薪假應補的工資請人工核對`,
           })
         }
+        // 月薪制月中到職、離職：本薪照發整月（既有算法未改）→ 列出參考金額請 HR 決定。
+        const partial = method === "monthly" ? partialMonthWarning(sal.insured_period, period, breakdown.base) : null
+        if (partial) negativeNetWarnings.push({ employeeId: sal.employee_id, ...partial })
         rows.push({
           tenant_id: tenantId,
           employee_id: sal.employee_id,
@@ -540,12 +496,14 @@ payrollRouter.post(
               inputsRef: payslipInputsRef({
                 period,
                 rules: policy.rules,
+                days: policy.days,
                 salary: salaryInput,
                 fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [],
                 allowances: allowancesByEmployee.get(sal.employee_id) ?? 0,
                 expenses: expensesByEmployee.get(sal.employee_id) ?? 0,
               }),
               ...(ref ? { salaryRaiseRef: ref } : {}),
+              ...(doubleDeducted > 0 ? { dailyWageDoubleDeducted: doubleDeducted } : {}),
             }
           })(),
           status: "draft",
@@ -747,7 +705,7 @@ payrollRouter.get(
 
 /**
  * GET /payslips/:id/finalize-check — 定案前要給人看的內容（HR；MCP 確認頁用，services/mcp/pending-target.ts）：
- * `{ period, status, employeeName, net, outdated, differences }`。只讀不寫。
+ * `{ period, status, employeeName, net, outdated, differences, dailyWageLeave }`。只讀不寫。
  */
 payrollRouter.get(
   "/payslips/:id/finalize-check",
@@ -779,6 +737,7 @@ payrollRouter.get(
         net: (data.breakdown as { net?: number } | null)?.net ?? null,
         outdated: review?.outdated ?? null,
         differences: review?.approvedDiff ? [review.approvedDiff] : [],
+        dailyWageLeave: review?.dailyWageLeave ?? null,
       })
     } catch (err) {
       next(err)
@@ -795,6 +754,8 @@ payrollRouter.get(
  * 草稿算完之後規則、薪資、投保、津貼、公司負擔、到離職日任一有變（或草稿沒有輸入摘要）→ 409 payslip_outdated（一定要重跑薪資）。
  * 金額和月表核准時不同 → 409 `{ error: "approved_amount_changed", message, differences: [ApprovedAmountDiff] }`；
  * 看過後把那一筆差異原樣放進 `{ confirmApprovedDiff }` 再送才定案；金額又變了就再回 409（services/payslip-finalize-checks.ts）。
+ * 日薪制請假重複扣 → 409 `{ error: "daily_wage_leave_unconfirmed", message, dailyWageLeave: { employeeId, doubleDeducted, added } }`；
+ * HR 處理後把 dailyWageLeave 原樣放進 `{ confirmDailyWageLeave }` 再送才定案。
  */
 payrollRouter.post(
   "/payslips/:id/finalize",
@@ -878,6 +839,7 @@ payrollRouter.post(
       }
 
       let approvedDiff: ApprovedAmountDiff | null = null
+      let dailyWageLeave: DailyWageLeave | null = null
       if (typeof existing.employee_id === "string") {
         const period = existing.period as string
         const review = await reviewDraft(tenantId, existing.employee_id, period, existing.breakdown)
@@ -898,6 +860,16 @@ payrollRouter.post(
             period,
             message: `${seen ? "你確認之後金額又有變動。" : ""}和出勤月表核准時的金額不同：${approvedDiffText(approvedDiff)}。請確認後再定稿`,
             differences: [approvedDiff],
+          })
+          return
+        }
+        dailyWageLeave = review.dailyWageLeave
+        if (dailyWageLeave && stableStringify(parsed.data.confirmDailyWageLeave) !== stableStringify(dailyWageLeave)) {
+          res.status(409).json({
+            error: "daily_wage_leave_unconfirmed",
+            period,
+            message: `${dailyWageLeaveText(dailyWageLeave.doubleDeducted, existing.breakdown)}。處理後請確認再定稿`,
+            dailyWageLeave,
           })
           return
         }
@@ -1003,7 +975,7 @@ payrollRouter.post(
         recordId: updated.id as string,
         action: "UPDATE",
         oldRow: { status: existing.status },
-        newRow: { status: "finalized", employee_id: updated.employee_id, period: updated.period, sheet_locked: sheetLocked, ...(approvedDiff ? { confirmed_approved_diff: { seen: parsed.data.confirmApprovedDiff, finalNet: approvedDiff.currentNet } } : {}) },
+        newRow: { status: "finalized", employee_id: updated.employee_id, period: updated.period, sheet_locked: sheetLocked, ...(approvedDiff ? { confirmed_approved_diff: { seen: parsed.data.confirmApprovedDiff, finalNet: approvedDiff.currentNet } } : {}), ...(dailyWageLeave ? { confirmed_daily_wage_leave: dailyWageLeave } : {}) },
         context: "POST /payslips/:id/finalize — 薪資單定稿",
       })
       res.status(200).json({ id: updated.id, status: updated.status, sheetLocked })

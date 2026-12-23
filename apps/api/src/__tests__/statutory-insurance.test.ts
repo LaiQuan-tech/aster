@@ -300,7 +300,8 @@ describe("定案前比對", () => {
 describe("到離職日：停用、復職與薪資執行的提醒", () => {
   const emp = () => fake.db.employees![1]!
   const set = (over: Row) => Object.assign(emp(), over)
-  const codes = async () => ((await run()).body.warnings as Row[]).map((w) => w.code)
+  // 月中到離職的「本薪照發整月」提醒另在 payroll-attendance-digest.test.ts 驗，這裡只看到離職日本身的提醒。
+  const codes = async () => ((await run()).body.warnings as Row[]).map((w) => w.code).filter((c) => c !== "partial_month_full_base")
   const deactivate = (body: object = {}) => auth(request(server).post(`/employees/${A}/deactivate`)).send(body)
   const patch = (body: object) => auth(request(server).patch(`/employees/${A}`)).send(body)
   afterEach(() => void vi.useRealTimers())
@@ -417,7 +418,7 @@ describe("PUT /rule-config：2025 年以前的月份保留既有費率", () => {
 describe("草稿輸入摘要", () => {
   it("小數加總的浮點尾數不同 → 摘要相同；差一分錢 → 不同", () => {
     const ref = (expenses: number, advance: number) =>
-      payslipInputsRef({ period: "2026-11", rules: DEFAULT_RULE_CONFIG, salary: { baseSalary: 42000, advance }, fixedAllowances: [], allowances: 0, expenses })
+      payslipInputsRef({ period: "2026-11", days: [], rules: DEFAULT_RULE_CONFIG, salary: { baseSalary: 42000, advance }, fixedAllowances: [], allowances: 0, expenses })
     const a = ref(0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1)
     expect(0.1 + 0.2 + 0.3).not.toBe(0.3 + 0.2 + 0.1)
     expect(ref(0.3 + 0.2 + 0.1, 0.1 + 0.2 + 0.3)).toEqual(a)

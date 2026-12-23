@@ -1,14 +1,15 @@
-import { insuranceCoverageFor, pensionDaysFor, type FixedAllowanceInput, type RuleConfig, type SalaryStructure } from "@hr/rules"
-import { supabaseAdmin } from "../lib/supabase.js"
-import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { insuranceCoverageFor, pensionDaysFor, resolvePayrollGates, type AttendanceDay, type FixedAllowanceInput, type RuleConfig, type SalaryStructure } from "@hr/rules"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
 import { sha256Hex, stableStringify } from "./mcp/crypto.js"
+import { embeddedAdjustmentsOf } from "./payroll-adjustments.js"
+import { loadEngineDays, payableDays } from "./payroll-days.js"
 import { buildPayrollInputs } from "./payroll-inputs.js"
 
 /**
- * 薪資單定案前的兩項比對（2026-12-24）：
- *   1. payslipInputsRef：草稿算完之後，規則、薪資設定、津貼、計費日數有沒有變 → 變了一定要重跑薪資，不能確認放行
+ * 薪資單定案前的比對（2026-12-24）：
+ *   1. payslipInputsRef：草稿算完之後，規則、薪資設定、津貼、計費日數、出勤與請假有沒有變 → 變了一定要重跑薪資，不能確認放行
  *   2. approvedAmountDiffOf：草稿金額和月表核准快照不同 → 列出差異，HR 確認後才放行（不自動退回重簽）
+ *   3. dailyWageLeave：日薪制請假重複扣，HR 用加減項處理並確認後才放行
  */
 
 const num = (v: unknown): number | null => {
@@ -25,6 +26,7 @@ export interface PayslipInputsRef {
   salary: string
   allowances: string
   coverage: string
+  attendance: string
 }
 
 const REASONS: Array<[keyof PayslipInputsRef, string]> = [
@@ -32,6 +34,7 @@ const REASONS: Array<[keyof PayslipInputsRef, string]> = [
   ["salary", "員工的本薪、投保薪資、眷屬人數、勞健保公司負擔、不適用就業保險、待扣回預支等薪資設定有異動"],
   ["allowances", "津貼、補貼或隨薪資給付的代墊款有異動"],
   ["coverage", "員工的到職日或離職日有異動，勞健保或勞退計費日數不同"],
+  ["attendance", "出勤或請假有異動"],
 ]
 
 /** 金額加總的浮點尾數會隨資料列順序不同（0.1＋0.2＋0.3），取摘要前先去掉，否則沒改東西也會被當成過期。 */
@@ -46,6 +49,8 @@ function dropFloatNoise(v: unknown): unknown {
 export function payslipInputsRef(i: {
   period: string
   rules: RuleConfig
+  /** 交給引擎的出勤資料（已套個人設定）。 */
+  days: readonly AttendanceDay[]
   salary: SalaryStructure
   fixedAllowances: readonly FixedAllowanceInput[]
   /** 定額補貼、隨薪資給付的代墊款。 */
@@ -61,37 +66,87 @@ export function payslipInputsRef(i: {
     allowances: hash([fixed, i.allowances, i.expenses]),
     // 只看計費日數：補填很久以前的到職日不影響金額，不必重跑。
     coverage: hash([insuranceCoverageFor(i.period, insuredPeriod), pensionDaysFor(i.period, insuredPeriod)]),
+    attendance: hash(payableDays(i.days, i.salary.method ?? i.rules.payroll.method)),
   }
 }
 
-/** 現在重跑薪資會用的輸入摘要；沒有薪資設定＝null。 */
-export async function currentInputsRef(tenantId: string, employeeId: string, period: string): Promise<PayslipInputsRef | null> {
+interface CurrentInputs {
+  /** 沒有薪資設定＝null。 */
+  ref: PayslipInputsRef | null
+  /** 規則要求先核准月表，但現在沒有核准或鎖定的月表。 */
+  sheetMissing: boolean
+  approvedMoney: unknown
+}
+
+async function loadCurrent(tenantId: string, employeeId: string, period: string): Promise<CurrentInputs> {
   const now = await buildPayrollInputs(tenantId, employeeId, period)
-  if (!now.salary) return null
-  return payslipInputsRef({
+  const attendance = await loadEngineDays(tenantId, period, [employeeId], { rules: now.rules, leaveRatesOf: () => now.leavePay ?? now.deductRateByCode })
+  const sheetMissing = resolvePayrollGates(now.rules).requireApprovedSheet && !attendance.fromSnapshot.has(employeeId)
+  const approvedMoney = attendance.approvedMoneyByEmployee.get(employeeId) ?? null
+  if (!now.salary) return { ref: null, sheetMissing, approvedMoney }
+  const policy = applyNightPolicy(now.features, attendance.daysByEmployee.get(employeeId) ?? [], now.rules)
+  const ref = payslipInputsRef({
     period,
-    rules: applyNightPolicy(now.features, [], now.rules).rules,
+    rules: policy.rules,
+    days: policy.days,
     salary: applyEmployeeSalaryPolicy(now.features, now.salary),
     fixedAllowances: now.fixedAllowances ?? [],
     allowances: now.allowances,
     expenses: now.expenses,
   })
+  return { ref, sheetMissing, approvedMoney }
+}
+
+/** 現在重跑薪資會用的輸入摘要；沒有薪資設定＝null。 */
+export async function currentInputsRef(tenantId: string, employeeId: string, period: string): Promise<PayslipInputsRef | null> {
+  return (await loadCurrent(tenantId, employeeId, period)).ref
+}
+
+/** 日薪制請假重複扣：多扣的金額、本期已補發（加減項的補發合計）。 */
+export interface DailyWageLeave {
+  employeeId: string
+  doubleDeducted: number
+  added: number
 }
 
 export interface DraftReview {
   /** 需要重跑薪資的原因；null＝可以定案。 */
   outdated: string | null
   approvedDiff: ApprovedAmountDiff | null
+  dailyWageLeave: DailyWageLeave | null
 }
 
 /** 草稿定案前的檢查（已定案的薪資單不用）。沒有摘要的草稿＝這個檢查上線前算的，一律視為過期。 */
 export async function reviewDraft(tenantId: string, employeeId: string, period: string, breakdown: unknown): Promise<DraftReview> {
-  const approvedDiff = approvedAmountDiffOf(employeeId, await loadApprovedMoney(tenantId, employeeId, period), breakdown)
+  const current = await loadCurrent(tenantId, employeeId, period)
   const ref = (breakdown as { inputsRef?: PayslipInputsRef } | null)?.inputsRef
-  if (!ref) return { outdated: "薪資算法已更新", approvedDiff }
-  const current = await currentInputsRef(tenantId, employeeId, period)
-  if (!current) return { outdated: "員工目前沒有薪資設定", approvedDiff }
-  return { outdated: REASONS.find(([key]) => ref[key] !== current[key])?.[1] ?? null, approvedDiff }
+  const outdated = (): string | null => {
+    if (current.sheetMissing) return "出勤月表還沒核准，或核准後又重新開放（請先核准月表）"
+    if (!ref?.attendance) return "薪資算法已更新"
+    const now = current.ref
+    if (!now) return "員工目前沒有薪資設定"
+    return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
+  }
+  return {
+    outdated: outdated(),
+    approvedDiff: approvedAmountDiffOf(employeeId, current.approvedMoney, breakdown),
+    dailyWageLeave: dailyWageLeaveOf(employeeId, breakdown),
+  }
+}
+
+/** 薪資單 breakdown 的加減項補發合計（課稅與不課稅）。 */
+const addedTotalOf = (breakdown: unknown): number =>
+  embeddedAdjustmentsOf(breakdown).reduce((sum, a) => sum + Math.max(0, num(a.amount) ?? 0), 0)
+
+function dailyWageLeaveOf(employeeId: string, breakdown: unknown): DailyWageLeave | null {
+  const doubleDeducted = num((breakdown as { dailyWageDoubleDeducted?: unknown } | null)?.dailyWageDoubleDeducted) ?? 0
+  return doubleDeducted > 0 ? { employeeId, doubleDeducted, added: addedTotalOf(breakdown) } : null
+}
+
+/** 「請假已從本俸少算、系統又扣了一次，多扣 1,600 元（…）」。 */
+export function dailyWageLeaveText(doubleDeducted: number, breakdown: unknown): string {
+  const yuan = (n: number) => n.toLocaleString("zh-TW")
+  return `日薪制請假已從本俸少算、系統又扣了一次，多扣 ${yuan(doubleDeducted)} 元；請先用加減項（前期更正）補回並重新執行薪資，本期目前補發合計 ${yuan(addedTotalOf(breakdown))} 元`
 }
 
 /* ------------------------------------------------- 2. 與月表核准時的金額比對 --- */
@@ -136,22 +191,4 @@ export function approvedDiffText(d: ApprovedAmountDiff): string {
   const yuan = (n: number) => n.toLocaleString("zh-TW")
   const detail = d.items.filter((i) => i.label !== "實發").map((i) => `${i.label} ${yuan(i.approved)}→${yuan(i.current)}`)
   return `實發 核准時 ${yuan(d.approvedNet)}、現在 ${yuan(d.currentNet)}${detail.length > 0 ? `（${detail.join("、")}）` : ""}`
-}
-
-/** 該員工該月已核准月表的快照金額；沒有核准月表（或資料表未套用）→ null。 */
-async function loadApprovedMoney(tenantId: string, employeeId: string, period: string): Promise<unknown> {
-  const { data, error } = await supabaseAdmin
-    .from("attendance_sheets")
-    .select("snapshot")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .eq("period", period)
-    .in("status", ["approved", "locked"])
-    .limit(1)
-  if (error) {
-    if (!isMissingTableError(error)) throw new Error(`finalize (attendance_sheets): ${error.message}`)
-    warnSchemaGapOnce("attendance_sheets", error)
-    return null
-  }
-  return ((data ?? [])[0] as { snapshot?: { money?: unknown } | null } | undefined)?.snapshot?.money ?? null
 }

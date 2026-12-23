@@ -9,7 +9,6 @@ import {
   type DayType,
   type FixedAllowanceInput,
   type InsuredPeriod,
-  type LeavePayContext,
   type PayrollAdjustment,
   type RuleConfig,
   type SalaryStructure,
@@ -25,7 +24,15 @@ import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
 import { loadAdjustmentsByEmployee } from "./payroll-adjustments.js"
 import { loadFixedAllowancesByEmployee } from "./fixed-allowances.js"
 import { leaveDeductRate, loadLeaveTypes } from "./settlement.js"
-import { hireDateMissingOf, leaveEntriesOf, leavePayContextFor, loadLeavePayRaw } from "./leave-pay-context.js"
+import {
+  hireDateMissingOf,
+  leaveEntriesOf,
+  leavePayContextFor,
+  loadLeavePayRaw,
+  loadLegacyLeavePay,
+  STATUTORY_LEAVE_PAY_FROM,
+  type LeaveRates,
+} from "./leave-pay-context.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
@@ -162,8 +169,8 @@ export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0
  */
 export function toAttendanceDay(
   row: AttendanceDayRow,
-  /** 正式計薪傳 LeavePayContext（依請假日套法規）；只有比例表時照表。 */
-  leaveRates: Map<string, number> | LeavePayContext,
+  /** 2026-01 起的正式計薪傳 LeavePayContext（依請假日套法規）；只有比例表時照表。 */
+  leaveRates: LeaveRates,
 ): AttendanceDayInput {
   // 含例假 regular_leave（services/day-type.ts）；不認得的值＝workday。
   const dayType: DayType = asDayTypeOrWorkday(row.day_type)
@@ -429,8 +436,11 @@ export interface PayrollInputs {
   salaryByEmployee: Map<string, SalaryRow>
   /** 假別 code → deduct rate. */
   deductRateByCode: Map<string, number>
-  /** 員工 → 請假給薪背景（法定種類、年資、病假 30 日額度；services/leave-pay-context.ts）。 */
-  leavePayByEmployee?: Map<string, LeavePayContext>
+  /**
+   * 員工 → 請假扣薪比例，優先於 deductRateByCode（services/leave-pay-context.ts）。
+   * 2026-01 起每人一份法規背景；更早的月份只有產假未滿半年的人有（比例表）。
+   */
+  leavePayByEmployee?: Map<string, LeaveRates>
   /** 本期有產假類假單、但讀不到到職日（沒填或欄位不存在）的員工：無法判斷年資 → 照給，薪資執行 warnings 提醒。 */
   maternityHireDateMissing?: string[]
   /** 假別 code → 中文名稱（薪資單明細「請假扣款(…)」「給薪假工資(…)」顯示用）。 */
@@ -490,8 +500,11 @@ export async function loadPayrollInputs(
   // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
   // （NULL 時 paid→0、unpaid→1）。
   const deductRateP = noScope ? null : early(() => loadDeductRateByCode(tenantId))
+  const legacyLeave = period < STATUTORY_LEAVE_PAY_FROM
   const startScopeReads = (scopeIds: string[]) => ({
-    leavePay: early(() => loadLeavePayRaw(tenantId, period, scopeIds)),
+    // 2025-12 以前重算要和當時相同 → 走舊的請假算法。
+    legacyLeavePay: legacyLeave ? early(() => loadLegacyLeavePay(tenantId, period, scopeIds, deductRateP!)) : null,
+    leavePay: legacyLeave ? null : early(() => loadLeavePayRaw(tenantId, period, scopeIds)),
     // --- 健保眷屬人數（僅計 insured = true）--------------------------------
     // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
     dep: early(() =>
@@ -570,19 +583,22 @@ export async function loadPayrollInputs(
   const reads = scopeReads
 
   const deductRateByCode = await deductRateP!
+  const legacy = await reads.legacyLeavePay
   const leavePayRaw = await reads.leavePay
-  const maternityHireDateMissing = hireDateMissingOf(leavePayRaw)
-  const leaveNameByCode = leavePayRaw.nameByCode
-  const leavePayByEmployee = new Map(
-    scopeIds.map((id) => [
-      id,
-      leavePayContextFor(leavePayRaw, id, {
-        companyRateByCode: deductRateByCode,
-        hoursPerDay: rules.payroll.dailyRegularHours,
-        agreedHoursPerWeek: Number(salaryByEmployee.get(id)?.agreed_hours_per_week ?? 0),
-      }),
-    ]),
-  )
+  const maternityHireDateMissing = leavePayRaw ? hireDateMissingOf(leavePayRaw) : (legacy?.hireDateMissing ?? [])
+  const leaveNameByCode = (leavePayRaw ?? legacy)?.nameByCode
+  const leavePayByEmployee: Map<string, LeaveRates> = leavePayRaw
+    ? new Map(
+        scopeIds.map((id) => [
+          id,
+          leavePayContextFor(leavePayRaw, id, {
+            companyRateByCode: deductRateByCode,
+            hoursPerDay: rules.payroll.dailyRegularHours,
+            agreedHoursPerWeek: Number(salaryByEmployee.get(id)?.agreed_hours_per_week ?? 0),
+          }),
+        ]),
+      )
+    : (legacy?.ratesByEmployee ?? new Map())
 
   // --- 健保眷屬人數（僅計 insured = true）--------------------------------
   const { data: depData, error: depErr } = await reads.dep
@@ -733,8 +749,8 @@ export interface EmployeePayrollInputs {
   /** Engine SalaryStructure (眷口數、預支沖抵已併入); null without a salary row. */
   salary: SalaryStructure | null
   deductRateByCode: Map<string, number>
-  /** 請假給薪背景；有就優先於 deductRateByCode。 */
-  leavePay?: LeavePayContext
+  /** 這位員工的請假扣薪比例；有就優先於 deductRateByCode。 */
+  leavePay?: LeaveRates
   expenses: number
   allowances: number
   /** 本期一次性加減項（前期更正）；試算與薪資執行用同一份，月表上的數字才會等於薪資單。 */

@@ -12,7 +12,7 @@ import type { StatutoryLeaveKind } from "@hr/rules";
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
-import type { ApprovedAmountDiff, AutoInsuredSalary } from "./payroll-insurance";
+import type { FinalizeConfirm, AutoInsuredSalary } from "./payroll-insurance";
 import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
@@ -1468,7 +1468,8 @@ export interface PayrollRunWarning {
    * insurance_not_covered：依到職日／離職日本月不在保，沒扣勞健保（2026-12-24）。
    * hire_date_missing／active_with_end_date／rehired_in_period：到離職日缺漏、矛盾或同月離職又再任，日數要人工核對（2026-12-24）。
    * approved_amount_changed：和出勤月表核准時的金額不同，定案時要確認（2026-12-24）。
-   * daily_wage_leave：日薪制員工本期有請假，有薪假應補的工資請人工核對。
+   * daily_wage_leave：日薪制員工本期有請假；整天請假會重複扣，訊息列出多扣的金額，定案時要確認。
+   * partial_month_full_base：月薪制月中到職或離職，本薪照發整月，附按日數折算的參考金額（2026-12-24）。
    */
   code:
     | "late_reports_undecided"
@@ -1480,7 +1481,8 @@ export interface PayrollRunWarning {
     | "approved_amount_changed"
     | "hire_date_missing"
     | "active_with_end_date"
-    | "rehired_in_period";
+    | "rehired_in_period"
+    | "partial_month_full_base";
   count: number;
   message: string;
 }
@@ -1504,11 +1506,11 @@ export function getPayslips(period?: string) {
   return apiFetch<{ payslips: Payslip[] }>(`/payslips${qs}`);
 }
 
-/** confirmApprovedDiff：HR 看過的那筆差異原樣帶回；沒帶、或金額又變了會回 409 approved_amount_changed。 */
-export function finalizePayslip(id: string, opts?: { confirmApprovedDiff?: ApprovedAmountDiff }) {
+/** opts：HR 看過的內容原樣帶回；沒帶、或金額又變了會回 409（approved_amount_changed、daily_wage_leave_unconfirmed）。 */
+export function finalizePayslip(id: string, opts?: FinalizeConfirm) {
   return apiFetch<{ id: string; status: string }>(`/payslips/${id}/finalize`, {
     method: "POST",
-    ...(opts?.confirmApprovedDiff ? { body: JSON.stringify({ confirmApprovedDiff: opts.confirmApprovedDiff }) } : {}),
+    ...(opts ? { body: JSON.stringify(opts) } : {}),
   });
 }
 

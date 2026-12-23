@@ -8,7 +8,7 @@
  *     沒有對應 GET 的資源回 null（確認頁顯示「無法辨識對象，請小心」）。
  */
 
-import { approvedDiffText, type ApprovedAmountDiff } from "../payslip-finalize-checks.js"
+import { approvedDiffText, type ApprovedAmountDiff, type DailyWageLeave } from "../payslip-finalize-checks.js"
 
 export const PENDING_BODY_MAX_BYTES = 8 * 1024
 export const PENDING_BODY_MAX_KEYS = 40
@@ -254,20 +254,21 @@ export async function describeTarget(get: UserGet, method: string, path: string,
       if (seg[2] === "finalize") {
         const c = await read(`/payslips/${id}/finalize-check`)
         if (!c.ok) return c
-        const { period, status, employeeName, net, outdated, differences } = c.json as {
+        const { period, status, employeeName, net, outdated, differences, dailyWageLeave } = c.json as {
           period: string
           status: string
           employeeName: string | null
           net: number | null
           outdated: string | null
           differences: ApprovedAmountDiff[]
+          dailyWageLeave: DailyWageLeave | null
         }
         if (outdated) return { ok: false, status: 409, json: { error: "payslip_outdated", message: `${outdated}，請先重新執行 ${period} 的薪資` } }
         const diff = differences[0]
         return {
           ok: true,
-          summary: `薪資單 ${str(period)}・${str(employeeName)}・狀態 ${str(status)}・實發 ${money(net)}・${diff ? `⚠ 和出勤月表核准時的金額不同：${approvedDiffText(diff)}` : "和出勤月表核准時的金額沒有差異"}`,
-          body: diff ? { confirmApprovedDiff: diff } : {},
+          summary: `薪資單 ${str(period)}・${str(employeeName)}・狀態 ${str(status)}・實發 ${money(net)}・${diff ? `⚠ 和出勤月表核准時的金額不同：${approvedDiffText(diff)}` : "和出勤月表核准時的金額沒有差異"}${dailyWageLeave ? `・⚠ 日薪制請假重複扣，多扣 ${money(dailyWageLeave.doubleDeducted)}，本期已補發 ${money(dailyWageLeave.added)}` : ""}`,
+          body: { ...(diff ? { confirmApprovedDiff: diff } : {}), ...(dailyWageLeave ? { confirmDailyWageLeave: dailyWageLeave } : {}) },
         }
       }
       const r = await read(`/payslips/${id}`)
