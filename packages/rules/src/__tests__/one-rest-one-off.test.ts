@@ -4,6 +4,7 @@ import {
   NEW_TENANT_OVERTIME_ROUNDING,
   STATUTORY_OVERTIME_RULES,
   capCountableMinutes,
+  monthlyOvertimeAlertMinutes,
   computeAttendanceDay,
   computePayslip,
   overtimeMealDeductionMinutes,
@@ -248,6 +249,12 @@ describe("月加班上限累計 capCountableMinutes", () => {
     expect(capCountableMinutes(otDay("workday", 540, { ptoWork: true }))).toBe(60);
     expect(capCountableMinutes(otDay("regular_leave", 600))).toBe(0);
     expect(capCountableMinutes(otDay("workday", 0))).toBe(0);
+  });
+  it("警示口徑：例假只計 8h 以外（函釋），其餘與計薪口徑相同", () => {
+    expect(monthlyOvertimeAlertMinutes(otDay("regular_leave", 480))).toBe(0);
+    expect(monthlyOvertimeAlertMinutes(otDay("regular_leave", 720))).toBe(240);
+    for (const [type, extra] of [["workday", {}], ["workday", { ptoWork: true }], ["rest_day", {}], ["fixed_holiday", {}]] as const)
+      for (const m of [0, 180, 480, 600]) expect(monthlyOvertimeAlertMinutes(otDay(type, m, extra))).toBe(capCountableMinutes(otDay(type, m, extra)));
   });
 });
 

@@ -6,7 +6,7 @@ import { loadShiftResolver } from "./employee-shifts.js"
 import { asDayTypeOrWorkday, loadDayTypeResolver } from "./day-type.js"
 import { coveredByRequests, loadApprovedAbsences, shiftBoundsOn } from "./absence-cover.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
-import { capCountableMinutes, type DayType, type RuleConfig, type ShiftDef } from "@hr/rules"
+import { monthlyOvertimeAlertMinutes, type DayType, type RuleConfig, type ShiftDef } from "@hr/rules"
 import { dayFlagsOf } from "./day-flags.js"
 import { complianceFindings, sevenDayLookbackFrom, type ComplianceFindingType } from "./compliance.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
@@ -25,7 +25,7 @@ import { managerOfEmployee } from "../middleware/scope.js"
  *     window, with an optional recent-period trend series.
  *   • detectAnomalies    — connected-late streaks, frequent missing punches, and the
  *     一例一休合規 checks（services/compliance.ts，2026-10-17）: 七休一、例假出勤、特休出勤、
- *     單日 12 小時、單月延長工時 46 小時（capCountableMinutes 口徑）。
+ *     單日 12 小時、單月延長工時 46 小時（monthlyOvertimeAlertMinutes 口徑）。
  *
  * Time model: punches are stored as UTC instants; the business clock is the
  * tenant's timezone (tenants.timezone, default Asia/Taipei — see lib/tz.ts),
@@ -314,7 +314,7 @@ export async function computeLateStats(
 
 /**
  * 2026-10-17：原本的 excess_overtime（單月加班 > 46h，直接加總 overtime_minutes）改名 monthly_ot_over_46h、
- * 改用 capCountableMinutes 口徑（與出勤月表同碼同口徑）；另加四個一例一休合規碼。
+ * 改用 monthlyOvertimeAlertMinutes 口徑（與出勤月表同碼同口徑）；另加四個一例一休合規碼。
  */
 export type AnomalyType = "consecutive_late" | "frequent_missing" | ComplianceFindingType
 
@@ -373,7 +373,7 @@ interface ExistingAnomalyNotificationRow {
  *                         to worked_minutes=0 (a likely missed day / no punch).
  *   • 一例一休合規（services/compliance.ts complianceFindings）：seven_day_rule（連續出勤超過 6 天，
  *     往前多讀 6 天判跨月／跨窗）、regular_leave_work、pto_work、daily_over_12h（每天一筆）、
- *     monthly_ot_over_46h（與窗相交的月份，從當月 1 號累計，capCountableMinutes 口徑）。
+ *     monthly_ot_over_46h（與窗相交的月份，從當月 1 號累計，monthlyOvertimeAlertMinutes 口徑）。
  *
  * Optionally (`queue:true`) it enqueues 'anomaly' notifications: consecutive_late／frequent_missing go to
  * the affected employee (deduped per from/to as before); the compliance findings go to the employee's
@@ -488,7 +488,7 @@ export async function detectAnomalies(
       from,
       to,
       rulesFor: (period) => rulesByPeriod.get(period) as RuleConfig,
-      capCountable: capCountableMinutes,
+      capCountable: monthlyOvertimeAlertMinutes,
       punchedDates: punchedByEmp.get(employeeId),
     })) {
       anomalies.push({ employeeId, type: f.type, detail: { ...f.detail, key: f.key } })

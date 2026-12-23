@@ -191,6 +191,55 @@ describe("假日休息扣除：性質", () => {
     }
   });
 
+  it.each([
+    ["16:30", "17:30", "18:30", 570],
+    ["16:31", "17:31", "18:31", 570],
+    ["16:31", "17:30", "18:30", 570],
+    ["17:00", "18:00", "19:00", 570],
+    ["17:01", "18:01", "19:01", 571],
+  ])("前段多做不會少算：08:00–%s、%s–%s → %d 分", (out, back, end, worked) => {
+    expect(day("2027-01-02", [["08:00", out], [back, end]]).workedMinutes).toBe(worked);
+  });
+
+  it("延長任一段（含中間段）工時都不下降：後面整段順延，或回來時間不變（空檔仍滿 30 分）", () => {
+    for (let i = 0; i < 400; i++) {
+      const segs = randomSegs();
+      for (let k = 0; k < segs.length; k++) {
+        for (const mode of ["shift", "keep"] as const) {
+          const gap = k + 1 < segs.length ? segs[k + 1].s - segs[k].e : Infinity;
+          let prev = settle("2027-01-02", segs, "rest_day", on).workedMinutes;
+          for (let extra = 60; extra <= 330 * 60; extra += (1 + (i % 4)) * 60) {
+            if (mode === "keep" && gap - extra < 30 * 60) break;
+            const next = segs.map((x, j) =>
+              j < k ? x : j === k ? { s: x.s, e: x.e + extra } : mode === "shift" ? { s: x.s + extra, e: x.e + extra } : x,
+            );
+            const r = settle("2027-01-02", next, "rest_day", on).workedMinutes;
+            if (r < prev) throw new Error(`${JSON.stringify({ segs, k, mode, extra })}: ${prev} → ${r}`);
+            prev = r;
+          }
+        }
+      }
+    }
+  });
+
+  it("沒有負扣；不超過應扣次數（每連續工作滿 4 小時一次、每次 30 分）", () => {
+    for (let i = 0; i < 5000; i++) {
+      const segs = randomSegs();
+      const ded = offDayBreakDeduction(segs.map(({ s, e }) => ({ start: s * 1000, end: e * 1000 })), [], { everyMinutes: 240, breakMinutes: 30 });
+      expect(ded).toBeGreaterThanOrEqual(0);
+      const total = segs.reduce((a, x) => a + (x.e - x.s) / 60, 0);
+      expect(ded).toBeLessThanOrEqual(Math.floor(total / 240) * 30 + 1e-9);
+    }
+  });
+
+  it("工作日結果與關掉規則完全相同（2027 年）", () => {
+    for (let i = 0; i < 1000; i++) {
+      const segs = randomSegs();
+      const shift = [undefined, lunchShift, legacyShift][i % 3];
+      expect(settle("2027-01-04", segs, "workday", on, shift)).toEqual(settle("2027-01-04", segs, "workday", off, shift));
+    }
+  });
+
   it("扣除不會讓工時掉到 240 的倍數門檻以下，且不超過不扣的工時", () => {
     for (let i = 0; i < 3000; i++) {
       const segs = randomSegs();

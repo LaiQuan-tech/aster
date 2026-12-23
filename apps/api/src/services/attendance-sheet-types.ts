@@ -62,7 +62,7 @@ export type AnomalyCode =
   | "pto_work"
   /** 單日正常＋延長工時超過 12 小時（休息日亦同；error）。 */
   | "daily_over_12h"
-  /** 月延長工時（capCountableMinutes 口徑）累計跨過 46 小時的那一天（error）。 */
+  /** 月延長工時（monthlyOvertimeAlertMinutes 口徑）累計跨過 46 小時的那一天（error）。 */
   | "monthly_ot_over_46h"
 
 export interface SheetAnomaly {

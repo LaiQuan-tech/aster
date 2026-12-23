@@ -109,6 +109,7 @@ export {
   overtimeMinutesBeforeMinCharge,
   overtimeMealDeductionMinutes,
   capCountableMinutes,
+  monthlyOvertimeAlertMinutes,
   unscheduledShiftDef,
   flexShiftDef,
   offDayBreakDeduction,

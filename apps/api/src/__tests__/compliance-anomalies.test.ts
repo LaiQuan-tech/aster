@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { capCountableMinutes, type DayType } from "@hr/rules"
+import { monthlyOvertimeAlertMinutes, type DayType } from "@hr/rules"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 import { addDaysKey, weekdayOfKey } from "../lib/tz.js"
-import { buildTotals, computeAnomalies, type AnomalyContext, type AnomalyDayFacts, type SheetDayRow } from "../services/attendance-sheets.js"
+import { allocateBeyondCap, buildTotals, computeAnomalies, type AnomalyContext, type AnomalyDayFacts, type SheetDayRow } from "../services/attendance-sheets.js"
 import { complianceFindings, consecutiveWorkRuns, dailyTotalWorkMinutes } from "../services/compliance.js"
 
 /**
  * 一例一休合規異常（2026-10-17，純函式，不連 DB）：
  *   seven_day_rule（含跨月）、regular_leave_work、pto_work、daily_over_12h（休息日亦同）、
- *   monthly_ot_over_46h（capCountableMinutes 口徑、只發在跨過的那天）、
+ *   monthly_ot_over_46h（monthlyOvertimeAlertMinutes 口徑、只發在跨過的那天）、
  *   overtime_over_daily_cap 不再在休息日／國定假日誤報；detection 用的 complianceFindings。
  * 規則用新預設（DEFAULT_RULE_CONFIG：晚餐 opt_in、照分鐘）。
  */
@@ -168,7 +168,7 @@ describe("daily_over_12h（勞基法第 32 條，error）與單日加班上限�
   })
 })
 
-describe("monthly_ot_over_46h（capCountableMinutes 口徑，error）", () => {
+describe("monthly_ot_over_46h（monthlyOvertimeAlertMinutes 口徑，error）", () => {
   // 平日每天加班 4h（工時 720）：第 12 天累計 48h，第 11 天 44h → 跨過 46h 的是第 12 天。
   const weekdays = Array.from({ length: 13 }, (_, i) => addDaysKey("2026-10-01", i))
   const rows = weekdays.map((d) => worked(d, 720, { overtime_minutes_computed: 240 }))
@@ -182,7 +182,7 @@ describe("monthly_ot_over_46h（capCountableMinutes 口徑，error）", () => {
     expect(r.month.find((a) => a.code === "monthly_ot_threshold")).toMatchObject({ severity: "error", detail: { threshold: 46 } })
   })
 
-  it("國定假日 8h 內與例假的加班分鐘不算進 46 小時", () => {
+  it("國定假日與例假 8h 內的加班分鐘不算進 46 小時", () => {
     const holiday = Array.from({ length: 12 }, (_, i) =>
       worked(addDaysKey("2026-10-01", i), 480, { day_type: i % 2 === 0 ? "fixed_holiday" : "regular_leave", overtime_minutes_computed: 480 }),
     )
@@ -192,7 +192,32 @@ describe("monthly_ot_over_46h（capCountableMinutes 口徑，error）", () => {
   })
 })
 
-describe("buildTotals — 月累計警示（36/40/46）同 capCountableMinutes 口徑", () => {
+describe("例假超過 8 小時：只影響警示，不影響超額另計（計薪）", () => {
+  const day = (i: number) => addDaysKey("2026-10-01", i)
+  const rows = Array.from({ length: 12 }, (_, i) =>
+    i % 3 === 0 ? worked(day(i), 720, { day_type: "regular_leave", overtime_minutes_computed: 720 }) : worked(day(i), 720, { overtime_minutes_computed: 240 }),
+  )
+  it("警示累計含例假 4h；allocateBeyondCap 與當日超額分鐘維持例假 0", () => {
+    // 平日 8 天 × 4h＝32h；例假 4 天 × (12−8)h＝16h → 警示 48h、計薪上限 32h。
+    const capMinutes = 30 * 60
+    const r = computeAnomalies({ period: "2026-10" }, rows, ctx({}, { capMinutes }))
+    expect(r.month.find((a) => a.code === "monthly_ot_threshold")).toMatchObject({ detail: { hours: 48, threshold: 46 } })
+    const split = allocateBeyondCap(
+      rows.map((x) => ({ date: x.work_date, effective: x.overtime_minutes_computed, dayType: x.day_type as DayType })),
+      capMinutes,
+    )
+    expect([...split]).toEqual([[day(11), 120]])
+    const flagged = rows.flatMap((x) => (r.days.get(x.work_date) ?? []).filter((a) => a.code === "overtime_beyond_cap").map((a) => [x.work_date, a.detail!.beyondCapMinutes]))
+    expect(flagged).toEqual([[day(11), 120]])
+  })
+  it("主管／HR 通知同口徑", () => {
+    const days = rows.map((x) => ({ work_date: x.work_date, worked_minutes: 720, overtime_minutes: x.overtime_minutes_computed, day_type: x.day_type }))
+    const f = complianceFindings(days, { rulesFor: () => RULES, capCountable: monthlyOvertimeAlertMinutes, from: day(0), to: day(11) })
+    expect(f.find((x) => x.type === "monthly_ot_over_46h")!.detail).toMatchObject({ overtimeMinutes: 2880 })
+  })
+})
+
+describe("buildTotals — 月累計警示（36/40/46）同 monthlyOvertimeAlertMinutes 口徑", () => {
   const view = (date: string, dayType: DayType, effective: number) => ({
     date,
     weekday: weekdayOfKey(date),
@@ -227,7 +252,7 @@ describe("buildTotals — 月累計警示（36/40/46）同 capCountableMinutes �
 
 describe("complianceFindings（主管／HR 通知用，detection.ts）", () => {
   const rulesFor = () => RULES
-  const base = { rulesFor, capCountable: capCountableMinutes }
+  const base = { rulesFor, capCountable: monthlyOvertimeAlertMinutes }
 
   it("七休一往前看：窗 10/05–10/11，資料從 9/29 起連續 → 一筆，key＝連續起日", () => {
     const days = Array.from({ length: 13 }, (_, i) => ({ work_date: addDaysKey("2026-09-29", i), worked_minutes: 480, overtime_minutes: 0 }))

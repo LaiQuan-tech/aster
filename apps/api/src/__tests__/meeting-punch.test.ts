@@ -576,7 +576,7 @@ describe("11／12. 月表端到端", () => {
     expect(approved.overtime.unapprovedExcluded).toBeUndefined()
   })
 
-  it("未核准不計入：列表的合計與 36 小時警示和明細一致（草稿、HR 覆寫、已核准快照、開關關閉）", async () => {
+  it("未核准不計入：合計排除、合規警示照實際工時；列表與明細一致（草稿、HR 覆寫、已核准快照、開關關閉）", async () => {
     setNow("2026-11-02", "09:00")
     // 9 個工作日各加班 5 小時＝45 小時。
     const dates = ["05", "06", "07", "08", "12", "13", "14", "15", "16"].map((d) => `2026-10-${d}`)
@@ -600,8 +600,11 @@ describe("11／12. 月表端到端", () => {
     })
     await sheetDay("2026-10", dates[0]!)
     const on = await both()
-    expect(on).toMatchObject({ otTotalMinutes: 0, overtimeMonthlyAlert: "none" })
-    expect(on.month).not.toContain("monthly_ot_threshold")
+    expect(on).toMatchObject({ otTotalMinutes: 0, overtimeMonthlyAlert: "40" })
+    expect(on.month).toContain("monthly_ot_threshold")
+    // 單日超過 12 小時（09:00–23:00）的警示也不受開關影響。
+    const days = rows("attendance_sheet_days").filter((d) => dates.includes(d.work_date as string))
+    expect(days.every((d) => (d.anomalies as Array<{ code: string }>).some((a) => a.code === "daily_over_12h"))).toBe(true)
     rows("attendance_sheet_days").find((d) => d.work_date === dates[0])!.overtime_minutes_override = 60
     expect((await both()).otTotalMinutes).toBe(60)
     // 開關打開前就核准的月表：明細看快照，列表也要一樣。
@@ -609,6 +612,32 @@ describe("11／12. 月表端到端", () => {
     const view = await getSheetView(TENANT_ID, sheet.id as string, { includeMoney: false })
     Object.assign(sheet, { status: "approved", snapshot: { ...view, totals: { ...view.totals, otTotal: 2700, overtimeMonthlyAlert: "40" }, payrollDays: [] } })
     expect((await both()).otTotalMinutes).toBe(2700)
+  })
+
+  it("46 小時警示：例假超過 8 小時的部分計入（平日 12 天各 3h＋例假 4 天各 12h＝52h）；開關開關都一樣", async () => {
+    setNow("2026-11-02", "09:00")
+    const weekdays = ["05", "06", "07", "08", "12", "13", "14", "15", "16", "19", "20", "21"].map((d) => `2026-10-${d}`)
+    const sundays = ["04", "11", "18", "25"].map((d) => `2026-10-${d}`)
+    for (const d of weekdays) {
+      punch(EMP, "in", d, "09:00")
+      punch(EMP, "out", d, "21:00")
+    }
+    for (const d of sundays) {
+      punch(EMP, "in", d, "09:00")
+      punch(EMP, "out", d, "21:00")
+    }
+    for (const on of [false, true]) {
+      withRules((r) => {
+        ;(r.overtime as { excludeUnapproved?: boolean }).excludeUnapproved = on
+      })
+      expect((await sheetDay("2026-10", sundays[0]!)).dayType).toBe("regular_leave")
+      const item = (await listSheets(TENANT_ID, { period: "2026-10" })).find((x) => x.employeeId === EMP)!
+      const view = await getSheetView(TENANT_ID, item.id, { includeMoney: false })
+      expect([item.overtimeMonthlyAlert, view.totals.overtimeMonthlyAlert]).toEqual(["46", "46"])
+      expect(view.monthAnomalies.find((a) => a.code === "monthly_ot_threshold")!.detail).toMatchObject({ hours: 52, threshold: 46 })
+      expect(view.days.flatMap((d) => d.anomalies).filter((a) => a.code === "monthly_ot_over_46h")).toHaveLength(1)
+      if (on) expect(item.otTotalMinutes).toBe(0)
+    }
   })
 
   it("未核准不計入：HR 覆寫視為已確認，月表試算與薪資單同額；沒覆寫的兩邊都是 0", async () => {

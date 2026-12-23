@@ -259,7 +259,8 @@ export function overtimeMinutesBeforeMinCharge(
 }
 
 /**
- * 純函式:這天的加班分鐘有多少要算進「月加班上限」(monthlyCapHours) 的累計。
+ * 純函式:這天的加班分鐘有多少要算進「月加班上限」(monthlyCapHours) 的累計——**計薪拆分用** (超額另計)。
+ * 法定 46 小時等警示請用 monthlyOvertimeAlertMinutes (例假超過 8 小時的部分也計)。
  *   • 平日加班、休息日出勤 → 全部 overtimeMinutes
  *   • 國定假日、特休出勤 (ptoWork) → 只算超過正常工時 (預設 8h) 的部分;8h 內 (含做 1 給 8 的保底) 不計
  *   • 例假 → 0 (加發一日 + 補假,不計入延長工時)
@@ -279,12 +280,26 @@ export function capCountableMinutes(
 }
 
 /**
+ * 純函式:這天的加班分鐘有多少要算進**每月延長工時警示** (36／40／46 小時)。
+ * 與 capCountableMinutes 只差例假:例假超過正常工時 (8h) 的部分屬延長工時,要計入每月上限
+ * (勞動部勞動2字第1010090930號函)。只用在警示與合規檢查,不影響超額另計與加班費金額。
+ */
+export function monthlyOvertimeAlertMinutes(
+  day: Pick<AttendanceDay, "dayType" | "overtimeMinutes" | "ptoWork">,
+  regularMinutes = 480,
+): number {
+  if (day.dayType === "regular_leave") return Math.max(0, day.overtimeMinutes - regularMinutes);
+  return capCountableMinutes(day, regularMinutes);
+}
+
+/**
  * 純函式:假日 (休息日／例假／國定假日) 出勤要自動扣幾分鐘休息 (2026-12-10 會議;勞基法 §35)。
  * 定義 (2026-12-24 工時驗收後改):休息排在每「連續實際工作滿 everyMinutes (240 分)」之後,只從**超過**的部分扣,
  * 每次最多 breakMinutes (30 分);扣完重新計時。所以剛好滿 4 小時不扣,也不會因為多做幾分鐘反而變少:
  *   4:00→240、4:20→240、4:30→240、5:00→270、8:00→450、8:30→480、9:00→480、9:30→510。
- *   • 沒算工時的空檔 (休息卡、分次打卡、明確的午休) ≥ breakMinutes = 已休息:連續計時歸零,並退回前一段
- *     最後一次扣的分鐘 (連續 5 小時後才休 30 分以上 → 那 5 小時不另扣)。
+ *   • 沒算工時的空檔 (休息卡、分次打卡、明確的午休) ≥ breakMinutes = 已休息:連續計時歸零,並退回這段連續工作
+ *     累計已扣的分鐘,上限 breakMinutes (連續 5 小時後才休 30 分以上 → 那 5 小時不另扣)。退「累計」不是退
+ *     「最近一次」:否則前段多做 1 分鐘剛好開始下一次休息時,可退的從 30 變 1,多做反而少算 29 分。
  *   • 不足 breakMinutes 的空檔不中斷連續,只補扣到 breakMinutes。
  * @param worked  實際在班區間 (epoch ms;休息卡已切掉)
  * @param unpaid  另外會扣掉工時的區間 (班別明確的午休);沒有 = []
@@ -313,12 +328,12 @@ export function offDayBreakDeduction(
   let run = 0; // 上次休息後連續工作多久
   let shortGaps = 0; // 這段連續工作裡的短空檔合計 (抵下一次休息)
   let resting = 0; // 目前這次休息還要扣多久
-  let last = 0; // 最近一次休息已扣多久 (之後真的休息了就退回)
+  let stretch = 0; // 這段連續工作累計已扣多久 (之後真的休息了,退回最多一次休息的分鐘)
   segs.forEach((s, i) => {
     const gap = i > 0 ? Math.max(0, s.start - segs[i - 1].end) : 0;
     if (gap >= rest) {
-      total -= last;
-      run = shortGaps = resting = last = 0;
+      total -= Math.min(stretch, rest);
+      run = shortGaps = resting = stretch = 0;
     } else if (resting > 0) {
       resting = Math.max(0, resting - gap);
     } else {
@@ -329,7 +344,7 @@ export function offDayBreakDeduction(
       if (resting > 0) {
         const t = Math.min(left, resting);
         resting -= t;
-        last += t;
+        stretch += t;
         total += t;
         left -= t;
         continue;
@@ -339,7 +354,7 @@ export function offDayBreakDeduction(
       left -= t;
       if (run >= every && left > 0) {
         resting = Math.max(0, rest - shortGaps);
-        run = shortGaps = last = 0;
+        run = shortGaps = 0;
       }
     }
   });
