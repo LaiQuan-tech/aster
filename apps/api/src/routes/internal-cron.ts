@@ -21,7 +21,7 @@ import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult 
  *   POST /internal/worklog/weekly-reminder   body {date?, dryRun?}   worker 每週二 12:00 台北（本週工作計畫未交提醒，2026-12-07）
  *   POST /internal/worklog/overdue-scan      body {date?, dryRun?}   worker 每日 07:30 台北（日誌連續缺寫 > 2 日建面談紀錄，2026-12-07）
  *   POST /internal/attendance/punch-reminders body {dryRun?}        worker 每 5 分鐘（未打卡提醒，到點才發，2026-12-24）
- *   GET  /internal/cron/punch-reminders      同上，給 Vercel Cron（Authorization: Bearer CRON_SECRET）
+ *   GET  /internal/cron/punch-reminders      同上，給 Vercel Cron（Authorization: Bearer CRON_SECRET；一樣要 ENABLE_INTERNAL_JOBS=true）
  *
  * 兩支都是「迴圈所有 `tenants.status='active'` 租戶、逐租戶 try/catch、一個租戶失敗
  * 不影響其他租戶」。日期一律**用租戶自己的時區**算今天（不是伺服器時區也不是寫死台北）：
@@ -393,6 +393,7 @@ function requireCronSecret(req: Request, res: Response): boolean {
 
 internalCronRouter.get("/internal/cron/punch-reminders", async (req: Request, res: Response, next: NextFunction) => {
   if (!requireCronSecret(req, res)) return
+  if (!requireInternalJobsEnabled(res)) return
   try {
     res.setHeader("cache-control", "no-store")
     res.status(200).json(await punchRemindersForAll(false))

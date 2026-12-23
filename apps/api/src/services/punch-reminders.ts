@@ -19,6 +19,7 @@ import { buildPunchOverview, type OverviewDay } from "./punch-overview.js"
  *   到點後 45 分鐘內的第一次觸發會發；同一人同一天同一時段只發一次（punch_reminder_log 唯一索引），可重入。
  *
  * 預設關閉：管理員在「模組設定」打開（features.punchReminders.enabled === true）才會發，沒設定過的租戶一則都不發。
+ * 打開後預設只發站內通知；Email／LINE 要另外勾（channels）。
  */
 export interface PunchReminderSettings {
   enabled: boolean
@@ -28,9 +29,11 @@ export interface PunchReminderSettings {
   outTime: string
   /** 不提醒的員工（例如不打卡的老闆）。 */
   excludeEmpIds: string[]
+  /** 站內以外還要發哪些通道；預設空＝只發站內（不看 NOTIFICATION_DEFAULT_CHANNELS），管理員勾了才寄 Email／推 LINE。 */
+  channels: Array<"email" | "line">
 }
 
-export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: false, inTimes: ["10:05", "11:00"], outTime: "20:00", excludeEmpIds: [] }
+export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: false, inTimes: ["10:05", "11:00"], outTime: "20:00", excludeEmpIds: [], channels: [] }
 /** 到點後多久內仍補發（排程晚到、漏一輪）。 */
 export const REMINDER_WINDOW_MINUTES = 45
 
@@ -48,6 +51,7 @@ export function resolvePunchReminders(features: unknown): PunchReminderSettings 
     inTimes: inTimes && inTimes.length > 0 ? inTimes : [...DEFAULT_PUNCH_REMINDERS.inTimes],
     outTime: isHm(cfg.outTime) ? cfg.outTime : DEFAULT_PUNCH_REMINDERS.outTime,
     excludeEmpIds: Array.isArray(cfg.excludeEmpIds) ? cfg.excludeEmpIds.filter((v): v is string => typeof v === "string").map((v) => v.toLowerCase()) : [],
+    channels: (["email", "line"] as const).filter((c) => Array.isArray(cfg.channels) && cfg.channels.includes(c)),
   }
 }
 
@@ -152,7 +156,7 @@ export async function runPunchReminders(tenantId: string, opts: { now?: Date; dr
           type === "in"
             ? "系統還沒有收到你今天的上班打卡。若已上班請立即打卡；忘記打卡請當天送出補卡申請（上班時間以送出時間認定）。今天請假請補送假單。"
             : "系統還沒有收到你今天的下班打卡。若已下班請送出下班補卡申請；若仍在工作，請在離開時打卡，並記得申請加班。",
-        payload: { date, punchType: type, slot, recipientRole: "self" },
+        payload: { date, punchType: type, slot, recipientRole: "self", channels: settings.channels },
       })
       if (n === 0) {
         // 通知沒寫成 → 放掉佔位，下一輪再試。

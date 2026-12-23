@@ -18,7 +18,7 @@ import Link from "next/link";
 import { Field, Input, Segmented, Textarea } from "@/components/ess-ui";
 import { getFixPunchContext, type FixPunchContext, type LateReasonRequired } from "@/lib/ess-api";
 import { fmtHm, todayKey } from "@/lib/ess-format";
-import { fixPunchTimeRule, outLaterThanDefault } from "@/lib/fix-punch-form";
+import { fixPunchTimeRule, outInFuture, outLaterThanDefault } from "@/lib/fix-punch-form";
 import { LATE_REASON_MAX, lateReasonError, lateReasonPrompt } from "@/lib/late-reason";
 import { PUNCH_TYPE_LABEL, buildCreateBody, describeBody, isBuildError } from "@/lib/request-forms";
 import { AttachmentField, ReasonField, SubmitBar, validateFiles, type FormCommonProps } from "./form-shared";
@@ -69,6 +69,9 @@ export function FixPunchForm({ initialPunchType, initialDate, submitting, submit
     setLocalError(null);
     const fileError = validateFiles(files);
     if (fileError) return setLocalError(fileError);
+    if (type === "out" && outInFuture({ date, time: timeValue, today: todayKey(), now: fmtHm(new Date().toISOString()) })) {
+      return setLocalError("下班時間不可以是未來，請在實際下班後再送出，或改成實際離開的時間");
+    }
     if (showLate) {
       const err = lateReasonError(lateReason);
       if (err) return setLocalError(err);

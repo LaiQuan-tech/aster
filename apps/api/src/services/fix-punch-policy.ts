@@ -2,11 +2,12 @@ import { flexShiftDef, resolveDefaultLunch } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { dayWindowUtc, localParts, todayKey, zonedTimeToUtc, type DateKey } from "../lib/tz.js"
+import { addDaysKey, dayWindowUtc, localDateKey, localParts, todayKey, zonedTimeToUtc, type DateKey } from "../lib/tz.js"
 import { dayTypeForDayMemoKey, loadDayTypeResolver } from "./day-type.js"
 import { requestMemo } from "../lib/request-context.js"
 import { loadShiftResolver } from "./employee-shifts.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
+import { pairPunchesTz } from "./punch-pairing.js"
 import { lateMinutesForArrival, type ArrivalLateness } from "./settlement.js"
 
 /**
@@ -18,7 +19,9 @@ import { lateMinutesForArrival, type ArrivalLateness } from "./settlement.js"
  *     簽核畫面同時顯示送出時間與填寫時間。
  *   • 當日但**今天已經打過下班卡、沒有上班卡**（或送出時間已不早於同一張單的下班時間）→ 送出時間會落在下班之後，
  *     配不成一段出勤；視同事後補卡（同樣標示、由主管判斷）。
- * 下班補卡：預設帶員工本人班別的下班時間；沒班別＝當天上班時間往後滿 8 小時（碰到午休順延）；都沒有才 18:00。
+ *     （前一晚加班跨午夜的下班卡屬於前一個出勤日，不算今天的下班卡。）
+ *   • 同一天已有待簽核的上班補卡 → 擋下，不重複建單。
+ * 下班補卡：不可填未來的時間；預設帶員工本人班別的下班時間；沒班別＝當天上班時間往後滿 8 小時（碰到午休順延）；都沒有才 18:00。
  * HR 手動補登（POST /punch/manual）不走這裡、不受限。已送出的舊單沒有 timeSource，核准時照單上的時間，不變。
  */
 
@@ -75,9 +78,10 @@ export function defaultOutTime(input: {
   return { time: DEFAULT_OUT_TIME, source: "fallback" }
 }
 
-/** 當天（租戶時區）真的打過的上班／下班卡。 */
+/** 當天（租戶時區）真的打過的上班／下班卡；配到前一天上班卡的下班卡（跨午夜）屬於前一個出勤日，不列入。 */
 async function dayPunches(tenantId: string, employeeId: string, date: DateKey, tz: string): Promise<Array<{ type: string; punch_at: string }>> {
-  const { startIso, endIso } = dayWindowUtc(date, tz)
+  const { startIso } = dayWindowUtc(addDaysKey(date, -1), tz)
+  const { endIso } = dayWindowUtc(date, tz)
   const { data, error } = await supabaseAdmin
     .from("punch_records")
     .select("type, punch_at")
@@ -88,7 +92,31 @@ async function dayPunches(tenantId: string, employeeId: string, date: DateKey, t
     .lt("punch_at", endIso)
     .order("punch_at", { ascending: true })
   if (error) throw new Error(`fix-punch (punch_records): ${error.message}`)
-  return (data ?? []) as Array<{ type: string; punch_at: string }>
+  const rows = (data ?? []) as Array<{ type: string; punch_at: string }>
+  // 與結算同一支配對（上下班卡歸屬上班那天）。
+  const previous = pairPunchesTz(rows, tz).get(addDaysKey(date, -1))
+  const ownedByPrevious = new Set((previous?.segments ?? []).map((s) => new Date(s.outAt).getTime()))
+  return rows.filter((p) => localDateKey(p.punch_at, tz) === date && !(p.type === "out" && ownedByPrevious.has(new Date(p.punch_at).getTime())))
+}
+
+/** 本人這一天是否已有待簽核的上班補卡。沒有卡別的舊單：start_at 就是上班時間（ledger.fixPunchCandidates）。 */
+async function hasPendingInFix(tenantId: string, employeeId: string, date: DateKey, tz: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("leave_requests")
+    .select("start_at, segments")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .eq("kind", "fix_punch")
+    .eq("status", "pending")
+    .is("deleted_at", null)
+    .gte("end_at", dayWindowUtc(addDaysKey(date, -1), tz).startIso)
+    .lt("start_at", dayWindowUtc(addDaysKey(date, 1), tz).endIso)
+  if (error) throw new Error(`fix-punch (pending): ${error.message}`)
+  return ((data ?? []) as Array<{ start_at: string; segments: FixPunchSegment[] | null }>).some((r) => {
+    const typed = (r.segments ?? []).filter((s) => !!s.type)
+    if (typed.length === 0) return localDateKey(r.start_at, tz) === date
+    return typed.some((s) => s.type === "in" && s.date === date)
+  })
 }
 
 /** 純函式：這天的上班補卡採送出時間還是員工填的時間。 */
@@ -150,11 +178,15 @@ export type FixPunchPrepared =
       /** 需要遲到理由卻沒帶（呼叫端決定要不要擋：個人開關「不提示遲到理由」）。 */
       lateness: (ArrivalLateness & { punchTime: string }) | null
     }
-  | { ok: false; error: "fix_punch_future_date" | "fix_punch_out_before_in"; message: string }
+  | {
+      ok: false
+      error: "fix_punch_future_date" | "fix_punch_future_time" | "fix_punch_out_before_in" | "fix_punch_duplicate_pending"
+      message: string
+    }
 
 /**
  * POST /requests（kind='fix_punch'）送出時的整理：上班補卡依規則改寫時間、標示來源、算遲到。
- * 沒有上班段的單（下班、休息、外出補卡）原樣回傳。
+ * 沒有上班段的單（下班、休息、外出補卡）只檢查時間不是未來，其餘原樣回傳。
  */
 export async function prepareFixPunch(input: {
   tenantId: string
@@ -193,10 +225,21 @@ export async function prepareFixPunch(input: {
     delete s.lateReason
   }
   const ins = segments.filter((s) => s.type === "in")
+  const timeOf = (s: FixPunchSegment) => zonedTimeToUtc(s.date, Number(s.startTime.slice(0, 2)), Number(s.startTime.slice(3, 5)), tz).getTime()
+  // 還沒發生的時間不能補（當日上班段稍後改成送出當下，這裡不看；上班段的未來日期由下面擋）。
+  if (segments.some((s) => s.type && s.type !== "in" && timeOf(s) > now.getTime()) || (ins.length === 0 && new Date(input.endAt).getTime() > now.getTime())) {
+    return { ok: false, error: "fix_punch_future_time", message: "補卡時間不可以是未來；下班補卡請在實際下班後再送出" }
+  }
   if (ins.length === 0) return { ok: true, startAt: input.startAt, endAt: input.endAt, segments: input.segments, lateness: null }
 
   if (ins.some((s) => s.date > today)) {
     return { ok: false, error: "fix_punch_future_date", message: "上班補卡的日期不可以是未來" }
+  }
+
+  for (const date of new Set(ins.map((s) => s.date))) {
+    if (await hasPendingInFix(tenantId, employeeId, date, tz)) {
+      return { ok: false, error: "fix_punch_duplicate_pending", message: `${date} 已有一張待簽核的上班補卡，不用重複送出；要修改請先撤回那一張` }
+    }
   }
 
   let submitted = false
@@ -208,6 +251,8 @@ export async function prepareFixPunch(input: {
       seg.startTime = hmAt(now).hm
       seg.endTime = seg.startTime
       submitted = true
+    } else if (timeOf(seg) > now.getTime()) {
+      return { ok: false, error: "fix_punch_future_time", message: "補卡時間不可以是未來" }
     }
     // 遲到只看當天第一張上班卡（與正常打卡同一套）：已有更早的上班卡 → 不判。
     const at = zonedTimeToUtc(seg.date, Number(seg.startTime.slice(0, 2)), Number(seg.startTime.slice(3, 5)), tz)
@@ -242,7 +287,7 @@ export async function prepareFixPunch(input: {
   let startAt = input.startAt
   let endAt = input.endAt
   if (submitted || !typed) {
-    const times = segments.map((s) => zonedTimeToUtc(s.date, Number(s.startTime.slice(0, 2)), Number(s.startTime.slice(3, 5)), tz).getTime())
+    const times = segments.map(timeOf)
     startAt = new Date(Math.min(...times)).toISOString()
     endAt = new Date(Math.max(...times)).toISOString()
   }

@@ -112,7 +112,7 @@ export interface SheetDayView {
     /** 2026-12-24 規則「未核准不計入」（預設關）：沒有已核准加班單、未計入薪資的分鐘；computed 仍是原始分鐘。 */
     unapprovedExcluded?: number;
   };
-  /** 2026-12-24 休息日／例假／國定假日自動扣掉的休息分鐘（每滿 4 小時 30 分）。 */
+  /** 2026-12-24 休息日／例假／國定假日自動扣掉的休息分鐘（連續工作滿 4 小時後，超過的部分最多扣 30 分）。 */
   offDayBreakMinutes?: number;
   content: string | null;
   outingNote: string | null;

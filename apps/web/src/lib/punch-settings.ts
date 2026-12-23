@@ -7,6 +7,9 @@ export interface PunchSettingsForm {
   inTimes: string;
   outTime: string;
   excludeEmpIds: string[];
+  /** 站內以外的通道（預設都不勾＝只發站內）。 */
+  remindByEmail: boolean;
+  remindByLine: boolean;
 }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -25,6 +28,8 @@ export function punchSettingsFrom(features: unknown): PunchSettingsForm {
     inTimes: (inTimes.length > 0 ? inTimes : ["10:05", "11:00"]).join(", "),
     outTime: str(reminders.outTime) || "20:00",
     excludeEmpIds: strings(reminders.excludeEmpIds),
+    remindByEmail: strings(reminders.channels).includes("email"),
+    remindByLine: strings(reminders.channels).includes("line"),
   };
 }
 

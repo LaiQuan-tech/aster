@@ -3,7 +3,7 @@ import { hasSheetRecord, partitionPunchRows, partitionSheetDays } from "../atten
 import type { SheetDayView } from "../attendance-sheets-api";
 import type { FixPunchContext, LeaveRequest } from "../ess-api";
 import { contentLines } from "../approval-view";
-import { fixPunchTimeRule, outLaterThanDefault } from "../fix-punch-form";
+import { fixPunchTimeRule, outInFuture, outLaterThanDefault } from "../fix-punch-form";
 import type { Session } from "@supabase/auth-js";
 import { googleLoginEnabled, googleRedirectTo, googleReturnError, isGoogleSession, isNotEmployee, shouldRejectAccount, GOOGLE_FAILED, GOOGLE_NOT_EMPLOYEE } from "../google-login";
 import { profileSaveBody } from "../profile-form";
@@ -33,6 +33,13 @@ describe("補卡表單規則", () => {
     expect(outLaterThanDefault("18:31", "18:30")).toBe(true);
     expect(outLaterThanDefault("18:30", "18:30")).toBe(false);
     expect(outLaterThanDefault("20:00", "")).toBe(false);
+  });
+  it("下班補卡不可填未來時間", () => {
+    const now = { today: "2026-10-12", now: "17:30" };
+    expect(outInFuture({ date: "2026-10-12", time: "17:31", ...now })).toBe(true);
+    expect(outInFuture({ date: "2026-10-12", time: "17:30", ...now })).toBe(false);
+    expect(outInFuture({ date: "2026-10-13", time: "09:00", ...now })).toBe(true);
+    expect(outInFuture({ date: "2026-10-11", time: "23:00", ...now })).toBe(false);
   });
   it("遲到理由只在上班補卡帶出", () => {
     const form = { date: "2026-10-12", time: "10:30", reason: "忘記", lateReason: " 塞車 " };
@@ -86,6 +93,8 @@ it("打卡提醒設定", () => {
   expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: false, inTimes: "10:05, 11:00", outTime: "20:00" });
   expect(punchSettingsFrom({ punchReminders: { inTimes: ["10:05"] } }).remindersEnabled).toBe(false);
   expect(punchSettingsFrom({ punchReminders: { enabled: true } }).remindersEnabled).toBe(true);
+  expect(punchSettingsFrom({ punchReminders: { enabled: true } })).toMatchObject({ remindByEmail: false, remindByLine: false });
+  expect(punchSettingsFrom({ punchReminders: { channels: ["line"] } })).toMatchObject({ remindByEmail: false, remindByLine: true });
   expect(parseReminderTimes("11:00，10:05 10:05")).toEqual(["10:05", "11:00"]);
   expect(parseReminderTimes("9:05")).toBeNull();
   expect(parseReminderTimes("")).toBeNull();

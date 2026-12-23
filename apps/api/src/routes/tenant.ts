@@ -222,6 +222,8 @@ export const tenantSettingsSchema = z.object({
           inTimes: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).min(1).max(4).optional(),
           outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
           excludeEmpIds: z.array(z.string().uuid()).max(100).optional(),
+          /** 站內以外的通道；沒設＝只發站內。 */
+          channels: z.array(z.enum(["email", "line"])).max(2).optional(),
         })
         .optional(),
       /**

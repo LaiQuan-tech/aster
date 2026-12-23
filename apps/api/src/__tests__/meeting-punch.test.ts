@@ -10,6 +10,7 @@ vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase
 import { announcementsRouter } from "../routes/announcements.js"
 import { internalCronRouter } from "../routes/internal-cron.js"
 import { lineBindingRouter, lineNotifyWebhookRouter } from "../routes/line-binding.js"
+import { payrollRouter } from "../routes/payroll.js"
 import { punchRouter } from "../routes/punch.js"
 import { punchNoticeRouter } from "../routes/punch-notice.js"
 import { requestsRouter } from "../routes/requests.js"
@@ -18,9 +19,9 @@ import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { defaultOutTime, inTimeSourceFor } from "../services/fix-punch-policy.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
-import { generateSheets, getSheetView } from "../services/attendance-sheets.js"
+import { generateSheets, getSheetView, listSheets } from "../services/attendance-sheets.js"
 import { parseBindCode } from "../services/line-binding.js"
-import { deliverPendingNotifications } from "../services/notification-delivery.js"
+import { deliverPendingNotifications, deliveryChannels } from "../services/notification-delivery.js"
 import { excludeUnapprovedOvertime } from "../services/overtime-approval.js"
 import { DEFAULT_PUNCH_REMINDERS, dueSlots, needsReminder, resolvePunchReminders } from "../services/punch-reminders.js"
 import { resolvePunchNotice } from "../services/punch-notice.js"
@@ -33,7 +34,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 const app = express()
 app.use(lineNotifyWebhookRouter)
 app.use(express.json())
-app.use(announcementsRouter, internalCronRouter, lineBindingRouter, punchRouter, punchNoticeRouter, requestsRouter)
+app.use(announcementsRouter, internalCronRouter, lineBindingRouter, payrollRouter, punchRouter, punchNoticeRouter, requestsRouter)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
 })
@@ -57,7 +58,7 @@ const ANN = "a1000000-0000-4000-8000-000000000001"
 const LINE_A = `U${"a".repeat(32)}`
 const LINE_B = `U${"b".repeat(32)}`
 const SECRET = "fake-line-secret"
-const ENV_KEYS = ["CRON_SECRET", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN", "LINE_ADD_FRIEND_URL", "NOTIFICATION_DEFAULT_CHANNELS", "PUNCH_COOLDOWN_SECONDS"] as const
+const ENV_KEYS = ["CRON_SECRET", "ENABLE_INTERNAL_JOBS", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN", "LINE_ADD_FRIEND_URL", "NOTIFICATION_DEFAULT_CHANNELS", "PUNCH_COOLDOWN_SECONDS"] as const
 const saved: Record<string, string | undefined> = {}
 
 const as = (token: string) => ({
@@ -81,6 +82,7 @@ beforeEach(() => {
     delete process.env[k]
   }
   process.env.PUNCH_COOLDOWN_SECONDS = "0"
+  process.env.ENABLE_INTERNAL_JOBS = "true"
   vi.useFakeTimers({ toFake: ["Date"] })
   fake.reset()
   resetColumnProbeCache()
@@ -152,6 +154,54 @@ describe("1. 上班補卡時間", () => {
     expect(rows("leave_requests")).toHaveLength(0)
     expect(inTimeSourceFor({ date: "2026-10-12", today: "2026-10-12", punches: [{ type: "out" }] })).toBe("backfill")
     expect(inTimeSourceFor({ date: "2026-10-12", today: "2026-10-12", punches: [] })).toBe("submission")
+  })
+})
+
+describe("補卡：跨午夜、未來時間、重複送出", () => {
+  const send = (body: Row) => as("u-emp").post("/requests").send(body)
+
+  it("前一晚加班跨午夜的下班卡不算今天已下班 → 今早補上班仍以送出時間為準", async () => {
+    punch(EMP, "in", "2026-10-12", "09:00")
+    punch(EMP, "out", "2026-10-13", "00:30")
+    setNow("2026-10-13", "09:20")
+    expect((await as("u-emp").get("/requests/fix-punch-context?date=2026-10-13")).body.inTimeSource).toBe("submission")
+    expect((await send(fixBody("in", "2026-10-13", "09:00"))).status).toBe(201)
+    expect(rows("leave_requests")[0]!.segments).toEqual([expect.objectContaining({ startTime: "09:20", timeSource: "submission" })])
+    // 今天自己的下班卡仍然算（視同事後補卡）。
+    punch(EMP, "out", "2026-10-13", "09:25")
+    setNow("2026-10-13", "09:30")
+    expect((await as("u-emp").get("/requests/fix-punch-context?date=2026-10-13")).body.inTimeSource).toBe("backfill")
+  })
+
+  it("下班補卡不得填未來時間（有無卡別、同單多段都擋）；已過的時間可以", async () => {
+    punch(EMP, "in", "2026-10-12", "09:00")
+    setNow("2026-10-12", "17:30")
+    const legacy = { kind: "fix_punch", reason: "忘記打卡", startAt: tpe("2026-10-08", "09:00"), endAt: tpe("2026-10-12", "18:00") }
+    const seg = (type: string, hm: string) => ({ date: "2026-10-12", startTime: hm, endTime: hm, hours: 0, type })
+    const both = { ...fixBody("in", "2026-10-12", "09:00"), endAt: tpe("2026-10-12", "18:00"), segments: [seg("in", "09:00"), seg("out", "18:00")] }
+    for (const body of [fixBody("out", "2026-10-12", "18:00"), fixBody("out", "2026-10-13", "09:00"), legacy, both]) {
+      const res = await send(body)
+      expect([res.status, res.body.error]).toEqual([400, "fix_punch_future_time"])
+      expect(res.body.message).toContain("未來")
+    }
+    expect(rows("leave_requests")).toHaveLength(0)
+    expect((await send(fixBody("out", "2026-10-12", "17:30"))).status).toBe(201)
+  })
+
+  it("同日已有待簽核的上班補卡 → 409；別天、下班卡、已結案的不擋", async () => {
+    setNow("2026-10-13", "09:10")
+    expect((await send(fixBody("in", "2026-10-13", "09:00"))).status).toBe(201)
+    const again = await send(fixBody("in", "2026-10-13", "09:00"))
+    expect([again.status, again.body.error]).toEqual([409, "fix_punch_duplicate_pending"])
+    expect(rows("leave_requests")).toHaveLength(1)
+    expect((await send(fixBody("out", "2026-10-12", "18:00"))).status).toBe(201)
+    expect((await send(fixBody("in", "2026-10-12", "09:00"))).status).toBe(201)
+    rows("leave_requests")[0]!.status = "rejected"
+    expect((await send(fixBody("in", "2026-10-13", "09:00"))).status).toBe(201)
+    // 沒有卡別的舊單也認得。
+    rows("leave_requests").length = 0
+    rows("leave_requests").push({ id: "old", tenant_id: TENANT_ID, employee_id: EMP, kind: "fix_punch", status: "pending", deleted_at: null, start_at: tpe("2026-10-13", "09:00"), end_at: tpe("2026-10-13", "09:00"), segments: null })
+    expect((await send(fixBody("in", "2026-10-13", "09:00"))).status).toBe(409)
   })
 })
 
@@ -325,6 +375,34 @@ describe("7. 未打卡提醒", () => {
     expect(rows("notifications")[0]!.payload).toMatchObject({ punchType: "out", date: "2026-10-12" })
   })
 
+  it("總開關 ENABLE_INTERNAL_JOBS 沒開 → 409，一則都不發（GET 也一樣）", async () => {
+    setNow("2026-10-12", "10:05")
+    for (const v of [undefined, "false"]) {
+      if (v === undefined) delete process.env.ENABLE_INTERNAL_JOBS
+      else process.env.ENABLE_INTERNAL_JOBS = v
+      const res = await cron("Bearer fake-cron")
+      expect([res.status, res.body.error]).toEqual([409, "internal_jobs_paused"])
+    }
+    expect(rows("notifications")).toHaveLength(0)
+    expect(rows("punch_reminder_log")).toHaveLength(0)
+  })
+
+  it("預設只發站內（環境變數預設通道也不套）；勾了 Email／LINE 才另外發", async () => {
+    process.env.NOTIFICATION_DEFAULT_CHANNELS = "email,line"
+    setNow("2026-10-12", "10:05")
+    await cron("Bearer fake-cron")
+    const inApp = rows("notifications")[0]!
+    expect(inApp.channel).toBe("inapp")
+    expect(deliveryChannels(inApp as never)).toEqual([])
+    rows("notifications").length = 0
+    remind({ channels: ["line", "email"] })
+    setNow("2026-10-12", "11:00")
+    await cron("Bearer fake-cron")
+    expect(deliveryChannels(rows("notifications")[0] as never)).toEqual(["email", "line"])
+    expect(tenantSettingsSchema.safeParse({ features: { punchReminders: { channels: ["sms"] } } }).success).toBe(false)
+    expect(resolvePunchReminders({ punchReminders: { channels: "email" } }).channels).toEqual([])
+  })
+
   it("表還沒建 → 200 skipped", async () => {
     fake.injectError({ table: "punch_reminder_log", action: "select", error: { code: "42P01", message: "does not exist" } })
     setNow("2026-10-12", "10:05")
@@ -496,5 +574,68 @@ describe("11／12. 月表端到端", () => {
     const approved = await sheetDay("2026-10", "2026-10-12")
     expect(approved.overtime.effective).toBe(off.overtime.effective)
     expect(approved.overtime.unapprovedExcluded).toBeUndefined()
+  })
+
+  it("未核准不計入：列表的合計與 36 小時警示和明細一致（草稿、HR 覆寫、已核准快照、開關關閉）", async () => {
+    setNow("2026-11-02", "09:00")
+    // 9 個工作日各加班 5 小時＝45 小時。
+    const dates = ["05", "06", "07", "08", "12", "13", "14", "15", "16"].map((d) => `2026-10-${d}`)
+    for (const d of dates) {
+      punch(EMP, "in", d, "09:00")
+      punch(EMP, "out", d, "23:00")
+    }
+    const both = async () => {
+      const item = (await listSheets(TENANT_ID, { period: "2026-10" })).find((x) => x.employeeId === EMP)!
+      const view = await getSheetView(TENANT_ID, item.id, { includeMoney: false })
+      expect({ ot: item.otTotalMinutes, alert: item.overtimeMonthlyAlert }).toEqual({ ot: view.totals.otTotal, alert: view.totals.overtimeMonthlyAlert })
+      return { ...item, month: view.monthAnomalies.map((a) => a.code) }
+    }
+    withRules(() => {})
+    await sheetDay("2026-10", dates[0]!)
+    const off = await both()
+    expect(off.overtimeMonthlyAlert).toBe("40")
+    expect(off.month).toContain("monthly_ot_threshold")
+    withRules((r) => {
+      ;(r.overtime as { excludeUnapproved?: boolean }).excludeUnapproved = true
+    })
+    await sheetDay("2026-10", dates[0]!)
+    const on = await both()
+    expect(on).toMatchObject({ otTotalMinutes: 0, overtimeMonthlyAlert: "none" })
+    expect(on.month).not.toContain("monthly_ot_threshold")
+    rows("attendance_sheet_days").find((d) => d.work_date === dates[0])!.overtime_minutes_override = 60
+    expect((await both()).otTotalMinutes).toBe(60)
+    // 開關打開前就核准的月表：明細看快照，列表也要一樣。
+    const sheet = rows("attendance_sheets").find((x) => x.employee_id === EMP)!
+    const view = await getSheetView(TENANT_ID, sheet.id as string, { includeMoney: false })
+    Object.assign(sheet, { status: "approved", snapshot: { ...view, totals: { ...view.totals, otTotal: 2700, overtimeMonthlyAlert: "40" }, payrollDays: [] } })
+    expect((await both()).otTotalMinutes).toBe(2700)
+  })
+
+  it("未核准不計入：HR 覆寫視為已確認，月表試算與薪資單同額；沒覆寫的兩邊都是 0", async () => {
+    setNow("2026-11-02", "09:00")
+    fake.db.payslips = []
+    fake.db.period_closes = []
+    fake.db.salary_structures = [{ id: "s1", tenant_id: TENANT_ID, employee_id: EMP, method: "monthly", base_salary: 48000, hourly_wage: null, effective_from: "2026-01-01" }]
+    for (const d of ["2026-10-12", "2026-10-13"]) {
+      punch(EMP, "in", d, "09:00")
+      punch(EMP, "out", d, "20:00")
+    }
+    withRules((r) => {
+      ;(r.overtime as { excludeUnapproved?: boolean }).excludeUnapproved = true
+    })
+    await sheetDay("2026-10", "2026-10-12")
+    const sheetId = rows("attendance_sheets").find((x) => x.employee_id === EMP)!.id as string
+    const compare = async () => {
+      const preview = (await getSheetView(TENANT_ID, sheetId, { includeMoney: true })).money!.otPay
+      const run = await as("u-hr").post("/payroll/run").send({ period: "2026-10" })
+      expect(run.status, JSON.stringify(run.body)).toBe(201)
+      const slip = rows("payslips").find((p) => p.employee_id === EMP)!
+      const paid = (slip.overtime_pay ?? (slip.breakdown as { overtimePay: number }).overtimePay) as number
+      expect(paid).toBe(preview)
+      return paid
+    }
+    expect(await compare()).toBe(0)
+    rows("attendance_sheet_days").find((d) => d.work_date === "2026-10-12")!.overtime_minutes_override = 60
+    expect(await compare()).toBeGreaterThan(200)
   })
 })

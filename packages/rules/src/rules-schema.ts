@@ -354,7 +354,8 @@ export type FlexWindow = z.infer<typeof FlexWindowSchema>;
 // 為什麼只對時薪制:工時同時決定月薪員工的加班分鐘與遲到早退,改全域會動到月薪員工的加班費;業主的 Excel
 // 差異只出現在時薪制本俸,所以限縮在時薪制。
 //   offDayBreak                 休息日／例假／國定假日出勤的休息時間 (2026-12-10 會議,勞基法 §35「繼續工作四小時,至少應有
-//                               三十分鐘之休息」):每連續滿 everyMinutes 扣 breakMinutes (offDayBreakDeduction)。
+//                               三十分鐘之休息」):每連續工作滿 everyMinutes 之後,從超過的部分扣最多 breakMinutes (剛好滿不扣;
+//                               offDayBreakDeduction)。
 //                               省略 = 預設 240／30、**2027-01-01 起** (resolveOffDayBreak;之前的日子完全不變);null = 關閉。
 const OffDayBreakSchema = z.object({
   everyMinutes: z.number().int().min(60).max(1440),
@@ -744,7 +745,7 @@ export function resolveFlexWindow(rules: RuleConfig, date?: string): FlexWindow 
   return flex;
 }
 
-/** 假日出勤休息時間的預設值 (2026-12-10 會議):每連續滿 4 小時扣 30 分,2027-01-01 起。 */
+/** 假日出勤休息時間的預設值 (2026-12-10 會議):連續工作滿 4 小時後,超過的部分最多扣 30 分,2027-01-01 起。 */
 export const DEFAULT_OFF_DAY_BREAK: OffDayBreak = { everyMinutes: 240, breakMinutes: 30, effectiveFrom: "2027-01-01" };
 
 /** 某天適用的假日出勤休息規則;明示 null、扣 0 分、或早於生效日 → null (不扣)。 */

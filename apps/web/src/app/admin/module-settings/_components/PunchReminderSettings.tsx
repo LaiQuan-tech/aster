@@ -53,6 +53,7 @@ export function PunchReminderSettings() {
             inTimes,
             outTime: outTimes[0],
             excludeEmpIds: form.excludeEmpIds,
+            channels: [...(form.remindByEmail ? ["email"] : []), ...(form.remindByLine ? ["line"] : [])],
           },
         },
       });
@@ -110,6 +111,17 @@ export function PunchReminderSettings() {
             未打卡提醒（上班日、沒請假／出差的人；兼職沒排班的不提醒）
           </label>
           <p className="text-xs text-gray-500">預設關閉。勾選並儲存後才會開始發給員工；要先排除的人請在下方「不提醒的員工」勾好再打開。</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700">
+            <span>站內通知一定會發，另外也發：</span>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={form.remindByEmail} onChange={(e) => patch({ remindByEmail: e.target.checked })} />
+              Email
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={form.remindByLine} onChange={(e) => patch({ remindByLine: e.target.checked })} />
+              LINE（只有綁定過的人收得到）
+            </label>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className={labelCls} htmlFor="punch-remind-in">

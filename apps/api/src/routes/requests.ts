@@ -819,7 +819,7 @@ requestsRouter.post(
       if (kind === "fix_punch") {
         const prepared = await prepareFixPunch({ tenantId, employeeId: self.id, startAt, endAt, segments })
         if (!prepared.ok) {
-          res.status(400).json({ error: prepared.error, message: prepared.message })
+          res.status(prepared.error === "fix_punch_duplicate_pending" ? 409 : 400).json({ error: prepared.error, message: prepared.message })
           return
         }
         ;({ startAt, endAt, segments } = prepared)

@@ -21,6 +21,11 @@ export function fixPunchTimeRule(input: {
   return { mode: source, defaultTime: "" };
 }
 
+/** 下班補卡不可填還沒發生的時間（後端 fix_punch_future_time 同一條）；today／now 是瀏覽器的今天與現在 HH:MM。 */
+export function outInFuture(input: { date: string; time: string; today: string; now: string }): boolean {
+  return input.date > input.today || (input.date === input.today && input.time > input.now);
+}
+
 /** 下班補卡填的時間晚於預設下班時間 → 提示另送加班單。 */
 export function outLaterThanDefault(time: string, defaultTime: string): boolean {
   return /^\d{2}:\d{2}$/.test(time) && /^\d{2}:\d{2}$/.test(defaultTime) && time > defaultTime;

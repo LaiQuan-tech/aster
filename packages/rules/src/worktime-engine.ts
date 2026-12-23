@@ -280,18 +280,24 @@ export function capCountableMinutes(
 
 /**
  * 純函式:假日 (休息日／例假／國定假日) 出勤要自動扣幾分鐘休息 (2026-12-10 會議;勞基法 §35)。
- *   • 每段「連續在班」滿 everyMinutes (預設 4 小時) 扣 breakMinutes (預設 30 分);扣掉的那段視為已休息、從頭起算,
- *     所以連續在班 4 小時扣 30、8 小時仍扣 30 (扣完只剩 3.5 小時沒滿 4)、8.5 小時扣 60。
- *   • 已經沒算工時的空檔 (休息卡、外出、午休) 長度 ≥ breakMinutes → 視為休息過,重新起算;較短的空檔不中斷連續,
- *     但那幾分鐘從要扣的分鐘裡扣掉 (不重複扣)。
+ * 定義 (2026-12-24 工時驗收後改):休息排在每「連續實際工作滿 everyMinutes (240 分)」之後,只從**超過**的部分扣,
+ * 每次最多 breakMinutes (30 分);扣完重新計時。所以剛好滿 4 小時不扣,也不會因為多做幾分鐘反而變少:
+ *   4:00→240、4:20→240、4:30→240、5:00→270、8:00→450、8:30→480、9:00→480、9:30→510。
+ *   • 沒算工時的空檔 (休息卡、分次打卡、明確的午休) ≥ breakMinutes = 已休息:連續計時歸零,並退回前一段
+ *     最後一次扣的分鐘 (連續 5 小時後才休 30 分以上 → 那 5 小時不另扣)。
+ *   • 不足 breakMinutes 的空檔不中斷連續,只補扣到 breakMinutes。
  * @param worked  實際在班區間 (epoch ms;休息卡已切掉)
  * @param unpaid  另外會扣掉工時的區間 (班別明確的午休);沒有 = []
+ * @returns 分鐘 (打卡有秒數時可能帶小數,由呼叫端一起四捨五入)
  */
 export function offDayBreakDeduction(
   worked: { start: number; end: number }[],
   unpaid: { start: number; end: number }[],
   rule: { everyMinutes: number; breakMinutes: number },
 ): number {
+  const every = rule.everyMinutes * MS_PER_MIN;
+  const rest = rule.breakMinutes * MS_PER_MIN;
+  if (every <= 0 || rest <= 0) return 0;
   // 在班區間 − 午休 = 真正算工時的區間。
   let segs = worked.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start);
   for (const u of unpaid) {
@@ -303,26 +309,41 @@ export function offDayBreakDeduction(
       ].filter((x) => x.end > x.start);
     });
   }
-  let total = 0;
-  let run = 0; // 這一段連續在班的分鐘 (不含短空檔)
-  let shortGaps = 0; // 這一段裡不足 breakMinutes 的空檔合計
-  const flush = () => {
-    let need = 0;
-    for (let left = run; left >= rule.everyMinutes; left -= rule.everyMinutes + rule.breakMinutes) need += rule.breakMinutes;
-    total += Math.max(0, need - shortGaps);
-    run = 0;
-    shortGaps = 0;
-  };
+  let total = 0; // 已扣
+  let run = 0; // 上次休息後連續工作多久
+  let shortGaps = 0; // 這段連續工作裡的短空檔合計 (抵下一次休息)
+  let resting = 0; // 目前這次休息還要扣多久
+  let last = 0; // 最近一次休息已扣多久 (之後真的休息了就退回)
   segs.forEach((s, i) => {
-    if (i > 0) {
-      const gap = (s.start - segs[i - 1].end) / MS_PER_MIN;
-      if (gap >= rule.breakMinutes) flush();
-      else shortGaps += Math.max(0, gap);
+    const gap = i > 0 ? Math.max(0, s.start - segs[i - 1].end) : 0;
+    if (gap >= rest) {
+      total -= last;
+      run = shortGaps = resting = last = 0;
+    } else if (resting > 0) {
+      resting = Math.max(0, resting - gap);
+    } else {
+      shortGaps += gap;
     }
-    run += (s.end - s.start) / MS_PER_MIN;
+    let left = s.end - s.start;
+    while (left > 0) {
+      if (resting > 0) {
+        const t = Math.min(left, resting);
+        resting -= t;
+        last += t;
+        total += t;
+        left -= t;
+        continue;
+      }
+      const t = Math.min(left, every - run);
+      run += t;
+      left -= t;
+      if (run >= every && left > 0) {
+        resting = Math.max(0, rest - shortGaps);
+        run = shortGaps = last = 0;
+      }
+    }
   });
-  flush();
-  return Math.round(total);
+  return total / MS_PER_MIN;
 }
 
 /**
@@ -436,28 +457,31 @@ export function computeAttendanceDay(
   }
   const workedBeforeOffDayBreak = Math.max(0, Math.round(grossMinutes - breakDeduct));
 
-  // 假日出勤每連續滿 4 小時休息 30 分 (attendance.offDayBreak,預設 2027-01-01 起;之前的日期 rule = null,算式不變)。
-  // 只看例假／休息日／國定假日:特休出勤 (ptoWork 的工作日) 有班別午休,不套。已扣過的不重複:明確的午休當作空檔;
+  // 假日出勤連續工作滿 4 小時後休息 30 分 (attendance.offDayBreak,預設 2027-01-01 起;之前的日期 rule = null,算式不變)。
+  // 只看例假／休息日／國定假日:特休出勤 (ptoWork 的工作日) 有班別午休,不套。已扣過的不重複:明確的午休「真的有扣」才當作空檔
+  // (時薪制 full_span_only 沒跨過整段午休就沒扣午休,那段是工時,照樣計入連續工作);
   // 舊推算午休 (固定扣 breakMinutes、沒有位置) 與晚餐 (在加班管線扣) 直接抵掉。
   // 國定假日「做 1 給 8」的保底在 applyOvertimePipeline (扣完之後) 套,加發一日工資不受影響。
   const offDayRule = ctx.dayType === "workday" ? null : resolveOffDayBreak(rules, ctx.date);
   let offDayBreakMinutes = 0;
+  let workedMinutes = workedBeforeOffDayBreak;
   if (offDayRule) {
     const required = Math.max(
       0,
-      offDayBreakDeduction(workIntervals, explicitLunch && lunchIv ? [lunchIv] : [], offDayRule) -
+      offDayBreakDeduction(workIntervals, explicitLunch && lunchIv && breakDeduct > 0 ? [lunchIv] : [], offDayRule) -
         (explicitLunch ? 0 : breakDeduct),
     );
     const regular = ctx.regularMinutes != null && ctx.regularMinutes >= 0 ? Math.round(ctx.regularMinutes) : rules.payroll.dailyRegularHours * 60;
     const mealOf = (worked: number) =>
       overtimeMealDeductionMinutes(worked, rules, ctx.dayType, regular, { dinnerTaken: ctx.dinnerTaken, ptoWork: ctx.ptoWork });
     const meal = mealOf(workedBeforeOffDayBreak);
-    offDayBreakMinutes = Math.max(0, required - meal);
+    // 先不取整:打卡有秒數時,工時與扣除各自四捨五入會差 1 分,晚走幾秒反而少 1 分。
+    const workedAfter = (deduct: number) => Math.max(0, Math.round(grossMinutes - breakDeduct - deduct));
+    workedMinutes = workedAfter(Math.max(0, required - meal));
     // 先扣休息會讓延長工時掉到晚餐門檻以下、晚餐就不扣了 → 改由休息全額扣 (兩者合計仍是應休的分鐘)。
-    if (offDayBreakMinutes > 0 && mealOf(workedBeforeOffDayBreak - offDayBreakMinutes) < meal) offDayBreakMinutes = required;
-    offDayBreakMinutes = Math.min(offDayBreakMinutes, workedBeforeOffDayBreak);
+    if (required > meal && mealOf(workedMinutes) < meal) workedMinutes = workedAfter(required);
+    offDayBreakMinutes = workedBeforeOffDayBreak - workedMinutes;
   }
-  const workedMinutes = workedBeforeOffDayBreak - offDayBreakMinutes;
 
   // 遲到/早退「免計」的時段:已核准請假,加上午休——明確的午休一律免計;舊推算的
   // 午休只在它跟某段請假相接 (或重疊) 時才用,銜接「請假 → 午休 → 到班」;沒有相接的

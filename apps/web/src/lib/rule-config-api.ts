@@ -109,7 +109,7 @@ export interface RuleConfigAttendance {
   hourlyLunchDeductMode?: "overlap" | "full_span_only";
   /** true＝彈性上班 08:00 前的打卡照實計入工時（午休照扣）；省略＝false。 */
   hourlyIgnoreFlexStartCutoff?: boolean;
-  /** 休息日／例假／國定假日每連續滿 N 分扣休息（2026-12-24）；省略＝240／30、2027-01-01 起；null＝關閉。 */
+  /** 休息日／例假／國定假日連續工作滿 N 分後扣休息（只扣超過的部分）（2026-12-24）；省略＝240／30、2027-01-01 起；null＝關閉。 */
   offDayBreak?: { everyMinutes: number; breakMinutes: number; effectiveFrom: string } | null;
 }
 

@@ -7,6 +7,8 @@
  * 所有查詢都可能超過 PostgREST max-rows（1000）→ selectAllPages 分頁讀全（穩定排序含 id）。
  * 月報不看 requirePreApproval 開關：它是給 HR 看的事實清單，哪個月都能查。
  */
+import type { AttendanceDay } from "@hr/rules"
+import { isMissingTableError } from "../lib/schema-compat.js"
 import { chunk, selectAllPages } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -14,6 +16,7 @@ import { addDaysKey, dayWindowUtc, monthRangeKeys, type DateKey } from "../lib/t
 import { derivePunchFacts } from "./attendance-sheets.js"
 import {
   approvedOtDatesFor,
+  excludeUnapprovedOvertime,
   buildUnapprovedOvertimeRows,
   unapprovedOtMinutesOf,
   type ApprovedOtSpan,
@@ -132,4 +135,71 @@ export async function loadUnapprovedOvertimeDates(tenantId: string, period: stri
   const wanted = new Set(employeeIds)
   const { rows } = await loadUnapprovedOvertimeReport(tenantId, period, employeeIds)
   return new Map(rows.filter((r) => wanted.has(r.employeeId)).map((r) => [r.employeeId, new Map(r.days.map((d) => [d.workDate, d.minutes]))]))
+}
+
+/** HR 在月表人工覆寫過加班的日子（員工 → 日期 → 覆寫分鐘）。「未核准不計入」把覆寫視為已確認。 */
+async function loadOvertimeOverrides(tenantId: string, period: string, employeeIds: string[]): Promise<Map<string, Map<DateKey, number>>> {
+  const out = new Map<string, Map<DateKey, number>>()
+  for (const ids of chunk(employeeIds)) {
+    const { data: sheets, error } = await supabaseAdmin
+      .from("attendance_sheets")
+      .select("id, employee_id")
+      .eq("tenant_id", tenantId)
+      .eq("period", period)
+      .in("employee_id", ids)
+    if (error) {
+      if (isMissingTableError(error)) return out
+      throw new Error(`overtime overrides (attendance_sheets): ${error.message}`)
+    }
+    const empBySheet = new Map(((sheets ?? []) as Array<{ id: string; employee_id: string }>).map((s) => [s.id, s.employee_id]))
+    if (empBySheet.size === 0) continue
+    const rows = await selectAllPages<{ sheet_id: string; work_date: string; overtime_minutes_override: number }>(
+      (from, to) =>
+        supabaseAdmin
+          .from("attendance_sheet_days")
+          .select("id, sheet_id, work_date, overtime_minutes_override")
+          .eq("tenant_id", tenantId)
+          .in("sheet_id", [...empBySheet.keys()])
+          .not("overtime_minutes_override", "is", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "overtime overrides (attendance_sheet_days)",
+    )
+    for (const r of rows) {
+      const emp = empBySheet.get(r.sheet_id)!
+      out.set(emp, (out.get(emp) ?? new Map<DateKey, number>()).set(r.work_date, r.overtime_minutes_override))
+    }
+  }
+  return out
+}
+
+/**
+ * 薪資執行用（沒有核准月表快照的人）：套規則「未核准不計入」，與月表試算（attendance-sheets.composeLiveView）同一口徑——
+ * HR 覆寫過加班的日子照覆寫分鐘計；其餘沒有核准加班單的日子排除。呼叫端只在規則開啟時才呼叫。
+ */
+export async function applyUnapprovedOvertimePolicy(
+  tenantId: string,
+  period: string,
+  employeeIds: string[],
+  daysByEmployee: Map<string, AttendanceDay[]>,
+): Promise<void> {
+  if (employeeIds.length === 0) return
+  const [excluded, overrides] = await Promise.all([
+    loadUnapprovedOvertimeDates(tenantId, period, employeeIds),
+    loadOvertimeOverrides(tenantId, period, employeeIds),
+  ])
+  for (const id of employeeIds) {
+    const days = daysByEmployee.get(id)
+    if (!days) continue
+    const off = excluded.get(id)
+    const over = overrides.get(id)
+    daysByEmployee.set(
+      id,
+      days.map((d) => {
+        const override = over?.get(d.date)
+        if (override !== undefined) return { ...d, overtimeMinutes: override, overtimeMinutesComputed: d.overtimeMinutes }
+        return off?.has(d.date) ? excludeUnapprovedOvertime(d) : d
+      }),
+    )
+  }
 }
