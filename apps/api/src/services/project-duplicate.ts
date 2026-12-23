@@ -1,8 +1,13 @@
 import { loadRosterNameKeyIndex, rosterMatchesOf } from "./roster-name-keys.js"
+import { isReplacedLocked } from "./project-lock.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { writeAuditLog } from "./audit.js"
-import { recomputeBillings } from "./billing-store.js"
+import { contractTotal, loadBillings, recomputeBillings, type BillingRow } from "./billing-store.js"
+import { effectiveBillingAmount } from "./project-money.js"
+import { isAdvanceBillingKind } from "./billing-shares.js"
+import { isInvoicedBilling } from "./invoiced-guard.js"
+import { isTerminal } from "./project-status.js"
 import {
   isUniqueViolation,
   nextDuplicateCode,
@@ -27,7 +32,8 @@ import {
  *      帶著業主／現場／工程師／期程結構／副委託結構／成員分潤比例過去；
  *   2. 新案依 `amount` **新建一筆合約**（change → change_order、addition → contract），
  *      不複製原案的任何合約——分母以新案自己的合約為準；
- *   3. 原案 `archived_at=now()`＋`archive_reason='已由 {新 code} 取代：{理由}'`，
+ *   3. 原案 `status=closed`（2026-12-10 會議：舊階段同步標示結案；已是結案／解約的不覆寫）＋
+ *      `archived_at=now()`＋`archive_reason='已由 {新 code} 取代：{理由}'`，
  *      年度總表／未收款／應付／總覽都已排除封存案，所以不會重複採計，
  *      但原案還在（`?includeArchived=1`、變更歷史都查得到）。
  *
@@ -133,7 +139,7 @@ export type DuplicateProjectResult =
 
 // ⚠️ 單一字串常值，不可用 + 相接——supabase-js 從字串常值推列型別。
 const SOURCE_COLS =
-  "id, name, code, fiscal_year, description, status, archived_at, starts_on, ends_on, dept_id, lead_emp_id, share_mode, client_id, parent_project_id, kind, reserved_at, site_address, site_area_m2, design_scope, invoice_type, payment_method, closing_day, payment_day, engineers, company_id, project_no"
+  "id, name, code, fiscal_year, description, status, archived_at, starts_on, ends_on, dept_id, lead_emp_id, share_mode, client_id, parent_project_id, kind, reserved_at, site_address, site_area_m2, design_scope, invoice_type, payment_method, closing_day, payment_day, engineers, company_id, project_no, status_reason, status_effective_on, status_changed_at"
 
 type SourceRow = {
   id: string
@@ -164,6 +170,9 @@ type SourceRow = {
   company_id: string | null
   /** 合約編號（自由輸入，migration 0117）。 */
   project_no?: string | null
+  status_reason?: string | null
+  status_effective_on?: string | null
+  status_changed_at?: string | null
 }
 
 const KIND_LABEL: Record<DuplicateKind, string> = { change: "追加減", addition: "加做" }
@@ -175,6 +184,9 @@ export function duplicateName(sourceName: string, kind: DuplicateKind, n: number
   const base = sourceName.replace(DUP_SUFFIX_RE, "").trimEnd()
   return `${base}（${KIND_LABEL[kind]} ${n}）`
 }
+
+/** 封存原案那筆稽核的 context；soft_delete_project（sql/0087 起）也用這個字串比對，不可改。 */
+export const DUPLICATE_ARCHIVE_CONTEXT = "POST /projects/:id/duplicate (archive original)"
 
 export function archiveReasonFor(newCode: string, reason: string): string {
   return `已由 ${newCode} 取代：${reason}`
@@ -536,6 +548,14 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
     }
     // 已封存就不覆寫時點——重複封存不該把原本的封存日洗掉（同 project-status.ts）。
     if (!source.archived_at) patch.archived_at = nowIso
+    // 舊階段同步標示結案；本來就已結案／解約的保留原本的收場與日期。
+    if (!isTerminal(source.status)) {
+      patch.status = "closed"
+      patch.status_reason = archiveReasonFor(inserted.code, reason)
+      patch.status_effective_on = input.openedOn
+      patch.status_changed_at = nowIso
+      patch.status_changed_by_emp_id = actorEmpId
+    }
     const { error } = await supabaseAdmin
       .from("projects")
       .update(patch)
@@ -548,10 +568,17 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
       tableName: "projects",
       recordId: source.id,
       action: "UPDATE",
-      oldRow: { archived_at: source.archived_at },
+      // 刪除新階段時要靠這一筆把原案的案情還原（project-delete.ts restoreReplacedStatus）。
+      oldRow: {
+        archived_at: source.archived_at,
+        status: source.status,
+        status_reason: source.status_reason ?? null,
+        status_effective_on: source.status_effective_on ?? null,
+        status_changed_at: source.status_changed_at ?? null,
+      },
       newRow: { ...patch, replaced_by: newId },
       actorEmpId,
-      context: "POST /projects/:id/duplicate (archive original)",
+      context: DUPLICATE_ARCHIVE_CONTEXT,
     })
   }
 
@@ -571,11 +598,46 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
 }
 
 /* ──────────────────────────────────────────────────────────────────
+ * 新階段合約金額的預帶值＝原合約 − 已請款（2026-12-10 會議）
+ * ────────────────────────────────────────────────────────────────── */
+
+export type DuplicateDefaults = {
+  /** 原案合約總額（未稅，含追加減；沒有合約取最新報價單）；都沒有 → null。 */
+  contractTotal: number | null
+  /** 已請款合計（未稅）：已請款取請款金額；只先開票、還沒請款的取該期有效金額。不含技師公會代墊。 */
+  claimedTotal: number
+  /** 預帶金額＝合約總額 − 已請款（最小 0）；沒有合約總額 → null（不預帶）。 */
+  suggestedAmount: number | null
+}
+
+/**
+ * 「已請款」的口徑與舊階段鎖定後還能入帳的期款一致（已請款或已開票，見 routes/billings.ts）——
+ * 舊階段收得到的錢＋新階段的合約＝原合約，兩邊不重疊。
+ */
+export function claimedTotalOf(rows: readonly BillingRow[]): number {
+  const cents = rows
+    .filter((r) => !isAdvanceBillingKind(r.kind ?? "installment"))
+    .filter((r) => !!r.billed_on || isInvoicedBilling(r))
+    .reduce((sum, r) => sum + Math.round((effectiveBillingAmount(r) ?? 0) * 100), 0)
+  return cents / 100
+}
+
+export async function loadDuplicateDefaults(tenantId: string, projectId: string): Promise<DuplicateDefaults> {
+  const [{ total }, rows] = await Promise.all([contractTotal(tenantId, projectId), loadBillings(tenantId, projectId)])
+  const claimedTotal = claimedTotalOf(rows)
+  return {
+    contractTotal: total,
+    claimedTotal,
+    suggestedAmount: total === null ? null : Math.max(0, Math.round((total - claimedTotal) * 100) / 100),
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────────
  * 變更歷史：根案＋所有同源後代
  * ────────────────────────────────────────────────────────────────── */
 
 const LINEAGE_COLS =
-  "id, name, code, kind, status, parent_project_id, opened_on, archived_at, archive_reason, created_at"
+  "id, name, code, kind, status, parent_project_id, opened_on, archived_at, archive_reason, created_at, replaced_by_project_id"
 
 type LineageRow = {
   id: string
@@ -588,6 +650,7 @@ type LineageRow = {
   archived_at: string | null
   archive_reason: string | null
   created_at: string
+  replaced_by_project_id?: string | null
 }
 
 export type LineageEntry = {
@@ -603,6 +666,8 @@ export type LineageEntry = {
   /** 合約總額（我方承攬的合約＋追加減，未稅）；非 finance 或沒合約時 null。 */
   contractTotal: number | null
   createdAt: string
+  /** 已被新階段取代並封存（services/project-lock.ts）。 */
+  locked: boolean
 }
 
 export type Lineage = {
@@ -691,6 +756,7 @@ export async function loadLineage(
       archiveReason: r.archive_reason,
       contractTotal: opts.finance ? (totals.get(r.id) ?? null) : null,
       createdAt: r.created_at,
+      locked: isReplacedLocked(r),
     }))
 
   return { rootId: root.id, projects }

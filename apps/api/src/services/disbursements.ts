@@ -40,7 +40,8 @@ import { writeAuditLog, writeAuditLogStrict } from "./audit.js"
 import { firstNewlyPickedInactive } from "./company-lifecycle.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { isHrRole } from "../middleware/scope.js"
-import { composeAccountSnapshot, holderSegment, maskBankAccount, normalizeAccountNumber, splitAccountSnapshot, vendorHasPendingBankChange, vendorsWithPendingBankChange } from "./vendor-bank-change.js"
+import { composeAccountSnapshot, holderSegment, maskBankAccount, normalizeAccountNumber, splitAccountSnapshot, bankChangeBlocks, pendingBankChanges } from "./vendor-bank-change.js"
+import { VENDOR_BANK_ACCOUNTS_MIGRATION, activeExtraAccountHolders, disbursementsHaveVendorBankAccount, loadVendorBankAccount, vendorBankAccountsReady, type VendorBankAccountRow } from "./vendor-bank-accounts.js"
 
 /**
  * 放款專區——匯款紀錄（disbursements）× 分攤（disbursement_allocations）×
@@ -128,8 +129,10 @@ export function disbursementsHaveApproval(): Promise<boolean> {
 /** 讀 disbursements 時要帶的欄位（已套用簽核欄位就一起帶回來）。 */
 export async function disbursementCols(): Promise<string> {
   const split = (await disbursementsHaveSplitAccount()) ? ", payee_bank_account_number, payee_account_holder" : ""
-  if (!(await disbursementsHaveApproval())) return DISBURSEMENT_COLS + split
-  return ((await disbursementsHaveEditors()) ? DISBURSEMENT_COLS_APPROVAL_EDITORS : DISBURSEMENT_COLS_APPROVAL) + split
+  const account = (await disbursementsHaveVendorBankAccount()) ? ", vendor_bank_account_id, vendor_bank_account_label" : ""
+  const extra = split + account
+  if (!(await disbursementsHaveApproval())) return DISBURSEMENT_COLS + extra
+  return ((await disbursementsHaveEditors()) ? DISBURSEMENT_COLS_APPROVAL_EDITORS : DISBURSEMENT_COLS_APPROVAL) + extra
 }
 /**
  * 條件寫入時釘住「讀到的收款對象」（驗收 2026-11-17 TOCTOU）：payee_kind、vendor_id、帳戶快照與分欄都要仍是讀到的值，
@@ -138,7 +141,7 @@ export async function disbursementCols(): Promise<string> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function pinPayee<Q extends { eq: (c: string, v: any) => Q; is: (c: string, v: null) => Q }>(
   q: Q,
-  current: Pick<DisbursementRow, "payee_kind" | "vendor_id" | "payee_bank_account" | "payee_bank_account_number" | "payee_account_holder">,
+  current: Pick<DisbursementRow, "payee_kind" | "vendor_id" | "payee_bank_account" | "payee_bank_account_number" | "payee_account_holder" | "vendor_bank_account_id">,
   splitAvailable: boolean,
 ): Q {
   // ⚠️ 必須是同步函式：查詢建構器是 thenable，async 函式回傳它會被 await 直接執行。
@@ -150,6 +153,8 @@ export function pinPayee<Q extends { eq: (c: string, v: any) => Q; is: (c: strin
     out = eqOrNull(out, "payee_bank_account_number", current.payee_bank_account_number ?? null)
     out = eqOrNull(out, "payee_account_holder", current.payee_account_holder ?? null)
   }
+  // 0127：讀到的列有這欄（已套用）才釘。
+  if (current.vendor_bank_account_id !== undefined) out = eqOrNull(out, "vendor_bank_account_id", current.vendor_bank_account_id)
   return out
 }
 
@@ -180,6 +185,9 @@ export type DisbursementRow = {
   /** 0106：收款帳號（只含數字）與戶名分欄；欄位未套用或舊單為 undefined／null（改讀 payee_bank_account 快照）。 */
   payee_bank_account_number?: string | null
   payee_account_holder?: string | null
+  /** 0127：選用的廠商額外帳號與當時標籤；NULL＝主要帳戶，欄位未套用為 undefined。 */
+  vendor_bank_account_id?: string | null
+  vendor_bank_account_label?: string | null
   paying_company_id: string
   paying_company_name: string | null
   paying_bank_account: string | null
@@ -259,6 +267,11 @@ type VendorLite = {
 }
 const VENDOR_LITE_COLS = "id, name, bank_name, bank_code, bank_account, account_holder, deleted_at"
 
+/** 選了額外帳號：帳戶四欄換成該帳號，之後的戶名比對、帳戶比對與快照沿用同一套規則。 */
+function vendorWithAccount<T extends VendorLite>(v: T, a: VendorBankAccountRow): T {
+  return { ...v, bank_name: a.bank_name, bank_code: a.bank_code, bank_account: a.bank_account, account_holder: a.account_holder }
+}
+
 /* ──────────────────────────────────────────────────────────────────
  * 錯誤
  * ────────────────────────────────────────────────────────────────── */
@@ -291,6 +304,8 @@ export type AllocationInput = {
 export type DisbursementInput = {
   payeeKind: PayeeKind
   vendorId?: string | null
+  /** 0127：選用的廠商額外帳號 id（須為該廠商名下、已確認）；null／省略＝主要帳戶。 */
+  vendorBankAccountId?: string | null
   payeeName?: string | null
   payeeBankName?: string | null
   payeeBankAccount?: string | null
@@ -581,6 +596,9 @@ export type SerializedDisbursement = {
   status: DisbursementStatus
   payeeKind: PayeeKind
   vendorId: string | null
+  /** 0127：選用的廠商額外帳號與開單時的標籤；null＝主要帳戶。 */
+  vendorBankAccountId?: string | null
+  vendorBankAccountLabel?: string | null
   payeeName: string
   payeeBankName: string | null
   payeeBankAccount: string | null
@@ -731,6 +749,8 @@ export function serializeDisbursement(
     status: d.status,
     payeeKind: d.payee_kind,
     vendorId: d.vendor_id,
+    vendorBankAccountId: d.vendor_bank_account_id ?? null,
+    vendorBankAccountLabel: d.vendor_bank_account_label ?? null,
     payeeName: d.payee_name,
     payeeBankName: d.payee_bank_name,
     payeeBankAccount: d.payee_bank_account,
@@ -1015,12 +1035,26 @@ async function attachVendorBankStatus(tenantId: string, items: SerializedDisburs
       const latest = [r.bank_changed_at, verifiedAtByPerson].filter((v): v is string => !!v).sort().pop()
       if (latest && Date.parse(latest) >= cutoff) changedAt.set(key, latest)
     }
-    const pending = await vendorsWithPendingBankChange(tenantId, vendorIds)
+    const pending = await pendingBankChanges(tenantId, vendorIds)
+    // 0127：選了額外帳號的單，狀態看那個帳號，不看主要帳戶。
+    const accountIds = [...new Set(items.map((d) => d.vendorBankAccountId).filter((v): v is string => !!v))]
+    const accounts = accountIds.length > 0
+      ? await batch<{ id: string; account_holder: string | null; disabled_at: string | null; bank_changed_at: string | null; bank_verified_at: string | null }>(
+          "vendor_bank_accounts", "id, account_holder, disabled_at, bank_changed_at, bank_verified_at", tenantId, accountIds, "id", false,
+        )
+      : []
+    const accountById = new Map(accounts.map((a) => [a.id.toLowerCase(), a]))
     for (const d of items) {
       if (d.payeeKind !== "vendor" || !d.vendorId) continue
       const key = d.vendorId.toLowerCase()
+      d.vendorBankChangePending = bankChangeBlocks(pending.get(key), d.vendorBankAccountId)
+      if (d.vendorBankAccountId) {
+        const account = accountById.get(d.vendorBankAccountId.toLowerCase())
+        d.payeeBankChangedAt = account?.bank_changed_at && Date.parse(account.bank_changed_at) >= cutoff ? account.bank_changed_at : null
+        d.vendorBankVerified = !!account?.bank_verified_at && !account.disabled_at
+        continue
+      }
       d.payeeBankChangedAt = changedAt.get(key) ?? null
-      d.vendorBankChangePending = pending.has(key)
       if (verified.has(key)) d.vendorBankVerified = verified.get(key)
       const holder = holders.get(key)
       // 有分欄的單：戶名與末 4 碼直接用分欄（不再解析快照）。
@@ -1795,8 +1829,10 @@ export { payeeNameKey } from "../lib/payee-name.js"
 
 type RosterLite = { id: string; name: string | null; short_name?: string | null; account_holder: string | null }
 
+const uniqueById = <T extends { id: string }>(rows: readonly T[]): T[] => [...new Map(rows.map((v) => [v.id, v] as const)).values()]
+
 async function loadRosterForPayee(tenantId: string, label: string): Promise<RosterLite[]> {
-  return selectAllPages<RosterLite>(
+  const roster = await selectAllPages<RosterLite>(
     (from, to) =>
       supabaseAdmin
         .from("vendors")
@@ -1807,6 +1843,13 @@ async function loadRosterForPayee(tenantId: string, label: string): Promise<Rost
         .range(from, to),
     label,
   )
+  // 0127：額外帳號的戶名也比對（同一家多列一個戶名；相近清單在 uniqueById 去重）。
+  const byId = new Map(roster.map((v) => [v.id, v]))
+  const extras = (await activeExtraAccountHolders(tenantId)).flatMap((a) => {
+    const vendor = byId.get(a.vendor_id)
+    return vendor && vendor.account_holder !== a.account_holder ? [{ ...vendor, account_holder: a.account_holder }] : []
+  })
+  return [...roster, ...extras]
 }
 
 /** 第八輪：「其他」收款名稱與名冊廠商相近（已說明為不同公司）的命中資訊。 */
@@ -1833,7 +1876,9 @@ export async function assertPayeeNotRegisteredVendor(
 ): Promise<PayeeSimilarHit | null> {
   if (!exactNameKey(payeeName)) return null
   const vendors = (await loadRosterForPayee(tenantId, "assertPayeeNotRegisteredVendor")).filter((v) => (v.name ?? "").trim() !== "")
-  const { exact, similar } = rosterKeyMatches(buildRosterKeyIndex(vendors), payeeName)
+  const matches = rosterKeyMatches(buildRosterKeyIndex(vendors), payeeName)
+  const exact = matches.exact
+  const similar = uniqueById(matches.similar)
   if (exact.length > 0) {
     const hit = exact[0]!
     const matchedVendorName = hit.name ?? ""
@@ -1970,7 +2015,7 @@ export async function payeeSimilarWarnings(
     for (const r of others) {
       const c = confirmed.get(r.id)
       // 第九輪 E：以「目前」名冊的相近名單為準，標出說明紀錄沒涵蓋的廠商（說明後名冊才新增／改名而相近）。
-      const similar = rosterKeyMatches(index, r.payee_name).similar
+      const similar = uniqueById(rosterKeyMatches(index, r.payee_name).similar)
       if (c) {
         const by = (c.actor && actorNames.get(c.actor)) || "（未知）"
         const coveredIds = new Set(c.ids)
@@ -2125,11 +2170,12 @@ function bankNameSnapshotMatchesVendor(v: VendorLite, snapshot: string | null | 
  */
 export async function assertPayeeBankStillMatchesVendor(
   tenantId: string,
-  current: Pick<DisbursementRow, "payee_kind" | "vendor_id" | "payee_bank_account" | "payee_bank_code" | "payee_bank_name" | "payee_bank_account_number" | "payee_account_holder"> & { method?: DisbursementMethod | null },
+  current: Pick<DisbursementRow, "payee_kind" | "vendor_id" | "payee_bank_account" | "payee_bank_code" | "payee_bank_name" | "payee_bank_account_number" | "payee_account_holder" | "vendor_bank_account_id"> & { method?: DisbursementMethod | null },
 ): Promise<void> {
   if (current.payee_kind !== "vendor" || !current.vendor_id) return
   // 2026-11-17 雙人覆核：廠商帳戶變更待覆核期間，這家廠商的單不能送審／核准／付款（避免覆核期間把錢匯出去）。
-  if (await vendorHasPendingBankChange(tenantId, current.vendor_id)) {
+  const pendingChange = (await pendingBankChanges(tenantId, [current.vendor_id])).get(current.vendor_id.toLowerCase())
+  if (bankChangeBlocks(pendingChange, current.vendor_bank_account_id)) {
     throw new DisbursementError(409, "vendor_bank_change_pending", {
       message: "此廠商的收款帳戶變更正在等待覆核，覆核完成前不能送審、核准或付款",
     })
@@ -2143,7 +2189,17 @@ export async function assertPayeeBankStillMatchesVendor(
     .is("deleted_at", null) // 驗收 S3：已刪除的廠商不算（→ 下面 payee_bank_changed）
     .maybeSingle()
   if (error) throw new Error(`assertPayeeBankStillMatchesVendor: ${error.message}`)
-  const vendor = (data ?? null) as unknown as (VendorLite & { bank_verified_at?: string | null }) | null
+  let vendor = (data ?? null) as unknown as (VendorLite & { bank_verified_at?: string | null }) | null
+  // 0127：選了額外帳號 → 以該帳號（同租戶、同廠商）的現值與確認狀態比對；停用或找不到就不能付。
+  if (vendor && current.vendor_bank_account_id) {
+    const account = await loadVendorBankAccount(tenantId, vendor.id, current.vendor_bank_account_id)
+    if (!account || account.disabled_at) {
+      throw new DisbursementError(409, "vendor_bank_account_unavailable", {
+        message: "這張單選用的廠商帳號已停用，請編輯放款單改選其他帳號；已核准的單請先撤回簽核再編輯",
+      })
+    }
+    vendor = { ...vendorWithAccount(vendor, account), bank_verified_at: account.bank_verified_at }
+  }
   // 驗收 H1／H2（0104）：名冊帳戶要經第二人（老闆／platform_admin）確認過才能收款。PostgREST 對存在的欄位一定回該鍵（未確認＝null）；
   // 鍵不存在（undefined）只會是欄位尚未套用或測試假資料，視為未知、不擋（schema-compat 慣例）。
   // 驗收 F1：現金／支票付款、名冊與單上都沒有帳號 → 不需要帳戶，不檢查確認（轉帳仍一律要求已確認帳戶）。
@@ -2194,6 +2250,9 @@ type ResolvedHeader = {
   /** 0106 分欄（欄位未套用時寫入前剔除，見 headerRow）。 */
   payee_bank_account_number?: string | null
   payee_account_holder?: string | null
+  /** 0127（欄位未套用時寫入前剔除，見 headerRow）。 */
+  vendor_bank_account_id?: string | null
+  vendor_bank_account_label?: string | null
   paying_company_id: string
   paying_company_name: string | null
   paying_bank_account: string | null
@@ -2327,11 +2386,18 @@ function resolvePayeeAccount(
   })
 }
 
-/** 寫入用的單頭：0106 分欄未套用時剔除分欄鍵（schema-compat）。 */
+/** 寫入用的單頭：0106 分欄、0127 帳號選擇未套用時剔除對應鍵（schema-compat）。 */
 async function headerRow(header: ResolvedHeader): Promise<Record<string, unknown>> {
-  if (await disbursementsHaveSplitAccount()) return { ...header }
-  const { payee_bank_account_number: _n, payee_account_holder: _h, ...rest } = header
-  return rest
+  const row: Record<string, unknown> = { ...header }
+  if (!(await disbursementsHaveSplitAccount())) {
+    delete row.payee_bank_account_number
+    delete row.payee_account_holder
+  }
+  if (!(await disbursementsHaveVendorBankAccount())) {
+    delete row.vendor_bank_account_id
+    delete row.vendor_bank_account_label
+  }
+  return row
 }
 
 async function resolveHeader(
@@ -2346,6 +2412,8 @@ async function resolveHeader(
     storedSplit?: { number: string | null; holder: string | null }
     /** 這次有送／改到任一銀行欄位（未給＝看 input 有沒有送）：登錄廠商時三欄整組照名冊帶入。 */
     bankTouched?: boolean
+    /** 0127：DB 上這張單目前選的額外帳號；沒改選時不重驗停用／確認（草稿改備註不該被擋，送審時另有防線）。 */
+    storedVendorBankAccountId?: string | null
   } = {},
 ): Promise<ResolvedHeader> {
   let vendor: VendorLite | null = null
@@ -2361,6 +2429,20 @@ async function resolveHeader(
     if (error) throw new Error(`resolveHeader (vendor): ${error.message}`)
     if (!data) throw new DisbursementError(400, "invalid_vendor", { vendorId: input.vendorId })
     vendor = data as unknown as VendorLite
+  }
+  let bankAccount: VendorBankAccountRow | null = null
+  if (input.vendorBankAccountId) {
+    if (!vendor) throw new DisbursementError(400, "invalid_vendor_bank_account", { message: "只有登錄廠商可以選擇廠商帳號" })
+    if (!(await vendorBankAccountsReady())) throw new DisbursementError(409, VENDOR_BANK_ACCOUNTS_MIGRATION.error, { message: VENDOR_BANK_ACCOUNTS_MIGRATION.message })
+    bankAccount = await loadVendorBankAccount(tenantId, vendor.id, input.vendorBankAccountId)
+    const newlyPicked = input.vendorBankAccountId.toLowerCase() !== (opts.storedVendorBankAccountId ?? "").toLowerCase()
+    if (!bankAccount || (newlyPicked && bankAccount.disabled_at)) {
+      throw new DisbursementError(400, "invalid_vendor_bank_account", { message: "找不到這家廠商的這個收款帳號，或帳號已停用" })
+    }
+    if (newlyPicked && !bankAccount.bank_verified_at) {
+      throw new DisbursementError(409, "vendor_bank_unverified", { message: "這個收款帳號尚未經老闆／平台管理員 確認，不能選用" })
+    }
+    vendor = vendorWithAccount(vendor, bankAccount)
   }
   // R3 第五輪（2026-11-17）：戶名含不可見字元 → 400（PATCH 只在戶名／收款方有改時查，不回溯舊單）。
   // 第六輪 F2：拉丁字母混用西里爾／希臘字母也擋。
@@ -2417,6 +2499,8 @@ async function resolveHeader(
     payee_bank_account: account.snapshot,
     payee_bank_account_number: account.number,
     payee_account_holder: account.holder,
+    vendor_bank_account_id: bankAccount?.id ?? null,
+    vendor_bank_account_label: bankAccount?.label ?? null,
     payee_bank_code: input.payeeBankCode !== undefined ? (input.payeeBankCode ?? null) : vendor ? vendorBankDefault(vendor, "payeeBankCode") : null,
     paying_company_id: paying.id,
     paying_company_name: paying.name,
@@ -3261,6 +3345,7 @@ function headerToInput(d: DisbursementRow): Omit<DisbursementInput, "status" | "
   return {
     payeeKind: d.payee_kind,
     vendorId: d.vendor_id,
+    vendorBankAccountId: d.vendor_bank_account_id ?? null,
     payeeName: d.payee_name,
     payeeBankName: d.payee_bank_name,
     payeeBankAccount: d.payee_bank_account,
@@ -3385,6 +3470,11 @@ export async function updateDisbursement(
     const payeeChanged =
       (patch.payeeKind !== undefined && patch.payeeKind !== current.payee_kind) ||
       (patch.vendorId !== undefined && (patch.vendorId ?? null) !== (current.vendor_id ?? null))
+    // 0127：換廠商或改成「其他」而沒指定帳號 → 回到主要帳戶（不沿用原廠商的帳號 id）。
+    if (payeeChanged && patch.vendorBankAccountId === undefined) merged.vendorBankAccountId = null
+    const accountChanged = (merged.vendorBankAccountId ?? "").toLowerCase() !== (current.vendor_bank_account_id ?? "").toLowerCase()
+    // 改選帳號而沒另外送銀行欄位 → 不拿舊快照比對，整組照新帳號帶。
+    if (accountChanged) for (const f of PAYEE_BANK_FIELDS) if (patch[f] === undefined) delete merged[f]
     const payeeNameChanged = patch.payeeName !== undefined && normalize(patch.payeeName) !== normalize(current.payee_name)
     // 銀行欄位同理：換了收款方就驗有送的；沒換就只驗「這次真的改了值」的欄位（舊單整份表單回送原快照放行）。
     const storedBank: Record<PayeeBankField, string | null> = {
@@ -3393,7 +3483,7 @@ export async function updateDisbursement(
       payeeBankCode: current.payee_bank_code,
     }
     const bankFieldsToCheck = PAYEE_BANK_FIELDS.filter((f) =>
-      payeeChanged ? true : patch[f] !== undefined && normalize(patch[f]) !== normalize(storedBank[f]),
+      payeeChanged || accountChanged ? true : patch[f] !== undefined && normalize(patch[f]) !== normalize(storedBank[f]),
     )
     const header = await resolveHeader(
       tenantId,
@@ -3403,12 +3493,13 @@ export async function updateDisbursement(
         receiptIssuerCompanyId: current.receipt_issuer_company_id,
       },
       {
-        checkPayeeName: payeeChanged || payeeNameChanged,
+        checkPayeeName: payeeChanged || payeeNameChanged || accountChanged,
         checkBankFields: bankFieldsToCheck,
         // 改成「其他」時不沿用原廠商的分欄／快照（只送一欄時另一欄也不從原廠商帶）。
         storedBank: kindSwitchedToOther ? { ...storedBank, payeeBankAccount: null } : storedBank,
         storedSplit: kindSwitchedToOther ? { number: null, holder: null } : { number: current.payee_bank_account_number ?? null, holder: current.payee_account_holder ?? null },
-        bankTouched: payeeChanged || bankFieldsToCheck.length > 0,
+        bankTouched: payeeChanged || accountChanged || bankFieldsToCheck.length > 0,
+        storedVendorBankAccountId: current.vendor_bank_account_id ?? null,
       },
     )
     const storedAllocs = await loadAllocations(tenantId, [id])

@@ -1,3 +1,4 @@
+import { isReplacedLocked, REPLACED_LOCKED_BODY } from "../services/project-lock.js"
 import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
@@ -165,6 +166,19 @@ billingSharesRouter.put(
       }
       const current = (await loadBillingShares(ctx.tenantId, ctx.projectId)) ?? []
       const byId = new Map(current.map((b) => [b.billingId.toLowerCase(), b]))
+      // 舊階段鎖定：每期獎金的人、金額與上限不能再改；只能補發獎金日與說明（尾款入帳後照原本的分配進季獎金）。
+      if (isReplacedLocked(ctx.scope.project)) {
+        const changesShares =
+          parsed.data.capPct !== undefined ||
+          parsed.data.billings.some((b) => {
+            const saved = byId.get(b.billingId.toLowerCase())
+            return !!saved && paidBillingChanged(saved, { bonusPaidOn: saved.bonusPaidOn, bonusAmount: b.bonusAmount, shares: b.shares })
+          })
+        if (changesShares) {
+          res.status(409).json(REPLACED_LOCKED_BODY)
+          return
+        }
+      }
       const seen = new Set<string>()
       // 先全部驗完再寫：任何一期不合法就整批不寫。
       for (const item of parsed.data.billings) {

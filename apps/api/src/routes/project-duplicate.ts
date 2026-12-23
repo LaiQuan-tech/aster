@@ -12,6 +12,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
 import {
   duplicateProject,
+  loadDuplicateDefaults,
   loadLineage,
   DUPLICATE_KINDS,
   DEFAULT_COPY_OPTIONS,
@@ -274,6 +275,35 @@ projectDuplicateRouter.post(
                   : `副委託「${w.vendorName}」與 ${w.candidates} 家名冊廠商同名，未自動綁定；請到新案副委託在下拉選擇正確的名冊廠商`,
         })),
       })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ── GET /projects/:id/duplicate-defaults — 新階段合約金額的預帶值（原合約 − 已請款） ──
+projectDuplicateRouter.get(
+  "/projects/:id/duplicate-defaults",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    try {
+      const scope = await loadProjectScope(tenantId, userId, req.params.id as string)
+      if (!scope.ok) {
+        res.status(scope.status).json({ error: scope.error })
+        return
+      }
+      if (!scope.finance) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      res.status(200).json(await loadDuplicateDefaults(tenantId, scope.project.id))
     } catch (err) {
       next(err)
     }

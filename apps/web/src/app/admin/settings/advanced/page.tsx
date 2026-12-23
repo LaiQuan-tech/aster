@@ -31,6 +31,7 @@ import { accountsFeatureOf } from "@/lib/auth-api";
 import { getBrandingCached, invalidateBranding } from "@/lib/ess-state";
 import { PeriodUnlockCard } from "./_components/PeriodUnlockCard";
 import { RoleShareStartCard } from "./_components/RoleShareStartCard";
+import { TechnicianDisciplinesCard } from "./_components/TechnicianDisciplinesCard";
 import {
   ACCOUNTANT_DEFAULT_NAV,
   ADMIN_MODULES,
@@ -315,6 +316,7 @@ export default function AdvancedFeaturesPage() {
       <PeriodUnlockCard />
 
       <RoleShareStartCard />
+      <TechnicianDisciplinesCard />
     </>
   );
 }

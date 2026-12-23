@@ -1,3 +1,4 @@
+import { rejectIfLocked } from "../services/project-lock.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
@@ -309,6 +310,7 @@ contractsRouter.put(
       const scope = await loadProjectScope(tenantId, userId, req.params.id as string)
       if (!scope.ok) return res.status(scope.status).json({ error: scope.error })
       if (!scope.finance) return res.status(403).json({ error: "forbidden" })
+      if (rejectIfLocked(res, scope.project)) return
       // 已開票期別守門：主合約金額變了，分母跟著變。
       const projectId = req.params.id as string
       const existingMain = await loadMainContract(tenantId, projectId)
@@ -371,6 +373,7 @@ contractsRouter.post(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       const b = parsed.data
       // 合約內容欄位只有 canSeeContractDocs 的人能寫（會計與部門主管有 finance、能建合約列，
       // 但帶內容欄位進來 → 403；看不到的欄位也不讓他們寫）。
@@ -524,6 +527,12 @@ contractsRouter.patch(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      // 舊階段鎖定：金額、我方角色、簽訂日（換掉最新報價單）都會改變合約總額；貼花與備註不影響，仍可改。
+      const locksAmount =
+        (parsed.data.amount !== undefined && parsed.data.amount !== num(row.amount)) ||
+        (parsed.data.ourRole !== undefined && parsed.data.ourRole !== row.our_role) ||
+        (parsed.data.signedOn !== undefined && parsed.data.signedOn !== row.signed_on)
+      if (locksAmount && rejectIfLocked(res, scope.project)) return
       if (row.is_primary) {
         // 主合約的金額／名稱等一律走 main-contract 端點（單一來源）；貼花欄位與「合約內容／說明」
         // 不影響金額，可在這裡改——內容欄位最該寫在主合約上，擋掉就沒地方寫了。
@@ -705,6 +714,7 @@ contractsRouter.delete(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       if (current.is_primary) {
         res.status(409).json({ error: "primary_contract_requires_main_endpoint" })
         return
@@ -808,6 +818,7 @@ contractsRouter.post(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       if (current.deleted_at) {
         res.status(409).json({ error: "already_deleted" })
         return

@@ -302,3 +302,21 @@ export function ExcludedArchivedList({ snapshot }: { snapshot: BonusRunSnapshot 
     </details>
   );
 }
+
+/** 條件都符合、只差入帳的每期款獎金：列出來讓人知道為什麼沒進本批，金額不計入合計。 */
+export function PendingBillingItems({ items }: { items: readonly BonusRunBillingItem[] | undefined }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="bonus-run-pending-billing">
+      <p className="font-medium">未入帳，暫不列入（{items.length} 列）</p>
+      <p className="mt-0.5 text-xs">這些期款在本季季末前還沒入帳；登錄入帳後重新計算就會列入。</p>
+      <ul className="mt-2 space-y-0.5 text-xs">
+        {items.map((i) => (
+          <li key={`${i.billingId}-${i.employeeId}`}>
+            {i.sourceLabel}：{i.employeeName ?? "—"} {fmtMoney(i.amount)} 元（發獎金日 {i.bonusPaidOn ?? "—"}）
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

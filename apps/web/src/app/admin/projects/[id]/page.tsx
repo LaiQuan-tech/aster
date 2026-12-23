@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { LockedBonusDatesCard, ReplacedStageBanner } from "./_sections/ReplacedStageLock";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -478,6 +479,8 @@ export default function AdminProjectDetailPage() {
         }}
       />
 
+      {project.locked && <ReplacedStageBanner replacedByProjectId={project.replacedByProjectId ?? null} />}
+
       {/* ① 專案申請單（版面照公司 Word 申請單；格子內直接編輯，只送有變的欄位） */}
       {versionError && <ErrorText>{versionError}</ErrorText>}
       {viewingVersion ? (
@@ -510,6 +513,7 @@ export default function AdminProjectDetailPage() {
         draft={sheetDraft}
         onDraftChange={setSheetDraft as Dispatch<SetStateAction<ApplicationSheetDraft>>}
         project={project}
+        readOnly={!!project.locked}
         canFinance={canFinance}
         showProfit={access.profit !== false}
         money={money}
@@ -530,6 +534,10 @@ export default function AdminProjectDetailPage() {
       />
       )}
 
+      {project.locked && billingShares && (
+        <LockedBonusDatesCard projectId={projectId} shares={billingShares} billings={schedule?.installments ?? []} load={load} />
+      )}
+
       {/* ② 申請單上沒有、系統要的設定：母案／部門／負責人／年度／預定起迄日 */}
       <ProjectSettingsCard
         project={project} depts={depts} emps={emps}
@@ -547,6 +555,7 @@ export default function AdminProjectDetailPage() {
         savingStatus={savingStatus} setSavingStatus={setSavingStatus}
         saveProjectField={saveProjectField}
         error={error} setError={setError} load={load}
+        canUnlock={shareMeta.canEditBonus}
       />
 
       {/* 合約與報價單（模組四第 3 條）：申請單「訂單」「銷售金額」的來源。文件類型決定課不課印花稅。 */}
@@ -590,6 +599,7 @@ export default function AdminProjectDetailPage() {
           receivedAmount={receivedAmount} setReceivedAmount={setReceivedAmount}
           error={error} setError={setError} load={load}
           money={money}
+          projectLocked={!!project.locked}
         />
       </div>
       )}
@@ -608,6 +618,7 @@ export default function AdminProjectDetailPage() {
             originalPayments={originalPayments} setOriginalPayments={setOriginalPayments}
             savingPayments={savingPayments} setSavingPayments={setSavingPayments}
             companies={companies}
+            projectLocked={!!project.locked}
             firmSupported={firmSupported}
             error={error} setError={setError} load={load}
           />
@@ -624,7 +635,7 @@ export default function AdminProjectDetailPage() {
           沒有分潤權限的人（會計）只看到唯讀成員名單（角色＋姓名）。 */}
       <BonusShareCard
         projectId={projectId} shareMode={project.shareMode} members={members} emps={emps}
-        canBonus={canBonus} canEditBonus={shareMeta.canEditBonus} bossConfigured={shareMeta.bossConfigured}
+        canBonus={canBonus} locked={!!project.locked} canEditBonus={shareMeta.canEditBonus && !project.locked} bossConfigured={shareMeta.bossConfigured}
         defaultSharePctByRole={shareMeta.defaults}
         // 合約額優先用估算服務的口徑（與獎金引擎同一個合約總額，含追加減）；沒有才退回金額卡。
         contractAmount={shareMeta.estimate?.contractTotal ?? money?.amountUntaxed ?? null}

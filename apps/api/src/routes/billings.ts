@@ -13,6 +13,9 @@ import {
   type BillingRow,
 } from "../services/billing-store.js"
 import { taipeiToday } from "../services/project-status.js"
+import { isReplacedLocked, rejectIfLocked } from "../services/project-lock.js"
+import { localDateKey } from "../lib/tz.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { loadProjectScope } from "../services/project-scope.js"
 import { BILLING_KINDS, computeSchedule, effectiveBillingAmount } from "../services/project-money.js"
 import { serializeBilling } from "../services/project-application-store.js"
@@ -149,6 +152,8 @@ type Warning =
   | "invoiced_before_billed"
   | "received_before_invoiced"
   | "received_before_billed"
+  /** 舊階段（已被新階段取代並封存）補登封存日（含）以前的入帳：不會自動進季獎金。 */
+  | "received_before_archive_no_bonus"
   /** PUT 期程後某期金額變小、已設定的每期獎金分潤合計超過它（只提示，不擋會計改金額；2026-11-11）。 */
   | { billingId: string; code: "shares_exceed_amount" }
   /** PUT 期程時這一期的更新／軟刪除寫入失敗（非 BS409）：其他期照存，前端保留該期草稿並提示重試。 */
@@ -234,7 +239,7 @@ async function loadBillingForWrite(tenantId: string, userId: string, billingId: 
   const scope = await loadProjectScope(tenantId, userId, row.project_id)
   if (!scope.ok) return scope
   if (!scope.finance) return { ok: false as const, status: 403, error: "forbidden" }
-  return { ok: true as const, row, self: scope.self }
+  return { ok: true as const, row, self: scope.self, project: scope.project }
 }
 
 /**
@@ -389,6 +394,7 @@ billingsRouter.put(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
 
       // id 一律轉小寫比對（UUID 大小寫不同仍是同一期；不轉的話大寫 id 會被當成「不在 payload」而軟刪除）。
       // 該期 % 沒填、只填金額時自動補理由（2026-12-03）；有填 % 又另指定金額仍要使用者填。
@@ -747,6 +753,8 @@ billingsRouter.post(
         return
       }
       let row = loaded.row
+      // 舊階段鎖定：還沒請的款屬於新階段（新合約＝原合約 − 已請款），不能再從舊階段請。
+      if (rejectIfLocked(res, loaded.project)) return
       if (row.billed_on) {
         res.status(409).json({ error: "already_billed" })
         return
@@ -854,6 +862,8 @@ billingsRouter.post(
         return
       }
       const row = loaded.row
+      // 舊階段鎖定：已請款金額是新階段合約金額的依據，不能再退回。
+      if (rejectIfLocked(res, loaded.project)) return
       if (!row.billed_on) {
         res.status(409).json({ error: "not_billed" })
         return
@@ -940,6 +950,8 @@ billingsRouter.post(
         return
       }
       const row = loaded.row
+      // 舊階段鎖定：已請款的期款可以補登發票；沒請款的不行。
+      if (!row.billed_on && rejectIfLocked(res, loaded.project)) return
       // 技師公會代墊（代墊款）不開發票（2026-11-18）。
       if (isAdvanceBillingKind(row.kind)) {
         res.status(400).json({ error: "advance_not_invoiceable" })
@@ -1021,6 +1033,8 @@ billingsRouter.post(
         return
       }
       const row = loaded.row
+      // 舊階段鎖定：只先開票、沒請款的期款，撤銷開票等於取消這一期。
+      if (!row.billed_on && rejectIfLocked(res, loaded.project)) return
       if (!isInvoicedBilling(row)) {
         res.status(409).json({ error: "not_invoiced" })
         return
@@ -1191,6 +1205,8 @@ billingsRouter.post(
         return
       }
       let row = loaded.row
+      // 舊階段鎖定：只有已請款或已開票的期款能登錄入帳。
+      if (!row.billed_on && !isInvoicedBilling(row) && rejectIfLocked(res, loaded.project)) return
       if (row.received_on) {
         res.status(409).json({ error: "already_received" })
         return
@@ -1211,6 +1227,11 @@ billingsRouter.post(
       if (!row.billed_on) warnings.push("received_before_billed")
 
       const patch = { received_on: parsed.data.receivedOn ?? taipeiToday(), received_amount: receivedAmount }
+      // 季獎金只補發「封存日之後入帳」的尾款：補登封存日（含）以前的入帳不會產生獎金，明講出來。
+      if (isReplacedLocked(loaded.project)) {
+        const tz = await getTenantTimezone(tenantId)
+        if (patch.received_on <= localDateKey(loaded.project.archived_at as string, tz)) warnings.push("received_before_archive_no_bonus")
+      }
       const { data: updated, error } = await supabaseAdmin
         .from("project_billings")
         .update(patch)

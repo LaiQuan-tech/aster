@@ -182,6 +182,8 @@ export interface BonusRunDetail {
   items: BonusRunItem[]
   /** 2026-11-19：本批帶入的每期款獎金；舊 API 沒有。 */
   billingItems?: BonusRunBillingItem[]
+  /** 只差入帳的每期款獎金：顯示「未入帳，暫不列入」，不計入金額。 */
+  pendingBillingItems?: BonusRunBillingItem[]
   snapshot: BonusRunSnapshot | null
   /** 呼叫者是不是老闆（能核准／退回）。 */
   canApprove?: boolean
@@ -202,6 +204,8 @@ export interface BonusRunPreview {
   items: BonusRunItem[]
   /** 2026-11-19：自動帶入的每期款獎金；舊 API 沒有。 */
   billingItems?: BonusRunBillingItem[]
+  /** 只差入帳的每期款獎金：顯示「未入帳，暫不列入」，不計入金額。 */
+  pendingBillingItems?: BonusRunBillingItem[]
   totals: BonusTotals
   snapshot: BonusRunSnapshot
   /** 同 BonusRunDetail.canSeeProfit。 */
@@ -367,7 +371,7 @@ export const BONUS_BASIS_LABELS: Record<BonusBasis, string> = {
 }
 
 export const BONUS_ARCHIVE_EXCLUDE_LABELS: Record<string, string> = {
-  duplicate_replaced: "已複製成新案（原案不重複採計）",
+  duplicate_replaced: "已複製成新案（封存後沒有新的尾款要發）",
   archived_settled: "已封存，所有成員的獎金都已結清",
 }
 

@@ -46,6 +46,8 @@ interface BonusShareCardProps {
   canBonus: boolean;
   /** 只有老闆／platform_admin 能改獎金比例與％（bonusEditAccessOf）；其他看得到的人只能維護名單。 */
   canEditBonus: boolean;
+  /** 舊階段鎖定：整張卡唯讀。 */
+  locked?: boolean;
   bossConfigured: boolean;
   /** 本案各角色預設％（share_pct_by_role；未設定退回租戶起始值）。只在新增一列／改角色時帶入。 */
   defaultSharePctByRole: Partial<Record<ProjectMemberRole, number>>;
@@ -74,9 +76,11 @@ const cell = "border-b border-gray-200 px-2 py-2";
  * 存的％就是 project_members.share_pct，獎金引擎拆給每個人用的就是這個值。
  */
 export function BonusShareCard({
-  projectId, shareMode, members, emps, canBonus, canEditBonus, bossConfigured, defaultSharePctByRole,
-  contractAmount, estimate, bonusRatePct, legacyBonusPool, profitHidden, reasonRequired, allowRosterEdit = true, setError, load,
+  projectId, shareMode, members, emps, canBonus, canEditBonus: canEditBonusProp, locked = false, bossConfigured, defaultSharePctByRole,
+  contractAmount, estimate, bonusRatePct, legacyBonusPool, profitHidden, reasonRequired, allowRosterEdit: allowRosterEditProp = true, setError, load,
 }: BonusShareCardProps) {
+  const canEditBonus = canEditBonusProp && !locked;
+  const allowRosterEdit = allowRosterEditProp && !locked;
   const [rows, setRows] = useState<ShareRow[]>(() => shareRowsOf(members));
   const [rate, setRate] = useState<number | null>(bonusRatePct);
   const [reason, setReason] = useState("");
@@ -140,7 +144,7 @@ export function BonusShareCard({
     }
   }
 
-  const lockedHint = bossConfigured ? "獎金比例與各成員％僅老闆可修改" : "尚未指定老闆：獎金比例與各成員％僅老闆可修改，請先到公司設定指定老闆";
+  const lockedHint = locked ? "已鎖定：舊階段的獎金比例與成員趴數不可修改" : bossConfigured ? "獎金比例與各成員％僅老闆可修改" : "尚未指定老闆：獎金比例與各成員％僅老闆可修改，請先到公司設定指定老闆";
   const basisHint = total.basis === "gross_profit"
     ? `獎金總額＝目前累計毛利${total.base != null ? ` ${fmtMoney(total.base)}` : ""} × 獎金比例。`
     : `獎金總額＝含稅合約額${total.base != null ? ` ${fmtMoney(total.base)}` : ""} × 獎金比例。`;
@@ -207,7 +211,7 @@ export function BonusShareCard({
             const paid = row.memberId ? server?.paidAmount ?? null : null;
             return <tr key={row.key} className="align-top">
               <td className={cell}>
-                <select aria-label={`${label}角色`} className="w-24 rounded border border-gray-300 px-2 py-1.5" value={row.roleInProject} onChange={(e) => patchRow(row.key, (r) => shareRowAfterRoleChange(r, e.target.value as ProjectMemberRole, defaultSharePctByRole, canEditBonus))}>
+                <select aria-label={`${label}角色`} className="w-24 rounded border border-gray-300 px-2 py-1.5 disabled:bg-gray-50 disabled:text-gray-500" disabled={locked} value={row.roleInProject} onChange={(e) => patchRow(row.key, (r) => shareRowAfterRoleChange(r, e.target.value as ProjectMemberRole, defaultSharePctByRole, canEditBonus))}>
                   {PROJECT_MEMBER_ROLE_ORDER.map((role) => <option key={role} value={role}>{PROJECT_MEMBER_ROLE_LABELS[role]}</option>)}
                 </select>
               </td>
@@ -266,13 +270,13 @@ export function BonusShareCard({
     </div>
     {allowRosterEdit && <button type="button" className="mt-2 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" onClick={addRow}>＋ 新增一列</button>}
 
-    <div className="mt-4 flex flex-wrap items-end gap-3 border-t pt-4">
+    {!locked && <div className="mt-4 flex flex-wrap items-end gap-3 border-t pt-4">
       <div className="min-w-64 flex-1">
         <label className={labelCls} htmlFor={`${projectId}-share-reason`}>變更原因（{reasonRequired ? "必填：本案已有核准／發放過的獎金" : "選填"}）</label>
         <input id={`${projectId}-share-reason`} className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={reasonRequired ? "例：本期改由王員主辦，調整後續分潤" : "未填會記錄為「初次設定」"} />
       </div>
       <PrimaryButton onClick={save} disabled={saving || totals.sharePctTotal > 100}>{saving ? "儲存中…" : "儲存"}</PrimaryButton>
-    </div>
+    </div>}
     {rowError && rows.length > 0 && rowError.includes("請選擇員工") && <p className="mt-2 text-xs text-amber-700">{rowError}</p>}
     {pctLocked && allowRosterEdit && <p className="mt-2 text-xs text-gray-500">您可以新增成員、調整角色，並移除比例為 0 的成員；新成員比例為 0，由老闆設定。移除有比例的成員須由老闆操作。</p>}
   </Card>;

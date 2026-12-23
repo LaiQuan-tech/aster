@@ -8,7 +8,7 @@ import type { Disbursement } from "./disbursements-api";
  * 帳號一律優先用後端遮好的 payeeAccountMasked；舊 API 沒帶時才從手上有的完整帳號自己遮（財務頁面）。
  */
 export type PayeeAccountFields = Pick<Disbursement, "payeeName" | "payeeBankName" | "payeeBankCode" | "payeeBankAccount" | "payeeKind" | "vendorId"> &
-  Partial<Pick<Disbursement, "payeeAccountMasked" | "payeeAccountSource" | "payeeBankChangedAt" | "vendorBankChangePending" | "payeeAccountHolder" | "vendorBankVerified" | "payeeRebindWarning" | "method">>;
+  Partial<Pick<Disbursement, "vendorBankAccountLabel" | "payeeAccountMasked" | "payeeAccountSource" | "payeeBankChangedAt" | "vendorBankChangePending" | "payeeAccountHolder" | "vendorBankVerified" | "payeeRebindWarning" | "method">>;
 
 export interface PayeeAccountSummary {
   /** 帳戶戶名（後端 payeeAccountHolder；沒有才退回收款名稱）。 */
@@ -92,7 +92,7 @@ export function payeeAccountSummary(d: PayeeAccountFields): PayeeAccountSummary 
     holderMismatchText: mismatch ? `收款名稱「${d.payeeName}」與帳戶戶名「${holder}」不同，請核對` : null,
     bankLine: formatBankLine(d.payeeBankName, d.payeeBankCode),
     masked: d.payeeAccountMasked !== undefined ? d.payeeAccountMasked : maskAccountTail(d.payeeBankAccount, d.payeeAccountHolder),
-    sourceLabel: manual ? "手動輸入（非登錄廠商）" : "照名冊",
+    sourceLabel: manual ? "手動輸入（非登錄廠商）" : d.vendorBankAccountLabel ? `照名冊・其他帳號「${d.vendorBankAccountLabel}」` : "照名冊",
     manual,
     changedText: d.payeeBankChangedAt ? `此廠商收款帳戶於 ${taipeiDate(d.payeeBankChangedAt)} 變更或確認過` : null,
     pendingText: d.vendorBankChangePending

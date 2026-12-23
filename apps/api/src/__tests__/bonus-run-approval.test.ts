@@ -96,7 +96,7 @@ beforeEach(() => {
   fake.db.tenants = [{ id: TENANT_ID, timezone: "Asia/Taipei", features: { approval: { fallbackApproverEmpId: BOSS_ID }, bonus: { poolBasis: "gross_profit" } } }]
   fake.db.projects = [
     project(P1, "T-001"),
-    // 複製取代的原案：封存後還有入帳也不列
+    // 複製取代的原案：封存後沒有新入帳 → 不列（封存後才入帳的尾款另見 bonus-replaced-stage.test.ts）
     project(P_DUP, "T-002", { archived_at: "2026-05-01T02:00:00.000Z", archive_reason: "已由 T-002-1 取代：合約變更" }),
     // 結案自動封存，封存後進了尾款 → 納入
     project(P_TAIL, "T-003", { archived_at: "2026-05-01T02:00:00.000Z" }),
@@ -110,7 +110,7 @@ beforeEach(() => {
   fake.db.contracts = [contract(P1, 10_000_000), contract(P_DUP, 1_000_000), contract(P_TAIL, 1_000_000), contract(P_QUIET, 1_000_000)]
   fake.db.project_billings = [
     billing(P1, 4_000_000, "2026-03-01"),
-    billing(P_DUP, 500_000, "2026-06-01"),
+    billing(P_DUP, 500_000, "2026-04-01"),
     billing(P_TAIL, 800_000, "2026-03-01"),
     billing(P_TAIL, 200_000, "2026-07-01"),
   ]

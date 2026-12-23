@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
-import { isMissingColumnError, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { columnsExist, isMissingColumnError, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isBossOrPlatformAdmin, loadConfiguredBossEmpId, bossNotificationRecipients } from "../lib/boss.js"
 import { actorIsInactive } from "../lib/actor-status.js"
 import { isHrRole } from "../middleware/scope.js"
@@ -52,6 +52,8 @@ export type BankChangeRow = {
   decided_at: string | null
   decision_note: string | null
   created_at: string
+  /** 0127：額外帳號；NULL／沒有這欄＝主要帳戶。 */
+  vendor_bank_account_id?: string | null
 }
 
 const COLS =
@@ -159,41 +161,59 @@ function tableMissing(err: { code?: string | null; message?: string | null } | n
   return false
 }
 
-/** 這些廠商中有待覆核帳戶變更的（小寫 id）。表未套用 → 空集合。 */
-export async function vendorsWithPendingBankChange(tenantId: string, vendorIds: ReadonlyArray<string | null | undefined>): Promise<Set<string>> {
-  const ids = [...new Set(vendorIds.filter((v): v is string => !!v))]
-  const out = new Set<string>()
-  if (ids.length === 0) return out
-  for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await supabaseAdmin
-      .from(BANK_CHANGE_TABLE)
-      .select("vendor_id")
-      .eq("tenant_id", tenantId)
-      .eq("status", "pending")
-      .in("vendor_id", ids.slice(i, i + 100))
+/** 覆核申請有沒有「額外帳號」欄位（0127）。未套用＝所有申請都是主要帳戶。 */
+function requestsHaveAccount(): Promise<boolean> {
+  return columnsExist(BANK_CHANGE_TABLE, "vendor_bank_account_id")
+}
+
+/** 一家廠商待覆核的帳戶變更：主要帳戶（vendors 那組）或某個額外帳號（小寫 id）。 */
+export type PendingBankChange = { primary: boolean; accounts: Set<string> }
+
+/** 廠商（小寫 id）→ 待覆核的帳戶變更；沒有待覆核的廠商不在 Map 裡。不給 vendorIds＝整個租戶。表未套用 → 空 Map。 */
+export async function pendingBankChanges(tenantId: string, vendorIds?: ReadonlyArray<string | null | undefined>): Promise<Map<string, PendingBankChange>> {
+  const out = new Map<string, PendingBankChange>()
+  const ids = vendorIds ? [...new Set(vendorIds.filter((v): v is string => !!v))] : null
+  if (ids && ids.length === 0) return out
+  const cols = (await requestsHaveAccount()) ? "vendor_id, vendor_bank_account_id" : "vendor_id"
+  const chunks: Array<string[] | null> = []
+  if (ids) for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100))
+  else chunks.push(null)
+  for (const chunk of chunks) {
+    let q = supabaseAdmin.from(BANK_CHANGE_TABLE).select(cols).eq("tenant_id", tenantId).eq("status", "pending")
+    if (chunk) q = q.in("vendor_id", chunk)
+    const { data, error } = await q
     if (error) {
       if (tableMissing(error)) return out
-      throw new Error(`vendorsWithPendingBankChange: ${error.message}`)
+      throw new Error(`pendingBankChanges: ${error.message}`)
     }
-    for (const r of (data ?? []) as Array<{ vendor_id: string }>) out.add(String(r.vendor_id).toLowerCase())
+    for (const r of (data ?? []) as unknown as Array<{ vendor_id: string; vendor_bank_account_id?: string | null }>) {
+      const key = String(r.vendor_id).toLowerCase()
+      const cur = out.get(key) ?? { primary: false, accounts: new Set<string>() }
+      if (r.vendor_bank_account_id) cur.accounts.add(r.vendor_bank_account_id.toLowerCase())
+      else cur.primary = true
+      out.set(key, cur)
+    }
   }
   return out
 }
 
-/** 本租戶所有待覆核的廠商（小寫 id，一次查完；名冊列表用）。表未套用 → 空集合。 */
+/**
+ * 待覆核的變更擋不擋這個收款帳號：主要帳戶變更中 → 這家廠商全部擋（原規則）；
+ * 額外帳號登錄／變更中 → 只擋用到該帳號的放款單。
+ */
+export function bankChangeBlocks(pending: PendingBankChange | undefined, accountId: string | null | undefined): boolean {
+  if (!pending) return false
+  return pending.primary || (!!accountId && pending.accounts.has(accountId.toLowerCase()))
+}
+
+/** 本租戶「主要帳戶」待覆核的廠商（小寫 id，一次查完；名冊列表與建單提示用）。表未套用 → 空集合。 */
 export async function allVendorsWithPendingBankChange(tenantId: string): Promise<Set<string>> {
-  const out = new Set<string>()
-  const { data, error } = await supabaseAdmin.from(BANK_CHANGE_TABLE).select("vendor_id").eq("tenant_id", tenantId).eq("status", "pending")
-  if (error) {
-    if (tableMissing(error)) return out
-    throw new Error(`allVendorsWithPendingBankChange: ${error.message}`)
-  }
-  for (const r of (data ?? []) as Array<{ vendor_id: string }>) out.add(String(r.vendor_id).toLowerCase())
-  return out
+  return new Set([...(await pendingBankChanges(tenantId))].filter(([, p]) => p.primary).map(([id]) => id))
 }
 
+/** 這家廠商有任何待覆核的帳戶變更（主要或額外）：同一廠商同時只能一筆申請。 */
 export async function vendorHasPendingBankChange(tenantId: string, vendorId: string): Promise<boolean> {
-  return (await vendorsWithPendingBankChange(tenantId, [vendorId])).has(vendorId.toLowerCase())
+  return (await pendingBankChanges(tenantId, [vendorId])).has(vendorId.toLowerCase())
 }
 
 /** 覆核資格：在職的老闆／platform_admin 或 HR（不含申請人本人的判斷，見 decide）。 */
@@ -240,6 +260,8 @@ export async function createBankChangeRequest(params: {
   after: BankFields
   reason: string | null
   context?: string
+  /** 0127：登錄／變更的是額外帳號（省略＝主要帳戶）。呼叫端先確認 vendorBankAccountsReady。 */
+  account?: { id: string; label: string }
 }): Promise<BankChangeRow> {
   const { tenantId, vendorId } = params
   if (await vendorHasPendingBankChange(tenantId, vendorId)) {
@@ -267,6 +289,7 @@ export async function createBankChangeRequest(params: {
     new_account_holder: params.after.account_holder,
     reason: params.reason ? params.reason.slice(0, 500) : null,
     status: "pending",
+    ...(params.account ? { vendor_bank_account_id: params.account.id } : {}),
   }
   const { data, error } = await supabaseAdmin.from(BANK_CHANGE_TABLE).insert(row).select(COLS).single()
   if (error) {
@@ -285,8 +308,8 @@ export async function createBankChangeRequest(params: {
       tableName: BANK_CHANGE_TABLE,
       recordId: id,
       action: "INSERT",
-      oldRow: { vendor_id: vendorId, ...params.before },
-      newRow: { vendor_id: vendorId, ...params.after, status: "pending", reason: row.reason },
+      oldRow: { vendor_id: vendorId, ...(params.account ? { vendor_bank_account_id: params.account.id } : {}), ...params.before },
+      newRow: { vendor_id: vendorId, ...(params.account ? { vendor_bank_account_id: params.account.id } : {}), ...params.after, status: "pending", reason: row.reason },
       actorEmpId: params.requestedByEmpId,
       context: params.context ?? "PATCH /vendors/:id 更改收款帳戶 → 送雙人覆核",
     })
@@ -297,7 +320,7 @@ export async function createBankChangeRequest(params: {
   }
   try {
     const recipients = await reviewerRecipients(tenantId, params.requestedByEmpId)
-    const title = `待覆核：廠商收款帳戶${params.before.bank_account ? "變更" : "登錄"}（${params.vendorName}）`
+    const title = `待覆核：廠商收款帳戶${params.before.bank_account ? "變更" : "登錄"}（${params.vendorName}${params.account ? `／${params.account.label}` : ""}）`
     const body = `新帳號 ${maskBankAccount(params.after.bank_account) ?? "—"}${params.reason ? `\n原因：${params.reason}` : ""}`
     for (const [ids, recipientRole] of [[recipients.admin, "admin"], [recipients.ess, "ess"]] as const) {
       if (ids.length === 0) continue
@@ -313,6 +336,9 @@ export type SerializedBankChange = {
   id: string
   vendorId: string
   vendorName: string | null
+  /** 0127：額外帳號與其標籤；null＝主要帳戶。 */
+  vendorBankAccountId: string | null
+  vendorBankAccountLabel: string | null
   status: BankChangeStatus
   reason: string | null
   requestedByEmpId: string | null
@@ -336,7 +362,8 @@ export async function listBankChangeRequests(
   viewer: { id: string | null; role: string | null; isReviewer: boolean },
   opts: { status?: BankChangeStatus | "all"; vendorId?: string } = {},
 ): Promise<SerializedBankChange[]> {
-  let q = supabaseAdmin.from(BANK_CHANGE_TABLE).select(COLS).eq("tenant_id", tenantId)
+  const cols: string = (await requestsHaveAccount()) ? `${COLS}, vendor_bank_account_id` : COLS
+  let q = supabaseAdmin.from(BANK_CHANGE_TABLE).select(cols).eq("tenant_id", tenantId)
   const status = opts.status ?? "pending"
   if (status !== "all") q = q.eq("status", status)
   if (opts.vendorId) q = q.eq("vendor_id", opts.vendorId)
@@ -349,12 +376,17 @@ export async function listBankChangeRequests(
   if (rows.length === 0) return []
   const vendorIds = [...new Set(rows.map((r) => r.vendor_id))]
   const empIds = [...new Set(rows.flatMap((r) => [r.requested_by_emp_id, r.decided_by_emp_id]).filter((v): v is string => !!v))]
-  const [{ data: vendors }, { data: emps }] = await Promise.all([
+  const accountIds = [...new Set(rows.map((r) => r.vendor_bank_account_id).filter((v): v is string => !!v))]
+  const [{ data: vendors }, { data: emps }, { data: accounts }] = await Promise.all([
     supabaseAdmin.from("vendors").select("id, name").eq("tenant_id", tenantId).in("id", vendorIds),
     empIds.length > 0
       ? supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).in("id", empIds)
       : Promise.resolve({ data: [] as Array<{ id: string; name: string | null }> }),
+    accountIds.length > 0
+      ? supabaseAdmin.from("vendor_bank_accounts").select("id, label").eq("tenant_id", tenantId).in("id", accountIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; label: string }> }),
   ])
+  const aLabel = new Map(((accounts ?? []) as Array<{ id: string; label: string }>).map((a) => [a.id, a.label]))
   const vName = new Map(((vendors ?? []) as Array<{ id: string; name: string | null }>).map((v) => [v.id, v.name]))
   const eName = new Map(((emps ?? []) as Array<{ id: string; name: string | null }>).map((e) => [e.id, e.name]))
   const me = viewer.id?.toLowerCase() ?? null
@@ -364,6 +396,8 @@ export async function listBankChangeRequests(
       id: r.id,
       vendorId: r.vendor_id,
       vendorName: vName.get(r.vendor_id) ?? null,
+      vendorBankAccountId: r.vendor_bank_account_id ?? null,
+      vendorBankAccountLabel: r.vendor_bank_account_id ? (aLabel.get(r.vendor_bank_account_id) ?? "（未知帳號）") : null,
       status: r.status,
       reason: r.reason,
       requestedByEmpId: r.requested_by_emp_id,
@@ -385,6 +419,7 @@ const RPC_ERRORS: Array<[string, number, string]> = [
   ["vendor_bank_change_not_found", 404, "找不到這筆帳戶變更申請"],
   ["vendor_bank_change_not_pending", 409, "這筆帳戶變更已處理過"],
   ["vendor_bank_change_self_review", 403, "不能覆核自己提出的帳戶變更"],
+  ["vendor_bank_account_not_found", 404, "找不到這個收款帳號（可能已停用）"],
   ["vendor_not_found", 404, "找不到這家廠商（可能已刪除）"],
   ["vendor_has_open_disbursements", 409, "此廠商仍有未匯款的放款單，請先作廢或匯款後再核准帳戶變更"],
   ["not_bank_change_reviewer", 403, "只有老闆或平台管理員可以覆核廠商收款帳戶變更"],

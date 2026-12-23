@@ -410,6 +410,7 @@ export function ContractsCard({
                       )}
                     </td>
                     <td className="py-2 pr-3 text-right">
+                      {!project.locked && (
                       <button
                         type="button"
                         className="text-xs text-gray-400 hover:text-red-600"
@@ -417,6 +418,7 @@ export function ContractsCard({
                       >
                         作廢
                       </button>
+                      )}
                     </td>
                   </tr>
                   {canSeeContractDocs && (
@@ -472,7 +474,7 @@ export function ContractsCard({
         onChange={(e) => onUploadContractScan(e.target.files?.[0])}
       />
 
-      <div className="mt-4 border-t pt-4">
+      <div className="mt-4 border-t pt-4" hidden={!!project.locked}>
         <Button variant="secondary" size="sm"
           type="button"
           onClick={() => setShowAddForm((open) => !open)}

@@ -62,6 +62,8 @@ interface BillingsCardProps {
   load: () => Promise<void>;
   /** 收款彙總（GET /projects/:id 的 money；金額卡移除後在標題列顯示「已收／未收（收款%）」）。 */
   money?: ProjectMoney | null;
+  /** 舊階段鎖定：只留登錄／撤銷入帳與已請款期款的開票。 */
+  projectLocked?: boolean;
 }
 
 /**
@@ -95,6 +97,7 @@ export function BillingsCard({
   setError,
   load,
   money,
+  projectLocked = false,
 }: BillingsCardProps) {
   const receiptSummary = receiptSummaryText(money);
   /** 請款／取消請款／改人工金額會讓已開票期別金額改變時（409），跳確認視窗、填理由後重送。 */
@@ -207,10 +210,14 @@ export function BillingsCard({
   async function submitReceive(id: string) {
     setError(null);
     try {
-      setSchedule(await invoicedAck.run((ack) => receiveBilling(id, { receivedOn, receivedAmount: receivedAmount === "" ? undefined : Number(receivedAmount) }, ack)));
+      const res = await invoicedAck.run((ack) => receiveBilling(id, { receivedOn, receivedAmount: receivedAmount === "" ? undefined : Number(receivedAmount) }, ack));
+      setSchedule(res);
       setReceiveFormId(null);
       setReceivedAmount("");
       await load();
+      if ((res.warnings as unknown[] | undefined)?.includes("received_before_archive_no_bonus")) {
+        setError("已登錄入帳。入帳日在本案封存日（含）以前，不會自動列入季獎金；若這筆獎金還沒發，請老闆確認處理方式。");
+      }
     } catch (err) {
       setError(humanizeBillingError(err, "標記入帳失敗"));
     }
@@ -274,7 +281,7 @@ export function BillingsCard({
               const billed = !!saved?.billedOn;
               const received = !!saved?.receivedOn;
               // 已開票的期別可以改人工金額，但存檔時要確認（後端 409 invoiced_amount_would_change → 確認視窗填理由）。
-              const locked = billed || received;
+              const locked = billed || received || projectLocked;
               const invoicedNeedsConfirm = !locked && !!saved && isBillingInvoiced(saved);
               // B5：同一套三段狀態＋逾期 badge（跟 /admin/projects/receivables 共用顏色）。
               // API 有回 state 就用 API 的（後端依租戶逾期基準＋收足規則算好）；沒有才在前端算，
@@ -361,7 +368,9 @@ export function BillingsCard({
                         {RECEIVABLE_STATE_LABELS[rowState]}
                       </span>
                       <br />
-                      {billed ? (
+                      {projectLocked ? (
+                        <span className="text-xs text-gray-500">{billed ? `已請款 ${saved?.billedOn}` : "未請款（已鎖定）"}</span>
+                      ) : billed ? (
                         <button
                           type="button"
                           className="text-xs text-green-700 hover:underline"
@@ -394,6 +403,8 @@ export function BillingsCard({
                             <button type="button" className="text-green-700 hover:underline" onClick={() => cancelInvoice(saved.id)}>
                               已開票 {saved.invoiceNo || "（未填號碼）"}／{saved.invoicedOn || "（未填日期）"}（點取消）
                             </button>
+                          ) : projectLocked && !billed ? (
+                            <span className="text-gray-400">未請款（已鎖定，請到新階段請款）</span>
                           ) : saved.kind === "guild_advance" ? (
                             <span className="text-gray-400">代墊款不開發票</span>
                           ) : invoiceFormId === saved.id ? (
@@ -435,7 +446,7 @@ export function BillingsCard({
                               <Button type="button" size="sm" onClick={() => submitReceive(saved.id)}>確認</Button>
                               <span className="basis-full text-[11px] text-amber-700">{RECEIVED_AMOUNT_HINT}</span>
                             </span>
-                          ) : (
+                          ) : projectLocked && !billed && !isBillingInvoiced(saved) ? null : (
                             <button
                               type="button"
                               className="rounded border border-gray-200 bg-white px-2 py-0.5 text-gray-600 hover:bg-gray-50"

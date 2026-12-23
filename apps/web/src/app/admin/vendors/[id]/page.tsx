@@ -14,6 +14,7 @@
  * 存檔：修改後留在內頁並顯示「已儲存」（比照員工內頁）；新增成功後換到這家廠商的內頁。
  */
 import { vendorBankStatus } from "@/lib/payee-account";
+import { VendorBankAccounts } from "@/components/VendorBankAccounts";
 import { VendorBankChangeReviews } from "@/components/VendorBankChangeReviews";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -48,6 +49,8 @@ export default function VendorDetailPage() {
   const isNew = id === NEW_ROSTER_ID;
   /** 送出帳戶變更覆核後重新載入上方的待覆核區塊。 */
   const [reviewsKey, setReviewsKey] = useState(0);
+  /** 覆核處理完後重載收款帳號清單。 */
+  const [accountsKey, setAccountsKey] = useState(0);
   const toast = useToast();
   const { isHr, isAdmin } = useRosterRoles();
   const canSetAffiliate = isHr;
@@ -333,6 +336,7 @@ export default function VendorDetailPage() {
           vendorId={id}
           onChanged={() => {
             setBankInfo(null);
+            setAccountsKey((k) => k + 1);
             void fetchVendor();
           }}
         />
@@ -435,6 +439,9 @@ export default function VendorDetailPage() {
               </label>
             </div>
           </RosterSection>
+          {!isNew && canSeeBank && (
+            <VendorBankAccounts key={`accounts-${accountsKey}`} vendorId={id} onReviewQueued={() => setReviewsKey((k) => k + 1)} />
+          )}
         </div>
 
         <div className="lg:self-start">

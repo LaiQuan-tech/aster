@@ -544,8 +544,13 @@ export function unreceiveBilling(id: string, reason: string) {
   return apiFetch<BillingScheduleExt>(`/billings/${id}/unreceive`, { method: "POST", body: JSON.stringify({ reason }) })
 }
 
+/** 舊階段鎖定（409 project_replaced_locked）；後端 services/project-lock.ts。 */
+export const PROJECT_REPLACED_LOCKED_TEXT =
+  "此專案已被新階段取代並封存，合約金額、期款、成員與趴數、下包金額都已鎖定，請到新階段處理。已請款或已開票的期款仍可登錄入帳。"
+
 /** 分期請款相關錯誤碼人性化（含 P3 開票／收款新增的碼）。 */
 export const BILLING_ERRORS: Record<string, string> = {
+  project_replaced_locked: PROJECT_REPLACED_LOCKED_TEXT,
   // 錯誤碼完全相同才算（lookupErrorCode），順序無關。會計看不到分潤，訊息不帶任何分潤內容。
   billing_has_bonus_shares: "此期已設定獎金分潤，請老闆先移除後再刪除或改成代墊款。",
   override_reason_required: "人工指定金額必須填理由。",
@@ -811,6 +816,7 @@ export const SUBCONTRACT_ERRORS: Record<string, string> = {
 }
 export function humanizeSubcontractError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
+  if (msg.includes("project_replaced_locked")) return PROJECT_REPLACED_LOCKED_TEXT
   // 中途發現某筆已被刪除（404）：後端訊息說明「前面 N 筆已儲存、其餘未儲存」，直接顯示。
   const server = (err as { serverMessage?: unknown } | null)?.serverMessage
   if (msg.includes("not_found") && typeof server === "string" && server.trim()) return server
@@ -834,6 +840,9 @@ export function humanizeSubcontractError(err: unknown, fallback: string): string
 
 /** `GET /projects/:id` 裡「project」段：serializeProject() + client。 */
 export interface ProjectDetail extends Project {
+  /** 被哪個新階段取代；locked＝同時已封存，後端會擋改金額（舊 API 沒有這兩欄）。 */
+  replacedByProjectId?: string | null
+  locked?: boolean
   clientId: string | null
   parentProjectId: string | null
   kind: ProjectKind
@@ -1499,6 +1508,17 @@ export function duplicateSubcontractWarningText(res: Pick<DuplicateProjectRespon
   return list.map((w) => w.message).join("\n")
 }
 
+/** 新階段合約金額的預帶值：原合約 − 已請款（未稅；不含公會代墊）。 */
+export interface DuplicateDefaults {
+  contractTotal: number | null
+  claimedTotal: number
+  suggestedAmount: number | null
+}
+
+export function getDuplicateDefaults(id: string) {
+  return apiFetch<DuplicateDefaults>(`/projects/${id}/duplicate-defaults`)
+}
+
 export function duplicateProject(id: string, body: DuplicateProjectBody) {
   return apiFetch<DuplicateProjectResponse>(`/projects/${id}/duplicate`, {
     method: "POST",
@@ -1516,6 +1536,8 @@ export interface LineageEntry {
   openedOn: string | null
   archivedAt: string | null
   archiveReason: string | null
+  /** 已被新階段取代並封存（舊 API 沒有）。 */
+  locked?: boolean
   /** 合約總額（未稅）；非 finance 或沒合約時 null。 */
   contractTotal: number | null
   createdAt: string

@@ -31,8 +31,9 @@ import { loadInputs, loadPaidBefore, tenantToday } from "./bonus-run-store.js"
  *   members[]        estimatedAmount＝截至今天的**累計應得**；paidAmount＝歷來已發放合計。
  *                    兩者相減（下限 0）就是下一批會發的金額；estimatedAmount < paidAmount 即「超發」。
  *   skipped          舊制／固定金額缺合約或缺獎金池時，試算會跳過這個案：'no_contract' | 'no_pool'；否則 null。
- *   excludedReason   'duplicate_replaced'＝已複製成新案而封存的原案：試算永遠不會再發這個案，
- *                    所以 members 的 estimatedAmount 一律等於 paidAmount（待發 0），ESS 不會顯示發不出來的錢。
+ *   excludedReason   'duplicate_replaced'＝已複製成新案而封存的原案，且沒有封存後才入帳的尾款要發：試算不列這個案，
+ *                    members 的 estimatedAmount 等於 paidAmount（待發 0），ESS 不會顯示發不出來的錢。
+ *                    有尾款要發時為 null，estimatedAmount＝已發＋尾款獎金（同試算）。
  *                    其他封存案沿用試算規則：只要還有沒結清的（含超發）就照算，結清了數字本來就相等。
  */
 
@@ -83,7 +84,8 @@ export function buildProjectBonusEstimates(
   return inputs.map((p) => {
     const b = projectBonusBasisOf(p)
     const skip = skipped.get(p.projectId) ?? null
-    const excluded = archiveStage.get(p.projectId) === "duplicate_replaced"
+    // 舊階段沒有尾款要發時，computeBonusRun 不會列出任何明細。
+    const excluded = archiveStage.get(p.projectId) === "duplicate_replaced" && !(p.replacedStage && items.some((i) => i.projectId === p.projectId))
     const byEmp = new Map(items.filter((i) => i.projectId === p.projectId).map((i) => [i.employeeId, i]))
     return {
       projectId: p.projectId,

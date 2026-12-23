@@ -105,6 +105,25 @@ export const OPTION_LISTS: readonly OptionListDef[] = [
     maxItems: 50,
     quickAdd: "project_editor",
   },
+  {
+    key: "subcontract_discipline",
+    title: "下包專業科目",
+    description:
+      "專案「副委託與協力技師」每一列可選的專業科目。下包上存的是文字，刪除、停用或改名不影響既有下包。名稱最多 40 字、最多 100 項。",
+    // 只帶系統既有的四科；完整科目名單由公司自行新增（2026-12-10 會議沒有給名單，不代編）。
+    defaults: [
+      { code: "electrical", label: "電機", sortOrder: 10 },
+      { code: "hvac", label: "空調", sortOrder: 20 },
+      { code: "fire", label: "消防", sortOrder: 30 },
+      { code: "sewage", label: "汙水", sortOrder: 40 },
+    ],
+    // project_subcontracts.discipline 存的是文字（不是 code），沒有資料引用 code。
+    usage: [],
+    manageRoles: ["hr_admin", "platform_admin"],
+    bossCanManage: true,
+    labelMax: 40,
+    maxItems: 100,
+  },
 ]
 
 export const DESIGN_DISCIPLINE_LIST_KEY = "design_discipline"

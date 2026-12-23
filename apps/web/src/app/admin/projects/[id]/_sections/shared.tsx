@@ -8,6 +8,7 @@ import { TAIPEI_TZ, todayKey as essTodayKey } from "@/lib/ess-format";
 export { formatMoney3 as fmtMoney } from "@/lib/money";
 import { conflictMessageOf } from "@/lib/invoiced-ack";
 import {
+  PROJECT_REPLACED_LOCKED_TEXT,
   lookupErrorCode,
   type Subcontract,
   type SubcontractsResponse,
@@ -19,6 +20,8 @@ export type Setter<T> = Dispatch<SetStateAction<T>>;
 
 /** 後端的錯誤碼翻成人看得懂的話（既有：合約／狀態／成員這些流程用）。 */
 export const STATUS_ERRORS: Record<string, string> = {
+  project_replaced_locked: PROJECT_REPLACED_LOCKED_TEXT,
+  project_unlock_boss_only: "此專案已被新階段取代並封存，只有老闆或平台管理員可以取消封存。",
   status_reason_required: "變更案情狀態必須填理由。",
   archive_requires_non_active: "「進行中」的專案不能封存。要收起來請先改成暫停、結案或已解約。",
   invalid_status: "狀態值不合法。",

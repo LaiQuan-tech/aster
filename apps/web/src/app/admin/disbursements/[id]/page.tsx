@@ -304,6 +304,7 @@ export default function DisbursementDetailPage() {
     id: d.id,
     payeeKind: d.payeeKind,
     vendorId: d.vendorId,
+    vendorBankAccountId: d.vendorBankAccountId ?? null,
     payeeName: d.payeeName,
     payeeBankName: d.payeeBankName,
     payeeBankAccount: d.payeeBankAccount,

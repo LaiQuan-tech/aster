@@ -3,6 +3,7 @@ import {
 } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 import { vendors } from "./vendors"
+import { vendorBankAccounts } from "./vendor-bank-accounts"
 import { companies } from "./companies"
 
 /**
@@ -72,6 +73,9 @@ export const disbursements = pgTable(
     /** 收款帳號（只含數字，0106）與戶名（0106）分欄；payee_bank_account 仍寫「帳號 戶名」相容快照。 */
     payeeBankAccountNumber: text("payee_bank_account_number"),
     payeeAccountHolder: text("payee_account_holder"),
+    /** 0127：選用的廠商額外帳號與當時標籤；NULL＝主要帳戶（vendors 上那組）。 */
+    vendorBankAccountId: uuid("vendor_bank_account_id").references(() => vendorBankAccounts.id),
+    vendorBankAccountLabel: text("vendor_bank_account_label"),
     /** 收款方銀行代碼，與 payeeBankName／payeeBankAccount 同組快照。 */
     payeeBankCode: text("payee_bank_code"),
     payingCompanyId: uuid("paying_company_id")
