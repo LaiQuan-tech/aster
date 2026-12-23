@@ -413,6 +413,8 @@ describe("權限沿用既有 route（以本人身分派送）", () => {
       { method: "POST", path: "/requests", body: { wrap: [{ acknowledgeStatutorySplit: true }] } },
       { method: "POST", path: `/requests/${id}/confirm-statutory-split`, body: {} },
       { method: "POST", path: `/requests/${id}/confirm%2Dstatutory-split`, body: {} },
+      { method: "POST", path: "/punch/notice/ack", body: {} },
+      { method: "POST", path: "/Punch/Notice/Ack/", body: {} },
     ]
     for (const c of calls) {
       const r = await callTool(key.token, "call_api", c)

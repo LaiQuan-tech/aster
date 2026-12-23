@@ -32,6 +32,6 @@ export function statutoryInfoLines(row: RowLike): string[] {
   lines.push(...info.infos);
   if (info.message) lines.push(info.message);
   if (info.employeeConfirmed === true) lines.push("員工已確認這個拆法");
-  if (info.employeeConfirmed === false) lines.push("員工尚未確認這個拆法，確認後才能核准");
+  if (info.employeeConfirmed === false) lines.push("請假本人還沒確認這個拆法，確認後才能核准");
   return lines;
 }

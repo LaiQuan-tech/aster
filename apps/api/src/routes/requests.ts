@@ -1495,6 +1495,10 @@ requestsRouter.patch(
       })
       res.status(200).json({ id: requestId })
     } catch (err) {
+      if (err instanceof LeaveLockBusyError) {
+        res.status(503).json({ error: "leave_lock_busy", message: "這張單正在處理中，請稍後再試一次" })
+        return
+      }
       next(err)
     }
   },

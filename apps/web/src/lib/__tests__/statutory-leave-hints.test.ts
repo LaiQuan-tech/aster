@@ -95,7 +95,7 @@ describe("簽核卡與清單的法定假資訊", () => {
   };
   it("顯示事件日期、關係、另一次事件、拆分與確認狀態；其他種類的單不顯示", () => {
     const row = { kind: "leave", status: "pending", statutory_info: info };
-    expect(statutoryInfoLines(row)).toEqual(["往生日期：2027-05-30（兄弟姊妹）", "視為另一次事件", "喪假 3 天、事假 2 天。", "員工尚未確認這個拆法，確認後才能核准"]);
+    expect(statutoryInfoLines(row)).toEqual(["往生日期：2027-05-30（兄弟姊妹）", "視為另一次事件", "喪假 3 天、事假 2 天。", "請假本人還沒確認這個拆法，確認後才能核准"]);
     expect(needsSplitConfirm(row)).toBe(true);
     expect(needsSplitConfirm({ ...row, status: "approved" })).toBe(false);
     expect(statutoryInfoLines({ kind: "leave", statutory_info: { ...info, eventDate: null, relationLabel: null, message: null, employeeConfirmed: null, infos: [] } })).toEqual(["往生日期：未填"]);

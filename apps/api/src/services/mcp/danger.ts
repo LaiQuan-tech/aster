@@ -146,6 +146,11 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "POST", path: "/payroll-periods/:period/close", tier: "high", label: "完成本月發薪（鎖定期間）" },
   { method: "POST", path: "/payroll-periods/:period/reopen", tier: "high", label: "重新開放已鎖定的發薪期間" },
   { method: "POST", path: "/attendance/settle", label: "出勤結算" },
+  // 2026-12-24 法規監測（全平台共用）、法定假事件補登、LINE 綁定碼
+  { method: "POST", path: "/law-watch/changes/:id/resolve", tier: "high", label: "把法規變動標為已處理（所有公司都會看到）" },
+  { method: "POST", path: "/law-watch/check", label: "立即檢查官方法規" },
+  { method: "PATCH", path: "/requests/:id/statutory-event", label: "補登或更正婚假、喪假、產檢假、陪產假的事件資料" },
+  { method: "POST", path: "/me/line-binding/code", label: "產生 LINE 綁定碼" },
   { method: "POST", path: "/attendance-sheets/:id/reopen", label: "重開已核定的出勤月表" },
   { method: "POST", path: "/expense-settlements/:period/settle", label: "報銷月結" },
   { method: "POST", path: "/leave-settlement/settle", label: "特休結算" },
@@ -387,6 +392,8 @@ export function dangerOf(method: string, path: string, body?: unknown): Danger |
 /** 只能本人在畫面上看過說明再按的確認（2026-12-24）：簽核人同意超過額度、員工同意把超過的部分改成事假扣薪。 */
 const PERSONAL_CONSENT_KEYS: ReadonlySet<string> = new Set(["overlimitconsent", "acknowledgestatutorysplit", "acknowledgedsplithours"])
 const PERSONAL_CONSENT_PATH = /^\/requests\/[^/]+\/confirm-statutory-split\/?$/i
+/** 「我已看過打卡規則」是本人的知情紀錄，AI 不能代按。 */
+const PERSONAL_NOTICE_PATH = /^\/punch\/notice\/ack\/?$/i
 
 function hasConsentKey(value: unknown): boolean {
   if (typeof value === "string" && /^\s*[[{]/.test(value)) {
@@ -408,7 +415,9 @@ export function personalConsentBlock(path: string, body: unknown): string | null
   } catch {
     /* 解不開的路徑照原樣比對 */
   }
-  if (!PERSONAL_CONSENT_PATH.test(plain.replace(/\/{2,}/g, "/")) && !hasConsentKey(body)) return null
+  const normalized = plain.replace(/\/{2,}/g, "/")
+  if (PERSONAL_NOTICE_PATH.test(normalized)) return "未執行：打卡規則必須由本人登入系統、在打卡頁看過後自己按確認，AI 不能代為確認。"
+  if (!PERSONAL_CONSENT_PATH.test(normalized) && !hasConsentKey(body)) return null
   return "未執行：超過法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
 }
 

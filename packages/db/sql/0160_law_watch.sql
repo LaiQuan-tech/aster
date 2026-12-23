@@ -63,3 +63,8 @@ CREATE TABLE IF NOT EXISTS public.law_watch_locks (
 ALTER TABLE public.law_watch_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.law_watch_changes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.law_watch_locks ENABLE ROW LEVEL SECURITY;
+
+-- 新表不一定會自動授權（Supabase 2026-10-30 起）：明確只開給 API 用的 service_role。
+REVOKE ALL ON public.law_watch_sources, public.law_watch_changes, public.law_watch_locks FROM anon, authenticated;
+GRANT ALL ON public.law_watch_sources, public.law_watch_changes, public.law_watch_locks TO service_role;
+NOTIFY pgrst, 'reload schema';

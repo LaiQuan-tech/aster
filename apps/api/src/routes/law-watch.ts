@@ -42,7 +42,7 @@ function secretMatches(given: string, expected: string): boolean {
 
 lawWatchRouter.get("/internal/cron/law-watch", async (req: Request, res: Response, next: NextFunction) => {
   res.setHeader("Cache-Control", "no-store")
-  const expected = process.env.CRON_SECRET
+  const expected = process.env.CRON_SECRET?.trim()
   if (!expected) {
     res.status(503).json({ error: "cron_not_configured" })
     return

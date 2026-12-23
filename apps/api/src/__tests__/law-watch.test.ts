@@ -773,3 +773,14 @@ describe("端點", () => {
     expect(cfg.crons).toContainEqual({ path: "/internal/cron/law-watch", schedule: "0,10,20,30,40 22 * * *" })
   })
 })
+
+describe("AI 代操作的限制", () => {
+  it("標為已處理要本人到後台確認；立即檢查、補登事件、LINE 綁定碼要二段確認", async () => {
+    const { dangerOf } = await import("../services/mcp/danger.js")
+    const id = "aaaaaaaa-0000-4000-8000-000000000001"
+    expect(dangerOf("POST", `/law-watch/changes/${id}/resolve`, {})?.tier).toBe("high")
+    expect(dangerOf("POST", "/law-watch/check", {})?.tier).toBe("medium")
+    expect(dangerOf("PATCH", `/requests/${id}/statutory-event`, {})?.tier).toBe("medium")
+    expect(dangerOf("POST", "/me/line-binding/code", {})?.tier).toBe("medium")
+  })
+})
