@@ -745,6 +745,62 @@ describe("待確認操作防誤導與生命週期（N1／N3／Info）", () => {
   })
 })
 
+describe("薪資單定案（2026-12-24）：金額差異只給使用者本人在確認頁看", () => {
+  const SLIP = "aaaaaaaa-0000-4000-8000-000000000012"
+  const PERIOD = "2026-11"
+  const as = (r: request.Test) => r.set("Authorization", `Bearer ${T.hr}`)
+  const idOf = (text: string) => /id: ([0-9a-f-]{36})/.exec(text)?.[1] as string
+  const finalize = async (body: Row = {}) => callTool((await createPat(T.hr)).token, "call_api", { method: "POST", path: `/payslips/${fake.db.payslips![0]!.id}/finalize`, body })
+  const run = () => as(request(app).post("/payroll/run")).send({ period: PERIOD })
+  const decide = (id: string) => as(request(app).post(`/me/mcp/pending/${id}/decision`)).send({ approve: true })
+  beforeEach(async () => {
+    Object.assign(fake.db.employees!.find((e) => e.id === STAFF_ID)!, { hire_date: "2020-01-01", terminated_at: null, features: {} })
+    fake.db.salary_structures = [{ id: "s1", tenant_id: TENANT_ID, employee_id: STAFF_ID, method: "monthly", base_salary: "42000", labor_insured_salary: null, health_insured_salary: null }]
+    fake.db.attendance_sheets = [{ id: "sh1", tenant_id: TENANT_ID, employee_id: STAFF_ID, period: PERIOD, status: "approved", snapshot: { money: { gross: 42000, laborInsurance: 0, healthInsurance: 0, totalDeductions: 0, net: 42000, netPlusExpenses: 42000 } } }]
+    const res = await run()
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    fake.db.payslips![0]!.id = SLIP
+  })
+
+  it("AI 自帶 confirmApprovedDiff → 拒絕，不建立待確認", async () => {
+    for (const v of [true, { employeeId: STAFF_ID, approvedNet: 42000, currentNet: 40299, items: [] }]) {
+      const res = await finalize({ confirmApprovedDiff: v })
+      expect(res.isError).toBe(true)
+      expect(res.text).toContain("不接受 confirmApprovedDiff")
+    }
+    expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
+  })
+
+  it("確認頁列出差異、AI 看不到金額；使用者按確認 → 帶著看過的差異定案", async () => {
+    const res = await finalize()
+    expect(res.text, res.text).toContain("AI 不能自行執行")
+    expect(res.text).not.toMatch(/42,000|40,299|40299/)
+    const d = await as(request(app).get(`/me/mcp/pending/${idOf(res.text)}`))
+    expect(d.body.targetSummary).toContain("員工甲")
+    expect(d.body.targetSummary).toContain("核准時 42,000、現在 40,299")
+    const done = await decide(idOf(res.text))
+    expect(done.body.status, JSON.stringify(done.body)).toBe("done")
+    expect(fake.db.payslips![0]!.status).toBe("finalized")
+  })
+
+  it("建立待確認後金額又變 → 按確認也不執行", async () => {
+    const id = idOf((await finalize()).text)
+    fake.db.salary_structures![0]!.base_salary = "60000"
+    await run()
+    const done = await decide(id)
+    expect(done.body).toMatchObject({ status: "failed", resultStatus: 409 })
+    expect(fake.db.payslips![0]!.status).toBe("draft")
+  })
+
+  it("草稿已過期 → 不建立待確認，請先重跑", async () => {
+    fake.db.salary_structures![0]!.base_salary = "60000"
+    const res = await finalize()
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain("請先重新執行 2026-11 的薪資")
+    expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
+  })
+})
+
 describe("H2：無權讀取者不能經待確認窺探資料", () => {
   const ACCOUNT = "9876543210123"
   const VENDOR = "aaaaaaaa-0000-4000-8000-000000000001"

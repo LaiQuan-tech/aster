@@ -1,3 +1,4 @@
+import { insuranceDaysRemark } from "../insurance-days.js"
 import { localParts } from "../tz.js"
 import { earlyMorningMinutes, hourlyLayoutOf, hourlyOvertimeNote, hourlyRegularMinutesOfSheetDay } from "../../services/hourly-sheet-layout.js"
 import { hourlyStatementColumnsFor, otTierMultipliersFor } from "../../services/attendance-sheet-notes.js"
@@ -282,6 +283,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     salaryRaiseNote(raise),
     // 「給薪假」格含特休日出勤補足時加註（2026-12-15 驗收 F）。
     money?.ptoWorkTopUp ? `給薪假其中特休日出勤補足 ${Math.round(money.ptoWorkTopUp).toLocaleString("en-US")} 元` : null,
+    insuranceDaysRemark(money),
     money ? otherDeductionsNote(money) : null,
     money?.insuranceBorneByEmployer ? `勞健保自付額由公司負擔 ${Math.round(money.insuranceBorneByEmployer).toLocaleString("en-US")} 元` : null,
   ]

@@ -11,8 +11,7 @@ import {
   pickableEmployees,
   searchEmployees,
   terminatedLabel,
-  todayTaipei,
-} from "../employee-status";
+  todayTaipei, defaultTerminationDate } from "../employee-status";
 import { employeeOptionsOf } from "../employee-combobox";
 
 const TODAY = "2026-11-17";
@@ -163,5 +162,15 @@ describe("batchGrantTargets（全員批次給假只套在職）", () => {
   });
   it("期間在到職日之前 → 略過", () => {
     expect(batchGrantTargets([leftLastMonth], "2024-01-01", "2024-12-31", TODAY).skipped).toHaveLength(1);
+  });
+});
+
+describe("停用視窗預填的離職日", () => {
+  const now = new Date("2026-12-23T17:00:00Z"); // 台北已是 12/24
+  it("已填的保留；沒有才用台北的今天；早於到職日＝上一段留下的，不採用", () => {
+    expect(defaultTerminationDate({ hire_date: "2024-01-01", terminated_at: "2026-11-10" }, now)).toBe("2026-11-10");
+    expect(defaultTerminationDate({ hire_date: null, terminated_at: "2026-11-10" }, now)).toBe("2026-11-10");
+    expect(defaultTerminationDate({ hire_date: "2024-01-01", terminated_at: null }, now)).toBe("2026-12-24");
+    expect(defaultTerminationDate({ hire_date: "2026-12-01", terminated_at: "2026-11-10" }, now)).toBe("2026-12-24");
   });
 });

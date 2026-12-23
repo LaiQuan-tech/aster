@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  PENSION_WAGE_LEVELS_2025,
-  PENSION_WAGE_LEVELS_2026,
   parseRuleConfig,
   resolveMealTaxFreeMonthly,
   resolvePensionEmployerRate,
   resolvePensionWageLevels,
 } from "../rules-schema";
+import { PENSION_WAGE_LEVELS_2025, PENSION_WAGE_LEVELS_2026 } from "../pension-wage-levels";
 import { computePayslip, employerPensionOf, resolvePensionWage, splitFixedAllowances } from "../payroll-engine";
 import {
   activeFixedAllowancesForPeriod,
@@ -252,10 +251,10 @@ describe("雇主勞退提撥（公司負擔）", () => {
     expect(b.employerPension).toBe(1818);
   });
 
-  it("沒有勞保投保薪資、留空 → 依本薪自動算（30,000 → 30,300）", () => {
+  it("沒有勞保投保薪資、留空 → 依本薪自動算（30,000 → 2027 年版 30,900）", () => {
     const b = run([], { method: "monthly", baseSalary: 30000 });
-    expect(b.pensionWage).toBe(30300);
-    expect(b.employerPension).toBe(1818);
+    expect(b.pensionWage).toBe(30900);
+    expect(b.employerPension).toBe(1854);
   });
 
   it("時薪制：以當月本俸（時薪 × 正常工時）＋計入投保津貼為基數，不再依賴勞保級距（8h × 200 = 1,600 → 3,000）", () => {
@@ -304,14 +303,15 @@ describe("雇主勞退提撥（公司負擔）", () => {
     expect(PENSION_WAGE_LEVELS_2026[61]).toBe(150000);
     const r = rules();
     expect(resolvePensionWage({ baseSalary: 200000 }, [], r, "2030-03")?.wage).toBe(150000);
-    expect(resolvePensionWage({ baseSalary: 29501 }, [], r, "2030-03")?.wage).toBe(30300);
+    expect(resolvePensionWage({ baseSalary: 29501 }, [], r, "2026-03")?.wage).toBe(30300);
+    expect(resolvePensionWage({ baseSalary: 29501 }, [], r, "2030-03")?.wage).toBe(30900);
     expect(resolvePensionWage({ baseSalary: 29500 }, [], r, "2030-03")?.wage).toBe(29500);
     expect(resolvePensionWage({ baseSalary: 1000 }, [], r, "2030-03")?.wage).toBe(1500);
   });
 
   it("分級表依月份選版：規則設 2031-01-01 生效的新表，2030-12 用內建、2031-01 用新表", () => {
     const r = rules({ pension: { wageBrackets: [{ effectiveFrom: "2031-01-01", levels: [30000, 50000] }] } });
-    expect(resolvePensionWageLevels(r, "2030-12-01").effectiveFrom).toBe("2026-01-01");
+    expect(resolvePensionWageLevels(r, "2030-12-01").effectiveFrom).toBe("2027-01-01");
     expect(resolvePensionWage({ baseSalary: 40000 }, [], r, "2030-12")?.wage).toBe(40100);
     expect(resolvePensionWage({ baseSalary: 40000 }, [], r, "2031-01")?.wage).toBe(50000);
   });

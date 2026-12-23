@@ -52,6 +52,12 @@ export interface StatementMoney {
   adjustmentDeductions: number
   adjustmentNonTaxable: number
   laborInsurance: number
+  /** 薪資單當時記錄的勞保投保薪資（只有薪資單來源、且有記錄才帶）。 */
+  laborInsuredSalary?: number
+  /** 勞保計費日數（月中到職／離職，不足 30 日才帶）。 */
+  laborInsuranceDays?: number
+  /** 健保本月免繳（退保當月；只有這種情形才帶）。 */
+  healthInsuranceExempt?: true
   healthInsurance: number
   /** 勞健保自付額由公司負擔的金額（個人開關；沒開＝不帶）。 */
   insuranceBorneByEmployer?: number

@@ -22,6 +22,7 @@ import { requestsRouter } from "../routes/requests.js"
 import { tenantRouter } from "../routes/tenant.js"
 import { importManualPunches } from "../services/imports/writers.js"
 import { PeriodClosedError } from "../services/period-lock.js"
+import { currentInputsRef } from "../services/payslip-finalize-checks.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /**
@@ -928,10 +929,13 @@ describe("月表核准：已結算月先答 period_closed，不讓 unsettled_lea
 describe("薪資單定稿：POST /payslips/:id/finalize", () => {
   const P_SEP = "9a000000-0000-4000-8000-000000000001"
   const P_OCT = "9a000000-0000-4000-8000-000000000002"
-  beforeEach(() => {
+  // 草稿要有計算輸入摘要，沒有就會被擋下要求重跑（見 statutory-insurance.test.ts）。
+  const draft = async (id: string, period: string) => ({ id, tenant_id: TENANT_ID, employee_id: EMP, period, status: "draft", breakdown: { inputsRef: await currentInputsRef(TENANT_ID, EMP, period) } })
+  beforeEach(async () => {
+    fake.db.salary_structures = [{ id: "sal1", tenant_id: TENANT_ID, employee_id: EMP, method: "monthly", base_salary: "42000" }]
     fake.db.payslips = [
-      { id: P_SEP, tenant_id: TENANT_ID, employee_id: EMP, period: SEP, status: "draft" },
-      { id: P_OCT, tenant_id: TENANT_ID, employee_id: EMP, period: OCT, status: "draft" },
+      await draft(P_SEP, SEP),
+      await draft(P_OCT, OCT),
     ]
   })
 

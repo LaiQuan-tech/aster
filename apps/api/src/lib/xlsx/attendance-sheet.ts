@@ -12,6 +12,7 @@ import type {
   SheetStatus,
   SheetView,
 } from "../../services/attendance-sheet-types.js"
+import { insuranceDaysNote } from "../insurance-days.js"
 import { formatLeaveDurationMinutes } from "../leave-duration.js"
 import { addDaysKey, diffDaysKey, localParts, monthRangeKeys, weekdayOfKey } from "../tz.js"
 
@@ -481,8 +482,8 @@ function writeMoneySection(
       ["應發合計", money.gross],
     ] as Array<[string, number | undefined]> },
     { header: "應扣項目", labelCol: 18, valueCol: 19, rows: [
-      ["勞保自付", money.laborInsurance],
-      ["健保自付", money.healthInsurance],
+      [`勞保自付${insuranceDaysNote(money).labor}`, money.laborInsurance],
+      [`健保自付${insuranceDaysNote(money).health}`, money.healthInsurance],
       ["勞退自提", money.pensionVoluntary],
       ["預支扣回", money.advance],
       ["請假扣款", money.leaveDeduction],

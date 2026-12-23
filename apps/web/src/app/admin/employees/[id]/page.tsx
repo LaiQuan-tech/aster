@@ -625,8 +625,12 @@ export default function EmployeeDetailPage() {
                 ))}
               </select>
             </Row>
-            <Row label="狀態" htmlFor="emp-status">
-              <select id="emp-status" className={inputCls} value={form.status} onChange={(e) => set("status", e.target.value)}>
+            <Row label="狀態" htmlFor="emp-status" hint="改回在職會清掉離職日；離職後再任，請一併把到職日改成再任日。">
+              <select id="emp-status" className={inputCls} value={form.status} onChange={(e) => {
+                  set("status", e.target.value);
+                  if (e.target.value === "active" && employee.status !== "active") set("terminatedAt", "");
+                }}
+              >
                 <option value="active">在職</option>
                 <option value="inactive">停用</option>
               </select>
@@ -795,6 +799,15 @@ export default function EmployeeDetailPage() {
                 onChange={(checked) => set("employerPaysInsurance", checked)}
               />
             )}
+            {canGrantFinancials && viewer?.id !== employee.id && (
+              <Toggle
+                id="emp-employment-insurance-exempt"
+                label="不適用就業保險"
+                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、一般外籍移工、2026 年底以前年滿 65 歲者（2027 年起不再看年齡，請重新檢視這個開關）。已領勞保老年給付者請改到「薪資」分頁，把勞保設為不在本公司投保。"
+                checked={form.employmentInsuranceExempt}
+                onChange={(checked) => set("employmentInsuranceExempt", checked)}
+              />
+            )}
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"
@@ -822,7 +835,7 @@ export default function EmployeeDetailPage() {
                 size="sm"
                 disabled={spec.disabled || saving}
                 title={spec.title}
-                onClick={() => actions.run(spec.key, { id: employee.id, name: employee.name })}
+                onClick={() => actions.run(spec.key, employee)}
               >
                 {spec.key === "profile" ? "My Data（照片、學歷、證照、經歷）" : spec.label}
               </Button>

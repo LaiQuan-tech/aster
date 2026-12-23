@@ -380,3 +380,16 @@ describe("S2：凌晨加班至少 2 倍 → 統計表與薪資單對得起來", 
     expect((layout.extraRates ?? []).some((x) => x.label.includes("凌晨"))).toBe(false)
   })
 })
+
+describe("出勤統計表標示勞健保計費日數（2026-12-24）", () => {
+  const texts = (g: StatementGrid) => JSON.stringify(g.cells)
+  it.each([
+    ["Excel 版型", buildHourlyAttendanceStatementGrid],
+    ["月薪版型", buildAttendanceStatementGrid],
+  ])("%s：不足整月才標，整月在職版面不變", (_name, build) => {
+    const data = fakeStatementData()
+    expect(texts(build(data))).not.toMatch(/勞保計費|本月免繳/)
+    const partial = texts(build({ ...data, money: { ...data.money!, laborInsuranceDays: 10, healthInsuranceExempt: true } }))
+    expect(partial).toContain("勞保計費 10 日、健保本月免繳")
+  })
+})

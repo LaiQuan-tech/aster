@@ -6,7 +6,10 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { writeAuditLog } from "../services/audit.js"
+import { isDateKey, todayKey } from "../lib/tz.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
+import { REACTIVATE_CONTEXT } from "../services/employment-warnings.js"
 import { belongsToTenant } from "../services/auth-invite.js"
 import { emailsByUserId } from "../services/employee-emails.js"
 import { allowWeakInitialPassword, createUserPasswordAttributes, setPasswordDirect } from "../services/password-policy.js"
@@ -62,6 +65,8 @@ const updateSchema = z
         noNightPremium: z.boolean().optional(),
         // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
         employerPaysInsurance: z.boolean().optional(),
+        // 2026-12-24 不適用就業保險（勞保費不含就保；例：雇主。已領勞保老年給付者要把勞保設為不在本公司投保）。
+        employmentInsuranceExempt: z.boolean().optional(),
         // 2026-12-11 凌晨 00–06 全額 ×2、取代加班倍率（預設關；services/employee-features.ts applyNightPolicy）。
         earlyMorningDouble: z.boolean().optional(),
         // 2026-12-11 個人加班最低門檻（分鐘；null＝清除、照公司規則 overtime.rounding.minimumMinutes）。
@@ -106,7 +111,7 @@ function generatePassword(): string {
  * 薪資條件類的個人開關（2026-12-11 驗收）：會影響本人領多少，非 HR 角色（會計）的員工列表拿掉、任何人都不能改自己的。
  * employerPaysInsurance 另外只有老闆／platform_admin 能改（employerPaysInsuranceGrant）。
  */
-export const PAY_FEATURE_KEYS = ["employerPaysInsurance", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"] as const
+export const PAY_FEATURE_KEYS = ["employerPaysInsurance", "employmentInsuranceExempt", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"] as const
 type PayFeatureKey = (typeof PAY_FEATURE_KEYS)[number]
 
 /** 非 HR 角色看員工列表：拿掉薪資條件類的個人開關（PAY_FEATURE_KEYS）。純函式。 */
@@ -125,7 +130,7 @@ export function selfPayFeatureChange(
   if (!features || !callerEmpId || callerEmpId.toLowerCase() !== targetEmpId.toLowerCase()) return null
   const touched = PAY_FEATURE_KEYS.filter((k) => features[k] !== undefined)
   if (touched.length === 0) return null
-  return { error: "pay_feature_self_forbidden", message: "不能替自己設定薪資相關的個人開關（凌晨加班、加班門檻、夜間加給、勞健保負擔）" }
+  return { error: "pay_feature_self_forbidden", message: "不能替自己設定薪資相關的個人開關（凌晨加班、加班門檻、夜間加給、勞健保負擔、就業保險）" }
 }
 
 /**
@@ -135,12 +140,13 @@ export function employerPaysInsuranceGrant(
   caller: PrivilegeCaller | null,
   targetEmpId: string,
   bossEmpId: string | null | undefined,
+  label = "勞健保自付額由公司負擔",
 ): { error: string; message: string } | null {
   if (!caller || !canGrantGroupFinancials(caller, bossEmpId)) {
-    return { error: "employer_pays_insurance_forbidden", message: "只有平台管理員（老闆）可以設定「勞健保自付額由公司負擔」" }
+    return { error: "employer_pays_insurance_forbidden", message: `只有平台管理員（老闆）可以設定「${label}」` }
   }
   if (caller.id.toLowerCase() === targetEmpId.toLowerCase()) {
-    return { error: "employer_pays_insurance_self_forbidden", message: "不能替自己設定「勞健保自付額由公司負擔」" }
+    return { error: "employer_pays_insurance_self_forbidden", message: `不能替自己設定「${label}」` }
   }
   return null
 }
@@ -518,6 +524,7 @@ employeesRouter.patch(
     if (parsed.data.terminatedAt !== undefined) patch.terminated_at = parsed.data.terminatedAt
     if (parsed.data.defaultShiftId !== undefined) patch.default_shift_id = parsed.data.defaultShiftId
     if (parsed.data.companyId !== undefined) patch.company_id = parsed.data.companyId
+    let reactivated: { oldStatus: string; oldEnd: string } | null = null
 
     try {
       // 員工所屬公司（2026-10-25）：欄位未套（0072）→ 409 schema_not_ready。
@@ -589,7 +596,7 @@ employeesRouter.patch(
       if (parsed.data.features !== undefined) {
         const caller = await callerOf(req, tenantId)
         const self = selfPayFeatureChange(caller?.id, String(id), parsed.data.features as Record<string, unknown>)
-        if (self && parsed.data.features.employerPaysInsurance === undefined) {
+        if (self && parsed.data.features.employerPaysInsurance === undefined && parsed.data.features.employmentInsuranceExempt === undefined) {
           res.status(403).json(self)
           return
         }
@@ -599,6 +606,15 @@ employeesRouter.patch(
       if (parsed.data.features?.employerPaysInsurance !== undefined) {
         const caller = await callerOf(req, tenantId)
         const decision = employerPaysInsuranceGrant(caller, String(id), await loadProjectBossEmpId(tenantId))
+        if (decision) {
+          res.status(403).json(decision)
+          return
+        }
+      }
+      // 不適用就業保險（2026-12-24）：會改變實領，與「勞健保由公司負擔」同一道守門。
+      if (parsed.data.features?.employmentInsuranceExempt !== undefined) {
+        const caller = await callerOf(req, tenantId)
+        const decision = employerPaysInsuranceGrant(caller, String(id), await loadProjectBossEmpId(tenantId), "不適用就業保險")
         if (decision) {
           res.status(403).json(decision)
           return
@@ -635,7 +651,7 @@ employeesRouter.patch(
       if (parsed.data.status !== undefined) {
         const { data: target, error: targetErr } = await supabaseAdmin
           .from("employees")
-          .select("id, role, status")
+          .select("id, role, status, terminated_at")
           .eq("tenant_id", tenantId)
           .eq("id", id)
           .maybeSingle()
@@ -653,6 +669,12 @@ employeesRouter.patch(
           { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
           parsed.data.status,
         )
+        // 改回在職：清掉舊離職日（留著會被當成已離職、不扣勞健保與勞退）；同時帶了新離職日就用新的。
+        const oldEnd = (target.terminated_at as string | null)?.slice(0, 10) ?? null
+        if (parsed.data.status === "active" && target.status && target.status !== "active" && oldEnd) {
+          if (parsed.data.terminatedAt === undefined) patch.terminated_at = null
+          reactivated = { oldStatus: target.status as string, oldEnd }
+        }
       }
 
       if (parsed.data.role !== undefined) {
@@ -675,6 +697,18 @@ employeesRouter.patch(
           assertCanAssignRole(caller, parsed.data.role)
         }
         await assertCanChangeRole(tenantId, caller, { id: String(id), role: target.role as string }, parsed.data.role)
+      }
+      // 先寫稽核再改資料、寫不進去就不改：薪資執行靠這筆提醒「當月離職又再任」（services/employment-warnings.ts）。
+      if (reactivated) {
+        await writeAuditLogStrict({
+          tenantId,
+          tableName: "employees",
+          recordId: String(id),
+          action: "UPDATE",
+          oldRow: { status: reactivated.oldStatus, terminated_at: reactivated.oldEnd },
+          newRow: { status: "active", terminated_at: patch.terminated_at ?? null, reactivated_on: todayKey(await getTenantTimezone(tenantId)) },
+          context: REACTIVATE_CONTEXT,
+        })
       }
       const { data, error } = await supabaseAdmin
         .from("employees")
@@ -885,9 +919,14 @@ employeesRouter.post(
   },
 )
 
+const deactivateSchema = z.object({ terminatedAt: z.string().refine(isDateKey, "YYYY-MM-DD").optional() })
+
 /**
  * POST /employees/:id/deactivate — soft-disable an employee (status='inactive')
  * within this tenant. 404 when the id is not in this tenant.
+ *
+ * 離職日（2026-12-24；勞健保與勞退按它計日數）：body `{ terminatedAt }` 優先 → 已填的離職日保留 → 都沒有才用今天
+ * （公司時區，預設台北）。已填的早於到職日＝上一段任職留下的，不採用。早於到職日的輸入 → 400 terminated_before_hire。
  */
 employeesRouter.post(
   "/employees/:id/deactivate",
@@ -897,11 +936,16 @@ employeesRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const { id } = req.params
+    const parsed = deactivateSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
     try {
       // 受保護帳號只有老闆或 platform_admin 能停用（追加 G）。
       const { data: target, error: targetErr } = await supabaseAdmin
         .from("employees")
-        .select("id, role, status")
+        .select("id, role, status, hire_date, terminated_at")
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .maybeSingle()
@@ -919,9 +963,17 @@ employeesRouter.post(
         { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
         "inactive",
       )
+      const hired = (target.hire_date as string | null)?.slice(0, 10) ?? ""
+      const recorded = (target.terminated_at as string | null)?.slice(0, 10) ?? null
+      const terminatedAt =
+        parsed.data.terminatedAt ?? (recorded && recorded >= hired ? recorded : todayKey(await getTenantTimezone(tenantId)))
+      if (parsed.data.terminatedAt && parsed.data.terminatedAt < hired) {
+        res.status(400).json({ error: "terminated_before_hire", message: `離職日不能早於到職日 ${hired}` })
+        return
+      }
       const { data, error } = await supabaseAdmin
         .from("employees")
-        .update({ status: "inactive", terminated_at: new Date().toISOString().slice(0, 10) })
+        .update({ status: "inactive", terminated_at: terminatedAt })
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .select("id")
@@ -940,11 +992,11 @@ employeesRouter.post(
         tableName: "employees",
         recordId: data.id as string,
         action: "UPDATE",
-        oldRow: { status: "active" },
-        newRow: { status: "inactive" },
+        oldRow: { status: target.status ?? "active", terminated_at: recorded },
+        newRow: { status: "inactive", terminated_at: terminatedAt },
         context: "POST /employees/:id/deactivate — 停用員工",
       })
-      res.status(200).json({ id: data.id, status: "inactive" })
+      res.status(200).json({ id: data.id, status: "inactive", terminatedAt })
     } catch (err) {
       next(err)
     }

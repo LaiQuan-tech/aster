@@ -8,6 +8,8 @@
  *     沒有對應 GET 的資源回 null（確認頁顯示「無法辨識對象，請小心」）。
  */
 
+import { approvedDiffText, type ApprovedAmountDiff } from "../payslip-finalize-checks.js"
+
 export const PENDING_BODY_MAX_BYTES = 8 * 1024
 export const PENDING_BODY_MAX_KEYS = 40
 export const PENDING_BODY_MAX_DEPTH = 4
@@ -68,7 +70,8 @@ type Row = Record<string, unknown>
 export type UserGet = (path: string, query?: Record<string, unknown>) => Promise<{ status: number; json: unknown }>
 
 export type TargetResult =
-  | { ok: true; summary: string | null }
+  /** body 有給＝待確認操作改存這一份（系統補上使用者會在確認頁看到的內容，不是 AI 送的）。 */
+  | { ok: true; summary: string | null; body?: Row }
   /** 使用者讀不到對象（403／404…）：不建立待確認，原樣回錯誤。 */
   | { ok: false; status: number; json: unknown }
 
@@ -227,6 +230,26 @@ export async function describeTarget(get: UserGet, method: string, path: string,
     case "payslips": {
       if (seg[1] === "send-batch") return { ok: true, summary: `批次寄送薪資單／AI 送出的期間${aiText(b.period)}` }
       if (!isUuid(id)) return { ok: true, summary: null }
+      // 定案：確認頁要看得到「誰、實發多少、和月表核准時差多少」；使用者按確認＝確認這一份差異，之後金額又變就不會執行。
+      if (seg[2] === "finalize") {
+        const c = await read(`/payslips/${id}/finalize-check`)
+        if (!c.ok) return c
+        const { period, status, employeeName, net, outdated, differences } = c.json as {
+          period: string
+          status: string
+          employeeName: string | null
+          net: number | null
+          outdated: string | null
+          differences: ApprovedAmountDiff[]
+        }
+        if (outdated) return { ok: false, status: 409, json: { error: "payslip_outdated", message: `${outdated}，請先重新執行 ${period} 的薪資` } }
+        const diff = differences[0]
+        return {
+          ok: true,
+          summary: `薪資單 ${str(period)}・${str(employeeName)}・狀態 ${str(status)}・實發 ${money(net)}・${diff ? `⚠ 和出勤月表核准時的金額不同：${approvedDiffText(diff)}` : "和出勤月表核准時的金額沒有差異"}`,
+          body: diff ? { confirmApprovedDiff: diff } : {},
+        }
+      }
       const r = await read(`/payslips/${id}`)
       if (!r.ok) return r
       const ps = ((r.json as Row)?.payslip ?? r.json) as Row

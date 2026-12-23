@@ -5,6 +5,7 @@
  * `Date` objects or ISO-8601 strings; the engines normalise on the way in.
  */
 
+import type { InsuranceCoverage, InsuredPeriod, InsuredSalaries } from "./insured-salary.js";
 import type { FlexWindow, OvertimeWhen } from "./rules-schema.js";
 
 /** A single in/out punch pair for one working day. */
@@ -215,9 +216,9 @@ export interface SalaryStructure {
   baseSalary?: number;
   dailyWage?: number;
   hourlyWage?: number;
-  /** 勞保投保薪資 (已套級距的金額);未提供則不計勞保自付額。 */
+  /** 勞保投保薪資。法定規則 (2026-01 起):未提供 = 依投保基數自動對級距、0 = 不在本公司投保;舊規則:未提供 = 不計。見 insured-salary。 */
   laborInsuredSalary?: number;
-  /** 健保投保金額;未提供則不計健保自付額。 */
+  /** 健保投保金額;未提供／0 的意思同勞保。 */
   healthInsuredSalary?: number;
   /** 健保眷屬人數 (本人不計);健保自付額 = 費率 × 自付比例 × (1 + 眷屬數)。 */
   nhiDependents?: number;
@@ -233,6 +234,10 @@ export interface SalaryStructure {
    * 照算自付額但不從實發扣 (laborInsurance／healthInsurance = 0),金額改記在 insuranceBorneByEmployer。
    */
   employerPaysInsurance?: boolean;
+  /** 不適用就業保險 (個人開關 employees.features.employmentInsuranceExempt;例:雇主):只扣勞保普通事故。已領勞保老年給付者不得再參加勞保 → laborInsuredSalary 設 0。 */
+  employmentInsuranceExempt?: boolean;
+  /** 在保期間 (預設 = 到職日、離職日);省略 = 整月在保。只影響法定勞健保的計費日數,不影響本薪。 */
+  insuredPeriod?: InsuredPeriod;
   /** 是否適用勞退新制;預設 true。false (例:無永久居留的外籍員工) → 雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: boolean;
   /** 本期預支金額 (扣項)。 */
@@ -270,8 +275,8 @@ export interface FixedAllowanceInput {
   /** 月金額 (整數元,>= 0);0 的略過。 */
   amount: number;
   /**
-   * 是否計入投保薪資 (勞健保／勞退提繳工資的經常性給與)。**引擎不會因此改保費**——投保薪資是 HR 另行申報的
-   * 級距 (salary_structures.labor_insured_salary),這個旗標只用來在介面／薪資執行回應提示「底薪 + 計入投保津貼」合計。
+   * 是否計入投保薪資 (勞健保／勞退提繳工資的經常性給與)。投保薪資留空 (系統自動) 時,
+   * 用「底薪 + 計入投保津貼」對級距;有申報值時照申報值算,合計只用來在介面／薪資執行回應提示。
    */
   insurable: boolean;
   taxType: FixedAllowanceTaxType;
@@ -408,7 +413,14 @@ export interface PayslipBreakdown {
   overtimeSegments: OvertimeSegment[];
   /** 勞健保自付額由公司負擔的金額 (SalaryStructure.employerPaysInsurance;只有開了才帶)。 */
   insuranceBorneByEmployer?: number;
-  /** 勞保自付額 (正值)。 */
+  /**
+   * 法定勞健保的計算依據 (2026-12-24;薪資月份 2026-01 起才帶):採用版本、投保薪資與來源、勞保／就保各自的自付額。
+   * 勞健保自付額由公司負擔時仍帶原始金額 (實扣看 laborInsurance／healthInsurance)。
+   */
+  insuredSalary?: InsuredSalaries & InsuranceCoverage & { effectiveFrom: string; laborOrdinaryPremium: number; employmentPremium: number };
+  /** 投保薪資沒填又算不出投保基數、或填了負數 → 勞保或健保沒扣,要 HR 補資料。沒有就不帶。 */
+  insuredSalaryMissing?: true;
+  /** 勞保自付額 (正值;含就保)。 */
   laborInsurance: number;
   /** 健保自付額 (正值)。 */
   healthInsurance: number;
@@ -481,7 +493,7 @@ export interface PayslipBreakdown {
   fixedAllowancesInsurable?: number;
   /**
    * 雇主勞退提撥 (公司負擔,2026-11-08)。**不從員工實發扣除、不在 lines 裡**;只有適用勞退新制且月提繳工資 > 0 時才有。
-   *   employerPension = round(pensionWage × employerPensionRate) (四捨五入到元)
+   *   employerPension = round(pensionWage × employerPensionRate × 提繳日數 ÷ 30) (四捨五入到元;整月 = 30 日)
    * 勞工自提 pensionVoluntary 用同一個 pensionWage 當基數。
    */
   employerPension?: number;
@@ -491,6 +503,8 @@ export interface PayslipBreakdown {
   pensionWage?: number;
   /** pensionWage 的來源:manual = 員工薪資資料有填;auto = 依分級表自動算。 */
   pensionWageSource?: "manual" | "auto";
+  /** 勞退提繳日數 (0–29;月中到職／離職才有,整月不帶)。雇主提繳與勞工自提都按這個日數。 */
+  pensionDays?: number;
   /** 只有「不適用勞退新制」時才有 (= false):雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: false;
   /** 員工薪資資料手填的月提繳工資原值 (有填才有;夾到分級表最高級之前的值)。草稿過期比對用。 */

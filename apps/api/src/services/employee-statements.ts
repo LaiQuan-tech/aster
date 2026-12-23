@@ -1,6 +1,15 @@
-import { nhiEmployeePremium, resolveOvertimeMealBreak, resolvePayDate, type OvertimeSegment, type RuleConfig } from "@hr/rules"
+import {
+  employeePremiums,
+  insuranceCoverageFor,
+  nhiEmployeePremium,
+  resolveOvertimeMealBreak,
+  resolvePayDate,
+  type OvertimeSegment,
+  type RuleConfig,
+} from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { moneyFromPreview, salaryRaiseOf } from "../lib/statements/preview-money.js"
+import { partialInsuranceOf } from "../lib/insurance-days.js"
 import { logger } from "../lib/logger.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -28,6 +37,7 @@ import { PeriodClosedError, isPeriodClosed } from "./period-lock.js"
 import { buildPayrollInputs, loadRuleConfigFor } from "./payroll-inputs.js"
 import { paysViaMonthlyPayroll } from "./payroll-claims.js"
 import { loadInsuredAdjustmentsForStatement } from "./salary-history.js"
+import { insuredSalariesOf } from "./insured-salary.js"
 import { loadEmployeeFeatures, rulesForEmployee } from "./employee-features.js"
 
 /**
@@ -110,6 +120,8 @@ export function moneyFromBreakdown(breakdown: Record<string, unknown>, status: s
     adjustmentDeductions: num(breakdown.adjustmentDeductions),
     adjustmentNonTaxable: num(breakdown.adjustmentNonTaxable),
     laborInsurance: num(breakdown.laborInsurance),
+    ...partialInsuranceOf(breakdown.insuredSalary),
+    ...recordedLaborInsuredOf(breakdown),
     ...(num(breakdown.insuranceBorneByEmployer) > 0 ? { insuranceBorneByEmployer: num(breakdown.insuranceBorneByEmployer) } : {}),
     healthInsurance: num(breakdown.healthInsurance),
     pensionVoluntary: num(breakdown.pensionVoluntary),
@@ -284,13 +296,31 @@ async function loadPayslipMoney(
   return moneyFromBreakdown(row.breakdown ?? {}, row.status ?? null)
 }
 
-/** 目前投保金額×目前眷屬數的員工自付健保費（與引擎同一支 nhiEmployeePremium）；算不出來＝null。 */
+/** 薪資單當時記錄的勞保投保薪資（breakdown.insuredSalary；2026-12-24 起才有）。沒有記錄或不投保 → 不帶。 */
+function recordedLaborInsuredOf(breakdown: Record<string, unknown>): { laborInsuredSalary?: number } {
+  const labor = num((breakdown.insuredSalary as { labor?: unknown } | undefined)?.labor)
+  return labor > 0 ? { laborInsuredSalary: labor } : {}
+}
+
+/**
+ * 已定案的月份：投保薪資只用薪資單當時記錄的（沒有記錄就不顯示），也不拿現在的算法比對健保。純函式。
+ */
+export function salaryInfoForStatement(salary: StatementSalaryInfo | null, money: StatementMoney | null): StatementSalaryInfo | null {
+  if (!salary || money?.payslipStatus !== "finalized") return salary
+  return { ...salary, laborInsuredSalary: money.laborInsuredSalary ?? null, liveHealthInsurance: null }
+}
+
+/** 目前投保金額×目前眷屬數的員工自付健保費（與引擎同一支）；算不出來、或自付額由公司負擔＝null。 */
 function liveHealthInsuranceOf(inputs: Awaited<ReturnType<typeof buildPayrollInputs>>): number | null {
   const ins = inputs.rules.insurance
-  const insured = inputs.salary?.healthInsuredSalary
-  if (!ins || !inputs.salary) return null
+  if (!ins || !inputs.salary || inputs.features?.employerPaysInsurance) return null
+  const dependents = inputs.salary.nhiDependents ?? 0
+  const statutory = insuredSalariesOf(inputs.rules, inputs.salary, inputs.fixedAllowances)
+  if (statutory)
+    return employeePremiums(statutory.insured, statutory.version, dependents, insuranceCoverageFor(inputs.period, inputs.salary.insuredPeriod)).health
+  const insured = inputs.salary.healthInsuredSalary
   if (!insured) return 0
-  return nhiEmployeePremium(insured, inputs.salary.nhiDependents ?? 0, ins.health.rate, ins.health.employeeShare)
+  return nhiEmployeePremium(insured, dependents, ins.health.rate, ins.health.employeeShare)
 }
 
 /**
@@ -302,7 +332,8 @@ export function healthMismatchOf(data: StatementData, canSeeMoney: boolean): { s
   const snapshotLike = data.money.source === "payslip" || data.attendance?.frozen === true
   if (!snapshotLike) return null
   const live = data.salary?.liveHealthInsurance
-  if (live == null) return null
+  // 由公司負擔的人本來就扣 0，不是不一致。
+  if (live == null || (data.money.insuranceBorneByEmployer ?? 0) > 0) return null
   const shown = Number(data.money.healthInsurance ?? 0)
   return shown === live ? null : { shown, live }
 }
@@ -310,7 +341,7 @@ export function healthMismatchOf(data: StatementData, canSeeMoney: boolean): { s
 async function loadSalaryInfo(tenantId: string, employeeId: string, period: string): Promise<StatementSalaryInfo | null> {
   const inputs = await buildPayrollInputs(tenantId, employeeId, period)
   if (!inputs.salaryRow) return null
-  const insured = inputs.salaryRow.labor_insured_salary
+  const insured = insuredSalariesOf(inputs.rules, inputs.salary, inputs.fixedAllowances)?.insured.labor ?? inputs.salaryRow.labor_insured_salary
   return {
     laborInsuredSalary: insured != null && Number(insured) > 0 ? Number(insured) : null,
     nhiDependents: inputs.salary?.nhiDependents ?? null,
@@ -509,7 +540,7 @@ export async function loadStatementData(
     money,
     previewError,
     expenses,
-    salary,
+    salary: salaryInfoForStatement(salary, money),
     leaveNames,
     mealNote: mealNoteFor(rules),
     payDate,

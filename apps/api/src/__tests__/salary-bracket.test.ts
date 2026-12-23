@@ -1,10 +1,9 @@
 import { describe, it, expect } from "vitest"
-import { parseRuleConfig, resolveInsuranceBrackets } from "@hr/rules"
-import { insuredBaseFor, suggestInsured } from "../routes/salary"
+import { bracketFor, insuredBaseFor, parseRuleConfig, resolveInsuranceBrackets } from "@hr/rules"
 
 /**
- * M12 勞健保級距自動選（純函式；`PUT /salary/:employeeId` 的核心算術）。
- * 驗收（§3.4 WP7）：30,300 → 級距 30,300；30,301 → 31,800；生效日選版。
+ * 投保級距的基本算術（純函式）：向上取級距、依生效日選版、投保基數。
+ * 法定級距與留空／0／申報值的規則見 packages/rules statutory-insurance.test.ts；PUT /salary 見 statutory-insurance.test.ts。
  *
  * 級距數字取自勞保投保薪資分級表的中段（28,590／30,300／31,800／33,300），
  * 只當測試資料用，不是正式租戶的設定值。
@@ -35,29 +34,14 @@ function configWithBrackets(sets: Array<{ effectiveFrom: string; labor: number[]
   })
 }
 
-describe("suggestInsured — 基數 → 級距", () => {
-  it("30,300 剛好落在級距上 → 30,300（等於不進位）", () => {
-    const r = suggestInsured(30300, rules2026)
-    expect(r.labor).toBe(30300)
-    expect(r.health).toBe(30300)
-    expect(r.base).toBe(30300)
-    expect(r.effectiveFrom).toBe("2026-01-01")
-  })
-
-  it("30,301 → 下一級 31,800", () => {
-    expect(suggestInsured(30301, rules2026).labor).toBe(31800)
-  })
-
-  it("低於最低級距取最低、超過最高級距取最高；勞健保兩串各自選", () => {
-    expect(suggestInsured(1, rules2026).labor).toBe(28590)
-    expect(suggestInsured(1, rules2026).health).toBe(28800)
-    expect(suggestInsured(999999, rules2026).labor).toBe(33300)
-  })
-
-  it("空清單 → null（不自動填，維持 HR 手填）", () => {
-    const r = suggestInsured(30000, { effectiveFrom: "2026-01-01", labor: [], health: HEALTH })
-    expect(r.labor).toBeNull()
-    expect(r.health).toBe(30300)
+describe("bracketFor — 金額 → 級距", () => {
+  it("剛好落在級距 → 該級；多 1 元 → 下一級；低於最低取最低、超過最高取最高；空清單 null", () => {
+    expect(bracketFor(30300, LABOR)).toBe(30300)
+    expect(bracketFor(30301, LABOR)).toBe(31800)
+    expect(bracketFor(1, LABOR)).toBe(28590)
+    expect(bracketFor(1, HEALTH)).toBe(28800)
+    expect(bracketFor(999999, LABOR)).toBe(33300)
+    expect(bracketFor(30000, [])).toBeNull()
   })
 })
 
@@ -67,13 +51,13 @@ describe("resolveInsuranceBrackets — 依生效日選版", () => {
   it("2026-09-23 用 2026 版 → 30,301 選 31,800", () => {
     const set = resolveInsuranceBrackets(parsed, "2026-09-23")!
     expect(set.effectiveFrom).toBe("2026-01-01")
-    expect(suggestInsured(30301, set).labor).toBe(31800)
+    expect(bracketFor(30301, set.labor)).toBe(31800)
   })
 
   it("2025-06-01 用 2025 版 → 同一個基數選到不同級距（28,800）", () => {
     const set = resolveInsuranceBrackets(parsed, "2025-06-01")!
     expect(set.effectiveFrom).toBe("2025-01-01")
-    expect(suggestInsured(30301, set).labor).toBe(28800) // 舊表最高只到 28,800
+    expect(bracketFor(30301, set.labor)).toBe(28800) // 舊表最高只到 28,800
   })
 
   it("早於全部生效日 → null（不自動選）；完全沒設 brackets 也是 null", () => {
@@ -95,7 +79,7 @@ describe("insuredBaseFor — 投保基數", () => {
   it("時薪制＝時薪 × 每週約定時數 × 52 ÷ 12（200×35×52/12 ＝ 30,333 → 級距 31,800）", () => {
     const base = insuredBaseFor({ method: "hourly", hourlyWage: 200, agreedHoursPerWeek: 35 })
     expect(base).toBe(30333)
-    expect(suggestInsured(base!, rules2026).labor).toBe(31800)
+    expect(bracketFor(base!, LABOR)).toBe(31800)
   })
 
   it("資料不足 → null（不自動選：時薪制缺每週時數、月薪制沒有本薪）", () => {

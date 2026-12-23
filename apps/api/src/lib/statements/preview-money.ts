@@ -40,6 +40,8 @@ export function moneyFromPreview(m: SheetMoney): StatementMoney {
     adjustmentDeductions: 0,
     adjustmentNonTaxable: 0,
     laborInsurance: num(m.laborInsurance),
+    ...(typeof m.laborInsuranceDays === "number" ? { laborInsuranceDays: m.laborInsuranceDays } : {}),
+    ...(m.healthInsuranceExempt === true ? { healthInsuranceExempt: true as const } : {}),
     ...(num(m.insuranceBorneByEmployer) > 0 ? { insuranceBorneByEmployer: num(m.insuranceBorneByEmployer) } : {}),
     healthInsurance: num(m.healthInsurance),
     pensionVoluntary: num(m.pensionVoluntary),

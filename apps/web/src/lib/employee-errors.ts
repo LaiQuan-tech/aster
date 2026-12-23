@@ -17,6 +17,7 @@ export function describeEmployeeError(err: unknown, fallback: string): string {
   if (probe === "schema_not_ready") return "資料庫尚未套用最新更新（員工個人設定或所屬公司），請洽系統維護人員";
   // 可看集團財務（2026-10-26）：只有老闆或平台管理員能改。
   if (probe === "group_financials_grant_forbidden") return "只有平台管理員（老闆）可以設定「可看集團財務」";
+  if (probe === "terminated_before_hire") return "離職日不能早於到職日";
   const companyMsg = companyErrorMessage(code);
   if (companyMsg) return companyMsg;
   const translated = accountErrorMessage(new Error(probe), "");

@@ -201,6 +201,10 @@ export interface SheetMoney {
   ptoWorkTopUp?: number;
   lateEarlyDeduction: number;
   laborInsurance: number;
+  /** 勞保計費日數（月中到職／離職，不足 30 日才有）。 */
+  laborInsuranceDays?: number;
+  /** 健保本月免繳（退保當月才有）。 */
+  healthInsuranceExempt?: boolean;
   healthInsurance: number;
   pensionVoluntary: number;
   advance: number;

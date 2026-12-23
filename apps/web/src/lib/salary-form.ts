@@ -75,8 +75,8 @@ export interface SalaryPutBody {
   hourlyWage?: number;
   agreedHoursPerWeek: number | null;
   agreedDaysPerWeek: number | null;
-  laborInsuredSalary?: number;
-  healthInsuredSalary?: number;
+  laborInsuredSalary?: number | null;
+  healthInsuredSalary?: number | null;
   pensionVoluntaryRate: number | null;
   pensionWage?: number | null;
   pensionNewSystem?: boolean;
@@ -92,11 +92,11 @@ const num = (v: string): number | null => {
 
 /**
  * 表單 → PUT body。計薪方式與三個薪資欄位沒改就不送這四欄（舊資料不完整時只改投保／勞退照樣存）。
- * 時薪空白送 0（月薪制＝依本薪自動換算）。投保級距空白＝不送（API 依級距表自動選）。
+ * 時薪空白送 0（月薪制＝依本薪自動換算）。投保薪資：空白＝null（依法定級距自動算）、0＝不在本公司投保、有值＝申報值；沒改就不送。
  */
 export function buildSalaryPutBody(
   form: SalaryFormState,
-  loaded: { wage: WageFormValues | null; pension: { wage: string; newSystem: boolean } },
+  loaded: { wage: WageFormValues | null; pension: { wage: string; newSystem: boolean }; insured: { labor: string; health: string } },
   change?: { effectiveDate: string; reason: string | null; note: string | null },
 ): SalaryPutBody {
   const wageChanged = wageFieldsChanged(loaded.wage, {
@@ -121,8 +121,8 @@ export function buildSalaryPutBody(
       : {}),
     agreedHoursPerWeek: num(form.agreedHoursPerWeek),
     agreedDaysPerWeek: num(form.agreedDaysPerWeek),
-    ...(labor !== null ? { laborInsuredSalary: labor } : {}),
-    ...(health !== null ? { healthInsuredSalary: health } : {}),
+    ...(labor !== num(loaded.insured.labor) ? { laborInsuredSalary: labor } : {}),
+    ...(health !== num(loaded.insured.health) ? { healthInsuredSalary: health } : {}),
     pensionVoluntaryRate: pct === null ? null : pct / 100,
     ...(pensionWage !== loaded.pension.wage ? { pensionWage: pensionWageNum === null ? null : Math.round(pensionWageNum) } : {}),
     ...(form.pensionNewSystem !== loaded.pension.newSystem ? { pensionNewSystem: form.pensionNewSystem } : {}),

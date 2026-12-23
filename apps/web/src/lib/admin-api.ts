@@ -11,6 +11,7 @@
 import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
+import type { ApprovedAmountDiff, AutoInsuredSalary } from "./payroll-insurance";
 import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
@@ -132,7 +133,7 @@ export interface Employee {
   /** 個人預設班別（2026-10-13，migration 0068；null＝依公司規則／彈性上班；舊 API 沒有這欄）。 */
   default_shift_id?: string | null;
   /** 個人功能開關（wfhPunch＝允許在家上班打卡、noNightPremium＝不計夜間加給）；舊 API 沒有這欄。 */
-  features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean } | null;
+  features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean; employmentInsuranceExempt?: boolean } | null;
   /** 所屬公司（2026-10-25，migration 0072；null＝未指派；舊 API／DB 未套時沒有或是 null）。 */
   company_id?: string | null;
   /** 所屬公司名稱（後端依名冊帶出；未指派 null）。 */
@@ -208,7 +209,7 @@ export function updateEmployee(
     /** 個人預設班別（null＝依公司規則）；DB 未套 0068 → 409 schema_not_ready。 */
     defaultShiftId?: string | null;
     /** 個人功能開關（合併寫入，只改帶來的鍵）。 */
-    features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean };
+    features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean; employmentInsuranceExempt?: boolean };
     /** 所屬公司（null＝未指派）；DB 未套 0072 → 409 schema_not_ready；別租戶 400 invalid_company；新選停用公司 400 company_inactive。 */
     companyId?: string | null;
   },
@@ -230,10 +231,10 @@ export function assignEmployeesCompany(employeeIds: string[], companyId: string 
   });
 }
 
-export function deactivateEmployee(id: string) {
-  return apiFetch<{ id: string; status: string }>(`/employees/${id}/deactivate`, {
+export function deactivateEmployee(id: string, terminatedAt: string) {
+  return apiFetch<{ id: string; status: string; terminatedAt: string }>(`/employees/${id}/deactivate`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ terminatedAt }),
   });
 }
 
@@ -1387,14 +1388,11 @@ export function putSalaryStructure(
     id: string;
     /** 這次存檔寫了哪些歷程紀錄（沒變＝沒有這個欄位）；warnings＝紀錄寫入失敗或資料表未套用。 */
     history?: { salaryAdjustmentId: string | null; insuredChangeId: string | null; warnings: string[] };
-    /**
-     * 勞健保級距自動選的結果（API routes/salary.ts 的 InsuredSuggestion）；只有這次 PUT
-     * 真的自動選了才回，沒有級距表時 labor／health 會是 null。
-     */
+    /** 投保欄位留空（自動）時，目前依法定級距會用的投保薪資；兩欄都有申報值、或算不出基數就沒有。 */
     insuredSuggested?: {
       base: number;
-      labor: number | null;
-      health: number | null;
+      labor: number;
+      health: number;
       effectiveFrom: string;
     } | null;
   }>(`/salary/${employeeId}`, {
@@ -1449,8 +1447,20 @@ export interface PayrollRunWarning {
    * negative_net：實發為負數（例如前期更正的扣回比當月薪資還大），薪資單照算，請 HR 確認金額。
    * unknown_leave_type：時薪制有假別代碼查不到的請假（2026-12-11），以不給薪計，請 HR 確認假別。
    * maternity_hire_date_missing：本期有產假但沒有到職日，無法判斷年資未滿 6 個月減半，先照全薪計。
+   * insurance_not_covered：依到職日／離職日本月不在保，沒扣勞健保（2026-12-24）。
+   * hire_date_missing／active_with_end_date／rehired_in_period：到離職日缺漏、矛盾或同月離職又再任，日數要人工核對（2026-12-24）。
+   * approved_amount_changed：和出勤月表核准時的金額不同，定案時要確認（2026-12-24）。
    */
-  code: "late_reports_undecided" | "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing";
+  code:
+    | "late_reports_undecided"
+    | "negative_net"
+    | "unknown_leave_type"
+    | "maternity_hire_date_missing"
+    | "insurance_not_covered"
+    | "approved_amount_changed"
+    | "hire_date_missing"
+    | "active_with_end_date"
+    | "rehired_in_period";
   count: number;
   message: string;
 }
@@ -1462,6 +1472,7 @@ export function runPayroll(period: string, employeeId?: string) {
     /** 略過原因（finalized／hourly_wage_missing＝缺本薪時薪／sheet_not_approved）；舊 API 沒有。 */
     skippedDetails?: Array<{ employeeId: string; reason: string }>;
     warnings?: PayrollRunWarning[];
+    autoInsuredSalary?: AutoInsuredSalary[];
   }>(`/payroll/run`, {
     method: "POST",
     body: JSON.stringify({ period, employeeId }),
@@ -1473,9 +1484,11 @@ export function getPayslips(period?: string) {
   return apiFetch<{ payslips: Payslip[] }>(`/payslips${qs}`);
 }
 
-export function finalizePayslip(id: string) {
+/** confirmApprovedDiff：HR 看過的那筆差異原樣帶回；沒帶、或金額又變了會回 409 approved_amount_changed。 */
+export function finalizePayslip(id: string, opts?: { confirmApprovedDiff?: ApprovedAmountDiff }) {
   return apiFetch<{ id: string; status: string }>(`/payslips/${id}/finalize`, {
     method: "POST",
+    ...(opts?.confirmApprovedDiff ? { body: JSON.stringify({ confirmApprovedDiff: opts.confirmApprovedDiff }) } : {}),
   });
 }
 
@@ -1885,6 +1898,17 @@ export function invalidateRuleConfigVersions() {
 }
 
 /**
+ * 拿掉由系統依法規帶入的部分（勞健保費率與級距、勞退分級表）：API 讀出來的規則含這些，但不屬於公司設定，
+ * 畫面不給改、存檔也不送（2026-12-24）。純函式。
+ */
+export function withoutStatutoryRules<T extends object>(config: T): T {
+  const { insurance: _insurance, pension, ...rest } = config as Record<string, unknown>;
+  if (!pension || typeof pension !== "object") return rest as T;
+  const { wageBrackets: _brackets, ...keep } = pension as Record<string, unknown>;
+  return (Object.keys(keep).length > 0 ? { ...rest, pension: keep } : rest) as T;
+}
+
+/**
  * opts.effectiveFrom："now" = 立即生效（今天）、undefined/不傳 = 後端預設下個月1號、
  * "YYYY-MM-DD" = 指定生效日。
  * 不傳 opts 時序列化結果跟改動前完全一樣（JSON.stringify 會省略值為 undefined 的欄位），
@@ -1895,7 +1919,7 @@ export async function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?
   try {
     return await apiFetch<{ id: string; version: number; effectiveFrom: string }>("/rule-config", {
       method: "PUT",
-      body: JSON.stringify({ ...config, effectiveFrom: opts?.effectiveFrom }),
+      body: JSON.stringify({ ...withoutStatutoryRules(config), effectiveFrom: opts?.effectiveFrom }),
     });
   } finally {
     // 不論成敗都清（失敗也可能其實已寫入），下次出勤統計表重抓版本清單。
@@ -2003,6 +2027,10 @@ export interface PayslipBreakdown {
   adjustmentEarnings?: number;
   laborInsurance?: number;
   healthInsurance?: number;
+  /** 法定勞健保的計算依據（2026-12-24）；畫面只用計費日數。 */
+  insuredSalary?: { laborDays?: number; healthCharged?: boolean };
+  /** 勞退提繳日數（月中到職／離職才有；2026-12-24）。 */
+  pensionDays?: number;
   pensionVoluntary?: number;
   advance?: number;
   totalDeductions?: number;

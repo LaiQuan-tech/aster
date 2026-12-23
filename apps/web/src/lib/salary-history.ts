@@ -99,7 +99,7 @@ export interface SalaryFormValues {
 
 /**
  * 「儲存薪資資料」前：本薪、投保三項（勞保／健保投保薪資、勞退月提繳工資）有沒有變（跟讀進來的值比）。
- * 本薪空白與 0 視為相同。投保欄位清空也算變動（API 會依級距表重選）。
+ * 本薪空白與 0 視為相同。投保欄位清空也算變動（改回依法定級距自動算）。
  */
 export function salaryFormChanges(loaded: SalaryFormValues, current: SalaryFormValues): { base: boolean; insured: boolean } {
   const same = (a: string, b: string) => numOrNull(a) === numOrNull(b);

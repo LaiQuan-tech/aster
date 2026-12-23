@@ -178,3 +178,16 @@ export function batchGrantTargets<T extends EmployeeStatusFields>(
   }
   return { targets, skipped };
 }
+
+/**
+ * 「停用」視窗預填的離職日：已填的保留（早於到職日＝上一段任職留下的，不用），沒有才用今天（台北日期）。
+ * 與後端 POST /employees/:id/deactivate 沒帶日期時的規則相同。純函式。
+ */
+export function defaultTerminationDate(
+  employee: { hire_date?: string | null; terminated_at?: string | null },
+  now: Date = new Date(),
+): string {
+  const recorded = employee.terminated_at?.slice(0, 10);
+  if (recorded && recorded >= (employee.hire_date?.slice(0, 10) ?? "")) return recorded;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}

@@ -106,6 +106,11 @@ export async function runApi(
   const normalized: ApiCall = { ...call, method }
   const { identity } = ctx
 
+  // 「和核准時金額不同、仍要定案」只能由使用者本人在確認頁看過差異後決定，AI 不能代填。
+  if (call.body && typeof call.body === "object" && "confirmApprovedDiff" in call.body) {
+    return textResult("不接受 confirmApprovedDiff：金額差異會列在後台確認頁，由使用者本人確認。請拿掉這個欄位再送一次。", true)
+  }
+
   const danger = dangerOf(method, call.path, call.body)
   if (danger?.tier === "high") {
     // 最高風險：AI 不能自己完成。建立待確認操作，請使用者本人到後台確認（routes/mcp-keys.ts /me/mcp/pending）。
@@ -122,7 +127,7 @@ export async function runApi(
       call.body,
     )
     if (!target.ok) {
-      return textResult(`HTTP ${target.status}｜未建立待確認操作：你讀不到這個對象（或它不存在）。\n${JSON.stringify(target.json ?? null).slice(0, 500)}`, true)
+      return textResult(`HTTP ${target.status}｜未建立待確認操作：${target.status === 409 ? "目前不能執行" : "你讀不到這個對象（或它不存在）"}。\n${JSON.stringify(target.json ?? null).slice(0, 500)}`, true)
     }
     const pending = await createPendingAction({
       target_summary: target.summary,
@@ -134,7 +139,7 @@ export async function runApi(
       method,
       path: call.path,
       query: call.query ?? null,
-      body: call.body,
+      body: target.body ?? call.body,
       summary: `${danger.label}｜${method} ${call.path}`.slice(0, 500),
     })
     const url = `${webBaseUrl()}/mcp/confirm/${pending.id}`

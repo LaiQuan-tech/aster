@@ -1,18 +1,15 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
-import {
-  PENSION_VOLUNTARY_RATE_MAX,
-  bracketFor,
-  resolveInsuranceBrackets,
-  type InsuranceBracketSet,
-} from "@hr/rules"
+import { PENSION_VOLUNTARY_RATE_MAX } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
 import { logger } from "../lib/logger.js"
-import { loadRuleConfigFor, SALARY_PENSION_COLS } from "../services/payroll-inputs.js"
+import { loadRuleConfigFor, salarySelectCols, SALARY_PENSION_COLS, toSalaryStructure, type SalaryRow } from "../services/payroll-inputs.js"
+import { loadFixedAllowancesByEmployee } from "../services/fixed-allowances.js"
+import { insuredSalariesOf } from "../services/insured-salary.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { monthRangeKeys, todayKey } from "../lib/tz.js"
@@ -30,50 +27,38 @@ import {
 
 export const salaryRouter = Router()
 
-/* ── M12 勞健保級距自動選（2026-09-23）────────────────────────────────
- * HR 存薪資時**沒填**投保薪資，而規則有 `insurance.brackets`（含生效日）→ 以
- * 「投保基數」自動選級距寫入，並把選到的值回給前端顯示（`insuredSuggested`）。
- * 基數：月薪制＝本薪；時薪制＝時薪 × 每週約定時數 × 52 ÷ 12（把週薪年化再攤回月）。
- * 明示帶了 `laborInsuredSalary`／`healthInsuredSalary`（含帶 null 清空）就完全不碰，
- * 老闆／HR 的手動覆寫永遠優先。
+/**
+ * 投保薪資（2026-12-24 起跟著法規走，取代 M12「存檔時自動選級距寫入」）：
+ *   • null＝自動：每次計薪依薪資月份的法定級距算（@hr/rules resolveInsuredSalaries），資料庫不寫死數字，跨年自動換新級距
+ *   • 0＝不在本公司投保；有值＝HR 申報值（系統不自動調高）
+ * PUT 沒帶欄位＝不動。存檔後有自動的欄位 → 回 `insuredSuggested`（目前會用的投保薪資）給畫面顯示。
  */
-
-/** 計薪方式＋薪資欄位 → 投保基數（月）；資料不足回 null（＝不自動選）。 */
-export function insuredBaseFor(s: {
-  method?: string | null
-  baseSalary?: number | null
-  hourlyWage?: number | null
-  agreedHoursPerWeek?: number | null
-}): number | null {
-  if (s.method === "hourly") {
-    const wage = s.hourlyWage ?? 0
-    const hours = s.agreedHoursPerWeek ?? 0
-    if (wage <= 0 || hours <= 0) return null
-    return Math.round((wage * hours * 52) / 12)
-  }
-  const base = s.baseSalary ?? 0
-  return base > 0 ? base : null
-}
-
 export interface InsuredSuggestion {
   /** 投保基數（月）。 */
   base: number
-  /** 勞保級距（空清單／無級距表 → null）。 */
-  labor: number | null
-  /** 健保級距。 */
-  health: number | null
-  /** 採用的級距表生效日。 */
+  /** 目前適用的勞保／健保投保薪資。 */
+  labor: number
+  health: number
+  /** 採用的法定級距生效日。 */
   effectiveFrom: string
 }
 
-/** 純函式：基數 ＋ 某日適用的級距表 → 勞／健保級距。 */
-export function suggestInsured(base: number, set: InsuranceBracketSet): InsuredSuggestion {
-  return {
-    base,
-    labor: bracketFor(base, set.labor),
-    health: bracketFor(base, set.health),
-    effectiveFrom: set.effectiveFrom,
-  }
+/** 已存的薪資結構裡有「自動」的投保欄位 → 目前適用的投保薪資；都有申報值、或算不出基數 → null。 */
+async function insuredSuggestionFor(tenantId: string, employeeId: string): Promise<InsuredSuggestion | null> {
+  const { data } = await supabaseAdmin
+    .from("salary_structures")
+    .select(await salarySelectCols())
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .maybeSingle()
+  const row = data as unknown as SalaryRow | null
+  if (!row || (row.labor_insured_salary != null && row.health_insured_salary != null)) return null
+  const period = todayKey(await getTenantTimezone(tenantId)).slice(0, 7)
+  const { rules } = await loadRuleConfigFor(tenantId, period)
+  const fixed = (await loadFixedAllowancesByEmployee(tenantId, period, [employeeId])).get(employeeId) ?? []
+  const r = insuredSalariesOf(rules, toSalaryStructure(row), fixed)
+  if (!r || r.insured.base === null) return null
+  return { base: r.insured.base, labor: r.insured.labor, health: r.insured.health, effectiveFrom: r.version.effectiveFrom }
 }
 
 /** PostgREST 的 numeric 欄位回字串；空值一律 null。 */
@@ -102,8 +87,9 @@ const upsertSchema = z
     dailyWage: z.number().nullable().optional(),
     hourlyWage: z.number().optional(),
     allowances: z.record(z.unknown()).optional(),
-    laborInsuredSalary: z.number().nullable().optional(),
-    healthInsuredSalary: z.number().nullable().optional(),
+    // 投保薪資：null＝系統自動對級距、0＝不在本公司投保；負數一律擋。
+    laborInsuredSalary: z.number().min(0).nullable().optional(),
+    healthInsuredSalary: z.number().min(0).nullable().optional(),
     // 勞退自提比例 (0–0.06)，以比例而非百分比儲存，與引擎 SalaryStructure 一致。
     pensionVoluntaryRate: z
       .number()
@@ -383,43 +369,6 @@ salaryRouter.put(
       if (parsed.data.pensionNewSystem !== undefined) row.pension_new_system = parsed.data.pensionNewSystem
     }
 
-    // M12：沒帶投保薪資 → 以今日適用的級距表自動選（選不出來就維持原樣，不擋存檔）。
-    let insuredSuggested: InsuredSuggestion | null = null
-    const autoLabor = parsed.data.laborInsuredSalary === undefined
-    const autoHealth = parsed.data.healthInsuredSalary === undefined
-    if (autoLabor || autoHealth) {
-      try {
-        const today = todayKey(await getTenantTimezone(tenantId))
-        const { rules } = await loadRuleConfigFor(tenantId, today.slice(0, 7))
-        const set = resolveInsuranceBrackets(rules, today)
-        if (set) {
-          const prev = await supabaseAdmin
-            .from("salary_structures")
-            .select("method, base_salary, hourly_wage, agreed_hours_per_week")
-            .eq("tenant_id", tenantId)
-            .eq("employee_id", employeeId)
-            .maybeSingle()
-          const p = prev.data as Record<string, unknown> | null
-          const base = insuredBaseFor({
-            method: parsed.data.method ?? ((p?.method as string | null) ?? null),
-            baseSalary: parsed.data.baseSalary !== undefined ? parsed.data.baseSalary : numOrNull(p?.base_salary),
-            hourlyWage: parsed.data.hourlyWage !== undefined ? parsed.data.hourlyWage : numOrNull(p?.hourly_wage),
-            agreedHoursPerWeek:
-              parsed.data.agreedHoursPerWeek !== undefined
-                ? parsed.data.agreedHoursPerWeek
-                : numOrNull(p?.agreed_hours_per_week),
-          })
-          if (base !== null) {
-            insuredSuggested = suggestInsured(base, set)
-            if (autoLabor && insuredSuggested.labor !== null) row.labor_insured_salary = insuredSuggested.labor
-            if (autoHealth && insuredSuggested.health !== null) row.health_insured_salary = insuredSuggested.health
-          }
-        }
-      } catch (err) {
-        logger.warn({ err, tenantId, employeeId }, "salary: 投保級距自動選失敗，維持原值")
-      }
-    }
-
     // 2026-11-10 歷程：存檔前的本薪／投保三項（存檔後比對，有變才寫紀錄）。讀不到不擋存檔。
     const pensionCols = await columnsExist("salary_structures", SALARY_PENSION_COLS)
     let before: Record<string, unknown> | null = null
@@ -485,6 +434,12 @@ salaryRouter.put(
         })
       } catch (err) {
         logger.warn({ err, tenantId, employeeId }, "salary: 歷程紀錄失敗（薪資資料已存）")
+      }
+      let insuredSuggested: InsuredSuggestion | null = null
+      try {
+        insuredSuggested = await insuredSuggestionFor(tenantId, String(employeeId))
+      } catch (err) {
+        logger.warn({ err, tenantId, employeeId }, "salary: 投保薪資提示讀取失敗（薪資資料已存）")
       }
       res.status(200).json({ id: data.id, ...(insuredSuggested ? { insuredSuggested } : {}), ...(history ? { history } : {}) })
     } catch (err) {

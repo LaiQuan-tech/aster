@@ -55,6 +55,7 @@ describe("employeeFormFrom", () => {
       noNightPremium: false,
       seeGroupFinancials: false,
       employerPaysInsurance: false,
+      employmentInsuranceExempt: false,
       earlyMorningDouble: false,
       overtimeMinimumMinutes: "",
     });
@@ -220,6 +221,16 @@ describe("勞健保自付額由公司負擔（2026-12-11）", () => {
     expect(form.employerPaysInsurance).toBe(true);
     expect(employeePatch(emp, form).features).toBeUndefined();
     expect(employeePatch(emp, { ...form, employerPaysInsurance: false }).features).toEqual({ employerPaysInsurance: false });
+  });
+});
+
+describe("不適用就業保險（2026-12-24）", () => {
+  it("只有改動時才送 features.employmentInsuranceExempt", () => {
+    const emp = { features: {} } as unknown as Parameters<typeof employeeFormFrom>[0];
+    const form = employeeFormFrom(emp);
+    expect(form.employmentInsuranceExempt).toBe(false);
+    expect(employeePatch(emp, form).features).toBeUndefined();
+    expect(employeePatch(emp, { ...form, employmentInsuranceExempt: true }).features).toEqual({ employmentInsuranceExempt: true });
   });
 });
 

@@ -77,11 +77,7 @@ export {
   resolvePensionEmployerRate,
   resolvePensionWageLevels,
   resolveMealTaxFreeMonthly,
-  PENSION_WAGE_LEVELS_2025,
-  PENSION_WAGE_LEVELS_2026,
-  DEFAULT_PENSION_WAGE_BRACKETS,
   DEFAULT_MEAL_TAX_FREE_MONTHLY,
-  type PensionWageBracketSet,
   PENSION_EMPLOYER_RATE_MIN,
   PENSION_EMPLOYER_RATE_MAX,
   DEFAULT_PENSION_EMPLOYER_RATE,
@@ -159,12 +155,44 @@ export {
   salaryWithholdingFixedRate,
   nonResidentWithholding,
   nhiEmployeePremium,
+  premiumShare,
   DEFAULT_SUPPLEMENTARY_NHI_RATE,
   BONUS_MULTIPLE_THRESHOLD,
   OTHER_INCOME_MIN,
   NHI_MAX_DEPENDENTS,
   PENSION_VOLUNTARY_RATE_MAX,
 } from "./tw-tax.js";
+export {
+  PENSION_WAGE_LEVELS_2025,
+  PENSION_WAGE_LEVELS_2026,
+  PENSION_WAGE_LEVELS_2027,
+  DEFAULT_PENSION_WAGE_BRACKETS,
+  type PensionWageBracketSet,
+} from "./pension-wage-levels.js";
+// 2026-12-24 勞健保法定數值內建（依薪資月份選版）
+export {
+  STATUTORY_TW,
+  STATUTORY_TW_FIRST_PERIOD,
+  statutoryTwFor,
+  nextStatutoryTw,
+  statutoryTwByEffectiveFrom,
+  statutoryTwWarnings,
+  type StatutoryTwVersion,
+} from "./statutory-tw.js";
+export {
+  insuredBaseFor,
+  insuranceCoverageFor,
+  pensionDaysFor,
+  resolveInsuredSalaries,
+  employeePremiums,
+  statutoryOfRules,
+  withStatutoryInsurance,
+  type InsuranceCoverage,
+  type InsuredPeriod,
+  type InsuredSalaries,
+  type InsuredSource,
+  type EmployeePremiums,
+} from "./insured-salary.js";
 // 2026-11-09 通知 → 站內頁面路徑（API 寄信與 web 通知列表共用）
 export {
   notificationLink,

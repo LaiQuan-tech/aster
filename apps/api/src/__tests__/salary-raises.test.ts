@@ -188,7 +188,7 @@ function completeSalaryRaiseFake(a: Row) {
   const fail = (message: string, code: string) => ({ data: null, error: { message, code } })
   const period = String(a.p_completed_period ?? "")
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return fail("invalid_completed_period", "22023")
-  if (a.p_labor == null || a.p_health == null) return fail("insured_required", "22023")
+  if (Number(a.p_labor ?? 0) < 0 || Number(a.p_health ?? 0) < 0) return fail("insured_required", "22023") // migration 0180：null＝自動
   const r = (fake.db.salary_raises ?? []).find((x) => x.id === a.p_raise_id && x.tenant_id === a.p_tenant_id && x.employee_id === a.p_employee_id)
   if (!r) return fail("salary_raise_not_found", "P0002")
   if (r.status !== "pending") return fail("salary_raise_not_pending", "55000")
@@ -209,8 +209,8 @@ function completeSalaryRaiseFake(a: Row) {
   }
   Object.assign(s, {
     base_salary: String(r.new_base_salary),
-    labor_insured_salary: String(a.p_labor),
-    health_insured_salary: String(a.p_health),
+    labor_insured_salary: a.p_labor == null ? null : String(a.p_labor),
+    health_insured_salary: a.p_health == null ? null : String(a.p_health),
     pension_wage: nextPension,
     hourly_wage: hourly,
   })
@@ -479,6 +479,37 @@ describe("計薪口徑", () => {
     expect((await as(T.hr).post(`/salary/${EMP}/raises/${id}/complete`).send({ completedPeriod: "2025-07" })).body.error).toBe("insured_required")
     expect((await as(T.hr).post(`/salary/${EMP}/raises/${id}/complete`).send({ completedPeriod: "2025-04", laborInsuredSalary: NEW_INS, healthInsuredSalary: NEW_INS })).body.error).toBe("invalid_completed_period")
     expect(fake.db.salary_structures[0].base_salary).toBe(String(OLD))
+  })
+
+  it.each([
+    ["不在本公司投保（0）", "0", 0],
+    ["系統自動（空白）", null, null],
+  ])("原本%s → 建議值與調薪完成都維持原本的投保方式", async (_name, stored, expected) => {
+    Object.assign(fake.db.salary_structures[0], { labor_insured_salary: stored, health_insured_salary: stored })
+    const r = await startRaise(T.hr, { newLaborInsuredSalary: null, newHealthInsuredSalary: null })
+    const g = await as(T.hr).get(`/salary/${EMP}/raises`)
+    expect(g.body.hints).toMatchObject({ suggestedLaborInsured: expected, suggestedHealthInsured: expected })
+    const done = await as(T.hr).post(`/salary/${EMP}/raises/${r.body.raise.id}/complete`).send({ completedPeriod: "2025-07", laborInsuredSalary: expected, healthInsuredSalary: expected })
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(fake.db.salary_structures[0]).toMatchObject({ base_salary: String(NEW), labor_insured_salary: stored, health_insured_salary: stored })
+  })
+
+  it("原本有申報值 → 建議新本薪對應的法定級距", async () => {
+    await startRaise(T.hr, { newLaborInsuredSalary: null, newHealthInsuredSalary: null })
+    const { hints } = (await as(T.hr).get(`/salary/${EMP}/raises`)).body
+    expect(hints.suggestedHealthInsured).toBeGreaterThanOrEqual(NEW)
+    expect(hints.suggestedLaborInsured).toBeGreaterThan(0)
+  })
+
+  it("migration 0180 未套用（舊函式不收 null）→ 409 migration_required，什麼都沒改", async () => {
+    const r = await startRaise(T.hr, { newLaborInsuredSalary: null, newHealthInsuredSalary: null })
+    fake.rpcHandlers.complete_salary_raise = () => ({ data: null, error: { code: "22023", message: "insured_required" } })
+    const res = await as(T.hr).post(`/salary/${EMP}/raises/${r.body.raise.id}/complete`).send({ completedPeriod: "2025-07", laborInsuredSalary: null, healthInsuredSalary: null })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe("migration_required")
+    expect(res.body.message).toContain("0180")
+    expect(fake.db.salary_structures[0].base_salary).toBe(String(OLD))
+    expect(fake.db.salary_raises[0].status).toBe("pending")
   })
 
   it("取消調薪中：全部回到舊薪資；薪資結構沒動過", async () => {

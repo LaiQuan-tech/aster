@@ -11,7 +11,6 @@ import {
   midMonthHint,
   parseEmployerRatePct,
   parseMealTaxFree,
-  parsePensionLevels,
   pensionRatePct,
   pensionWageHintText,
   pensionWageInputCheck,
@@ -48,7 +47,8 @@ describe("insuredHintText", () => {
   it("未超過 / 沒有計入投保的津貼 / 沒設級距", () => {
     expect(insuredHintText("30000", "40100", 3000)).toContain("未超過");
     expect(insuredHintText("40000", "40100", 0)).toBeNull();
-    expect(insuredHintText("40000", "", 3000)).toContain("尚未設定勞保投保級距");
+    expect(insuredHintText("40000", "", 3000)).toContain("自動對法定級距");
+    expect(insuredHintText("40000", "0", 3000)).toContain("不在本公司投保");
   });
 });
 
@@ -106,12 +106,10 @@ describe("第二輪：伙食費 3,000、月中提示、草稿過期、勞退參�
     expect(staleNoticeText(["2030-03"])).toContain("2030-03 的草稿薪資單");
     expect(staleNoticeText([])).toBeNull();
   });
-  it("伙食費免稅額、分級表解析", () => {
+  it("伙食費免稅額解析", () => {
     expect(parseMealTaxFree("")).toEqual({ ok: true, value: null });
     expect(parseMealTaxFree("3000")).toEqual({ ok: true, value: 3000 });
     expect(parseMealTaxFree("12.5").ok).toBe(false);
-    expect(parsePensionLevels("3000, 1500 1500，150000")).toEqual({ ok: true, levels: [1500, 3000, 150000] });
-    expect(parsePensionLevels("1500, abc").ok).toBe(false);
   });
   it("勞退月提繳工資提示：留空＝自動值；不適用新制", () => {
     const p = { autoWage: 43900, levelsEffectiveFrom: "2026-01-01", manualWage: null, newSystem: true, nationality: null, nationalityHint: null };

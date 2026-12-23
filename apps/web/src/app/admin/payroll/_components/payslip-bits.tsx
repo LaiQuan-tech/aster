@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/money";
 import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
 import type { PayslipSendFields } from "@/lib/cash-payouts-api";
+import { payslipInsuranceNote, pensionDaysNote } from "@/lib/payroll-insurance";
 import { adjustmentDisplayOf, adjustmentPrintRows, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
 import {
   hourlyRateText,
@@ -133,7 +134,7 @@ export function payslipPrintHtml(p: Payslip, name: string): string {
   const employerSection =
     typeof b.employerPension === "number"
       ? `<h2>公司負擔（不從實發扣除）</h2><table>
-<tr><td>雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRatePct(b.employerPensionRate)}）</td><td style="text-align:right">${money(b.employerPension)}</td></tr>
+<tr><td>雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRatePct(b.employerPensionRate)}${pensionDaysNote(b.pensionDays)}）</td><td style="text-align:right">${money(b.employerPension)}</td></tr>
 <tr class="sum"><td>公司負擔合計</td><td style="text-align:right">${money(b.employerPension)}</td></tr></table>`
       : "";
   const ot = (b.overtimeSegments ?? []).map(
@@ -158,8 +159,8 @@ ${fixedTaxableRows}
 ${adjustmentPrintRows(b, "earning", { money, esc })}
 <tr class="sum"><td>應發合計</td><td style="text-align:right">${money(n(p.gross))}</td></tr></table>
 <h2>應扣</h2><table>
-<tr><td>勞保自付</td><td style="text-align:right">${money(n(b.laborInsurance))}</td></tr>
-<tr><td>健保自付</td><td style="text-align:right">${money(n(b.healthInsurance))}</td></tr>
+<tr><td>勞保自付${payslipInsuranceNote(b.insuredSalary).labor}</td><td style="text-align:right">${money(n(b.laborInsurance))}</td></tr>
+<tr><td>健保自付${payslipInsuranceNote(b.insuredSalary).health}</td><td style="text-align:right">${money(n(b.healthInsurance))}</td></tr>
 <tr><td>勞退自提</td><td style="text-align:right">${money(n(b.pensionVoluntary))}</td></tr>
 <tr><td>預支扣回</td><td style="text-align:right">${money(n(b.advance))}</td></tr>
 <tr><td>請假扣款</td><td style="text-align:right">${money(n(b.leaveDeduction))}</td></tr>
@@ -249,7 +250,7 @@ export function PayslipDetailGrid({ b }: { b: Breakdown }) {
             <tbody>
               <tr>
                 <td className="py-0.5 pr-3 text-gray-700">
-                  雇主勞退提撥（月提繳工資 {money(n(b.pensionWage))} × {pensionRatePct(b.employerPensionRate)}）
+                  雇主勞退提撥（月提繳工資 {money(n(b.pensionWage))} × {pensionRatePct(b.employerPensionRate)}{pensionDaysNote(b.pensionDays)}）
                 </td>
                 <td className="py-0.5 text-right text-violet-700">{money(n(b.employerPension))}</td>
               </tr>
@@ -373,8 +374,8 @@ export function PayslipLedgerRow({
         <td className="py-2 pr-3 text-right">{money(n(b.fixedAllowancesTaxable))}</td>
         {showAdjustmentEarnings && <td className="py-2 pr-3 text-right">{money(n(b.adjustmentEarnings))}</td>}
         <td className="py-2 pr-3 text-right font-medium">{money(n(p.gross))}</td>
-        <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.laborInsurance))}</td>
-        <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.healthInsurance))}</td>
+        <td className="py-2 pr-3 text-right text-rose-700" title={payslipInsuranceNote(b.insuredSalary).labor || undefined}>{money(n(b.laborInsurance))}</td>
+        <td className="py-2 pr-3 text-right text-rose-700" title={payslipInsuranceNote(b.insuredSalary).health || undefined}>{money(n(b.healthInsurance))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.pensionVoluntary))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.advance))}</td>
         <td className="py-2 pr-3 text-right text-rose-700">{money(n(b.leaveDeduction))}</td>

@@ -73,6 +73,7 @@ import {
   type OvertimeWhen,
   type RuleConfig,
 } from "./rules-schema.js";
+import { employeePremiums, insuranceCoverageFor, pensionDaysFor, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
 import {
   overtimeWhenFor,
   type AttendanceDay,
@@ -146,9 +147,11 @@ export function splitFixedAllowances(
  * 雇主勞退提撥 = 月提繳工資 × 提撥率,四捨五入到元。提撥率先換成百萬分之一的整數再乘,
  * 避免 45,800 × 0.06 = 2748.0000000000005 這類浮點殘差在 .5 邊界上翻錯邊。
  */
-export function employerPensionOf(pensionWage: number, rate: number): number {
-  if (!(pensionWage > 0) || !(rate > 0)) return 0;
+export function employerPensionOf(pensionWage: number, rate: number, days = 30): number {
+  if (!(pensionWage > 0) || !(rate > 0) || !(days > 0)) return 0;
   const ppm = Math.round(rate * 1_000_000);
+  // 月中到職／離職:× 提繳日數 ÷ 30,先乘後除、最後取整一次。
+  if (days < 30) return Math.round((Math.round(pensionWage) * ppm * days) / 30_000_000);
   return Math.round((Math.round(pensionWage) * ppm) / 1_000_000);
 }
 
@@ -865,16 +868,29 @@ export function computePayslip(
   // --- 應扣項目 ----------------------------------------------------------
   // 保費以「投保薪資」為基數(非本俸)。缺任一設定就當 0,不臆測。
   const ins = rules.insurance;
-  const laborInsuranceRaw =
-    ins && salary.laborInsuredSalary
+  // 法定規則 (薪資月份 2026-01 起,規則帶 insurance.statutory):投保薪資與保費都由 insured-salary 算。
+  const statutory = statutoryOfRules(rules);
+  const insured = statutory
+    ? resolveInsuredSalaries(salary, insurableFixedAllowanceTotal(extras.fixedAllowances ?? []), statutory, { method })
+    : null;
+  // 月中到職／離職:勞保、就保按在保日數,健保整月或免繳 (insuranceCoverageFor)。
+  const coverage = insuranceCoverageFor(extras.period, salary.insuredPeriod);
+  const premiums = statutory && insured ? employeePremiums(insured, statutory, salary.nhiDependents ?? 0, coverage) : null;
+  const unresolved = (source: string | undefined) => source === "missing" || source === "invalid";
+  const insuredSalaryMissing =
+    (coverage.laborDays > 0 && unresolved(insured?.laborSource)) || (coverage.healthCharged && unresolved(insured?.healthSource));
+  const laborInsuranceRaw = premiums
+    ? premiums.labor
+    : ins && salary.laborInsuredSalary
       ? roundYuan(salary.laborInsuredSalary * ins.labor.rate * ins.labor.employeeShare)
       : 0;
   // 健保自付額含眷屬:本人 + 計費眷口數。
   // 一律走 tw-tax 的 nhiEmployeePremium,那裡有健保法定的 3 口上限裁切
   // (第 4 口起免繳)。先前此處自行相乘且未裁切,與 tw-tax 兩份實作不一致——
   // 眷屬 4 口以上會多扣。裁切邏輯只留一份,避免再次分岔。
-  const healthInsuranceRaw =
-    ins && salary.healthInsuredSalary
+  const healthInsuranceRaw = premiums
+    ? premiums.health
+    : ins && salary.healthInsuredSalary
       ? nhiEmployeePremium(
           salary.healthInsuredSalary,
           salary.nhiDependents ?? 0,
@@ -888,15 +904,21 @@ export function computePayslip(
   const healthInsurance = employerPaysInsurance ? 0 : healthInsuranceRaw;
   // 勞退:雇主提撥與勞工自提同一個基數 (月提繳工資);不適用新制 → 都 0。
   const pensionNewSystem = salary.pensionNewSystem !== false;
+  // 提繳日數 (薪資月份 2026-01 起才按日;更早維持整月):到職日起至離職當日止,離職後的月份 = 0。
+  const pensionDays = statutory ? pensionDaysFor(extras.period, salary.insuredPeriod) : 30;
+  // 時薪／日薪制的當月本俸只含在職那幾天 → 先還原成整月工資再對級距、按日數計,才不會折兩次
+  // (勞動部:未全月在職者以日薪 × 30 換算月薪資後對級距,再按提繳日數計收 https://www.mol.gov.tw/1607/28690/87756/87796/87812/)。
+  const actualBase = base + hourlyLeavePay;
+  const monthlyActualBase = pensionDays > 0 && pensionDays < 30 ? (actualBase * 30) / pensionDays : actualBase;
   const pension = pensionNewSystem
     ? // 時薪制給薪假工資也是當月工資 (2026-12-11 驗收):勞退自動算的基數 = 本俸 + 給薪假工資 (月薪制不受影響)。
-      resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: base + hourlyLeavePay })
+      resolvePensionWage(salary, extras.fixedAllowances ?? [], rules, extras.period, { method, actualBase: monthlyActualBase })
     : null;
   const pensionWage = pension?.wage ?? 0;
   // 勞工自提基數 (rules.pension.selfContribBase;省略 = 月提繳工資)。
   const selfContribWage =
-    rules.pension?.selfContribBase === "labor_insured" && salary.laborInsuredSalary ? salary.laborInsuredSalary : pensionWage;
-  const pensionVoluntary = pensionWage > 0 ? employerPensionOf(selfContribWage, salary.pensionVoluntaryRate ?? 0) : 0;
+    rules.pension?.selfContribBase === "labor_insured" ? (insured ? insured.labor : salary.laborInsuredSalary) || pensionWage : pensionWage;
+  const pensionVoluntary = pensionWage > 0 ? employerPensionOf(selfContribWage, salary.pensionVoluntaryRate ?? 0, pensionDays) : 0;
   const advance = round(salary.advance ?? 0);
   const totalDeductions = round(
     laborInsurance +
@@ -913,10 +935,12 @@ export function computePayslip(
   const expensesTotal = round(expenses);
   const net = round(gross - totalDeductions + expensesTotal + adjustmentNonTaxable + fixedTaxFree);
 
-  if (laborInsurance !== 0) lines.push({ label: "勞保費", amount: -laborInsurance });
+  // 不足整月才標計費日數 (整月 = 30 日,明細與以前相同)。
+  if (laborInsurance !== 0)
+    lines.push({ label: premiums && coverage.laborDays < 30 ? `勞保費(計費 ${coverage.laborDays} 日)` : "勞保費", amount: -laborInsurance });
   if (healthInsurance !== 0) lines.push({ label: "健保費", amount: -healthInsurance });
   if (pensionVoluntary !== 0)
-    lines.push({ label: "勞工自願提繳退休金", amount: -pensionVoluntary });
+    lines.push({ label: pensionDays < 30 ? `勞工自願提繳退休金(提繳 ${pensionDays} 日)` : "勞工自願提繳退休金", amount: -pensionVoluntary });
   if (advance !== 0) lines.push({ label: "預支", amount: -advance });
   if (leaveDeduction !== 0) lines.push(...leaveLines);
   if (lateEarlyDeduction !== 0)
@@ -928,7 +952,7 @@ export function computePayslip(
 
   // --- 公司負擔:雇主勞退提撥 (不影響 gross/net/lines) ---------------------------
   const employerPensionRate = resolvePensionEmployerRate(rules);
-  const employerPension = employerPensionOf(pensionWage, employerPensionRate);
+  const employerPension = employerPensionOf(pensionWage, employerPensionRate, pensionDays);
 
   return {
     base,
@@ -962,6 +986,19 @@ export function computePayslip(
     healthInsurance,
     pensionVoluntary,
     ...(employerPaysInsurance ? { insuranceBorneByEmployer: round(laborInsuranceRaw + healthInsuranceRaw) } : {}),
+    ...(statutory && insured && premiums
+      ? {
+          insuredSalary: {
+            ...insured,
+            effectiveFrom: statutory.effectiveFrom,
+            laborOrdinaryPremium: premiums.laborOrdinary,
+            employmentPremium: premiums.employment,
+            laborDays: coverage.laborDays,
+            healthCharged: coverage.healthCharged,
+          },
+        }
+      : {}),
+    ...(insuredSalaryMissing ? { insuredSalaryMissing: true as const } : {}),
     advance,
     leaveDeduction,
     lateEarlyDeduction,
@@ -987,8 +1024,9 @@ export function computePayslip(
     ...(pensionWage > 0
       ? { employerPension, employerPensionRate, pensionWage, pensionWageSource: pension!.source }
       : {}),
+    ...(pensionNewSystem && pensionDays < 30 ? { pensionDays } : {}),
     ...(pensionNewSystem ? {} : { pensionNewSystem: false as const }),
     ...(salary.pensionWage !== undefined && salary.pensionWage > 0 ? { pensionWageInput: Math.round(salary.pensionWage) } : {}),
-    ...(pensionNewSystem && !pension ? { pensionWageMissing: true as const } : {}),
+    ...(pensionNewSystem && !pension && pensionDays > 0 ? { pensionWageMissing: true as const } : {}),
   };
 }
