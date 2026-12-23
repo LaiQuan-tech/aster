@@ -516,3 +516,20 @@ export function otRequestOverlapMessage(other: { start_at: string; end_at: strin
   }
   return `加班時段與另一張加班單（${fmt(other.start_at)}–${fmt(other.end_at)}）重疊，同一段時間只能申請一張加班單，請調整起訖時間或先撤回另一張`
 }
+
+/**
+ * 純函式：規則 overtime.excludeUnapproved 開啟時，把沒有已核准加班單的一天改成「加班不計」的計薪輸入
+ * （只改進薪資引擎的這一份，attendance_days／打卡都不動）：
+ *   • 平日：扣掉延長工時（工時同步扣，時薪制才不會改用 1 倍付回來）。
+ *   • 休息日／例假／國定假日／特休出勤：整天工時都是加班 → 視同沒有出勤。例假應補假 compDayOwed 保留。
+ */
+export function excludeUnapprovedOvertime<
+  D extends { dayType: DayType; workedMinutes: number; overtimeMinutes: number; nightMinutes: number; ptoWork?: boolean; earlyMorningMinutes?: number },
+>(day: D): D {
+  const { ptoWork, earlyMorningMinutes: _early, ...rest } = day
+  if (day.dayType === "workday" && !ptoWork) {
+    const worked = Math.max(0, day.workedMinutes - Math.max(0, day.overtimeMinutes))
+    return { ...rest, workedMinutes: worked, overtimeMinutes: 0, nightMinutes: Math.min(day.nightMinutes, worked) } as D
+  }
+  return { ...rest, workedMinutes: 0, overtimeMinutes: 0, nightMinutes: 0 } as D
+}

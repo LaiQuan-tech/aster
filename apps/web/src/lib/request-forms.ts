@@ -255,6 +255,8 @@ export interface FixPunchFormValues extends CommonFormValues {
   type: "in" | "out";
   /** `HH:mm` */
   time: string;
+  /** 上班補卡遲到時的理由（API 認定需要才必填）。 */
+  lateReason?: string;
 }
 
 export interface OvertimeFormValues extends CommonFormValues {
@@ -397,6 +399,9 @@ function buildFixPunch(form: FixPunchFormValues): BuildResult {
     reason,
     segments: [{ date: form.date, startTime: time, endTime: time, hours: 0, type: form.type }],
   };
+  const lateReason = (form.lateReason ?? "").trim();
+  if (lateReason.length > 500) return { error: "遲到原因最多 500 字" };
+  if (form.type === "in" && lateReason) body.lateReason = lateReason;
   return body;
 }
 
@@ -789,7 +794,7 @@ export function describeRequest(
       const seg = segments[0];
       if (seg) {
         const type = seg.type === "in" || seg.type === "out" ? PUNCH_TYPE_LABEL[seg.type] : "補卡";
-        return `${fmtDateWithWeekday(seg.date)}${type} ${normalizeHm(seg.startTime)}`;
+        return `${fmtDateWithWeekday(seg.date)}${type} ${normalizeHm(seg.startTime)}${seg.timeSource === "backfill" ? "（事後補卡）" : ""}`;
       }
       return fmtDateTime(r.start_at, tz);
     }
@@ -1038,4 +1043,22 @@ export function remainingHours(
   const bucket = balanceBucketFor(balances, leaveTypeId, asOf);
   if (!bucket) return null;
   return round2((Number(bucket.entitled) || 0) + (Number(bucket.deferred) || 0) - (Number(bucket.used) || 0));
+}
+
+/**
+ * 補卡單給簽核者看的時間說明（2026-12-24）：送出時間、填寫時間分開列；事後補卡與遲到原因標清楚。
+ * 不是補卡單 → 空陣列。舊單（沒有 timeSource）只列送出時間與補卡時間。
+ */
+export function fixPunchTimingLines(r: { kind: string; segments?: unknown; created_at: string }, tz?: string): string[] {
+  if (r.kind !== "fix_punch") return [];
+  const lines = [`送出時間：${fmtDateTime(r.created_at, tz) ?? "—"}`];
+  for (const seg of (Array.isArray(r.segments) ? r.segments : []) as LeaveSegment[]) {
+    const label = seg.type === "in" || seg.type === "out" ? PUNCH_TYPE_LABEL[seg.type] : "補卡";
+    const at = `${fmtDateWithWeekday(seg.date)} ${normalizeHm(seg.startTime)}`;
+    if (seg.timeSource === "submission") lines.push(`${label}時間：${at}（＝送出時間）`);
+    else if (seg.timeSource === "backfill") lines.push(`填寫的${label}時間：${at}（事後補卡，員工填寫）`);
+    else lines.push(`${label}時間：${at}`);
+    if (seg.lateReason) lines.push(`遲到 ${seg.lateMinutes ?? 0} 分，原因：${seg.lateReason}`);
+  }
+  return lines;
 }

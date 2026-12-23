@@ -93,6 +93,8 @@ import { mcpPublicRouter } from "./routes/mcp-oauth.js"
 import { mcpRouter } from "./routes/mcp.js"
 import { mcpKeysRouter } from "./routes/mcp-keys.js"
 import { lineFilesRouter } from "./routes/line-files.js"
+import { lineBindingRouter, lineNotifyWebhookRouter } from "./routes/line-binding.js"
+import { punchNoticeRouter } from "./routes/punch-notice.js"
 
 const WEB_ORIGINS = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
   .split(",")
@@ -119,6 +121,8 @@ app.use(mcpRouter)
 // LINE 收檔 → NAS 備份（2026-12-04）：webhook 要原始 body 驗簽、呼叫端是 LINE 與 NAS（不是瀏覽器），
 // 所以同樣掛在全站 CORS 與 express.json 之前（routes/line-files.ts）。
 app.use(lineFilesRouter)
+// LINE 通知綁定的 webhook（2026-12-24）：同樣要原始 body 驗簽。
+app.use(lineNotifyWebhookRouter)
 
 // CORS — restrict to the configured web origins.
 app.use(
@@ -183,6 +187,8 @@ app.use(departmentsRouter)
 app.use(shiftsRouter)
 // 班表（/schedules）2026-10-11 隨班表功能移除（業主：不需要）：端點取消註冊 → 落到下面的 404。
 app.use(punchRouter)
+app.use(punchNoticeRouter) // /punch/notice*（打卡後宣導彈窗；2026-12-24）
+app.use(lineBindingRouter) // /me/line-binding*（LINE 通知自助綁定；2026-12-24）
 app.use(punchOverviewRouter) // /attendance/punch-overview*（打卡紀錄頁的當日總覽／週表，2026-10-27）
 app.use(leaveTypesRouter)
 app.use(approvalFlowsRouter)

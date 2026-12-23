@@ -76,6 +76,10 @@ export const SCHEDULED_JOBS: ScheduledJob[] = [
     endpoint: "/internal/worklog/weekly-reminder", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: dateOnly },
   { id: "worklog-overdue-scan", queue: ATTENDANCE_QUEUE, pattern: "30 7 * * *", data: {},
     endpoint: "/internal/worklog/overdue-scan", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: dateOnly },
+  // 未打卡提醒：每 5 分鐘觸發，到點與去重由 API 判斷（後台可調時間）；與 Vercel Cron 同時跑也只發一次。
+  { id: "punch-reminders", queue: ATTENDANCE_QUEUE, pattern: "*/5 * * * *", data: {},
+    endpoint: "/internal/attendance/punch-reminders", timeoutMs: DEFAULT_TIMEOUT_MS,
+    opts: { attempts: 2, backoff: { type: "fixed", delay: 60_000 } }, body: () => ({}) },
 ];
 
 /** 每日結算的單租戶 job（由 daily-attendance-settle 扇出，不是排程）。 */

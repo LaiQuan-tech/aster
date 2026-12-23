@@ -196,6 +196,23 @@ export const tenantSettingsSchema = z.object({
           periodUnlockEmpIds: z.array(z.string().uuid()).max(50).optional(),
         })
         .optional(),
+      /** 打卡後宣導彈窗（2026-12-24，services/punch-notice.ts）；title／body 空字串＝用預設文字。改內容＝新版，會再提示一次。 */
+      punchNotice: z
+        .object({
+          enabled: z.boolean().optional(),
+          title: z.string().trim().max(100).optional(),
+          body: z.string().trim().max(3000).optional(),
+        })
+        .optional(),
+      /** 未打卡提醒（2026-12-24，services/punch-reminders.ts）：時間為租戶時區 HH:MM。 */
+      punchReminders: z
+        .object({
+          enabled: z.boolean().optional(),
+          inTimes: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).min(1).max(4).optional(),
+          outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+          excludeEmpIds: z.array(z.string().uuid()).max(100).optional(),
+        })
+        .optional(),
       /**
        * 專案獎金池口徑（2026-10-27 業主決定，services/bonus-run.ts BONUS_POOL_BASES）：
        *   tax_inclusive_receipts（預設，沒設＝這個）＝公司原 Excel：累計含稅入帳 × 比例 × 個人%，不扣成本；
@@ -298,7 +315,7 @@ tenantRouter.put(
       // payroll、approval 是巢狀設定：合併而不是整鍵覆蓋。payroll：之後在裡面加別的設定不會被只帶 periodUnlockEmpIds 的
       // 請求洗掉；approval：帶 `approval: {}` 不會把老闆洗成空（要清除老闆得明確帶 fallbackApproverEmpId: null）。
       // attendance 同理：只帶 regularLeaveWeekday 不會洗掉 blockApproveOnUnsettledLeave。
-      for (const key of ["payroll", "approval", "attendance", "bonus"] as const) {
+      for (const key of ["payroll", "approval", "attendance", "bonus", "punchNotice", "punchReminders"] as const) {
         if (incomingFeatures[key] !== undefined) {
           features[key] = { ...asRecord(currentFeatures[key]), ...asRecord(incomingFeatures[key]) }
         }

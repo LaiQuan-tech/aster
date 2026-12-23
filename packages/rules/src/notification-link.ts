@@ -55,6 +55,7 @@ function requestApproverLink(payload: Record<string, unknown>): string {
  *                       核准／駁回／撤回（給建單 HR）→ `/admin/disbursements/<disbursementId>`
  *   disbursement        → `/ess/projects/<projectId>`（已放款通知專案負責人）
  *   missing_punch       → `/ess/requests?kind=fix_punch&date=<date>`
+ *   punch_reminder      → 上班 `/ess`；下班 `/ess/requests?kind=fix_punch&date=<date>`
  *   attendance_sheet    → 主管（submitted）`/ess/attendance-sheet/<sheetId>`；HR（manager_reviewed／beyond_cap_settlement）
  *                         `/admin/attendance-sheets/<sheetId>`；本人（approved／returned／reopened／locked）`/ess/attendance-sheet/<sheetId>`
  *   anomaly             → 本人 `/ess/punches?from&to`；合規預警（subjectEmployeeId）recipientRole='hr' → `/admin/punch-records`，其他（含舊資料缺 recipientRole）→ null
@@ -103,6 +104,12 @@ export function notificationLink(n: NotificationLinkInput): string | null {
       const date = str(payload.date)
       if (date) params.set("date", date)
       return `/ess/requests?${params.toString()}`
+    }
+    // 2026-12-24 當天的未打卡提醒：上班→首頁直接打卡；下班→補卡單（帶日期）。
+    case "punch_reminder": {
+      if (str(payload.punchType) !== "out") return "/ess"
+      const date = str(payload.date)
+      return `/ess/requests?kind=fix_punch${date ? `&date=${enc(date)}` : ""}`
     }
     case "attendance_sheet": {
       const sheetId = str(payload.sheetId)
@@ -194,6 +201,7 @@ export function notificationNeedsAction(n: NotificationLinkInput): boolean {
     case "approval":
       return !!event && APPROVER_EVENTS.has(event)
     case "missing_punch":
+    case "punch_reminder":
     case "late_report":
     case "profile_change_request":
     case "calendar_import_draft":
@@ -209,6 +217,8 @@ export function notificationNeedsAction(n: NotificationLinkInput): boolean {
       return event === "submitted"
     case "vendor_bank_change_request":
       return event === "submitted"
+    case "announcement":
+      return payload.requiresSignature === true
     default:
       return false
   }

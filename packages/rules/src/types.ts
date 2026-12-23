@@ -160,6 +160,10 @@ export interface AttendanceDay {
    * 這些分鐘仍是加班 (在另計表依倍率付),時薪制本俸的正常工時不可把它們以 1 倍算回去 (驗收 2026-12-11 B #3)。
    */
   overtimeBeyondCapMinutes?: number;
+  /**
+   * 假日出勤依 attendance.offDayBreak 自動扣掉的休息分鐘 (2026-12-10;已從 workedMinutes 扣除,只供顯示)。沒扣 = 省略。
+   */
+  offDayBreakMinutes?: number;
   /** 落在 night.window 內的分鐘 (可與 overtime 重疊)。 */
   nightMinutes: number;
   /** 當日請假 (呼叫端帶入;payroll-engine 據此算請假扣款)。 */

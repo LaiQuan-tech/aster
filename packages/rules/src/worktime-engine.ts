@@ -18,6 +18,7 @@ import {
   resolveFlexWindow,
   resolveHourlyIgnoreFlexStartCutoff,
   resolveHourlyLunchDeductMode,
+  resolveOffDayBreak,
   resolveOvertimeMealBreak,
   resolveOvertimeRounding,
   resolveOvertimeRule,
@@ -278,6 +279,53 @@ export function capCountableMinutes(
 }
 
 /**
+ * 純函式:假日 (休息日／例假／國定假日) 出勤要自動扣幾分鐘休息 (2026-12-10 會議;勞基法 §35)。
+ *   • 每段「連續在班」滿 everyMinutes (預設 4 小時) 扣 breakMinutes (預設 30 分);扣掉的那段視為已休息、從頭起算,
+ *     所以連續在班 4 小時扣 30、8 小時仍扣 30 (扣完只剩 3.5 小時沒滿 4)、8.5 小時扣 60。
+ *   • 已經沒算工時的空檔 (休息卡、外出、午休) 長度 ≥ breakMinutes → 視為休息過,重新起算;較短的空檔不中斷連續,
+ *     但那幾分鐘從要扣的分鐘裡扣掉 (不重複扣)。
+ * @param worked  實際在班區間 (epoch ms;休息卡已切掉)
+ * @param unpaid  另外會扣掉工時的區間 (班別明確的午休);沒有 = []
+ */
+export function offDayBreakDeduction(
+  worked: { start: number; end: number }[],
+  unpaid: { start: number; end: number }[],
+  rule: { everyMinutes: number; breakMinutes: number },
+): number {
+  // 在班區間 − 午休 = 真正算工時的區間。
+  let segs = worked.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start);
+  for (const u of unpaid) {
+    segs = segs.flatMap((s) => {
+      if (u.end <= s.start || u.start >= s.end) return [s];
+      return [
+        { start: s.start, end: Math.max(s.start, u.start) },
+        { start: Math.min(s.end, u.end), end: s.end },
+      ].filter((x) => x.end > x.start);
+    });
+  }
+  let total = 0;
+  let run = 0; // 這一段連續在班的分鐘 (不含短空檔)
+  let shortGaps = 0; // 這一段裡不足 breakMinutes 的空檔合計
+  const flush = () => {
+    let need = 0;
+    for (let left = run; left >= rule.everyMinutes; left -= rule.everyMinutes + rule.breakMinutes) need += rule.breakMinutes;
+    total += Math.max(0, need - shortGaps);
+    run = 0;
+    shortGaps = 0;
+  };
+  segs.forEach((s, i) => {
+    if (i > 0) {
+      const gap = (s.start - segs[i - 1].end) / MS_PER_MIN;
+      if (gap >= rule.breakMinutes) flush();
+      else shortGaps += Math.max(0, gap);
+    }
+    run += (s.end - s.start) / MS_PER_MIN;
+  });
+  flush();
+  return Math.round(total);
+}
+
+/**
  * 未排班日的「班別」:整天 00:00–23:59 (沒有應到/應退時間,遲到/早退由呼叫端歸零)。
  *   • 工作日:午休 = 租戶預設午休 (attendance.defaultLunch,預設 12:00 起 60 分)→ 工時扣
  *     「在班區間與午休的重疊」:09:00–18:00 = 8h、加班 0;10:00–19:00 同樣 8h;13:30–18:00 不扣。
@@ -386,7 +434,30 @@ export function computeAttendanceDay(
   } else {
     breakDeduct = ctx.punchedBreaks ? 0 : shift.breakMinutes;
   }
-  const workedMinutes = Math.max(0, Math.round(grossMinutes - breakDeduct));
+  const workedBeforeOffDayBreak = Math.max(0, Math.round(grossMinutes - breakDeduct));
+
+  // 假日出勤每連續滿 4 小時休息 30 分 (attendance.offDayBreak,預設 2027-01-01 起;之前的日期 rule = null,算式不變)。
+  // 只看例假／休息日／國定假日:特休出勤 (ptoWork 的工作日) 有班別午休,不套。已扣過的不重複:明確的午休當作空檔;
+  // 舊推算午休 (固定扣 breakMinutes、沒有位置) 與晚餐 (在加班管線扣) 直接抵掉。
+  // 國定假日「做 1 給 8」的保底在 applyOvertimePipeline (扣完之後) 套,加發一日工資不受影響。
+  const offDayRule = ctx.dayType === "workday" ? null : resolveOffDayBreak(rules, ctx.date);
+  let offDayBreakMinutes = 0;
+  if (offDayRule) {
+    const required = Math.max(
+      0,
+      offDayBreakDeduction(workIntervals, explicitLunch && lunchIv ? [lunchIv] : [], offDayRule) -
+        (explicitLunch ? 0 : breakDeduct),
+    );
+    const regular = ctx.regularMinutes != null && ctx.regularMinutes >= 0 ? Math.round(ctx.regularMinutes) : rules.payroll.dailyRegularHours * 60;
+    const mealOf = (worked: number) =>
+      overtimeMealDeductionMinutes(worked, rules, ctx.dayType, regular, { dinnerTaken: ctx.dinnerTaken, ptoWork: ctx.ptoWork });
+    const meal = mealOf(workedBeforeOffDayBreak);
+    offDayBreakMinutes = Math.max(0, required - meal);
+    // 先扣休息會讓延長工時掉到晚餐門檻以下、晚餐就不扣了 → 改由休息全額扣 (兩者合計仍是應休的分鐘)。
+    if (offDayBreakMinutes > 0 && mealOf(workedBeforeOffDayBreak - offDayBreakMinutes) < meal) offDayBreakMinutes = required;
+    offDayBreakMinutes = Math.min(offDayBreakMinutes, workedBeforeOffDayBreak);
+  }
+  const workedMinutes = workedBeforeOffDayBreak - offDayBreakMinutes;
 
   // 遲到/早退「免計」的時段:已核准請假,加上午休——明確的午休一律免計;舊推算的
   // 午休只在它跟某段請假相接 (或重疊) 時才用,銜接「請假 → 午休 → 到班」;沒有相接的
@@ -491,5 +562,6 @@ export function computeAttendanceDay(
     dayType: ctx.dayType,
     ...(ctx.ptoWork ? { ptoWork: true } : {}),
     ...(ctx.dayType === "regular_leave" && overtimeMinutes > 0 ? { compDayOwed: 1 } : {}),
+    ...(offDayBreakMinutes > 0 ? { offDayBreakMinutes } : {}),
   };
 }

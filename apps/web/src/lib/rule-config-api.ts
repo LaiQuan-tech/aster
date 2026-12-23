@@ -74,6 +74,8 @@ export interface RuleConfigOvertimeExt extends RuleConfigOvertime {
   fixedHolidayPay?: FixedHolidayPay;
   /** 2026-11 加班事前核准制：未核准的假日／延長工時出勤列為異常（overtime_unapproved）。省略 = false。 */
   requirePreApproval?: boolean;
+  /** 2026-12-24 未核准的加班不計入薪資（有勞動法風險）。省略 = false。 */
+  excludeUnapproved?: boolean;
   /** 2026-11-11 全勤獎金計入月薪制加班費基數（當月實發淨額）。省略 = true。 */
   includeAttendanceBonus?: boolean;
 }
@@ -107,6 +109,8 @@ export interface RuleConfigAttendance {
   hourlyLunchDeductMode?: "overlap" | "full_span_only";
   /** true＝彈性上班 08:00 前的打卡照實計入工時（午休照扣）；省略＝false。 */
   hourlyIgnoreFlexStartCutoff?: boolean;
+  /** 休息日／例假／國定假日每連續滿 N 分扣休息（2026-12-24）；省略＝240／30、2027-01-01 起；null＝關閉。 */
+  offDayBreak?: { everyMinutes: number; breakMinutes: number; effectiveFrom: string } | null;
 }
 
 /** 時薪制本俸逐日取整（payroll.hourlyDailyRounding，2026-12-11）；省略＝照分鐘計。 */

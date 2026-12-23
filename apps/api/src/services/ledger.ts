@@ -9,6 +9,7 @@ import { allocateOtToWorkDates, compDayOf, compUsableByDate, loadWorkSpans, type
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isPeriodClosed } from "./period-lock.js"
 import { enqueue } from "./notify.js"
+import { attachPunchToLateReport, notifyLateReport, recordLateReport } from "./late-reports.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
@@ -856,6 +857,52 @@ async function materializeFixPunch(
   if (rows.length === 0) return
   const { error: insErr } = await supabase.from("punch_records").insert(rows)
   if (insErr) throw new Error(`ledger materializeFixPunch (insert): ${insErr.message}`)
+  await recordFixPunchLateReport(supabase, tenantId, req, tz)
+}
+
+/**
+ * 補卡單帶遲到理由（2026-12-10，fix-punch-policy.ts 送出時算好）→ 核准後寫 late_reports，與正常打卡同一套
+ * （一人一天一筆、掛打卡 id、第一次通知主管與老闆）。補卡已寫入 → 這裡出錯只記 log。
+ */
+async function recordFixPunchLateReport(supabase: SupabaseClient, tenantId: string, req: ApprovedRequest, tz: string): Promise<void> {
+  const seg = (Array.isArray(req.segments) ? req.segments : []).find(
+    (s) => s?.type === "in" && typeof s.lateReason === "string" && Number(s.lateMinutes) > 0,
+  )
+  if (!seg) return
+  try {
+    const workDate = String(seg.date)
+    const punchHm = String(seg.startTime)
+    const punchAt = zonedTimeToUtc(workDate, Number(punchHm.slice(0, 2)), Number(punchHm.slice(3, 5)), tz).toISOString()
+    const reason = String(seg.lateReason)
+    const lateMinutes = Number(seg.lateMinutes)
+    const report = await recordLateReport({ tenantId, employeeId: req.employee_id, workDate, punchAt, lateMinutes, reason })
+    if (!report) return
+    const { data: punch } = await supabase
+      .from("punch_records")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", req.employee_id)
+      .eq("type", "in")
+      .eq("punch_at", punchAt)
+      .limit(1)
+    const punchId = (punch as Array<{ id: string }> | null)?.[0]?.id
+    if (punchId) await attachPunchToLateReport(tenantId, report.id, punchId)
+    if (!report.needsNotify) return
+    const { data: emp } = await supabase.from("employees").select("name").eq("tenant_id", tenantId).eq("id", req.employee_id).maybeSingle()
+    await notifyLateReport({
+      tenantId,
+      employeeId: req.employee_id,
+      employeeName: ((emp as { name?: string | null } | null)?.name ?? "").trim() || "同仁",
+      reportId: report.id,
+      workDate,
+      punchHm,
+      lateMinutes,
+      reason,
+      fromFixPunch: true,
+    })
+  } catch (err) {
+    logger.warn({ err, tenantId, requestId: req.id }, "ledger: fix-punch late report failed (punch already saved)")
+  }
 }
 
 /**

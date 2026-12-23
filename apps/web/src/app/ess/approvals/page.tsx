@@ -50,7 +50,7 @@ import { fmtMoney, relativeTime } from "@/lib/ess-format";
 import { describePeriodClosed } from "@/lib/period-closed";
 import { overtimeCapErrorText } from "@/lib/overtime-approval";
 import { leaveBalanceErrorText } from "@/lib/leave-balance-cap";
-import { approvalPeriodText, approvalWhenText } from "@/lib/request-forms";
+import { approvalPeriodText, approvalWhenText, fixPunchTimingLines } from "@/lib/request-forms";
 import { LateReportsSection } from "./_components/LateReportsSection";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
 import { AttachmentToggle } from "@/components/AttachmentToggle";
@@ -672,6 +672,19 @@ export default function ApprovalsPage() {
                     <dt className="text-gray-400">期間</dt>
                     {/* 期間文字由 lib/request-forms.ts 的 approvalPeriodText 組（可單測）：整天型（出差、在家工作）只有日期，公出保留時刻 */}
                     <dd className="whitespace-pre-line">{approvalPeriodText(row)}</dd>
+                    {row.kind === "fix_punch" && (
+                      <>
+                        {/* 補卡（2026-12-24）：送出時間與填寫時間分開列，主管一眼看出是不是事後補的 */}
+                        <dt className="text-gray-400">補卡</dt>
+                        <dd className="space-y-0.5">
+                          {fixPunchTimingLines(row).map((line) => (
+                            <p key={line} className={line.includes("事後補卡") ? "font-medium text-amber-700" : undefined}>
+                              {line}
+                            </p>
+                          ))}
+                        </dd>
+                      </>
+                    )}
                     {row.kind === "leave" && row.leaveBalance && (
                       <>
                         <dt className="text-gray-400">剩餘假</dt>

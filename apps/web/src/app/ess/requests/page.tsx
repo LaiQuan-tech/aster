@@ -38,6 +38,8 @@ import {
   uploadExpenseReceipt,
   type CreateRequestBody,
   type MyExpenseCategory,
+  lateReasonRequiredOf,
+  type LateReasonRequired,
   type LeaveBalance,
   type LeaveRequest,
   type LeaveType,
@@ -169,6 +171,8 @@ function RequestsView() {
   // 送出
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // 上班補卡遲到、API 要求填原因（400 late_reason_required）：補卡表單顯示原因欄，填了再送。
+  const [lateRequired, setLateRequired] = useState<LateReasonRequired | null>(null);
   const [success, setSuccess] = useState<SuccessInfo | null>(null);
   const [formKey, setFormKey] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -272,6 +276,12 @@ function RequestsView() {
           upload: (created, file) => uploadAttachment(created.requestId, file),
         });
         if (!result.ok) {
+          const late = result.stage === "prepare" ? null : lateReasonRequiredOf(result.error);
+          if (late) {
+            setLateRequired(late);
+            setSubmitError("這筆上班補卡晚於上班時間，請填寫遲到原因後再送出一次");
+            return;
+          }
           setSubmitError(
             result.stage === "prepare"
               ? withFileName(result.file.name, describeError(result.error, "附件無法使用，請換一個檔案"), files.length > 1)
@@ -280,6 +290,7 @@ function RequestsView() {
           return;
         }
         const created = result.created;
+        setLateRequired(null);
         const uploadWarning = attachmentUploadWarning(
           result.failed.map(({ file, error }) => ({ name: file.name, reason: describeError(error, "上傳失敗") })),
           files.length,
@@ -383,7 +394,7 @@ function RequestsView() {
           />
         );
       case "fix_punch":
-        return <FixPunchForm key={`fix-${formKey}`} {...common} defaultShift={defaultShift} initialPunchType={initialPunchType} />;
+        return <FixPunchForm key={`fix-${formKey}`} {...common} initialPunchType={initialPunchType} lateRequired={lateRequired} />;
       case "ot":
         return <OvertimeForm key={`ot-${formKey}`} {...common} />;
       case "business_trip":

@@ -28,6 +28,11 @@ export {
   resolveOvertimeDailyCapMinutes,
   resolveOvertimeMonthlyAlertHours,
   resolveOvertimeRequirePreApproval,
+  // 2026-12-10 會議:未核准加班不計入開關、假日出勤每 4 小時休息 30 分
+  resolveOvertimeExcludeUnapproved,
+  DEFAULT_OFF_DAY_BREAK,
+  resolveOffDayBreak,
+  type OffDayBreak,
   resolveHourlyWageDivisor,
   resolvePayrollGates,
   resolveLateEarlyDeductionEnabled,
@@ -108,6 +113,7 @@ export {
   capCountableMinutes,
   unscheduledShiftDef,
   flexShiftDef,
+  offDayBreakDeduction,
   type OvertimeDayFlags,
 } from "./worktime-engine.js";
 export {

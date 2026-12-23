@@ -28,26 +28,30 @@ export interface UnapprovedOvertimeReport {
   rows: UnapprovedOtReportRow[]
 }
 
-export async function loadUnapprovedOvertimeReport(tenantId: string, period: string): Promise<UnapprovedOvertimeReport> {
+export async function loadUnapprovedOvertimeReport(tenantId: string, period: string, employeeIds?: string[]): Promise<UnapprovedOvertimeReport> {
+  if (employeeIds && employeeIds.length === 0) return { period, rows: [] }
   const tz = await getTenantTimezone(tenantId)
+  const only = employeeIds && employeeIds.length <= 200 ? employeeIds : null
   const { from, to } = monthRangeKeys(period)
   const days = await selectAllPages<UnapprovedOtDayInput>(
-    (rFrom, rTo) =>
-      supabaseAdmin
+    (rFrom, rTo) => {
+      const q = supabaseAdmin
         .from("attendance_days")
         .select("id, employee_id, work_date, day_type, worked_minutes, overtime_minutes")
         .eq("tenant_id", tenantId)
         .gte("work_date", from)
         .lte("work_date", to)
+      return (only ? q.in("employee_id", only) : q)
         .order("work_date", { ascending: true })
         .order("id", { ascending: true })
-        .range(rFrom, rTo),
+        .range(rFrom, rTo)
+    },
     "unapproved-overtime (attendance_days)",
   )
   const candidates = days.filter((d) => unapprovedOtMinutesOf(d) > 0)
   const ot = await selectAllPages<ApprovedOtSpan>(
-    (rFrom, rTo) =>
-      supabaseAdmin
+    (rFrom, rTo) => {
+      const q = supabaseAdmin
         .from("leave_requests")
         .select("id, employee_id, start_at, end_at")
         .eq("tenant_id", tenantId)
@@ -56,8 +60,10 @@ export async function loadUnapprovedOvertimeReport(tenantId: string, period: str
         .is("deleted_at", null)
         .lt("start_at", dayWindowUtc(addDaysKey(to, 1), tz).endIso)
         .gt("end_at", dayWindowUtc(from, tz).startIso)
+      return (only ? q.in("employee_id", only) : q)
         .order("id", { ascending: true })
-        .range(rFrom, rTo),
+        .range(rFrom, rTo)
+    },
     "unapproved-overtime (approved ot)",
   )
   const spansByEmp = new Map<string, ApprovedOtSpan[]>()
@@ -116,4 +122,14 @@ export async function loadUnapprovedOvertimeReport(tenantId: string, period: str
     for (const e of emps) employees.set(e.id, { name: e.name ?? null, employeeNo: e.emp_no ?? null })
   }
   return { period, rows: buildUnapprovedOvertimeRows(candidates, approvedKeys, employees) }
+}
+
+/**
+ * 「未核准不計入」（規則 overtime.excludeUnapproved，2026-12-24，預設關）要排除的日子：員工 → 日期 → 分鐘。
+ * 與月表 overtime_unapproved、未核准加班月報同一套判定。呼叫端只在規則開啟時才呼叫。
+ */
+export async function loadUnapprovedOvertimeDates(tenantId: string, period: string, employeeIds: string[]): Promise<Map<string, Map<DateKey, number>>> {
+  const wanted = new Set(employeeIds)
+  const { rows } = await loadUnapprovedOvertimeReport(tenantId, period, employeeIds)
+  return new Map(rows.filter((r) => wanted.has(r.employeeId)).map((r) => [r.employeeId, new Map(r.days.map((d) => [d.workDate, d.minutes]))]))
 }

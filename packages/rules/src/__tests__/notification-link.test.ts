@@ -136,4 +136,12 @@ describe("工作日誌（2026-12-07）", () => {
     expect(notificationNeedsAction(reminder)).toBe(true)
     expect(notificationNeedsAction(interview)).toBe(true)
   })
+
+  it("未打卡提醒：上班 → 打卡頁、下班 → 補卡申請；需簽核公告算待辦（2026-12-24）", () => {
+    expect(notificationLink(n("punch_reminder", { date: "2026-10-12", punchType: "in" }))).toBe("/ess")
+    expect(notificationLink(n("punch_reminder", { date: "2026-10-12", punchType: "out" }))).toMatch(/^\/ess\/requests\?kind=fix_punch&date=2026-10-12/)
+    expect(notificationNeedsAction(n("punch_reminder", { date: "2026-10-12", punchType: "in" }))).toBe(true)
+    expect(notificationNeedsAction(n("announcement", { requiresSignature: true }))).toBe(true)
+    expect(notificationNeedsAction(n("announcement", { requiresSignature: false }))).toBe(false)
+  })
 })

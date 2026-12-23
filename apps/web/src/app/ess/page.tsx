@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   getAnnouncements,
+  getPunchNotice,
   getPunchToday,
   getRequests,
   isPunchTooSoon,
   lateReasonRequiredOf,
   postPunch,
   type LateReasonRequired,
+  type PunchNoticeInfo,
   type PunchResult,
 } from "@/lib/ess-api";
 import { fmtHm, pad2, todayKey, weekdayLabel } from "@/lib/ess-format";
@@ -67,6 +69,7 @@ import { BottomSheet, Button, Card, Icon, InlineError, Textarea, buttonClass, us
 import { OvertimeCapCard } from "./_components/OvertimeCapCard";
 import { DutyTodayCard } from "./_components/DutyTodayCard";
 import { WorklogStatusCard } from "./_components/WorklogStatusCard";
+import { PunchNoticeSheet } from "./_components/PunchNoticeSheet";
 import { WorklogPromptSheet } from "./_components/WorklogPromptSheet";
 import { advancePromptQueue, initialPromptQueue, worklogPromptsOf, type PromptQueueState } from "@/lib/worklog";
 
@@ -1011,6 +1014,8 @@ export default function EssHome() {
     [refreshQuietly],
   );
 
+  const [punchInfoNotice, setPunchInfoNotice] = useState<PunchNoticeInfo | null>(null);
+
   /** 打卡成功（含帶理由重送成功）：樂觀更新、Toast、震動、短暫鎖鈕、背景對齊。 */
   const afterPunchSuccess = useCallback(
     async (res: PunchResult) => {
@@ -1045,6 +1050,16 @@ export default function EssHome() {
         setWorklogQueue(initialPromptQueue(worklogPromptsOf(res)));
       } catch {
         setWorklogQueue(initialPromptQueue([]));
+      }
+      // 宣導彈窗（2026-12-24）：打卡已成功才去問，不等它；失敗就不顯示。
+      try {
+        void getPunchNotice()
+          .then((notice) => {
+            if (activeRef.current && notice?.show && notice.version) setPunchInfoNotice(notice);
+          })
+          .catch(() => undefined);
+      } catch {
+        /* 不顯示就是了 */
       }
       // 背景對齊不等它（2026-10-26）：以前在這裡 await，送出中（「打卡中…」disabled）要一直撐到這次重抓回來；
       // 打完卡馬上鎖螢幕、請求卡住，回到前景按鈕還是「打卡中…」，而回前景的對齊又因為送出中被跳過——
@@ -1339,6 +1354,11 @@ export default function EssHome() {
           setWorklogRefresh((n) => n + 1);
           if (next.navigate) router.push(next.navigate);
         }}
+      />
+      {/* 工作日誌提示、遲到原因優先；都處理完才顯示宣導。 */}
+      <PunchNoticeSheet
+        notice={worklogQueue.queue.length === 0 && !lateInfo ? punchInfoNotice : null}
+        onClose={() => setPunchInfoNotice(null)}
       />
       <LateReasonSheet
         info={lateInfo}

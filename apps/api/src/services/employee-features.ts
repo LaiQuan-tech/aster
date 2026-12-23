@@ -13,6 +13,7 @@ import { employeesHavePersonalSettings } from "./employee-shifts.js"
  *                        兩者的解讀見 services/day-type.ts（2026-10-17 一例一休）。
  *   seeGroupFinancials   可看集團財務（2026-10-26；只對 hr_admin 有效、只有老闆／platform_admin 能改）。
  *   overtimeMinimumMinutes 個人加班最低門檻（分鐘；取代規則 overtime.rounding.minimumMinutes，見 rulesForEmployee）。
+ *   skipLateReason       不提示遲到理由（2026-12-10；遲到照算，只是不強制填理由，與薪資無關）。
  *   earlyMorningDouble   凌晨 00:00–06:00 全額 ×2、取代加班倍率（2026-12-11，預設關；見 applyNightPolicy）。
  * 未知鍵原樣保留（PATCH 是合併寫入），讀取時只吐出已知鍵。
  */
@@ -38,6 +39,11 @@ export interface EmployeeFeatures {
    */
   earlyMorningDouble?: boolean
   /**
+   * 不提示遲到理由（2026-12-10 會議：主管／外勤等特殊職務）。開了＝打卡或補卡遲到時不強制填理由；
+   * 遲到分鐘、全勤與扣款照常計算。沒開＝現行（一定要填）。
+   */
+  skipLateReason?: boolean
+  /**
    * 個人加班最低門檻（2026-12-11，分鐘，例 60＝加班滿 60 分鐘才算）；取代規則 overtime.rounding.minimumMinutes。
    * 沒設定（null／缺）＝照公司規則（現行行為）。結算（settlement）與月表／出勤統計表的加班認定文字都用 rulesForEmployee。
    */
@@ -61,6 +67,7 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
     // 只有開了才帶鍵（沒開＝跟以前一樣的形狀，不影響既有 API 回應）。
     ...(obj.employerPaysInsurance === true ? { employerPaysInsurance: true } : {}),
     ...(obj.earlyMorningDouble === true ? { earlyMorningDouble: true } : {}),
+    ...(obj.skipLateReason === true ? { skipLateReason: true } : {}),
     ...(asMinimumMinutes(obj.overtimeMinimumMinutes) != null ? { overtimeMinimumMinutes: asMinimumMinutes(obj.overtimeMinimumMinutes) } : {}),
   }
 }

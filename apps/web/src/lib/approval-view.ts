@@ -18,6 +18,7 @@ import type { LeaveSegment } from "./ess-api";
 import { localDateKey, fmtHm, fmtMoney, fmtDateTime as fmtMdHm } from "./ess-format";
 import { summarizeSegment } from "./ess-notifications";
 import { formatLeaveDuration, formatRequestHours } from "./leave-duration";
+import { fixPunchTimingLines } from "./request-forms";
 import { hasWorkdayGap } from "./leave-gaps";
 import { isEmployeeActive } from "./employee-status";
 
@@ -594,6 +595,7 @@ export function contentLines(row: LeaveRequest): string[] {
     // 日期不連續（自選日期，2026-10-12）也逐日列：第一行的「起 → 迄」看不出中間哪幾天沒請。
     if (segs.length > 1 && (!uniform || hasWorkdayGap(segs))) lines.push(`逐日：${segs.map(summarizeSegment).join("、")}`);
   }
+  if (row.kind === "fix_punch") lines.push(...fixPunchTimingLines(row));
   const main = row.reason || row.remark;
   if (main) lines.push(main);
   if (row.location) lines.push(`地點：${row.location}`);

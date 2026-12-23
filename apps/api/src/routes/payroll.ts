@@ -21,6 +21,9 @@ import {
   isMissingTableError,
   warnSchemaGapOnce,
 } from "../lib/schema-compat.js"
+import { resolveOvertimeExcludeUnapproved } from "@hr/rules"
+import { excludeUnapprovedOvertime } from "../services/overtime-approval.js"
+import { loadUnapprovedOvertimeDates } from "../services/unapproved-overtime-report.js"
 import { logger } from "../lib/logger.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import {
@@ -229,6 +232,14 @@ payrollRouter.post(
         const day = toAttendanceDay(row, inputs.deductRateByEmployee?.get(row.employee_id) ?? deductRateByCode)
         if (arr) arr.push(day)
         else daysByEmployee.set(row.employee_id, [day])
+      }
+      // 規則「未核准不計入」（2026-12-24，預設關）：沒有核准月表的人在這裡排除；有快照的人核准當下已排除。
+      if (resolveOvertimeExcludeUnapproved(rules)) {
+        const excluded = await loadUnapprovedOvertimeDates(tenantId, period, unapprovedSheets)
+        for (const [id, dates] of excluded) {
+          const days = daysByEmployee.get(id)
+          if (days) daysByEmployee.set(id, days.map((d) => (dates.has(d.date) ? excludeUnapprovedOvertime(d) : d)))
+        }
       }
       for (const [id, days] of snapshotDaysByEmployee) daysByEmployee.set(id, days)
 

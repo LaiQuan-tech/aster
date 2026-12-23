@@ -4,6 +4,7 @@ import {
   priceOvertimeDay,
   resolveOvertimeBasis,
   resolveOvertimeBeyondCap,
+  resolveOvertimeExcludeUnapproved,
   resolveOvertimeDailyCapMinutes,
   resolveOvertimeMonthlyAlertHours,
   resolveOvertimeMonthlyCapHours,
@@ -42,14 +43,14 @@ import {
 import { columnsExist, isMissingColumnError, isMissingTableError, punchRecordsHaveWfh, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { managerOfEmployee } from "../middleware/scope.js"
 import { settleAttendance } from "./settlement.js"
-import { loadShiftResolver } from "./employee-shifts.js"
+import { isPartTimeType, loadShiftResolver } from "./employee-shifts.js"
 import { asDayTypeOrWorkday, buildDayTypeResolver, DEFAULT_WEEKEND_POLICY, loadDayTypeResolver, REGULAR_LEAVE, type DayTypeResolver } from "./day-type.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeatures, loadEmployeeFeaturesMap, rulesForEmployee, type EmployeeFeatures } from "./employee-features.js"
 import { coveredByRequests, loadApprovedAbsences } from "./absence-cover.js"
 import { tenantBlocksApproveOnUnsettledLeave } from "./leave-settlement.js"
 import { pairPunchesTz, wfhPunchDates } from "./punch-pairing.js"
 import { capMinutesFor } from "./overtime-cap.js"
-import { approvedOtDatesFor, preApprovalRequired, type ApprovedOtSpan } from "./overtime-approval.js"
+import { approvedOtDatesFor, excludeUnapprovedOvertime, preApprovalRequired, type ApprovedOtSpan } from "./overtime-approval.js"
 import {
   attendedDay,
   consecutiveWorkRuns,
@@ -61,6 +62,7 @@ import {
   sevenDayLookbackFrom,
 } from "./compliance.js"
 import { writeAuditLog } from "./audit.js"
+import { loadUnapprovedOvertimeDates } from "./unapproved-overtime-report.js"
 import { dayFlagsOf, specialDayLabelOf } from "./day-flags.js"
 import { specialDayLabel } from "./special-leave-days.js"
 import { BEYOND_CAP_VOID_NOTE } from "./overtime-void.js"
@@ -1889,6 +1891,8 @@ function toDayView(
   liveTiers?: SheetOvertimeTiers,
   /** 當日結算旗標（attendance_days.anomaly）；凌晨分鐘從這裡帶。 */
   anomaly?: unknown,
+  /** 規則「未核准不計入」排除的分鐘；0＝照常計。 */
+  unapprovedExcluded = 0,
 ): SheetDayView {
   const f = anomaly === undefined ? {} : dayFlagsOf(anomaly)
   const computed = row.overtime_minutes_computed ?? 0
@@ -1910,13 +1914,15 @@ function toDayView(
       computed,
       override,
       overrideReason: row.override_reason,
-      effective: override ?? computed,
+      effective: unapprovedExcluded > 0 ? 0 : (override ?? computed),
       tier1: liveTiers ? liveTiers.tier1 : (row.ot_tier1_minutes ?? 0),
       tier2: liveTiers ? liveTiers.tier2 : (row.ot_tier2_minutes ?? 0),
       tier3: liveTiers ? liveTiers.tier3 : (row.ot_tier3_minutes ?? 0),
       beyondCap: beyondCapMinutes,
       ...(liveTiers?.pricing ? { pricing: liveTiers.pricing } : {}),
+      ...(unapprovedExcluded > 0 ? { unapprovedExcluded } : {}),
     },
+    ...(f.offDayBreakMinutes ? { offDayBreakMinutes: f.offDayBreakMinutes } : {}),
     content: row.content,
     outingNote: row.outing_note,
     projectId: row.project_id,
@@ -2099,12 +2105,18 @@ export function buildPayrollDays(
   beyondCapByDate?: Map<string, number>,
   /** 2026-10-11：老闆決定「不影響全勤」的遲到日期 → AttendanceDay.lateExempt（全勤不累計）。 */
   lateExemptDates?: Set<string>,
+  /** 2026-12-24 規則「未核准不計入」：沒有已核准加班單的日期（預設關＝不帶）。 */
+  unapproved?: ReadonlyMap<string, number>,
 ): AttendanceDayInput[] {
   const byDate = new Map<string, SheetDayRow>()
   for (const d of days) byDate.set(d.work_date, d)
   const out: AttendanceDayInput[] = []
   for (const row of attendanceRows) {
     const base = toAttendanceDay(row, deductRateByCode)
+    if (unapproved?.has(row.work_date)) {
+      out.push({ ...excludeUnapprovedOvertime(base), ...(lateExemptDates?.has(row.work_date) ? { lateExempt: true } : {}) })
+      continue
+    }
     const sheetDay = byDate.get(row.work_date)
     const effective = sheetDay ? effectiveOvertime(sheetDay) : base.overtimeMinutes
     const beyond = beyondCapByDate?.get(row.work_date) ?? 0
@@ -2329,11 +2341,18 @@ async function composeLiveView(
   const rules = ruleConfig.rules
   // M1：超額分鐘依日期序歸屬（畫面／匯出兩種模式都顯示；只有 settle_separately
   // 才從薪資的加班分鐘扣掉）。
+  // 規則「未核准不計入」（2026-12-24，預設關；關著時不多查）。HR 人工覆寫過加班的日子視為已確認，照計。
+  const unapproved = new Map<string, number>()
+  if (resolveOvertimeExcludeUnapproved(rules)) {
+    const dates = (await loadUnapprovedOvertimeDates(tenantId, sheet.period, [sheet.employee_id])).get(sheet.employee_id)
+    const overridden = new Set(dayRows.filter((r) => r.overtime_minutes_override != null).map((r) => r.work_date))
+    for (const [date, minutes] of dates ?? []) if (!overridden.has(date)) unapproved.set(date, minutes)
+  }
   const ptoWorkDates = new Set(attendanceRows.filter((r) => oneRestOneOffFlags(r.anomaly).ptoWork).map((r) => r.work_date))
   const beyondCapByDate = allocateBeyondCap(
     dayRows.map((r) => ({
       date: r.work_date,
-      effective: effectiveOvertime(r),
+      effective: unapproved.has(r.work_date) ? 0 : effectiveOvertime(r),
       dayType: asDayType(r.day_type),
       ptoWork: ptoWorkDates.has(r.work_date),
     })),
@@ -2352,8 +2371,9 @@ async function composeLiveView(
       beyondCapByDate.get(r.work_date) ?? 0,
       { taken: d.taken ?? null, source: d.source, optIn: dinnerOptIn },
       // 即時照引擎選中的計價段分欄：本次修正前算好、尚未重算的草稿月表也會顯示正確分欄。
-      sheetOvertimeTiers(effectiveOvertime(r), asDayType(r.day_type), rules, ad),
+      unapproved.has(r.work_date) ? { tier1: 0, tier2: 0, tier3: 0 } : sheetOvertimeTiers(effectiveOvertime(r), asDayType(r.day_type), rules, ad),
       ad?.anomaly,
+      unapproved.get(r.work_date) ?? 0,
     )
   })
   const breakdownByDate = new Map<string, Record<string, number>>()
@@ -2373,6 +2393,7 @@ async function composeLiveView(
     inputs?.deductRateByCode ?? new Map(),
     settleSeparately ? beyondCapByDate : undefined,
     exemptDatesOf(lateReports.get(sheet.employee_id)),
+    unapproved,
   )
   const payrollDaysUncapped = settleSeparately
     ? buildPayrollDays(
@@ -2381,6 +2402,7 @@ async function composeLiveView(
         inputs?.deductRateByCode ?? new Map(),
         undefined,
         exemptDatesOf(lateReports.get(sheet.employee_id)),
+        unapproved,
       )
     : payrollDays
   let money: SheetMoney | null = null
@@ -2456,7 +2478,22 @@ export async function sheetViewFromRow(
   // Excel 出勤統計表版型（SheetView.hourlyLayout）：2026-12-11 業主「時薪、月薪統一用時薪版」→ 不分薪資制度、不分角色一律帶
   //（後台、員工端、會計、匯出同一份，驗收 2026-12-11 B #4）。薪資制度只在看得到金額時查（費率區第一列「時薪」或「本薪」），
   // 看不到金額的視圖（會計／主管）不查、不帶任何跟薪資制度有關的訊號。opts.hourlyLayout 已無作用（保留相容）。
-  return withHourlyLayout(tenantId, sheet, view, opts.includeMoney, opts.layoutContext)
+  const out = await withHourlyLayout(tenantId, sheet, view, opts.includeMoney, opts.layoutContext)
+  // 批次匯出（layoutContext）不需要畫面過濾，不多查。
+  if (opts.layoutContext) return out
+  const sparse = await isSparseDaysEmployee(tenantId, sheet.employee_id, opts.includeMoney).catch(() => false)
+  return sparse ? { ...out, sparseDays: true } : out
+}
+
+/** 時薪／兼職人員（畫面預設只列有紀錄的日子）。byMethod=false → 只看身分類別、不查薪資制度。 */
+export async function isSparseDaysEmployee(tenantId: string, employeeId: string, byMethod: boolean): Promise<boolean> {
+  const { data: emp, error } = await supabaseAdmin.from("employees").select("employment_type").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
+  if (error) throw new Error(`isSparseDaysEmployee: ${error.message}`)
+  if (isPartTimeType((emp as { employment_type?: string | null } | null)?.employment_type)) return true
+  if (!byMethod) return false
+  const { data, error: mErr } = await supabaseAdmin.from("salary_structures").select("method").eq("tenant_id", tenantId).eq("employee_id", employeeId).limit(1)
+  if (mErr) throw new Error(`isSparseDaysEmployee (method): ${mErr.message}`)
+  return ((data ?? []) as Array<{ method: string | null }>)[0]?.method === "hourly"
 }
 
 /**
@@ -2493,6 +2530,13 @@ export async function loadSheetLayoutContext(
   return { period, rules, tz, methods, features }
 }
 
+/** 時薪版型用：規則「未核准不計入」排除的分鐘不可落回「1-8」欄（同 excludeUnapprovedOvertime）。 */
+function payableDaysOf(days: SheetDayView[]): SheetDayView[] {
+  return days.map((d) =>
+    d.overtime.unapprovedExcluded ? { ...d, workedMinutes: Math.max(0, d.workedMinutes - d.overtime.unapprovedExcluded) } : d,
+  )
+}
+
 async function withHourlyLayout(
   tenantId: string,
   sheet: SheetRow,
@@ -2504,7 +2548,7 @@ async function withHourlyLayout(
     if (ctx && ctx.period === sheet.period) {
       const method = includeMoney ? ((ctx.methods?.get(sheet.employee_id) ?? null) || ctx.rules.payroll.method) : undefined
       const features = ctx.features?.get(sheet.employee_id)
-      return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, ctx.rules), ctx.tz, method, features) }
+      return { ...view, hourlyLayout: hourlyLayoutOf(payableDaysOf(view.days), rulesForEmployee(features, ctx.rules), ctx.tz, method, features) }
     }
     const rules = (await loadRuleConfigFor(tenantId, sheet.period)).rules
     let method: string | null | undefined
@@ -2522,7 +2566,7 @@ async function withHourlyLayout(
     const tz = await getTenantTimezone(tenantId)
     // 個人加班最低門檻（備註文字）與凌晨加班至少 2 倍（凌晨移出 9-10／11-12）：讀不到＝照公司規則，不拖垮版型。
     const features = await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null)
-    return { ...view, hourlyLayout: hourlyLayoutOf(view.days, rulesForEmployee(features, rules), tz, method, features) }
+    return { ...view, hourlyLayout: hourlyLayoutOf(payableDaysOf(view.days), rulesForEmployee(features, rules), tz, method, features) }
   } catch (err) {
     logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: hourly layout unavailable")
     return view

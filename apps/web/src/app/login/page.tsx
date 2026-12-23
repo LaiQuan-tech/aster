@@ -6,6 +6,17 @@ import { useRouter } from "next/navigation";
 import { safeNextPath } from "@/lib/mcp-safety";
 import { getSupabaseBrowser } from "@/lib/supabase-browser";
 import { authErrorMessage, validateLoginInput } from "@/lib/auth-error-messages";
+import { getMe } from "@/lib/ess-api";
+import {
+  GOOGLE_DOMAIN_BLOCKED,
+  GOOGLE_FAILED,
+  GOOGLE_NOT_EMPLOYEE,
+  domainAllowed,
+  googleLoginEnabled,
+  googleRedirectTo,
+  googleReturnError,
+  isNotEmployee,
+} from "@/lib/google-login";
 import { useSession } from "@/lib/use-session";
 
 const REMEMBER_KEY = "aster_login";
@@ -25,10 +36,59 @@ export default function LoginPage() {
     return safeNextPath(new URLSearchParams(window.location.search).get("next"), window.location.origin) ?? "/ess";
   };
 
-  // Already signed in → skip the form.
+  // Already signed in → skip the form. Google 登入回來（?google=1）先確認是員工，不是就登出。
   useEffect(() => {
-    if (!loading && session) router.replace(nextPath());
+    if (loading) return;
+    const fromGoogle = new URLSearchParams(window.location.search).get("google") === "1";
+    if (!session) {
+      if (fromGoogle) setError((prev) => prev ?? googleReturnError(window.location.search, window.location.hash));
+      return;
+    }
+    if (!fromGoogle) {
+      router.replace(nextPath());
+      return;
+    }
+    let active = true;
+    (async () => {
+      let problem: string | null = null;
+      if (!domainAllowed(session.user.email, process.env.NEXT_PUBLIC_GOOGLE_LOGIN_DOMAINS)) problem = GOOGLE_DOMAIN_BLOCKED;
+      else {
+        try {
+          await getMe();
+        } catch (err) {
+          problem = isNotEmployee(err) ? GOOGLE_NOT_EMPLOYEE : GOOGLE_FAILED;
+        }
+      }
+      if (!active) return;
+      if (!problem) {
+        router.replace(nextPath());
+        return;
+      }
+      setError(problem);
+      await getSupabaseBrowser()
+        .auth.signOut({ scope: "local" })
+        .catch(() => undefined);
+    })();
+    return () => {
+      active = false;
+    };
   }, [loading, session, router]);
+
+  async function onGoogle() {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const { error: oauthError } = await getSupabaseBrowser().auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: googleRedirectTo(window.location.origin, nextPath()), queryParams: { prompt: "select_account" } },
+      });
+      if (oauthError) setError(GOOGLE_FAILED);
+    } catch {
+      setError(GOOGLE_FAILED);
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   // 若之前勾選「記住帳號」，載入時自動帶入 email 並勾起。
   // 只存 { email }；舊版曾把密碼明碼一起存進 localStorage，讀到舊格式
@@ -166,6 +226,17 @@ export default function LoginPage() {
         >
           {submitting ? "登入中…" : "登入"}
         </button>
+
+        {googleLoginEnabled(process.env.NEXT_PUBLIC_GOOGLE_LOGIN) && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void onGoogle()}
+            className="mt-3 w-full min-h-12 rounded-xl border border-gray-300 bg-white py-3 text-base font-medium text-gray-700 transition active:scale-[0.98] disabled:opacity-50"
+          >
+            使用 Google 帳號登入
+          </button>
+        )}
 
         <p className="mt-6 text-center text-xs text-gray-400">
           <Link href="/privacy" className="hover:underline">

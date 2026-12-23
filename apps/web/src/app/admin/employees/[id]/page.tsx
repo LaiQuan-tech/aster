@@ -747,6 +747,13 @@ export default function EmployeeDetailPage() {
               checked={form.wfhPunch}
               onChange={(checked) => set("wfhPunch", checked)}
             />
+            <Toggle
+              id="emp-skip-late-reason"
+              label="不提示遲到理由"
+              hint="遲到仍照常計算（全勤、遲到分鐘不變），只是上班打卡與補卡時不強制填原因。"
+              checked={form.skipLateReason}
+              onChange={(checked) => set("skipLateReason", checked)}
+            />
             {/* 薪資條件類的個人開關：不能改自己的（2026-12-11 驗收；API 同樣擋）。 */}
             {viewer?.id !== employee.id && (
               <>

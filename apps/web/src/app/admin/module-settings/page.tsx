@@ -33,6 +33,7 @@ import {
   type RuleConfigVersionFull,
 } from "@/lib/rule-config-api";
 import { parseEmployerRatePct, parseMealTaxFree, parsePensionLevels } from "@/lib/fixed-allowances-api";
+import { PunchReminderSettings } from "./_components/PunchReminderSettings";
 import { RuleConfigDiff } from "@/components/RuleConfigDiff";
 import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
@@ -107,6 +108,9 @@ const ASTER_STATUTORY_TIERS: [TierFormRow, TierFormRow, TierFormRow] = [
   { uptoHours: "", multiplier: "2.666667" },
 ];
 
+/** 與 @hr/rules DEFAULT_OFF_DAY_BREAK 相同。 */
+const DEFAULT_OFF_DAY_BREAK = { everyMinutes: 240, breakMinutes: 30, effectiveFrom: "2027-01-01" };
+
 interface OvertimeParamsForm {
   unitMinutes: string;
   mode: OvertimeRoundingMode;
@@ -134,6 +138,10 @@ interface OvertimeParamsForm {
   fixedHolidayPay: FixedHolidayPay;
   /* 2026-11 加班事前核准制：overtime.requirePreApproval（省略＝false）。 */
   requirePreApproval: boolean;
+  /* 2026-12-24 未核准不計入（預設關）、假日出勤休息時間（預設開、2027-01-01 起）。 */
+  excludeUnapproved: boolean;
+  offDayBreakEnabled: boolean;
+  offDayBreakFrom: string;
   /* 2026-11-11 全勤獎金計入加班費基數：overtime.includeAttendanceBonus（省略＝false，未設定顯示關閉）。 */
   includeAttendanceBonus: boolean;
   /* 2026-12-11 時薪制計薪口徑（只對薪資結構為時薪制的員工生效；預設全關＝現行算法）。 */
@@ -170,6 +178,9 @@ const DEFAULT_OT_FORM: OvertimeParamsForm = {
   regularLeavePay: "max_rest_day",
   fixedHolidayPay: "statutory",
   requirePreApproval: false,
+  excludeUnapproved: false,
+  offDayBreakEnabled: true,
+  offDayBreakFrom: DEFAULT_OFF_DAY_BREAK.effectiveFrom,
   includeAttendanceBonus: false,
   hourlyDailyRoundingEnabled: false,
   excelCalcAppliesTo: "hourly",
@@ -230,6 +241,9 @@ function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
     regularLeavePay: ot.regularLeavePay ?? "max_rest_day",
     fixedHolidayPay: ot.fixedHolidayPay ?? "statutory",
     requirePreApproval: ot.requirePreApproval === true,
+    excludeUnapproved: ot.excludeUnapproved === true,
+    offDayBreakEnabled: asExtConfig(config).attendance?.offDayBreak !== null,
+    offDayBreakFrom: asExtConfig(config).attendance?.offDayBreak?.effectiveFrom ?? DEFAULT_OFF_DAY_BREAK.effectiveFrom,
     // 與 @hr/rules resolveOvertimeIncludeAttendanceBonus 同一組預設（省略＝true）。
     includeAttendanceBonus: ot.includeAttendanceBonus === true,
     // 時薪制計薪口徑（2026-12-11）：省略＝關（現行算法）。
@@ -839,6 +853,7 @@ export default function ModuleSettingsPage() {
           regularLeavePay: otForm.regularLeavePay,
           fixedHolidayPay: otForm.fixedHolidayPay,
           requirePreApproval: otForm.requirePreApproval,
+          excludeUnapproved: otForm.excludeUnapproved,
           includeAttendanceBonus: otForm.includeAttendanceBonus,
         },
         // 時薪制出勤口徑（2026-12-11）：其餘 attendance 鍵（defaultLunch／flex）原樣保留；關閉＝不寫這個鍵（＝現行算法）。
@@ -846,6 +861,13 @@ export default function ModuleSettingsPage() {
           ...asExtConfig(base).attendance,
           hourlyLunchDeductMode: otForm.hourlyLunchFullSpanOnly ? "full_span_only" : undefined,
           hourlyIgnoreFlexStartCutoff: otForm.hourlyIgnoreFlexStartCutoff ? true : undefined,
+          // 假日出勤休息時間：關＝明寫 null（省略會套預設 2027-01-01 起）。
+          offDayBreak: otForm.offDayBreakEnabled
+            ? {
+                ...(asExtConfig(base).attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK),
+                effectiveFrom: otForm.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom,
+              }
+            : null,
         },
         payroll: {
           ...base.payroll,
@@ -1129,6 +1151,7 @@ export default function ModuleSettingsPage() {
 
       {panel === "attendance" && (
         <>
+          <PunchReminderSettings />
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1460,6 +1483,48 @@ export default function ModuleSettingsPage() {
                     />
                     加班須事前核准（未核准的假日／延長工時出勤列為異常）
                   </label>
+                  <label className="flex items-start gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700 sm:col-span-3">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={otForm.excludeUnapproved}
+                      onChange={(e) => patchOt({ excludeUnapproved: e.target.checked })}
+                    />
+                    <span>
+                      未核准的加班不計入薪資（月表顯示「未核准 X 分鐘，未計入」，打卡紀錄不會刪除）
+                      <span className="mt-1 block text-xs text-red-600">
+                        勞動法風險：依勞動事件法第 38 條，出勤紀錄內的時間推定為經雇主同意執行職務；員工實際有工作卻不給加班費，可能違反勞基法第 24
+                        條並受罰。開啟前請先諮詢勞資顧問。
+                      </span>
+                    </span>
+                  </label>
+                  <div className="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700 sm:col-span-3">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={otForm.offDayBreakEnabled}
+                        onChange={(e) => patchOt({ offDayBreakEnabled: e.target.checked })}
+                      />
+                      <span>
+                        休息日／例假／國定假日出勤，每連續滿 4 小時扣 30 分鐘休息
+                        <span className="mt-1 block text-xs text-gray-500">
+                          員工已打休息卡、或已扣午休／晚餐的部分不重複扣；國定假日「做 1 給 8」的保底不受影響。生效日之前的日子不變。
+                        </span>
+                      </span>
+                    </label>
+                    {otForm.offDayBreakEnabled && (
+                      <label className="mt-2 flex items-center gap-2 text-xs text-gray-600">
+                        生效日
+                        <input
+                          type="date"
+                          className="rounded border border-gray-300 px-2 py-1 text-sm"
+                          value={otForm.offDayBreakFrom}
+                          onChange={(e) => patchOt({ offDayBreakFrom: e.target.value })}
+                        />
+                      </label>
+                    )}
+                  </div>
                   <label className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700 sm:col-span-3">
                     <input
                       type="checkbox"

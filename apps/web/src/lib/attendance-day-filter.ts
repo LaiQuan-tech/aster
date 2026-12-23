@@ -205,8 +205,15 @@ export function partitionSheetDays(
   days: readonly SheetDayView[],
   showAll: boolean,
   extraOf?: (day: SheetDayView) => SheetDayExtra | undefined,
+  /** 時薪／兼職人員（2026-12-24）：有打卡或工時的日子也預設顯示，完全沒紀錄的才收起。 */
+  sparse = false,
 ): Partition<SheetDayView> {
-  return partitionNotable(days, (day) => isNotableSheetDay(day, extraOf?.(day)), showAll);
+  return partitionNotable(days, (day) => (sparse && hasSheetRecord(day)) || isNotableSheetDay(day, extraOf?.(day)), showAll);
+}
+
+/** 這天有沒有出勤紀錄（打卡、工時或在家工作）。 */
+export function hasSheetRecord(day: SheetDayView): boolean {
+  return !!day.firstIn || !!day.lastOut || num(day.workedMinutes) > 0 || day.wfh === true;
 }
 
 /**
@@ -220,7 +227,10 @@ export function partitionPunchRows<T extends Pick<DayRow, "date" | "status" | "d
   today: string,
   dayTypeByDate?: DayTypeByDate,
   coveredDates?: ReadonlySet<string>,
+  /** 時薪／兼職人員（2026-12-24）：有打卡（含正常打卡日）或有核准單的日子顯示，完全沒紀錄的日子收起。 */
+  sparse = false,
 ): Partition<T> {
+  if (sparse) return partitionNotable(rows, (row) => row.status !== "none" || (coveredDates?.has(row.date) ?? false), showAll);
   return partitionNotable(
     rows,
     (row) => isNotablePunchRow(row, today, dayTypeByDate?.[row.date], { covered: coveredDates?.has(row.date) ?? false }),
@@ -235,6 +245,13 @@ export const SHEET_FILTER_TEXT = {
   hidden: (hidden: number) => `已隱藏 ${hidden} 天正常出勤`,
   emptyTitle: "本月沒有請假、加班或異常",
   emptyHint: (total: number) => `這個月的 ${total} 天都是正常出勤；打開上方「顯示全月」可以看每一天。`,
+} as const;
+
+/** 時薪／兼職人員的文案（收起來的是「沒有紀錄」的日子，不是正常出勤）。 */
+export const SPARSE_FILTER_TEXT = {
+  hidden: (hidden: number) => `已隱藏 ${hidden} 天沒有紀錄的日子`,
+  emptyTitle: "這段期間沒有打卡、加班或請假紀錄",
+  emptyHint: (total: number) => `打開上方的「顯示全月」開關可以看全部 ${total} 天。`,
 } as const;
 
 export const PUNCH_FILTER_TEXT = {
