@@ -113,8 +113,10 @@ export const projects = pgTable(
     replacedByProjectId: uuid("replaced_by_project_id"),
     /** 舊階段「被取代前沒發的獎金」老闆的決定：include｜exclude｜null＝待確認（migration 0128）。 */
     replacedUnpaidDecision: text("replaced_unpaid_decision"),
-    /** 決定當時的未發合計；之後變大要重新確認。 */
+    /** 決定當時的未發合計。 */
     replacedUnpaidAmount: numeric("replaced_unpaid_amount", { precision: 14, scale: 2 }),
+    /** 決定當時每人金額與已算過這筆的批次；有人變多或發出後沖銷要重新確認。 */
+    replacedUnpaidSnapshot: jsonb("replaced_unpaid_snapshot"),
     replacedUnpaidDecidedAt: timestamp("replaced_unpaid_decided_at", { withTimezone: true }),
     replacedUnpaidDecidedByEmpId: uuid("replaced_unpaid_decided_by_emp_id"),
     /** 'main' 主案 | 'change' 追加減 | 'addition' 加做 | 'advance' 估驗（公會制）。 */

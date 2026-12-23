@@ -485,7 +485,7 @@ export default function AdminProjectDetailPage() {
       />
 
       {project.locked && <ReplacedStageBanner replacedByProjectId={project.replacedByProjectId ?? null} />}
-      {project.locked && (canBonus || shareMeta.canEditBonus) && <ReplacedUnpaidCard projectId={project.id} />}
+      {(canBonus || shareMeta.canEditBonus) && <ReplacedUnpaidCard projectId={project.id} />}
       {canBonus && !project.locked && missingBonusRate({ kind: project.kind, shareMode: project.shareMode, ...shareMeta }) && (
         <p role="status" data-testid="missing-bonus-rate" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           尚未設定獎金比例：這個新階段入帳不會計算季獎金，請老闆在下方「獎金分潤」設定（只發每期款獎金的案子可不設）。

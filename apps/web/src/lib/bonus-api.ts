@@ -192,6 +192,8 @@ export interface BonusReplacedUnpaid {
   replacedOn: string
   total: number
   decision: "include" | "exclude" | null
+  /** 沒列入本批的原因；納入或舊快照沒有。 */
+  reason?: string | null
   members: Array<{ employeeId: string; name: string | null; amount: number }>
 }
 

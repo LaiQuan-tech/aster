@@ -32,6 +32,8 @@ export const projectSubcontracts = pgTable(
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id),
+    /** 複製新階段時的來源列（migration 0128）；null＝不是複製來的或舊資料。 */
+    copiedFromSubcontractId: uuid("copied_from_subcontract_id"),
     /** 'subcontract' 下包工程 | 'technician' 技師簽證費 | 'firm' 事務所（migration 0089） */
     kind: text("kind").notNull().default("subcontract"),
     discipline: text("discipline"),

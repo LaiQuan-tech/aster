@@ -349,12 +349,12 @@ export function BonusAttentionLists({ snapshot }: { snapshot: BonusRunSnapshot |
       {replaced.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="bonus-run-replaced-unpaid">
           <p className="font-medium">舊階段被取代前沒發的獎金（{replaced.length} 案）</p>
-          <p className="mt-0.5 text-xs">系統無法判斷當初是刻意不發還是漏發，請老闆到專案頁按「納入季獎金」或「不納入」。決定納入後才會列入金額。</p>
+          <p className="mt-0.5 text-xs">系統無法判斷當初是刻意不發還是漏發，請老闆到專案頁按「納入季獎金」或「不納入」。只有決定納入的才列入本批金額，其餘列在這裡、本批不發。</p>
           <ul className="mt-2 space-y-0.5 text-xs">
             {replaced.map((u) => (
               <li key={u.projectId}>
                 <Link href={`/admin/projects/${u.projectId}`} className="underline">{u.code ? `${u.code} ` : ""}{u.name ?? u.projectId}</Link>
-                ：{fmtMoney(u.total)} 元（{u.decision ? REPLACED_DECISION_LABEL[u.decision] : "待老闆確認"}）—{u.members.map((m) => `${m.name ?? "—"} ${fmtMoney(m.amount)}`).join("、")}
+                ：{fmtMoney(u.total)} 元（{u.reason ?? (u.decision ? REPLACED_DECISION_LABEL[u.decision] : "待老闆確認")}）—{u.members.map((m) => `${m.name ?? "—"} ${fmtMoney(m.amount)}`).join("、")}
               </li>
             ))}
           </ul>

@@ -334,7 +334,9 @@ projectDuplicateRouter.get(
 // ── 舊階段「被取代前沒發的獎金」：查詢（HR／老闆）與決定（只有老闆或 platform_admin） ──
 async function respondReplacedUnpaid(tenantId: string, projectId: string, canDecide: boolean, res: Response): Promise<void> {
   const ready = await columnsExist("projects", REPLACED_UNPAID_COLUMNS.join(", "))
-  res.status(200).json({ unpaid: await loadReplacedUnpaid(tenantId, projectId), canDecide: canDecide && ready })
+  const found = await loadReplacedUnpaid(tenantId, projectId)
+  const unpaid = found && { replacedOn: found.replacedOn, total: found.total, decision: found.decision, members: found.members }
+  res.status(200).json({ unpaid, canDecide: canDecide && ready })
 }
 
 projectDuplicateRouter.get(
@@ -417,6 +419,7 @@ projectDuplicateRouter.put(
       const patch = {
         replaced_unpaid_decision: decision,
         replaced_unpaid_amount: decision === null ? null : unpaid.total,
+        replaced_unpaid_snapshot: decision === null ? null : unpaid.snapshot,
         replaced_unpaid_decided_at: decision === null ? null : new Date().toISOString(),
         replaced_unpaid_decided_by_emp_id: decision === null ? null : scope.self.id,
       }

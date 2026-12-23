@@ -10,7 +10,7 @@ import {
   type BonusBasis,
   type BonusProjectInput,
 } from "./bonus-run.js"
-import { loadInputs, loadPaidBefore, tenantToday } from "./bonus-run-store.js"
+import { loadInputs, loadPaidBefore, tenantToday, type UnpaidDecisionSnapshot } from "./bonus-run-store.js"
 
 /**
  * 專案獎金估算（給專案頁／分潤設定顯示「目前累計應得多少、已發多少」）。
@@ -142,6 +142,8 @@ export type ProjectReplacedUnpaid = {
   total: number
   decision: ReplacedUnpaidDecision | null
   members: Array<{ employeeId: string; name: string | null; amount: number }>
+  /** 做決定時存回專案的比對資料；不回給前端。 */
+  snapshot: UnpaidDecisionSnapshot
 }
 
 /** 舊階段「被取代前沒發的獎金」（算法同季獎金試算）；不是舊階段或沒有未發 → null。 */
@@ -152,11 +154,13 @@ export async function loadReplacedUnpaid(tenantId: string, projectId: string): P
     loadPaidBefore(tenantId, null, [projectId]),
   ])
   const u = computeBonusRun(inputs.projects, paidBefore).replacedUnpaid?.[0]
-  if (!u) return null
+  const state = inputs.projects[0]?.replacedStage?.decisionState
+  if (!u || !state) return null
   return {
     replacedOn: u.replacedOn,
     total: u.total,
     decision: u.decision,
     members: u.members.map((m) => ({ ...m, name: inputs.employeeMeta.get(m.employeeId)?.name ?? null })),
+    snapshot: { ...state, members: u.members },
   }
 }

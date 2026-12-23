@@ -38,6 +38,7 @@ import {
   isDuplicateReplacedArchive,
   receiptBaseAmount,
   type ReceiptAudit,
+  type UnpaidDecisionInput,
   statusAfterRecompute,
   transitionOf,
   BONUS_BASIS_LABEL,
@@ -535,14 +536,15 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
   }
   // 試算只看有成員的案；估算服務（指定 projectIds）沒有成員也要回專案層數字。
   const candidates = opts.projectIds ? projects : projects.filter((p) => (membersByProject.get(p.id) ?? []).length > 0)
-  const tz = candidates.some((p) => p.archived_at) ? await getTenantTimezone(tenantId) : null
+  const unpaidDecisions = await loadUnpaidDecisions(tenantId, candidates.map((p) => p.id))
+  const tz = candidates.some((p) => p.archived_at || p.replaced_by_project_id || unpaidDecisions.has(p.id)) ? await getTenantTimezone(tenantId) : null
   const archivedOn = (p: ProjectRow): string | null => (p.archived_at ? localDateKey(p.archived_at, tz ?? "Asia/Taipei") : null)
-  const replacedAt = await loadReplacedAt(tenantId, candidates)
+  const replacedAt = await loadReplacedAt(tenantId, candidates, unpaidDecisions)
   const stageOn = (p: ProjectRow): string | null => {
     const at = replacedAt.get(p.id)
     return at ? localDateKey(at, tz ?? "Asia/Taipei") : archivedOn(p)
   }
-  for (const p of candidates) archiveStage.set(p.id, archiveStageOf(stageOn(p), p.archive_reason, asOf, p.replaced_by_project_id))
+  for (const p of candidates) archiveStage.set(p.id, replacedAt.has(p.id) ? "duplicate_replaced" : archiveStageOf(stageOn(p), p.archive_reason, asOf, p.replaced_by_project_id))
   if (candidates.length === 0) return { projects: [], projectMeta, employeeMeta: new Map(), archiveStage }
   const candidateIds = candidates.map((p) => p.id)
   // 獎金池口徑與營業稅率（租戶設定）；成本只有毛利制用得到，Excel 含稅入帳制不撈成本。
@@ -557,10 +559,9 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     if (archiveStage.get(p.id) === "duplicate_replaced") replacedOn.set(p.id, stageOn(p) as string)
   }
   const stageBillings = gpInput.billings.filter((b) => replacedOn.has(b.project_id))
-  const [audits, paidAtArchive, unpaidDecisions] = await Promise.all([
+  const [audits, baseRuns] = await Promise.all([
     loadReceiptAudits(tenantId, stageBillings.map((b) => b.id).filter((id): id is string => !!id)),
-    loadPaidAtArchive(tenantId, [...replacedOn.keys()]),
-    loadUnpaidDecisions(tenantId, [...replacedOn.keys()]),
+    loadStageBaseRuns(tenantId, [...replacedOn.keys()]),
   ])
   const receivedAtArchive = summarizeProjectGrossProfit([...replacedOn.keys()], {
     billings: stageBillings.map((b) => ({
@@ -656,8 +657,13 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
             replacedStage: {
               archivedOn: replacedOn.get(p.id) as string,
               receivedAtArchive: receivedAtArchive.get(p.id)?.revenue ?? 0,
-              paidAtArchive: paidAtArchive.get(p.id) ?? new Map<string, number>(),
-              unpaidDecision: unpaidDecisions.get(p.id) ?? null,
+              paidAtArchive: sumBaseRuns((baseRuns.get(p.id) ?? []).filter((r) => !r.reversed)),
+              unpaidDecision: decisionInputOf(unpaidDecisions.get(p.id), baseRuns.get(p.id) ?? []),
+              decisionState: {
+                replacedAt: replacedAt.get(p.id) as string,
+                baseRunIds: (baseRuns.get(p.id) ?? []).map((r) => r.runId),
+                reversedRunIds: (baseRuns.get(p.id) ?? []).filter((r) => r.reversed).map((r) => r.runId),
+              },
             },
           }
         : {}),
@@ -668,23 +674,34 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
 
 /**
  * 舊階段第一次被取代的時間（ISO）：新階段的建立時間與目前封存時間取較早的。取消封存再封存會改掉 archived_at，
- * 但新階段的建立時間不變，所以不必另外存欄位。只回目前封存中的舊階段；沒有取代案 id 的舊資料用封存時間。
+ * 但新階段的建立時間不變，所以不必另外存欄位。沒有取代案 id 的舊資料用封存時間。
+ * 取消封存期間，新階段還在（未刪除）就仍是舊階段；新階段已刪除＝回到一般案，但老闆決定「不納入」的那筆仍要記得，
+ * 否則會被當一般獎金發出去（要發就取消決定）。
  */
-async function loadReplacedAt(tenantId: string, projects: readonly ProjectRow[]): Promise<Map<string, string>> {
+async function loadReplacedAt(tenantId: string, projects: readonly ProjectRow[], decisions: ReadonlyMap<string, StoredUnpaidDecision>): Promise<Map<string, string>> {
   const out = new Map<string, string>()
-  const replaced = projects.filter((p) => p.archived_at && (p.replaced_by_project_id || isDuplicateReplacedArchive(p.archive_reason)))
+  for (const p of projects) {
+    const d = decisions.get(p.id)
+    if (d?.decision === "exclude" && d.replacedAt) out.set(p.id, d.replacedAt)
+  }
+  const replaced = projects.filter((p) => p.replaced_by_project_id || (p.archived_at && isDuplicateReplacedArchive(p.archive_reason)))
   if (replaced.length === 0) return out
   const createdAt = new Map<string, string>()
+  const live = new Set<string>()
   const newIds = [...new Set(replaced.map((p) => p.replaced_by_project_id).filter((id): id is string => !!id))]
   for (let i = 0; i < newIds.length; i += 100) {
-    const { data, error } = await supabaseAdmin.from("projects").select("id, created_at").eq("tenant_id", tenantId).in("id", newIds.slice(i, i + 100))
+    const { data, error } = await supabaseAdmin.from("projects").select("id, created_at, deleted_at").eq("tenant_id", tenantId).in("id", newIds.slice(i, i + 100))
     if (error) throw new Error(`bonus-run loadReplacedAt: ${error.message}`)
-    for (const r of (data ?? []) as Array<{ id: string; created_at: string | null }>) if (r.created_at) createdAt.set(r.id, r.created_at)
+    for (const r of (data ?? []) as Array<{ id: string; created_at: string | null; deleted_at: string | null }>) {
+      if (r.created_at) createdAt.set(r.id, r.created_at)
+      if (!r.deleted_at) live.add(r.id)
+    }
   }
   for (const p of replaced) {
-    const archived = p.archived_at as string
+    if (!p.archived_at && !live.has(p.replaced_by_project_id as string)) continue
     const created = p.replaced_by_project_id ? createdAt.get(p.replaced_by_project_id) : undefined
-    out.set(p.id, created && Date.parse(created) < Date.parse(archived) ? created : archived)
+    const times = [created, p.archived_at].filter((t): t is string => !!t).sort((a, b) => Date.parse(a) - Date.parse(b))
+    if (times[0]) out.set(p.id, times[0])
   }
   return out
 }
@@ -715,34 +732,65 @@ async function loadReceiptAudits(tenantId: string, billingIds: readonly string[]
 export const REPLACED_UNPAID_COLUMNS = [
   "replaced_unpaid_decision",
   "replaced_unpaid_amount",
+  "replaced_unpaid_snapshot",
   "replaced_unpaid_decided_at",
   "replaced_unpaid_decided_by_emp_id",
 ] as const
 
-/** 老闆對「取代前未發獎金」的決定；migration 0128 未套用 → 全部視為待確認。 */
-async function loadUnpaidDecisions(tenantId: string, projectIds: readonly string[]): Promise<Map<string, { decision: string | null; amount: number | null }>> {
-  const out = new Map<string, { decision: string | null; amount: number | null }>()
+/** 決定當時的狀態（projects.replaced_unpaid_snapshot）：每人金額，以及那時已算過這筆獎金／已沖銷的批次。 */
+export type UnpaidDecisionSnapshot = {
+  replacedAt: string
+  members: Array<{ employeeId: string; amount: number }>
+  baseRunIds: string[]
+  reversedRunIds: string[]
+}
+type StoredUnpaidDecision = { decision: string; replacedAt: string | null; snapshot: UnpaidDecisionSnapshot | null }
+
+/** 老闆對「取代前未發獎金」的決定（有決定的才回）；migration 0128 未套用 → 全部視為待確認。 */
+async function loadUnpaidDecisions(tenantId: string, projectIds: readonly string[]): Promise<Map<string, StoredUnpaidDecision>> {
+  const out = new Map<string, StoredUnpaidDecision>()
   if (projectIds.length === 0 || !(await columnsExist("projects", REPLACED_UNPAID_COLUMNS.join(", ")))) return out
   for (let i = 0; i < projectIds.length; i += 100) {
     const { data, error } = await supabaseAdmin
       .from("projects")
-      .select("id, replaced_unpaid_decision, replaced_unpaid_amount")
+      .select("id, replaced_unpaid_decision, replaced_unpaid_snapshot")
       .eq("tenant_id", tenantId)
+      .not("replaced_unpaid_decision", "is", null)
       .in("id", projectIds.slice(i, i + 100))
     if (error) throw new Error(`bonus-run loadUnpaidDecisions: ${error.message}`)
-    for (const r of (data ?? []) as Array<{ id: string; replaced_unpaid_decision: string | null; replaced_unpaid_amount: string | number | null }>)
-      out.set(r.id, { decision: r.replaced_unpaid_decision, amount: num(r.replaced_unpaid_amount) })
+    for (const r of (data ?? []) as Array<{ id: string; replaced_unpaid_decision: string | null; replaced_unpaid_snapshot: UnpaidDecisionSnapshot | null }>)
+      if (r.replaced_unpaid_decision) out.set(r.id, { decision: r.replaced_unpaid_decision, replacedAt: r.replaced_unpaid_snapshot?.replacedAt ?? null, snapshot: r.replaced_unpaid_snapshot })
   }
   return out
 }
 
+type StageBaseRun = { runId: string; reversed: boolean; byEmployee: Map<string, number> }
+
+function sumBaseRuns(runs: readonly StageBaseRun[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const r of runs) for (const [emp, amount] of r.byEmployee) out.set(emp, (out.get(emp) ?? 0) + amount)
+  return out
+}
+
+/** 決定之後又發了多少、有沒有被沖銷：用批次 id 比對，不靠時間先後。 */
+function decisionInputOf(d: StoredUnpaidDecision | undefined, runs: readonly StageBaseRun[]): UnpaidDecisionInput | null {
+  if (!d) return null
+  const s = d.snapshot
+  return {
+    decision: d.decision,
+    members: s ? new Map(s.members.map((m) => [m.employeeId, m.amount])) : null,
+    paidSince: sumBaseRuns(runs.filter((r) => !r.reversed && !s?.baseRunIds.includes(r.runId))),
+    reversedSince: runs.some((r) => r.reversed && !s?.reversedRunIds.includes(r.runId)),
+  }
+}
+
 /**
- * 舊階段「取代前就登錄的入帳」已發給每位成員多少（專案 → 員工 → 金額）：
+ * 舊階段「取代前就登錄的入帳」在哪些批次發過、每位成員多少（專案 → 批次）：
  * 一般批次的明細（取代前，或取消封存期間照一般案算的）全額計入；舊階段尾款批次只計「老闆決定納入」的那一份。
- * 沖銷批次與被（已發放的）沖銷抵掉的原批都不算——那段等於沒發過。
+ * 被（已發放的）沖銷抵掉的原批標 reversed，不計入已發——那段等於沒發過；沖銷批次本身不列。
  */
-async function loadPaidAtArchive(tenantId: string, projectIds: readonly string[]): Promise<Map<string, Map<string, number>>> {
-  const out = new Map<string, Map<string, number>>()
+async function loadStageBaseRuns(tenantId: string, projectIds: readonly string[]): Promise<Map<string, StageBaseRun[]>> {
+  const out = new Map<string, StageBaseRun[]>()
   if (projectIds.length === 0) return out
   const { data, error } = await supabaseAdmin
     .from("bonus_runs")
@@ -750,31 +798,34 @@ async function loadPaidAtArchive(tenantId: string, projectIds: readonly string[]
     .eq("tenant_id", tenantId)
     .eq("status", "paid")
     .is("deleted_at", null)
-  if (error) throw new Error(`bonus-run loadPaidAtArchive (runs): ${error.message}`)
+  if (error) throw new Error(`bonus-run loadStageBaseRuns (runs): ${error.message}`)
   const runs = (data ?? []) as Array<{ id: string; kind: string | null; reverses_run_id: string | null }>
   const reversed = new Set(runs.filter((r) => r.kind === "reversal").map((r) => r.reverses_run_id))
-  const runIds = runs.filter((r) => r.kind !== "reversal" && !reversed.has(r.id)).map((r) => r.id)
+  const runIds = runs.filter((r) => r.kind !== "reversal").map((r) => r.id)
   if (runIds.length === 0) return out
-  type Row = { project_id: string; employee_id: string; amount: string | number | null; snapshot: ItemSnapshot | null }
+  type Row = { run_id: string; project_id: string; employee_id: string; amount: string | number | null; snapshot: ItemSnapshot | null }
   for (let i = 0; i < projectIds.length; i += 100) {
     const chunk = projectIds.slice(i, i + 100)
     const rows = await fetchAll<Row>(
       (from, to) =>
         supabaseAdmin
           .from("bonus_run_items")
-          .select("project_id, employee_id, amount, snapshot")
+          .select("run_id, project_id, employee_id, amount, snapshot")
           .eq("tenant_id", tenantId)
           .in("run_id", runIds)
           .in("project_id", chunk)
           .order("id", { ascending: true })
           .range(from, to),
-      "bonus-run loadPaidAtArchive (items)",
+      "bonus-run loadStageBaseRuns (items)",
     )
     for (const row of rows) {
       const amount = row.snapshot?.replacedStageArchivedOn ? (row.snapshot.replacedStageBasePaid ?? 0) : (num(row.amount) ?? 0)
-      const m = out.get(row.project_id) ?? new Map<string, number>()
-      m.set(row.employee_id, (m.get(row.employee_id) ?? 0) + amount)
-      out.set(row.project_id, m)
+      if (amount === 0) continue
+      const list = out.get(row.project_id) ?? []
+      let run = list.find((r) => r.runId === row.run_id)
+      if (!run) list.push((run = { runId: row.run_id, reversed: reversed.has(row.run_id), byEmployee: new Map() }))
+      run.byEmployee.set(row.employee_id, (run.byEmployee.get(row.employee_id) ?? 0) + amount)
+      out.set(row.project_id, list)
     }
   }
   return out
