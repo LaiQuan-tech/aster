@@ -78,6 +78,8 @@ const allocationItem = z.object({
 const createBody = z.object({
   payeeKind: z.enum(PAYEE_KINDS),
   vendorId: z.string().uuid().nullish(),
+  /** 0127：該廠商名下已確認的額外帳號；null／省略＝主要帳戶。 */
+  vendorBankAccountId: z.string().uuid().nullish(),
   payeeName: z.string().trim().max(200).nullish(),
   payeeBankName: z.string().trim().max(160).nullish(),
   payeeBankAccount: z.string().trim().max(160).nullish(),

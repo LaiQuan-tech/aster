@@ -146,6 +146,10 @@ export function aiText(value: unknown): string {
   return `「${cleaned || "?"}」`
 }
 
+/** 名冊收款帳號：名稱（去掉可偽造摘要的符號）＋末 4 碼。 */
+const accountText = (a: Row) => `${aiText(a.label)}${maskAccount(a.bankAccount)}`
+/** 主要帳戶的 id 是 null；其他帳號不分大小寫比對。 */
+const sameId = (a: unknown, b: unknown) => (a ?? null) === (b ?? null) || (typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase())
 const isUuid = (v: string) => /^[0-9a-f-]{36}$/i.test(v)
 
 function listOf(json: unknown, key: string): Row[] {
@@ -180,6 +184,16 @@ export async function describeTarget(get: UserGet, method: string, path: string,
     return row ? { ok: true, summary: make(row) } : { ok: false, status: 404, json: { error: "not_found" } }
   }
 
+  /** 放款單改用名冊上哪個收款帳號（只露末 4 碼）。沒帶 vendorBankAccountId → 空字串。 */
+  const pickedAccount = async (vendorId: unknown): Promise<{ ok: true; text: string } | { ok: false; status: number; json: unknown }> => {
+    if (b.vendorBankAccountId === undefined) return { ok: true, text: "" }
+    if (typeof vendorId !== "string" || !isUuid(vendorId)) return { ok: true, text: "・AI 指定了收款帳號，但沒有可辨識的廠商" }
+    const r = await read(`/vendors/${vendorId}/bank-accounts`)
+    if (!r.ok) return r
+    const a = listOf(r.json, "accounts").find((x) => sameId(x.id, b.vendorBankAccountId))
+    return { ok: true, text: a ? `・AI 要使用的收款帳號：${accountText(a)}` : "・AI 要使用的收款帳號不在這家廠商的名冊上" }
+  }
+
   switch (seg[0]) {
     case "employees": {
       if (!seg[1]) return { ok: true, summary: `新增員工／AI 送出的姓名${aiText(b.name)}${b.role !== undefined ? `／AI 送出的角色${aiText(b.role)}` : ""}` }
@@ -192,9 +206,11 @@ export async function describeTarget(get: UserGet, method: string, path: string,
         return { ok: true, summary: `批次放款／AI 送出的清單 ${ids.length} 張` }
       }
       if (!seg[1]) {
+        const picked = await pickedAccount(b.vendorId)
+        if (!picked.ok) return picked
         return {
           ok: true,
-          summary: `新增放款單／AI 送出的受款人${aiText(b.payeeName)}・金額 ${money(b.amount)}${accountChanges(b, b.payeeKind === "vendor").map((c) => `・${c}`).join("")}${bankCodeNameChanges(b).map((c) => `・${c}`).join("")}`,
+          summary: `新增放款單／AI 送出的受款人${aiText(b.payeeName)}・金額 ${money(b.amount)}${accountChanges(b, b.payeeKind === "vendor").map((c) => `・${c}`).join("")}${bankCodeNameChanges(b).map((c) => `・${c}`).join("")}${picked.text}`,
         }
       }
       if (!isUuid(id)) return { ok: true, summary: null }
@@ -203,6 +219,7 @@ export async function describeTarget(get: UserGet, method: string, path: string,
       const d = ((r.json as Row)?.disbursement ?? r.json) as Row
       // PATCH 比照 POST（2026-11-16 A2）：把 AI 這次要改成的受款人／收款廠商／收款帳號（遮罩）一併列出。
       const changes: string[] = []
+      let pickedText = ""
       if (method.toUpperCase() === "PATCH" && !seg[2]) {
         const name = b.payeeName
         if (name !== undefined) changes.push(`AI 要改成的受款人${aiText(name)}`)
@@ -213,10 +230,13 @@ export async function describeTarget(get: UserGet, method: string, path: string,
         changes.push(...bankCodeNameChanges(b))
         const effectiveKind = kind !== undefined ? kind : (d.payeeKind ?? d.payee_kind)
         changes.push(...accountChanges(b, effectiveKind === "vendor", "AI 要改成的"))
+        const picked = await pickedAccount(vendorId !== undefined ? vendorId : (d.vendorId ?? d.vendor_id))
+        if (!picked.ok) return picked
+        pickedText = picked.text
       }
       return {
         ok: true,
-        summary: `放款單 ${str(d.disbursementNo ?? d.disbursement_no ?? d.id)}・金額 ${money(d.amount)}・受款人 ${str(d.payeeName ?? d.payee_name)}・狀態 ${str(d.status)}${changes.length ? `・${changes.join("・")}` : ""}`,
+        summary: `放款單 ${str(d.disbursementNo ?? d.disbursement_no ?? d.id)}・金額 ${money(d.amount)}・受款人 ${str(d.payeeName ?? d.payee_name)}・狀態 ${str(d.status)}${changes.length ? `・${changes.join("・")}` : ""}${pickedText}`,
       }
     }
     case "payroll-periods": {
@@ -267,11 +287,42 @@ export async function describeTarget(get: UserGet, method: string, path: string,
       const r = await read(`/projects/${id}`)
       if (!r.ok) return r
       const pr = (((r.json as Row)?.project ?? r.json) as Row) ?? {}
-      return { ok: true, summary: `專案「${str(pr.name ?? pr.id)}」${pr.code ? `（${str(pr.code)}）` : ""}` }
+      const base = `專案「${str(pr.name ?? pr.id)}」${pr.code ? `（${str(pr.code)}）` : ""}`
+      if (seg[2] === "replaced-unpaid-bonus") {
+        const verb = b.decision === "include" ? "納入季獎金" : b.decision === "exclude" ? "不納入" : "取消決定"
+        return { ok: true, summary: `${base}・舊階段未發獎金 AI 要改成：${verb}（AI 送出的金額 ${money(b.expectedTotal)}）` }
+      }
+      return { ok: true, summary: base }
     }
     case "vendors": {
       if (!seg[1]) return { ok: true, summary: `新增廠商／AI 送出的名稱${aiText(b.name)}` }
       if (!isUuid(id)) return { ok: true, summary: null }
+      if (seg[2] === "bank-accounts") {
+        const r = await read(`/vendors/${id}/bank-accounts`)
+        if (!r.ok) return r
+        const accounts = listOf(r.json, "accounts")
+        const named = await fromList("/vendors", "vendors", id, (v) => `廠商「${str(v.name)}」`)
+        if (!named.ok) return named
+        const bank = [
+          ...bankCodeNameChanges({ payeeBankCode: b.bankCode, payeeBankName: b.bankName }).map((x) => x.replace("（將照名冊帶入）", "")),
+          ...(b.bankAccount !== undefined ? [`AI 要改成的帳號 ${maskAccount(b.bankAccount)}`] : []),
+          ...(b.accountHolder !== undefined ? [`AI 要改成的戶名${holderText(b.accountHolder)}`] : []),
+        ]
+        if (!raw[3]) return { ok: true, summary: [`${named.summary}・新增收款帳號，AI 送出的名稱${aiText(b.label)}`, ...bank.map((x) => x.replace("改成的", "新增的"))].join("・") }
+        const current = accounts.find((x) => sameId(x.id, raw[3]))
+        if (!current) return { ok: false, status: 404, json: { error: "not_found" } }
+        const parts = [`${named.summary}・收款帳號 ${accountText(current)}`]
+        if (seg[4] === "disable") parts.push("AI 要停用這個帳號")
+        else {
+          parts.push(...bank)
+          if (b.label !== undefined) parts.push(`AI 要改成的名稱${aiText(b.label)}`)
+          const nowDefault = accounts.find((x) => x.isDefault === true)
+          const primary = accounts.find((x) => x.isPrimary === true)
+          if (b.isDefault === true) parts.push(`AI 要把預設收款帳號從 ${nowDefault ? accountText(nowDefault) : "?"} 換成 ${accountText(current)}`)
+          else if (b.isDefault !== undefined) parts.push(`AI 要取消預設，改回 ${primary ? accountText(primary) : "主要帳戶"}`)
+        }
+        return { ok: true, summary: parts.join("・") }
+      }
       return fromList("/vendors", "vendors", id, (v) => {
         const account = v.bankAccount ?? v.bank_account
         return `廠商「${str(v.name)}」${account ? `・目前收款帳號 ${maskAccount(account)}` : ""}`

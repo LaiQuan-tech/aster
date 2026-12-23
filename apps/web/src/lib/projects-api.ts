@@ -281,6 +281,8 @@ export interface ProjectSettings {
    * 整鍵覆蓋：PUT 要送完整的四鍵，少帶等於清掉。後端 migration 0050 之前一律 {}。
    */
   defaultSharePctByRole?: Partial<Record<ProjectMemberRole, number>>
+  /** 協力技師科別（申請單技師欄位、年度總表科別欄）；整鍵覆蓋，最多 50 科。 */
+  disciplines?: string[]
 }
 
 /* -------------------------------------------------------------- contracts -- */

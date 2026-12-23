@@ -43,7 +43,7 @@ export function subcontractPaymentGrossCents(row: { paid_amount: Numeric; withhe
   return toCents(row.paid_amount) + toCents(row.withheld_amount)
 }
 
-export type GrossProfitBillingRow = { project_id: string; received_amount: Numeric; received_on: string | null }
+export type GrossProfitBillingRow = { id?: string; project_id: string; received_amount: Numeric; received_on: string | null }
 /** 已匯款放款單的分攤列（呼叫端已濾 status='paid'），amount＝毛額。 */
 export type GrossProfitAllocationRow = { project_id: string; amount: Numeric; paid_on: string | null }
 /** 舊路徑已付複委託期款（呼叫端已濾 disbursement_id is null）。 */

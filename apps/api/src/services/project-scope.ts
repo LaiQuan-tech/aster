@@ -22,6 +22,9 @@ export type ProjectScopeRow = {
   id: string
   dept_id: string | null
   lead_emp_id: string | null
+  /** 兩欄都有值＝被新階段取代並封存（鎖定，見 services/project-lock.ts）。 */
+  archived_at?: string | null
+  replaced_by_project_id?: string | null
 }
 
 export type ProjectScope =
@@ -38,7 +41,7 @@ export async function loadProjectScope(
 
   const { data: proj, error } = await supabaseAdmin
     .from("projects")
-    .select("id, dept_id, lead_emp_id")
+    .select("id, dept_id, lead_emp_id, archived_at, replaced_by_project_id")
     .eq("tenant_id", tenantId)
     .eq("id", projectId)
     .is("deleted_at", null)

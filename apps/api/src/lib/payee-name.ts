@@ -422,7 +422,7 @@ export function meetsContainFloor(key: string): boolean {
 }
 
 /** 名冊廠商（比對用的欄位）。 */
-export type RosterKeyVendor = { id: string; name: string | null; short_name?: string | null; account_holder?: string | null }
+export type RosterKeyVendor = { id: string; name: string | null; short_name?: string | null; account_holder?: string | null; /** 0127：額外收款帳號的戶名，與主要帳戶戶名同一套比對。 */ extra_account_holders?: readonly string[] }
 
 /**
  * 一家名冊廠商的比對 key：
@@ -471,9 +471,10 @@ export function rosterVendorKeys(v: Omit<RosterKeyVendor, "id"> & { id?: string 
   if (nameExact) exact.add(nameExact)
   for (const k of nameSimilar) similar.add(k)
   for (const k of similarNameKeys(v.short_name)) if (keyLength(k) >= 3) similar.add(k)
-  for (const k of similarNameKeys(v.account_holder)) if (nameSimilar.includes(k) || keyLength(k) >= 3) similar.add(k)
+  const holders = [v.account_holder, ...(v.extra_account_holders ?? [])]
+  for (const h of holders) for (const k of similarNameKeys(h)) if (nameSimilar.includes(k) || keyLength(k) >= 3) similar.add(k)
   for (const k of exact) similar.add(k)
-  const fullHay = dedupeHays([v.name, v.short_name, v.account_holder].flatMap((f) => fullHays(f)))
+  const fullHay = dedupeHays([v.name, v.short_name, ...holders].flatMap((f) => fullHays(f)))
   const patterns = [...new Set([...corePatterns(v.name), ...corePatterns(v.short_name)])]
   const plural = [...new Set([...pluralKeys(v.name), ...pluralKeys(v.short_name)])]
   return { exact: [...exact], similar: [...similar], full: fullHay.map((h) => h.key), fullHay, ...nameContainKeys(v.name), patterns, plural }

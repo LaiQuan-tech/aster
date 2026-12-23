@@ -83,7 +83,16 @@ const fromCents = (c: number) => c / 100
 
 export type BillingShareRow = { billingId: string; projectId: string; employeeId: string; amount: number }
 export type BillingDateRow = { billingId: string; projectId: string; bonusPaidOn: string | null; bonusAmount: number | null; formulaNote: string | null }
-export type BillingMeta = { billingId: string; projectId: string; installmentNo: number | null; milestone: string | null; kind: string | null; deleted: boolean }
+export type BillingMeta = {
+  billingId: string
+  projectId: string
+  installmentNo: number | null
+  milestone: string | null
+  kind: string | null
+  deleted: boolean
+  /** 入帳日；null＝這一期還沒入帳。 */
+  receivedOn: string | null
+}
 
 export type RunBillingCandidate = {
   billingId: string
@@ -95,20 +104,30 @@ export type RunBillingCandidate = {
   overdue: boolean
 }
 
-/**
- * 純函式：某季批次要帶入的每期分潤。
- * 帶入條件：發獎金日已填且 ≤ 季末；金額 > 0；期別存在、未刪、不是代墊款；專案未刪；該（期別、員工）在其他
- * 已發批次的淨額為 0（沒發過，或發過又被沖銷）。
- */
-export function selectRunBillingItems(input: {
+type SelectRunBillingInput = {
   range: { start: string; end: string }
   shares: readonly BillingShareRow[]
   dates: ReadonlyMap<string, BillingDateRow>
   billings: ReadonlyMap<string, BillingMeta>
   liveProjects: ReadonlySet<string>
   netPaid: ReadonlyMap<string, number>
-}): RunBillingCandidate[] {
-  const out: RunBillingCandidate[] = []
+}
+
+/**
+ * 純函式：某季批次要帶入的每期分潤。
+ * 帶入條件：發獎金日已填且 ≤ 季末；金額 > 0；期別存在、未刪、不是代墊款；專案未刪；該（期別、員工）在其他
+ * 已發批次的淨額為 0（沒發過，或發過又被沖銷）；**該期已實際入帳且入帳日 ≤ 季末**（2026-12-10 會議：沒收到錢不發獎金）。
+ */
+export function selectRunBillingItems(input: SelectRunBillingInput): RunBillingCandidate[] {
+  return splitRunBillingItems(input).items
+}
+
+/**
+ * 同上，另外把「其他條件都符合、只差入帳」的列出來（pending）：畫面顯示「未入帳，暫不列入」，入帳後下次重算自動帶入。
+ */
+export function splitRunBillingItems(input: SelectRunBillingInput): { items: RunBillingCandidate[]; pending: RunBillingCandidate[] } {
+  const items: RunBillingCandidate[] = []
+  const pending: RunBillingCandidate[] = []
   for (const s of input.shares) {
     const bid = s.billingId.toLowerCase()
     const d = input.dates.get(bid)
@@ -118,7 +137,8 @@ export function selectRunBillingItems(input: {
     if (!b || b.deleted || b.kind === "guild_advance") continue
     if (!input.liveProjects.has(s.projectId.toLowerCase())) continue
     if (cents(input.netPaid.get(billingNetKey(s.billingId, s.employeeId)) ?? 0) !== 0) continue
-    out.push({
+    const received = b.receivedOn !== null && b.receivedOn <= input.range.end
+    ;(received ? items : pending).push({
       billingId: s.billingId,
       projectId: s.projectId,
       employeeId: s.employeeId,
@@ -127,14 +147,14 @@ export function selectRunBillingItems(input: {
       overdue: d.bonusPaidOn < input.range.start,
     })
   }
-  out.sort(
-    (a, b) =>
-      a.bonusPaidOn.localeCompare(b.bonusPaidOn) ||
-      a.projectId.localeCompare(b.projectId) ||
-      a.billingId.localeCompare(b.billingId) ||
-      a.employeeId.localeCompare(b.employeeId),
-  )
-  return out
+  const byDate = (a: RunBillingCandidate, b: RunBillingCandidate) =>
+    a.bonusPaidOn.localeCompare(b.bonusPaidOn) ||
+    a.projectId.localeCompare(b.projectId) ||
+    a.billingId.localeCompare(b.billingId) ||
+    a.employeeId.localeCompare(b.employeeId)
+  items.sort(byDate)
+  pending.sort(byDate)
+  return { items, pending }
 }
 
 /** 已發放（淨額 ≠ 0）的期別 id（小寫）。 */
@@ -286,13 +306,17 @@ export type RunBillingSnapshot = {
 
 export type RunBillingItemCalc = RunBillingCandidate & { snapshot: RunBillingSnapshot }
 
-/** 某季批次要帶入的每期分潤（含顯示用快照）。migration 0119 未套用 → 空陣列。 */
+/**
+ * 某季批次要帶入的每期分潤（items，含顯示用快照）與「只差入帳」的列（pending，不列入金額）。
+ * migration 0119 未套用 → 兩者皆空。
+ */
 export async function loadRunBillingCandidates(
   tenantId: string,
   run: { label: string; asOf: string },
   excludeRunId?: string | null,
-): Promise<RunBillingItemCalc[]> {
-  if (!(await billingBonusQuarterReady())) return []
+): Promise<{ items: RunBillingItemCalc[]; pending: RunBillingItemCalc[] }> {
+  const none = { items: [], pending: [] }
+  if (!(await billingBonusQuarterReady())) return none
   const range = runQuarterOf(run)
   type DateDb = { billing_id: string; project_id: string; bonus_paid_on: string | null; bonus_amount: string | number | null; formula_note: string | null }
   const dateRows = await selectAllPages<DateDb>(
@@ -307,10 +331,10 @@ export async function loadRunBillingCandidates(
         .range(from, to),
     "billing-bonus loadRunBillingCandidates (dates)",
   )
-  if (dateRows.length === 0) return []
+  if (dateRows.length === 0) return none
   const billingIds = dateRows.map((d) => d.billing_id)
   type ShareDb = { billing_id: string; project_id: string; employee_id: string; amount: string | number }
-  type BillingDb = { id: string; project_id: string; installment_no: number | null; milestone: string | null; kind: string | null; deleted_at: string | null }
+  type BillingDb = { id: string; project_id: string; installment_no: number | null; milestone: string | null; kind: string | null; received_on: string | null; deleted_at: string | null }
   const shares: ShareDb[] = []
   const billingRows: BillingDb[] = []
   for (const ids of chunks(billingIds)) {
@@ -329,13 +353,13 @@ export async function loadRunBillingCandidates(
     )
     const { data, error } = await supabaseAdmin
       .from("project_billings")
-      .select("id, project_id, installment_no, milestone, kind, deleted_at")
+      .select("id, project_id, installment_no, milestone, kind, received_on, deleted_at")
       .eq("tenant_id", tenantId)
       .in("id", ids)
     if (error) throw new Error(`billing-bonus loadRunBillingCandidates (billings): ${error.message}`)
     billingRows.push(...((data ?? []) as BillingDb[]))
   }
-  if (shares.length === 0) return []
+  if (shares.length === 0) return none
   const projectIds = [...new Set(shares.map((s) => s.project_id))]
   type ProjectDb = { id: string; code: string | null; name: string | null; deleted_at: string | null }
   const projects: ProjectDb[] = []
@@ -354,11 +378,11 @@ export async function loadRunBillingCandidates(
   const billings = new Map<string, BillingMeta>(
     billingRows.map((b) => [
       b.id.toLowerCase(),
-      { billingId: b.id, projectId: b.project_id, installmentNo: b.installment_no, milestone: b.milestone, kind: b.kind, deleted: b.deleted_at !== null },
+      { billingId: b.id, projectId: b.project_id, installmentNo: b.installment_no, milestone: b.milestone, kind: b.kind, deleted: b.deleted_at !== null, receivedOn: b.received_on ?? null },
     ]),
   )
   const liveProjects = new Set(projects.filter((p) => !p.deleted_at).map((p) => p.id.toLowerCase()))
-  const picked = selectRunBillingItems({
+  const split = splitRunBillingItems({
     range,
     shares: shares.map((s) => ({ billingId: s.billing_id, projectId: s.project_id, employeeId: s.employee_id, amount: n(s.amount) ?? 0 })),
     dates,
@@ -366,7 +390,8 @@ export async function loadRunBillingCandidates(
     liveProjects,
     netPaid,
   })
-  if (picked.length === 0) return []
+  const picked = [...split.items, ...split.pending]
+  if (picked.length === 0) return none
   const empIds = [...new Set(picked.map((p) => p.employeeId))]
   const emps = new Map<string, { name: string | null; emp_no: string | null }>()
   for (const ids of chunks(empIds)) {
@@ -375,7 +400,7 @@ export async function loadRunBillingCandidates(
     for (const e of (data ?? []) as Array<{ id: string; name: string | null; emp_no: string | null }>) emps.set(e.id.toLowerCase(), e)
   }
   const projectOf = new Map(projects.map((p) => [p.id.toLowerCase(), p]))
-  return picked.map((p) => {
+  const withSnapshot = (p: RunBillingCandidate): RunBillingItemCalc => {
     const b = billings.get(p.billingId.toLowerCase())
     const d = dates.get(p.billingId.toLowerCase())
     const pr = projectOf.get(p.projectId.toLowerCase())
@@ -394,7 +419,110 @@ export async function loadRunBillingCandidates(
         overdue: p.overdue,
       },
     }
+  }
+  return { items: split.items.map(withSnapshot), pending: split.pending.map(withSnapshot) }
+}
+
+/** 每期款獎金的提醒列（只顯示，不進金額）。 */
+export type BillingBonusAlertItem = {
+  projectId: string
+  billingId: string
+  employeeId: string
+  employeeName: string | null
+  amount: number
+  receivedOn: string | null
+  sourceLabel: string
+}
+
+/**
+ * 每期款獎金的兩種提醒：
+ *   undated  期款在本季季末前已入帳、獎金已分給人，但還沒填發獎金日 → 不會進任何一季，提醒補填；
+ *   overpaid 獎金已發放，之後那一期撤銷入帳（退票／退款／誤登）→ 超發。只提醒，不自動扣回。
+ */
+export async function loadBillingBonusAlerts(
+  tenantId: string,
+  run: { label: string; asOf: string },
+  excludeRunId?: string | null,
+): Promise<{ undated: BillingBonusAlertItem[]; overpaid: BillingBonusAlertItem[] }> {
+  const none = { undated: [], overpaid: [] }
+  if (!(await billingBonusQuarterReady())) return none
+  const range = runQuarterOf(run)
+  const [shares, netPaid] = await Promise.all([loadAllBillingShares(tenantId), loadBillingNetPaid(tenantId, { excludeRunId })])
+  const paidPairs = [...netPaid].filter(([, amount]) => cents(amount) > 0).map(([key, amount]) => {
+    const [billingId, employeeId] = key.split(":") as [string, string]
+    return { billingId, employeeId, amount }
   })
+  const unpaidShares = shares.filter((s) => cents(s.amount) > 0 && cents(netPaid.get(billingNetKey(s.billingId, s.employeeId)) ?? 0) === 0)
+  const ids = [...new Set([...unpaidShares, ...paidPairs].map((x) => x.billingId.toLowerCase()))]
+  if (ids.length === 0) return none
+
+  type BillingDb = { id: string; project_id: string; installment_no: number | null; kind: string | null; received_on: string | null; deleted_at: string | null }
+  const billings = new Map<string, BillingDb>()
+  const dated = new Set<string>()
+  for (const chunk of chunks(ids)) {
+    const [b, d] = await Promise.all([
+      supabaseAdmin.from("project_billings").select("id, project_id, installment_no, kind, received_on, deleted_at").eq("tenant_id", tenantId).in("id", chunk),
+      supabaseAdmin.from(BONUS_DATES_TABLE).select("billing_id, bonus_paid_on").eq("tenant_id", tenantId).in("billing_id", chunk),
+    ])
+    const error = b.error ?? d.error
+    if (error) throw new Error(`billing-bonus loadBillingBonusAlerts: ${error.message}`)
+    for (const r of (b.data ?? []) as BillingDb[]) billings.set(r.id.toLowerCase(), r)
+    for (const r of (d.data ?? []) as Array<{ billing_id: string; bonus_paid_on: string | null }>) if (r.bonus_paid_on) dated.add(r.billing_id.toLowerCase())
+  }
+  const undated = unpaidShares.filter((s) => {
+    const b = billings.get(s.billingId.toLowerCase())
+    return !!b && !b.deleted_at && b.kind !== "guild_advance" && b.received_on !== null && b.received_on <= range.end && !dated.has(b.id.toLowerCase())
+  })
+  // 2026-12-10 以前「沒入帳也能發」的舊列不是超發：只列確實有撤銷入帳紀錄的。
+  const unreceivedIds = [...new Set(paidPairs.map((p) => billings.get(p.billingId)).filter((b): b is BillingDb => !!b && b.received_on === null).map((b) => b.id))]
+  const reverted = new Set<string>()
+  for (const chunk of chunks(unreceivedIds)) {
+    const { data, error } = await supabaseAdmin
+      .from("audit_logs")
+      .select("record_id")
+      .eq("tenant_id", tenantId)
+      .eq("table_name", "project_billings")
+      .eq("context", "POST /billings/:id/unreceive")
+      .in("record_id", chunk)
+    if (error) throw new Error(`billing-bonus loadBillingBonusAlerts (audit): ${error.message}`)
+    for (const r of (data ?? []) as Array<{ record_id: string }>) reverted.add(r.record_id.toLowerCase())
+  }
+  const overpaid = paidPairs.filter((p) => reverted.has(p.billingId))
+  const all = [...undated, ...overpaid]
+  if (all.length === 0) return none
+
+  const projects = new Map<string, { code: string | null; name: string | null; deleted_at: string | null }>()
+  for (const chunk of chunks([...new Set(all.map((x) => billings.get(x.billingId.toLowerCase())!.project_id))])) {
+    const { data, error } = await supabaseAdmin.from("projects").select("id, code, name, deleted_at").eq("tenant_id", tenantId).in("id", chunk)
+    if (error) throw new Error(`billing-bonus loadBillingBonusAlerts (projects): ${error.message}`)
+    for (const p of (data ?? []) as Array<{ id: string; code: string | null; name: string | null; deleted_at: string | null }>) projects.set(p.id.toLowerCase(), p)
+  }
+  const names = new Map<string, string | null>()
+  for (const chunk of chunks([...new Set(all.map((x) => x.employeeId.toLowerCase()))])) {
+    const { data, error } = await supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).in("id", chunk)
+    if (error) throw new Error(`billing-bonus loadBillingBonusAlerts (employees): ${error.message}`)
+    for (const e of (data ?? []) as Array<{ id: string; name: string | null }>) names.set(e.id.toLowerCase(), e.name)
+  }
+  const toItem = (x: { billingId: string; employeeId: string; amount: number }): BillingBonusAlertItem | null => {
+    const b = billings.get(x.billingId.toLowerCase())!
+    const p = projects.get(b.project_id.toLowerCase())
+    if (!p || p.deleted_at) return null
+    return {
+      projectId: b.project_id,
+      billingId: b.id,
+      employeeId: x.employeeId,
+      employeeName: names.get(x.employeeId.toLowerCase()) ?? null,
+      amount: fromCents(cents(x.amount)),
+      receivedOn: b.received_on,
+      sourceLabel: sourceLabelOf({ projectCode: p.code, projectName: p.name, installmentNo: b.installment_no }),
+    }
+  }
+  const list = (rows: ReadonlyArray<{ billingId: string; employeeId: string; amount: number }>) =>
+    rows
+      .map(toItem)
+      .filter((x): x is BillingBonusAlertItem => x !== null)
+      .sort((x, y) => x.sourceLabel.localeCompare(y.sourceLabel) || x.employeeId.localeCompare(y.employeeId))
+  return { undated: list(undated), overpaid: list(overpaid) }
 }
 
 export type RunBillingItemRow = {

@@ -111,6 +111,12 @@ export const projects = pgTable(
     /** 換案複製時被哪一案取代（project-duplicate.ts 封存原案時寫入；migration 0097）。軟參照、不設 FK（同 parentProjectId）。
      * 刪除專案時用它（而不是 archive_reason 的序號前綴）找回原案。 */
     replacedByProjectId: uuid("replaced_by_project_id"),
+    /** 舊階段「被取代前沒發的獎金」老闆的決定：include｜exclude｜null＝待確認（migration 0128）。 */
+    replacedUnpaidDecision: text("replaced_unpaid_decision"),
+    /** 決定當時的未發合計；之後變大要重新確認。 */
+    replacedUnpaidAmount: numeric("replaced_unpaid_amount", { precision: 14, scale: 2 }),
+    replacedUnpaidDecidedAt: timestamp("replaced_unpaid_decided_at", { withTimezone: true }),
+    replacedUnpaidDecidedByEmpId: uuid("replaced_unpaid_decided_by_emp_id"),
     /** 'main' 主案 | 'change' 追加減 | 'addition' 加做 | 'advance' 估驗（公會制）。 */
     kind: text("kind").notNull().default("main"),
     /** 建案／保留案號的時點，與 createdAt（系統寫入時點）分開。 */

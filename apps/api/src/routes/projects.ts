@@ -8,6 +8,7 @@ import { invalidSubcontractVendorNameBody, loadRosterNameKeyIndex, mustBindVendo
 import { invalidNameMessage } from "../lib/payee-name.js"
 import { logger } from "../lib/logger.js"
 import { withAmountOnlyReason } from "../services/billing-override.js"
+import { isReplacedLocked, rejectIfLocked } from "../services/project-lock.js"
 import {
   nextProjectCode,
   isUniqueViolation,
@@ -66,6 +67,7 @@ import {
 } from "../services/project-money.js"
 import {
   loadP3Settings,
+  VISIBLE_PROJECT_FILTER,
   loadProjectFinance,
   loadClient,
   serializeClient,
@@ -110,7 +112,7 @@ export const projectsRouter = Router()
 // ⚠️ 必須是單一字串常值，不可用 + 相接——supabase-js 從字串常值推列型別，
 // 相接後會退化成 GenericStringError，下游的 as ProjectRow 全數失效。
 const PROJECT_COLS =
-  "id, tenant_id, name, code, fiscal_year, description, status, status_reason, status_effective_on, status_changed_at, archived_at, archive_reason, starts_on, ends_on, opened_on, dept_id, lead_emp_id, share_mode, bonus_pool, bonus_rate_pct, created_at, client_id, parent_project_id, kind, reserved_at, site_address, site_area_m2, design_scope, invoice_type, payment_method, closing_day, payment_day, other_expenses, engineers, company_id, project_no"
+  "id, tenant_id, name, code, fiscal_year, description, status, status_reason, status_effective_on, status_changed_at, archived_at, archive_reason, starts_on, ends_on, opened_on, dept_id, lead_emp_id, share_mode, bonus_pool, bonus_rate_pct, created_at, client_id, parent_project_id, kind, reserved_at, site_address, site_area_m2, design_scope, invoice_type, payment_method, closing_day, payment_day, other_expenses, engineers, company_id, project_no, replaced_by_project_id"
 
 /**
  * 舊的預先取號空列的占位名稱。預先取號功能已移除（業主 2026-10-07），不再有建立途徑；
@@ -355,6 +357,8 @@ type ProjectRow = {
   status_effective_on: string | null
   status_changed_at: string | null
   archived_at: string | null
+  /** 被哪一個新階段取代（migration 0097）；與 archived_at 同時有值＝鎖定。 */
+  replaced_by_project_id?: string | null
   /** 封存理由（C2 複製封存原案時寫「已由 {新 code} 取代：{理由}」；自動封存／手動封存亦可填）。 */
   archive_reason: string | null
   starts_on: string | null
@@ -433,12 +437,14 @@ function engineersOf(v: unknown): Record<string, { vendorId: string | null; name
 async function unknownDiscipline(
   tenantId: string,
   engineers: Record<string, unknown> | undefined,
+  /** 專案上已存的技師：科別已從設定移除（停用）的仍可原樣保留或清掉，只是不能新增。 */
+  stored?: unknown,
 ): Promise<string | null> {
   if (!engineers) return null
   const keys = Object.keys(engineers)
   if (keys.length === 0) return null
   const { disciplines } = await loadP3Settings(tenantId)
-  const known = new Set(disciplines)
+  const known = new Set([...disciplines, ...Object.keys(engineersOf(stored))])
   for (const key of keys) if (!known.has(key)) return key
   return null
 }
@@ -550,6 +556,9 @@ function serializeProject(
     statusChangedAt: row.status_changed_at,
     archivedAt: row.archived_at,
     archiveReason: row.archive_reason ?? null,
+    /** 被新階段取代並封存 → 合約金額、期款、成員趴數、下包金額鎖定（services/project-lock.ts）。 */
+    replacedByProjectId: row.replaced_by_project_id ?? null,
+    locked: isReplacedLocked(row),
     startsOn: row.starts_on,
     endsOn: row.ends_on,
     /** 開案日期（A5）。全員可見，不受 finance 收斂——跟起訖日同一類。 */
@@ -954,7 +963,8 @@ projectsRouter.get(
         .from("projects")
         .select(PROJECT_COLS)
         .eq("tenant_id", tenantId)
-      if (!includeArchived) query = query.is("archived_at", null)
+      // 總表檢視：被新階段取代的舊階段仍要列（金額以已請款計），新舊階段合計才等於原合約。
+      if (!includeArchived) query = withRegister ? query.or(VISIBLE_PROJECT_FILTER) : query.is("archived_at", null)
       // 舊的預先取號空列（reserved_at 非空）還不是案子，一律不進列表，沒有參數可以打開。
       query = query.is("reserved_at", null)
       // 已刪除（軟刪除）的專案永遠不進列表（含 ?includeArchived=1、Excel、下拉選單、MCP list_projects）。
@@ -1767,6 +1777,15 @@ projectsRouter.patch(
         return
       }
 
+      // 舊階段鎖定：取消封存與改案情狀態（轉回進行中會自動解除封存）只有老闆／平台管理員可以。
+      if (isReplacedLocked(scope.project)) {
+        const reopens = b.archived === false || (b.status !== undefined && b.status !== scope.project.status)
+        if (reopens && !scope.bonusEdit.canEdit) {
+          res.status(403).json({ error: "project_unlock_boss_only", message: "此專案已被新階段取代並封存，只有老闆或平台管理員可以取消封存" })
+          return
+        }
+      }
+
       // 2026-10-27 分潤簡化：不再接受把模式「改成」fixed_amount（停用）。既有 fixed_amount 舊案的
       // 表單整份送回原值不算改，照舊放行（讀取與其他欄位不受影響）；舊案改百分比走 PUT share-revision。
       if (b.shareMode === "fixed_amount" && scope.project.share_mode !== "fixed_amount") {
@@ -1783,6 +1802,7 @@ projectsRouter.patch(
       const bonusChanged =
         (b.bonusPool !== undefined && (b.bonusPool ?? null) !== num(scope.project.bonus_pool)) ||
         (b.shareMode !== undefined && b.shareMode !== scope.project.share_mode)
+      if (bonusChanged && rejectIfLocked(res, scope.project)) return
       if (bonusChanged && scope.bonusEdit.denial) {
         res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
         return
@@ -1807,6 +1827,7 @@ projectsRouter.patch(
         }
         const next = b.sharePctByRole === null ? null : sharePctMapOf(b.sharePctByRole)
         if (!sameSharePctMap(await loadProjectSharePct(tenantId, scope.project.id), next)) {
+          if (rejectIfLocked(res, scope.project)) return
           if (!scope.canSeeBonus) {
             res.status(403).json({ error: "forbidden_bonus" })
             return
@@ -1900,12 +1921,15 @@ projectsRouter.patch(
       if (b.paymentDay !== undefined) patch.payment_day = b.paymentDay
       if (b.otherExpenses !== undefined) patch.other_expenses = b.otherExpenses ?? 0
       if (b.engineers !== undefined) {
-        const badDiscipline = await unknownDiscipline(tenantId, b.engineers)
+        const badDiscipline = await unknownDiscipline(tenantId, b.engineers, scope.project.engineers)
         if (badDiscipline) {
           res.status(400).json({ error: "unknown_discipline", discipline: badDiscipline })
           return
         }
-        patch.engineers = b.engineers
+        // 已停用科別：沒帶到的保留原值（舊畫面只送目前的科別，不可因此洗掉）；要移除就明確送 null。
+        const { disciplines } = await loadP3Settings(tenantId)
+        const retired = Object.entries(engineersOf(scope.project.engineers)).filter(([key]) => !disciplines.includes(key) && !(key in b.engineers!))
+        patch.engineers = { ...Object.fromEntries(retired), ...b.engineers }
       }
 
       // 案情與封存的規則全在 services/project-status.ts，這裡只搬運。
@@ -2308,6 +2332,7 @@ projectsRouter.post(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       const b = parsed.data
       const roleInProject = b.roleInProject ?? "member"
       const isPool = scope.project.share_mode === "pool_pct"
@@ -2394,6 +2419,7 @@ projectsRouter.patch(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       const { data: current, error: curErr } = await supabaseAdmin
         .from("project_members")
         .select("id, employee_id, share_pct, share_amount")
@@ -2504,6 +2530,7 @@ projectsRouter.delete(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       // 業主 2026-10-26：移除「趴數或金額 > 0」的成員＝改分潤，只有老闆；趴數 0 的成員 HR／負責人仍可移除。
       if (scope.bonusEdit.denial) {
         const { data: target, error: tErr } = await supabaseAdmin
@@ -2575,6 +2602,7 @@ projectsRouter.put(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      if (rejectIfLocked(res, scope.project)) return
       const { shareMode: requestedMode, ...revisionBody } = parsed.data
       // 2026-10-27 分潤簡化：指定金額模式停用，不能經整批儲存設回 fixed_amount。
       if (requestedMode === "fixed_amount") {
@@ -2872,7 +2900,12 @@ const projectSettingsSchema = z
     codeYearStyle: z.enum(["roc", "ad"]).optional(),
     codeSeqDigits: z.number().int().min(1).max(6).optional(),
     vatRate: z.number().min(0).max(1).optional(),
-    disciplines: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+    disciplines: z
+      .array(z.string().trim().min(1).max(40))
+      .min(1, "disciplines_empty")
+      .max(50)
+      .refine((list) => new Set(list).size === list.length, "disciplines_duplicate")
+      .optional(),
     /**
      * W3：四角色的預設分潤趴數（0–100）。2026-10-27 起改稱「新專案起始值」：建案時複製進專案的
      * share_pct_by_role、或專案未設定時的退路；每個專案的實際趴數在專案申請單各自設定。

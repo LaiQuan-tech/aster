@@ -22,6 +22,7 @@ const ERR: Record<string, string> = {
   no_bank_change_reviewer: "目前沒有可核准的老闆或平台管理員（申請人以外），請先指定老闆或新增平台管理員。",
   vendor_bank_change_not_found: "找不到這筆帳戶變更申請。",
   vendor_bank_unverified: "此廠商的收款帳戶尚未經老闆／平台管理員 確認。",
+  vendor_bank_account_not_found: "這個收款帳號已停用，請退回這筆申請。",
   forbidden: "沒有權限處理這筆帳戶變更（取消限申請人本人或 HR）。",
 };
 function humanize(err: unknown, fallback: string): string {
@@ -62,7 +63,7 @@ export function VendorBankChangeReviews({ vendorId, onChanged }: { vendorId?: st
   async function decide(r: VendorBankChangeRequest, action: "approve" | "reject" | "cancel") {
     let note: string | undefined;
     if (action === "approve") {
-      if (!window.confirm(`確認核准「${r.vendorName ?? ""}」的收款帳戶變更？核准後名冊帳戶立即改為新帳號 ${r.new.bankAccount ?? ""}。\n請先與廠商（以名冊上原有的聯絡方式）核對過新帳號。`)) return;
+      if (!window.confirm(`確認核准「${r.vendorName ?? ""}」${r.vendorBankAccountId ? `其他帳號「${r.vendorBankAccountLabel ?? ""}」` : ""}的收款帳戶變更？核准後該帳戶立即改為新帳號 ${r.new.bankAccount ?? ""}。\n請先與廠商（以名冊上原有的聯絡方式）核對過新帳號。`)) return;
     } else if (action === "reject") {
       note = window.prompt("退回理由（申請人會在通知裡看到）：")?.trim();
       if (!note) {
@@ -97,7 +98,7 @@ export function VendorBankChangeReviews({ vendorId, onChanged }: { vendorId?: st
       <ul className="space-y-3">
         {rows.map((r) => (
           <li key={r.id} className="rounded-lg border border-gray-200 p-3">
-            <p className="text-sm font-medium text-gray-900">{r.vendorName ?? "（廠商）"}</p>
+            <p className="text-sm font-medium text-gray-900">{r.vendorName ?? "（廠商）"}{r.vendorBankAccountId ? `　其他帳號：${r.vendorBankAccountLabel ?? "—"}` : ""}</p>
             <p className="mb-2 text-xs text-gray-500">
               申請人：{r.requestedByName ?? "—"} · {taipeiDate(r.createdAt)}
               {r.reason ? ` · 原因：${r.reason}` : " · （第一次登錄帳戶，免填原因）"}

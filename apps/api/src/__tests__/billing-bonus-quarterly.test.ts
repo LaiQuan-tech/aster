@@ -18,6 +18,7 @@ import {
   resetBillingBonusQuarterProbe,
   runQuarterOf,
   selectRunBillingItems,
+  splitRunBillingItems,
   sourceLabelOf,
   type BillingDateRow,
   type BillingMeta,
@@ -129,8 +130,8 @@ function registerReplaceRpc() {
 
 /** P2 的四期每期分潤（金額為每人分配額）。 */
 function seedBillingShares() {
-  const pb = (id: string, no: number): Row => ({ id, tenant_id: TENANT_ID, project_id: P2, installment_no: no, kind: "installment", milestone: `第${no}期`, received_amount: null, received_on: null, deleted_at: null })
-  fake.db.project_billings.push(pb(BQ3, 1), pb(BQ4, 2), pb(BNODATE, 3), pb(BQ2, 4))
+  const pb = (id: string, no: number, receivedOn: string): Row => ({ id, tenant_id: TENANT_ID, project_id: P2, installment_no: no, kind: "installment", milestone: `第${no}期`, received_amount: "10000", received_on: receivedOn, deleted_at: null })
+  fake.db.project_billings.push(pb(BQ3, 1, "2026-08-01"), pb(BQ4, 2, "2026-11-01"), pb(BNODATE, 3, "2026-08-01"), pb(BQ2, 4, "2026-05-20"))
   fake.db.project_billing_bonus_dates = [
     { billing_id: BQ3, tenant_id: TENANT_ID, project_id: P2, bonus_paid_on: "2026-08-15", bonus_amount: "1000", formula_note: "10萬×1%" },
     { billing_id: BQ4, tenant_id: TENANT_ID, project_id: P2, bonus_paid_on: "2026-11-10", bonus_amount: "300", formula_note: null },
@@ -185,7 +186,7 @@ describe("純函式：季度偵測", () => {
     ["b-adv", { billingId: "b-adv", projectId: "p", bonusPaidOn: "2026-08-01", bonusAmount: null, formulaNote: null }],
     ["b-gone", { billingId: "b-gone", projectId: "p-gone", bonusPaidOn: "2026-08-01", bonusAmount: null, formulaNote: null }],
   ])
-  const meta = (id: string, over: Partial<BillingMeta> = {}): [string, BillingMeta] => [id, { billingId: id, projectId: "p", installmentNo: 1, milestone: null, kind: "installment", deleted: false, ...over }]
+  const meta = (id: string, over: Partial<BillingMeta> = {}): [string, BillingMeta] => [id, { billingId: id, projectId: "p", installmentNo: 1, milestone: null, kind: "installment", deleted: false, receivedOn: "2026-05-01", ...over }]
   const billings = new Map<string, BillingMeta>([
     meta("b-in"), meta("b-out"), meta("b-none"), meta("b-old"), meta("b-del", { deleted: true }), meta("b-adv", { kind: "guild_advance" }), meta("b-gone", { projectId: "p-gone" }),
   ])
@@ -207,6 +208,25 @@ describe("純函式：季度偵測", () => {
       ["b-old", "e1", 20, true],
       ["b-in", "e1", 100, false],
     ])
+  })
+
+  it("未入帳、入帳日在季末以後 → 不列入，改列「未入帳」；季末當天入帳 → 列入；其他條件不符的不進未入帳清單", () => {
+    const input = (receivedOn: string | null) => ({
+      range: quarterRange(2026, 3),
+      shares: [share("b-in", "e1", 100), share("b-none", "e1", 50), share("b-out", "e1", 10)],
+      dates,
+      billings: new Map<string, BillingMeta>([meta("b-in", { receivedOn }), meta("b-none", { receivedOn }), meta("b-out", { receivedOn })]),
+      liveProjects: new Set(["p"]),
+      netPaid: new Map<string, number>(),
+    })
+    for (const on of [null, "2026-10-01"]) {
+      const out = splitRunBillingItems(input(on))
+      expect(out.items).toEqual([])
+      expect(out.pending.map((o) => [o.billingId, o.employeeId, o.amount])).toEqual([["b-in", "e1", 100]])
+    }
+    const paid = splitRunBillingItems(input("2026-09-30"))
+    expect(paid.items.map((o) => o.billingId)).toEqual(["b-in"])
+    expect(paid.pending).toEqual([])
   })
 
   it("已發（淨額 ≠ 0）不帶入；沖銷後淨額 0 再帶入", () => {
@@ -323,6 +343,25 @@ describe("季獎金批次自動帶入每期款獎金", () => {
     expect(fake.db.bonus_run_billing_items.filter((r: Row) => r.run_id === id)).toHaveLength(3)
     // 看不到毛利的 HR：算法說明不回
     expect((body.billingItems as Row[]).every((b) => b.formulaNote === null)).toBe(true)
+  })
+
+  it("未入帳的期別：金額不列入，回傳與快照都列在 pendingBillingItems；登錄入帳後重算才帶入", async () => {
+    const row = (fake.db.project_billings as Row[]).find((b) => b.id === BQ3)!
+    Object.assign(row, { received_on: null, received_amount: null })
+    const { id, body } = await createRun("2026-Q3", "2026-09-30")
+    expect((body.billingItems as Row[]).map((b) => b.billingId)).toEqual([BQ2])
+    expect(body.run.totals.billingAmount).toBe(100)
+    const detail = await req("get", `/bonus-runs/${id}`, HR_TOKEN)
+    expect((detail.body.pendingBillingItems as Row[]).map((b) => [b.billingId, b.employeeId, b.amount])).toEqual(
+      expect.arrayContaining([[BQ3, STAFF_ID, 600], [BQ3, HR_ID, 400]]),
+    )
+    // 看不到毛利的 HR：未入帳清單（含快照）也不回算法說明
+    expect((detail.body.pendingBillingItems as Row[]).every((b) => b.formulaNote === null)).toBe(true)
+    expect((detail.body.snapshot.pendingBillingItems as Row[]).every((b) => b.formulaNote === null)).toBe(true)
+    Object.assign(row, { received_on: "2026-09-20", received_amount: "10000" })
+    const after = await previewRun(TENANT_ID, "2026-09-30", null, "2026-Q3")
+    expect(after.totals.billingAmount).toBe(1100)
+    expect(after.pendingBillingItems).toEqual([])
   })
 
   it("發放後：已發的不再進下一季；Q4 只帶 Q4 那期；送審金額＝季獎金＋每期款；歷年彙總與 ESS 都看得到每期款", async () => {

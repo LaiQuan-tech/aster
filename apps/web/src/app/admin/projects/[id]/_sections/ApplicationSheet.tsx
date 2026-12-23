@@ -895,7 +895,7 @@ export function ApplicationSheet({
                   <span>{disciplineLabel(d)}:</span>
                   {stale && (
                     <span className="ml-1 text-[11px] text-amber-700">
-                      （已不在科別設定）
+                      （已停用科別）
                       {editable && (
                         <button type="button" className="ml-1 underline hover:text-red-600" onClick={() => setDraft((f) => ({ ...f, engineers: { ...f.engineers, [d]: { vendorId: null, name: null } } }))}>
                           清除

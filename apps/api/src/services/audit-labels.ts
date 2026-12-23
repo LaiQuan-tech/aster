@@ -58,6 +58,7 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   companies: "我方公司主體",
   option_items: "選項清單",
   vendors: "廠商",
+  vendor_bank_accounts: "廠商收款帳號",
   disbursements: "匯款單",
   disbursement_allocations: "匯款分攤",
   disbursement_attachments: "匯款附件",

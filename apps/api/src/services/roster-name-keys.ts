@@ -1,8 +1,9 @@
 import { supabaseAdmin } from "../lib/supabase.js"
+import { withExtraAccountHolders } from "./vendor-bank-accounts.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { buildRosterKeyIndex, invalidNameMessage, rosterKeyMatches, type RosterKeyIndex, type RosterKeyMatch } from "../lib/payee-name.js"
 
-export type RosterVendor = { id: string; name: string; short_name?: string | null; account_holder?: string | null }
+export type RosterVendor = { id: string; name: string; short_name?: string | null; account_holder?: string | null; extra_account_holders?: string[] }
 
 /** 409 must_bind_vendor 的回應本文（副委託整批 PUT、POST /projects 的 initialSubcontracts 共用）。 */
 export const MUST_BIND_VENDOR = { error: "must_bind_vendor", message: "此名稱與名冊廠商名稱相同，請在下拉選擇該廠商" } as const
@@ -73,9 +74,9 @@ export async function loadRosterNameKeyIndex(tenantId: string, label: string): P
     `${label} (roster names)`,
   )
   return buildRosterKeyIndex(
-    roster
+    (await withExtraAccountHolders(tenantId, roster))
       .filter((v) => (v.name ?? "").trim() !== "")
-      .map((v) => ({ id: v.id.toLowerCase(), name: v.name ?? "", short_name: v.short_name ?? null, account_holder: v.account_holder ?? null })),
+      .map((v) => ({ ...(v.extra_account_holders ? { extra_account_holders: v.extra_account_holders } : {}), id: v.id.toLowerCase(), name: v.name ?? "", short_name: v.short_name ?? null, account_holder: v.account_holder ?? null })),
   )
 }
 

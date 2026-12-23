@@ -127,7 +127,13 @@ function maskSnapshot(snapshot: Record<string, unknown> | null | undefined): Rec
         return out
       })
     : snapshot.projects
-  return { ...snapshot, projects }
+  const pending = snapshot.pendingBillingItems
+  return { ...snapshot, projects, ...(Array.isArray(pending) ? { pendingBillingItems: maskFormulaNote(pending) } : {}) }
+}
+
+/** 每期款獎金的「算法說明」可能寫到合約／毛利規模（例「30萬＋20萬×10%」）：看不到毛利的人不回。 */
+function maskFormulaNote(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return items.map((b) => ({ ...b, formulaNote: null }))
 }
 
 /** 看不到毛利的人：把毛利類欄位換成 null（發放流程要的金額不動），並帶 canSeeProfit 旗標。 */
@@ -136,11 +142,14 @@ export function maskProfit<T extends { items: SerializedItem[]; snapshot?: Recor
   canSeeProfit: boolean,
 ): T & { canSeeProfit: boolean } {
   if (canSeeProfit) return { ...detail, canSeeProfit }
-  // 每期款獎金的「算法說明」可能寫到合約／毛利規模（例「30萬＋20萬×10%」）：看不到毛利的人不回。
-  const billing = (detail as { billingItems?: Array<Record<string, unknown>> }).billingItems
+  const { billingItems: billing, pendingBillingItems: pending } = detail as {
+    billingItems?: Array<Record<string, unknown>>
+    pendingBillingItems?: Array<Record<string, unknown>>
+  }
   return {
     ...detail,
-    ...(Array.isArray(billing) ? { billingItems: billing.map((b) => ({ ...b, formulaNote: null })) } : {}),
+    ...(Array.isArray(billing) ? { billingItems: maskFormulaNote(billing) } : {}),
+    ...(Array.isArray(pending) ? { pendingBillingItems: maskFormulaNote(pending) } : {}),
     items: maskItems(detail.items),
     ...("snapshot" in detail ? { snapshot: maskSnapshot(detail.snapshot) } : {}),
     canSeeProfit,
@@ -186,6 +195,7 @@ bonusRunsRouter.post("/bonus-runs/preview", ...guards, async (req: Request, res:
           asOf,
           items: preview.items,
           billingItems: preview.billingItems,
+          pendingBillingItems: preview.pendingBillingItems ?? [],
           totals: preview.totals,
           snapshot: preview.snapshot as Record<string, unknown>,
         },

@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { withAmountOnlyReason } from "../services/billing-override.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { rejectIfLocked } from "../services/project-lock.js"
 import { loadProjectScope } from "../services/project-scope.js"
 import { num } from "../services/billing-store.js"
 import {
@@ -410,6 +411,14 @@ subcontractsRouter.put(
       }
       const existing = await loadSubcontracts(tenantId, projectId)
       const existingById = new Map(existing.map((s) => [s.id, s]))
+      // 舊階段鎖定：不能新增、移除下包，也不能改下包金額；發票、代扣日期、備註等付款要用的欄位仍可改。
+      const changesAmounts =
+        payload.length !== existing.length ||
+        payload.some((p) => {
+          const cur = p.id ? existingById.get(p.id) : undefined
+          return !cur || num(cur.amount) !== p.amount
+        })
+      if (changesAmounts && rejectIfLocked(res, scope.project)) return
 
       // 參照檢查：廠商要在名冊裡（未刪）、合約要是本案的（未作廢）。
       const vendorIds = [...new Set(payload.map((p) => p.vendorId).filter((v): v is string => !!v))]

@@ -145,6 +145,9 @@ export interface VendorBankChangeRequest {
   id: string
   vendorId: string
   vendorName: string | null
+  /** 其他收款帳號的變更（null／缺席＝主要帳戶）。 */
+  vendorBankAccountId?: string | null
+  vendorBankAccountLabel?: string | null
   status: VendorBankChangeStatus
   reason: string | null
   requestedByEmpId: string | null

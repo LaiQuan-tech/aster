@@ -1,4 +1,8 @@
+import { logger } from "../lib/logger.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { isDuplicateReplacedArchive } from "./bonus-run.js"
+import { DUPLICATE_ARCHIVE_CONTEXT } from "./project-duplicate.js"
+import { isTerminal } from "./project-status.js"
 
 /**
  * 刪除打錯（key 錯）的專案（2026-11-12，DELETE /projects/:id；migration 0095 ＝ sql/0085）。
@@ -324,6 +328,14 @@ export async function softDeleteProject(
   const cascade = (out.cascade ?? {}) as Record<string, unknown>
   const restored = Array.isArray(out.restored) ? (out.restored as Array<Record<string, unknown>>) : []
   const unverified = Array.isArray(out.unverified) ? (out.unverified as Array<Record<string, unknown>>) : []
+  for (const r of restored) {
+    // 專案已經刪除成功：還原案情失敗只記 log，不讓整個請求變 500（HR 可手動改回）。
+    if ((r.mode === undefined || r.mode === "restored") && r.archived !== true) {
+      await restoreReplacedStatus(tenantId, String(r.id)).catch((err: unknown) =>
+        logger.warn({ projectId: r.id, err: err instanceof Error ? err.message : String(err) }, "delete project: restore original status failed"),
+      )
+    }
+  }
   return {
     status: "deleted",
     id: String(out.id ?? projectId),
@@ -344,4 +356,46 @@ export async function softDeleteProject(
     })),
     unverified: unverified.map((u) => ({ id: String(u.id), code: (u.code as string | null | undefined) ?? null })),
   }
+}
+
+/**
+ * 新階段被刪除、原案解除封存後：把「複製時自動標的結案」還原成複製前的案情（取自當時那筆稽核的 old_row）。
+ * 案情理由已經被人改過的不動；找不到稽核就回進行中（只有非終止狀態的原案才會被自動標結案）。
+ */
+async function restoreReplacedStatus(tenantId: string, projectId: string): Promise<void> {
+  const { data: cur, error } = await supabaseAdmin
+    .from("projects")
+    .select("id, status, status_reason")
+    .eq("tenant_id", tenantId)
+    .eq("id", projectId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  const reason = (cur?.status_reason as string | null | undefined) ?? null
+  if (cur?.status !== "closed" || !isDuplicateReplacedArchive(reason)) return
+  const { data: logs, error: logErr } = await supabaseAdmin
+    .from("audit_logs")
+    .select("old_row, created_at")
+    .eq("tenant_id", tenantId)
+    .eq("table_name", "projects")
+    .eq("record_id", projectId)
+    .eq("context", DUPLICATE_ARCHIVE_CONTEXT)
+    .order("created_at", { ascending: false })
+    .limit(20)
+  if (logErr) throw new Error(logErr.message)
+  // 同一個 context 路由也會另記一筆（沒有 old_row）；同一原案多次複製時，後幾次的 status 已是 closed。
+  const old = ((logs ?? []) as Array<{ old_row: Record<string, unknown> | null }>)
+    .map((l) => l.old_row)
+    .find((o) => typeof o?.status === "string" && !isTerminal(o.status))
+  const { error: upErr } = await supabaseAdmin
+    .from("projects")
+    .update({
+      status: (old?.status as string | undefined) ?? "active",
+      status_reason: (old?.status_reason as string | null | undefined) ?? null,
+      status_effective_on: (old?.status_effective_on as string | null | undefined) ?? null,
+      status_changed_at: (old?.status_changed_at as string | null | undefined) ?? null,
+    })
+    .eq("tenant_id", tenantId)
+    .eq("id", projectId)
+    .eq("status", "closed")
+  if (upErr) throw new Error(upErr.message)
 }

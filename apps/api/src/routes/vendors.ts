@@ -14,6 +14,7 @@ import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { generateJson, GeminiNotConfiguredError, isGeminiConfigured } from "../lib/gemini.js"
 import { isValidTaiwanTaxId, TAX_ID_RE } from "../services/tax-id.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { withExtraAccountHolders } from "../services/vendor-bank-accounts.js"
 import { allVendorsWithPendingBankChange, BankChangeError, createBankChangeRequest, vendorHasPendingBankChange, type BankFields } from "../services/vendor-bank-change.js"
 
 export const vendorsRouter = Router()
@@ -386,7 +387,7 @@ const BANK_FIELDS: Array<[keyof z.infer<typeof vendorBody>, string]> = [
  * 第六輪 F2：也不可拉丁字母混用西里爾／希臘字母。合法回 null，否則回 400 本文。
  * stored（PATCH）：只檢查這次值有變的欄位（與現值相同＝原樣存檔，不回溯舊資料）。
  */
-function invalidVendorName(
+export function invalidVendorName(
   body: Partial<z.infer<typeof vendorBody>>,
   stored?: { name: string | null; short_name: string | null; account_holder: string | null } | null,
 ): { error: "invalid_vendor_name"; message: string } | null {
@@ -413,7 +414,7 @@ function invalidVendorName(
  */
 type RosterIdentity = { name: string | null; short_name: string | null; account_holder: string | null }
 type RosterNameHit = { kind: "exact" | "similar"; vendors: Array<{ id: string; name: string }> }
-async function duplicateVendorName(tenantId: string, next: RosterIdentity, selfId: string | null, prev: RosterIdentity | null): Promise<RosterNameHit | null> {
+export async function duplicateVendorName(tenantId: string, next: RosterIdentity, selfId: string | null, prev: RosterIdentity | null): Promise<RosterNameHit | null> {
   const nextKeys = rosterVendorKeys(next)
   // 第九輪 A：名稱的 exact key 有變（改名）→ 整組 key 重新比對（不只新增的 key；自己那筆在下面排除）；
   // 名稱沒變、只改簡稱／戶名 → 只比這次新增的 key（既有撞名不回溯）。
@@ -451,7 +452,7 @@ async function duplicateVendorName(tenantId: string, next: RosterIdentity, selfI
   const isSelf = (v: { id: string }) => !!selfId && v.id.toLowerCase() === selfId.toLowerCase()
   const exact: Array<{ id: string; name: string }> = []
   const similar: Array<{ id: string; name: string }> = []
-  for (const v of roster) {
+  for (const v of await withExtraAccountHolders(tenantId, roster)) {
     if (isSelf(v) || (v.name ?? "").trim() === "") continue
     const kind = compareRosterKeySets(mine, rosterVendorKeys(v))
     if (kind === "exact") exact.push({ id: v.id, name: v.name ?? "" })
@@ -461,19 +462,19 @@ async function duplicateVendorName(tenantId: string, next: RosterIdentity, selfI
   if (similar.length > 0) return { kind: "similar", vendors: similar }
   return null
 }
-const vendorNameDuplicateBody = (existing: string) => ({
+export const vendorNameDuplicateBody = (existing: string) => ({
   error: "vendor_name_duplicate",
   matchedVendorName: existing,
   message: `名冊已有同名廠商「${existing}」`,
 })
-const vendorNameSimilarBody = (hit: RosterNameHit) => ({
+export const vendorNameSimilarBody = (hit: RosterNameHit) => ({
   error: "vendor_name_similar",
   matchedVendorName: hit.vendors[0]?.name ?? "",
   matchedVendorNames: hit.vendors.map((v) => v.name),
   message: `名冊已有名稱相近的廠商「${hit.vendors[0]?.name ?? ""}」；若是同一家請直接使用該廠商，若確為不同公司請填寫說明`,
 })
 /** 第八輪：相近名稱的確認原因（req.body.confirmDistinctReason，trim 後非空才算）。 */
-function confirmDistinctReasonOf(req: Request): string {
+export function confirmDistinctReasonOf(req: Request): string {
   const raw = (req.body as { confirmDistinctReason?: unknown } | undefined)?.confirmDistinctReason
   return typeof raw === "string" ? raw.trim().slice(0, 500) : ""
 }

@@ -24,7 +24,7 @@ import {
   runGrandAmount,
 } from "@/lib/bonus-api";
 import Link from "next/link";
-import { BillingItemsTable, ExcludedArchivedList, GrossProfitTable, ItemsTable, SkippedList, Stat, StatusBadge, WarningsList } from "../_components";
+import { BillingItemsTable, BonusAttentionLists, PendingBillingItems, ExcludedArchivedList, GrossProfitTable, ItemsTable, SkippedList, Stat, StatusBadge, WarningsList } from "../_components";
 
 /**
  * 批次明細：毛利表（入帳／成本／毛利／比例）＋items 表（專案／員工／入帳比例／累計應發／已發／本季應發／超發紅字）。
@@ -435,6 +435,9 @@ export default function BonusRunDetailPage() {
           <ExcludedArchivedList snapshot={detail.snapshot} />
         </div>
       </Card>
+
+      {run.status !== "paid" && <PendingBillingItems items={detail.pendingBillingItems} />}
+      {run.status !== "paid" && <BonusAttentionLists snapshot={detail.snapshot} />}
 
       {(detail.billingItems?.length ?? 0) > 0 && (
         <Card>

@@ -21,6 +21,9 @@ import {
   type ContractLite,
   type ProjectMoney,
 } from "./project-money.js"
+import { claimedTotalOf } from "./claimed-total.js"
+import { isInvoicedBilling } from "./invoiced-guard.js"
+import { isReplacedLocked } from "./project-lock.js"
 import { toCodeFormat, type CodeFormat } from "./project-code.js"
 
 /**
@@ -487,6 +490,8 @@ export type AnnualProjectRow = {
   opened_on: string | null
   /** 各科別協力技師，年度總表「簽證」欄使用。 */
   engineers: unknown
+  /** 取代本案的新階段；與 archived_at 同時有值＝已鎖定的舊階段（project-lock.ts）。 */
+  replaced_by_project_id?: string | null
 }
 
 export type AnnualRow = {
@@ -596,6 +601,17 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US")
 }
 
+/** 舊階段列的備註：金額不是原合約，而是已請款的部分（其餘已移到新階段）。 */
+export const ANNUAL_REPLACED_NOTE = "舊階段：金額以已請款計，其餘在新階段"
+
+/** 沒有「顯示已封存」時的條件：未封存，或封存但已被新階段取代（舊階段的已請款與未收尾款仍要計入）。 */
+export const VISIBLE_PROJECT_FILTER = "archived_at.is.null,replaced_by_project_id.not.is.null"
+
+/** 下包列的比對鍵：複製時帶到新階段的那一列（廠商名稱可能改成名冊名稱，優先比廠商 id）。 */
+function subcontractKey(s: Pick<SubcontractRow, "kind" | "discipline" | "vendor_id" | "vendor_name" | "item">): string {
+  return [s.kind, (s.discipline ?? "").trim(), s.vendor_id?.toLowerCase() ?? (s.vendor_name ?? "").trim(), (s.item ?? "").trim()].join("|")
+}
+
 /** C2：母案追加減帳與子案同時存在時寫進年度總表備註的警告（前端／xlsx 都是原字串輸出）。 */
 export const ANNUAL_DUPLICATE_COUNT_WARNING = "⚠ 母案追加減帳與子案可能重複採計，請擇一"
 
@@ -637,6 +653,8 @@ export function annualEngineerSignature(engineers: unknown, disciplines: string[
 
 /**
  * 該歸屬年度的所有專案，一列一案，含 reserved 空列；封存的除非 includeArchived。
+ * 例外：被新階段取代的舊階段預設就列，金額以「已請款（含已開票未請款）」計，新舊階段相加＝原合約；
+ * includeArchived 時同一套算法，不會重複計。
  * 分母／稅／進度全走 computeMoney，與單案頁一致。
  */
 export async function buildAnnualTable(
@@ -651,7 +669,7 @@ export async function buildAnnualTable(
     .eq("tenant_id", tenantId)
     .eq("fiscal_year", year)
     .is("deleted_at", null)
-  if (!opts.includeArchived) q = q.is("archived_at", null)
+  if (!opts.includeArchived) q = q.or(VISIBLE_PROJECT_FILTER)
   const { data: projData, error: projErr } = await q
   if (projErr) throw new Error(`buildAnnualTable (projects): ${projErr.message}`)
   const projects = (projData ?? []) as AnnualProjectRow[]
@@ -661,7 +679,7 @@ export async function buildAnnualTable(
 
 /** 年度總表／專案列表共用的投影欄位（projects 表）。 */
 export const ANNUAL_PROJECT_COLS =
-  "id, name, code, project_no, fiscal_year, status, kind, reserved_at, archived_at, client_id, lead_emp_id, other_expenses, created_at, opened_on, engineers"
+  "id, name, code, project_no, fiscal_year, status, kind, reserved_at, archived_at, client_id, lead_emp_id, other_expenses, created_at, opened_on, engineers, replaced_by_project_id"
 
 /**
  * 一案一列的總表欄位（未排序、seq 一律 0）。年度總表與「所有專案」列表（GET /projects?view=register）
@@ -678,7 +696,8 @@ export async function buildAnnualRows(
   const opts = { settings }
   const ids = projects.map((p) => p.id)
 
-  const [contracts, billings, subcontracts, clients, employees, children] = await Promise.all([
+  const successorIds = uniq(projects.filter(isReplacedLocked).map((p) => p.replaced_by_project_id))
+  const [contracts, billings, subcontracts, clients, employees, children, successorSubs] = await Promise.all([
     batch<ContractLite & { project_id: string }>("contracts", CONTRACT_LITE_COLS, tenantId, ids, "project_id", true),
     batch<BillingRow>("project_billings", BILLING_COLS, tenantId, ids, "project_id", true),
     batch<SubcontractRow>("project_subcontracts", SUBCONTRACT_COLS, tenantId, ids, "project_id", true),
@@ -686,7 +705,10 @@ export async function buildAnnualRows(
     batch<{ id: string; name: string }>("employees", "id, name", tenantId, uniq(projects.map((p) => p.lead_emp_id)), "id", false),
     // C2 防呆用：哪些母案底下掛了子案（子案可能在別的歸屬年度或已封存，所以另查，不從本年的列推）。
     batch<{ parent_project_id: string }>("projects", "parent_project_id", tenantId, ids, "parent_project_id", true),
+    // 舊階段的下包若已帶到新階段，只在新階段計一次。
+    batch<SubcontractRow>("project_subcontracts", SUBCONTRACT_COLS, tenantId, successorIds, "project_id", true),
   ])
+  const carriedSubs = groupBy(successorSubs, (s) => s.project_id)
   const clientName = new Map(clients.map((c) => [c.id, c.name]))
   const empName = new Map(employees.map((e) => [e.id, e.name]))
   const contractsBy = groupBy(contracts, (c) => c.project_id)
@@ -697,9 +719,13 @@ export async function buildAnnualRows(
   const rows: AnnualRow[] = projects.map((p) => {
     const pc = contractsBy.get(p.id) ?? []
     const pb = billingsBy.get(p.id) ?? []
-    const ps = subsBy.get(p.id) ?? []
+    const replaced = isReplacedLocked(p)
+    const carried = new Set((replaced ? (carriedSubs.get(p.replaced_by_project_id as string) ?? []) : []).map(subcontractKey))
+    const ps = (subsBy.get(p.id) ?? []).filter((s) => !carried.has(subcontractKey(s)))
     const summary = summarizeContracts(pc)
-    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
+    const resolved = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
+    const amountSource = resolved.amountSource
+    const amountUntaxed = replaced ? claimedTotalOf(pb) : resolved.amountUntaxed
     const money = computeMoney({
       amountUntaxed,
       amountSource,
@@ -709,13 +735,14 @@ export async function buildAnnualRows(
       otherExpenses: num(p.other_expenses) ?? 0,
     })
     const byDiscipline: Record<string, number> = {}
-    const noteParts: string[] = []
+    const noteParts: string[] = replaced ? [ANNUAL_REPLACED_NOTE] : []
     if (money.billingProgressPct !== null) noteParts.push(`累計請款 ${money.billingProgressPct}%`)
     if (amountSource === "quotation") noteParts.push("金額為報價單")
     // C2 防呆：合約變更的正路是「複製成子案＋封存母案」。母案自己掛著追加減帳
     // （change_order 已進母案分母）、底下又有子案（子案的合約另計）時，同一筆
     // 變更會在總表上被算兩次——不擋，但把警告寫進備註讓人擇一。
     if (
+      !replaced &&
       (p.kind ?? "main") === "main" &&
       hasChildren.has(p.id) &&
       pc.some((c) => c.doc_type === "change_order" && isOurContract(c.our_role) && !c.deleted_at)
@@ -944,11 +971,11 @@ export async function buildReceivables(
 ): Promise<ReceivableRow[]> {
   const { data: projData, error: projErr } = await supabaseAdmin
     .from("projects")
-    .select("id, name, code, project_no, client_id, archived_at")
+    .select("id, name, code, project_no, client_id, archived_at, replaced_by_project_id")
     .eq("tenant_id", tenantId)
     .is("deleted_at", null)
   if (projErr) throw new Error(`buildReceivables (projects): ${projErr.message}`)
-  const projects = ((projData ?? []) as Array<{ id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null }>)
+  const projects = ((projData ?? []) as Array<{ id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null; replaced_by_project_id: string | null }>)
     .filter((p) => opts.projectIds === null || opts.projectIds.has(p.id))
   const ids = projects.map((p) => p.id)
   if (ids.length === 0) return []
@@ -964,7 +991,9 @@ export async function buildReceivables(
 
   const rows: ReceivableRow[] = []
   for (const p of projects) {
-    const pb = billingsBy.get(p.id) ?? []
+    const replaced = isReplacedLocked(p)
+    // 舊階段還沒請款、沒開票的期款已經移到新階段，不再是這一案的應收。
+    const pb = (billingsBy.get(p.id) ?? []).filter((b) => !replaced || !!b.billed_on || isInvoicedBilling(b) || !!b.received_on)
     if (pb.length === 0) continue
     const archived = p.archived_at !== null
     // 封存案只在「仍有未收」時列（open 期別＝未入帳或部分入帳）；已收完的封存案照舊不出現，
@@ -979,7 +1008,9 @@ export async function buildReceivables(
       if (!hasOpen) continue
     }
     const summary = summarizeContracts(contractsBy.get(p.id) ?? [])
-    const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
+    const resolved = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
+    const amountSource = resolved.amountSource
+    const amountUntaxed = replaced ? claimedTotalOf(pb) : resolved.amountUntaxed
     const money = computeMoney({
       amountUntaxed,
       amountSource,

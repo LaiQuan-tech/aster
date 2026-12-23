@@ -11,13 +11,14 @@ import { enqueue } from "./notify.js"
 import { loadBossEmpId } from "./late-reports.js"
 import { bossNotificationRecipients, isBossOrPlatformAdmin, isPlatformAdminRole, loadPlatformAdminEmpIds } from "../lib/boss.js"
 import { actorIsInactive } from "../lib/actor-status.js"
-import { bonusRunsHaveApproval } from "../lib/schema-compat.js"
+import { bonusRunsHaveApproval, columnsExist } from "../lib/schema-compat.js"
 import { logger } from "../lib/logger.js"
 import {
   BILLING_BONUS_PAID_ERRCODE,
   billingFingerprintEntries,
   billingNetKey,
   compareBillingItems,
+  loadBillingBonusAlerts,
   loadBillingNetPaid,
   loadRunBillingCandidates,
   loadRunBillingItemRows,
@@ -34,6 +35,9 @@ import {
   AMOUNT_CHANGED_RETURN_REASON,
   amountFingerprint,
   archiveStageOf,
+  isDuplicateReplacedArchive,
+  receiptBaseAmount,
+  type ReceiptAudit,
   statusAfterRecompute,
   transitionOf,
   BONUS_BASIS_LABEL,
@@ -198,6 +202,10 @@ export type ItemSnapshot = {
   /** 2026-10-27 起（Excel 含稅入帳制）：營業稅率與累計含稅入帳。 */
   vatRate?: number
   taxInclusiveRevenue?: number
+  /** 被新階段取代的舊階段尾款：第一次被取代的日期。 */
+  replacedStageArchivedOn?: string
+  /** 本列含的「取代前未發、老闆決定納入」金額。 */
+  replacedStageBasePaid?: number
 }
 
 export type SerializedRun = {
@@ -278,6 +286,8 @@ export type SerializedItem = {
   /** 累計含稅入帳（Excel 制的計算基礎）與營業稅率；舊明細 null（選填：舊呼叫端建構的明細可省略）。 */
   taxInclusiveRevenue?: number | null
   vatRate?: number | null
+  /** 有值＝被新階段取代的舊階段，本列只發封存日（這個日期）之後入帳的尾款。 */
+  replacedStageArchivedOn?: string
 }
 
 export function num(v: string | number | null | undefined): number | null {
@@ -400,6 +410,7 @@ function serializeItem(row: ItemRow): SerializedItem {
     overContractPct: typeof s.overContractPct === "number" ? s.overContractPct : null,
     taxInclusiveRevenue: typeof s.taxInclusiveRevenue === "number" ? s.taxInclusiveRevenue : null,
     vatRate: typeof s.vatRate === "number" ? s.vatRate : null,
+    ...(typeof s.replacedStageArchivedOn === "string" ? { replacedStageArchivedOn: s.replacedStageArchivedOn } : {}),
   }
 }
 
@@ -452,6 +463,7 @@ type ProjectRow = {
   bonus_rate_pct: string | null
   archived_at: string | null
   archive_reason: string | null
+  replaced_by_project_id: string | null
 }
 
 export type LoadInputsOptions = {
@@ -472,7 +484,7 @@ export type LoadInputsOptions = {
  */
 export async function loadInputs(tenantId: string, asOf: string, opts: LoadInputsOptions = {}): Promise<LoadedInputs> {
   const archiveRule = opts.archiveRule ?? "bonus_run"
-  const cols = "id, code, name, description, share_mode, bonus_pool, bonus_rate_pct, archived_at, archive_reason"
+  const cols = "id, code, name, description, share_mode, bonus_pool, bonus_rate_pct, archived_at, archive_reason, replaced_by_project_id"
   let projects: ProjectRow[]
   if (opts.projectIds) {
     const ids = [...new Set(opts.projectIds)]
@@ -525,17 +537,47 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
   const candidates = opts.projectIds ? projects : projects.filter((p) => (membersByProject.get(p.id) ?? []).length > 0)
   const tz = candidates.some((p) => p.archived_at) ? await getTenantTimezone(tenantId) : null
   const archivedOn = (p: ProjectRow): string | null => (p.archived_at ? localDateKey(p.archived_at, tz ?? "Asia/Taipei") : null)
-  for (const p of candidates) archiveStage.set(p.id, archiveStageOf(archivedOn(p), p.archive_reason, asOf))
-  // 試算：複製取代的原案一律排除（不必撈金額）；估算：全部回傳。
-  const scoped = archiveRule === "all" ? candidates : candidates.filter((p) => archiveStage.get(p.id) !== "duplicate_replaced")
-  if (scoped.length === 0) return { projects: [], projectMeta, employeeMeta: new Map(), archiveStage }
-  const scopedIds = scoped.map((p) => p.id)
+  const replacedAt = await loadReplacedAt(tenantId, candidates)
+  const stageOn = (p: ProjectRow): string | null => {
+    const at = replacedAt.get(p.id)
+    return at ? localDateKey(at, tz ?? "Asia/Taipei") : archivedOn(p)
+  }
+  for (const p of candidates) archiveStage.set(p.id, archiveStageOf(stageOn(p), p.archive_reason, asOf, p.replaced_by_project_id))
+  if (candidates.length === 0) return { projects: [], projectMeta, employeeMeta: new Map(), archiveStage }
+  const candidateIds = candidates.map((p) => p.id)
   // 獎金池口徑與營業稅率（租戶設定）；成本只有毛利制用得到，Excel 含稅入帳制不撈成本。
   const [poolBasis, vatRate] = await Promise.all([loadBonusPoolBasis(tenantId), loadVatRate(tenantId)])
-  const gp = summarizeProjectGrossProfit(
-    scopedIds,
-    await loadGrossProfitInput(tenantId, scopedIds, asOf, { includeCost: poolBasis === "gross_profit" }),
-  )
+  const gpInput = await loadGrossProfitInput(tenantId, candidateIds, asOf, { includeCost: poolBasis === "gross_profit" })
+  const gp = summarizeProjectGrossProfit(candidateIds, gpInput)
+
+  // 被新階段取代的舊階段（2026-12-10 會議）：分出「被取代前就登錄」與之後的尾款，沒發過的尾款進季獎金；
+  // 全部結清的由 computeBonusRun 濾掉。
+  const replacedOn = new Map<string, string>()
+  for (const p of candidates) {
+    if (archiveStage.get(p.id) === "duplicate_replaced") replacedOn.set(p.id, stageOn(p) as string)
+  }
+  const stageBillings = gpInput.billings.filter((b) => replacedOn.has(b.project_id))
+  const [audits, paidAtArchive, unpaidDecisions] = await Promise.all([
+    loadReceiptAudits(tenantId, stageBillings.map((b) => b.id).filter((id): id is string => !!id)),
+    loadPaidAtArchive(tenantId, [...replacedOn.keys()]),
+    loadUnpaidDecisions(tenantId, [...replacedOn.keys()]),
+  ])
+  const receivedAtArchive = summarizeProjectGrossProfit([...replacedOn.keys()], {
+    billings: stageBillings.map((b) => ({
+      ...b,
+      received_amount: receiptBaseAmount(
+        { receivedOn: b.received_on, receivedAmount: num(b.received_amount) ?? 0 },
+        audits.get(b.id ?? "") ?? [],
+        replacedAt.get(b.project_id) as string,
+        replacedOn.get(b.project_id) as string,
+      ),
+    })),
+    allocations: [],
+    subcontractPayments: [],
+  })
+  const scoped = candidates
+  if (scoped.length === 0) return { projects: [], projectMeta, employeeMeta: new Map(), archiveStage }
+  const scopedIds = scoped.map((p) => p.id)
 
   type ContractRow = { id: string; project_id: string; doc_type: string; our_role: string; amount: string | number | null; signed_on: string | null; created_at: string }
   const contractRows: ContractRow[] = []
@@ -609,9 +651,133 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
       poolBasis,
       vatRate,
       members: membersByProject.get(p.id) ?? [],
+      ...(replacedOn.has(p.id)
+        ? {
+            replacedStage: {
+              archivedOn: replacedOn.get(p.id) as string,
+              receivedAtArchive: receivedAtArchive.get(p.id)?.revenue ?? 0,
+              paidAtArchive: paidAtArchive.get(p.id) ?? new Map<string, number>(),
+              unpaidDecision: unpaidDecisions.get(p.id) ?? null,
+            },
+          }
+        : {}),
     }
   })
   return { projects: inputs, projectMeta, employeeMeta, archiveStage, poolBasis, vatRate }
+}
+
+/**
+ * 舊階段第一次被取代的時間（ISO）：新階段的建立時間與目前封存時間取較早的。取消封存再封存會改掉 archived_at，
+ * 但新階段的建立時間不變，所以不必另外存欄位。只回目前封存中的舊階段；沒有取代案 id 的舊資料用封存時間。
+ */
+async function loadReplacedAt(tenantId: string, projects: readonly ProjectRow[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const replaced = projects.filter((p) => p.archived_at && (p.replaced_by_project_id || isDuplicateReplacedArchive(p.archive_reason)))
+  if (replaced.length === 0) return out
+  const createdAt = new Map<string, string>()
+  const newIds = [...new Set(replaced.map((p) => p.replaced_by_project_id).filter((id): id is string => !!id))]
+  for (let i = 0; i < newIds.length; i += 100) {
+    const { data, error } = await supabaseAdmin.from("projects").select("id, created_at").eq("tenant_id", tenantId).in("id", newIds.slice(i, i + 100))
+    if (error) throw new Error(`bonus-run loadReplacedAt: ${error.message}`)
+    for (const r of (data ?? []) as Array<{ id: string; created_at: string | null }>) if (r.created_at) createdAt.set(r.id, r.created_at)
+  }
+  for (const p of replaced) {
+    const archived = p.archived_at as string
+    const created = p.replaced_by_project_id ? createdAt.get(p.replaced_by_project_id) : undefined
+    out.set(p.id, created && Date.parse(created) < Date.parse(archived) ? created : archived)
+  }
+  return out
+}
+
+/** 期款入帳欄位的稽核紀錄（期別 id → 依時間的變動），判斷某筆入帳是取代前還是取代後才登錄。 */
+async function loadReceiptAudits(tenantId: string, billingIds: readonly string[]): Promise<Map<string, ReceiptAudit[]>> {
+  const out = new Map<string, ReceiptAudit[]>()
+  type Row = { id: string; record_id: string; at: string; old_row: Record<string, unknown> | null; new_row: Record<string, unknown> | null }
+  for (let i = 0; i < billingIds.length; i += 100) {
+    const rows = await fetchAll<Row>(
+      (from, to) =>
+        supabaseAdmin
+          .from("audit_logs")
+          .select("id, record_id, at, old_row, new_row")
+          .eq("tenant_id", tenantId)
+          .eq("table_name", "project_billings")
+          .in("record_id", billingIds.slice(i, i + 100))
+          .order("at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      "bonus-run loadReceiptAudits",
+    )
+    for (const r of rows) out.set(r.record_id, [...(out.get(r.record_id) ?? []), { at: r.at, oldRow: r.old_row, newRow: r.new_row }])
+  }
+  return out
+}
+
+export const REPLACED_UNPAID_COLUMNS = [
+  "replaced_unpaid_decision",
+  "replaced_unpaid_amount",
+  "replaced_unpaid_decided_at",
+  "replaced_unpaid_decided_by_emp_id",
+] as const
+
+/** 老闆對「取代前未發獎金」的決定；migration 0128 未套用 → 全部視為待確認。 */
+async function loadUnpaidDecisions(tenantId: string, projectIds: readonly string[]): Promise<Map<string, { decision: string | null; amount: number | null }>> {
+  const out = new Map<string, { decision: string | null; amount: number | null }>()
+  if (projectIds.length === 0 || !(await columnsExist("projects", REPLACED_UNPAID_COLUMNS.join(", ")))) return out
+  for (let i = 0; i < projectIds.length; i += 100) {
+    const { data, error } = await supabaseAdmin
+      .from("projects")
+      .select("id, replaced_unpaid_decision, replaced_unpaid_amount")
+      .eq("tenant_id", tenantId)
+      .in("id", projectIds.slice(i, i + 100))
+    if (error) throw new Error(`bonus-run loadUnpaidDecisions: ${error.message}`)
+    for (const r of (data ?? []) as Array<{ id: string; replaced_unpaid_decision: string | null; replaced_unpaid_amount: string | number | null }>)
+      out.set(r.id, { decision: r.replaced_unpaid_decision, amount: num(r.replaced_unpaid_amount) })
+  }
+  return out
+}
+
+/**
+ * 舊階段「取代前就登錄的入帳」已發給每位成員多少（專案 → 員工 → 金額）：
+ * 一般批次的明細（取代前，或取消封存期間照一般案算的）全額計入；舊階段尾款批次只計「老闆決定納入」的那一份。
+ * 沖銷批次與被（已發放的）沖銷抵掉的原批都不算——那段等於沒發過。
+ */
+async function loadPaidAtArchive(tenantId: string, projectIds: readonly string[]): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>()
+  if (projectIds.length === 0) return out
+  const { data, error } = await supabaseAdmin
+    .from("bonus_runs")
+    .select("id, kind, reverses_run_id")
+    .eq("tenant_id", tenantId)
+    .eq("status", "paid")
+    .is("deleted_at", null)
+  if (error) throw new Error(`bonus-run loadPaidAtArchive (runs): ${error.message}`)
+  const runs = (data ?? []) as Array<{ id: string; kind: string | null; reverses_run_id: string | null }>
+  const reversed = new Set(runs.filter((r) => r.kind === "reversal").map((r) => r.reverses_run_id))
+  const runIds = runs.filter((r) => r.kind !== "reversal" && !reversed.has(r.id)).map((r) => r.id)
+  if (runIds.length === 0) return out
+  type Row = { project_id: string; employee_id: string; amount: string | number | null; snapshot: ItemSnapshot | null }
+  for (let i = 0; i < projectIds.length; i += 100) {
+    const chunk = projectIds.slice(i, i + 100)
+    const rows = await fetchAll<Row>(
+      (from, to) =>
+        supabaseAdmin
+          .from("bonus_run_items")
+          .select("project_id, employee_id, amount, snapshot")
+          .eq("tenant_id", tenantId)
+          .in("run_id", runIds)
+          .in("project_id", chunk)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "bonus-run loadPaidAtArchive (items)",
+    )
+    for (const row of rows) {
+      const amount = row.snapshot?.replacedStageArchivedOn ? (row.snapshot.replacedStageBasePaid ?? 0) : (num(row.amount) ?? 0)
+      const m = out.get(row.project_id) ?? new Map<string, number>()
+      m.set(row.employee_id, (m.get(row.employee_id) ?? 0) + amount)
+      out.set(row.project_id, m)
+    }
+  }
+  return out
 }
 
 /** 先前 paid 且未刪的 runs 裡，同 (project, employee) 的 amount 合計。重算 draft 時排除自己。 */
@@ -745,6 +911,8 @@ export type PreviewResult = {
   billingItems?: SerializedRunBillingItem[]
   /** 內部：寫入用的每期分潤列（舊呼叫端／測試建構的結果可省略＝沒有）。 */
   billingCalc?: RunBillingItemCalc[]
+  /** 條件都符合、只差入帳（或入帳日在本季季末以後）的每期款獎金：只顯示，不列入金額。 */
+  pendingBillingItems?: SerializedRunBillingItem[]
 }
 
 /**
@@ -769,17 +937,23 @@ export function runGrandAmount(totals: Partial<BonusTotals> | null | undefined):
 }
 
 export async function previewRun(tenantId: string, asOf: string, excludeRunId?: string | null, label?: string | null): Promise<PreviewResult> {
-  const [inputs, paidBefore, previousReceived, billingCalc] = await Promise.all([
+  const runRange = { label: label ?? defaultRunLabel(asOf), asOf }
+  const [inputs, paidBefore, previousReceived, billing, alerts] = await Promise.all([
     loadInputs(tenantId, asOf),
     loadPaidBefore(tenantId, excludeRunId),
     loadPreviousReceived(tenantId, asOf, excludeRunId),
-    loadRunBillingCandidates(tenantId, { label: label ?? defaultRunLabel(asOf), asOf }, excludeRunId),
+    loadRunBillingCandidates(tenantId, runRange, excludeRunId),
+    loadBillingBonusAlerts(tenantId, runRange, excludeRunId),
   ])
-  const { items, totals: baseTotals, settledArchived = [] } = computeBonusRun(inputs.projects, paidBefore, previousReceived)
+  const billingCalc = billing.items
+  const pendingBillingItems = billing.pending.map(serializeCandidate).sort(compareBillingItems)
+  const { items, totals: baseTotals, settledArchived = [], replacedUnpaid = [] } = computeBonusRun(inputs.projects, paidBefore, previousReceived)
   const totals = withBillingTotals(baseTotals, billingCalc)
   const settledSet = new Set(settledArchived)
   const skippedIds = new Set(totals.skipped.map((s) => s.projectId))
   const metaOf = (projectId: string) => inputs.projectMeta.get(projectId)
+  /** 舊階段有尾款獎金要發而列入本批的。 */
+  const listedReplaced = new Set(items.filter((i) => i.replacedStageArchivedOn).map((i) => i.projectId))
   const snapshot = {
     asOf,
     excludeRunId: excludeRunId ?? null,
@@ -810,6 +984,16 @@ export async function previewRun(tenantId: string, asOf: string, excludeRunId?: 
         contractPool: b.contractPool,
         overContractPct: b.overContractPct,
         archived: inputs.archiveStage.get(p.projectId) === "archived",
+        ...(p.replacedStage
+          ? {
+              /** 被新階段取代的舊階段：只發尾款；取代前未發的由老闆決定。 */
+              replacedStage: {
+                archivedOn: p.replacedStage.archivedOn,
+                receivedAtArchive: p.replacedStage.receivedAtArchive,
+                unpaidAtArchive: items.filter((i) => i.projectId === p.projectId).reduce((s, i) => s + (i.unpaidAtArchive ?? 0), 0),
+              },
+            }
+          : {}),
         memberCount: p.members.length,
         skipped: skippedIds.has(p.projectId),
       }
@@ -821,10 +1005,26 @@ export async function previewRun(tenantId: string, asOf: string, excludeRunId?: 
     })),
     /** 封存而不列入的專案（複製取代的原案、封存且全部成員已結清），供 HR 追溯。 */
     excludedArchived: [
-      ...[...inputs.archiveStage.entries()].filter(([, st]) => st === "duplicate_replaced").map(([projectId]) => ({ projectId, reason: "duplicate_replaced" })),
-      ...settledArchived.map((projectId) => ({ projectId, reason: "archived_settled" })),
+      ...[...inputs.archiveStage.entries()].filter(([id, st]) => st === "duplicate_replaced" && !listedReplaced.has(id)).map(([projectId]) => ({ projectId, reason: "duplicate_replaced" })),
+      ...settledArchived.filter((id) => inputs.archiveStage.get(id) !== "duplicate_replaced").map((projectId) => ({ projectId, reason: "archived_settled" })),
     ].map((e) => ({ ...e, code: metaOf(e.projectId)?.code ?? null, name: metaOf(e.projectId)?.name ?? null })),
     warnings: (totals.warnings ?? []).map((w) => ({ ...w, code: metaOf(w.projectId)?.code ?? null, name: metaOf(w.projectId)?.name ?? null })),
+    /** 舊階段取代前沒發的獎金：decision null＝待老闆確認（有才加鍵）。 */
+    ...(replacedUnpaid.length > 0
+      ? {
+          replacedUnpaid: replacedUnpaid.map((u) => ({
+            ...u,
+            code: metaOf(u.projectId)?.code ?? null,
+            name: metaOf(u.projectId)?.name ?? null,
+            members: u.members.map((m) => ({ ...m, name: inputs.employeeMeta.get(m.employeeId)?.name ?? null })),
+          })),
+        }
+      : {}),
+    /** 每期款獎金：已入帳但沒填發獎金日；已發放後又撤銷入帳（超發）（有才加鍵）。 */
+    ...(alerts.undated.length > 0 ? { undatedBillingItems: alerts.undated } : {}),
+    ...(alerts.overpaid.length > 0 ? { overpaidBillingItems: alerts.overpaid } : {}),
+    /** 未入帳、暫不列入的每期款獎金（有才加鍵）。 */
+    ...(pendingBillingItems.length > 0 ? { pendingBillingItems } : {}),
   }
   const serialized: SerializedItem[] = items.map((i) => {
     const p = inputs.projectMeta.get(i.projectId)
@@ -864,11 +1064,12 @@ export async function previewRun(tenantId: string, asOf: string, excludeRunId?: 
       overContractPct: i.overContractPct,
       taxInclusiveRevenue: i.taxInclusiveRevenue,
       vatRate: i.vatRate,
+      ...(i.replacedStageArchivedOn ? { replacedStageArchivedOn: i.replacedStageArchivedOn } : {}),
     }
   })
   serialized.sort(compareItems)
   const billingItems = billingCalc.map(serializeCandidate).sort(compareBillingItems)
-  return { asOf, items: serialized, totals, snapshot, calc: items, projectMeta: inputs.projectMeta, employeeMeta: inputs.employeeMeta, billingItems, billingCalc }
+  return { asOf, items: serialized, totals, snapshot, calc: items, projectMeta: inputs.projectMeta, employeeMeta: inputs.employeeMeta, billingItems, billingCalc, pendingBillingItems }
 }
 
 function billingRowsOf(calc: readonly RunBillingItemCalc[]) {
@@ -920,6 +1121,8 @@ function itemRowsOf(tenantId: string, runId: string, preview: PreviewResult) {
       overContractPct: i.overContractPct,
       taxInclusiveRevenue: i.taxInclusiveRevenue,
       vatRate: i.vatRate,
+      ...(i.replacedStageArchivedOn ? { replacedStageArchivedOn: i.replacedStageArchivedOn } : {}),
+      ...(i.replacedStageBasePaid ? { replacedStageBasePaid: i.replacedStageBasePaid } : {}),
     }
     return {
       tenant_id: tenantId,
@@ -1008,6 +1211,8 @@ export type RunDetail = {
   snapshot: Record<string, unknown> | null
   /** 2026-11-19：本批帶入的每期款獎金（來源「每期款獎金：專案X第N期」）；getRun 一定帶（沒有＝空陣列）。 */
   billingItems?: SerializedRunBillingItem[]
+  /** 未入帳、暫不列入的每期款獎金（取自最近一次試算的快照）。 */
+  pendingBillingItems?: SerializedRunBillingItem[]
 }
 
 export async function getRun(tenantId: string, id: string): Promise<RunDetail | null> {
@@ -1016,7 +1221,12 @@ export async function getRun(tenantId: string, id: string): Promise<RunDetail | 
   const items = (await loadItemRows(tenantId, id)).filter((r) => !isStale(r)).map(serializeItem)
   items.sort(compareItems)
   const billingItems = (await loadRunBillingItemRows(tenantId, [id])).map(serializeRunBillingItem).sort(compareBillingItems)
-  return { run: serializeRun(row, await reversalOf(tenantId, id)), items, snapshot: row.snapshot, billingItems }
+  return { run: serializeRun(row, await reversalOf(tenantId, id)), items, snapshot: row.snapshot, billingItems, pendingBillingItems: pendingOf(row.snapshot) }
+}
+
+function pendingOf(snapshot: Record<string, unknown> | null): SerializedRunBillingItem[] {
+  const v = snapshot?.pendingBillingItems
+  return Array.isArray(v) ? (v as SerializedRunBillingItem[]) : []
 }
 
 /* ──────────────────────────────────────────────────────────────────

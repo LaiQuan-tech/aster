@@ -10,6 +10,7 @@ import {
   BONUS_SKIP_REASON_LABELS,
   fmtMoney,
   fmtPct,
+  type BillingBonusAlertItem,
   type BonusRun,
   type BonusRunBillingItem,
   type BonusRunPreview,
@@ -300,5 +301,77 @@ export function ExcludedArchivedList({ snapshot }: { snapshot: BonusRunSnapshot 
         ))}
       </ul>
     </details>
+  );
+}
+
+/** 條件都符合、只差入帳的每期款獎金：列出來讓人知道為什麼沒進本批，金額不計入合計。 */
+export function PendingBillingItems({ items }: { items: readonly BonusRunBillingItem[] | undefined }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="bonus-run-pending-billing">
+      <p className="font-medium">未入帳，暫不列入（{items.length} 列）</p>
+      <p className="mt-0.5 text-xs">這些期款在本季季末前還沒入帳；登錄入帳後重新計算就會列入。</p>
+      <ul className="mt-2 space-y-0.5 text-xs">
+        {items.map((i) => (
+          <li key={`${i.billingId}-${i.employeeId}`}>
+            {i.sourceLabel}：{i.employeeName ?? "—"} {fmtMoney(i.amount)} 元（發獎金日 {i.bonusPaidOn ?? "—"}）
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function BillingAlertList({ items, title, hint, testId }: { items: readonly BillingBonusAlertItem[] | undefined; title: string; hint: string; testId: string }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid={testId}>
+      <p className="font-medium">{title}（{items.length} 列）</p>
+      <p className="mt-0.5 text-xs">{hint}</p>
+      <ul className="mt-2 space-y-0.5 text-xs">
+        {items.map((i) => (
+          <li key={`${i.billingId}-${i.employeeId}`}>
+            <Link href={`/admin/projects/${i.projectId}`} className="underline">{i.sourceLabel}</Link>：{i.employeeName ?? "—"} {fmtMoney(i.amount)} 元{i.receivedOn ? `（${i.receivedOn} 入帳）` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const REPLACED_DECISION_LABEL = { include: "已決定納入", exclude: "已決定不納入" } as const;
+
+/** 不會自動進金額、需要有人處理的獎金：舊階段未發待確認、每期款沒填發獎金日、每期款發放後撤銷入帳。 */
+export function BonusAttentionLists({ snapshot }: { snapshot: BonusRunSnapshot | null | undefined }) {
+  const replaced = snapshot?.replacedUnpaid ?? [];
+  return (
+    <>
+      {replaced.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="bonus-run-replaced-unpaid">
+          <p className="font-medium">舊階段被取代前沒發的獎金（{replaced.length} 案）</p>
+          <p className="mt-0.5 text-xs">系統無法判斷當初是刻意不發還是漏發，請老闆到專案頁按「納入季獎金」或「不納入」。決定納入後才會列入金額。</p>
+          <ul className="mt-2 space-y-0.5 text-xs">
+            {replaced.map((u) => (
+              <li key={u.projectId}>
+                <Link href={`/admin/projects/${u.projectId}`} className="underline">{u.code ? `${u.code} ` : ""}{u.name ?? u.projectId}</Link>
+                ：{fmtMoney(u.total)} 元（{u.decision ? REPLACED_DECISION_LABEL[u.decision] : "待老闆確認"}）—{u.members.map((m) => `${m.name ?? "—"} ${fmtMoney(m.amount)}`).join("、")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <BillingAlertList
+        items={snapshot?.undatedBillingItems}
+        title="已入帳但沒填發獎金日"
+        hint="期款已入帳、獎金已分配，但沒填發獎金日就不會列入任何一季；請到專案頁補填。"
+        testId="bonus-run-undated-billing"
+      />
+      <BillingAlertList
+        items={snapshot?.overpaidBillingItems}
+        title="每期款獎金超發"
+        hint="獎金已發放，之後該期撤銷入帳。系統不自動扣回，請確認如何處理；重新入帳後不會再發一次。"
+        testId="bonus-run-overpaid-billing"
+      />
+    </>
   );
 }

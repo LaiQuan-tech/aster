@@ -65,6 +65,9 @@ export interface Disbursement {
   status: DisbursementStatus
   payeeKind: PayeeKind
   vendorId: string | null
+  /** 廠商的其他收款帳號（快照名稱）；null／缺席＝主要帳戶。 */
+  vendorBankAccountId?: string | null
+  vendorBankAccountLabel?: string | null
   payeeName: string
   payeeBankName: string | null
   payeeBankAccount: string | null
@@ -195,6 +198,8 @@ export interface PendingDisbursementApproval extends Disbursement {
 export interface DisbursementInput {
   payeeKind: PayeeKind
   vendorId?: string | null
+  /** 廠商的其他收款帳號 id；null＝主要帳戶。後端只收該廠商名下的。 */
+  vendorBankAccountId?: string | null
   payeeName?: string
   payeeBankName?: string | null
   payeeBankAccount?: string | null
@@ -651,6 +656,8 @@ export const DISBURSEMENT_ERRORS: Record<string, string> = {
   invalid_payee_account_holder: "帳戶戶名不可含換行或不可見字元，最多 120 字。",
   vendor_bank_unverified: "此廠商的收款帳戶尚未確認，請老闆或平台管理員確認（在廠商名冊核准收款帳戶）後再送審、核准或付款。",
   vendor_bank_change_pending: "此廠商的收款帳戶變更正在等待覆核（老闆／平台管理員），覆核完成前不能送審、核准或付款。",
+  invalid_vendor_bank_account: "選的收款帳號不屬於這家廠商或已停用，請重新選擇。",
+  vendor_bank_account_unavailable: "放款單選的收款帳號已停用或找不到，請編輯放款單重新選擇帳號；已核准的單請先撤回簽核再編輯。",
   payee_bank_changed: "廠商名冊的收款帳戶已變更，請編輯放款單按『重新帶入名冊帳戶』後再送出；已核准的單請先撤回簽核再編輯。",
   invalid_payee_name: "名稱含有不可見字元或西里爾／希臘字母，請重新輸入。",
   vendor_has_unpaid_installments: "此廠商仍有未付期款，若要付期款請改用分攤；確定為非期款支出請勾選確認。",

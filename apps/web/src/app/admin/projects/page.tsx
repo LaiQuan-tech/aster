@@ -143,7 +143,8 @@ export default function AdminProjectsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [includeArchived, sort, dir, yearFilter]);
 
-  const mainProjects = projects.filter((p) => (p.kind ?? "main") === "main");
+  // 總表會列出已被取代的舊階段；沒勾「顯示已封存」時不讓它出現在母案選單。
+  const mainProjects = projects.filter((p) => (p.kind ?? "main") === "main" && (includeArchived || !p.archivedAt));
 
   async function submit(body: CreateProjectExtBody) {
     setSaving(true);
@@ -438,7 +439,7 @@ export default function AdminProjectsPage() {
                     <tr
                       key={p.id}
                       className="group cursor-pointer"
-                      title={p.archivedAt ? "已封存" : undefined}
+                      title={p.locked ? "舊階段（已被新階段取代）：金額以已請款計" : p.archivedAt ? "已封存" : undefined}
                       // 整列可點進明細；點到列內的連結／按鈕／表單元件時交給它自己處理。
                       onClick={(e) => {
                         if ((e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;

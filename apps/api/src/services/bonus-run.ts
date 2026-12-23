@@ -144,6 +144,22 @@ export type BonusProjectInput = {
   /** 營業稅率（0.05＝5%，project_settings.vat_rate）；含稅入帳＝未稅入帳 × (1＋稅率)。省略＝0.05。 */
   vatRate?: number
   members: BonusMemberInput[]
+  /** 被新階段取代的舊階段（2026-12-10 會議）：只發封存後入帳的那一段，見 replacedStageDue。 */
+  replacedStage?: ReplacedStageInput
+}
+
+/**
+ * 被新階段取代而封存的舊階段。
+ *   archivedOn         第一次被取代的日期（取消封存再封存不變）；
+ *   receivedAtArchive  被取代前就登錄的累計未稅入帳（receiptBaseAmount）；
+ *   paidAtArchive      員工 → 已算過這段入帳的批次發了多少（一般批次＋老闆決定納入的部分；被沖銷的批次不算）；
+ *   unpaidDecision     老闆對「這段還沒發的」的決定與當時金額。
+ */
+export type ReplacedStageInput = {
+  archivedOn: string
+  receivedAtArchive: number
+  paidAtArchive: ReadonlyMap<string, number>
+  unpaidDecision?: { decision: string | null; amount: number | null } | null
 }
 
 export type BonusSkipReason = "no_contract" | "no_pool"
@@ -173,7 +189,10 @@ export const BONUS_BASIS_LABEL: Record<BonusBasis, string> = {
   fixed_amount: "固定金額",
 }
 
-export type BonusWarning = { projectId: string; kind: "over_contract"; overContractPct: number; message: string }
+export type BonusWarning =
+  | { projectId: string; kind: "over_contract"; overContractPct: number; message: string }
+  /** 舊階段還有封存前沒發的獎金，待老闆決定納入或不納入。 */
+  | { projectId: string; kind: "replaced_unpaid"; amount: number; message: string }
 
 export type ProjectBonusBasis = {
   basis: BonusBasis
@@ -229,6 +248,11 @@ export type BonusItemCalc = {
   overpaid: boolean
   /** overpaid 時的差額（paid_before − entitled），否則 0。 */
   overpaidBy: number
+  /** 被新階段取代的舊階段尾款：封存日；封存前未發清、沒有自動補發的差額（通常 0）。 */
+  replacedStageArchivedOn?: string
+  unpaidAtArchive?: number
+  /** 老闆決定納入時，本列含的封存前未發金額（發放後要記得這部分已算過）。 */
+  replacedStageBasePaid?: number
 }
 
 export type BonusTotals = {
@@ -257,6 +281,8 @@ export type BonusRunCalc = {
   totals: BonusTotals
   /** 封存且已結清（或算不出來）而不列的專案。 */
   settledArchived?: string[]
+  /** 舊階段封存前沒發的獎金（含老闆已決定的）。 */
+  replacedUnpaid?: ReplacedUnpaid[]
 }
 
 export const BONUS_RUN_KINDS = ["regular", "reversal"] as const
@@ -342,7 +368,10 @@ export function overContractMessage(pct: number): string {
 /* ──────────────────────────────────────────────────────────────────
  * 封存專案要不要納入試算（#4 結案後尾款；2026-10-26 驗收修正）
  *   • 「複製專案而封存的原案」（archive_reason＝project-duplicate.ts archiveReasonFor：
- *     「已由 {新 code} 取代：…」）→ 一律排除：新案帶著同一批成員分潤，原案再算就重複採計。
+ *     「已由 {新 code} 取代：…」，或 replaced_by_project_id 有值）→ 被取代後才入帳或登錄的**尾款**照原案成員趴數發
+ *     （2026-12-10 會議；receiptBaseAmount、replacedStageDue）；被取代前就登錄、卻沒有任何已發批次算過的，列給老闆決定。
+ *     日期以「第一次被取代」為準，取消封存再封存不會變。每筆入帳只登記在一個階段的
+ *     期款上，新階段只算自己的入帳，所以兩邊不會重複。
  *   • 其他封存（結案自動封存、手動封存）→ 先照常計算；只要有任何成員「累計應得 ≠ 已發」
  *     （還有沒發的，或超發）就納入，全部結清才不列（computeBonusRun 的 archived 旗標）。
  *     例：10/5 進尾款、10/20 結案自動封存，之後沒有任何新動靜——尾款的獎金還沒發，仍要列。
@@ -358,16 +387,86 @@ export function isDuplicateReplacedArchive(archiveReason: string | null | undefi
 export type ArchiveStage = "active" | "duplicate_replaced" | "archived"
 
 /** archivedOn：封存日（租戶當地 'YYYY-MM-DD'）；null＝未封存。asOf：試算基準日。 */
-export function archiveStageOf(archivedOn: string | null, archiveReason: string | null | undefined, asOf?: string | null): ArchiveStage {
+export function archiveStageOf(
+  archivedOn: string | null,
+  archiveReason: string | null | undefined,
+  asOf?: string | null,
+  /** 有取代案（replaced_by_project_id）就是舊階段，不受封存理由被改寫影響；沒有欄位值的舊資料才看理由文字。 */
+  replacedByProjectId?: string | null,
+): ArchiveStage {
   if (archivedOn === null) return "active"
   if (asOf && archivedOn > asOf) return "active"
-  if (isDuplicateReplacedArchive(archiveReason)) return "duplicate_replaced"
+  if (replacedByProjectId || isDuplicateReplacedArchive(archiveReason)) return "duplicate_replaced"
   return "archived"
 }
 
 /** 封存案是否已結清：每位成員累計應得＝已發（沒有待發、也沒有超發）。 */
 export function isSettled(items: ReadonlyArray<Pick<BonusItemCalc, "amount" | "overpaid">>): boolean {
   return items.every((i) => i.amount === 0 && !i.overpaid)
+}
+
+/**
+ * 舊階段（被新階段取代）一位成員還要發多少：
+ *   U＝max(0, 封存前累計應得 − 已納入「一般批次」計算而發的)：封存前就登錄、卻沒有任何已發批次算過的部分
+ *     （老闆強制封存，或那一批在封存後被沖銷）。無法判斷當初是刻意不發還是漏發 → 不自動發，列給老闆決定；
+ *     老闆選「納入」（unpaidIncluded）才一起發。
+ *   應發＝全部累計應得 − 全部已發 − U（納入時不扣 U）。
+ * 應發可為負：已發的尾款後來退款＝超發，跟一般案一樣顯示，之後的尾款先抵。
+ * 尾款發過之後「全部已發」跟著增加，再算一次就是 0；應發＋已發永遠不超過累計應得，不會重複發。
+ */
+export function replacedStageDue(p: { entitledAll: number; entitledAtArchive: number; paidAll: number; paidAtArchive: number; unpaidIncluded?: boolean }): { due: number; unpaidAtArchive: number } {
+  const unpaidAtArchive = Math.max(0, p.entitledAtArchive - p.paidAtArchive)
+  return { due: p.entitledAll - p.paidAll - (p.unpaidIncluded ? 0 : unpaidAtArchive), unpaidAtArchive }
+}
+
+/** 稽核紀錄裡某一期入帳欄位的變動（app 或 DB trigger 寫的都可以）。 */
+export type ReceiptAudit = { at: string; oldRow: Record<string, unknown> | null; newRow: Record<string, unknown> | null }
+
+/**
+ * 舊階段某一期的入帳，有多少屬於「被取代之前就登錄」（base）；其餘是尾款，自動列入季獎金。
+ *   • 取代前一日（含）以前收款、而且取代當下已登錄 → base（金額取當下與現在較小者；多出來的算尾款）。
+ *   • 取代當天入帳、取代後才登錄（即使入帳日填在取代之前）→ 尾款。尾款也可能已被某批算過，
+ *     但應發＝累計應得 − 已發，算過的不會再發。
+ *   • 查不到登錄時間（舊資料）→ 只能看入帳日：取代日以前 → base（沒發過的列給老闆確認，不自動發）。
+ */
+export function receiptBaseAmount(
+  b: { receivedOn: string | null; receivedAmount: number },
+  audits: readonly ReceiptAudit[],
+  replacedAtIso: string,
+  replacedOn: string,
+): number {
+  if (b.receivedOn !== null && b.receivedOn >= replacedOn) return 0
+  const at = Date.parse(replacedAtIso)
+  const has = (r: Record<string, unknown> | null) => !!r && "received_on" in r
+  const sorted = audits.filter((a) => has(a.oldRow) || has(a.newRow)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
+  const before = sorted.filter((a) => Date.parse(a.at) < at && has(a.newRow)).at(-1)
+  const after = sorted.find((a) => Date.parse(a.at) >= at && has(a.oldRow))
+  const state = before ? before.newRow : after ? after.oldRow : null
+  if (!state) return b.receivedAmount
+  const on = state.received_on
+  if (state.received_amount === null || state.received_amount === undefined) return 0
+  if (typeof on === "string" && on >= replacedOn) return 0
+  const amount = Number(state.received_amount)
+  return Number.isFinite(amount) ? Math.min(b.receivedAmount, amount) : b.receivedAmount
+}
+
+/** 老闆對「封存前沒發的獎金」的決定。 */
+export type ReplacedUnpaidDecision = "include" | "exclude"
+
+/** 決定只對當時看到的金額有效：之後金額變大（例如又沖銷一批）要重新確認。 */
+export function effectiveUnpaidDecision(d: { decision: string | null; amount: number | null } | null | undefined, unpaidTotal: number): ReplacedUnpaidDecision | null {
+  if (!d || (d.decision !== "include" && d.decision !== "exclude")) return null
+  if (d.amount === null || unpaidTotal > d.amount) return null
+  return d.decision
+}
+
+export type ReplacedUnpaid = {
+  projectId: string
+  replacedOn: string
+  total: number
+  /** null＝待老闆確認。 */
+  decision: ReplacedUnpaidDecision | null
+  members: Array<{ employeeId: string; amount: number }>
 }
 
 /** 毛利制累計獎金池（未捨入）：max(0, 毛利) × 比例。 */
@@ -493,17 +592,20 @@ export function computeBonusRun(
 
   const warnings: BonusWarning[] = []
   const settledArchived: string[] = []
+  const replacedUnpaid: ReplacedUnpaid[] = []
   for (const p of projects) {
     if (p.members.length === 0) continue
     const b = projectBonusBasisOf(p)
     const hasContract = p.contractTotal !== null && p.contractTotal > 0
+    // 舊階段算不出來或沒有尾款要發＝不列（不當成「缺合約」提醒 HR）。
+    const quiet = p.archived || !!p.replacedStage
     if (!isRateBasis(b.basis) && !hasContract) {
-      if (p.archived) settledArchived.push(p.projectId)
+      if (quiet) settledArchived.push(p.projectId)
       else skipped.push({ projectId: p.projectId, reason: "no_contract" })
       continue
     }
     if (b.basis === "legacy_pool" && (b.pool === null || !(b.pool > 0))) {
-      if (p.archived) settledArchived.push(p.projectId)
+      if (quiet) settledArchived.push(p.projectId)
       else skipped.push({ projectId: p.projectId, reason: "no_pool" })
       continue
     }
@@ -517,14 +619,46 @@ export function computeBonusRun(
     const current = Math.max(0, p.receivedTotal - previous)
     const allocatedPct = p.members.reduce((sum, member) => sum + (member.sharePct ?? 0), 0)
     const unallocatedPct = Math.max(0, Math.round((100 - allocatedPct) * 10000) / 10000)
+    const atArchive = p.replacedStage ? { ...p, receivedTotal: p.replacedStage.receivedAtArchive } : null
+    const atArchiveBasis = atArchive ? projectBonusBasisOf(atArchive) : null
+    let unpaidDecision: ReplacedUnpaidDecision | null = null
+    if (p.replacedStage && atArchive && atArchiveBasis) {
+      const stage = p.replacedStage
+      const members = p.members
+        .map((m) => ({ employeeId: m.employeeId, amount: Math.max(0, memberEntitledOf(atArchive, atArchiveBasis, m) - round0(stage.paidAtArchive.get(m.employeeId) ?? 0)) }))
+        .filter((m) => m.amount > 0)
+      const total = members.reduce((sum, m) => sum + m.amount, 0)
+      if (total > 0) {
+        unpaidDecision = effectiveUnpaidDecision(stage.unpaidDecision, total)
+        replacedUnpaid.push({ projectId: p.projectId, replacedOn: stage.archivedOn, total, decision: unpaidDecision, members })
+        if (unpaidDecision === null) {
+          warnings.push({ projectId: p.projectId, kind: "replaced_unpaid", amount: total, message: `被新階段取代前還有 ${total.toLocaleString("en-US")} 元獎金沒發，待老闆確認是否納入` })
+        }
+      }
+    }
     for (const m of p.members) {
-      const entitled =
+      let entitled =
         isRateBasis(b.basis)
           ? m.sharePct === null
             ? 0
             : round0(ratePool * (m.sharePct / 100))
           : entitledCumulativeOf(p.shareMode, b.pool, m.sharePct, m.shareAmount, rawPct)
       const paid = round0(paidOf(paidBeforeKey(p.projectId, m.employeeId)))
+      let unpaidAtArchive = 0
+      let basePaid = 0
+      if (p.replacedStage && atArchive && atArchiveBasis) {
+        const stage = replacedStageDue({
+          entitledAll: entitled,
+          entitledAtArchive: memberEntitledOf(atArchive, atArchiveBasis, m),
+          paidAll: paid,
+          paidAtArchive: round0(p.replacedStage.paidAtArchive.get(m.employeeId) ?? 0),
+          unpaidIncluded: unpaidDecision === "include",
+        })
+        if (unpaidDecision === "include") basePaid = stage.unpaidAtArchive
+        // 應得＝已發＋這次要發的尾款（負數＝退款後超發）：維持「本次＝應得 − 已發」的關係。
+        entitled = paid + stage.due
+        unpaidAtArchive = stage.unpaidAtArchive
+      }
       const diff = entitled - paid
       const overpaid = diff < 0
       projectItems.push({
@@ -559,10 +693,11 @@ export function computeBonusRun(
         amount: overpaid ? 0 : diff,
         overpaid,
         overpaidBy: overpaid ? -diff : 0,
+        ...(p.replacedStage ? { replacedStageArchivedOn: p.replacedStage.archivedOn, unpaidAtArchive, ...(basePaid > 0 ? { replacedStageBasePaid: basePaid } : {}) } : {}),
       })
     }
     // 封存案：全部結清 → 不列（不進明細、不進警示）。
-    if (p.archived && isSettled(projectItems)) {
+    if (quiet && isSettled(projectItems)) {
       settledArchived.push(p.projectId)
       continue
     }
@@ -587,7 +722,7 @@ export function computeBonusRun(
     skipped,
     warnings,
   }
-  return { items, totals, settledArchived }
+  return { items, totals, settledArchived, ...(replacedUnpaid.length > 0 ? { replacedUnpaid } : {}) }
 }
 
 /* ──────────────────────────────────────────────────────────────────

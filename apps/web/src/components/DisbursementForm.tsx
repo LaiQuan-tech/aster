@@ -1,11 +1,14 @@
 "use client";
 
 import { splitAccountSnapshot } from "@/lib/payee-account";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, inputCls, labelCls, PrimaryButton, ErrorText } from "@/components/admin-ui";
 import { vendorOptionLabel, type Vendor } from "@/lib/company-api";
+import {
+  bankAccountOptionLabel, bankAccountsBlockMessage, bankAccountsState, defaultBankAccountId, listVendorBankAccounts, nonPrimaryAccountNotice, selectableBankAccounts, vendorWithBankAccount, type BankAccountsLoad,
+} from "@/lib/vendor-bank-accounts";
 import { companyOptions } from "@/lib/company-options";
 import type { Company } from "@/lib/projects-ext-api";
 import {
@@ -41,6 +44,8 @@ export interface DisbursementFormInitial {
   id?: string;
   payeeKind: PayeeKind;
   vendorId?: string | null;
+  /** 廠商的其他收款帳號；null／缺席＝主要帳戶。 */
+  vendorBankAccountId?: string | null;
   payeeName?: string;
   payeeBankName?: string | null;
   payeeBankAccount?: string | null;
@@ -269,6 +274,40 @@ export default function DisbursementForm({
   /** 其他 → 廠商時暫存的四欄（沒選廠商就切回其他時還原；驗收第六輪）。 */
   const payeeStashRef = useRef<PayeeKindStash>(null);
   const vendorPickedRef = useRef(false);
+  /** 已載到的帳號清單，記著是哪一家的；error＝載入失敗。不是目前廠商的＝還在載入。 */
+  const [accountsLoad, setAccountsLoad] = useState<BankAccountsLoad | null>(null);
+  const [accountsRetry, setAccountsRetry] = useState(0);
+  const [vendorBankAccountId, setVendorBankAccountId] = useState<string | null>(initial?.vendorBankAccountId ?? null);
+  /** 換廠商（或新單帶入廠商）後要不要自動選預設帳號；編輯既有單不動單上的選擇。 */
+  const preselectAccountRef = useRef(!initial?.id);
+  const accountsVendorId = state.payeeKind === "vendor" && !restrictedFields ? state.vendorId : "";
+  const accountsState = bankAccountsState(accountsVendorId, accountsLoad);
+  /** 主要帳戶＋其他帳號；null＝還沒載到或不支援 → 只用主要帳戶。 */
+  const bankAccounts = accountsState === "ready" ? (accountsLoad?.accounts ?? null) : null;
+  const accountsBlock = bankAccountsBlockMessage(accountsState);
+  useEffect(() => {
+    setAccountsLoad(null);
+    if (!accountsVendorId) return;
+    let alive = true;
+    listVendorBankAccounts(accountsVendorId)
+      .then((r) => {
+        if (!alive) return;
+        setAccountsLoad({ vendorId: accountsVendorId, accounts: r.supported ? r.accounts : null, error: false });
+        if (!r.supported) return;
+        if (!preselectAccountRef.current) return;
+        preselectAccountRef.current = false;
+        const id = defaultBankAccountId(r.accounts);
+        if (id) applyBankAccount(id, r.accounts);
+      })
+      .catch(() => {
+        // 載不到就不知道單上會匯到哪個帳號 → 顯示錯誤並擋送出。
+        if (alive) setAccountsLoad({ vendorId: accountsVendorId, accounts: null, error: true });
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在換廠商或按重試時重載
+  }, [accountsVendorId, accountsRetry]);
 
   function handleAmountChange(v: string) {
     setState((s) => ({ ...s, amount: v, grossAmount: String(toNum(v) + toNum(s.withheldAmount)) }));
@@ -282,6 +321,8 @@ export default function DisbursementForm({
 
   function handleVendorSelect(vendorId: string) {
     vendorPickedRef.current = true;
+    preselectAccountRef.current = true;
+    setVendorBankAccountId(null);
     const v = vendors.find((x) => x.id === vendorId);
     setState((s) => ({
       ...s,
@@ -292,6 +333,22 @@ export default function DisbursementForm({
       payeeBankAccount: v ? (v.bankAccount ?? "") : s.payeeBankAccount,
       payeeAccountHolder: v ? (v.accountHolder ?? "") : s.payeeAccountHolder,
       payeeBankCode: v ? (v.bankCode ?? "") : s.payeeBankCode,
+    }));
+  }
+
+  /** 選帳號：銀行四欄整組換成該帳號（唯讀，後端以帳號 id 重讀為準）。 */
+  function applyBankAccount(id: string | null, list = bankAccounts ?? []) {
+    const roster = vendors.find((x) => x.id === state.vendorId);
+    if (!roster) return;
+    const v = vendorWithBankAccount(roster, list.find((a) => a.id === id));
+    setVendorBankAccountId(id);
+    setState((s) => ({
+      ...s,
+      payeeName: roster.name,
+      payeeBankName: v.bankName ?? "",
+      payeeBankAccount: v.bankAccount ?? "",
+      payeeAccountHolder: v.accountHolder ?? "",
+      payeeBankCode: v.bankCode ?? "",
     }));
   }
 
@@ -328,7 +385,12 @@ export default function DisbursementForm({
   const withheldNum = toNum(state.withheldAmount);
   // 付錯人防線（2026-11-16，後端 400 allocation_vendor_mismatch 為準）：收款方是登錄廠商時，
   // 分攤到的期款必須屬於同一家廠商——從乙的應付開單後把廠商改成甲，這裡就標紅並鎖住儲存。
-  const selectedVendor = state.payeeKind === "vendor" ? vendors.find((v) => v.id === state.vendorId) : undefined;
+  const rosterVendor = state.payeeKind === "vendor" ? vendors.find((v) => v.id === state.vendorId) : undefined;
+  const chosenAccount = vendorBankAccountId ? bankAccounts?.find((a) => a.id === vendorBankAccountId) : undefined;
+  const selectedVendor = rosterVendor && vendorWithBankAccount(rosterVendor, chosenAccount);
+  const accountOptions = selectableBankAccounts(bankAccounts ?? [], vendorBankAccountId);
+  /** 單上選的帳號已不在名冊（停用）→ 要重選；還在載入時不判斷。 */
+  const chosenAccountGone = !!vendorBankAccountId && !!bankAccounts && !chosenAccount;
   // 收款方「其他」（非登錄）時，不能分攤到登錄廠商的期款（分攤到非登錄副委託維持原行為）。
   const vendorMismatchKeys = new Set(
     state.payeeKind === "vendor"
@@ -345,7 +407,7 @@ export default function DisbursementForm({
     ? Array.from(new Set([selectedVendor.name, selectedVendor.accountHolder ?? ""].map((x) => x.trim()).filter(Boolean)))
     : [];
   // B3：編輯舊草稿時，單上的銀行快照與名冊不同 → 提示並提供「重新帶入名冊帳戶」。
-  const bankDiffersFromRoster = !!initial?.id && !!selectedVendor && bankSnapshotDiffersFromVendor(state, selectedVendor);
+  const bankDiffersFromRoster = !!initial?.id && !!selectedVendor && (!vendorBankAccountId || !!chosenAccount) && bankSnapshotDiffersFromVendor(state, selectedVendor);
   function reloadBankFromRoster() {
     if (!selectedVendor) return;
     setState((s) => ({
@@ -382,7 +444,7 @@ export default function DisbursementForm({
     (state.payeeKind === "vendor" ? !!state.vendorId : !!state.payeeName.trim()) &&
     (state.status !== "paid" || !!state.paidOn);
 
-  const canSubmit = restrictedFields || (requiredOk && allocMatches && !hasVendorMismatch);
+  const canSubmit = restrictedFields || (requiredOk && allocMatches && !hasVendorMismatch && !accountsBlock);
 
   function buildBody(): DisbursementInput {
     const allocations: AllocationInput[] = state.allocations.map((r) => ({
@@ -396,6 +458,8 @@ export default function DisbursementForm({
     return {
       payeeKind: state.payeeKind,
       vendorId: state.payeeKind === "vendor" ? state.vendorId || null : null,
+      // 沒用到其他帳號就不送（舊 API／未套用 migration 相容）；編輯改回主要帳戶要明確送 null。
+      ...(state.payeeKind === "vendor" && (vendorBankAccountId || initial?.vendorBankAccountId) ? { vendorBankAccountId } : {}),
       payeeName: state.payeeName.trim(),
       payeeBankName: state.payeeBankName.trim() || null,
       ...(state.payeeKind === "other"
@@ -433,6 +497,10 @@ export default function DisbursementForm({
     }
     if (!requiredOk) {
       setLocalError("請確認收款方、付款公司、方式（與放款日，若標記為已匯款）都已填。");
+      return;
+    }
+    if (accountsBlock) {
+      setLocalError(accountsBlock);
       return;
     }
     if (!allocMatches) {
@@ -507,6 +575,9 @@ export default function DisbursementForm({
                     });
                     payeeStashRef.current = r.stash;
                     if (k === "vendor") vendorPickedRef.current = false;
+                    // 切換類型後帳戶照名冊重帶，之前選的其他帳號不沿用。
+                    preselectAccountRef.current = true;
+                    setVendorBankAccountId(null);
                     setManualAccountDirty(r.dirty);
                     // 2026-11-17：「其他」收款不能直接建成已匯款 → 切到其他時狀態退回草稿。
                     setState(k === "other" && r.state.status === "paid" ? { ...r.state, status: "draft" } : r.state);
@@ -555,6 +626,30 @@ export default function DisbursementForm({
             <p className="mt-1 text-xs text-gray-400">登錄廠商的戶名與收款帳戶一律照名冊；帳戶變更請先到廠商名冊更新（需財務權限），要付給其他對象請改選「其他」。</p>
           )}
         </div>
+        {accountsState === "loading" && <p role="status" className="text-xs text-gray-500 sm:col-span-2">{accountsBlock}</p>}
+        {accountsState === "error" && (
+          <p role="alert" className="text-xs text-red-600 sm:col-span-2">
+            {accountsBlock}{" "}
+            <button type="button" className="underline" onClick={() => setAccountsRetry((n) => n + 1)}>重新載入</button>
+          </p>
+        )}
+        {chosenAccount && !chosenAccount.isPrimary && (
+          <p role="status" data-testid="non-primary-account" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:col-span-2">
+            {nonPrimaryAccountNotice(chosenAccount)}
+          </p>
+        )}
+        {state.payeeKind === "vendor" && (accountOptions.length > 1 || chosenAccountGone) && (
+          <div className="col-span-full">
+            <label className={labelCls} htmlFor="disb-bank-account">收款帳號（廠商名冊）</label>
+            <select id="disb-bank-account" className={inputCls} value={vendorBankAccountId ?? ""} onChange={(e) => applyBankAccount(e.target.value || null)}>
+              {chosenAccountGone && <option value={vendorBankAccountId ?? ""}>（原帳號已停用，請重選）</option>}
+              {accountOptions.map((a) => (
+                <option key={a.id ?? "primary"} value={a.id ?? ""}>{bankAccountOptionLabel(a)}</option>
+              ))}
+            </select>
+            {chosenAccountGone && <p className="mt-1 text-xs text-red-600" role="alert">單上選的收款帳號已停用，送審前請重新選擇。</p>}
+          </div>
+        )}
         <div>
           <label className={labelCls}>收款銀行</label>
           <input className={`${inputCls} ${state.payeeKind === "vendor" ? "bg-gray-50" : ""}`} value={state.payeeBankName} onChange={(e) => set("payeeBankName", e.target.value)} readOnly={state.payeeKind === "vendor"} />

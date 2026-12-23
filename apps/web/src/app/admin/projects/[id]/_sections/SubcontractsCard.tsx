@@ -15,6 +15,8 @@ import {
   type SubcontractKind,
   type Company,
 } from "@/lib/projects-ext-api";
+import { useOptionList } from "@/lib/option-lists-api";
+import { SUBCONTRACT_DISCIPLINE_LIST_KEY, subcontractDisciplineOptions } from "@/lib/subcontract-discipline-options";
 import { acceptSubcontractPayment } from "@/lib/disbursements-api";
 import {
   SUBCONTRACT_KIND_OPTIONS,
@@ -49,6 +51,8 @@ interface SubcontractsCardProps {
   companies: Company[];
   /** migration 0089 已套用（false＝不開放「事務所」與代扣日期／發票欄；預設 true）。 */
   firmSupported?: boolean;
+  /** 舊階段鎖定：不能移除下包（新增與金額在申請單，也已唯讀）；期款驗收與放款照常。 */
+  projectLocked?: boolean;
   error: string | null;
   setError: Setter<string | null>;
   load: () => Promise<void>;
@@ -90,6 +94,7 @@ export function SubcontractsCard({
   setSavingPayments,
   companies,
   firmSupported = true,
+  projectLocked = false,
   error,
   setError,
   load,
@@ -97,6 +102,7 @@ export function SubcontractsCard({
   /** 正在送驗收確認的那一期（`subId:installmentNo`）。 */
   const [acceptingKey, setAcceptingKey] = useState<string | null>(null);
   const canManageBound = useCanManageBoundSubcontracts();
+  const { items: disciplineItems } = useOptionList(SUBCONTRACT_DISCIPLINE_LIST_KEY);
   function patchSub(idx: number, patch: Partial<Subcontract>) {
     setSubDraft((rows) => rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   }
@@ -236,17 +242,18 @@ export function SubcontractsCard({
     <Card>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-gray-700">副委託與協力技師</h2>
-        <span className="text-xs text-gray-400">新增、單位、聯絡、項目、金額、請款依據請在上方申請單「發包單位」修改。</span>
+        <span className="text-xs text-gray-400">{projectLocked ? "已鎖定：不能新增、移除下包或改發包金額。" : "新增、單位、聯絡、項目、金額、請款依據請在上方申請單「發包單位」修改。"}</span>
       </div>
       {subDraft.length === 0 ? (
         <Empty>尚無下包或技師——請在上方申請單「發包單位」直接填寫後儲存。</Empty>
       ) : (
         <div className="overflow-x-auto print:overflow-visible" data-testid="subcontracts-table-wrap">
-          <table className="w-full min-w-[820px] text-sm print:min-w-0 print:text-[11px]">
+          <table className="w-full min-w-[930px] text-sm print:min-w-0 print:text-[11px]">
             <thead>
               <tr className="border-b text-left text-gray-500">
                 <th className="py-2 pr-2 min-w-[150px]">單位</th>
                 <th className="py-2 pr-2 text-right">金額</th>
+                <th className="py-2 pr-2 min-w-[110px]">專業科目</th>
                 <th className="py-2 pr-2 min-w-[120px]">類型</th>
                 <th className="py-2 pr-2 min-w-[130px]" title={WITHHOLDING_TIP}>
                   代扣率%／發票號碼 <span className="cursor-help text-gray-400" aria-label={WITHHOLDING_TIP}>ⓘ</span>
@@ -266,6 +273,12 @@ export function SubcontractsCard({
                       {row.item && <span className="block text-xs text-gray-400">{row.item}</span>}
                     </td>
                     <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(row.amount)}</td>
+                    <td className="py-1.5 pr-2">
+                      <select className={inputCls} aria-label="專業科目" value={row.discipline ?? ""} onChange={(e) => patchSub(idx, { discipline: e.target.value || null })}>
+                        <option value="">未指定</option>
+                        {subcontractDisciplineOptions(disciplineItems, row.discipline).map((label) => <option key={label} value={label}>{label}</option>)}
+                      </select>
+                    </td>
                     <td className="py-1.5 pr-2">
                       <select
                         className={inputCls}
@@ -353,7 +366,7 @@ export function SubcontractsCard({
                       ) : (
                         <span className="mr-2 text-xs text-gray-300" title="存檔後才能編輯期款">期款</span>
                       )}
-                      {row.id && row.vendorId && canManageBound !== true ? (
+                      {projectLocked ? null : row.id && row.vendorId && canManageBound !== true ? (
                         // S2 擴大（2026-11-17）：已綁定名冊廠商的副委託，刪除只限老闆／平台管理員；權限載入中（null）先停用但不提示。
                         <span className="cursor-not-allowed text-xs text-gray-300" title={canManageBound === false ? BOUND_SUBCONTRACT_LOCKED_NOTE : undefined}>移除</span>
                       ) : (
@@ -364,7 +377,7 @@ export function SubcontractsCard({
                   <SubcontractHintRow row={row} payments={row.id ? paymentsDraft[row.id] : undefined} onClearRate={() => patchSub(idx, { withholdingRate: 0 })} />
                   {row.id && expandedSub === row.id && (
                     <tr className="border-b bg-gray-50/60 last:border-0">
-                      <td colSpan={7} className="p-3">
+                      <td colSpan={8} className="p-3">
                         <div className="overflow-x-auto">
                           <table className="w-full text-xs">
                             <thead>
@@ -513,7 +526,7 @@ function SubcontractHintRow({ row, payments, onClearRate }: { row: SubRow; payme
   if (!hints.confirmWithholding && !hints.supplementaryPremium && !legacyRate) return null;
   return (
     <tr className="border-b last:border-0" data-testid="subcontract-hint-row">
-      <td colSpan={7} className="pb-2 pr-2">
+      <td colSpan={8} className="pb-2 pr-2">
         <div className="flex flex-wrap gap-2 text-xs">
           {hints.confirmWithholding && (
             <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-800" data-testid="hint-confirm-withholding">
