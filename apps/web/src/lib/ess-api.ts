@@ -340,6 +340,10 @@ export interface LeaveSegment {
 export interface CreateRequestBody {
   kind: RequestKind;
   leaveTypeId?: string;
+  /** 婚假、喪假、產檢假、陪產假的事件日期 YYYY-MM-DD（同一天算同一次事件）。 */
+  statutoryEventDate?: string;
+  /** 員工已看過「超過法定額度怎麼拆、扣多少」並確認。 */
+  acknowledgeStatutorySplit?: boolean;
   startAt: string;
   endAt: string;
   hours?: number;
@@ -665,10 +669,11 @@ export function getPendingApprovals() {
   return apiFetch<{ requests: PendingApproval[] }>("/requests/pending-approvals");
 }
 
-export function approveRequest(id: string, comment?: string) {
+/** overLimitConsent：事假一年超過 14 日時主管的明確同意（沒帶會回 409 personal_over_limit_consent_required）。 */
+export function approveRequest(id: string, comment?: string, overLimitConsent = false) {
   return apiFetch<{ status: RequestStatus; currentStep: number }>(`/requests/${id}/approve`, {
     method: "POST",
-    body: JSON.stringify(comment ? { comment } : {}),
+    body: JSON.stringify({ ...(comment ? { comment } : {}), ...(overLimitConsent ? { overLimitConsent } : {}) }),
   });
 }
 

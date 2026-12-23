@@ -30,6 +30,7 @@ import {
   leaveBalanceBatchItemText,
   leaveBalanceCheckFailedMessage,
 } from "./leave-balance-cap";
+import { overLimitConsentItemText } from "./statutory-split-prompt";
 
 export type BatchAction = "approve" | "reject";
 
@@ -214,7 +215,10 @@ export function summarizeBatch(
       // 加班上限（數字在 result.cap）／上限檢查失敗：同一套人話（lib/overtime-approval.ts），其他走 describeBatchError。
       // 請假額度不足（數字在 result.balance，lib/leave-balance-cap.ts）同理。
       const reason =
-        overtimeBatchItemText(result, "核准") ?? leaveBalanceBatchItemText(result, "核准") ?? describeBatchError(result.error, result.period);
+        (overLimitConsentItemText(result) ? "事假一年超過 14 日，需主管明確同意，請單獨開啟這張單核准。" : null) ??
+        overtimeBatchItemText(result, "核准") ??
+        leaveBalanceBatchItemText(result, "核准") ??
+        describeBatchError(result.error, result.period);
       failures.push({ id: result.id, label: labelOf(result.id), reason });
     }
   }

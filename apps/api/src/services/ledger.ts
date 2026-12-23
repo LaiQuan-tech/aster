@@ -877,12 +877,13 @@ async function materializeFixPunch(
  *
  * `opts.leaveAlreadyDebited`：有額度假別（services/leave-balance-cap.ts）在最終核准時已經「檢查＋扣」
  * 過餘額（樂觀鎖、不足就退回核准），呼叫端傳 true，這裡就不再扣。
+ * `opts.splitHours`：超過法定額度、已改記到事假桶的時數（services/statutory-leave-split.ts），原假別只扣其餘的。
  */
 export async function applyApprovalEffects(
   supabase: SupabaseClient,
   tenantId: string,
   req: ApprovedRequest,
-  opts: { leaveAlreadyDebited?: boolean } = {},
+  opts: { leaveAlreadyDebited?: boolean; splitHours?: number } = {},
 ): Promise<void> {
   try {
     const hours = resolveHours(req)
@@ -890,8 +891,9 @@ export async function applyApprovalEffects(
     if (req.kind === "leave" && req.leave_type_id) {
       // 有額度假別：核准時已由 services/leave-balance-cap.ts 以樂觀鎖「檢查＋扣」一起做掉，這裡不能再扣一次。
       if (opts.leaveAlreadyDebited) return
-      if (hours > 0) {
-        await debitLeaveBalance(supabase, tenantId, req, req.leave_type_id, hours)
+      const own = Math.round((hours - (opts.splitHours ?? 0)) * 100) / 100
+      if (own > 0) {
+        await debitLeaveBalance(supabase, tenantId, req, req.leave_type_id, own)
       }
       return
     }

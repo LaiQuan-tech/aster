@@ -194,12 +194,12 @@ describe("POST /payroll/run — 產假年資未滿 6 個月減半（以產假起
     expect(bd(MOM).leaveDeduction).toBe(800)
   })
 
-  it("讀不到假單起日 → 退回期末日判斷（2026-12-31 已滿 6 個月 → 照給、不扣）", async () => {
+  it("讀不到假單起日 → 以請假當天判斷（12/01 未滿 6 個月 → 減半；12/11 已滿 → 照給）", async () => {
     fake.db.leave_requests = []
-    fake.db.attendance_days = [maternityDay("2026-12-01")]
+    fake.db.attendance_days = [maternityDay("2026-12-01"), maternityDay("2026-12-11")]
     const res = await runPayroll(MOM)
     expect(res.status, JSON.stringify(res.body)).toBe(201)
-    expect(bd(MOM).leaveDeduction).toBe(0)
+    expect(bd(MOM).leaveDeduction).toBe(800)
   })
 
   it("到職滿 6 個月 → 照給", async () => {

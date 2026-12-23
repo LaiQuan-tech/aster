@@ -680,10 +680,11 @@ export function getRequests(params?: RequestStatus | RequestQuery) {
   );
 }
 
-export function approveRequest(id: string, comment?: string) {
+/** overLimitConsent：事假一年超過 14 日時主管的明確同意（沒帶會回 409 personal_over_limit_consent_required）。 */
+export function approveRequest(id: string, comment?: string, overLimitConsent = false) {
   return apiFetch<{ status: RequestStatus; currentStep: number }>(`/requests/${id}/approve`, {
     method: "POST",
-    body: JSON.stringify(comment ? { comment } : {}),
+    body: JSON.stringify({ ...(comment ? { comment } : {}), ...(overLimitConsent ? { overLimitConsent } : {}) }),
   });
 }
 
@@ -698,6 +699,8 @@ export function batchDecideRequests(body: {
   ids: string[];
   action: "approve" | "reject";
   comment?: string;
+  /** 只在單張時有效。 */
+  overLimitConsent?: boolean;
 }) {
   return apiFetch<{
     ok: number;
@@ -898,7 +901,7 @@ export function deleteLeaveType(id: string) {
   return apiFetch<{ id: string }>(`/leave-types/${id}`, { method: "DELETE" });
 }
 
-/** 一鍵補齊法定假別（2026-12-11；API services/statutory-leave-presets.ts）。 */
+/** 法定假別清單與狀態（唯讀；假別由系統自動建立，API services/statutory-leave-presets.ts）。 */
 export interface StatutoryPresetItem {
   code: string;
   name: string;
@@ -908,7 +911,7 @@ export interface StatutoryPresetItem {
   requiresAttachment: boolean;
   rule: string;
   law: string;
-  /** 已存在的假別（不新增、不覆寫）；null＝確認後會新增。 */
+  /** 對應到的公司假別（不覆寫）；null＝下次讀取假別時自動新增。 */
   existing: { id: string; code: string; name: string } | null;
   /** 名稱／代碼相近比對到的既有假別（預覽列「疑似重複」）。 */
   suspectedDuplicate?: boolean;
@@ -926,16 +929,9 @@ export interface DeductRateIssue {
 }
 
 export function getStatutoryLeavePresets() {
-  return apiFetch<{ items: StatutoryPresetItem[]; toAdd: string[]; deductRateIssues: DeductRateIssue[] }>(
+  return apiFetch<{ asOf: string; items: StatutoryPresetItem[]; deductRateIssues: DeductRateIssue[] }>(
     "/leave-types/statutory-presets",
   );
-}
-
-export function applyStatutoryLeavePresets(codes: string[]) {
-  return apiFetch<{ created: Array<{ id: string; code: string; name: string }> }>("/leave-types/statutory-presets", {
-    method: "POST",
-    body: JSON.stringify({ codes }),
-  });
 }
 
 /* ------------------------------------------------------------- org-chart --- */

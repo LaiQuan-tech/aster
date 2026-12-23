@@ -100,6 +100,8 @@ export {
 } from "./rules-schema.js";
 
 export * from "./types.js";
+// 2026-12-24 台灣法定假別（依生效日分版；額度、給薪、拆段共用這一份）
+export * from "./statutory-leave-tw.js";
 export {
   computeAttendanceDay,
   applyOvertimePipeline,
@@ -129,6 +131,7 @@ export {
   resolveAttendanceDeduction,
   resolvePensionWage,
   resolveOvertimeHourlyBase,
+  resolveLeaveHourlyBase,
   overtimeBaseAllowanceTotal,
   splitFixedAllowances,
   overtimeDayPricingBasis,

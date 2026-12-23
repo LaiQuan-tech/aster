@@ -34,6 +34,7 @@ import { errorMessageOf } from "@/lib/period-closed";
 import { SheetReviewBar } from "@/app/admin/attendance-statements/_components/SheetReviewBar";
 import { LateDecisionControls, LateDecisionStatus, useLateDecider } from "@/app/admin/punch-records/_views/late-bits";
 import { bd, fmtSentAt, money, n, netOf, PayslipDetailGrid, printPayslip, type PayslipRow } from "./payslip-bits";
+import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, statutoryPromptText } from "@/lib/statutory-split-prompt";
 
 function monthBounds(period: string): { from: string; to: string; startMs: number; endMs: number } {
   const [y, m] = period.split("-").map(Number);
@@ -173,7 +174,10 @@ export function EmployeeMonthPanel({
         await (action === "approve" ? approveRequest(r.id) : rejectRequest(r.id, comment));
       } catch (err) {
         if (isOwnRequestError(err)) throw new Error(OWN_REQUEST_TEXT);
-        throw err;
+        const message = statutoryPromptText(err, PERSONAL_OVER_LIMIT_CONSENT_REQUIRED);
+        if (!message) throw err;
+        if (!window.confirm(`${message}\n\n確定同意並核准？`)) return "未核准";
+        await approveRequest(r.id, undefined, true);
       }
       return action === "approve" ? "已核准" : "已駁回";
     });

@@ -7,6 +7,7 @@ import {
   type AttendanceDay,
   type DayType,
   type FixedAllowanceInput,
+  type LeavePayContext,
   type PayrollAdjustment,
   type RuleConfig,
   type SalaryStructure,
@@ -22,7 +23,7 @@ import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
 import { loadAdjustmentsByEmployee } from "./payroll-adjustments.js"
 import { loadFixedAllowancesByEmployee } from "./fixed-allowances.js"
 import { leaveDeductRate, loadLeaveTypes } from "./settlement.js"
-import { deductRatesForEmployee, isMaternityLeaveType } from "./statutory-leave-presets.js"
+import { hireDateMissingOf, leaveEntriesOf, leavePayContextFor, loadLeavePayRaw } from "./leave-pay-context.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
@@ -156,22 +157,15 @@ export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0
  */
 export function toAttendanceDay(
   row: AttendanceDayRow,
-  deductRateByCode: Map<string, number>,
+  /** 正式計薪傳 LeavePayContext（依請假日套法規）；只有比例表時照表。 */
+  leaveRates: Map<string, number> | LeavePayContext,
 ): AttendanceDayInput {
   // 含例假 regular_leave（services/day-type.ts）；不認得的值＝workday。
   const dayType: DayType = asDayTypeOrWorkday(row.day_type)
   const flags = oneRestOneOffFlags(row.anomaly)
   const breakdown =
     row.leave_breakdown && typeof row.leave_breakdown === "object" ? row.leave_breakdown : {}
-  const leaves: NonNullable<AttendanceDay["leaves"]> = Object.entries(breakdown)
-    .map(([code, minutes]) => ({
-      code,
-      minutes: Number(minutes) || 0,
-      deductRate: deductRateByCode.get(code) ?? 0,
-      // 假別主檔查不到（unspecified／unknown 等）：月薪制照舊當 0（不扣）；時薪制引擎當不給薪並提示「假別不明」。
-      ...(deductRateByCode.has(code) ? {} : { unknownType: true }),
-    }))
-    .filter((l) => l.minutes > 0)
+  const leaves: NonNullable<AttendanceDay["leaves"]> = leaveEntriesOf(row.work_date, breakdown, leaveRates)
   // 特殊假日（2026-11-17）無薪：沒做到的約定工時照時薪 × 1 扣（同事假），薪資單明細「請假扣款(颱風假（無薪）)」。
   // monthlyOnly：只扣月薪制——日薪制本俸已只算有工時的天數、時薪制只付實際工時，再扣即重複。
   // 不影響全勤（全勤只看遲到；結算已把特殊假日的遲到早退歸零）。
@@ -421,11 +415,8 @@ export interface PayrollInputs {
   salaryByEmployee: Map<string, SalaryRow>
   /** 假別 code → deduct rate. */
   deductRateByCode: Map<string, number>
-  /**
-   * 逐人覆寫的假別扣薪比例（2026-12-11 勞基法 §50）：年資未滿 6 個月的員工，產假／流產假改成減半（0.5）。
-   * 只收需要覆寫的人；沒有的人用 deductRateByCode。
-   */
-  deductRateByEmployee?: Map<string, Map<string, number>>
+  /** 員工 → 請假給薪背景（法定種類、年資、病假 30 日額度；services/leave-pay-context.ts）。 */
+  leavePayByEmployee?: Map<string, LeavePayContext>
   /** 本期有產假類假單、但讀不到到職日（沒填或欄位不存在）的員工：無法判斷年資 → 照給，薪資執行 warnings 提醒。 */
   maternityHireDateMissing?: string[]
   /** 假別 code → 中文名稱（薪資單明細「請假扣款(…)」「給薪假工資(…)」顯示用）。 */
@@ -481,12 +472,12 @@ export async function loadPayrollInputs(
         return await salQuery
       })
 
-  // scope（employeeIds 已知時）以外不依賴其他結果的讀取：假別主檔（扣薪比例；產假類的名稱另由 loadMaternityDeductOverrides 讀）。
+  // scope（employeeIds 已知時）以外不依賴其他結果的讀取：假別主檔（扣薪比例；法定種類另由 loadLeavePayRaw 讀）。
   // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
   // （NULL 時 paid→0、unpaid→1）。
   const deductRateP = noScope ? null : early(() => loadDeductRateByCode(tenantId))
   const startScopeReads = (scopeIds: string[]) => ({
-    maternity: early(() => loadMaternityDeductOverrides(tenantId, period, scopeIds, deductRateP!)),
+    leavePay: early(() => loadLeavePayRaw(tenantId, period, scopeIds)),
     // --- 健保眷屬人數（僅計 insured = true）--------------------------------
     // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
     dep: early(() =>
@@ -564,10 +555,19 @@ export async function loadPayrollInputs(
   const reads = scopeReads
 
   const deductRateByCode = await deductRateP!
-  const maternity = await reads.maternity
-  const deductRateByEmployee = maternity.overrides
-  const maternityHireDateMissing = maternity.hireDateMissing
-  const leaveNameByCode = maternity.nameByCode
+  const leavePayRaw = await reads.leavePay
+  const maternityHireDateMissing = hireDateMissingOf(leavePayRaw)
+  const leaveNameByCode = leavePayRaw.nameByCode
+  const leavePayByEmployee = new Map(
+    scopeIds.map((id) => [
+      id,
+      leavePayContextFor(leavePayRaw, id, {
+        companyRateByCode: deductRateByCode,
+        hoursPerDay: rules.payroll.dailyRegularHours,
+        agreedHoursPerWeek: Number(salaryByEmployee.get(id)?.agreed_hours_per_week ?? 0),
+      }),
+    ]),
+  )
 
   // --- 健保眷屬人數（僅計 insured = true）--------------------------------
   const { data: depData, error: depErr } = await reads.dep
@@ -648,7 +648,7 @@ export async function loadPayrollInputs(
     ruleConfigVersion: version,
     salaryByEmployee,
     deductRateByCode,
-    deductRateByEmployee,
+    leavePayByEmployee,
     maternityHireDateMissing,
     leaveNameByCode,
     dependentsByEmployee,
@@ -657,83 +657,6 @@ export async function loadPayrollInputs(
     advanceRecoveryByEmployee,
     adjustmentsByEmployee,
   }
-}
-
-/**
- * 產假／流產假年資未滿 6 個月減半（勞基法 §50；services/statutory-leave-presets.ts）。
- * 年資以**產假起日**判斷：本期有重疊的已核准產假類假單 → 取最早那張的起日（租戶時區日期）；
- * 讀不到假單起日（快照帶進來、假單查詢失敗等）→ 退回以該期最後一天判斷（只可能多給、不會少給）。
- * 租戶沒有產假類假別 → 不查員工、回空 Map。hire_date 讀不到（欄位缺、沒填）→ 不減半。
- */
-async function loadMaternityDeductOverrides(
-  tenantId: string,
-  period: string,
-  scopeIds: string[],
-  /** 假別 code → 扣薪比例；可傳 promise（與這裡的讀取並行，呼叫端必須先 await 過它，錯誤順序才與序列版相同）。 */
-  deductRateByCodeIn: Map<string, number> | Promise<Map<string, number>>,
-): Promise<{ overrides: Map<string, Map<string, number>>; hireDateMissing: string[]; nameByCode: Map<string, string> }> {
-  const out = new Map<string, Map<string, number>>()
-  const hireDateMissing: string[] = []
-  const nameByCode = new Map<string, string>()
-  const done = () => ({ overrides: out, hireDateMissing, nameByCode })
-  const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId)
-  if (ltErr) throw new Error(`loadPayrollInputs (maternity leave types): ${ltErr.message}`)
-  for (const t of (ltData ?? []) as Array<{ code: string; name: string }>) if (t.code && t.name) nameByCode.set(t.code, t.name)
-  const maternityTypes = ((ltData ?? []) as Array<{ id: string; code: string; name: string }>).filter((t) => isMaternityLeaveType(t))
-  const maternityCodes = new Set(maternityTypes.map((t) => t.code))
-  if (maternityCodes.size === 0 || scopeIds.length === 0) return done()
-  const [y, m] = period.split("-").map(Number)
-  const lastDay = `${period}-${String(new Date(Date.UTC(y!, m!, 0)).getUTCDate()).padStart(2, "0")}`
-  const nextFirst = m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`
-  // 本期有重疊的已核准產假類假單 → 每人最早起日。查詢失敗不擋薪資（退回期末日判斷）。
-  // 2026-12-16（稽核 H7）：假單與到職日兩個讀取互不相依 → 一起發出，照原順序處理。
-  const lrP = early(() =>
-    supabaseAdmin
-      .from("leave_requests")
-      .select("employee_id, start_at")
-      .eq("tenant_id", tenantId)
-      .eq("kind", "leave")
-      .eq("status", "approved")
-      .is("deleted_at", null)
-      .in("leave_type_id", maternityTypes.map((t) => t.id))
-      .in("employee_id", scopeIds)
-      .lt("start_at", `${nextFirst}T00:00:00+08:00`)
-      .gte("end_at", `${period}-01T00:00:00+08:00`),
-  )
-  const empP = early(() =>
-    supabaseAdmin
-      .from("employees")
-      .select("id, hire_date")
-      .eq("tenant_id", tenantId)
-      .in("id", scopeIds),
-  )
-  const startByEmployee = new Map<string, string>()
-  const { data: lrData, error: lrErr } = await lrP
-  if (!lrErr) {
-    for (const r of (lrData ?? []) as Array<{ employee_id: string; start_at: string }>) {
-      const d = localDateKey(r.start_at, DEFAULT_TIMEZONE)
-      const prev = startByEmployee.get(r.employee_id)
-      if (!prev || d < prev) startByEmployee.set(r.employee_id, d)
-    }
-  }
-  const { data: empData, error: empErr } = await empP
-  if (empErr) {
-    // hire_date 欄位不存在（42703）：無法判斷年資 → 照給，並提醒本期有產假的人（warnings maternity_hire_date_missing）。
-    if (isMissingColumnError(empErr)) return { overrides: out, hireDateMissing: [...startByEmployee.keys()], nameByCode }
-    throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
-  }
-  const deductRateByCode = await deductRateByCodeIn
-  for (const e of (empData ?? []) as Array<{ id: string; hire_date: string | null }>) {
-    if (!e.hire_date) {
-      // 沒填到職日：無法判斷是否未滿 6 個月 → 照給；本期有產假單的人列入提醒。
-      if (startByEmployee.has(e.id)) hireDateMissing.push(e.id)
-      continue
-    }
-    const asOf = startByEmployee.get(e.id) ?? lastDay
-    const rates = deductRatesForEmployee(deductRateByCode, maternityCodes, e.hire_date, asOf)
-    if (rates !== deductRateByCode) out.set(e.id, rates)
-  }
-  return done()
 }
 
 /** One employee's engine-ready inputs (the attendance-sheet money preview). */
@@ -747,6 +670,8 @@ export interface EmployeePayrollInputs {
   /** Engine SalaryStructure (眷口數、預支沖抵已併入); null without a salary row. */
   salary: SalaryStructure | null
   deductRateByCode: Map<string, number>
+  /** 請假給薪背景；有就優先於 deductRateByCode。 */
+  leavePay?: LeavePayContext
   expenses: number
   allowances: number
   /** 本期一次性加減項（前期更正）；試算與薪資執行用同一份，月表上的數字才會等於薪資單。 */
@@ -778,7 +703,8 @@ export async function buildPayrollInputs(
           batch.advanceRecoveryByEmployee.get(employeeId) ?? 0,
         )
       : null,
-    deductRateByCode: batch.deductRateByEmployee?.get(employeeId) ?? batch.deductRateByCode,
+    deductRateByCode: batch.deductRateByCode,
+    leavePay: batch.leavePayByEmployee?.get(employeeId),
     expenses: batch.expensesByEmployee.get(employeeId) ?? 0,
     allowances: batch.allowancesByEmployee.get(employeeId) ?? 0,
     adjustments: batch.adjustmentsByEmployee.get(employeeId) ?? [],

@@ -20,7 +20,7 @@
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Card, Skeleton } from "@/components/ess-ui";
+import { Card, ConfirmDialog, Skeleton } from "@/components/ess-ui";
 import { useEssPageTitle } from "@/components/ess-page-title";
 import {
   cancelExpense,
@@ -75,6 +75,7 @@ import { OvertimeForm } from "./_components/OvertimeForm";
 import { SubmitSuccess } from "./_components/SubmitSuccess";
 import { TripForm } from "./_components/TripForm";
 import { describeError } from "./_components/form-shared";
+import { STATUTORY_SPLIT_CONFIRM_REQUIRED, statutoryPromptText } from "@/lib/statutory-split-prompt";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -170,6 +171,8 @@ function RequestsView() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [success, setSuccess] = useState<SuccessInfo | null>(null);
+  // 超過法定額度：API 算好怎麼拆、各扣多少，員工確認後才帶 acknowledgeStatutorySplit 重送。
+  const [splitPrompt, setSplitPrompt] = useState<{ body: CreateRequestBody; files: File[]; summary: string; message: string } | null>(null);
   const [formKey, setFormKey] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -272,6 +275,11 @@ function RequestsView() {
           upload: (created, file) => uploadAttachment(created.requestId, file),
         });
         if (!result.ok) {
+          const splitText = statutoryPromptText(result.error, STATUTORY_SPLIT_CONFIRM_REQUIRED);
+          if (splitText) {
+            setSplitPrompt({ body, files, summary, message: splitText });
+            return;
+          }
           setSubmitError(
             result.stage === "prepare"
               ? withFileName(result.file.name, describeError(result.error, "附件無法使用，請換一個檔案"), files.length > 1)
@@ -422,6 +430,19 @@ function RequestsView() {
       ) : (
         <Card title={`${KIND_LABEL[kind]}申請`}>{renderForm()}</Card>
       )}
+
+      <ConfirmDialog
+        open={splitPrompt !== null}
+        title="超過法定額度"
+        message={splitPrompt?.message}
+        confirmLabel="確認並送出"
+        onConfirm={() => {
+          const p = splitPrompt;
+          setSplitPrompt(null);
+          if (p) void submit({ ...p.body, acknowledgeStatutorySplit: true }, p.files, p.summary);
+        }}
+        onCancel={() => setSplitPrompt(null)}
+      />
 
       <div ref={listRef} className="scroll-mt-20">
         <MyRequests

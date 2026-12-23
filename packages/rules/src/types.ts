@@ -126,6 +126,11 @@ export interface LeaveEntry {
    * 月薪制照 deductRate (呼叫端給 0) 不變。
    */
   unknownType?: boolean;
+  /**
+   * 月薪制請假扣款的時薪基數 (2026-12-24):"monthly_total" = (本薪 + 計入加班基數的固定津貼 + 當月全勤淨額) ÷ 240
+   * (勞動條2字第1140149454號)。省略 = 只用本薪 (改版前已核准的月表快照照原算法,不重算)。
+   */
+  wageBase?: "monthly_total";
 }
 
 /**
@@ -377,6 +382,8 @@ export interface PayslipBreakdown {
    * 只有與 hourlyWage 不同時才有;請假／遲到早退扣款仍用 hourlyWage。
    */
   overtimeHourlyBase?: number;
+  /** 請假扣款採用的時薪基數 (見 LeaveEntry.wageBase);只有本期有請假扣款、且與 hourlyWage 不同時才帶。 */
+  leaveHourlyBase?: number;
   /**
    * 時薪制本俸逐日取整 (payroll.hourlyDailyRounding) 有開時才帶:計薪的正常工時分鐘合計
    * (逐日 min(每日正常工時, 取整(工時 − 加班)) 加總;本俸 = 這個 ÷ 60 × 時薪)。

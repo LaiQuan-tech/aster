@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
-import { StatutoryPresetsCard } from "./_statutory-presets";
+import { StatutoryPresetsCard, deductRateErrorText } from "./_statutory-presets";
 import {
   getLeaveTypes,
   createLeaveType,
@@ -210,7 +210,7 @@ export default function LeaveTypesPage() {
       setStatutoryKind("");
       await load();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "新增失敗");
+      setFormError(deductRateErrorText(err) ?? (err instanceof Error ? err.message : "新增失敗"));
     } finally {
       setSubmitting(false);
     }
@@ -230,7 +230,7 @@ export default function LeaveTypesPage() {
       setEditingId(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新失敗");
+      setError(deductRateErrorText(err) ?? (err instanceof Error ? err.message : "更新失敗"));
     }
   }
 
@@ -310,8 +310,8 @@ export default function LeaveTypesPage() {
 
   return (
     <>
-      {/* 一鍵補齊法定假別（2026-12-11）：預覽 → 業主確認才寫入，已存在不覆寫 */}
-      <StatutoryPresetsCard onApplied={load} />
+      {/* 法定假別：系統自動建立，這裡只顯示規則與狀態（唯讀） */}
+      <StatutoryPresetsCard />
 
       {/* Leave types */}
       <CollapsibleCard title="新增假別">
@@ -333,7 +333,9 @@ export default function LeaveTypesPage() {
                 onChange={(e) => setDeductRate(e.target.value)}
                 placeholder={paid ? "留空＝0（有薪）" : "留空＝1（無薪）"}
               />
-              <p className="mt-1 text-xs text-gray-400">留空＝依「支薪」推算：支薪 0、不支薪 1</p>
+              <p className="mt-1 text-xs text-gray-400">
+                留空＝依「支薪」推算：支薪 0、不支薪 1。法定假別可以給得比法定好，不能扣得比法定多（法律規定的最低標準，存檔會擋）。
+              </p>
             </div>
             <div>
               <label className={labelCls}>法定假別</label>
@@ -404,7 +406,7 @@ export default function LeaveTypesPage() {
                           onChange={(e) => setEditDeductRate(e.target.value)}
                           placeholder={editPaid ? "0" : "1"}
                           className="w-16 rounded-md border border-gray-300 px-2 py-1 text-sm"
-                          title="扣薪比例（0～1），留空＝依支薪推算"
+                          title="扣薪比例（0～1），留空＝依支薪推算；法定假別不能扣得比法定多"
                         />
                       </label>
                       <label className="flex shrink-0 items-center gap-1 text-sm text-gray-700">

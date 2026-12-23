@@ -554,7 +554,7 @@ export async function adjustBucketUsed(supabase: SupabaseClient, bucketId: strin
 }
 
 /** 病假桶有額度：檢查＋扣（樂觀鎖）。不足 → 可用時數；扣到 → null。 */
-async function debitQuotaBucketChecked(supabase: SupabaseClient, bucket: BalanceBucket, hours: number): Promise<number | null> {
+export async function debitQuotaBucketChecked(supabase: SupabaseClient, bucket: BalanceBucket, hours: number): Promise<number | null> {
   let b: Pick<BalanceBucket, "entitled" | "deferred" | "used" | "usedRaw"> = bucket
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
     const remaining = bucketRemaining(b)
@@ -575,7 +575,7 @@ async function debitQuotaBucketChecked(supabase: SupabaseClient, bucket: Balance
 }
 
 /** 病假沒有桶：照 ledger.debitLeaveBalance 的規則建 entitled=0 的曆年記帳桶，回 id。 */
-async function insertLedgerBucket(
+export async function insertLedgerBucket(
   supabase: SupabaseClient,
   t: { tenantId: string; employeeId: string },
   sickTypeId: string,

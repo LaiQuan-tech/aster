@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, numeric, jsonb, boolean, index } from "drizzle-orm/pg-core"
+import { pgTable, uuid, text, timestamp, integer, numeric, jsonb, boolean, date, index } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 import { employees } from "./employees"
 import { leaveTypes } from "./leave-types"
@@ -100,6 +100,13 @@ export const leaveRequests = pgTable("leave_requests", {
    * `[{ bucketId, hours }]`；撤銷／退回時照這份沖回後清成 null。null＝沒有併入。
    */
   menstrualSickMerge: jsonb("menstrual_sick_merge"),
+  /**
+   * 超過法定額度、改以事假計的部分（migration 0150）：`{ kind, toLeaveTypeId, entries: [{date, hours}], hours, debits }`。
+   * 最終核准時由後端寫入；退回時照 debits 沖回後清成 null。null＝沒有拆。
+   */
+  statutorySplit: jsonb("statutory_split"),
+  /** 事件日期（結婚登記、往生、預產／分娩）：同一天的婚／喪／產檢／陪產假算同一次額度。 */
+  statutoryEventDate: date("statutory_event_date"),
 }, (table) => ({
   tenantSettledPeriodIdx: index("leave_requests_tenant_settled_period_idx").on(
     table.tenantId,

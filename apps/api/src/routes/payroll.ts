@@ -36,6 +36,7 @@ import {
   toAttendanceDay,
   toSalaryStructure,
 } from "../services/payroll-inputs.js"
+import { ensureStatutoryLeaveTypes } from "../services/statutory-leave-sync.js"
 import {
   SheetError,
   lockApprovedSheetFor,
@@ -169,6 +170,8 @@ payrollRouter.post(
 
       // --- rule config / salary structures / 眷屬 / 報銷 / 預支 ----------------
       // 全部由 services/payroll-inputs.ts 組裝（與出勤月表的試算共用同一套輸入）。
+      // 先補齊缺的法定假別（冪等；失敗不擋薪資）。
+      await ensureStatutoryLeaveTypes(tenantId)
       const inputs = await loadPayrollInputs(tenantId, period, employeeId ? [employeeId] : undefined)
       const {
         rules,
@@ -225,8 +228,8 @@ payrollRouter.post(
       const daysByEmployee = new Map<string, AttendanceDay[]>()
       for (const row of adData) {
         const arr = daysByEmployee.get(row.employee_id)
-        // 產假／流產假年資未滿 6 個月減半（勞基法 §50）：逐人覆寫的比例優先。
-        const day = toAttendanceDay(row, inputs.deductRateByEmployee?.get(row.employee_id) ?? deductRateByCode)
+        // 請假扣薪依請假日套用當時法規（年資、病假 30 日額度等逐人不同；services/leave-pay-context.ts）。
+        const day = toAttendanceDay(row, inputs.leavePayByEmployee?.get(row.employee_id) ?? deductRateByCode)
         if (arr) arr.push(day)
         else daysByEmployee.set(row.employee_id, [day])
       }

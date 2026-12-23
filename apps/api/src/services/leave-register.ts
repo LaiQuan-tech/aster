@@ -2,6 +2,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { localDateKey, zonedTimeToUtc } from "../lib/tz.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
+import { leaveRequestsHaveStatutorySplit, splitMinutesByDate, takeSplitMinutes } from "./statutory-split-record.js"
 
 export interface LeaveRegisterType {
   id: string
@@ -15,6 +16,8 @@ export interface LeaveRegisterRequest {
   end_at: string
   hours: number | string | null
   segments: unknown
+  /** 超過法定額度改以事假計的逐日時數（migration 0150）。 */
+  statutory_split?: unknown
 }
 
 export interface LeaveRegisterMonth {
@@ -113,11 +116,14 @@ export function buildLeaveRegister(input: {
     const typeId = request.leave_type_id && typeIds.has(request.leave_type_id)
       ? request.leave_type_id
       : "unspecified"
+    const split = splitMinutesByDate(request.statutory_split)
     for (const allocation of requestAllocations(request, timezone)) {
       const [year, month] = allocation.date.split("-").map(Number)
       if (year !== input.year || month < 1 || month > 12) continue
       const row = months[month - 1]
-      row.hoursByType[typeId] += allocation.hours
+      const over = split && row.hoursByType[split.toLeaveTypeId] !== undefined ? takeSplitMinutes(split.minutes, allocation.date, allocation.hours * 60) / 60 : 0
+      row.hoursByType[typeId] += allocation.hours - over
+      if (over > 0) row.hoursByType[split!.toLeaveTypeId] += over
     }
   }
 
@@ -172,6 +178,10 @@ export async function getEmployeeLeaveRegister(
   const yearStart = zonedTimeToUtc(`${year}-01-01`, 0, 0, timezone).toISOString()
   const nextYearStart = zonedTimeToUtc(`${year + 1}-01-01`, 0, 0, timezone).toISOString()
 
+  const cols: string = (await leaveRequestsHaveStatutorySplit())
+    ? "leave_type_id, start_at, end_at, hours, segments, statutory_split"
+    : "leave_type_id, start_at, end_at, hours, segments"
+
   const [typeResult, requestResult] = await Promise.all([
     supabaseAdmin
       .from("leave_types")
@@ -180,7 +190,7 @@ export async function getEmployeeLeaveRegister(
       .order("code", { ascending: true }),
     supabaseAdmin
       .from("leave_requests")
-      .select("leave_type_id, start_at, end_at, hours, segments")
+      .select(cols)
       .eq("tenant_id", tenantId)
       .eq("employee_id", employeeId)
       .eq("kind", "leave")
@@ -197,13 +207,7 @@ export async function getEmployeeLeaveRegister(
     code: type.code as string,
     name: type.name as string,
   }))
-  const requests: LeaveRegisterRequest[] = (requestResult.data ?? []).map((request) => ({
-    leave_type_id: request.leave_type_id as string | null,
-    start_at: request.start_at as string,
-    end_at: request.end_at as string,
-    hours: request.hours as number | string | null,
-    segments: request.segments,
-  }))
+  const requests: LeaveRegisterRequest[] = (requestResult.data ?? []) as unknown as LeaveRegisterRequest[]
 
   return {
     employee: {

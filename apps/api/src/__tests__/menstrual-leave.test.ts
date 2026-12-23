@@ -451,7 +451,7 @@ describe("顯示", () => {
     const res = await get("/leave-types", STAFF_TOKEN)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const byId = Object.fromEntries((res.body.leaveTypes as Row[]).map((t) => [t.id, t.statutoryKind]))
-    expect(byId).toEqual({ [LT_MENS]: "menstrual", [LT_SICK]: "sick", [LT_INJURY]: null })
+    expect(byId).toMatchObject({ [LT_MENS]: "menstrual", [LT_SICK]: "sick", [LT_INJURY]: null })
   })
 })
 

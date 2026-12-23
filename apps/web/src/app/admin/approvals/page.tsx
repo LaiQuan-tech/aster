@@ -103,6 +103,7 @@ import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
 import { AttachmentToggle, showAttachmentToggle } from "@/components/AttachmentToggle";
 import { visibleColumns } from "@/lib/visible-columns";
+import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, overLimitConsentItemText, statutoryPromptText } from "@/lib/statutory-split-prompt";
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
 const BUCKET_TONE: Record<ApprovalBucket, PillTone> = {
@@ -183,6 +184,8 @@ function ApprovalsView() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [approverDrafts, setApproverDrafts] = useState<Record<string, string>>({});
+  /** 事假超過 14 日：看過說明、明確同意才核准。 */
+  const [consent, setConsent] = useState<{ message: string; approve: () => Promise<void> } | null>(null);
   const [proxyTarget, setProxyTarget] = useState<LeaveRequest | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeaveRequest | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
@@ -314,16 +317,18 @@ function ApprovalsView() {
     await load();
   }
 
-  async function decide(id: string, action: "approve" | "reject") {
+  async function decide(id: string, action: "approve" | "reject", overLimitConsent = false) {
     setBusyId(id);
     setError(null);
     try {
-      if (action === "approve") await approveRequest(id, actionComment);
+      if (action === "approve") await approveRequest(id, actionComment, overLimitConsent);
       else await rejectRequest(id, actionComment);
       toast.show(action === "approve" ? "已核准 1 張表單" : "已駁回 1 張表單", "success");
       await afterDecision();
     } catch (err) {
-      setError(errMsg(err, "處理失敗"));
+      const message = statutoryPromptText(err, PERSONAL_OVER_LIMIT_CONSENT_REQUIRED);
+      if (message) setConsent({ message, approve: () => decide(id, "approve", true) });
+      else setError(errMsg(err, "處理失敗"));
     } finally {
       setBusyId(null);
     }
@@ -361,8 +366,7 @@ function ApprovalsView() {
   }
 
   /** 代理簽核：HR 以 batch-decision 覆寫單筆（ConfirmDialog 確認後）。 */
-  async function proxyApprove() {
-    const target = proxyTarget;
+  async function proxyApprove(overLimitConsent = false, target = proxyTarget) {
     if (!target) return;
     setBusyId(target.id);
     setError(null);
@@ -371,11 +375,18 @@ function ApprovalsView() {
         ids: [target.id],
         action: "approve",
         comment: actionComment ?? "HR 代理簽核",
+        overLimitConsent,
       });
       if (result.failed > 0) {
         const failed = result.results.find((item) => !item.ok);
         // period_closed 是整批 200、只有這張失敗；月份在逐張結果裡，不能只丟錯誤碼。
         if (failed && !failed.ok) {
+          const consentText = overLimitConsentItemText(failed);
+          if (consentText) {
+            setProxyTarget(null);
+            setConsent({ message: consentText, approve: () => proxyApprove(true, target) });
+            return;
+          }
           if (failed.error === "period_closed") throw new Error(periodClosedMessage(failed.period));
           // 加班上限（數字在 failed.cap，日／月上限分開說）／上限檢查失敗 → 與 ESS 批次同一套人話。
           throw new Error(overtimeBatchItemText(failed, "核准") ?? leaveBalanceBatchItemText(failed, "核准") ?? failed.error);
@@ -918,6 +929,19 @@ function ApprovalsView() {
         busy={proxyTarget !== null && busyId === proxyTarget.id}
         onConfirm={() => void proxyApprove()}
         onCancel={() => setProxyTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={consent !== null}
+        title="事假超過一年 14 日"
+        message={consent?.message}
+        confirmLabel="同意並核准"
+        onConfirm={() => {
+          const c = consent;
+          setConsent(null);
+          void c?.approve();
+        }}
+        onCancel={() => setConsent(null)}
       />
 
       <BottomSheet open={deleteTarget !== null} onClose={closeDelete} title="註銷表單紀錄">
