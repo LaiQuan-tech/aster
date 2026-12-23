@@ -151,10 +151,10 @@ export default function PayrollMonthPage() {
   }, [load]);
 
   /** 任何動作之後：重抓逐人列表、薪資單、鎖定卡、加減項卡。 */
-  const afterChange = useCallback(() => {
-    void load();
+  const afterChange = useCallback((): Promise<void> => {
     setLockKey((k) => k + 1);
     setRefreshKey((k) => k + 1);
+    return load();
   }, [load]);
 
   // 顯示名稱：一次建 Map（lib/payroll-emp-name.ts），輸出與舊版 employees.find／roster.find 逐字相同。
@@ -247,8 +247,8 @@ export default function PayrollMonthPage() {
         (text) => confirm(text),
       );
       // 已定案成功的那幾張要看得到：先重新載入，再顯示失敗訊息（帶上是哪幾位；例如 409 adjustments_stale＝加減項有異動，
-      // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。
-      afterChange();
+      // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。要等載入完成：load 成功會清掉錯誤訊息，沒等的話原因一閃就消失。
+      await afterChange();
       if (failed.length > 0) {
         const byId = new Map(drafts.map((p) => [p.id, p]));
         const detail = failed
