@@ -368,6 +368,8 @@ export async function createProjectExtWithConfirm(body: CreateProjectExtBody, as
 
 /** `GET /projects` 列表列——後端 serializeProject(finance:false) + 平面 clientName。 */
 export interface ProjectListItem extends Project {
+  /** 已被新階段取代並封存（舊 API 沒有）。 */
+  locked?: boolean
   clientId?: string | null
   clientName?: string | null
   kind?: ProjectKind
@@ -1557,6 +1559,7 @@ export function getProjectLineage(id: string) {
 
 export function humanizeDuplicateError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
+  if (msg.includes("project_already_replaced")) return "此專案已被新階段取代，不能再複製一次，請到新階段操作。"
   if (msg.includes("bonus_check_unavailable")) return "暫時無法確認原案獎金是否已發清。請改選「不封存原案」，或由老闆強制複製並封存。"
   if (msg.includes("original_has_unpaid_bonus")) return "原案還有未發放的獎金，請先發放原案獎金再複製並封存，或改為不封存原案。"
   if (msg.includes("bonus_edit_boss_only") || msg.includes("boss_not_configured")) return humanizeBonusEditError(msg)

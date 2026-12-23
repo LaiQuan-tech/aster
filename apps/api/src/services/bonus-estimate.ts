@@ -5,6 +5,7 @@ import {
   type BonusPoolBasis,
   paidBeforeKey,
   projectBonusBasisOf,
+  type ReplacedUnpaidDecision,
   type ArchiveStage,
   type BonusBasis,
   type BonusProjectInput,
@@ -134,4 +135,28 @@ export async function estimateProjectBonus(tenantId: string, projectIds: readonl
   const estimates = buildProjectBonusEstimates(inputs.projects, paidBefore, inputs.archiveStage)
   const order = new Map(ids.map((id, i) => [id, i]))
   return estimates.sort((a, b) => (order.get(a.projectId) ?? 0) - (order.get(b.projectId) ?? 0))
+}
+
+export type ProjectReplacedUnpaid = {
+  replacedOn: string
+  total: number
+  decision: ReplacedUnpaidDecision | null
+  members: Array<{ employeeId: string; name: string | null; amount: number }>
+}
+
+/** 舊階段「被取代前沒發的獎金」（算法同季獎金試算）；不是舊階段或沒有未發 → null。 */
+export async function loadReplacedUnpaid(tenantId: string, projectId: string): Promise<ProjectReplacedUnpaid | null> {
+  const asOf = await tenantToday(tenantId)
+  const [inputs, paidBefore] = await Promise.all([
+    loadInputs(tenantId, asOf, { projectIds: [projectId], archiveRule: "all" }),
+    loadPaidBefore(tenantId, null, [projectId]),
+  ])
+  const u = computeBonusRun(inputs.projects, paidBefore).replacedUnpaid?.[0]
+  if (!u) return null
+  return {
+    replacedOn: u.replacedOn,
+    total: u.total,
+    decision: u.decision,
+    members: u.members.map((m) => ({ ...m, name: inputs.employeeMeta.get(m.employeeId)?.name ?? null })),
+  }
 }

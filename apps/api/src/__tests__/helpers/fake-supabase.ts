@@ -35,6 +35,7 @@
  * ⚠️ 這裡所有識別碼、名稱都是明顯的假值；不要在 repo 裡放真實公司／人名／統編。
  */
 
+import { vi } from "vitest"
 import { isInternalToken, resolveInternalIdentity } from "../../lib/internal-identity.js"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,6 +58,8 @@ export const TENANT_ID = "11111111-1111-4111-8111-111111111111"
 export const OTHER_TENANT_ID = "99999999-9999-4999-8999-999999999999"
 
 const NOW = "2026-10-07T00:00:00.000Z"
+/** 測試用假時間時跟著假時間走（判斷先後順序用）；否則固定值。 */
+const nowIso = () => (vi.isFakeTimers() ? new Date().toISOString() : NOW)
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -86,6 +89,7 @@ function parseOr(expression: string): (row: Row) => boolean {
       if (op === "eq") return String(row[column]) === value
       // 不等於：null 一律不成立（同 Postgres 三值邏輯），要含 null 得另寫 `col.is.null`。
       if (op === "neq") return row[column] !== null && row[column] !== undefined && String(row[column]) !== value
+      if (op === "not" && value === "is.null") return (row[column] ?? null) !== null
       if (op === "is") return value === "null" ? (row[column] ?? null) === null : String(row[column]) === value
       // 陣列包含單一值：`col.cs.{x}`（多值的 `{a,b}` 會被上面的逗號切開，不支援）。
       if (op === "cs") {
@@ -231,7 +235,7 @@ export function createFakeSupabase() {
 
       if (action === "insert") {
         const inputs = Array.isArray(payload) ? payload : [payload as Row]
-        const inserted = inputs.map((input) => ({ id: nextId(), created_at: NOW, updated_at: NOW, ...input }))
+        const inserted = inputs.map((input) => ({ id: nextId(), created_at: nowIso(), updated_at: nowIso(), ...(table === "audit_logs" ? { at: nowIso() } : {}), ...input }))
         const broken = violation(inserted)
         if (broken) return checkFailure(broken)
         const clash = uniqueViolation(inserted, [...stored, ...inserted])
@@ -267,7 +271,7 @@ export function createFakeSupabase() {
             if (!upsertOptions.ignoreDuplicates) toMerge.push({ row: existing, input })
             continue
           }
-          toInsert.push({ id: nextId(), created_at: NOW, updated_at: NOW, ...input })
+          toInsert.push({ id: nextId(), created_at: nowIso(), updated_at: nowIso(), ...(table === "audit_logs" ? { at: nowIso() } : {}), ...input })
         }
         const mergedRows = toMerge.map(({ row, input }) => ({ ...row, ...input }))
         const broken = violation([...toInsert, ...mergedRows])

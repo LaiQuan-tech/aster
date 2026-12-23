@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { LockedBonusDatesCard, ReplacedStageBanner } from "./_sections/ReplacedStageLock";
+import { ReplacedUnpaidCard, missingBonusRate, LockedBonusDatesCard, ReplacedStageBanner } from "./_sections/ReplacedStageLock";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -456,7 +456,12 @@ export default function AdminProjectDetailPage() {
             查看年度專案放款
           </Link>
         )}
-        {canFinance && !project.reservedAt && (
+        {canFinance && !project.reservedAt && project.replacedByProjectId && (
+          <Link href={`/admin/projects/${project.replacedByProjectId}`} className={buttonClass("secondary", "sm")} data-testid="go-new-stage">
+            前往新階段
+          </Link>
+        )}
+        {canFinance && !project.reservedAt && !project.replacedByProjectId && (
           <Button variant="secondary" size="sm" onClick={() => setDupOpen(true)} data-testid="duplicate-project-button">
             複製為追加減／加做
           </Button>
@@ -480,6 +485,12 @@ export default function AdminProjectDetailPage() {
       />
 
       {project.locked && <ReplacedStageBanner replacedByProjectId={project.replacedByProjectId ?? null} />}
+      {project.locked && (canBonus || shareMeta.canEditBonus) && <ReplacedUnpaidCard projectId={project.id} />}
+      {canBonus && !project.locked && missingBonusRate({ kind: project.kind, shareMode: project.shareMode, ...shareMeta }) && (
+        <p role="status" data-testid="missing-bonus-rate" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          尚未設定獎金比例：這個新階段入帳不會計算季獎金，請老闆在下方「獎金分潤」設定（只發每期款獎金的案子可不設）。
+        </p>
+      )}
 
       {/* ① 專案申請單（版面照公司 Word 申請單；格子內直接編輯，只送有變的欄位） */}
       {versionError && <ErrorText>{versionError}</ErrorText>}

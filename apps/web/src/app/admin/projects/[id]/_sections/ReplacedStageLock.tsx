@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
+import { Button, Card, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
 import { putBillingShares, type BillingExt, type BillingSharesState } from "@/lib/projects-ext-api";
 import { apiErrorMessage } from "@/lib/api-client";
+import { getReplacedUnpaid, putReplacedUnpaid, type ReplacedUnpaidDecision, type ReplacedUnpaidResponse } from "@/lib/replaced-unpaid-api";
 import { fmtMoney } from "./shared";
 
 /** 舊階段鎖定（2026-12-10 會議）：頁首橫幅，說明哪些不能改、哪些還能做。後端守門見 services/project-lock.ts。 */
@@ -23,6 +24,81 @@ export function ReplacedStageBanner({ replacedByProjectId }: { replacedByProject
       )}
     </div>
   );
+}
+
+/** 被新階段取代前沒發的獎金：列出金額，老闆決定納入季獎金或不納入（之後可改）。沒有未發就不顯示。 */
+export function ReplacedUnpaidCard({ projectId }: { projectId: string }) {
+  const [data, setData] = useState<ReplacedUnpaidResponse | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError(null);
+    getReplacedUnpaid(projectId)
+      .then((res) => active && setData(res))
+      .catch((err) => {
+        // 部門主管看得到分潤卡但不看這份清單（後端 403）→ 不顯示，不算錯誤。
+        if (active && (err as { status?: number } | null)?.status !== 403) setError(apiErrorMessage(err, "未發獎金載入失敗"));
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  const unpaid = data?.unpaid ?? null;
+  if (!unpaid) return error ? <ErrorText>{error}</ErrorText> : null;
+
+  async function decide(decision: ReplacedUnpaidDecision | null) {
+    if (!unpaid) return;
+    setSaving(true);
+    setError(null);
+    try {
+      setData(await putReplacedUnpaid(projectId, { decision, expectedTotal: unpaid.total }));
+    } catch (err) {
+      setError(apiErrorMessage(err, "儲存失敗"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <ReplacedUnpaidView unpaid={unpaid} canDecide={data?.canDecide === true} saving={saving} error={error} onDecide={(d) => void decide(d)} />;
+}
+
+export function ReplacedUnpaidView({ unpaid, canDecide, saving, error, onDecide }: {
+  unpaid: NonNullable<ReplacedUnpaidResponse["unpaid"]>;
+  canDecide: boolean;
+  saving: boolean;
+  error: string | null;
+  onDecide: (decision: ReplacedUnpaidDecision | null) => void;
+}) {
+  const status = unpaid.decision === "include" ? "老闆已決定納入季獎金" : unpaid.decision === "exclude" ? "老闆已決定不納入" : "待老闆確認";
+  return (
+    <div data-testid="replaced-unpaid" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <p className="font-semibold">被新階段取代前沒發的獎金：{fmtMoney(unpaid.total)} 元（{status}）</p>
+      <p className="mt-1 text-xs">這些入帳在 {unpaid.replacedOn} 被取代前就登錄，但沒有任何已發放的批次算過。封存後的尾款不受影響，照常列入。</p>
+      <ul className="mt-2 space-y-0.5 text-xs">
+        {unpaid.members.map((m) => (
+          <li key={m.employeeId}>{m.name ?? "—"}：{fmtMoney(m.amount)} 元</li>
+        ))}
+      </ul>
+      {!canDecide && unpaid.decision === null && <p className="mt-2 text-xs">只有老闆能決定要不要納入。</p>}
+      {canDecide && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {unpaid.decision !== "include" && <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => onDecide("include")}>納入季獎金</Button>}
+          {unpaid.decision !== "exclude" && <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => onDecide("exclude")}>不納入</Button>}
+          {unpaid.decision !== null && <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => onDecide(null)}>取消決定</Button>}
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+/** 追加減／加做的新階段沒有獎金比例（複製時不帶）→ 要提示；看不到比例的人不判斷。 */
+export function missingBonusRate(p: { kind?: string; shareMode: string; bonusRatePct: number | null; legacyBonusPool: number | null; profitHidden: boolean }): boolean {
+  return (p.kind === "change" || p.kind === "addition") && p.shareMode === "pool_pct" && !p.profitHidden && p.bonusRatePct === null && p.legacyBonusPool === null;
 }
 
 /**
@@ -83,7 +159,7 @@ export function LockedBonusDatesCard({
               <input
                 type="date"
                 aria-label={`${label}發獎金日`}
-                className={`${inputCls} w-44`}
+                className={`${inputCls} max-w-44`}
                 value={dates[b.billingId] ?? b.bonusPaidOn ?? ""}
                 onChange={(e) => setDates((d) => ({ ...d, [b.billingId]: e.target.value }))}
               />

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
-import { BillingItemsTable, PendingBillingItems, ExcludedArchivedList, GrossProfitTable, ItemsTable, SkippedList, Stat, StatusBadge, WarningsList } from "../bonus-runs/_components";
+import { BillingItemsTable, BonusAttentionLists, PendingBillingItems, ExcludedArchivedList, GrossProfitTable, ItemsTable, SkippedList, Stat, StatusBadge, WarningsList } from "../bonus-runs/_components";
 import {
   createBonusRun,
   defaultBonusLabel,
@@ -347,6 +347,7 @@ export function BonusRunsSection({
                   </div>
                 )}
                 <PendingBillingItems items={preview.pendingBillingItems} />
+                <BonusAttentionLists snapshot={preview.snapshot} />
                 <SkippedList skipped={preview.totals.skipped.map((s) => ({ ...s, ...(preview.snapshot.skipped ?? []).find((x) => x.projectId === s.projectId) }))} />
                 <ExcludedArchivedList snapshot={preview.snapshot} />
               </div>

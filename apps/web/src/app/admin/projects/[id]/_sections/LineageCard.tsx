@@ -238,7 +238,7 @@ export function DuplicateProjectDialog({ open, project, onClose, onDone }: Dupli
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="duplicate-dialog-title"
@@ -247,7 +247,7 @@ export function DuplicateProjectDialog({ open, project, onClose, onDone }: Dupli
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl sm:p-6"
         data-testid="duplicate-dialog"
       >
         <h2 id="duplicate-dialog-title" className="text-lg font-semibold text-gray-900">
@@ -256,7 +256,7 @@ export function DuplicateProjectDialog({ open, project, onClose, onDone }: Dupli
         <p className="mt-1 text-sm text-gray-500">
           原案 <span className="font-medium text-gray-700">{project.code ?? project.name}</span> 不會被修改：系統複製成新案
           「根案編號-n」，依下方金額新建一筆合約，並<span className="font-medium text-gray-700">將原案結案、封存並鎖定金額</span>
-          （年度總表不再採計，仍可查；已請款的期款仍可登錄入帳）。原案與新案同時有效會讓同一份合約被採計兩次，所以預設封存；
+          （年度總表的原案改以已請款的金額採計，其餘由新案採計；已請款的期款仍可登錄入帳）。原案與新案同時有效會讓同一份合約被採計兩次，所以預設封存；
           要保留兩案都在列表上，取消下方勾選。
         </p>
 
@@ -301,7 +301,7 @@ export function DuplicateProjectDialog({ open, project, onClose, onDone }: Dupli
         <div className="mt-4 space-y-2 text-sm text-gray-700">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={archiveOriginal} onChange={(e) => setArchiveOriginal(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
-            將原案封存（年度總帳不再採計，保留供查）
+            將原案封存（年度總表只採計已請款的部分）
           </label>
           <p className="text-xs text-gray-400">複製項目（合約不複製，一律依上方金額新建；請款／開票／入帳與付款紀錄不會帶過去）：</p>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1">
@@ -323,6 +323,10 @@ export function DuplicateProjectDialog({ open, project, onClose, onDone }: Dupli
             </label>
           </div>
         </div>
+
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="dup-bonus-rate-note">
+          新案尚未設定獎金比例：獎金比例不會帶過去，建立後請老闆在新案的「獎金分潤」設定，否則新案入帳不會計算季獎金。
+        </p>
 
         {unpaid && (
           <div role="alert" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

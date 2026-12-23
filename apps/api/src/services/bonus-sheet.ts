@@ -1,3 +1,4 @@
+import { isReplacedLocked } from "./project-lock.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { DEFAULT_COMPANY_NAME } from "../lib/letterhead.js"
@@ -217,12 +218,12 @@ export function projectsFromItems(items: readonly SerializedItem[], snapshot: Re
 /** @internal 租戶全部專案（id 排序）扣掉 exclude 與複製取代的原案；匯出供分頁測試用。 */
 export async function listOtherProjectIds(tenantId: string, exclude: ReadonlySet<string>): Promise<string[]> {
   const ids: string[] = []
-  const rows = await selectAllPages<{ id: string; archive_reason: string | null }>(
+  const rows = await selectAllPages<{ id: string; archive_reason: string | null; archived_at: string | null; replaced_by_project_id: string | null }>(
     (from, to) =>
-      supabaseAdmin.from("projects").select("id, archive_reason").eq("tenant_id", tenantId).is("deleted_at", null).order("id", { ascending: true }).range(from, to),
+      supabaseAdmin.from("projects").select("id, archive_reason, archived_at, replaced_by_project_id").eq("tenant_id", tenantId).is("deleted_at", null).order("id", { ascending: true }).range(from, to),
     "bonus-sheet (projects)",
   )
-  for (const r of rows) if (!exclude.has(r.id) && !isDuplicateReplacedArchive(r.archive_reason)) ids.push(r.id)
+  for (const r of rows) if (!exclude.has(r.id) && !isDuplicateReplacedArchive(r.archive_reason) && !isReplacedLocked(r)) ids.push(r.id)
   return ids
 }
 

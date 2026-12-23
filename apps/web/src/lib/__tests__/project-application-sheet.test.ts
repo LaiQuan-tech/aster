@@ -138,23 +138,23 @@ describe("草稿與只送變更欄位", () => {
     })
   })
 
-  it("協力技師：只在設定科別有變時整份送，只含設定裡的科別", () => {
+  it("協力技師：有變才整份送，已停用科別的技師原樣帶回", () => {
     const p = fakeProject({ engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 舊科別: { vendorId: null, name: "乙" } } })
     const d = applicationSheetDraftOf(p, disciplines)
     expect(Object.keys(d.engineers)).toEqual(["電機", "空調", "消防", "舊科別"])
     expect(applicationSheetPatch(p, d, opts)).toEqual({})
     d.engineers = { ...d.engineers, 消防: { vendorId: null, name: " 丙 " } }
     expect(applicationSheetPatch(p, d, opts)).toEqual({
-      engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 空調: null, 消防: { vendorId: null, name: "丙" } },
+      engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 空調: null, 消防: { vendorId: null, name: "丙" }, 舊科別: { vendorId: null, name: "乙" } },
     })
   })
 
-  it("清除已不在科別設定的舊科別 → 整份送（不含舊科別）", () => {
+  it("清除已停用科別 → 該科別送 null", () => {
     const p = fakeProject({ engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 舊科別: { vendorId: null, name: "乙" } } })
     const d = applicationSheetDraftOf(p, disciplines)
     d.engineers = { ...d.engineers, 舊科別: { vendorId: null, name: null } }
     expect(applicationSheetPatch(p, d, opts)).toEqual({
-      engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 空調: null, 消防: null },
+      engineers: { 電機: { vendorId: "v1", name: "甲廠商" }, 空調: null, 消防: null, 舊科別: null },
     })
   })
 

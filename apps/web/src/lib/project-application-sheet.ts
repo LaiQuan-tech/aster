@@ -447,8 +447,7 @@ function normalizeEngineer(value: { vendorId?: string | null; name?: string | nu
  *
  * - 看不到錢（canFinance=false）的人整份唯讀，回空物件（後端 PATCH 需要 canManage）。
  * - 其他支出、設計內容金額屬 finance；設計內容整份有變才整份送。
- * - 協力技師：只送設定裡的科別（後端對不認得的 key 回 unknown_discipline）；設定裡某科有變、或使用者
- *   清除了已不在設定裡的舊科別時才整份送，這時舊科別會一併清掉。
+ * - 協力技師：有變才整份送＝設定裡的科別＋專案上已停用科別的現值；使用者清除的已停用科別送 null。
  */
 export function applicationSheetPatch(
   project: ProjectDetail,
@@ -506,13 +505,17 @@ export function applicationSheetPatch(
     opts.disciplines.some(
       (d) => JSON.stringify(normalizeEngineer(draft.engineers[d])) !== JSON.stringify(normalizeEngineer(project.engineers?.[d])),
     ) ||
-    // 已不在科別設定的舊科別：使用者按了「清除」（草稿清空、專案上仍有值）也要整份送，送出時自然不含它。
+    // 已停用科別：使用者按了「清除」（草稿清空、專案上仍有值）也算有變。
     Object.keys(project.engineers ?? {}).some(
       (k) => !opts.disciplines.includes(k) && normalizeEngineer(project.engineers?.[k]) !== null && normalizeEngineer(draft.engineers[k]) === null,
     );
   if (engineersChanged) {
     const engineers: ProjectEngineers = {};
     for (const d of opts.disciplines) engineers[d] = normalizeEngineer(draft.engineers[d]);
+    // 專案上已停用科別的技師原樣帶回（清除過的送 null），不會因為存別的科別就被洗掉。
+    for (const [k, v] of Object.entries(project.engineers ?? {})) {
+      if (!opts.disciplines.includes(k) && normalizeEngineer(v) !== null) engineers[k] = normalizeEngineer(draft.engineers[k]);
+    }
     patch.engineers = engineers;
   }
 

@@ -16,8 +16,10 @@ export type BonusBasis = "tax_inclusive_receipts" | "gross_profit" | "legacy_poo
 
 export interface BonusWarning {
   projectId: string
-  kind: "over_contract"
-  overContractPct: number
+  /** replaced_unpaid＝舊階段被取代前沒發的獎金，待老闆確認。 */
+  kind: "over_contract" | "replaced_unpaid"
+  overContractPct?: number
+  amount?: number
   message: string
   code?: string | null
   name?: string | null
@@ -175,6 +177,32 @@ export interface BonusRunSnapshot {
   /** 封存而不列入的專案（複製取代的原案、封存後沒有新入帳／成本）。 */
   excludedArchived?: Array<{ projectId: string; reason: string; code: string | null; name: string | null }>
   warnings?: BonusWarning[]
+  /** 舊階段被取代前沒發的獎金（decision null＝待老闆確認）。 */
+  replacedUnpaid?: BonusReplacedUnpaid[]
+  /** 已入帳、已分配，但沒填發獎金日的每期款獎金。 */
+  undatedBillingItems?: BillingBonusAlertItem[]
+  /** 已發放後又撤銷入帳的每期款獎金（超發）。 */
+  overpaidBillingItems?: BillingBonusAlertItem[]
+}
+
+export interface BonusReplacedUnpaid {
+  projectId: string
+  code: string | null
+  name: string | null
+  replacedOn: string
+  total: number
+  decision: "include" | "exclude" | null
+  members: Array<{ employeeId: string; name: string | null; amount: number }>
+}
+
+export interface BillingBonusAlertItem {
+  projectId: string
+  billingId: string
+  employeeId: string
+  employeeName: string | null
+  amount: number
+  receivedOn: string | null
+  sourceLabel: string
 }
 
 export interface BonusRunDetail {

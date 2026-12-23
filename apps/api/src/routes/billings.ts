@@ -13,9 +13,7 @@ import {
   type BillingRow,
 } from "../services/billing-store.js"
 import { taipeiToday } from "../services/project-status.js"
-import { isReplacedLocked, rejectIfLocked } from "../services/project-lock.js"
-import { localDateKey } from "../lib/tz.js"
-import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { rejectIfLocked } from "../services/project-lock.js"
 import { loadProjectScope } from "../services/project-scope.js"
 import { BILLING_KINDS, computeSchedule, effectiveBillingAmount } from "../services/project-money.js"
 import { serializeBilling } from "../services/project-application-store.js"
@@ -153,7 +151,6 @@ type Warning =
   | "received_before_invoiced"
   | "received_before_billed"
   /** 舊階段（已被新階段取代並封存）補登封存日（含）以前的入帳：不會自動進季獎金。 */
-  | "received_before_archive_no_bonus"
   /** PUT 期程後某期金額變小、已設定的每期獎金分潤合計超過它（只提示，不擋會計改金額；2026-11-11）。 */
   | { billingId: string; code: "shares_exceed_amount" }
   /** PUT 期程時這一期的更新／軟刪除寫入失敗（非 BS409）：其他期照存，前端保留該期草稿並提示重試。 */
@@ -1227,11 +1224,6 @@ billingsRouter.post(
       if (!row.billed_on) warnings.push("received_before_billed")
 
       const patch = { received_on: parsed.data.receivedOn ?? taipeiToday(), received_amount: receivedAmount }
-      // 季獎金只補發「封存日之後入帳」的尾款：補登封存日（含）以前的入帳不會產生獎金，明講出來。
-      if (isReplacedLocked(loaded.project)) {
-        const tz = await getTenantTimezone(tenantId)
-        if (patch.received_on <= localDateKey(loaded.project.archived_at as string, tz)) warnings.push("received_before_archive_no_bonus")
-      }
       const { data: updated, error } = await supabaseAdmin
         .from("project_billings")
         .update(patch)

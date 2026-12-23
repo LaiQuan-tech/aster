@@ -215,9 +215,6 @@ export function BillingsCard({
       setReceiveFormId(null);
       setReceivedAmount("");
       await load();
-      if ((res.warnings as unknown[] | undefined)?.includes("received_before_archive_no_bonus")) {
-        setError("已登錄入帳。入帳日在本案封存日（含）以前，不會自動列入季獎金；若這筆獎金還沒發，請老闆確認處理方式。");
-      }
     } catch (err) {
       setError(humanizeBillingError(err, "標記入帳失敗"));
     }

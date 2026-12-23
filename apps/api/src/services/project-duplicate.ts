@@ -3,10 +3,8 @@ import { isReplacedLocked } from "./project-lock.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { writeAuditLog } from "./audit.js"
-import { contractTotal, loadBillings, recomputeBillings, type BillingRow } from "./billing-store.js"
-import { effectiveBillingAmount } from "./project-money.js"
-import { isAdvanceBillingKind } from "./billing-shares.js"
-import { isInvoicedBilling } from "./invoiced-guard.js"
+import { contractTotal, loadBillings, recomputeBillings } from "./billing-store.js"
+import { claimedTotalOf } from "./claimed-total.js"
 import { isTerminal } from "./project-status.js"
 import {
   isUniqueViolation,
@@ -548,6 +546,11 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
     }
     // 已封存就不覆寫時點——重複封存不該把原本的封存日洗掉（同 project-status.ts）。
     if (!source.archived_at) patch.archived_at = nowIso
+    // 上一次被取代時對未發獎金的決定不沿用到這一次。
+    if (await columnsExist("projects", "replaced_unpaid_decision, replaced_unpaid_amount")) {
+      patch.replaced_unpaid_decision = null
+      patch.replaced_unpaid_amount = null
+    }
     // 舊階段同步標示結案；本來就已結案／解約的保留原本的收場與日期。
     if (!isTerminal(source.status)) {
       patch.status = "closed"
@@ -610,17 +613,7 @@ export type DuplicateDefaults = {
   suggestedAmount: number | null
 }
 
-/**
- * 「已請款」的口徑與舊階段鎖定後還能入帳的期款一致（已請款或已開票，見 routes/billings.ts）——
- * 舊階段收得到的錢＋新階段的合約＝原合約，兩邊不重疊。
- */
-export function claimedTotalOf(rows: readonly BillingRow[]): number {
-  const cents = rows
-    .filter((r) => !isAdvanceBillingKind(r.kind ?? "installment"))
-    .filter((r) => !!r.billed_on || isInvoicedBilling(r))
-    .reduce((sum, r) => sum + Math.round((effectiveBillingAmount(r) ?? 0) * 100), 0)
-  return cents / 100
-}
+export { claimedTotalOf }
 
 export async function loadDuplicateDefaults(tenantId: string, projectId: string): Promise<DuplicateDefaults> {
   const [{ total }, rows] = await Promise.all([contractTotal(tenantId, projectId), loadBillings(tenantId, projectId)])

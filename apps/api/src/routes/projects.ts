@@ -67,6 +67,7 @@ import {
 } from "../services/project-money.js"
 import {
   loadP3Settings,
+  VISIBLE_PROJECT_FILTER,
   loadProjectFinance,
   loadClient,
   serializeClient,
@@ -436,12 +437,14 @@ function engineersOf(v: unknown): Record<string, { vendorId: string | null; name
 async function unknownDiscipline(
   tenantId: string,
   engineers: Record<string, unknown> | undefined,
+  /** 專案上已存的技師：科別已從設定移除（停用）的仍可原樣保留或清掉，只是不能新增。 */
+  stored?: unknown,
 ): Promise<string | null> {
   if (!engineers) return null
   const keys = Object.keys(engineers)
   if (keys.length === 0) return null
   const { disciplines } = await loadP3Settings(tenantId)
-  const known = new Set(disciplines)
+  const known = new Set([...disciplines, ...Object.keys(engineersOf(stored))])
   for (const key of keys) if (!known.has(key)) return key
   return null
 }
@@ -960,7 +963,8 @@ projectsRouter.get(
         .from("projects")
         .select(PROJECT_COLS)
         .eq("tenant_id", tenantId)
-      if (!includeArchived) query = query.is("archived_at", null)
+      // 總表檢視：被新階段取代的舊階段仍要列（金額以已請款計），新舊階段合計才等於原合約。
+      if (!includeArchived) query = withRegister ? query.or(VISIBLE_PROJECT_FILTER) : query.is("archived_at", null)
       // 舊的預先取號空列（reserved_at 非空）還不是案子，一律不進列表，沒有參數可以打開。
       query = query.is("reserved_at", null)
       // 已刪除（軟刪除）的專案永遠不進列表（含 ?includeArchived=1、Excel、下拉選單、MCP list_projects）。
@@ -1917,12 +1921,15 @@ projectsRouter.patch(
       if (b.paymentDay !== undefined) patch.payment_day = b.paymentDay
       if (b.otherExpenses !== undefined) patch.other_expenses = b.otherExpenses ?? 0
       if (b.engineers !== undefined) {
-        const badDiscipline = await unknownDiscipline(tenantId, b.engineers)
+        const badDiscipline = await unknownDiscipline(tenantId, b.engineers, scope.project.engineers)
         if (badDiscipline) {
           res.status(400).json({ error: "unknown_discipline", discipline: badDiscipline })
           return
         }
-        patch.engineers = b.engineers
+        // 已停用科別：沒帶到的保留原值（舊畫面只送目前的科別，不可因此洗掉）；要移除就明確送 null。
+        const { disciplines } = await loadP3Settings(tenantId)
+        const retired = Object.entries(engineersOf(scope.project.engineers)).filter(([key]) => !disciplines.includes(key) && !(key in b.engineers!))
+        patch.engineers = { ...Object.fromEntries(retired), ...b.engineers }
       }
 
       // 案情與封存的規則全在 services/project-status.ts，這裡只搬運。
@@ -2893,7 +2900,12 @@ const projectSettingsSchema = z
     codeYearStyle: z.enum(["roc", "ad"]).optional(),
     codeSeqDigits: z.number().int().min(1).max(6).optional(),
     vatRate: z.number().min(0).max(1).optional(),
-    disciplines: z.array(z.string().trim().min(1).max(40)).max(50).optional(),
+    disciplines: z
+      .array(z.string().trim().min(1).max(40))
+      .min(1, "disciplines_empty")
+      .max(50)
+      .refine((list) => new Set(list).size === list.length, "disciplines_duplicate")
+      .optional(),
     /**
      * W3：四角色的預設分潤趴數（0–100）。2026-10-27 起改稱「新專案起始值」：建案時複製進專案的
      * share_pct_by_role、或專案未設定時的退路；每個專案的實際趴數在專案申請單各自設定。

@@ -98,9 +98,9 @@ describe("舊階段封存後才入帳的尾款", () => {
     expect(of(OLD)).toEqual({ [A]: 10_000, [B]: 4_000 })
   })
 
-  it("封存日當天（台北）入帳算封存前；尾款入帳日在基準日之後 → 都不列", async () => {
+  it("封存日當天入帳、已發批次沒算過 → 列入尾款；入帳日在基準日之後 → 不列", async () => {
     fake.db.project_billings[1].received_on = "2026-05-01"
-    expect((await amounts()).of(OLD)).toEqual({})
+    expect((await amounts()).of(OLD)).toEqual({ [A]: 10_000, [B]: 4_000 })
     fake.db.project_billings[1].received_on = "2026-10-05"
     expect((await amounts()).of(OLD)).toEqual({})
   })

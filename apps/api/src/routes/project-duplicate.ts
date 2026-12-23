@@ -6,7 +6,9 @@ import { todayKey } from "../lib/tz.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { loadProjectScope, resolveBonusEditAccess } from "../services/project-scope.js"
 import { recomputeDraftRunsAfterWrite } from "../services/project-bonus-recompute.js"
-import { estimateProjectBonus } from "../services/bonus-estimate.js"
+import { estimateProjectBonus, loadReplacedUnpaid } from "../services/bonus-estimate.js"
+import { REPLACED_UNPAID_COLUMNS } from "../services/bonus-run-store.js"
+import { columnsExist } from "../lib/schema-compat.js"
 import { isHrRole } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
@@ -98,6 +100,14 @@ export async function unpaidBonusOf(
   return { total: members.reduce((sum, m) => sum + m.unpaidAmount, 0), members }
 }
 
+/** 取代本案的新階段（未刪除）；沒有 → null。 */
+async function liveSuccessorOf(tenantId: string, id: string | null): Promise<{ id: string; code: string | null } | null> {
+  if (!id) return null
+  const { data, error } = await supabaseAdmin.from("projects").select("id, code").eq("tenant_id", tenantId).eq("id", id).is("deleted_at", null).maybeSingle()
+  if (error) throw new Error(`project-duplicate successor: ${error.message}`)
+  return (data as { id: string; code: string | null } | null) ?? null
+}
+
 // ── POST /projects/:id/duplicate ─────────────────────────────────────
 projectDuplicateRouter.post(
   "/projects/:id/duplicate",
@@ -126,6 +136,17 @@ projectDuplicateRouter.post(
         return
       }
       const b = parsed.data
+      // 已有新階段取代（不論目前有沒有取消封存）：再複製一次會出現兩個新階段，同一份餘額算兩次。
+      const successor = await liveSuccessorOf(tenantId, scope.project.replaced_by_project_id ?? null)
+      if (successor) {
+        res.status(409).json({
+          error: "project_already_replaced",
+          replacedByProjectId: successor.id,
+          replacedByCode: successor.code,
+          message: `此專案已由新階段 ${successor.code ?? ""} 取代，請到新階段複製；若新階段建錯了，請先刪除新階段。`,
+        })
+        return
+      }
       const tz = await getTenantTimezone(tenantId)
       // M23：封存原案不再限 HR——有 finance 權限就能複製，也就該能把被取代的原案收起來。
       // `warnings` 保留在回應裡（型別不變，前端不必改），只是現在永遠是空陣列。
@@ -304,6 +325,115 @@ projectDuplicateRouter.get(
         return
       }
       res.status(200).json(await loadDuplicateDefaults(tenantId, scope.project.id))
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ── 舊階段「被取代前沒發的獎金」：查詢（HR／老闆）與決定（只有老闆或 platform_admin） ──
+async function respondReplacedUnpaid(tenantId: string, projectId: string, canDecide: boolean, res: Response): Promise<void> {
+  const ready = await columnsExist("projects", REPLACED_UNPAID_COLUMNS.join(", "))
+  res.status(200).json({ unpaid: await loadReplacedUnpaid(tenantId, projectId), canDecide: canDecide && ready })
+}
+
+projectDuplicateRouter.get(
+  "/projects/:id/replaced-unpaid-bonus",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    try {
+      const scope = await loadProjectScope(tenantId, userId, req.params.id as string)
+      if (!scope.ok) {
+        res.status(scope.status).json({ error: scope.error })
+        return
+      }
+      const bonusEdit = await resolveBonusEditAccess(tenantId, scope.self)
+      if (!bonusEdit.canEdit && !isHrRole(scope.self.role)) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      await respondReplacedUnpaid(tenantId, scope.project.id, bonusEdit.canEdit, res)
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+const replacedUnpaidSchema = z.object({
+  /** null＝取消先前的決定，回到待確認。 */
+  decision: z.enum(["include", "exclude"]).nullable(),
+  /** 畫面上看到的未發合計；與現在不同就擋下，避免對著舊數字決定。 */
+  expectedTotal: z.number().nonnegative(),
+})
+
+projectDuplicateRouter.put(
+  "/projects/:id/replaced-unpaid-bonus",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    const parsed = replacedUnpaidSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const scope = await loadProjectScope(tenantId, userId, req.params.id as string)
+      if (!scope.ok) {
+        res.status(scope.status).json({ error: scope.error })
+        return
+      }
+      const bonusEdit = await resolveBonusEditAccess(tenantId, scope.self)
+      if (bonusEdit.denial) {
+        res.status(bonusEdit.denial.status).json({ error: bonusEdit.denial.error })
+        return
+      }
+      if (!(await columnsExist("projects", REPLACED_UNPAID_COLUMNS.join(", ")))) {
+        res.status(409).json({ error: "migration_required", migration: "0128_replaced_unpaid_bonus" })
+        return
+      }
+      const unpaid = await loadReplacedUnpaid(tenantId, scope.project.id)
+      if (!unpaid) {
+        res.status(409).json({ error: "no_replaced_unpaid_bonus", message: "此專案沒有被取代前未發的獎金。" })
+        return
+      }
+      if (unpaid.total !== parsed.data.expectedTotal) {
+        res.status(409).json({ error: "amount_changed", total: unpaid.total, message: "未發金額已變動，請重新整理後再決定。" })
+        return
+      }
+      const { decision } = parsed.data
+      const patch = {
+        replaced_unpaid_decision: decision,
+        replaced_unpaid_amount: decision === null ? null : unpaid.total,
+        replaced_unpaid_decided_at: decision === null ? null : new Date().toISOString(),
+        replaced_unpaid_decided_by_emp_id: decision === null ? null : scope.self.id,
+      }
+      const { error } = await supabaseAdmin.from("projects").update(patch).eq("tenant_id", tenantId).eq("id", scope.project.id)
+      if (error) throw new Error(`PUT /projects/:id/replaced-unpaid-bonus: ${error.message}`)
+      await writeAuditLog({
+        tenantId,
+        tableName: "projects",
+        recordId: scope.project.id,
+        action: "UPDATE",
+        oldRow: { replaced_unpaid_decision: unpaid.decision },
+        newRow: { ...patch, unpaid_total: unpaid.total, members: unpaid.members.map((m) => ({ employee_id: m.employeeId, amount: m.amount })) },
+        actorEmpId: scope.self.id,
+        context: "PUT /projects/:id/replaced-unpaid-bonus",
+      })
+      await recomputeDraftRunsAfterWrite(tenantId, [scope.project.id], "PUT /projects/:id/replaced-unpaid-bonus")
+      await respondReplacedUnpaid(tenantId, scope.project.id, true, res)
     } catch (err) {
       next(err)
     }
