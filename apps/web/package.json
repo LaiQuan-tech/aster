@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hr/rules": "*",
     "@supabase/auth-js": "^2.108.2",
     "@supabase/storage-js": "^2.108.2",
     "dotenv": "^16",
