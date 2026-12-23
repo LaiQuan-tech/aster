@@ -378,7 +378,7 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     leaveTotal: "請假合計：逐日請假時數加總，依假別分列。",
     otTotal: `加班合計：三欄（${labels.join("／")}）各自加總；總計＝逐日有效加班分鐘（人工覆寫後的值）加總。例假／國定假日選中分段計價時，三欄合計可能小於總計（保底時數不分欄）。`,
     beyondCapTotal: `超額（另行給付）：${capText}`,
-    monthlyAlert: `月累計加班警示：當月延長工時（例假不計；國定假日、特休出勤只計 ${h(regularH)} 小時以外）累計達 ${alertHours.map(h).join("／")} 小時時顯示對應等級（與異常欄的月加班提醒同一組門檻${alertHours.some((t) => t >= 46) ? "；46 小時＝勞基法單月上限" : ""}）。`,
+    monthlyAlert: `月累計加班警示：當月延長工時（例假、國定假日、特休出勤只計 ${h(regularH)} 小時以外；未核准的加班也照實際工時計）累計達 ${alertHours.map(h).join("／")} 小時時顯示對應等級（與異常欄的月加班提醒同一組門檻${alertHours.some((t) => t >= 46) ? "；46 小時＝勞基法單月上限" : ""}）。`,
     otPayTier1: payTierNote(0),
     otPayTier2: payTierNote(1),
     otPayTier3: payTierNote(2),

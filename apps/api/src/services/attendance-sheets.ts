@@ -14,6 +14,7 @@ import {
   overtimeWhenFor,
   overtimeMealDeductionMinutes,
   capCountableMinutes,
+  monthlyOvertimeAlertMinutes,
   normalizeLateDecision,
   undecidedLateWarning,
   type AttendanceDay,
@@ -580,7 +581,7 @@ function fmtHm(minutes: number): string {
  * 一例一休合規（2026-10-17，services/compliance.ts，日級、可填說明，薪資執行前閘門會檢查 error）：
  *   error：seven_day_rule（依日曆連續出勤第 7 天起，含上月尾）、regular_leave_work（例假出勤，
  *   取代該日的 holiday_work）、daily_over_12h（正常＋延長 > 12h，休息日亦同）、monthly_ot_over_46h
- *   （capCountableMinutes 口徑累計跨過 46h 的那一天）；warn：pto_work（特休日出勤，HR 處理特休假單）。
+ *   （monthlyOvertimeAlertMinutes 口徑累計跨過 46h 的那一天）；warn：pto_work（特休日出勤，HR 處理特休假單）。
  *   overtime_over_daily_cap（單日加班上限，預設 4h）只看平日：休息日／例假／國定假日／特休出勤整天都算
  *   加班，不適用平日 4h，改由 daily_over_12h 把關。
  * 月級：monthly_ot_threshold（規則門檻由小到大，第一階 warn、其後 error）、
@@ -617,8 +618,8 @@ export function computeAnomalies(
   // （由版本生效日控制，歷史月份與沒存規則的租戶不判）且 (b) 呼叫端有給 approvedOtDates（生產路徑一定會給；
   // 手工 fixture 沒給＝不知道有沒有核准單）時判斷。
   const otApprovalChecked = preApprovalRequired(ctx.rules) && ctx.approvedOtDates !== undefined
-  // 規則「未核准不計入」（2026-12-24，預設關）：沒有核准加班單、HR 也沒覆寫的日子不算進月累計
-  // （36／40／46 小時提醒、月上限超額），與月表明細（composeLiveView）同一口徑。
+  // 規則「未核准不計入」（2026-12-24，預設關）：沒有核准加班單、HR 也沒覆寫的日子不給付，
+  // 不算進月上限超額（同 composeLiveView）；36／40／46 小時等合規警示不受這個開關影響。
   const excludeUnapproved = resolveOvertimeExcludeUnapproved(ctx.rules) && ctx.approvedOtDates !== undefined
   const sorted = [...days].sort((a, b) => a.work_date.localeCompare(b.work_date))
   // 七休一：「有出勤」＝有工時或有打卡（含上月尾，跨月連續也算）。
@@ -633,7 +634,8 @@ export function computeAnomalies(
   }
   const runs = consecutiveWorkRuns([...(ctx.priorWorkedDates ?? []), ...sorted.filter(attended).map((d) => d.work_date)])
 
-  let totalEffective = 0
+  let totalEffective = 0 // 合規警示用（monthlyOvertimeAlertMinutes）
+  let capTotal = 0 // 月上限超額用（capCountableMinutes）
   for (const day of sorted) {
     const facts = ctx.dayFacts.get(day.work_date) ?? EMPTY_FACTS
     const list: SheetAnomaly[] = []
@@ -647,14 +649,15 @@ export function computeAnomalies(
     const override = day.overtime_minutes_override
     const effective = effectiveOvertime(day)
     const dayRegularMinutes = shiftBasis ? (facts.shiftNetMinutes ?? regularMinutes) : regularMinutes
-    // 算進月上限／月門檻的分鐘（capCountableMinutes：例假 0、國定假日與特休出勤只計 8h 以外）。
+    // 合規警示（36／40／46 小時）：一律用實際延長工時——「未核准不計入」只影響給付，工時事實不變。
+    const alertMinutes = monthlyOvertimeAlertMinutes({ dayType, overtimeMinutes: effective, ptoWork: facts.ptoWork }, regularMinutes)
+    const prevTotalEffective = totalEffective
+    totalEffective += alertMinutes
+    // 月上限超額（計薪拆分，同 allocateBeyondCap）：排除不給付的日子；依日期序，累計跨過上限的那天起，超出的分鐘算在當天。
     const counted = excludeUnapproved && override == null && !approvedOtDates.has(day.work_date) ? 0 : effective
     const countable = capCountableMinutes({ dayType, overtimeMinutes: counted, ptoWork: facts.ptoWork }, regularMinutes)
-    const prevTotalEffective = totalEffective
-    totalEffective += countable
-    // 日期序歸屬：累計跨過上限的那天起，超出的分鐘算在當天（同 allocateBeyondCap）。
-    const beyondCapMinutes =
-      capMinutes > 0 ? Math.min(Math.max(0, totalEffective - capMinutes), countable) : 0
+    capTotal += countable
+    const beyondCapMinutes = capMinutes > 0 ? Math.min(Math.max(0, capTotal - capMinutes), countable) : 0
 
     // ── error ──
     if (facts.unpairedOut > 0) {
@@ -1974,13 +1977,15 @@ export function buildTotals(
     overtimeMonthlyAlert: "none",
     ...(rules ? { otTierLabels: otTierLabels(rules), columnNotes: sheetColumnNotes(rules) } : {}),
   }
-  // 月累計警示（36/40/46）用 capCountableMinutes 口徑（2026-10-17，與月表異常 monthly_ot_threshold／
-  // monthly_ot_over_46h 同口徑）：例假 0、國定假日與特休出勤只計 8h 以外。特休出勤由日異常 pto_work 認。
+  // 月累計警示（36/40/46）用 monthlyOvertimeAlertMinutes 口徑（與月表異常 monthly_ot_threshold／
+  // monthly_ot_over_46h 同口徑）：例假、國定假日、特休出勤只計 8h 以外；未核准不計入的日子照實際分鐘。
+  // 特休出勤由日異常 pto_work 認。
   const regular = Math.round((rules?.payroll.dailyRegularHours ?? 8) * 60)
   let countableTotal = 0
   for (const d of days) {
-    countableTotal += capCountableMinutes(
-      { dayType: d.dayType, overtimeMinutes: Math.max(0, d.overtime.effective), ptoWork: d.anomalies.some((a) => a.code === "pto_work") },
+    const actual = d.overtime.unapprovedExcluded ? d.overtime.computed : d.overtime.effective
+    countableTotal += monthlyOvertimeAlertMinutes(
+      { dayType: d.dayType, overtimeMinutes: Math.max(0, actual), ptoWork: d.anomalies.some((a) => a.code === "pto_work") },
       regular,
     )
     if (d.workedMinutes > 0 || d.wfh) totals.attendanceDays += 1
@@ -2712,13 +2717,13 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
   }
   const alertHours = rules ? resolveOvertimeMonthlyAlertHours(rules) : FALLBACK_MONTHLY_ALERT_HOURS
   const regularMinutes = Math.round((rules?.payroll.dailyRegularHours ?? 8) * 60)
-  // 規則「未核准不計入」（預設關；關著不多查）：合計與警示要和明細一致——已核准／鎖定的看核准快照，其餘照明細同一套排除。
+  // 規則「未核准不計入」（預設關；關著不多查）：合計照明細同一套排除；警示不排除（合規看實際工時）。
   const excludeUnapproved = rules !== null && resolveOvertimeExcludeUnapproved(rules)
   const sheetById = new Map(sheets.map((s) => [s.id, s] as const))
   const unapproved = excludeUnapproved
     ? await loadUnapprovedOvertimeDates(tenantId, filter.period, sheets.filter((s) => !isFrozenStatus(s.status)).map((s) => s.employee_id))
     : null
-  // ot＝加班合計；countable＝算進 36／40／46 小時的分鐘（與 buildTotals 同口徑：例假 0、國定假日與特休出勤只計 8 小時以外）。
+  // ot＝加班合計；countable＝算進 36／40／46 小時的分鐘（與 buildTotals 同口徑：例假、國定假日、特休出勤只計 8 小時以外）。
   const agg = new Map<string, { error: number; warn: number; info: number; ot: number; countable: number }>()
   for (const d of dayPages.flat() as Array<{ sheet_id: string; work_date: string; day_type: string | null; anomalies: SheetAnomaly[] | null; overtime_minutes_computed: number | null; overtime_minutes_override: number | null }>) {
     let a = agg.get(d.sheet_id)
@@ -2729,16 +2734,17 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
     const anomalies = Array.isArray(d.anomalies) ? d.anomalies : []
     for (const an of anomalies) a[an.severity] += 1
     const excluded = d.overtime_minutes_override == null && unapproved?.get(sheetById.get(d.sheet_id)?.employee_id ?? "")?.has(d.work_date)
-    const minutes = excluded ? 0 : (d.overtime_minutes_override ?? d.overtime_minutes_computed ?? 0)
-    a.ot += minutes
-    a.countable += capCountableMinutes(
+    const minutes = d.overtime_minutes_override ?? d.overtime_minutes_computed ?? 0
+    if (!excluded) a.ot += minutes
+    a.countable += monthlyOvertimeAlertMinutes(
       { dayType: asDayType(d.day_type), overtimeMinutes: minutes, ptoWork: anomalies.some((an) => an.code === "pto_work") },
       regularMinutes,
     )
   }
   const items: SheetListItem[] = sheets.map((s) => {
     const a = agg.get(s.id) ?? { error: 0, warn: 0, info: 0, ot: 0, countable: 0 }
-    const frozenTotals = excludeUnapproved && isFrozenStatus(s.status) ? s.snapshot?.totals : undefined
+    // 已核准／鎖定：明細看核准快照，列表也看同一份。
+    const frozenTotals = isFrozenStatus(s.status) ? s.snapshot?.totals : undefined
     const count = { error: a.error, warn: a.warn, info: a.info }
     for (const m of Array.isArray(s.month_anomalies) ? s.month_anomalies : []) count[m.severity] += 1
     const info = empInfo.get(s.employee_id)

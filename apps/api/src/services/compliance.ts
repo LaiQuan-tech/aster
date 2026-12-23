@@ -10,8 +10,8 @@ import { dayFlagsOf } from "./day-flags.js"
  *   regular_leave_work  勞基法第 40 條：例假僅限天災、事變或突發事件才可出勤，須加發一日工資並事後補假。
  *   pto_work            特休日（已核准整天特休）又有出勤：計薪同國定假日，特休假單要 HR 處理。
  *   daily_over_12h      勞基法第 32 條：一日正常工時＋延長工時不得超過 12 小時（休息日亦同）。
- *   monthly_ot_over_46h 勞基法第 32 條：一個月延長工時不得超過 46 小時（@hr/rules capCountableMinutes 口徑：
- *                       平日加班／休息日全計、國定假日與特休出勤只計 8h 以外、例假不計）。
+ *   monthly_ot_over_46h 勞基法第 32 條：一個月延長工時不得超過 46 小時（@hr/rules monthlyOvertimeAlertMinutes 口徑：
+ *                       平日加班／休息日全計、例假、國定假日與特休出勤只計 8h 以外）。
  */
 
 /** 連續出勤上限（天）：第 7 天起違反「七休一」。 */
@@ -133,7 +133,7 @@ function asDayTypeLoose(v: string | null | undefined): DayType {
  * 月上限要看當月 1 號起），只回報落在 [from, to] 的發現：
  *   • seven_day_rule：連續出勤（attendedDay：有工時或有打卡）超過 6 天、且這段連續延伸進 [from, to]。
  *   • regular_leave_work／pto_work／daily_over_12h：[from, to] 內每一天一筆。
- *   • monthly_ot_over_46h：與 [from, to] 相交的月份，capCountableMinutes 口徑累計 > 46h。
+ *   • monthly_ot_over_46h：與 [from, to] 相交的月份，monthlyOvertimeAlertMinutes 口徑累計 > 46h。
  * 月上限的「延長工時」用 attendance_days.overtime_minutes（結算值，月表人工覆寫不在這裡）。
  */
 export function complianceFindings(
