@@ -20,12 +20,20 @@
   },
   "crons": [
     {
-      "path": "/internal/cron/law-watch",
-      "schedule": "0,10,20,30,40 22 * * *"
+      "path": "/internal/cron/law-watch?slot=1",
+      "schedule": "0 22 * * *"
     },
     {
-      "path": "/internal/cron/punch-reminders",
-      "schedule": "*/15 0-15 * * *"
+      "path": "/internal/cron/law-watch?slot=2",
+      "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/internal/cron/law-watch?slot=3",
+      "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/internal/cron/law-watch?slot=4",
+      "schedule": "0 1 * * *"
     }
   ],
   "headers": [

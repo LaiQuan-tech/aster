@@ -770,7 +770,10 @@ describe("端點", () => {
 
   it("vercel.json 的 cron 指到這支端點", () => {
     const cfg = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")) as { crons: Array<{ path: string; schedule: string }> }
-    expect(cfg.crons).toContainEqual({ path: "/internal/cron/law-watch", schedule: "0,10,20,30,40 22 * * *" })
+    const slots = cfg.crons.filter((c) => c.path.startsWith("/internal/cron/law-watch"))
+    expect(slots.length).toBeGreaterThanOrEqual(2) // 一批跑不完，下一批接著跑
+    // Vercel 免費方案：每個排程一天只能一次，否則整個部署會失敗。
+    for (const c of cfg.crons) expect(c.schedule).toMatch(/^\d+ \d+ \* \* \*$/)
   })
 })
 
