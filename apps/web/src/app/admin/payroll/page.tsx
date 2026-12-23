@@ -199,6 +199,9 @@ export default function PayrollMonthPage() {
       const insuredReview =
         (result as { insuredSalaryReview?: Array<{ employeeId: string; total: number; laborInsuredSalary: number | null }> })
           .insuredSalaryReview ?? [];
+      // 投保薪資沒填、又算不出投保基數的人；法定數值待公告／尚未內建該年度的提醒（2026-12-24）。
+      const missingInsured = (result as { missingInsuredSalary?: string[] }).missingInsuredSalary ?? [];
+      const statutoryWarnings = (result as { statutoryWarnings?: string[] }).statutoryWarnings ?? [];
       setRunMsg({
         ok: true,
         text:
@@ -208,6 +211,10 @@ export default function PayrollMonthPage() {
           (missingPension.length > 0
             ? `；算不出勞退提繳工資（雇主提撥與自提為 0，請到員工內頁的「薪資」分頁手填）：${missingPension.map((id) => empName(id)).join("、")}`
             : "") +
+          (missingInsured.length > 0
+            ? `；算不出勞健保投保薪資（本期沒扣，請到員工內頁的「薪資」分頁填投保薪資或約定每週工時）：${missingInsured.map((id) => empName(id)).join("、")}`
+            : "") +
+          (statutoryWarnings.length > 0 ? `；勞健保法定數值：${statutoryWarnings.join("；")}` : "") +
           (insuredReview.length > 0
             ? `；請確認投保級距（底薪＋計入投保的固定津貼高於勞保級距）：${insuredReview
                 .map((r) => `${empName(r.employeeId)} ${r.total.toLocaleString("zh-TW")}／級距 ${r.laborInsuredSalary == null ? "未設定" : r.laborInsuredSalary.toLocaleString("zh-TW")}`)

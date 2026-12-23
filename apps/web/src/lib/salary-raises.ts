@@ -48,6 +48,9 @@ export interface SalaryRaiseHints {
   pensionManual: number | null;
   /** 新本薪對應的建議勞退月提繳工資（分級表）。 */
   suggestedPensionWage: number | null;
+  /** 新本薪對應的法定投保級距；算不出來＝null，舊 API 沒有。 */
+  suggestedLaborInsured?: number | null;
+  suggestedHealthInsured?: number | null;
 }
 
 /** 「調薪完成」表單的勞退預設值：原本手填、這筆沒填新值 → 帶入新本薪的建議級距（純函式）。 */
@@ -135,7 +138,7 @@ export function buildRaiseBody(
   };
 }
 
-/** 「調薪完成」表單 → API body（純函式）。勞保／健保必填。 */
+/** 「調薪完成」表單 → API body（純函式）。勞保／健保必填（0＝不在本公司投保）。 */
 export function buildCompleteBody(
   form: { completedPeriod: string; labor: string; health: string; pension: string },
 ): { ok: true; body: CompleteRaiseBody } | { ok: false; error: string } {
@@ -143,8 +146,8 @@ export function buildCompleteBody(
   const labor = money(form.labor);
   const health = money(form.health);
   const pension = money(form.pension);
-  if (labor === null || Number.isNaN(labor) || !Number.isInteger(labor) || labor <= 0) return { ok: false, error: "請填新勞保投保薪資（整數元）" };
-  if (health === null || Number.isNaN(health) || !Number.isInteger(health) || health <= 0) return { ok: false, error: "請填新健保投保金額（整數元）" };
+  if (labor === null || Number.isNaN(labor) || !Number.isInteger(labor) || labor < 0) return { ok: false, error: "請填新勞保投保薪資（整數元）" };
+  if (health === null || Number.isNaN(health) || !Number.isInteger(health) || health < 0) return { ok: false, error: "請填新健保投保金額（整數元）" };
   if (pension !== null && (Number.isNaN(pension) || !Number.isInteger(pension) || pension <= 0 || pension > 150_000))
     return { ok: false, error: "新勞退月提繳工資須為 1–150,000 的整數元" };
   return {

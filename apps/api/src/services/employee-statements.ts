@@ -1,4 +1,11 @@
-import { nhiEmployeePremium, resolveOvertimeMealBreak, resolvePayDate, type OvertimeSegment, type RuleConfig } from "@hr/rules"
+import {
+  employeePremiums,
+  nhiEmployeePremium,
+  resolveOvertimeMealBreak,
+  resolvePayDate,
+  type OvertimeSegment,
+  type RuleConfig,
+} from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { moneyFromPreview, salaryRaiseOf } from "../lib/statements/preview-money.js"
 import { logger } from "../lib/logger.js"
@@ -28,6 +35,7 @@ import { PeriodClosedError, isPeriodClosed } from "./period-lock.js"
 import { buildPayrollInputs, loadRuleConfigFor } from "./payroll-inputs.js"
 import { paysViaMonthlyPayroll } from "./payroll-claims.js"
 import { loadInsuredAdjustmentsForStatement } from "./salary-history.js"
+import { insuredSalariesOf } from "./insured-salary.js"
 import { loadEmployeeFeatures, rulesForEmployee } from "./employee-features.js"
 
 /**
@@ -284,13 +292,16 @@ async function loadPayslipMoney(
   return moneyFromBreakdown(row.breakdown ?? {}, row.status ?? null)
 }
 
-/** 目前投保金額×目前眷屬數的員工自付健保費（與引擎同一支 nhiEmployeePremium）；算不出來＝null。 */
+/** 目前投保金額×目前眷屬數的員工自付健保費（與引擎同一支）；算不出來＝null。 */
 function liveHealthInsuranceOf(inputs: Awaited<ReturnType<typeof buildPayrollInputs>>): number | null {
   const ins = inputs.rules.insurance
-  const insured = inputs.salary?.healthInsuredSalary
   if (!ins || !inputs.salary) return null
+  const dependents = inputs.salary.nhiDependents ?? 0
+  const statutory = insuredSalariesOf(inputs.rules, inputs.salary, inputs.fixedAllowances)
+  if (statutory) return employeePremiums(statutory.insured, statutory.version, dependents).health
+  const insured = inputs.salary.healthInsuredSalary
   if (!insured) return 0
-  return nhiEmployeePremium(insured, inputs.salary.nhiDependents ?? 0, ins.health.rate, ins.health.employeeShare)
+  return nhiEmployeePremium(insured, dependents, ins.health.rate, ins.health.employeeShare)
 }
 
 /**
@@ -310,7 +321,7 @@ export function healthMismatchOf(data: StatementData, canSeeMoney: boolean): { s
 async function loadSalaryInfo(tenantId: string, employeeId: string, period: string): Promise<StatementSalaryInfo | null> {
   const inputs = await buildPayrollInputs(tenantId, employeeId, period)
   if (!inputs.salaryRow) return null
-  const insured = inputs.salaryRow.labor_insured_salary
+  const insured = insuredSalariesOf(inputs.rules, inputs.salary, inputs.fixedAllowances)?.insured.labor ?? inputs.salaryRow.labor_insured_salary
   return {
     laborInsuredSalary: insured != null && Number(insured) > 0 ? Number(insured) : null,
     nhiDependents: inputs.salary?.nhiDependents ?? null,

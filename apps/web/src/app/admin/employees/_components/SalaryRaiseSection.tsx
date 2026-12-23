@@ -94,8 +94,8 @@ export function SalaryRaiseSection({
     const now = todayDateKey().slice(0, 7);
     setDoneForm({
       completedPeriod: now < pending.startPeriod ? pending.startPeriod : now,
-      labor: pending.newLaborInsuredSalary != null ? String(pending.newLaborInsuredSalary) : "",
-      health: pending.newHealthInsuredSalary != null ? String(pending.newHealthInsuredSalary) : "",
+      labor: String(pending.newLaborInsuredSalary ?? data?.hints?.suggestedLaborInsured ?? ""),
+      health: String(pending.newHealthInsuredSalary ?? data?.hints?.suggestedHealthInsured ?? ""),
       pension: defaultCompletePension(pending.newPensionWage, data?.hints).value,
     });
     setPensionSuggested(defaultCompletePension(pending.newPensionWage, data?.hints).suggested);
@@ -258,11 +258,11 @@ export function SalaryRaiseSection({
               <input type="month" className={inputCls} max={todayDateKey().slice(0, 7)} value={doneForm.completedPeriod} onChange={(e) => setDoneForm({ ...doneForm, completedPeriod: e.target.value })} />
             </div>
             <div>
-              <label className={labelCls}>新勞保投保薪資</label>
+              <label className={labelCls}>新勞保投保薪資（預設依法定級距；0＝不在本公司投保）</label>
               <MoneyInput className={inputCls} value={doneForm.labor} onValueChange={(v) => setDoneForm({ ...doneForm, labor: v })} />
             </div>
             <div>
-              <label className={labelCls}>新健保投保金額</label>
+              <label className={labelCls}>新健保投保金額（預設依法定級距；0＝不在本公司投保）</label>
               <MoneyInput className={inputCls} value={doneForm.health} onValueChange={(v) => setDoneForm({ ...doneForm, health: v })} />
             </div>
             <div>

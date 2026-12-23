@@ -23,6 +23,8 @@ describe("buildRaiseBody", () => {
 describe("buildCompleteBody", () => {
   it("勞保／健保必填；勞退留空不帶", () => {
     expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "", health: "48200", pension: "" }).ok).toBe(false);
+    expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "-1", health: "48200", pension: "" }).ok).toBe(false);
+    expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "0", health: "0", pension: "" })).toMatchObject({ ok: true, body: { laborInsuredSalary: 0, healthInsuredSalary: 0 } });
     expect(buildCompleteBody({ completedPeriod: "2030-7", labor: "48200", health: "48200", pension: "" }).ok).toBe(false);
     expect(buildCompleteBody({ completedPeriod: "2030-07", labor: "48,200", health: "48200", pension: "" })).toEqual({
       ok: true,

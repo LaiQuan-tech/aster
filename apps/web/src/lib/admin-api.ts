@@ -132,7 +132,7 @@ export interface Employee {
   /** 個人預設班別（2026-10-13，migration 0068；null＝依公司規則／彈性上班；舊 API 沒有這欄）。 */
   default_shift_id?: string | null;
   /** 個人功能開關（wfhPunch＝允許在家上班打卡、noNightPremium＝不計夜間加給）；舊 API 沒有這欄。 */
-  features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean } | null;
+  features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean; employmentInsuranceExempt?: boolean } | null;
   /** 所屬公司（2026-10-25，migration 0072；null＝未指派；舊 API／DB 未套時沒有或是 null）。 */
   company_id?: string | null;
   /** 所屬公司名稱（後端依名冊帶出；未指派 null）。 */
@@ -208,7 +208,7 @@ export function updateEmployee(
     /** 個人預設班別（null＝依公司規則）；DB 未套 0068 → 409 schema_not_ready。 */
     defaultShiftId?: string | null;
     /** 個人功能開關（合併寫入，只改帶來的鍵）。 */
-    features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean };
+    features?: { wfhPunch?: boolean; noNightPremium?: boolean; employerPaysInsurance?: boolean; employmentInsuranceExempt?: boolean };
     /** 所屬公司（null＝未指派）；DB 未套 0072 → 409 schema_not_ready；別租戶 400 invalid_company；新選停用公司 400 company_inactive。 */
     companyId?: string | null;
   },
@@ -1387,14 +1387,11 @@ export function putSalaryStructure(
     id: string;
     /** 這次存檔寫了哪些歷程紀錄（沒變＝沒有這個欄位）；warnings＝紀錄寫入失敗或資料表未套用。 */
     history?: { salaryAdjustmentId: string | null; insuredChangeId: string | null; warnings: string[] };
-    /**
-     * 勞健保級距自動選的結果（API routes/salary.ts 的 InsuredSuggestion）；只有這次 PUT
-     * 真的自動選了才回，沒有級距表時 labor／health 會是 null。
-     */
+    /** 投保欄位留空（自動）時，目前依法定級距會用的投保薪資；兩欄都有申報值、或算不出基數就沒有。 */
     insuredSuggested?: {
       base: number;
-      labor: number | null;
-      health: number | null;
+      labor: number;
+      health: number;
       effectiveFrom: string;
     } | null;
   }>(`/salary/${employeeId}`, {
@@ -1885,6 +1882,17 @@ export function invalidateRuleConfigVersions() {
 }
 
 /**
+ * 拿掉由系統依法規帶入的部分（勞健保費率與級距、勞退分級表）：API 讀出來的規則含這些，但不屬於公司設定，
+ * 畫面不給改、存檔也不送（2026-12-24）。純函式。
+ */
+export function withoutStatutoryRules<T extends object>(config: T): T {
+  const { insurance: _insurance, pension, ...rest } = config as Record<string, unknown>;
+  if (!pension || typeof pension !== "object") return rest as T;
+  const { wageBrackets: _brackets, ...keep } = pension as Record<string, unknown>;
+  return (Object.keys(keep).length > 0 ? { ...rest, pension: keep } : rest) as T;
+}
+
+/**
  * opts.effectiveFrom："now" = 立即生效（今天）、undefined/不傳 = 後端預設下個月1號、
  * "YYYY-MM-DD" = 指定生效日。
  * 不傳 opts 時序列化結果跟改動前完全一樣（JSON.stringify 會省略值為 undefined 的欄位），
@@ -1895,7 +1903,7 @@ export async function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?
   try {
     return await apiFetch<{ id: string; version: number; effectiveFrom: string }>("/rule-config", {
       method: "PUT",
-      body: JSON.stringify({ ...config, effectiveFrom: opts?.effectiveFrom }),
+      body: JSON.stringify({ ...withoutStatutoryRules(config), effectiveFrom: opts?.effectiveFrom }),
     });
   } finally {
     // 不論成敗都清（失敗也可能其實已寫入），下次出勤統計表重抓版本清單。

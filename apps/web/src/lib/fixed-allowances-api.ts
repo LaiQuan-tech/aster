@@ -41,6 +41,9 @@ export interface FixedAllowance {
 export interface PensionSummary {
   /** 依本月分級表自動算的月提繳工資（本薪＋計入投保津貼）；算不出來＝null。 */
   autoWage: number | null;
+  /** 投保薪資留空時本月依法定級距會用的勞保／健保投保薪資；算不出來＝null，舊版 API 沒有。 */
+  autoLaborInsured?: number | null;
+  autoHealthInsured?: number | null;
   levelsEffectiveFrom: string;
   /** 本月適用分級表的全部級距（由小到大）；舊版 API 沒有。 */
   levels?: number[];
@@ -217,7 +220,7 @@ export function insuredHintText(baseSalary: string, laborGrade: string, insurabl
   const head = `固定津貼 ＋ 底薪合計（供參考）：底薪 ${fmt(baseNum)} ＋ 計入投保的固定津貼 ${fmt(insurableTotal)} ＝ ${fmt(total)}`;
   const labor = Number(laborGrade);
   if (laborGrade.trim() === "" || !Number.isFinite(labor) || labor <= 0) {
-    return `${head}。尚未設定勞保投保級距，請依合計選級距。`;
+    return labor === 0 && laborGrade.trim() !== "" ? `${head}。已設定不在本公司投保勞保。` : `${head}。勞保投保薪資留空，依此合計自動對法定級距。`;
   }
   if (total > labor) {
     return `${head}，高於目前勞保投保級距 ${fmt(labor)}。系統不會自動調整級距，請確認是否需要調整投保薪資。`;
@@ -313,15 +316,6 @@ export function parseMealTaxFree(input: string): { ok: true; value: number | nul
   const v = Number(raw);
   if (v > 100000) return { ok: false, error: "伙食費免稅額超出範圍" };
   return { ok: true, value: v };
-}
-
-/** 分級表文字（逗號／空白分隔）→ 由小到大的正整數陣列；有非數字回錯誤。 */
-export function parsePensionLevels(input: string): { ok: true; levels: number[] } | { ok: false; error: string } {
-  const tokens = input.split(/[\s,，、]+/).map((t) => t.trim()).filter(Boolean);
-  if (tokens.length === 0) return { ok: false, error: "分級表至少要有一個級距" };
-  const nums = tokens.map((t) => Number(t.replace(/元$/, "")));
-  if (nums.some((n) => !Number.isInteger(n) || n <= 0)) return { ok: false, error: "分級表只能填正整數（元）" };
-  return { ok: true, levels: [...new Set(nums)].sort((a, b) => a - b) };
 }
 
 /** 勞退月提繳工資欄位下方的說明（自動值、手填值、與分級表版本）。 */

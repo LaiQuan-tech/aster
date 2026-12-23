@@ -795,6 +795,15 @@ export default function EmployeeDetailPage() {
                 onChange={(checked) => set("employerPaysInsurance", checked)}
               />
             )}
+            {canGrantFinancials && viewer?.id !== employee.id && (
+              <Toggle
+                id="emp-employment-insurance-exempt"
+                label="不適用就業保險"
+                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、已領老年給付、年滿 65 歲（2027 年起不再看年齡）、一般外籍移工。"
+                checked={form.employmentInsuranceExempt}
+                onChange={(checked) => set("employmentInsuranceExempt", checked)}
+              />
+            )}
             {canGrantFinancials && form.role === "hr_admin" && (
               <Toggle
                 id="emp-group-financials"

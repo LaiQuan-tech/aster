@@ -5,6 +5,7 @@
  * `Date` objects or ISO-8601 strings; the engines normalise on the way in.
  */
 
+import type { InsuredSalaries } from "./insured-salary.js";
 import type { FlexWindow, OvertimeWhen } from "./rules-schema.js";
 
 /** A single in/out punch pair for one working day. */
@@ -215,9 +216,9 @@ export interface SalaryStructure {
   baseSalary?: number;
   dailyWage?: number;
   hourlyWage?: number;
-  /** 勞保投保薪資 (已套級距的金額);未提供則不計勞保自付額。 */
+  /** 勞保投保薪資。法定規則 (2026-01 起):未提供 = 依投保基數自動對級距、0 = 不在本公司投保;舊規則:未提供 = 不計。見 insured-salary。 */
   laborInsuredSalary?: number;
-  /** 健保投保金額;未提供則不計健保自付額。 */
+  /** 健保投保金額;未提供／0 的意思同勞保。 */
   healthInsuredSalary?: number;
   /** 健保眷屬人數 (本人不計);健保自付額 = 費率 × 自付比例 × (1 + 眷屬數)。 */
   nhiDependents?: number;
@@ -233,6 +234,8 @@ export interface SalaryStructure {
    * 照算自付額但不從實發扣 (laborInsurance／healthInsurance = 0),金額改記在 insuranceBorneByEmployer。
    */
   employerPaysInsurance?: boolean;
+  /** 不適用就業保險 (個人開關 employees.features.employmentInsuranceExempt;例:雇主、已領老年給付):只扣勞保普通事故。 */
+  employmentInsuranceExempt?: boolean;
   /** 是否適用勞退新制;預設 true。false (例:無永久居留的外籍員工) → 雇主提撥與勞工自提都為 0。 */
   pensionNewSystem?: boolean;
   /** 本期預支金額 (扣項)。 */
@@ -408,7 +411,14 @@ export interface PayslipBreakdown {
   overtimeSegments: OvertimeSegment[];
   /** 勞健保自付額由公司負擔的金額 (SalaryStructure.employerPaysInsurance;只有開了才帶)。 */
   insuranceBorneByEmployer?: number;
-  /** 勞保自付額 (正值)。 */
+  /**
+   * 法定勞健保的計算依據 (2026-12-24;薪資月份 2026-01 起才帶):採用版本、投保薪資與來源、勞保／就保各自的自付額。
+   * 勞健保自付額由公司負擔時仍帶原始金額 (實扣看 laborInsurance／healthInsurance)。
+   */
+  insuredSalary?: InsuredSalaries & { effectiveFrom: string; laborOrdinaryPremium: number; employmentPremium: number };
+  /** 投保薪資沒填、又算不出投保基數 → 勞保或健保沒扣,要 HR 補資料。沒有就不帶。 */
+  insuredSalaryMissing?: true;
+  /** 勞保自付額 (正值;含就保)。 */
   laborInsurance: number;
   /** 健保自付額 (正值)。 */
   healthInsurance: number;

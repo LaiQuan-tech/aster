@@ -13,6 +13,7 @@ import { employeesHavePersonalSettings } from "./employee-shifts.js"
  *                        兩者的解讀見 services/day-type.ts（2026-10-17 一例一休）。
  *   seeGroupFinancials   可看集團財務（2026-10-26；只對 hr_admin 有效、只有老闆／platform_admin 能改）。
  *   overtimeMinimumMinutes 個人加班最低門檻（分鐘；取代規則 overtime.rounding.minimumMinutes，見 rulesForEmployee）。
+ *   employmentInsuranceExempt 不適用就業保險（2026-12-24；例：雇主、已領老年給付）：勞保費只算普通事故、不算就保。
  *   earlyMorningDouble   凌晨 00:00–06:00 全額 ×2、取代加班倍率（2026-12-11，預設關；見 applyNightPolicy）。
  * 未知鍵原樣保留（PATCH 是合併寫入），讀取時只吐出已知鍵。
  */
@@ -30,6 +31,8 @@ export interface EmployeeFeatures {
   seeGroupFinancials?: boolean
   /** 勞健保自付額由公司負擔（2026-12-11；薪資列顯示 0、備註「勞健保自付額由公司負擔 N 元」）。 */
   employerPaysInsurance?: boolean
+  /** 不適用就業保險（2026-12-24）：勞保費不含就保 1%。 */
+  employmentInsuranceExempt?: boolean
   /**
    * 凌晨加班至少 2 倍（2026-12-11 業主 Excel，預設關＝跟以前一樣；驗收 B2：業主未回覆前取最安全的「取高者」）。
    * 結算時用實際打卡段算出「加班那一段」（從下班往前推當天加班分鐘、扣掉休息）與 00–06 的交集，
@@ -60,6 +63,7 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
     seeGroupFinancials: obj.seeGroupFinancials === true,
     // 只有開了才帶鍵（沒開＝跟以前一樣的形狀，不影響既有 API 回應）。
     ...(obj.employerPaysInsurance === true ? { employerPaysInsurance: true } : {}),
+    ...(obj.employmentInsuranceExempt === true ? { employmentInsuranceExempt: true } : {}),
     ...(obj.earlyMorningDouble === true ? { earlyMorningDouble: true } : {}),
     ...(asMinimumMinutes(obj.overtimeMinimumMinutes) != null ? { overtimeMinimumMinutes: asMinimumMinutes(obj.overtimeMinimumMinutes) } : {}),
   }
@@ -67,7 +71,7 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
 
 /** 員工有沒有任何一個非預設的個人設定（loadEmployeeFeaturesMap 只收這些人）。純函式。 */
 export function hasAnyEmployeeFeature(f: EmployeeFeatures): boolean {
-  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.earlyMorningDouble === true || f.overtimeMinimumMinutes != null
+  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.employmentInsuranceExempt === true || f.earlyMorningDouble === true || f.overtimeMinimumMinutes != null
 }
 
 /** 個人加班最低門檻：0–480 的整數分鐘；其他（null、字串、小數、負數）→ null（照公司規則）。純函式。 */
@@ -86,9 +90,14 @@ export function rulesForEmployee(features: EmployeeFeatures | null | undefined, 
   return { ...rules, overtime: { ...rules.overtime, rounding: { ...rounding, minimumMinutes: min } } }
 }
 
-/** 薪資結構套個人開關（純函式）：employerPaysInsurance → 引擎照算勞健保自付額但不扣。其他原樣。 */
+/** 薪資結構套個人開關（純函式）：employerPaysInsurance → 引擎照算勞健保自付額但不扣；employmentInsuranceExempt → 不算就保。其他原樣。 */
 export function applyEmployeeSalaryPolicy<S extends object>(features: EmployeeFeatures | null | undefined, salary: S): S {
-  return features?.employerPaysInsurance ? { ...salary, employerPaysInsurance: true } : salary
+  if (!features?.employerPaysInsurance && !features?.employmentInsuranceExempt) return salary
+  return {
+    ...salary,
+    ...(features.employerPaysInsurance ? { employerPaysInsurance: true } : {}),
+    ...(features.employmentInsuranceExempt ? { employmentInsuranceExempt: true } : {}),
+  }
 }
 
 export { EARLY_MORNING_MULTIPLIER, earlyMorningDoubledMinutes } from "./early-morning.js"

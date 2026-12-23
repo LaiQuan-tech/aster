@@ -18,6 +18,7 @@ import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { todayKey } from "../lib/tz.js"
 import { writeAuditLog } from "../services/audit.js"
 import { loadRuleConfigFor, salarySelectCols, toSalaryStructure, type SalaryRow } from "../services/payroll-inputs.js"
+import { insuredSalariesOf } from "../services/insured-salary.js"
 import {
   fixedAllowanceSelectCols,
   OVERTIME_BASE_COL,
@@ -158,6 +159,8 @@ async function pensionSummary(tenantId: string, employeeId: string, period: stri
     // 時薪／日薪制的自動值要看當月本俸（執行薪資時才知道），這裡算不出來就回 null，畫面說明「依當月本俸自動算」。
     const auto = resolvePensionWage({ ...structure, pensionWage: undefined }, active, rules, period)
     const levels = resolvePensionWageLevels(rules, `${period}-01`)
+    // 投保薪資留空時本月會用的法定級距（與薪資引擎同一支）；算不出基數 → null。
+    const insured = insuredSalariesOf(rules, { ...structure, laborInsuredSalary: undefined, healthInsuredSalary: undefined }, active)?.insured
     let nationality: string | null = null
     const prof = await supabaseAdmin
       .from("employee_profiles")
@@ -169,6 +172,8 @@ async function pensionSummary(tenantId: string, employeeId: string, period: stri
     const foreign = !!nationality && !FOREIGN_HINT_RE.test(nationality.trim())
     return {
       autoWage: auto?.wage ?? null,
+      autoLaborInsured: insured && insured.base !== null ? insured.labor : null,
+      autoHealthInsured: insured && insured.base !== null ? insured.health : null,
       levelsEffectiveFrom: levels.effectiveFrom,
       // 分級表全部級距：畫面判斷手填值「不在分級表級距上」用（非級距值允許，只提醒）。
       levels: levels.levels,

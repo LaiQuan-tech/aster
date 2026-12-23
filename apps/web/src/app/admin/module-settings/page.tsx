@@ -9,6 +9,7 @@ import {
   getRuleConfig,
   saveRuleConfig,
   saveTenantSettings,
+  withoutStatutoryRules,
   type LeaveType,
   type RuleConfig,
   type RuleConfigResponse,
@@ -24,7 +25,6 @@ import {
   isDefaultRuleVersion,
   ruleVersionLabel,
   type AnnualLeaveBasis,
-  type InsuranceBracketSet,
   type OvertimeBasis,
   type OvertimeBeyondCap,
   type FixedHolidayPay,
@@ -32,8 +32,9 @@ import {
   type RuleConfigExt,
   type RuleConfigVersionFull,
 } from "@/lib/rule-config-api";
-import { parseEmployerRatePct, parseMealTaxFree, parsePensionLevels } from "@/lib/fixed-allowances-api";
+import { parseEmployerRatePct, parseMealTaxFree } from "@/lib/fixed-allowances-api";
 import { RuleConfigDiff } from "@/components/RuleConfigDiff";
+import { StatutoryInsuranceCard } from "./StatutoryInsuranceCard";
 import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
 
 /**
@@ -299,104 +300,16 @@ function hydrateAnnualLeaveForm(config: RuleConfig): AnnualLeaveForm {
   };
 }
 
-/* --------------------------------------------- 勞健保費率（C5，工讀生時薪制配套） --- */
-/**
- * config.insurance 在 admin-api.ts 維持 `insurance?: unknown`（該檔本次只動
- * salary 區段，不動 RuleConfig 型別區），形狀在這裡自行 narrow。
- *
- * 留白（任一欄位空白）＝不計勞健保——payroll-engine 的判斷是
- * `ins && salary.laborInsuredSalary ? ... : 0`，沒有 insurance 整段就是 0,
- * 這跟「費率填 0」意義不同（後者仍會走保費公式，只是算出 0 元；前者是
- * 完全不進這條計算路徑）。所以表單用「四個欄位是否都有值」決定要不要送出
- * 整段 insurance，而不是把空白存成數字 0。
- */
-interface InsuranceRatePair {
-  rate: string;
-  employeeShare: string;
-}
-
-/**
- * 投保級距表（M12，2026-09-23）：一組級距含生效日，勞保／健保各一串由小到大的
- * 投保薪資。HR 設定薪資沒帶投保薪資時，API 自動選「≥ 基數的最小級距」。
- * 表單用字串收，存檔時才切成數字（逗號／空白／換行都當分隔）。
- */
-interface BracketSetForm {
-  effectiveFrom: string;
-  labor: string;
-  health: string;
-}
-
-interface InsuranceParamsForm {
-  labor: InsuranceRatePair;
-  health: InsuranceRatePair;
-  brackets: BracketSetForm[];
-}
-
-const DEFAULT_INSURANCE_FORM: InsuranceParamsForm = {
-  labor: { rate: "", employeeShare: "" },
-  health: { rate: "", employeeShare: "" },
-  brackets: [],
-};
-
-/** "28590, 28800 30300" → [28590, 28800, 30300]（由小到大，去掉非數字）。 */
-function parseBracketList(input: string): number[] {
-  return input
-    .split(/[\s,、]+/)
-    .map((v) => Number(v.replace(/[^0-9.]/g, "")))
-    .filter((v) => Number.isFinite(v) && v > 0)
-    .sort((a, b) => a - b);
-}
-
 /** config.allowance.mealTaxFreeMonthly → 表單字串；沒設定回空白（＝預設 3,000）。 */
 function mealTaxFreeOf(config: unknown): string {
   const v = (config as { allowance?: { mealTaxFreeMonthly?: unknown } } | null)?.allowance?.mealTaxFreeMonthly;
   return typeof v === "number" && Number.isFinite(v) ? String(v) : "";
 }
 
-/** config.pension.wageBrackets → 表單列（levels 以逗號串起來）；沒設定＝[]（＝系統內建 115 年版）。 */
-function pensionBracketsOf(config: unknown): Array<{ effectiveFrom: string; levels: string }> {
-  const list = (config as { pension?: { wageBrackets?: unknown } } | null)?.pension?.wageBrackets;
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((b): b is { effectiveFrom: string; levels: number[] } => !!b && typeof b === "object" && typeof (b as { effectiveFrom?: unknown }).effectiveFrom === "string" && Array.isArray((b as { levels?: unknown }).levels))
-    .map((b) => ({ effectiveFrom: b.effectiveFrom, levels: b.levels.join(", ") }));
-}
-
 /** config.pension.employerRate（比例）→ 表單「%」字串；沒設定回空白（＝預設 6%）。 */
 function employerRatePctOf(config: unknown): string {
   const rate = (config as { pension?: { employerRate?: unknown } } | null)?.pension?.employerRate;
   return typeof rate === "number" && Number.isFinite(rate) ? String(Math.round(rate * 10000) / 100) : "";
-}
-
-/** 由目前 config.insurance（unknown）安全解析表單初值；形狀不對或缺省一律回退成空白（=未設定）。 */
-function hydrateInsuranceForm(insurance: unknown): InsuranceParamsForm {
-  if (!insurance || typeof insurance !== "object") return DEFAULT_INSURANCE_FORM;
-  const ins = insurance as {
-    labor?: { rate?: unknown; employeeShare?: unknown };
-    health?: { rate?: unknown; employeeShare?: unknown };
-    brackets?: unknown;
-  };
-  const toStr = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? String(v) : "");
-  const nums = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => typeof n === "number").join(", ") : "");
-  const brackets = Array.isArray(ins.brackets)
-    ? (ins.brackets as Array<{ effectiveFrom?: unknown; labor?: unknown; health?: unknown }>)
-        .map((b) => ({
-          effectiveFrom: typeof b.effectiveFrom === "string" ? b.effectiveFrom : "",
-          labor: nums(b.labor),
-          health: nums(b.health),
-        }))
-        .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
-    : [];
-  // 沒設定 → 預帶法定值（勞保 12.5%／員工 20%、健保 5.17%／員工 30%；2026-12-11 業主），按儲存才生效。
-  return {
-    labor: ins.labor
-      ? { rate: toStr(ins.labor.rate), employeeShare: toStr(ins.labor.employeeShare) }
-      : { rate: "0.125", employeeShare: "0.2" },
-    health: ins.health
-      ? { rate: toStr(ins.health.rate), employeeShare: toStr(ins.health.employeeShare) }
-      : { rate: "0.0517", employeeShare: "0.3" },
-    brackets,
-  };
 }
 
 function buildTieredRule(
@@ -612,14 +525,10 @@ export default function ModuleSettingsPage() {
   const [jsonEffectiveDate, setJsonEffectiveDate] = useState("");
   const [otEffectiveMode, setOtEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [otEffectiveDate, setOtEffectiveDate] = useState("");
-  const [insuranceForm, setInsuranceForm] = useState<InsuranceParamsForm>(DEFAULT_INSURANCE_FORM);
-  const [insuranceEffectiveMode, setInsuranceEffectiveMode] = useState<EffectiveMode>("nextMonth");
-  const [insuranceEffectiveDate, setInsuranceEffectiveDate] = useState("");
   // 2026-11-08 雇主勞退提撥率（畫面用「%」，存比例）；空白＝未設定（預設 6%）。
   const [pensionPct, setPensionPct] = useState("");
   const [pensionSelfBase, setPensionSelfBase] = useState<"pension_wage" | "labor_insured">("pension_wage");
   const [mealTaxFree, setMealTaxFree] = useState("");
-  const [pensionBrackets, setPensionBrackets] = useState<Array<{ effectiveFrom: string; levels: string }>>([]);
   const [pensionEffectiveMode, setPensionEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [pensionEffectiveDate, setPensionEffectiveDate] = useState("");
   const [annualForm, setAnnualForm] = useState<AnnualLeaveForm>(DEFAULT_ANNUAL_FORM);
@@ -650,15 +559,13 @@ export default function ModuleSettingsPage() {
     getRuleConfig()
       .then((res) => {
         setRuleConfig(res);
-        setDraft(JSON.stringify(res.config, null, 2));
+        setDraft(JSON.stringify(withoutStatutoryRules(res.config), null, 2));
         setOtForm(hydrateOvertimeForm(res.config));
-        setInsuranceForm(hydrateInsuranceForm(res.config.insurance));
         setPensionPct(employerRatePctOf(res.config));
         setPensionSelfBase(
           (res.config as { pension?: { selfContribBase?: unknown } } | null)?.pension?.selfContribBase === "labor_insured" ? "labor_insured" : "pension_wage",
         );
         setMealTaxFree(mealTaxFreeOf(res.config));
-        setPensionBrackets(pensionBracketsOf(res.config));
         setAnnualForm(hydrateAnnualLeaveForm(res.config));
       })
       .catch((err) => setError(err instanceof Error ? err.message : "載入模組設定失敗"));
@@ -879,71 +786,6 @@ export default function ModuleSettingsPage() {
     }
   }
 
-  function patchInsurance(kind: "labor" | "health", field: keyof InsuranceRatePair, value: string) {
-    setInsuranceForm((prev) => ({ ...prev, [kind]: { ...prev[kind], [field]: value } }));
-  }
-
-  /**
-   * 把表單覆蓋進 config.insurance，其餘欄位（attendance_bonus / overtime / night /
-   * payroll / leave_deduction）原樣保留後整包 PUT。四個欄位任一空白就整段存
-   * undefined（JSON.stringify 會省略該鍵，後端 parseRuleConfig 視為未設定）——
-   * 留白＝不計勞健保，不是「費率 0」，兩者對員工實際扣款的意義不同，不能只送 0。
-   */
-  async function onSaveInsuranceParams() {
-    if (!ruleConfig) return;
-    setError(null);
-    setMessage(null);
-    if (insuranceEffectiveMode === "custom" && !insuranceEffectiveDate) {
-      setError("請選擇指定生效日期");
-      return;
-    }
-    const allFilled =
-      insuranceForm.labor.rate.trim() !== "" &&
-      insuranceForm.labor.employeeShare.trim() !== "" &&
-      insuranceForm.health.rate.trim() !== "" &&
-      insuranceForm.health.employeeShare.trim() !== "";
-    // 級距表：只收「有生效日且兩串都有數字」的組；一組都沒有就整個鍵不送（＝不自動選級距）。
-    const brackets: InsuranceBracketSet[] = insuranceForm.brackets
-      .map((b) => ({ effectiveFrom: b.effectiveFrom.trim(), labor: parseBracketList(b.labor), health: parseBracketList(b.health) }))
-      .filter((b) => /^\d{4}-\d{2}-\d{2}$/.test(b.effectiveFrom) && b.labor.length > 0 && b.health.length > 0)
-      .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
-    if (insuranceForm.brackets.length > 0 && brackets.length !== insuranceForm.brackets.length) {
-      setError("投保級距表：每一組都要有生效日（YYYY-MM-DD）與至少一個勞保／健保級距金額");
-      return;
-    }
-    if (brackets.length > 0 && !allFilled) {
-      setError("投保級距表要與四個費率欄位一起設定（級距表存在 insurance 區段底下）");
-      return;
-    }
-    try {
-      const base = ruleConfig.config;
-      const merged: RuleConfigExt = {
-        ...asExtConfig(base),
-        insurance: allFilled
-          ? {
-              labor: {
-                rate: Number(insuranceForm.labor.rate) || 0,
-                employeeShare: Number(insuranceForm.labor.employeeShare) || 0,
-              },
-              health: {
-                rate: Number(insuranceForm.health.rate) || 0,
-                employeeShare: Number(insuranceForm.health.employeeShare) || 0,
-              },
-              ...(brackets.length > 0 ? { brackets } : {}),
-            }
-          : undefined,
-      };
-      const res = await saveRuleConfig(merged, toEffectiveOpts(insuranceEffectiveMode, insuranceEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions(); // 版本歷史表格同步補上剛存的這一版，不 await（非關鍵路徑）。
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存勞健保費率失敗");
-    }
-  }
-
   /** 雇主勞退提撥率：只覆蓋 config.pension，其餘規則原樣保留後整包 PUT（後端 schema 再擋 6%–100%）。 */
   async function onSavePensionRate() {
     if (!ruleConfig) return;
@@ -963,24 +805,9 @@ export default function ModuleSettingsPage() {
       setError(meal.error);
       return;
     }
-    const brackets: { effectiveFrom: string; levels: number[] }[] = [];
-    for (const b of pensionBrackets) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.effectiveFrom.trim())) {
-        setError("勞退月提繳分級表：每一組都要有生效日（YYYY-MM-DD）");
-        return;
-      }
-      const levels = parsePensionLevels(b.levels);
-      if (!levels.ok) {
-        setError(`勞退月提繳分級表（${b.effectiveFrom}）：${levels.error}`);
-        return;
-      }
-      brackets.push({ effectiveFrom: b.effectiveFrom.trim(), levels: levels.levels });
-    }
-    brackets.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
     try {
       const pension = {
         ...(parsed.rate === null ? {} : { employerRate: parsed.rate }),
-        ...(brackets.length > 0 ? { wageBrackets: brackets } : {}),
         ...(pensionSelfBase === "labor_insured" ? { selfContribBase: "labor_insured" as const } : {}),
       };
       const merged: RuleConfigExt = {
@@ -1749,192 +1576,7 @@ export default function ModuleSettingsPage() {
         </>
       )}
 
-      {panel === "insurance" && (
-        <Card>
-          <div className="mb-4">
-            <h2 className="text-base font-semibold text-gray-900">勞健保費率</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              員工的勞保／健保自付額 = 投保薪資 × 費率 × 自付比例（詳見員工「薪資作業」的投保級距）。
-              2026 費率請依勞保局／健保署公告確認；四欄留白視同不設定，薪資試算不扣勞健保。
-            </p>
-          </div>
-
-          {ruleConfig ? (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="rounded-md border border-gray-200 p-3">
-                  <p className="mb-2 text-sm font-medium text-gray-700">勞保（普通事故＋就保合計）</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelCls}>費率</label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        placeholder="例 0.125"
-                        className={inputCls}
-                        value={insuranceForm.labor.rate}
-                        onChange={(e) => patchInsurance("labor", "rate", e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelCls}>員工自付比例</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={1}
-                        step="any"
-                        placeholder="例 0.2"
-                        className={inputCls}
-                        value={insuranceForm.labor.employeeShare}
-                        onChange={(e) => patchInsurance("labor", "employeeShare", e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="rounded-md border border-gray-200 p-3">
-                  <p className="mb-2 text-sm font-medium text-gray-700">健保</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelCls}>費率</label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        placeholder="例 0.0517"
-                        className={inputCls}
-                        value={insuranceForm.health.rate}
-                        onChange={(e) => patchInsurance("health", "rate", e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelCls}>員工自付比例</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={1}
-                        step="any"
-                        placeholder="例 0.3"
-                        className={inputCls}
-                        value={insuranceForm.health.employeeShare}
-                        onChange={(e) => patchInsurance("health", "employeeShare", e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <p className="text-xs text-gray-400">
-                四個欄位需全部填寫才會計費；任一欄留白＝整段不設定（薪資試算不扣勞健保），不是「費率 0」。
-              </p>
-
-              {/* M12（2026-09-23）：投保級距表，HR 設定薪資沒帶投保薪資時自動選級距 */}
-              <div className="rounded-md border border-gray-200 p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-medium text-gray-700">投保級距表（含生效日）</p>
-                    <p className="mt-1 text-xs text-gray-400">
-                      由小到大填投保薪資金額，逗號或空白分隔。HR 設定員工薪資時沒填投保薪資 → 自動選「≥ 基數的最小級距」
-                      （時薪制基數 ＝ 時薪 × 每週約定時數 × 52 ÷ 12）。整段留空＝不自動選，維持人工填寫。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setInsuranceForm((prev) => ({
-                        ...prev,
-                        brackets: [...prev.brackets, { effectiveFrom: `${new Date().getFullYear()}-01-01`, labor: "", health: "" }],
-                      }))
-                    }
-                    className="shrink-0 rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700"
-                  >
-                    新增一組
-                  </button>
-                </div>
-
-                {insuranceForm.brackets.length === 0 ? (
-                  <p className="text-xs text-gray-400">尚未設定任何級距表。</p>
-                ) : (
-                  <div className="space-y-3">
-                    {insuranceForm.brackets.map((b, i) => (
-                      <div key={i} className="rounded-md bg-gray-50 p-3">
-                        <div className="mb-2 flex flex-wrap items-end gap-3">
-                          <div>
-                            <label className={labelCls}>生效日</label>
-                            <input
-                              type="date"
-                              className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-                              value={b.effectiveFrom}
-                              onChange={(e) =>
-                                setInsuranceForm((prev) => ({
-                                  ...prev,
-                                  brackets: prev.brackets.map((x, idx) => (idx === i ? { ...x, effectiveFrom: e.target.value } : x)),
-                                }))
-                              }
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setInsuranceForm((prev) => ({ ...prev, brackets: prev.brackets.filter((_, idx) => idx !== i) }))}
-                            className="mb-1.5 text-xs text-red-600 hover:underline"
-                          >
-                            刪除這一組
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className={labelCls}>勞保投保薪資級距</label>
-                            <textarea
-                              className="h-20 w-full rounded-md border border-gray-300 p-2 font-mono text-xs"
-                              placeholder="28590, 28800, 30300, 31800…"
-                              value={b.labor}
-                              onChange={(e) =>
-                                setInsuranceForm((prev) => ({
-                                  ...prev,
-                                  brackets: prev.brackets.map((x, idx) => (idx === i ? { ...x, labor: e.target.value } : x)),
-                                }))
-                              }
-                            />
-                            <p className="mt-1 text-xs text-gray-400">{parseBracketList(b.labor).length} 級</p>
-                          </div>
-                          <div>
-                            <label className={labelCls}>健保投保金額級距</label>
-                            <textarea
-                              className="h-20 w-full rounded-md border border-gray-300 p-2 font-mono text-xs"
-                              placeholder="28590, 30300, 31800…"
-                              value={b.health}
-                              onChange={(e) =>
-                                setInsuranceForm((prev) => ({
-                                  ...prev,
-                                  brackets: prev.brackets.map((x, idx) => (idx === i ? { ...x, health: e.target.value } : x)),
-                                }))
-                              }
-                            />
-                            <p className="mt-1 text-xs text-gray-400">{parseBracketList(b.health).length} 級</p>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <EffectiveDateFields
-                mode={insuranceEffectiveMode}
-                date={insuranceEffectiveDate}
-                onModeChange={setInsuranceEffectiveMode}
-                onDateChange={setInsuranceEffectiveDate}
-                groupName="insurance-effective-mode"
-              />
-
-              <div>
-                <PrimaryButton onClick={onSaveInsuranceParams}>儲存勞健保費率</PrimaryButton>
-              </div>
-            </div>
-          ) : (
-            <Empty>載入中…</Empty>
-          )}
-        </Card>
-      )}
+      {panel === "insurance" && <StatutoryInsuranceCard />}
 
       {panel === "insurance" && (
         <Card>
@@ -1942,7 +1584,7 @@ export default function ModuleSettingsPage() {
             <h2 className="text-base font-semibold text-gray-900">勞退與伙食費參數</h2>
             <p className="mt-1 text-sm text-gray-500">
               每月執行薪資時計算雇主勞退提撥 ＝ 勞退月提繳工資 × 提撥率，四捨五入到元；勞工自提用同一個提繳工資。
-              提繳工資在員工薪資資料填寫，留空＝本薪＋計入投保的固定津貼依下方分級表向上取級距。
+              提繳工資在員工薪資資料填寫，留空＝本薪＋計入投保的固定津貼依上方勞退分級表向上取級距。
               雇主提撥是公司成本，不從員工實發扣除，列在薪資單「公司負擔」與工資清冊的人事成本。法定不得低於 6%；留白＝6%。
             </p>
           </div>
@@ -1986,57 +1628,6 @@ export default function ModuleSettingsPage() {
                 <p className="mt-1 text-xs text-gray-400">
                   固定津貼課稅方式選「伙食費」者，每人每月合計在此金額內免稅、超過部分應稅。留白＝3,000（營利事業所得稅查核準則第 88 條，112 年起）。
                 </p>
-              </div>
-              <div className="rounded-md border border-gray-200 p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-medium text-gray-700">勞退月提繳分級表（含生效日）</p>
-                    <p className="mt-1 text-xs text-gray-400">
-                      留空＝系統內建 115 年 1 月 1 日生效版（62 級，1,500～150,000）。勞動部公告新表時新增一組、填生效日與全部級距（由小到大，逗號分隔）。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPensionBrackets((prev) => [...prev, { effectiveFrom: `${new Date().getFullYear() + 1}-01-01`, levels: "" }])}
-                    className="shrink-0 rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700"
-                  >
-                    新增一組
-                  </button>
-                </div>
-                {pensionBrackets.length === 0 ? (
-                  <p className="text-xs text-gray-400">使用系統內建分級表。</p>
-                ) : (
-                  <div className="space-y-3">
-                    {pensionBrackets.map((b, i) => (
-                      <div key={i} className="rounded-md bg-gray-50 p-3">
-                        <div className="mb-2 flex flex-wrap items-end gap-3">
-                          <div>
-                            <label className={labelCls}>生效日</label>
-                            <input
-                              type="date"
-                              className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-                              value={b.effectiveFrom}
-                              onChange={(e) => setPensionBrackets((prev) => prev.map((x, idx) => (idx === i ? { ...x, effectiveFrom: e.target.value } : x)))}
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPensionBrackets((prev) => prev.filter((_, idx) => idx !== i))}
-                            className="mb-1.5 text-xs text-red-600 hover:underline"
-                          >
-                            刪除這一組
-                          </button>
-                        </div>
-                        <textarea
-                          className="h-20 w-full rounded-md border border-gray-300 p-2 font-mono text-xs"
-                          placeholder="1500, 3000, 4500, …, 147900, 150000"
-                          value={b.levels}
-                          onChange={(e) => setPensionBrackets((prev) => prev.map((x, idx) => (idx === i ? { ...x, levels: e.target.value } : x)))}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
               <EffectiveDateFields
                 mode={pensionEffectiveMode}

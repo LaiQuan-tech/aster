@@ -213,6 +213,15 @@ describe("PATCH /employees/:id — features.employerPaysInsurance（2026-12-11 �
   })
 })
 
+describe("PATCH /employees/:id — features.employmentInsuranceExempt（2026-12-24：不適用就業保險，會改變實領）", () => {
+  const patch = (token: string, id: string) => as(token)(request(app).patch(`/employees/${id}`)).send({ features: { employmentInsuranceExempt: true } })
+  it("老闆改別人 → 200；HR／會計 → 403；老闆改自己 → 403", async () => {
+    for (const [token, id] of [[T.hr, E.staff], [T.accountant, E.staff], [T.boss, E.boss]] as const) expect((await patch(token, id)).status).toBe(403)
+    expect(empUpdates()).toHaveLength(0)
+    expect((await patch(T.boss, E.staff)).status).toBe(200)
+  })
+})
+
 describe("PATCH /employees/:id — 凌晨加班／加班門檻／不計夜間加給：HR 可以改別人、不能改自己（2026-12-11 驗收）", () => {
   const patch = (token: string, id: string, body: object) => as(token)(request(app).patch(`/employees/${id}`)).send(body)
   it("HR 改別人 → 200", async () => {

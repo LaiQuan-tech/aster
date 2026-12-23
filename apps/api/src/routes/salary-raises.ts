@@ -10,6 +10,7 @@ import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { todayKey } from "../lib/tz.js"
 import { writeAuditLog } from "../services/audit.js"
 import { loadRuleConfigFor, SALARY_PENSION_COLS } from "../services/payroll-inputs.js"
+import { insuredSalariesOf } from "../services/insured-salary.js"
 import { assertPeriodOpen } from "../services/period-lock.js"
 import { loadFixedAllowancesByEmployee } from "../services/fixed-allowances.js"
 import { resolveHourlyWageDivisor, resolvePensionWage } from "@hr/rules"
@@ -154,10 +155,11 @@ async function loadRaise(tenantId: string, employeeId: string, id: string): Prom
  * UI 提示（驗收建議 1、2）：
  *   • hourlyNegotiated：目前手填時薪 ≠ 本薪 ÷ 除數（議定時薪）→ 調薪中仍用手填值、完成時不覆蓋，請 HR 確認
  *   • pensionManual／suggestedPensionWage：目前勞退月提繳工資是手填 → 調薪完成表單預設帶入新本薪對應的建議級距
+ *   • suggestedLaborInsured／suggestedHealthInsured：新本薪＋計入投保津貼對應的法定級距 → 調薪完成表單預設帶入
  * 算不出來的項目回 null，不擋。
  */
 async function raiseHints(tenantId: string, employeeId: string, newBase: number | null) {
-  const out = { hourlyNegotiated: false, hourlyWage: null as number | null, divisor: 240, pensionManual: null as number | null, suggestedPensionWage: null as number | null }
+  const out = { hourlyNegotiated: false, hourlyWage: null as number | null, divisor: 240, pensionManual: null as number | null, suggestedPensionWage: null as number | null, suggestedLaborInsured: null as number | null, suggestedHealthInsured: null as number | null }
   try {
     const s = await loadStructure(tenantId, employeeId)
     if (!s) return out
@@ -171,6 +173,9 @@ async function raiseHints(tenantId: string, employeeId: string, newBase: number 
     if (newBase !== null && newBase > 0) {
       const fixed = (await loadFixedAllowancesByEmployee(tenantId, period, [employeeId])).get(employeeId) ?? []
       out.suggestedPensionWage = resolvePensionWage({ method: "monthly", baseSalary: newBase }, fixed, rules, period)?.wage ?? null
+      const auto = insuredSalariesOf(rules, { method: "monthly", baseSalary: newBase }, fixed)?.insured
+      out.suggestedLaborInsured = auto?.labor ?? null
+      out.suggestedHealthInsured = auto?.health ?? null
     }
   } catch {
     /* 提示是輔助，失敗不擋 */

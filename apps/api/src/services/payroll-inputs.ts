@@ -4,6 +4,7 @@ import { loadNhiDependentsOverrides, resolveNhiDependents } from "./nhi-dependen
 import {
   computePayslip,
   parseRuleConfig,
+  withStatutoryInsurance,
   type AttendanceDay,
   type DayType,
   type FixedAllowanceInput,
@@ -325,7 +326,7 @@ export function forgetRuleConfigRows(tenantId: string): void {
  * 選到了但 jsonb 壞掉 → 一樣退回 DEFAULT_RULE_CONFIG，但保留查到的
  * version / effectiveFrom（壞掉的 config 不該擋住薪資或結算）。
  */
-export async function loadRuleConfigFor(
+async function loadStoredRuleConfigFor(
   tenantId: string,
   period: string,
 ): Promise<RuleConfigResult> {
@@ -361,6 +362,15 @@ export async function loadRuleConfigFor(
       isDefault: true,
     }
   }
+}
+
+/**
+ * 某月份生效的規則。2026-12-24 起勞健保費率、投保級距與勞退分級表不讀租戶設定：薪資月份 2026-01 起一律由
+ * withStatutoryInsurance 帶入系統內建的法定數值（含沒設規則、規則壞掉退回預設的情形；回新物件，不動共用的預設常數）。
+ */
+export async function loadRuleConfigFor(tenantId: string, period: string): Promise<RuleConfigResult> {
+  const result = await loadStoredRuleConfigFor(tenantId, period)
+  return { ...result, rules: withStatutoryInsurance(result.rules, period) }
 }
 
 /**

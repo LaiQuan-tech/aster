@@ -21,6 +21,8 @@ export interface EmployeeFeatureFlags {
   seeGroupFinancials?: boolean;
   /** 勞健保自付額由公司負擔（2026-12-11）。 */
   employerPaysInsurance?: boolean;
+  /** 不適用就業保險（2026-12-24）：勞保費不含就保。 */
+  employmentInsuranceExempt?: boolean;
   /** 凌晨 00–06 全額 ×2、取代加班倍率（2026-12-11，預設關）。 */
   earlyMorningDouble?: boolean;
   /** 個人加班最低門檻（分鐘；null＝照公司規則）。 */
@@ -54,6 +56,7 @@ export interface EmployeeForm {
   noNightPremium: boolean;
   seeGroupFinancials: boolean;
   employerPaysInsurance: boolean;
+  employmentInsuranceExempt: boolean;
   earlyMorningDouble: boolean;
   /** 個人加班最低門檻（分鐘）；""＝照公司規則。 */
   overtimeMinimumMinutes: string;
@@ -90,6 +93,7 @@ export function employeeFormFrom(employee: EditableEmployee): EmployeeForm {
     noNightPremium: employee.features?.noNightPremium === true,
     seeGroupFinancials: employee.features?.seeGroupFinancials === true,
     employerPaysInsurance: (employee.features as EmployeeFeatureFlags | null | undefined)?.employerPaysInsurance === true,
+    employmentInsuranceExempt: (employee.features as EmployeeFeatureFlags | null | undefined)?.employmentInsuranceExempt === true,
     earlyMorningDouble: (employee.features as EmployeeFeatureFlags | null | undefined)?.earlyMorningDouble === true,
     overtimeMinimumMinutes: minimumMinutesText((employee.features as EmployeeFeatureFlags | null | undefined)?.overtimeMinimumMinutes),
   };
@@ -147,6 +151,7 @@ export function employeePatch(employee: EditableEmployee, form: EmployeeForm): E
   if (form.noNightPremium !== base.noNightPremium) features.noNightPremium = form.noNightPremium;
   if (form.seeGroupFinancials !== base.seeGroupFinancials) features.seeGroupFinancials = form.seeGroupFinancials;
   if (form.employerPaysInsurance !== base.employerPaysInsurance) features.employerPaysInsurance = form.employerPaysInsurance;
+  if (form.employmentInsuranceExempt !== base.employmentInsuranceExempt) features.employmentInsuranceExempt = form.employmentInsuranceExempt;
   if (form.earlyMorningDouble !== base.earlyMorningDouble) features.earlyMorningDouble = form.earlyMorningDouble;
   if (form.overtimeMinimumMinutes.trim() !== base.overtimeMinimumMinutes) {
     features.overtimeMinimumMinutes = parseMinimumMinutes(form.overtimeMinimumMinutes);

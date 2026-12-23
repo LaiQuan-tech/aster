@@ -62,6 +62,8 @@ const updateSchema = z
         noNightPremium: z.boolean().optional(),
         // 2026-12-11 勞健保自付額由公司負擔（薪資列顯示 0、備註寫金額）。
         employerPaysInsurance: z.boolean().optional(),
+        // 2026-12-24 不適用就業保險（勞保費不含就保；雇主、已領老年給付者）。
+        employmentInsuranceExempt: z.boolean().optional(),
         // 2026-12-11 凌晨 00–06 全額 ×2、取代加班倍率（預設關；services/employee-features.ts applyNightPolicy）。
         earlyMorningDouble: z.boolean().optional(),
         // 2026-12-11 個人加班最低門檻（分鐘；null＝清除、照公司規則 overtime.rounding.minimumMinutes）。
@@ -106,7 +108,7 @@ function generatePassword(): string {
  * 薪資條件類的個人開關（2026-12-11 驗收）：會影響本人領多少，非 HR 角色（會計）的員工列表拿掉、任何人都不能改自己的。
  * employerPaysInsurance 另外只有老闆／platform_admin 能改（employerPaysInsuranceGrant）。
  */
-export const PAY_FEATURE_KEYS = ["employerPaysInsurance", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"] as const
+export const PAY_FEATURE_KEYS = ["employerPaysInsurance", "employmentInsuranceExempt", "earlyMorningDouble", "overtimeMinimumMinutes", "noNightPremium"] as const
 type PayFeatureKey = (typeof PAY_FEATURE_KEYS)[number]
 
 /** 非 HR 角色看員工列表：拿掉薪資條件類的個人開關（PAY_FEATURE_KEYS）。純函式。 */
@@ -125,7 +127,7 @@ export function selfPayFeatureChange(
   if (!features || !callerEmpId || callerEmpId.toLowerCase() !== targetEmpId.toLowerCase()) return null
   const touched = PAY_FEATURE_KEYS.filter((k) => features[k] !== undefined)
   if (touched.length === 0) return null
-  return { error: "pay_feature_self_forbidden", message: "不能替自己設定薪資相關的個人開關（凌晨加班、加班門檻、夜間加給、勞健保負擔）" }
+  return { error: "pay_feature_self_forbidden", message: "不能替自己設定薪資相關的個人開關（凌晨加班、加班門檻、夜間加給、勞健保負擔、就業保險）" }
 }
 
 /**
@@ -135,12 +137,13 @@ export function employerPaysInsuranceGrant(
   caller: PrivilegeCaller | null,
   targetEmpId: string,
   bossEmpId: string | null | undefined,
+  label = "勞健保自付額由公司負擔",
 ): { error: string; message: string } | null {
   if (!caller || !canGrantGroupFinancials(caller, bossEmpId)) {
-    return { error: "employer_pays_insurance_forbidden", message: "只有平台管理員（老闆）可以設定「勞健保自付額由公司負擔」" }
+    return { error: "employer_pays_insurance_forbidden", message: `只有平台管理員（老闆）可以設定「${label}」` }
   }
   if (caller.id.toLowerCase() === targetEmpId.toLowerCase()) {
-    return { error: "employer_pays_insurance_self_forbidden", message: "不能替自己設定「勞健保自付額由公司負擔」" }
+    return { error: "employer_pays_insurance_self_forbidden", message: `不能替自己設定「${label}」` }
   }
   return null
 }
@@ -589,7 +592,7 @@ employeesRouter.patch(
       if (parsed.data.features !== undefined) {
         const caller = await callerOf(req, tenantId)
         const self = selfPayFeatureChange(caller?.id, String(id), parsed.data.features as Record<string, unknown>)
-        if (self && parsed.data.features.employerPaysInsurance === undefined) {
+        if (self && parsed.data.features.employerPaysInsurance === undefined && parsed.data.features.employmentInsuranceExempt === undefined) {
           res.status(403).json(self)
           return
         }
@@ -599,6 +602,15 @@ employeesRouter.patch(
       if (parsed.data.features?.employerPaysInsurance !== undefined) {
         const caller = await callerOf(req, tenantId)
         const decision = employerPaysInsuranceGrant(caller, String(id), await loadProjectBossEmpId(tenantId))
+        if (decision) {
+          res.status(403).json(decision)
+          return
+        }
+      }
+      // 不適用就業保險（2026-12-24）：會改變實領，與「勞健保由公司負擔」同一道守門。
+      if (parsed.data.features?.employmentInsuranceExempt !== undefined) {
+        const caller = await callerOf(req, tenantId)
+        const decision = employerPaysInsuranceGrant(caller, String(id), await loadProjectBossEmpId(tenantId), "不適用就業保險")
         if (decision) {
           res.status(403).json(decision)
           return

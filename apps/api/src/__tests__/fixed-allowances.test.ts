@@ -384,7 +384,7 @@ describe("第二輪：勞退月提繳工資／適用勞退新制", () => {
   })
 
   it("沒有勞保投保薪資但有提繳工資也能算", async () => {
-    fake.db.salary_structures = [{ ...salary(EMP, "30000", null), pension_wage: 30300 }]
+    fake.db.salary_structures = [{ ...salary(EMP, "30000", "0"), pension_wage: 30300 }]
     await runPayroll(OCT, EMP)
     expect(bd(EMP).laborInsurance).toBe(0)
     expect(bd(EMP)).toMatchObject({ pensionWage: 30300, employerPension: 1818 })

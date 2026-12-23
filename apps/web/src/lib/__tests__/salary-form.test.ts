@@ -52,6 +52,7 @@ describe("salary-form：月薪制補本薪 42,000、時薪 0、勞健保 42,000�
       {
         wage: { method: loaded.method, baseSalary: loaded.baseSalary, dailyWage: loaded.dailyWage, hourlyWage: loaded.hourlyWage },
         pension: { wage: loaded.pensionWage, newSystem: loaded.pensionNewSystem },
+        insured: { labor: loaded.laborGrade, health: loaded.healthGrade },
       },
       { effectiveDate: "2026-11-17", reason: null, note: null },
     );
@@ -72,7 +73,7 @@ describe("salary-form：月薪制補本薪 42,000、時薪 0、勞健保 42,000�
   it("月薪制時薪留空＝送 0（依本薪自動換算），不擋", () => {
     const form = { ...salaryFormFromStructure(loadedNumeric), baseSalary: "42000", hourlyWage: "" };
     expect(salaryFormError(form)).toBeNull();
-    expect(buildSalaryPutBody(form, { wage: null, pension: { wage: "", newSystem: true } }).hourlyWage).toBe(0);
+    expect(buildSalaryPutBody(form, { wage: null, pension: { wage: "", newSystem: true }, insured: { labor: "", health: "" } }).hourlyWage).toBe(0);
   });
 
   it("numeric 字串（\"30300.00\"）也正常", () => {
@@ -80,5 +81,15 @@ describe("salary-form：月薪制補本薪 42,000、時薪 0、勞健保 42,000�
     expect(f.laborGrade).toBe("30300");
     expect(f.hourlyWage).toBe("0");
     expect(f.pensionPct).toBe("0");
+  });
+
+  it("投保薪資：沒改不送、清空送 null（自動）、0 送 0（不在本公司投保）", () => {
+    const f = salaryFormFromStructure(loadedNumeric);
+    const loaded = { wage: null, pension: { wage: "", newSystem: true }, insured: { labor: f.laborGrade, health: f.healthGrade } };
+    const same = buildSalaryPutBody(f, loaded);
+    expect(same).not.toHaveProperty("laborInsuredSalary");
+    expect(same).not.toHaveProperty("healthInsuredSalary");
+    expect(buildSalaryPutBody({ ...f, laborGrade: "", healthGrade: "0" }, loaded)).toMatchObject({ laborInsuredSalary: null, healthInsuredSalary: 0 });
+    expect(buildSalaryPutBody({ ...f, laborGrade: "0" }, { ...loaded, insured: { labor: "", health: "" } }).laborInsuredSalary).toBe(0);
   });
 });

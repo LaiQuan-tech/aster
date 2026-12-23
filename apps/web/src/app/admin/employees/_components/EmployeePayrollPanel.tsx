@@ -38,6 +38,40 @@ const inputCls =
   "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 
+/** 投保薪資欄：空白＝自動、勾「不在本公司投保」＝0、有值＝申報值。 */
+function InsuredSalaryField({
+  id,
+  label,
+  value,
+  auto,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  auto: number | null | undefined;
+  onChange: (v: string) => void;
+}) {
+  const notInsured = value.trim() !== "" && Number(value) === 0;
+  return (
+    <div>
+      <label className={labelCls}>{label}</label>
+      <MoneyInput
+        className={inputCls}
+        value={notInsured ? "" : value}
+        disabled={notInsured}
+        placeholder={notInsured ? "不在本公司投保" : auto != null ? `自動：${auto.toLocaleString("zh-TW")}` : ""}
+        onValueChange={onChange}
+        data-testid={id}
+      />
+      <label className="mt-1 flex items-center gap-2 text-xs text-gray-600">
+        <input type="checkbox" checked={notInsured} onChange={(e) => onChange(e.target.checked ? "0" : "")} data-testid={`${id}-none`} />
+        不在本公司投保（不扣）
+      </label>
+    </div>
+  );
+}
+
 export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const empId = employeeId;
 
@@ -72,7 +106,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [changeError, setChangeError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
-  // M12：API 依投保級距表自動選出來的級距（留空投保薪資時才會回）。
+  // 投保薪資留空時，API 回目前依法定級距會用的投保薪資。
   const [insuredHint, setInsuredHint] = useState<string | null>(null);
   const [nhiDeps, setNhiDeps] = useState<NhiDependent[]>([]);
   const [taxDeps, setTaxDeps] = useState<TaxDependent[]>([]);
@@ -201,9 +235,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     if (!empId) return false;
     setSaving(true);
     try {
-      // M12：投保級距留空＝不帶欄位，API 會依「投保級距表」以投保基數自動選一級
-      //（月薪制基數＝本薪；時薪制＝時薪 × 每週約定時數 × 52 ÷ 12），並把選到的值回來。
-      // 填了就完全照填的存，手動覆寫永遠優先。
+      // 投保薪資：空白＝自動（每月依法定級距算）、0＝不在本公司投保、有值＝申報值。
       const res = await putSalaryStructure(
         empId,
         buildSalaryPutBody(
@@ -220,7 +252,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
             pensionWage,
             pensionNewSystem,
           },
-          { wage: loadedWage, pension: loadedPension },
+          { wage: loadedWage, pension: loadedPension, insured: { labor: loadedValues.laborGrade, health: loadedValues.healthGrade } },
           change,
         ),
       );
@@ -230,17 +262,15 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setHistoryReloadKey((n) => n + 1);
       const warn = res.history?.warnings?.length ? `（${res.history.warnings.join(" ")}）` : "";
       setSalaryMsg(`已儲存${warn}`);
+      setLoadedValues({ baseSalary, laborGrade, healthGrade, pensionWage: pensionWage.trim() });
       const s = res.insuredSuggested;
-      const savedLabor = !laborGrade && s?.labor != null ? String(s.labor) : laborGrade;
-      const savedHealth = !healthGrade && s?.health != null ? String(s.health) : healthGrade;
-      setLoadedValues({ baseSalary, laborGrade: savedLabor, healthGrade: savedHealth, pensionWage: pensionWage.trim() });
       if (s) {
-        if (!laborGrade && s.labor !== null) setLaborGrade(String(s.labor));
-        if (!healthGrade && s.health !== null) setHealthGrade(String(s.health));
+        const parts = [
+          ...(laborGrade.trim() === "" ? [`勞保 ${s.labor.toLocaleString("zh-TW")}`] : []),
+          ...(healthGrade.trim() === "" ? [`健保 ${s.health.toLocaleString("zh-TW")}`] : []),
+        ];
         setInsuredHint(
-          `已依投保級距表（${s.effectiveFrom} 生效）自動選級距：投保基數 ${s.base.toLocaleString("zh-TW")}` +
-            `　勞保 ${s.labor === null ? "—" : s.labor.toLocaleString("zh-TW")}` +
-            `　健保 ${s.health === null ? "—" : s.health.toLocaleString("zh-TW")}。要改就直接覆寫欄位再存一次。`,
+          `投保薪資依法定級距（${s.effectiveFrom} 生效）自動計算：投保基數 ${s.base.toLocaleString("zh-TW")}　${parts.join("　")}。級距更新時會自動跟著換。`,
         );
       }
       return true;
@@ -383,14 +413,20 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
                 </div>
               </>
             )}
-            <div>
-              <label className={labelCls}>勞保投保級距（留空＝依級距表自動選）</label>
-              <MoneyInput className={inputCls} value={laborGrade} onValueChange={(v) => setLaborGrade(v)} />
-            </div>
-            <div>
-              <label className={labelCls}>健保投保級距（留空＝依級距表自動選）</label>
-              <MoneyInput className={inputCls} value={healthGrade} onValueChange={(v) => setHealthGrade(v)} />
-            </div>
+            <InsuredSalaryField
+              id="labor-insured"
+              label="勞保投保薪資（留空＝依法定級距自動算）"
+              value={laborGrade}
+              auto={allowanceSummary?.pension?.autoLaborInsured}
+              onChange={setLaborGrade}
+            />
+            <InsuredSalaryField
+              id="health-insured"
+              label="健保投保金額（留空＝依法定級距自動算）"
+              value={healthGrade}
+              auto={allowanceSummary?.pension?.autoHealthInsured}
+              onChange={setHealthGrade}
+            />
             <div>
               <label className={labelCls}>勞退自提率（%，0–6）</label>
               <input type="number" min={0} max={6} step={0.5} className={inputCls} value={pensionPct} onChange={(e) => setPensionPct(e.target.value)} />

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_PENSION_WAGE_BRACKETS, type PensionWageBracketSet } from "./pension-wage-levels.js";
 
 /**
  * RuleConfig — the tenant-configurable 差勤/薪資規則 DSL.
@@ -261,6 +262,9 @@ const InsuranceSchema = z
     labor: z.object({ rate: z.number(), employeeShare: z.number() }),
     health: z.object({ rate: z.number(), employeeShare: z.number() }),
     brackets: z.array(InsuranceBracketSetSchema).optional(),
+    // 法定標記 (2026-12-24):由 insured-salary withStatutoryInsurance 依薪資月份注入,指向 statutory-tw 的版本。
+    // 有標記 → 引擎改用法定費率／級距;存在租戶規則裡的值不會被採用。
+    statutory: z.object({ effectiveFrom: z.string() }).optional(),
   })
   .optional();
 
@@ -361,7 +365,7 @@ const AttendanceSchema = z
 // 勞退 (2026-11-08):勞工退休金條例 §14 I 雇主每月提繳率「不得低於」6%;雇主提撥與勞工自提**同一個基數**(月提繳工資)。
 //   employerRate  雇主提撥率,以比例儲存 (0.06 = 6%);允許 0.06–1 (上限 100% 防呆)。省略 = 0.06。
 //   wageBrackets  勞工退休金月提繳分級表 (含生效日,可逐年調整);每組 levels 由小到大。省略 (或規則裡全部晚於計算月份)
-//                 = 系統內建 DEFAULT_PENSION_WAGE_BRACKETS,依月份選版:114 年版 (2025-01-01 起)、115 年版 (2026-01-01 起)。
+//                 = 系統內建 DEFAULT_PENSION_WAGE_BRACKETS,依月份選版:114、115、116 年版 (各自 1 月 1 日起)。
 // 月提繳工資:員工薪資資料「勞退月提繳工資」有填就照填 (HR 申報值優先);留空 = (本薪 + 計入投保的固定津貼)
 // 依分級表向上取到級距 (payroll-engine resolvePensionWage)。
 // 雇主提撥是公司成本,不從員工實發扣除;只記在薪資單 breakdown 的「公司負擔」區 (employerPension)。
@@ -369,56 +373,10 @@ export const PENSION_EMPLOYER_RATE_MIN = 0.06;
 export const PENSION_EMPLOYER_RATE_MAX = 1;
 export const DEFAULT_PENSION_EMPLOYER_RATE = 0.06;
 
-/**
- * 勞工退休金月提繳分級表 (114 年 1 月 1 日生效,共 62 級;第 1 級 1,500 元、第 62 級 150,000 元;第 25 級 28,800)。
- * 來源:勞動部 113 年 11 月 18 日勞動福3字第1130153681號令;勞保局「勞退月提繳分級表」
- * https://www.bli.gov.tw/0101077.html (檔案 https://www.bli.gov.tw/Files/24831)。
- */
-export const PENSION_WAGE_LEVELS_2025: readonly number[] = [
-  1500, 3000, 4500, 6000, 7500,
-  8700, 9900, 11100, 12540, 13500,
-  15840, 16500, 17280, 17880, 19047, 20008, 21009, 22000, 23100,
-  24000, 25250, 26400, 27600, 28590, 28800,
-  30300, 31800, 33300, 34800, 36300,
-  38200, 40100, 42000, 43900, 45800,
-  48200, 50600, 53000, 55400, 57800,
-  60800, 63800, 66800, 69800, 72800,
-  76500, 80200, 83900, 87600,
-  92100, 96600, 101100, 105600, 110100,
-  115500, 120900, 126300, 131700, 137100, 142500, 147900, 150000,
-];
-
-/**
- * 勞工退休金月提繳分級表 (115 年 1 月 1 日生效,共 62 級;第 1 級 1,500 元、第 62 級 150,000 元)。
- * 來源:勞動部 114 年 11 月 24 日勞動福3字第1140153598號令;勞保局「勞退月提繳分級表」
- * https://www.bli.gov.tw/0101077.html (檔案 https://www.bli.gov.tw/Files/25709)。
- * 實際工資落在某級距區間 → 取該級的月提繳工資 (= ≥ 實際工資的最小級距;147,901 元以上 = 150,000)。
- */
-export const PENSION_WAGE_LEVELS_2026: readonly number[] = [
-  1500, 3000, 4500, 6000, 7500,
-  8700, 9900, 11100, 12540, 13500,
-  15840, 16500, 17280, 17880, 19047, 20008, 21009, 22000, 23100,
-  24000, 25250, 26400, 27600, 28590, 29500,
-  30300, 31800, 33300, 34800, 36300,
-  38200, 40100, 42000, 43900, 45800,
-  48200, 50600, 53000, 55400, 57800,
-  60800, 63800, 66800, 69800, 72800,
-  76500, 80200, 83900, 87600,
-  92100, 96600, 101100, 105600, 110100,
-  115500, 120900, 126300, 131700, 137100, 142500, 147900, 150000,
-];
-
 const PensionWageBracketSetSchema = z.object({
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected 'YYYY-MM-DD'"),
   levels: z.array(z.number().int().positive()).min(1),
 });
-export type PensionWageBracketSet = z.infer<typeof PensionWageBracketSetSchema>;
-
-/** 系統內建的分級表 (依生效日由舊到新);早於最舊一版的月份也用最舊一版 (114 年版)。 */
-export const DEFAULT_PENSION_WAGE_BRACKETS: readonly PensionWageBracketSet[] = [
-  { effectiveFrom: "2025-01-01", levels: [...PENSION_WAGE_LEVELS_2025] },
-  { effectiveFrom: "2026-01-01", levels: [...PENSION_WAGE_LEVELS_2026] },
-];
 
 const PensionSchema = z
   .object({

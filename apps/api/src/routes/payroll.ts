@@ -6,6 +6,7 @@ import {
   computePayslip,
   insurableFixedAllowanceTotal,
   resolvePayrollGates,
+  statutoryTwWarnings,
   undecidedLateWarning,
   type AttendanceDay,
 } from "@hr/rules"
@@ -360,6 +361,7 @@ payrollRouter.post(
         }
         if (
           rules.insurance &&
+          !rules.insurance.statutory && // 法定規則：沒填＝自動對級距，算完才知道有沒有缺（下面 insuredSalaryMissing）
           (sal.labor_insured_salary == null || sal.health_insured_salary == null)
         ) {
           missingInsuredSalary.push(sal.employee_id)
@@ -402,6 +404,8 @@ payrollRouter.post(
         // 明細「請假扣款(code)」「給薪假工資(code)」改顯示假別中文名稱（2026-12-11 驗收）。
         relabelLeaveLines(breakdown, inputs.leaveNameByCode)
         adjustmentCount += breakdown.adjustments?.length ?? 0
+        // 法定勞健保：投保薪資沒填、又算不出投保基數（時薪制缺每週時數…）→ 勞保或健保沒扣，列出來給 HR 補。
+        if (breakdown.insuredSalaryMissing) missingInsuredSalary.push(sal.employee_id)
         if (breakdown.pensionWageMissing) missingPensionWage.push(sal.employee_id)
         // 實發為負（例如扣回比當月薪資還大）：薪資單照算，但提醒 HR 確認金額。
         if (breakdown.net < 0) {
@@ -472,6 +476,8 @@ payrollRouter.post(
         const sal = inputs.salaryByEmployee.get(id)
         const baseSalary = Math.round(Number(sal?.base_salary ?? 0)) || 0
         const labor = sal?.labor_insured_salary != null ? Number(sal.labor_insured_salary) : null
+        // 法定規則：沒填＝系統依薪資自動對級距、0＝不在本公司投保，都不需要核對。
+        if (rules.insurance?.statutory && !labor) continue
         const total = baseSalary + insurable
         if (labor === null || total > labor) {
           insuredSalaryReview.push({ employeeId: id, baseSalary, insurableAllowances: insurable, total, laborInsuredSalary: labor })
@@ -486,6 +492,8 @@ payrollRouter.post(
         missingPensionWage,
         allowanceReview,
         insuredSalaryReview,
+        // 勞健保法定數值的提醒（尚待公告、該年度尚未內建）；沒有＝[]。
+        statutoryWarnings: statutoryTwWarnings(period),
         adjustmentCount,
         unapprovedSheets,
         // 只提醒這次有產生薪資單的人（已定案／略過的不列）。

@@ -85,7 +85,7 @@ export interface RuleConfigOvertimeExt extends RuleConfigOvertime {
 /** 雇主勞退提撥（2026-11-08）：employerRate 以比例儲存（0.06＝6%），允許 0.06–1；省略＝6%。 */
 export interface RuleConfigPension {
   employerRate?: number;
-  /** 勞退月提繳分級表（含生效日）；省略＝系統內建 115 年版。 */
+  /** 勞退月提繳分級表（含生效日）；2026-12-24 起由系統依薪資月份套用內建版，這裡的值不再採用。 */
   wageBrackets?: { effectiveFrom: string; levels: number[] }[];
   /** 勞工自提基數（2026-12-11）：省略／pension_wage＝月提繳工資；labor_insured＝勞保投保薪資。 */
   selfContribBase?: "pension_wage" | "labor_insured";

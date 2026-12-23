@@ -73,6 +73,7 @@ import {
   type OvertimeWhen,
   type RuleConfig,
 } from "./rules-schema.js";
+import { employeePremiums, resolveInsuredSalaries, statutoryOfRules } from "./insured-salary.js";
 import {
   overtimeWhenFor,
   type AttendanceDay,
@@ -865,16 +866,24 @@ export function computePayslip(
   // --- 應扣項目 ----------------------------------------------------------
   // 保費以「投保薪資」為基數(非本俸)。缺任一設定就當 0,不臆測。
   const ins = rules.insurance;
-  const laborInsuranceRaw =
-    ins && salary.laborInsuredSalary
+  // 法定規則 (薪資月份 2026-01 起,規則帶 insurance.statutory):投保薪資與保費都由 insured-salary 算。
+  const statutory = statutoryOfRules(rules);
+  const insured = statutory
+    ? resolveInsuredSalaries(salary, insurableFixedAllowanceTotal(extras.fixedAllowances ?? []), statutory, { method })
+    : null;
+  const premiums = statutory && insured ? employeePremiums(insured, statutory, salary.nhiDependents ?? 0) : null;
+  const laborInsuranceRaw = premiums
+    ? premiums.labor
+    : ins && salary.laborInsuredSalary
       ? roundYuan(salary.laborInsuredSalary * ins.labor.rate * ins.labor.employeeShare)
       : 0;
   // 健保自付額含眷屬:本人 + 計費眷口數。
   // 一律走 tw-tax 的 nhiEmployeePremium,那裡有健保法定的 3 口上限裁切
   // (第 4 口起免繳)。先前此處自行相乘且未裁切,與 tw-tax 兩份實作不一致——
   // 眷屬 4 口以上會多扣。裁切邏輯只留一份,避免再次分岔。
-  const healthInsuranceRaw =
-    ins && salary.healthInsuredSalary
+  const healthInsuranceRaw = premiums
+    ? premiums.health
+    : ins && salary.healthInsuredSalary
       ? nhiEmployeePremium(
           salary.healthInsuredSalary,
           salary.nhiDependents ?? 0,
@@ -895,7 +904,7 @@ export function computePayslip(
   const pensionWage = pension?.wage ?? 0;
   // 勞工自提基數 (rules.pension.selfContribBase;省略 = 月提繳工資)。
   const selfContribWage =
-    rules.pension?.selfContribBase === "labor_insured" && salary.laborInsuredSalary ? salary.laborInsuredSalary : pensionWage;
+    rules.pension?.selfContribBase === "labor_insured" ? (insured ? insured.labor : salary.laborInsuredSalary) || pensionWage : pensionWage;
   const pensionVoluntary = pensionWage > 0 ? employerPensionOf(selfContribWage, salary.pensionVoluntaryRate ?? 0) : 0;
   const advance = round(salary.advance ?? 0);
   const totalDeductions = round(
@@ -962,6 +971,17 @@ export function computePayslip(
     healthInsurance,
     pensionVoluntary,
     ...(employerPaysInsurance ? { insuranceBorneByEmployer: round(laborInsuranceRaw + healthInsuranceRaw) } : {}),
+    ...(statutory && insured && premiums
+      ? {
+          insuredSalary: {
+            ...insured,
+            effectiveFrom: statutory.effectiveFrom,
+            laborOrdinaryPremium: premiums.laborOrdinary,
+            employmentPremium: premiums.employment,
+          },
+        }
+      : {}),
+    ...(insured && (insured.laborSource === "missing" || insured.healthSource === "missing") ? { insuredSalaryMissing: true as const } : {}),
     advance,
     leaveDeduction,
     lateEarlyDeduction,
