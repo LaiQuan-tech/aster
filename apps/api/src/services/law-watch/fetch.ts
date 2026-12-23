@@ -52,7 +52,7 @@ export async function fetchOfficialPage(url: string, timeoutMs: number, fetchImp
         method: "GET",
         redirect: "manual",
         signal,
-        headers: { "user-agent": USER_AGENT, accept: "text/html, application/xml" },
+        headers: { "user-agent": USER_AGENT, accept: "text/html, application/json, text/csv" },
       })
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location")

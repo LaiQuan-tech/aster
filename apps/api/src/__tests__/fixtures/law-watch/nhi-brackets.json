@@ -1,0 +1,118 @@
+{
+ "identifier": "A21030000I-B1000A",
+ "title": "全民健康保險投保金額分級表",
+ "distribution": [
+  {
+   "resourceID": "A21030000I-B1000A-001",
+   "resourceDescription": "100年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:18:32",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-001"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-002",
+   "resourceDescription": "101年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:18:49",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-002"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-003",
+   "resourceDescription": "102年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:19:02",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-003"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-005",
+   "resourceDescription": "104年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:19:30",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-005"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-006",
+   "resourceDescription": "106年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:19:45",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-006"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-007",
+   "resourceDescription": "107年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:20:01",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-007"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-008",
+   "resourceDescription": "108年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:20:26",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-008"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-009",
+   "resourceDescription": "109年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-12-18 10:17:37",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-009"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00A",
+   "resourceDescription": "110年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2022-05-18 13:02:38",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00A"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00B",
+   "resourceDescription": "111年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2022-05-18 13:03:16",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00B"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00C",
+   "resourceDescription": "111年7月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2022-12-28 16:56:32",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00C"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00D",
+   "resourceDescription": "112年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2023-11-16 10:19:36",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00D"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00E",
+   "resourceDescription": "113年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2024-12-09 11:07:23",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00E"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-004",
+   "resourceDescription": "103年全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2020-08-17 15:19:16",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-004"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00F",
+   "resourceDescription": "114年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2024-12-25 15:05:26",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00F"
+  },
+  {
+   "resourceID": "A21030000I-B1000A-00G",
+   "resourceDescription": "115年1月全民健康保險投保金額分級表",
+   "format": "CSV",
+   "resourceModified": "2025-12-22 15:21:39",
+   "downloadURL": "https://info.nhi.gov.tw/Dataset?rId=A21030000I-B1000A-00G"
+  }
+ ]
+}

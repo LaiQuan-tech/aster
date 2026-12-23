@@ -14,7 +14,8 @@ export interface BuiltinRulesData {
 }
 
 const INSURANCE_LAWS = ["moj_N0050001", "moj_N0050021", "moj_L0060001"]
-const GAZETTE_KEYS = ["gazette_latest", "gazette_tables", "gazette_nhi_rate"]
+/** 會出現「待正式公告」項目的來源。 */
+const AWAITING_KEYS = ["nhi_bracket_table", "nhi_premium_table", "bli_labor_brackets", "bli_news", "mol_news"]
 /** 假別的 law 文字 → 來源。 */
 const LEAVE_LAWS: Array<[RegExp, string]> = [
   [/勞工請假規則/, "moj_N0030006"],
@@ -22,11 +23,16 @@ const LEAVE_LAWS: Array<[RegExp, string]> = [
   [/性別平等工作法.*施行細則/, "moj_N0030015"],
   [/勞動基準法/, "moj_N0030001"],
 ]
-/** 待公告項目的說明文字 → 公報標題。 */
-const PENDING_TITLES: Array<[RegExp, RegExp]> = [
-  [/健保費率/, /全民健康保險.*費率/],
-  [/健保投保金額分級表/, /全民健康保險投保金額分級表/],
-  [/就業保險投保薪資分級表/, /就業保險投保薪資分級表/],
+const NHI_CONFIRM = "健保署網站 https://www.nhi.gov.tw/ 拒絕自動存取，系統改看健保署開放資料，上架可能比公告晚"
+/** 待公告項目的說明文字 → 官方標題、人工確認的說明。 */
+const PENDING_TITLES: Array<[RegExp, RegExp, string?]> = [
+  [/健保費率/, /健保費負擔金額表/, `健保費率與平均眷口數：${NHI_CONFIRM}`],
+  [/健保投保金額分級表/, /全民健康保險投保金額分級表/, `健保投保金額分級表：${NHI_CONFIRM}`],
+  [
+    /就業保險投保薪資分級表/,
+    /就業保險投保薪資分級表/,
+    "就業保險投保薪資分級表：116 年首次訂定，沒有固定的公告頁面，系統只能從勞保局最新消息與勞動部新聞稿的標題偵測，請到 https://www.bli.gov.tw/0000009.html 查看",
+  ],
   [/(?:勞保|勞工保險)投保薪資分級表/, /勞工保險投保薪資分級表/],
   [/最低工資/, /「最低工資」/],
 ]
@@ -42,7 +48,7 @@ export function builtinStatutoryInfo({ insurance, pension, leaves }: BuiltinRule
   const insuranceFrom = newest(insurance.map((v) => v.effectiveFrom))
   if (insuranceFrom) {
     for (const key of INSURANCE_LAWS) bySource[key] = { ...version(insuranceFrom), amendedOn: insuranceFrom }
-    for (const key of ["bli_labor_brackets", "bli_labor_premiums", "mol_minimum_wage"]) bySource[key] = { ...version(insuranceFrom), effectiveFrom: insuranceFrom }
+    for (const key of ["bli_labor_brackets", "bli_labor_premiums", "mol_minimum_wage", "nhi_bracket_table", "nhi_premium_table"]) bySource[key] = { ...version(insuranceFrom), effectiveFrom: insuranceFrom }
   }
   const pensionFrom = newest(pension.map((v) => v.effectiveFrom))
   if (pensionFrom) bySource.bli_pension_brackets = { ...version(pensionFrom), effectiveFrom: pensionFrom }
@@ -57,12 +63,20 @@ export function builtinStatutoryInfo({ insurance, pension, leaves }: BuiltinRule
   // 只有「一直都有」的版本＝沒有可比的日期，只顯示、不判斷新舊。
   for (const [key, from] of leaveFrom) bySource[key] = from > ALWAYS ? { ...version(from), amendedOn: from } : { label: "現行規定（未標示版本日期）" }
 
-  const pending = insurance.flatMap((v) => v.pending.map((label) => ({ year: Number(v.effectiveFrom.slice(0, 4)), label })))
+  const pending = insurance.flatMap((v) =>
+    v.pending.map((label) => {
+      const confirm = PENDING_TITLES.find(([re]) => re.test(label))?.[2]
+      return { year: Number(v.effectiveFrom.slice(0, 4)), label, ...(confirm ? { confirm } : {}) }
+    }),
+  )
   if (insuranceFrom) {
     // 次年數值最早在前一年 10 月公告：從那時起的正式公告才可能是在等的那一份。
-    const since = pending.length > 0 ? `${Math.min(...pending.map((p) => p.year)) - 1}-10-01` : null
+    const year = Math.min(...pending.map((p) => p.year))
     const titles = pending.map((p) => PENDING_TITLES.find(([re]) => re.test(p.label))?.[1] ?? literal(p.label))
-    for (const key of GAZETTE_KEYS) bySource[key] = { ...version(insuranceFrom), ...(since ? { awaiting: { since, titles } } : {}) }
+    for (const key of AWAITING_KEYS) {
+      bySource[key] ??= version(insuranceFrom)
+      if (pending.length > 0) bySource[key].awaiting = { since: `${year - 1}-10-01`, effectiveFrom: `${year}-01-01`, titles }
+    }
   }
 
   // 勞健保與勞退分級表都有該年度的版本，才算該年度已內建。

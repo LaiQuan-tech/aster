@@ -31,6 +31,19 @@ function OfficialLink({ url, children }: { url: string | null; children: React.R
   );
 }
 
+/** 文字裡的 https 網址變成連結。 */
+function Linkified({ text }: { text: string }) {
+  return text.split(/(https:\/\/[\w./-]+)/).map((part, i) =>
+    i % 2 ? (
+      <OfficialLink key={i} url={part}>
+        {part}
+      </OfficialLink>
+    ) : (
+      part
+    ),
+  );
+}
+
 function ChangeRow({ change, onResolve }: { change: LawWatchChange; onResolve?: () => void }) {
   const open = change.status === "open";
   return (
@@ -102,7 +115,7 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
         </p>
       )}
       {source.effectiveNote && <p className="mt-2 text-sm text-amber-700">{source.effectiveNote}</p>}
-      {(source.group === "gazette" || source.group === "dot") && source.latestItems.length > 0 && (
+      {source.latestItems.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm text-gray-600">
           {source.latestItems.map((item) => (
             <li key={item.id}>
@@ -208,7 +221,10 @@ export default function LawWatchPage() {
             </p>
           )}
           <p>法定數值全系統共用一份，所以「已處理」也是所有公司共用：平台管理員標記後，每家公司都會看到已處理。</p>
-          <p>中央健康保險署網站不開放自動存取，健保費率與投保金額分級表改看行政院公報：全年每天讀最新一期，另外每週查一次歷史公報補漏。公報查詢較慢，會分批完成。</p>
+          <p>
+            <OfficialLink url="https://www.nhi.gov.tw/">健保署網站</OfficialLink>與<OfficialLink url="https://gazette.nat.gov.tw/">行政院公報</OfficialLink>
+            拒絕自動存取，系統不會去查。健保費率、平均眷口數與投保金額分級表改由健保署開放資料監測；勞保、就保的公告改由勞保局最新消息與勞動部新聞稿監測。這些來源可能比正式公告晚，也不包含健保的草案預告，年底請人工到官方網站確認。
+          </p>
           {checking && <p role="status">正在查詢官方網站，最長約 1 分鐘，請不要關閉頁面。</p>}
           {!view.ready && <p className="text-amber-700">資料表尚未建立，目前還不會執行檢查。</p>}
         </div>
@@ -218,7 +234,9 @@ export default function LawWatchPage() {
         <Card title={`${view.annualGap.year} 年法定數值尚未齊備`}>
           <ul className="list-disc space-y-1 pl-5 text-sm text-amber-800">
             {view.annualGap.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
+              <li key={reason}>
+                <Linkified text={reason} />
+              </li>
             ))}
           </ul>
         </Card>

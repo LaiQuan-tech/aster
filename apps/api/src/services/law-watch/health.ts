@@ -31,7 +31,7 @@ export function isOverdue(row: Freshness | undefined, source: Pick<LawSource, "c
   // 剛從每週改成每天的頭幾天（10 月初），仍用每週的期限。
   const daily =
     source.cadence === "daily" ||
-    (source.cadence !== "weekly" && isDailySeason(taipeiDate(now)) && isDailySeason(taipeiDate(new Date(now.getTime() - OVERDUE_DAILY_DAYS * DAY))))
+    (isDailySeason(taipeiDate(now)) && isDailySeason(taipeiDate(new Date(now.getTime() - OVERDUE_DAILY_DAYS * DAY))))
   return olderThan(row.last_success_at ?? row.created_at, daily ? OVERDUE_DAILY_DAYS : OVERDUE_WEEKLY_DAYS, now)
 }
 

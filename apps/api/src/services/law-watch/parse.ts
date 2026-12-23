@@ -5,7 +5,7 @@ import type { LawSource } from "./sources.js"
  * 官方頁面 → 可比對的快照（純函式）。解析不到就丟 LawParseError：呼叫端要記成「檢查失敗」，不可當成沒有變動。
  *
  *   law       整頁條文：每條各自雜湊，任何一條、修正日期、附件或施行狀態不同＝變動。
- *   additive  清單頁（下載附件、公報、歷年最低工資）：出現以前沒看過的項目，或舊項目的日期、數字、草案狀態改了才算變動；
+ *   additive  清單頁（下載附件、開放資料目錄、最新消息、歷年最低工資）：出現以前沒看過的項目，或舊項目的日期、數字、草案狀態改了才算變動；
  *             舊項目只有文字小修另由 textEdits 留紀錄、不通知。被擠到下一頁或下架不算，因此 items 會累積（見 mergeSnapshot）。
  */
 export class LawParseError extends Error {}
@@ -18,7 +18,7 @@ export interface LawItem {
   url: string | null
   /** 標題或公告文字寫明的適用／實施日（用來和內建版本的生效日比）。 */
   effectiveFrom?: string
-  /** 公報「預告…草案」。 */
+  /** 標題寫明是草案或預告。 */
   draft?: boolean
 }
 
@@ -217,32 +217,6 @@ function parseMinimumWage(html: string, source: LawSource): ListSnapshot {
 
 const PAGE_SIZE = 10
 
-function parseGazette(html: string, include: RegExp[]): ListSnapshot {
-  const total = /共\s*(\d+)\s*筆資料/.exec(plainText(html))?.[1]
-  if (!total) throw new LawParseError("找不到查詢筆數")
-  const rows = html.split('<div class="List_Item">').slice(1)
-  const items: LawItem[] = []
-  for (const row of rows) {
-    const tag = anchors(row).find((a) => /detail\.do\?metaid=\d+/.test(a))
-    const id = tag && /metaid=(\d+)/.exec(tag)?.[1]
-    const text = title(decodeEntities((tag && attr(tag, "title")) ?? ""))
-    const date = /<h4>\s*(\d{4}-\d{2}-\d{2})/.exec(row)?.[1]
-    if (!id || !text || !date) throw new LawParseError("公報清單格式改變")
-    if (!include.some((re) => re.test(text))) continue
-    items.push({
-      id,
-      title: text,
-      date,
-      url: `https://gazette.nat.gov.tw/egFront/detail.do?metaid=${id}`,
-      ...(/預告/.test(text) ? { draft: true } : {}),
-    })
-  }
-  // 每個查詢都一定有歷史公告；0 筆代表查詢壞了，不是「沒有變動」。
-  if (Number(total) === 0 || rows.length === 0) throw new LawParseError("公報查詢沒有回傳任何公告")
-  assertCount(rows.length, Math.min(PAGE_SIZE, Number(total)), "公報")
-  return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
-}
-
 /** 財政部賦稅署「重要措施及公告」站內搜尋結果（每頁 10 筆，新到舊）；有些公告直接連到行政院公報。 */
 function parseDotList(html: string, include: RegExp): ListSnapshot {
   const total = /共\s*\d+\s*頁[,，]\s*(\d+)\s*筆資料/.exec(plainText(html))?.[1]
@@ -266,32 +240,105 @@ function parseDotList(html: string, include: RegExp): ListSnapshot {
   return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
 }
 
-/** 公報「最新一期」開放資料。當期沒有相關公告是正常的；一筆紀錄都讀不到才是失敗。 */
-function parseGazetteFeed(xml: string, include: RegExp[]): ListSnapshot {
-  if (!/<\/Gazette>\s*$/.test(xml)) throw new LawParseError("公報資料不完整")
-  const field = (record: string, tag: string) =>
-    new RegExp(`<${tag}>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${tag}>`).exec(record)?.[1]?.trim() ?? ""
-  const records = xml.split("<Record>").slice(1)
-  if (records.length === 0) throw new LawParseError("公報資料沒有任何公告")
-  const items: LawItem[] = []
-  for (const record of records) {
-    const id = field(record, "MetaId")
-    const text = field(record, "Title").replace(/\s+/g, " ").slice(0, MAX_TITLE)
-    const roc = /(\d+)年(\d+)月(\d+)日/.exec(field(record, "Date_Published"))
-    if (!/^\d+$/.test(id) || !text || !roc) throw new LawParseError("公報資料格式改變")
-    if (!include.some((re) => re.test(text))) continue
-    items.push({
+/** 健保署開放資料的檔案目錄；健保署與政府資料開放平臺的欄位名稱不同，內容相同。 */
+function parseNhiDataset(json: string, identifier: string, include: RegExp, minItems: number): ListSnapshot {
+  type Row = { resourceID?: unknown; resourceDescription?: unknown; resourceModified?: unknown; resourceDownloadUrl?: unknown }
+  let data: { identifier?: unknown; distribution?: unknown } | undefined
+  try {
+    let raw = JSON.parse(json) as { result?: typeof data } & NonNullable<typeof data>
+    // 健保署的服務會把整份 JSON 再包成一個字串。
+    if (typeof raw === "string") raw = JSON.parse(raw)
+    data = raw?.result ?? raw
+  } catch {
+    throw new LawParseError("開放資料不是預期的格式")
+  }
+  if (data?.identifier !== identifier || !Array.isArray(data.distribution)) throw new LawParseError("開放資料的資料集不符")
+  const items = (data.distribution as Row[]).map((row): LawItem => {
+    const id = String(row?.resourceID ?? /[?&]rId=([\w-]+)/.exec(String(row?.resourceDownloadUrl ?? ""))?.[1] ?? "")
+    const text = title(String(row?.resourceDescription ?? ""))
+    const period = /^(\d{2,3})年(?:(\d{1,2})月)?/.exec(text)
+    const effectiveFrom = period && rocDate(period[1]!, period[2] ?? 1, 1)
+    if (!/^[\w-]+$/.test(id) || !id.startsWith(`${identifier}-`) || !include.test(text) || !effectiveFrom) throw new LawParseError("開放資料的檔案清單格式改變")
+    return {
       id,
       title: text,
-      date: rocDate(roc[1]!, roc[2]!, roc[3]!),
-      url: `https://gazette.nat.gov.tw/egFront/detail.do?metaid=${id}`,
-      ...(/預告/.test(text) ? { draft: true } : {}),
-    })
-  }
+      date: /^\d{4}-\d{2}-\d{2}/.exec(String(row.resourceModified ?? ""))?.[0] ?? null,
+      effectiveFrom,
+      url: nhiFileUrl(id),
+    }
+  })
+  if (items.length < minItems) throw new LawParseError(`開放資料的檔案數異常（讀到 ${items.length} 個，至少應有 ${minItems} 個）`)
+  assertCount(new Set(items.map((i) => i.id)).size, items.length, "開放資料檔案")
+  items.sort((a, b) => b.effectiveFrom!.localeCompare(a.effectiveFrom!))
   return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
 }
 
-export function parseSource(html: string, source: LawSource): LawSnapshot {
+export const nhiFileUrl = (id: string) => `https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=${id}`
+
+/**
+ * 由受僱者負擔金額表推算健保費率與平均眷口數：本人＝投保金額×費率×30%，投保單位＝投保金額×費率×60%×（1＋平均眷口數），
+ * 都四捨五入到元。每一級都吻合才寫出數字；對不上就明講要人工核對，讀不懂表格則丟錯。
+ */
+export function nhiPremiumBasis(csv: string, table: LawItem): LawItem {
+  const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim())
+  const cells = (line: string) => [...line.matchAll(/(?:^|,)(?:"([^"]*)"|([^,]*))/g)].map((m) => (m[1] ?? m[2] ?? "").trim())
+  const head = cells(lines[0] ?? "").map((c) => c.normalize("NFKC"))
+  const wageAt = head.indexOf("月投保金額")
+  const selfAt = head.findIndex((c) => /^本人負擔金額\(負擔比率30%\)$/.test(c))
+  const unitAt = head.findIndex((c) => /^投保單位負擔金額\(負擔比率60%\)$/.test(c))
+  // 表尾可能有備註文字，只取第一欄是等級數字的列。
+  const grades = lines.slice(1).map(cells).filter((c) => /^\d+$/.test(c[0] ?? ""))
+  const rows = grades.map((c) => {
+    return [c[wageAt], c[selfAt], c[unitAt]].map((v) => (v ? Number(v.replace(/,/g, "")) : NaN)) as [number, number, number]
+  })
+  if (wageAt < 0 || selfAt < 0 || unitAt < 0 || rows.length < 30 || rows.some((r) => r.some((n) => !(n > 0)))) throw new LawParseError("健保費負擔金額表格式改變")
+
+  const digits = (n: number, d: number) => Number(n.toFixed(d))
+  // 金額最高的一級，四捨五入造成的誤差最小。
+  const [wage, self, unit] = rows.reduce((max, r) => (r[0] > max[0] ? r : max))
+  const rate = digits(self / wage / 0.3, 4)
+  const dependents = digits(unit / wage / rate / 0.6 - 1, 2)
+  const near = (amount: number, exact: number) => Math.abs(amount - exact) <= 0.5 + 1e-6
+  const fits = rows.every(([w, s, u]) => near(s, w * rate * 0.3) && near(u, w * rate * 0.6 * (1 + dependents)))
+  const period = /^\d+年(?:\d+月)?/.exec(table.title)![0]
+  return {
+    ...table,
+    id: `${table.id}:basis`,
+    title: fits
+      ? `依${period}負擔金額表推算：健保費率 ${digits(rate * 100, 2)}%、平均眷口數 ${dependents} 人`
+      : `${period}負擔金額表推算不出一致的健保費率與平均眷口數，請人工核對`,
+  }
+}
+
+const NEWS_STALE_DAYS = 45
+
+function parseNews(html: string, p: Extract<LawSource["parser"], { kind: "news" }>, now: Date): ListSnapshot {
+  const bli = p.layout === "bli"
+  const rows = html.split(bli ? /(?=<a\b[^>]*class="news-list-link")/ : '<div class="item_list2">').slice(1)
+  const all = new Map<string, LawItem>()
+  for (const row of rows) {
+    const tag = anchors(row)[0]
+    const href = (tag && attr(tag, "href")) ?? ""
+    const path = (bli ? /^\/(\d+)\.html$/ : /^\/1607\/1632\/1633\/(\d+)\/post$/).exec(href)
+    const text = title(decodeEntities((tag && attr(tag, "title")) ?? ""))
+    const date = (bli ? /news-list-date">\s*(\d{4}-\d{2}-\d{2})/ : /發布日期：\s*(\d{4}-\d{2}-\d{2})/).exec(row)?.[1]
+    if (!path || !text || !date) throw new LawParseError("最新消息清單格式改變")
+    all.set(path[1]!, {
+      id: path[1]!,
+      title: text,
+      date,
+      url: `https://${bli ? "www.bli.gov.tw" : "www.mol.gov.tw"}${href}`,
+      ...(/預告|草案/.test(text) ? { draft: true } : {}),
+    })
+  }
+  if (all.size < p.minItems) throw new LawParseError(`最新消息筆數異常（讀到 ${all.size} 則，至少應有 ${p.minItems} 則）`)
+  const newest = latest([...all.values()].map((i) => i.date))!
+  if (now.getTime() - Date.parse(newest) > NEWS_STALE_DAYS * 86_400_000) throw new LawParseError(`最新消息停在 ${newest}，頁面可能已不再更新`)
+  const items = [...all.values()].filter((i) => p.include.test(i.title)).sort((a, b) => b.date!.localeCompare(a.date!))
+  return { mode: "additive", amendedOn: latest(items.map((i) => i.date)), items }
+}
+
+export function parseSource(html: string, source: LawSource, now: Date = new Date()): LawSnapshot {
   const p = source.parser
   switch (p.kind) {
     case "law":
@@ -304,10 +351,10 @@ export function parseSource(html: string, source: LawSource): LawSnapshot {
       return parseAttachments(html, p.titlePattern)
     case "minimum_wage":
       return parseMinimumWage(html, source)
-    case "gazette_feed":
-      return parseGazetteFeed(html, p.include)
-    case "gazette":
-      return parseGazette(html, p.include)
+    case "nhi_dataset":
+      return parseNhiDataset(html, p.identifier, p.include, p.minItems)
+    case "news":
+      return parseNews(html, p, now)
   }
 }
 
@@ -338,11 +385,8 @@ export function textEdits(prev: LawSnapshot, next: LawSnapshot): LawDiff | null 
   }
 }
 
-/**
- * 與上次結果比；沒有變動回 null。官網回傳比上次舊的版本視為異常（丟 LawParseError）。
- * seenElsewhere：其他來源已經看過的項目 id，不再算新。
- */
-export function diffSnapshots(prev: LawSnapshot, next: LawSnapshot, seenElsewhere: ReadonlySet<string> = new Set()): LawDiff | null {
+/** 與上次結果比；沒有變動回 null。官網回傳比上次舊的版本視為異常（丟 LawParseError）。 */
+export function diffSnapshots(prev: LawSnapshot, next: LawSnapshot): LawDiff | null {
   if (prev.mode === "law" && next.mode === "law") {
     if (next.amendedOn < prev.amendedOn) throw new LawParseError(`官網回傳的版本（${next.amendedOn}）比上次（${prev.amendedOn}）舊`)
     const parts: string[] = []
@@ -367,7 +411,7 @@ export function diffSnapshots(prev: LawSnapshot, next: LawSnapshot, seenElsewher
   }
   if (prev.mode === "additive" && next.mode === "additive") {
     const before = new Map(prev.items.map((i) => [i.id, i]))
-    const fresh = next.items.filter((i) => !before.has(i.id) && !seenElsewhere.has(i.id))
+    const fresh = next.items.filter((i) => !before.has(i.id))
     const changed = next.items.filter((i) => before.has(i.id) && digitsOf(before.get(i.id)!) !== digitsOf(i))
     if (fresh.length + changed.length === 0) return null
     const list = (items: LawItem[], label: string) => {

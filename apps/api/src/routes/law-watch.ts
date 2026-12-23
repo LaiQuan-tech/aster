@@ -33,6 +33,9 @@ import { LAW_SOURCE_BY_KEY, LAW_SOURCES } from "../services/law-watch/sources.js
  */
 export const lawWatchRouter = Router()
 
+/** 頁面上列出最近幾筆公告的來源。 */
+const LISTED: ReadonlySet<string> = new Set(["dot_list", "nhi_dataset", "news"])
+
 const requirePlatformAdmin = requireRole(["platform_admin"])
 
 function secretMatches(given: string, expected: string): boolean {
@@ -101,7 +104,7 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
         const row = rows.get(s.key)
         const version = builtin.bySource[s.key] ?? null
         const amendedOn: string | null = row?.amended_on ?? null
-        const items = row?.snapshot?.mode === "additive" ? row.snapshot.items.slice(0, 3) : []
+        const items = row?.snapshot?.mode === "additive" && LISTED.has(s.parser.kind) ? row.snapshot.items.slice(0, 3) : []
         return {
           key: s.key,
           name: s.name,

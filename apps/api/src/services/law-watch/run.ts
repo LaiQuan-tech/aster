@@ -5,13 +5,13 @@ import { tablesExist } from "../../lib/schema-compat.js"
 import { enqueue } from "../notify.js"
 import { getBuiltinStatutoryInfo, officialAhead } from "./builtin.js"
 import { fetchOfficialPage, LawFetchError, type FetchLike } from "./fetch.js"
-import { diffSnapshots, LawParseError, mergeSnapshot, parseSource, sha, textEdits, type LawDiff, type LawItem, type LawSnapshot } from "./parse.js"
+import { diffSnapshots, LawParseError, mergeSnapshot, nhiFileUrl, nhiPremiumBasis, parseSource, sha, textEdits, type LawDiff, type LawItem, type LawSnapshot } from "./parse.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES, type LawSource, type LawSourceGroup } from "./sources.js"
 
 /**
  * 法規更新監測的執行（Vercel Cron 與後台「立即檢查」共用）。
  *
- *   • 頻率：10 月到隔年 1 月每天、其餘每週一（台北日期；來源可用 cadence 固定成全年每天或每週）；上次失敗的隔天補查，超過 7 天沒成功也補查。
+ *   • 頻率：10 月到隔年 1 月每天、其餘每週一（台北日期；來源可用 cadence 固定成全年每天）；上次失敗的隔天補查，超過 7 天沒成功也補查。
  *     Cron 每天早上隔 10 分鐘打五次：第一次跑全部到期的來源，後面只補還沒成功的（分批續跑）。
  *   • 失敗（連不上、逾時、版面改變）記 failed，**保留上次基準**，絕不當成沒有變動；連續失敗以「天」計。
  *   • 變動先寫 law_watch_changes（來源＋內容指紋唯一）再更新基準；中途中斷，下次重跑不會漏也不會重複。
@@ -27,18 +27,10 @@ export const FAILURE_ALERT_DAYS = 3
 export const FAILURE_REPEAT_DAYS = 7
 /** law_watch_locks 裡記「排程最後執行時間」的那一列（updated_at）。 */
 export const CRON_RUN_ID = "cron"
-/**
- * 每個網站同時最多幾個請求、剩多少時間才值得開始。公報查詢很慢（實測單次 29～50 秒以上，兩個同時送更慢），
- * 所以一次只查一個、時間不夠就留給下一批。
- */
-const GROUP_LIMITS: Record<LawSourceGroup, { concurrency: number; minMs: number }> = {
-  moj: { concurrency: 2, minMs: 3_000 },
-  bli: { concurrency: 2, minMs: 3_000 },
-  mol: { concurrency: 1, minMs: 3_000 },
-  laws_mol: { concurrency: 1, minMs: 3_000 },
-  dot: { concurrency: 1, minMs: 3_000 },
-  gazette: { concurrency: 1, minMs: 30_000 },
-}
+/** 每個網站同時最多幾個請求。 */
+const GROUP_CONCURRENCY: Record<LawSourceGroup, number> = { moj: 2, bli: 2, mol: 1, laws_mol: 1, dot: 1, nhi: 2 }
+/** 剩不到這麼多時間就不開始，留給下一批。 */
+const MIN_FETCH_MS = 3_000
 const RECIPIENT_ROLES = ["hr_admin", "platform_admin"]
 
 export interface SourceRow {
@@ -112,7 +104,7 @@ export function isDue(row: SourceRow | undefined, now: Date, cadence?: LawSource
   if (!row?.last_success_at) return true
   const today = taipeiDate(now)
   if (taipeiDate(new Date(row.last_success_at)) === today) return false
-  if (cadence === "daily" || (cadence !== "weekly" && isDailySeason(today)) || row.status === "failed" || weekday(today) === 1) return true
+  if (cadence === "daily" || isDailySeason(today) || row.status === "failed" || weekday(today) === 1) return true
   return now.getTime() - Date.parse(row.last_success_at) >= 7 * DAY
 }
 
@@ -174,17 +166,6 @@ async function recordCronRun(holder: string, nowIso: string): Promise<void> {
   if (error) throw new Error(`law watch (cron run): ${error.message}`)
 }
 
-/** 公報的「最新一期」與兩個查詢會看到同一則公告：別的公報來源已看過的不再算新，避免同一件事通知兩次。 */
-function seenElsewhere(source: LawSource, rows: Map<string, SourceRow>): Set<string> {
-  if (source.group !== "gazette") return new Set()
-  return new Set(
-    LAW_SOURCES.filter((s) => s.group === "gazette" && s.key !== source.key).flatMap((s) => {
-      const snap = rows.get(s.key)?.snapshot
-      return snap?.mode === "additive" ? snap.items.map((i) => i.id) : []
-    }),
-  )
-}
-
 const TEXT_EDIT_NOTE = "舊項目的文字修訂，日期與金額沒有改變，系統自動留紀錄、不通知"
 
 /** 寫入一筆變動；同一來源同一內容只會有一列（唯一索引）。textEdit＝只留紀錄，直接結案。 */
@@ -207,10 +188,36 @@ async function recordChange(source: LawSource, prev: SourceRow | undefined, diff
 }
 
 /** 首次建基準：官方已比系統內建版本新 → 直接列為待處理，不能只默默記成基準。 */
-function baselineAhead(source: LawSource, next: LawSnapshot, seen: ReadonlySet<string>): LawDiff | null {
+function baselineAhead(source: LawSource, next: LawSnapshot): LawDiff | null {
   const ahead = officialAhead(next, getBuiltinStatutoryInfo().bySource[source.key])
-  if (!ahead || (ahead.items.length > 0 && ahead.items.every((i) => seen.has(i.id)))) return null
+  if (!ahead) return null
   return { ...ahead, fingerprint: sha(`baseline|${ahead.amendedOn}|${ahead.items.map((i) => i.id).sort().join("|")}`) }
+}
+
+/** 抓一個來源並解析。主要網址連不上時改讀備援（同一份官方資料）；整個來源共用 timeoutMs。 */
+async function readSource(source: LawSource, timeoutMs: number, now: Date, fetchImpl?: FetchLike): Promise<LawSnapshot> {
+  const until = Date.now() + timeoutMs
+  let page: string
+  let primary = true
+  try {
+    page = await fetchOfficialPage(source.url, source.fallbackUrl ? timeoutMs / 2 : timeoutMs, fetchImpl)
+  } catch (err) {
+    if (!source.fallbackUrl || !(err instanceof LawFetchError)) throw err
+    primary = false
+    try {
+      page = await fetchOfficialPage(source.fallbackUrl, until - Date.now(), fetchImpl)
+    } catch (second) {
+      if (!(second instanceof LawFetchError)) throw second
+      throw new LawFetchError(`${err.message}；備援網址也讀不到：${second.message}`)
+    }
+  }
+  const snapshot = parseSource(page, source, now)
+  // 負擔金額表的檔案只放在健保署主機：主機連不上（正在用備援目錄）就只看有沒有新表。
+  if (primary && source.parser.kind === "nhi_dataset" && source.parser.premium && snapshot.mode === "additive") {
+    const table = snapshot.items[0]!
+    snapshot.items.unshift(nhiPremiumBasis(await fetchOfficialPage(nhiFileUrl(table.id), until - Date.now(), fetchImpl), table))
+  }
+  return snapshot
 }
 
 async function checkSource(
@@ -223,10 +230,9 @@ async function checkSource(
   const nowIso = now.toISOString()
   const prev = rows.get(source.key)
   try {
-    const next = parseSource(await fetchOfficialPage(source.url, timeoutMs, fetchImpl), source)
+    const next = await readSource(source, timeoutMs, now, fetchImpl)
     const base = prev?.snapshot ?? null
-    const seen = seenElsewhere(source, rows)
-    const diff = base ? diffSnapshots(base, next, seen) : baselineAhead(source, next, seen)
+    const diff = base ? diffSnapshots(base, next) : baselineAhead(source, next)
     const edits = base ? textEdits(base, next) : null
     if (diff) await recordChange(source, prev, diff, nowIso)
     if (edits) await recordChange(source, prev, edits, nowIso, true)
@@ -277,7 +283,7 @@ async function checkAll(
   const worker = async (queue: LawSource[]) => {
     for (let s = queue.shift(); s; s = queue.shift()) {
       const remaining = deadline - Date.now()
-      if (remaining < Math.min(s.timeoutMs, GROUP_LIMITS[s.group].minMs)) {
+      if (remaining < MIN_FETCH_MS) {
         results.push({ key: s.key, outcome: "deferred" })
         continue
       }
@@ -288,7 +294,7 @@ async function checkAll(
       }
     }
   }
-  await Promise.all([...groups].flatMap(([group, queue]) => Array.from({ length: GROUP_LIMITS[group].concurrency }, () => worker(queue))))
+  await Promise.all([...groups].flatMap(([group, queue]) => Array.from({ length: GROUP_CONCURRENCY[group] }, () => worker(queue))))
   if (errors.length > 0) throw errors[0]
   const order = new Map(LAW_SOURCES.map((s, i) => [s.key, i]))
   return results.sort((a, b) => order.get(a.key)! - order.get(b.key)!)
@@ -423,6 +429,7 @@ export function annualGap(now: Date): { year: number; reasons: string[] } | null
   if (!info.coveredYears.includes(year)) reasons.push(`系統尚未內建 ${year} 年的法定數值`)
   const pending = info.pending.filter((p) => p.year === year)
   if (pending.length > 0) reasons.push(`仍待政府正式公告：${pending.map((p) => p.label).join("、")}`)
+  for (const p of pending) if (p.confirm) reasons.push(`需人工確認－${p.confirm}`)
   return reasons.length > 0 ? { year, reasons } : null
 }
 

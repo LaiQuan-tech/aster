@@ -19,7 +19,7 @@ import { builtinStatutoryInfo, createBuiltinProvider } from "../services/law-wat
 import { setStatutoryVersionProvider } from "../services/law-watch/builtin.js"
 import { awaitedYear, isOverdue, lawWatchNotice, resetLawWatchNoticeCache } from "../services/law-watch/health.js"
 import { assertAllowedUrl, fetchOfficialPage, type FetchLike } from "../services/law-watch/fetch.js"
-import { diffSnapshots, mergeSnapshot, parseSource, textEdits, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
+import { diffSnapshots, mergeSnapshot, nhiPremiumBasis, parseSource, textEdits, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
 import { annualGap, isDue, runLawWatch, type LawWatchRun, type SourceRow } from "../services/law-watch/run.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES, LAW_WATCH_HOSTS } from "../services/law-watch/sources.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID } from "./helpers/fake-supabase.js"
@@ -28,8 +28,12 @@ const fx = (name: string) => readFileSync(new URL(`./fixtures/law-watch/${name}`
 const MOJ = fx("moj-N0030006.html")
 const BLI = fx("bli-0005475.html")
 const MOL = fx("mol-minimum-wage.html")
-const GAZETTE = fx("gazette-tables.html")
-const FEED = fx("gazette-latest.xml")
+const NHI_BRACKETS = fx("nhi-brackets.json")
+const NHI_BRACKETS_DATAGOV = fx("nhi-brackets-datagov.json")
+const NHI_PREMIUMS = fx("nhi-premiums.json")
+const NHI_CSV = fx("nhi-premium-115.csv")
+const BLI_NEWS = fx("bli-news.html")
+const MOL_NEWS = fx("mol-news.html")
 const RULE = fx("mol-rule-FL049533.html")
 const DOT = fx("dot-withholding.html")
 const src = (key: string) => LAW_SOURCE_BY_KEY.get(key)!
@@ -45,21 +49,43 @@ function lawPage(key: string): string {
   ).join("\n")
   return MOJ.replace(/(id="hlLawName"[^>]*>)[^<]+/, `$1${p.lawName}`).replace("<footer", `${extra}<footer`)
 }
-const RATE = GAZETTE.replace(/全民健康保險投保金額分級表/g, "全民健康保險費率")
 const PREMIUM = BLI.replace(/勞工保險投保薪資分級表/g, "就業保險費分擔金額表").replace(/就業保險費/g, "就業保險保險費")
 const PENSION = BLI.replace(/勞工保險投保薪資分級表/g, "勞工退休金月提繳分級表")
 
 type Reply = string | number | "timeout" | { redirect: string }
-/** 假官網：overrides 以來源 key 指定回應。 */
+const PAGES: Record<string, string> = {
+  [LEAVE.key]: MOJ,
+  mol_minimum_wage: MOL,
+  bli_labor_brackets: BLI,
+  bli_labor_premiums: PREMIUM,
+  bli_pension_brackets: PENSION,
+  mol_disaster_attendance: RULE,
+  dot_withholding_table: DOT,
+  nhi_bracket_table: NHI_BRACKETS,
+  nhi_premium_table: NHI_PREMIUMS,
+  bli_news: BLI_NEWS,
+  mol_news: MOL_NEWS,
+}
+/** 開放資料目錄加一期 116 年的表。 */
+const withNext = (json: string) => {
+  const d = JSON.parse(json) as { distribution: Array<Record<string, string>> }
+  const last = d.distribution.at(-1)!
+  d.distribution.push({ ...last, resourceID: `${last.resourceID!.slice(0, -1)}Z`, resourceDescription: last.resourceDescription!.replace("115年", "116年"), resourceModified: "2026-12-24 10:00:00" })
+  return JSON.stringify(d)
+}
+
+/** 假官網：overrides 以來源 key 指定回應；備援網址用「key:fallback」、負擔金額表檔案用「csv」。 */
 function site(overrides: Record<string, Reply> = {}) {
   const calls: Array<{ url: string; init: RequestInit }> = []
   const impl: FetchLike = async (url, init) => {
     calls.push({ url, init })
     const s = LAW_SOURCES.find((x) => x.url === url)
-    if (!s) return new Response("", { status: 404 })
+    const other = LAW_SOURCES.find((x) => x.fallbackUrl === url)
+    const id = s?.key ?? (other ? `${other.key}:fallback` : url.includes("/iode0000s01/Dataset?rId=A21030000I-B10006-") ? "csv" : null)
+    if (!id) return new Response("", { status: 404 })
     const reply: Reply =
-      overrides[s.key] ??
-      (s.group === "moj" ? (s.key === LEAVE.key ? MOJ : lawPage(s.key)) : s.key === "mol_minimum_wage" ? MOL : s.key === "bli_labor_brackets" ? BLI : s.key === "bli_labor_premiums" ? PREMIUM : s.key === "bli_pension_brackets" ? PENSION : s.key === "gazette_nhi_rate" ? RATE : s.key === "gazette_latest" ? FEED : s.key === "mol_disaster_attendance" ? RULE : s.key === "dot_withholding_table" ? DOT : GAZETTE)
+      overrides[id] ??
+      (id === "csv" ? NHI_CSV : s ? (PAGES[s.key] ?? lawPage(s.key)) : 404)
     if (reply === "timeout") {
       return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("timeout", "TimeoutError"))))
     }
@@ -172,50 +198,116 @@ describe("解析與比對（官方頁面片段）", () => {
     expect(diffSnapshots(a, parseSource(MOL.replace("2026-10-29", "2026-11-30"), s))).toBeNull()
     expect(() => parseSource(MOL.replace(/每月/g, "月"), s)).toThrow()
   })
-
-  it("公報：只留相關公告、標出草案；舊公告被擠掉不算變動；0 筆視為失敗", () => {
-    const s = src("gazette_tables")
-    const a = parseSource(GAZETTE, s) as ListSnapshot
-    expect(a.items.map((i) => i.id)).toContain("169851")
-    expect(a.items.find((i) => i.id === "169851")).toMatchObject({ draft: true, date: "2026-12-01" })
-    const two = GAZETTE.split('<div class="List_Item">').slice(0, 3).join('<div class="List_Item">')
-    expect(() => parseSource(two, s)).toThrow("筆數對不上")
-    const fewer = parseSource(two.replace(/共5筆資料/, "共2筆資料"), s)
-    expect(diffSnapshots(a, fewer)).toBeNull()
-    // 累積看過的項目：之後舊公告又回到第一頁也不會誤報
-    expect(diffSnapshots(mergeSnapshot(a, fewer), a)).toBeNull()
-    const fresh = GAZETTE.replaceAll("169851", "171234").replaceAll("預告「全民健康保險投保金額分級表」修正草案", "修正「全民健康保險投保金額分級表」")
-    expect(diffSnapshots(a, parseSource(fresh, s))?.items.map((i) => [i.id, i.draft ?? false])).toEqual([["171234", false]])
-    expect(() => parseSource(GAZETTE.replace(/共\d+筆資料/, "共0筆資料"), s)).toThrow("沒有回傳任何公告")
-    expect(() => parseSource("<html><body>查詢失敗</body></html>", s)).toThrow("查詢筆數")
-  })
 })
 
-describe("公報最新一期（開放資料 XML）", () => {
-  const s = src("gazette_latest")
-  const withNew = FEED.replace("</Gazette>", "<Record>\n<MetaId><![CDATA[171500]]></MetaId>\n<Date_Published><![CDATA[中華民國115年12月24日]]></Date_Published>\n<Title><![CDATA[衛生福利部公告：修正「全民健康保險費率」，自116年1月1日生效]]></Title>\n</Record>\n</Gazette>")
+describe("健保署開放資料與最新消息", () => {
+  const brackets = src("nhi_bracket_table")
+  const premiums = src("nhi_premium_table")
+  const list = (html: string, key: string, now = T0) => parseSource(html, src(key), now) as ListSnapshot
 
-  it("當期沒有相關公告＝正常；有才列出；空檔、截斷、欄位改名＝失敗", () => {
-    const a = parseSource(FEED, s) as ListSnapshot
-    expect(a.items).toEqual([])
-    expect(diffSnapshots(a, parseSource(withNew, s))).toMatchObject({ amendedOn: "2026-12-24", items: [{ id: "171500" }] })
-    expect(() => parseSource("<Gazette>\n</Gazette>", s)).toThrow("沒有任何公告")
-    expect(() => parseSource(FEED.slice(0, -40), s)).toThrow("不完整")
-    expect(() => parseSource(FEED.replace(/MetaId/g, "Id"), s)).toThrow("格式改變")
+  it("分級表：最新一期在前、有上架日與適用日；出現 116 年才算變動；備援目錄讀到的是同一批檔案", () => {
+    const a = list(NHI_BRACKETS, brackets.key)
+    expect(a.items[0]).toMatchObject({ id: "A21030000I-B1000A-00G", title: "115年1月全民健康保險投保金額分級表", date: "2025-12-22", effectiveFrom: "2026-01-01" })
+    expect(a.items).toHaveLength(16)
+    expect(list(JSON.stringify(NHI_BRACKETS), brackets.key)).toEqual(a) // 官方服務實際回傳的是包成字串的 JSON
+    expect(diffSnapshots(a, list(NHI_BRACKETS_DATAGOV, brackets.key))).toBeNull()
+    expect(diffSnapshots(a, list(withNext(NHI_BRACKETS), brackets.key))?.summary).toBe("新增：116年1月全民健康保險投保金額分級表")
   })
 
-  it("每日與每週查詢看到同一則公告只算一次", async () => {
+  it("目錄換了資料集、少了檔案、欄位或檔名改變、不是 JSON → 失敗，不當成沒有變動", () => {
+    const edit = (fn: (d: { identifier: string; distribution: Array<Record<string, string>> }) => void) => {
+      const d = JSON.parse(NHI_BRACKETS)
+      fn(d)
+      return JSON.stringify(d)
+    }
+    expect(() => list("<html>維護中</html>", brackets.key)).toThrow("格式")
+    expect(() => list("null", brackets.key)).toThrow("資料集不符")
+    expect(() => list(NHI_PREMIUMS, brackets.key)).toThrow("資料集不符")
+    expect(() => list(edit((d) => d.distribution.splice(5)), brackets.key)).toThrow("檔案數異常")
+    expect(() => list(edit((d) => (d.distribution[0]!.resourceDescription = "說明文件")), brackets.key)).toThrow("格式改變")
+    expect(() => list(edit((d) => delete d.distribution[0]!.resourceID), brackets.key)).toThrow("格式改變")
+    expect(() => list(edit((d) => (d.distribution[0]!.resourceID = d.distribution[1]!.resourceID!)), brackets.key)).toThrow("筆數對不上")
+  })
+
+  it("負擔金額表：推算出費率與平均眷口數；費率或眷口數改了就是變動；對不上就明講；讀不懂＝失敗", () => {
+    const table = list(NHI_PREMIUMS, premiums.key).items[0]!
+    const basis = (csv: string) => nhiPremiumBasis(csv, table)
+    expect(basis(NHI_CSV)).toMatchObject({ id: "A21030000I-B10006-00V:basis", title: "依115年1月負擔金額表推算：健保費率 5.17%、平均眷口數 0.56 人" })
+    const remake = (rate: number, dependents: number) =>
+      NHI_CSV.split(/\r?\n/)
+        .map((line) => {
+          const c = line.split(",")
+          if (!/^\d+$/.test(c[0]!)) return line
+          const wage = Number(c[1])
+          c[2] = String(Math.round(wage * rate * 0.3))
+          c[6] = String(Math.round(wage * rate * 0.6 * (1 + dependents)))
+          return c.join(",")
+        })
+        .join("\n")
+    expect(basis(remake(0.0545, 0.55)).title).toContain("健保費率 5.45%、平均眷口數 0.55 人")
+    const lines = remake(0.0517, 0.56).split("\n")
+    lines[3] = lines[3]!.replace(/^(\d+,\d+),\d+/, "$1,9")
+    expect(basis(lines.join("\n")).title).toContain("請人工核對")
+    expect(basis(`${NHI_CSV.trimEnd()}\n備註：自115年1月1日起,,,,,,,`).title).toContain("5.17%")
+    expect(() => basis(NHI_CSV.replace("負擔比率60%", "負擔比率70%"))).toThrow("格式改變")
+    expect(() => basis(lines.slice(0, 10).join("\n"))).toThrow("格式改變")
+    expect(() => basis("查無資料")).toThrow("格式改變")
+  })
+
+  it("最新消息：只留相關標題、標出草案；筆數不足、版面改變、太久沒有新消息＝失敗", () => {
+    const bli = list(BLI_NEWS, "bli_news")
+    expect(bli.items.map((i) => i.id)).toEqual(expect.arrayContaining(["0110324", "0110345", "0110350"]))
+    expect(bli.items[0]).toMatchObject({ date: "2026-12-22", url: "https://www.bli.gov.tw/0110345.html" })
+    expect(bli.items.some((i) => i.title.includes("農保被保險人"))).toBe(false)
+    const mol = list(MOL_NEWS, "mol_news")
+    expect(mol.items.find((i) => i.title.includes("2027年勞動新制上路"))).toMatchObject({ id: "102791", date: "2026-12-23" })
+    expect(mol.items.find((i) => i.title.includes("子法修正草案"))).toMatchObject({ draft: true })
+    expect(mol.items.some((i) => i.title.includes("裁處罰鍰"))).toBe(false)
+    // 舊消息被擠到下一頁不算變動；一則相關的都沒有也是正常的
+    const none = list(BLI_NEWS.replace(/分級表|費率|分[擔攤]金額表|職業災害保險及保護法/g, "其他"), "bli_news")
+    expect(none).toMatchObject({ amendedOn: null, items: [] })
+    expect(diffSnapshots(bli, none)).toBeNull()
+    expect(diffSnapshots(mergeSnapshot(bli, none), bli)).toBeNull() // 之後又回到清單上也不會誤報
+    for (const [html, key] of [[BLI_NEWS, "bli_news"], [MOL_NEWS, "mol_news"]] as const) {
+      expect(() => list(html, key, later(60))).toThrow("不再更新")
+      expect(() => list(html.replace(/news-list-date|發布日期/g, "x"), key)).toThrow("格式改變")
+      expect(() => list("<html><body>維護中</body></html>", key)).toThrow("筆數異常")
+    }
+  })
+
+  it("主網址連不上改讀備援；兩個都不行＝失敗並寫出兩邊原因", async () => {
+    const run = (d: number, overrides: Record<string, Reply>) => runLawWatch({ trigger: "cron", now: later(d), fetchImpl: site(overrides).impl })
+    await run(0, {})
+    expect(outcomeOf(await run(1, { nhi_bracket_table: 403, "nhi_bracket_table:fallback": NHI_BRACKETS_DATAGOV }), "nhi_bracket_table")).toBe("unchanged")
+    expect(outcomeOf(await run(2, { nhi_bracket_table: 403, "nhi_bracket_table:fallback": 500 }), "nhi_bracket_table")).toBe("failed")
+    expect(row("nhi_bracket_table").last_error).toBe("HTTP 403（網站拒絕自動存取）；備援網址也讀不到：HTTP 500")
+    // 負擔金額表的檔案讀不到＝這個來源失敗
+    expect(outcomeOf(await run(3, { csv: 500 }), "nhi_premium_table")).toBe("failed")
+  })
+
+  it("116 年負擔金額表上架 → 列為變動，同時寫出推算的費率與平均眷口數", async () => {
     await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
-    const search = RATE.replace(/169851/g, "171500")
-    await runLawWatch({ trigger: "manual", now: later(1), fetchImpl: site({ gazette_latest: withNew, gazette_nhi_rate: search }).impl })
-    expect(fake.db.law_watch_changes!.map((c) => [c.source_id, c.official_url])).toEqual([["gazette_latest", "https://gazette.nat.gov.tw/egFront/detail.do?metaid=171500"]])
+    expect(fake.db.law_watch_changes ?? []).toEqual([])
+    await runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ nhi_premium_table: withNext(NHI_PREMIUMS) }).impl })
+    expect(fake.db.law_watch_changes!.map((c) => [c.source_id, c.summary])).toEqual([
+      ["nhi_premium_table", "新增：依116年1月負擔金額表推算：健保費率 5.17%、平均眷口數 0.56 人；116年1月有一定雇主受僱者健保費負擔金額表"],
+    ])
+  })
+
+  it("12/20 起還沒有 116 年的表＝待確認（不顯示綠色）；上架後解除", () => {
+    for (const [s, json] of [[brackets, NHI_BRACKETS], [premiums, NHI_PREMIUMS]] as const) {
+      expect(awaitedYear(s, list(json, s.key), T0)).toBe(2027)
+      expect(awaitedYear(s, list(withNext(json), s.key), T0)).toBeNull()
+    }
   })
 })
 
 describe("抓取限制", () => {
   it("來源都在允許網域、key 不重複；其他網域、http、帶埠或帳號一律拒絕", () => {
     expect(new Set(LAW_SOURCES.map((s) => s.key)).size).toBe(LAW_SOURCES.length)
-    for (const s of LAW_SOURCES) expect(LAW_WATCH_HOSTS.has(assertAllowedUrl(s.url).hostname)).toBe(true)
+    for (const s of LAW_SOURCES) for (const url of [s.url, s.fallbackUrl ?? s.url]) expect(LAW_WATCH_HOSTS.has(assertAllowedUrl(url).hostname)).toBe(true)
+    // 拒絕自動存取的網站不在清單內，不會天天去撞。
+    for (const host of ["gazette.nat.gov.tw", "www.nhi.gov.tw", "mohwlaw.mohw.gov.tw"]) expect(LAW_WATCH_HOSTS.has(host)).toBe(false)
     for (const bad of ["http://law.moj.gov.tw/", "https://law.moj.gov.tw.example.com/", "https://127.0.0.1/", "https://law.moj.gov.tw:8443/", "https://u@law.moj.gov.tw/"]) {
       expect(() => assertAllowedUrl(bad)).toThrow()
     }
@@ -234,7 +326,7 @@ describe("抓取限制", () => {
     expect(seen).not.toContain("https://example.com/x")
     const s = site({ [LEAVE.key]: 403 })
     await expect(fetchOfficialPage(LEAVE.url, 1000, s.impl)).rejects.toThrow("403")
-    expect(s.calls[0]!.init.headers).toEqual({ "user-agent": "statute-monitor/1.0", accept: "text/html, application/xml" })
+    expect(s.calls[0]!.init.headers).toEqual({ "user-agent": "statute-monitor/1.0", accept: "text/html, application/json, text/csv" })
     expect(s.calls[0]!.init.redirect).toBe("manual")
     await expect(fetchOfficialPage(LEAVE.url, 20, site({ [LEAVE.key]: "timeout" }).impl)).rejects.toThrow("逾時")
   })
@@ -249,7 +341,6 @@ describe("執行：基準、變動、失敗、去重", () => {
     expect(first.state === "done" && first.sources.map((s) => s.outcome)).toEqual(LAW_SOURCES.map(() => "baseline"))
     const second = await run(later(1))
     expect(second.state === "done" && new Set(second.sources.map((s) => s.outcome))).toEqual(new Set(["unchanged"]))
-    expect(second.state === "done" && second.sources.map((s) => s.key)).not.toContain("gazette_tables") // 每週一次
     expect(fake.db.law_watch_changes ?? []).toEqual([])
     expect(fake.db.notifications ?? []).toEqual([])
   })
@@ -306,13 +397,16 @@ describe("執行：基準、變動、失敗、去重", () => {
   })
 
   it("時間不夠：慢的留待下一批、不算失敗，下一批只補沒完成的", async () => {
-    const r = await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl, fetchDeadlineMs: 20_000 })
-    expect(outcomeOf(r, "gazette_nhi_rate")).toBe("deferred")
-    expect(row("gazette_nhi_rate")).toMatchObject({ status: "pending", created_at: T0.toISOString() })
-    expect(row("gazette_nhi_rate").last_success_at ?? null).toBeNull()
+    // 最低工資頁卡住，同一網站的新聞稿就沒有時間開始
+    const slow = site({ mol_minimum_wage: "timeout" })
+    const r = await runLawWatch({ trigger: "cron", now: T0, fetchImpl: slow.impl, fetchDeadlineMs: 3_300 })
+    expect(outcomeOf(r, "mol_minimum_wage")).toBe("failed")
+    expect(outcomeOf(r, "mol_news")).toBe("deferred")
+    expect(row("mol_news")).toMatchObject({ status: "pending", created_at: T0.toISOString() })
+    expect(row("mol_news").last_success_at ?? null).toBeNull()
     const next = site()
     await runLawWatch({ trigger: "cron", now: later(0, 10), fetchImpl: next.impl })
-    expect(next.calls.map((c) => LAW_SOURCES.find((s) => s.url === c.url)!.key)).toEqual(["gazette_tables", "gazette_nhi_rate"])
+    expect(next.calls.map((c) => LAW_SOURCES.find((s) => s.url === c.url)!.key)).toEqual(["mol_news", "mol_minimum_wage"])
   })
 
   it("租約鎖：同時跑兩次只有一次真的執行；過期的鎖可以接手", async () => {
@@ -398,7 +492,6 @@ describe("頻率與年度提醒", () => {
     expect(isDue(ok("2027-04-27T21:00:00Z"), wed)).toBe(true)
     expect(isDue(ok("2027-05-02T22:00:00Z"), new Date("2027-05-09T22:00:00Z"))).toBe(true) // 台北 5/10（一）
     expect(isDue(ok("2027-05-03T22:00:00Z"), wed, "daily")).toBe(true)
-    expect(isDue(ok("2026-12-22T22:00:00Z"), T0, "weekly")).toBe(false)
   })
 
   it("12/1 起看次年：沒內建或有待公告項目 → 每週一則；齊備就不提醒", async () => {
@@ -449,7 +542,7 @@ describe("內建版本 provider（依 @hr/rules 匯出的形狀）", () => {
   it("產生來源版本、已涵蓋年度與待公告項目；勞退分級表缺年度就不算齊備", () => {
     const info = builtinStatutoryInfo(RULES_2027)
     expect(info).toMatchObject({ connected: true, coveredYears: [2026, 2027] })
-    expect(info.pending).toEqual([
+    expect(info.pending.map(({ year, label }) => ({ year, label }))).toEqual([
       { year: 2027, label: "健保費率（暫用現行 5.17%）" },
       { year: 2027, label: "就業保險投保薪資分級表（暫用預告草案）" },
     ])
@@ -465,12 +558,28 @@ describe("內建版本 provider（依 @hr/rules 匯出的形狀）", () => {
   it("等正式公告的項目：草案不算、去年度的不算，正式公告才列為待處理", async () => {
     setStatutoryVersionProvider(createBuiltinProvider(RULES_2027))
     await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
-    expect((fake.db.law_watch_changes ?? []).filter((c) => c.source_id.startsWith("gazette"))).toEqual([])
-    fake.db.law_watch_sources = []
-    const formal = GAZETTE.replaceAll("勞動部公告：預告「就業保險投保薪資分級表」草案", "勞動部令：訂定「就業保險投保薪資分級表」")
-    const r = await runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ gazette_tables: formal }).impl })
-    expect(outcomeOf(r, "gazette_tables")).toBe("changed")
-    expect(fake.db.law_watch_changes!.map((c) => c.source_id).filter((k) => k.startsWith("gazette"))).toEqual(["gazette_tables"])
+    const awaiting = ["nhi_bracket_table", "nhi_premium_table", "bli_labor_brackets", "bli_news", "mol_news"]
+    expect((fake.db.law_watch_changes ?? []).filter((c) => awaiting.includes(c.source_id))).toEqual([])
+    const news = (title: string) => BLI_NEWS.replaceAll("務農致病也有保！農民罹患職業病可申請農職保給付", title)
+    for (const [title, outcome] of [["勞動部預告「就業保險投保薪資分級表」草案", "baseline"], ["勞動部訂定「就業保險投保薪資分級表」，自116年1月1日施行", "changed"]] as const) {
+      fake.db.law_watch_sources = []
+      fake.db.law_watch_changes = []
+      const r = await runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ bli_news: news(title), nhi_premium_table: withNext(NHI_PREMIUMS) }).impl })
+      expect(outcomeOf(r, "bli_news")).toBe(outcome)
+      // 健保費率：116 年負擔金額表上架才算；115 年的不算
+      expect(outcomeOf(r, "nhi_premium_table")).toBe("changed")
+      expect(outcomeOf(r, "nhi_bracket_table")).toBe("baseline")
+    }
+  })
+
+  it("待公告項目：年度提醒逐項寫明需人工確認與官方網址", async () => {
+    setStatutoryVersionProvider(createBuiltinProvider(RULES_2027))
+    const reasons = annualGap(T0)!.reasons
+    expect(reasons).toHaveLength(3)
+    expect(reasons[1]).toMatch(/^需人工確認－健保費率與平均眷口數：.*https:\/\/www\.nhi\.gov\.tw\//)
+    expect(reasons[2]).toMatch(/^需人工確認－就業保險投保薪資分級表：.*https:\/\/www\.bli\.gov\.tw\//)
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    expect(notes("law_watch_annual")[0]!.body).toContain("https://www.nhi.gov.tw/")
   })
 
   it("兩批合併後 app.ts 要接上（@hr/rules 有 STATUTORY_TW 就不能還是註解）", async () => {
@@ -487,21 +596,24 @@ describe("停擺與逾期", () => {
   it("每天的來源超過 3 天、每週的超過 10 天沒成功＝逾期；從沒成功過用建立時間算", () => {
     expect(isOverdue(seen(T0.toISOString()), {}, later(3))).toBe(false)
     expect(isOverdue(seen(T0.toISOString()), {}, later(3, 1))).toBe(true)
-    expect(isOverdue(seen(T0.toISOString()), { cadence: "weekly" }, later(10))).toBe(false)
-    expect(isOverdue(seen(T0.toISOString()), { cadence: "weekly" }, later(10, 1))).toBe(true)
     const june = new Date("2027-06-15T00:00:00Z")
+    expect(isOverdue(seen("2027-06-05T00:00:00Z"), {}, june)).toBe(false)
+    expect(isOverdue(seen("2027-06-04T23:59:00Z"), {}, june)).toBe(true)
     expect(isOverdue(seen("2027-06-07T00:00:00Z"), {}, june)).toBe(false)
     expect(isOverdue(seen("2027-06-07T00:00:00Z"), { cadence: "daily" }, june)).toBe(true)
     // 10/1 剛改成每天：上週一查過的不會立刻變逾期
     expect(isOverdue(seen("2027-09-26T22:00:00Z"), {}, new Date("2027-10-01T01:00:00Z"))).toBe(false)
-    expect(isOverdue({ last_success_at: null, created_at: T0.toISOString() }, { cadence: "weekly" }, later(11))).toBe(true)
+    expect(isOverdue({ last_success_at: null, created_at: T0.toISOString() }, {}, later(11))).toBe(true)
   })
 
   it("一直因時間不足被延後的來源也算逾期", async () => {
-    for (let d = 0; d <= 11; d++) await runLawWatch({ trigger: "cron", now: later(d), fetchImpl: site().impl, fetchDeadlineMs: 25_000 })
-    expect(isOverdue(row("gazette_tables") as SourceRow, src("gazette_tables"), later(11))).toBe(true)
-    expect(isOverdue(row(LEAVE.key) as SourceRow, LEAVE, later(11))).toBe(false)
-    expect(await lawWatchNotice(later(11))).toContain("2 個法規來源逾期未檢查")
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl, fetchDeadlineMs: 2_000 })
+    expect(row("mol_news")).toMatchObject({ status: "pending" })
+    await runLawWatch({ trigger: "cron", now: later(4), fetchImpl: site().impl })
+    Object.assign(row("mol_news"), { status: "pending", last_success_at: null })
+    expect(isOverdue(row("mol_news") as SourceRow, src("mol_news"), later(4))).toBe(true)
+    expect(isOverdue(row(LEAVE.key) as SourceRow, LEAVE, later(4))).toBe(false)
+    expect(await lawWatchNotice(later(4))).toContain("1 個法規來源逾期未檢查")
   })
 
   it("首頁提示：正常沒有、停擺才有；10 分鐘內不重查；關閉與從未執行寫清楚；讀不到不影響首頁", async () => {
@@ -591,25 +703,6 @@ describe("清單筆數、標題與最低工資句型", () => {
     const br = link.replace("適用)(pdf", "適用)<br>(pdf").replace("27777", "27778")
     expect(diffSnapshots(a, parseSource(BLI.replace("</body>", br), s))?.items.map((i) => i.id)).toEqual(["27778"])
     expect(() => parseSource(BLI.replace("</body>", '<a href="/Files/27777">新表</a></body>'), s)).toThrow("筆數對不上")
-  })
-
-  it("公報：預告轉為正式＝變動；每天看的關鍵字含職災、普通事故、眷口數、一般保險費、總統令", () => {
-    const s = src("gazette_tables")
-    const formal = GAZETTE.replaceAll("預告「就業保險投保薪資分級表」草案", "訂定「就業保險投保薪資分級表」")
-    expect(diffSnapshots(parseSource(GAZETTE, s), parseSource(formal, s))?.items.map((i) => i.id)).toEqual(["169894"])
-    const feed = src("gazette_latest").parser as { include: RegExp[] }
-    const hit = (t: string) => feed.include.some((re) => re.test(t))
-    for (const t of [
-      "勞動部令：修正「勞工職業災害保險適用行業別及費率表」",
-      "勞動部公告：勞工保險普通事故保險費率",
-      "衛生福利部公告：修正全民健康保險平均眷口數",
-      "衛生福利部公告：修正「全民健康保險一般保險費費率」",
-      "衛生福利部公告：修正「全民健康保險保險費率」，自116年1月1日生效",
-      "財政部公告：公告116年度綜合所得稅免稅額、標準扣除額",
-      "總統令：修正最低工資法",
-      "總統令：修正「勞動基準法」第38條條文",
-    ]) expect(hit(t), t).toBe(true)
-    for (const t of ["勞動部公告：預告修正「就業服務法」", "經濟部公告：電價費率", "總統令：修正公司法"]) expect(hit(t), t).toBe(false)
   })
 
   it("勞動部要點：以點計、改一點就抓到；賦稅署：新年度出現才算；版面改變＝失敗", () => {

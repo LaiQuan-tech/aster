@@ -1,0 +1,73 @@
+{
+ "success": true,
+ "result": {
+  "identifier": "A21030000I-B1000A",
+  "title": "全民健康保險投保金額分級表",
+  "distribution": [
+   {
+    "resourceDescription": "100年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-001"
+   },
+   {
+    "resourceDescription": "101年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-002"
+   },
+   {
+    "resourceDescription": "102年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-003"
+   },
+   {
+    "resourceDescription": "103年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-004"
+   },
+   {
+    "resourceDescription": "104年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-005"
+   },
+   {
+    "resourceDescription": "106年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-006"
+   },
+   {
+    "resourceDescription": "107年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-007"
+   },
+   {
+    "resourceDescription": "108年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-008"
+   },
+   {
+    "resourceDescription": "109年全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-009"
+   },
+   {
+    "resourceDescription": "110年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00A"
+   },
+   {
+    "resourceDescription": "111年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00B"
+   },
+   {
+    "resourceDescription": "111年7月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00C"
+   },
+   {
+    "resourceDescription": "112年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00D"
+   },
+   {
+    "resourceDescription": "113年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00E"
+   },
+   {
+    "resourceDescription": "114年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00F"
+   },
+   {
+    "resourceDescription": "115年1月全民健康保險投保金額分級表",
+    "resourceDownloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-B1000A-00G"
+   }
+  ]
+ }
+}

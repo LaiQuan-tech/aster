@@ -2,9 +2,10 @@
  * 法規更新監測——來源清單（2026-12-24）。
  *
  * 只收官方網站；抓取端（fetch.ts）只准連這裡列出的網域。要加法規：加一筆即可，畫面與排程會自己帶出來。
- * 中央健康保險署網站會擋自動存取（403），不繞過，健保費率／投保金額分級表改看行政院公報。
+ * 健保署網站（www.nhi.gov.tw）與行政院公報都會拒絕自動存取（403），不繞過：健保改讀健保署自己的開放資料服務，
+ * 勞動部的公告改看勞保局最新消息與勞動部新聞稿。衛福部法規檢索系統的 robots.txt 不允許自動讀取，也不使用。
  */
-export type LawSourceGroup = "moj" | "bli" | "mol" | "laws_mol" | "dot" | "gazette"
+export type LawSourceGroup = "moj" | "bli" | "mol" | "laws_mol" | "dot" | "nhi"
 
 export type LawSourceParser =
   /** 全國法規資料庫「所有條文」頁：法規名稱要相符、條文數不得少於 minArticles（防抓到半頁或錯頁）。 */
@@ -17,16 +18,21 @@ export type LawSourceParser =
   | { kind: "attachments"; titlePattern: RegExp }
   /** 勞動部歷年最低工資頁。 */
   | { kind: "minimum_wage" }
-  /** 行政院公報「最新一期」開放資料（XML）：當期沒有相關公告是正常的。 */
-  | { kind: "gazette_feed"; include: RegExp[] }
-  /** 行政院公報標題查詢：只留 include 相符的公告。 */
-  | { kind: "gazette"; include: RegExp[] }
+  /**
+   * 健保署開放資料的資料集：每一期一個檔，檔名都要符合 include，至少 minItems 期。
+   * premium＝另外讀最新一期的負擔金額表，推算健保費率與平均眷口數。
+   */
+  | { kind: "nhi_dataset"; identifier: string; include: RegExp; minItems: number; premium?: boolean }
+  /** 最新消息／新聞稿清單：沒有相關消息是正常的，但筆數要足夠，且最新一則不可太舊（防抓到不再更新的頁面）。 */
+  | { kind: "news"; layout: "bli" | "mol"; include: RegExp; minItems: number }
 
 export interface LawSource {
   key: string
   name: string
   group: LawSourceGroup
   url: string
+  /** 主要網址連不上時改讀的另一個官方網址（內容相同）。 */
+  fallbackUrl?: string
   /** 為什麼要看這個來源。 */
   purpose: string
   /** 這裡有變動時，系統哪些地方可能要跟著核對。 */
@@ -34,8 +40,8 @@ export interface LawSource {
   /** 給人看的比對方式。 */
   method: string
   parser: LawSourceParser
-  /** 省略＝旺季（10 月～隔年 1 月）每天、其餘每週；daily＝全年每天；weekly＝全年每週。 */
-  cadence?: "daily" | "weekly"
+  /** 省略＝旺季（10 月～隔年 1 月）每天、其餘每週；daily＝全年每天。 */
+  cadence?: "daily"
   /** 每年都會出新表的來源：標題第一個括號是民國年度。12/20 起找不到次年度的表＝「待確認」（health.ts awaitedYear）。 */
   yearly?: RegExp
   timeoutMs: number
@@ -47,12 +53,12 @@ export const LAW_WATCH_HOSTS: ReadonlySet<string> = new Set([
   "www.mol.gov.tw",
   "laws.mol.gov.tw",
   "www.dot.gov.tw",
-  "gazette.nat.gov.tw",
+  "info.nhi.gov.tw",
+  "data.gov.tw",
 ])
 
 const LAW_METHOD = "比對修正日期、各條文內容、附件清單與施行狀態（忽略整編截止日等頁面雜訊）"
 const FILES_METHOD = "比對下載附件清單與標題，出現新的表、換檔或適用日期改變即視為變動（忽略下載次數）"
-const GAZETTE_METHOD = "每週以標題關鍵字查歷史公報，補每天檢查可能漏掉的期別；出現新的公告即視為變動"
 
 function law(pcode: string, name: string, minArticles: number, purpose: string, impacts: string[]): LawSource {
   return {
@@ -68,32 +74,14 @@ function law(pcode: string, name: string, minArticles: number, purpose: string, 
   }
 }
 
-function gazetteUrl(terms: string[], logic: "AND" | "OR"): string {
-  const parts = [0, 1, 2].map((i) => `keywords=${encodeURIComponent(terms[i] ?? "")}&fields=title${i < 2 ? `&logics=${logic}` : ""}`)
-  return `https://gazette.nat.gov.tw/egFront/advancedSearchResult.do?action=doQuery&${parts.join("&")}`
-}
-
-const GAZETTE_TABLES = [
-  /全民健康保險投保金額分級表/,
-  /(?:就業保險|勞工保險|勞工職業災害保險)投保薪資分級表/,
-  /勞工退休金月提繳(?:工資)?分級表/,
-  /^(?:勞動部|行政院).*「最低工資(?:法)?」/,
-  /勞工請假規則/,
-]
-const GAZETTE_NHI_RATE = [/全民健康保險.*費率/]
-/** 只在每天的「最新一期」看的項目。 */
-const GAZETTE_DAILY_ONLY = [
-  /職業災害保險.*費率/,
-  /(?:勞工保險|勞保).*(?:普通事故|保險費率)/,
-  /就業保險.*費率/,
-  /平均眷口數/,
-  /薪資所得扣繳(?:稅額表|辦法)|各類所得扣繳率標準|綜合所得稅免稅額/,
-  /^總統(?!.*預告).*(?:勞動基準法|勞工保險條例|就業保險法|全民健康保險法|勞工退休金條例|性別平等工作法|最低工資法|職業災害保險及保護法|所得稅法|紀念日及節日實施條例)/,
-]
-
-/** 公報查詢網站很慢（實測一次 29～50 秒以上），所以關鍵字合併成兩個查詢，一批只查一個（run.ts GROUP_LIMITS）、每週補查一次；
- * 平常靠「最新一期」開放資料每天看，查詢用來補漏掉的期別。 */
-const GAZETTE_TIMEOUT_MS = 46_000
+/** 健保署開放資料：同一資料集在健保署與政府資料開放平臺各有一份目錄。 */
+const nhiDataset = (identifier: string, nid: number) => ({
+  group: "nhi" as const,
+  url: `https://info.nhi.gov.tw/api/iode0010/v1/rest/dataset/${identifier}`,
+  fallbackUrl: `https://data.gov.tw/api/v2/rest/dataset/${nid}`,
+  timeoutMs: 24_000,
+})
+const NHI_LAG = "114、115 年的表分別在前一年 12 月 25 日、12 月 22 日上架，可能比正式公告晚；12 月 20 日後還沒有次年度的表會標「待確認」"
 
 export const LAW_SOURCES: readonly LawSource[] = [
   law("N0030001", "勞動基準法", 80, "工時、加班費、特休、例假日的母法", ["加班費計算", "特休天數", "工時與例休假規則"]),
@@ -122,7 +110,7 @@ export const LAW_SOURCES: readonly LawSource[] = [
     url: "https://laws.mol.gov.tw/FLAW/FLAWDAT0202.aspx?id=FL049533",
     purpose: "天災停班時的出勤、通勤協助與工資給付",
     impacts: ["特殊假日（颱風假）給薪", "颱風天出勤加給"],
-    method: "比對修正日期與各點內容（這個網站每月更新一次，可能比公告晚）",
+    method: "比對修正日期與各點內容（這個網站每月更新一次，可能比公告晚；從雲端常連不上，每天早上會重試五次）",
     parser: { kind: "mol_rule", ruleName: "天然災害發生事業單位勞工出勤管理及工資給付要點", minPoints: 8 },
     timeoutMs: 20_000,
   },
@@ -185,40 +173,53 @@ export const LAW_SOURCES: readonly LawSource[] = [
     timeoutMs: 20_000,
   },
   {
-    key: "gazette_latest",
-    name: "行政院公報：最新一期",
-    group: "gazette",
-    url: "https://gazette.nat.gov.tw/egFront/OpenData/downloadXML.jsp",
-    purpose: "每天看當期公報有沒有健保費率、平均眷口數、投保金額與投保薪資分級表、勞保與職災費率、最低工資、勞工請假規則、薪資扣繳與相關法律修正的公告或草案（健保署網站會擋自動存取，改看這裡）",
-    impacts: ["健保費扣款", "勞保、就保與職災保險費", "健保、勞保與就保投保級距", "最低工資檢查", "假別天數", "薪資所得稅扣繳"],
-    method: "全年每天讀官方開放資料，標題符合關鍵字即視為變動（含草案預告）",
-    parser: { kind: "gazette_feed", include: [...GAZETTE_TABLES, ...GAZETTE_NHI_RATE, ...GAZETTE_DAILY_ONLY] },
-    timeoutMs: 15_000,
+    ...nhiDataset("A21030000I-B1000A", 20251),
+    key: "nhi_bracket_table",
+    name: "全民健康保險投保金額分級表（健保署開放資料）",
+    purpose: "健保投保級距，通常每年 1/1 隨最低工資調整",
+    impacts: ["健保投保級距", "健保費扣款"],
+    method: `讀健保署開放資料的檔案目錄（連不上時改讀政府資料開放平臺），出現新一期的表即視為變動。${NHI_LAG}`,
+    parser: { kind: "nhi_dataset", identifier: "A21030000I-B1000A", include: /全民健康保險投保金額分級表$/, minItems: 15 },
+    yearly: /^(\d+)年(?:1月)?全民健康保險投保金額分級表/,
+  },
+  {
+    ...nhiDataset("A21030000I-B10006", 20246),
+    key: "nhi_premium_table",
+    name: "健保費率與平均眷口數：受僱者健保費負擔金額表（健保署開放資料）",
+    purpose: "健保費率、平均眷口數（雇主負擔）；兩者每次調整都會出新的負擔金額表",
+    impacts: ["健保費扣款", "雇主負擔", "二代健保補充保費"],
+    method: `出現新一期的表即視為變動，並用最新一期的每一級金額推算費率與平均眷口數（推算值，仍以公告為準）。${NHI_LAG}`,
+    parser: { kind: "nhi_dataset", identifier: "A21030000I-B10006", include: /有一定雇主受僱者健保費負擔金額表$/, minItems: 18, premium: true },
+    yearly: /^(\d+)年(?:1月)?有一定雇主受僱者健保費負擔金額表/,
+  },
+  {
+    key: "bli_news",
+    name: "勞保局最新消息：分級表與費率",
+    group: "bli",
+    url: "https://www.bli.gov.tw/0000009.html",
+    purpose: "勞保、就保、職災保險的投保薪資分級表、費率與保險費分擔金額表的公告消息",
+    impacts: ["勞保與就保投保級距", "勞保、就保與職災保險費"],
+    method: "全年每天讀最新消息清單，標題提到分級表、費率、分擔金額表或相關法律即視為變動；清單超過 45 天沒有新消息記為檢查失敗",
+    parser: { kind: "news", layout: "bli", include: /分級表|費率|分[擔攤]金額表|就業保險法|勞工保險條例|職業災害保險及保護法(?!公布)/, minItems: 15 },
     cadence: "daily",
+    timeoutMs: 20_000,
   },
   {
-    key: "gazette_tables",
-    name: "行政院公報查詢：分級表、最低工資、勞工請假規則",
-    group: "gazette",
-    url: gazetteUrl(["分級表", "最低工資", "勞工請假規則"], "OR"),
-    purpose: "健保投保金額分級表、就保／勞保投保薪資分級表、最低工資與請假規則的正式公告及草案預告（健保署網站會擋自動存取，改看這裡）",
-    impacts: ["健保投保級距", "勞保與就保投保級距", "最低工資檢查", "假別天數"],
-    method: GAZETTE_METHOD,
-    parser: { kind: "gazette", include: GAZETTE_TABLES },
-    timeoutMs: GAZETTE_TIMEOUT_MS,
-    cadence: "weekly",
-  },
-  {
-    key: "gazette_nhi_rate",
-    name: "行政院公報查詢：全民健康保險費率",
-    group: "gazette",
-    url: gazetteUrl(["全民健康保險", "費率"], "AND"),
-    purpose: "健保費率的正式公告（健保署網站會擋自動存取，改看這裡）",
-    impacts: ["健保費扣款", "二代健保補充保費", "雇主負擔"],
-    method: GAZETTE_METHOD,
-    parser: { kind: "gazette", include: GAZETTE_NHI_RATE },
-    timeoutMs: GAZETTE_TIMEOUT_MS,
-    cadence: "weekly",
+    key: "mol_news",
+    name: "勞動部新聞稿：勞動新制",
+    group: "mol",
+    url: "https://www.mol.gov.tw/1607/1632/1633/lpsimplelist?Page=1&PageSize=30",
+    purpose: "投保薪資分級表、最低工資、假別與勞動法律修正的消息（含草案預告）",
+    impacts: ["勞保與就保投保級距", "最低工資檢查", "假別天數", "特殊假日（颱風假）給薪"],
+    method: "全年每天讀最新 30 則新聞稿，標題提到分級表、勞動新制、最低工資或相關法律修正即視為變動；超過 45 天沒有新消息記為檢查失敗",
+    parser: {
+      kind: "news",
+      layout: "mol",
+      include: /分級表|勞動新制|最低工資(?:審議|調|為|自)|(?:性別平等工作法|就業保險法|勞動基準法|勞工請假規則|勞工保險條例|職業災害保險及保護法).*(?:修正|預告|三讀)|天然災害發生事業單位/,
+      minItems: 25,
+    },
+    cadence: "daily",
+    timeoutMs: 20_000,
   },
 ]
 

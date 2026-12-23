@@ -14,7 +14,7 @@ export interface LawWatchItem {
 export interface LawWatchSource {
   key: string;
   name: string;
-  group: "moj" | "bli" | "mol" | "laws_mol" | "dot" | "gazette";
+  group: "moj" | "bli" | "mol" | "laws_mol" | "dot" | "nhi";
   url: string;
   purpose: string;
   method: string;

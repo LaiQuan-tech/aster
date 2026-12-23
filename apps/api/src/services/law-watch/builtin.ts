@@ -14,8 +14,8 @@ export interface BuiltinSourceVersion {
   amendedOn?: string | null
   /** 內建數值的生效日；官網清單出現更晚的適用日＝官方較新（分級表、最低工資）。 */
   effectiveFrom?: string | null
-  /** 內建仍用暫定值、等正式公告的項目：since（含）之後出現符合標題的非草案公告＝官方較新。 */
-  awaiting?: { since: string; titles: RegExp[] } | null
+  /** 內建仍用暫定值、等正式公告的項目：出現符合標題的非草案公告＝官方較新。寫明適用日的看 effectiveFrom，其餘看公告日 since（都含當日）。 */
+  awaiting?: { since: string; effectiveFrom: string; titles: RegExp[] } | null
 }
 
 export interface BuiltinStatutoryInfo {
@@ -24,8 +24,8 @@ export interface BuiltinStatutoryInfo {
   bySource: Record<string, BuiltinSourceVersion>
   /** 已內建法定數值的西元年度。 */
   coveredYears: number[]
-  /** 仍待政府正式公告、目前用暫定值的項目。 */
-  pending: Array<{ year: number; label: string }>
+  /** 仍待政府正式公告、目前用暫定值的項目；confirm＝要人工確認什麼、到哪裡看（含官方網址）。 */
+  pending: Array<{ year: number; label: string; confirm?: string }>
 }
 
 export type StatutoryVersionProvider = () => BuiltinStatutoryInfo
@@ -57,7 +57,10 @@ export function officialAhead(
   const items = snapshot.items.filter(
     (i) =>
       (effectiveFrom && i.effectiveFrom && i.effectiveFrom > effectiveFrom) ||
-      (awaiting && !i.draft && i.date && i.date >= awaiting.since && awaiting.titles.some((re) => re.test(i.title))),
+      (awaiting &&
+        !i.draft &&
+        (i.effectiveFrom ? i.effectiveFrom >= awaiting.effectiveFrom : !!i.date && i.date >= awaiting.since) &&
+        awaiting.titles.some((re) => re.test(i.title))),
   )
   if (items.length === 0) return null
   const titles = [...new Set(items.map((i) => i.title))]
