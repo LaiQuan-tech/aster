@@ -175,7 +175,8 @@ profileChangeRequestsRouter.post(
         employee_id: request.employee_id,
         updated_at: new Date().toISOString(),
       }
-      for (const col of cols) row[col] = changes[col]?.to ?? null
+      // LINE ID 不套用：員工已不能自填（只能走綁定），改版前送的舊單不可蓋掉剛綁好的值。
+      for (const col of cols) if (col !== "line_user_id") row[col] = changes[col]?.to ?? null
 
       let { error } = await supabaseAdmin
         .from("employee_profiles")

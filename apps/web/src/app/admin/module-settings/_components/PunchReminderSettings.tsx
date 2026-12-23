@@ -109,6 +109,7 @@ export function PunchReminderSettings() {
             <input type="checkbox" checked={form.remindersEnabled} onChange={(e) => patch({ remindersEnabled: e.target.checked })} />
             未打卡提醒（上班日、沒請假／出差的人；兼職沒排班的不提醒）
           </label>
+          <p className="text-xs text-gray-500">預設關閉。勾選並儲存後才會開始發給員工；要先排除的人請在下方「不提醒的員工」勾好再打開。</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className={labelCls} htmlFor="punch-remind-in">

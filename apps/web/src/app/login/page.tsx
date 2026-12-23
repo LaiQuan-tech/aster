@@ -8,14 +8,14 @@ import { getSupabaseBrowser } from "@/lib/supabase-browser";
 import { authErrorMessage, validateLoginInput } from "@/lib/auth-error-messages";
 import { getMe } from "@/lib/ess-api";
 import {
-  GOOGLE_DOMAIN_BLOCKED,
   GOOGLE_FAILED,
   GOOGLE_NOT_EMPLOYEE,
-  domainAllowed,
   googleLoginEnabled,
   googleRedirectTo,
   googleReturnError,
+  isGoogleSession,
   isNotEmployee,
+  takeLoginNotice,
 } from "@/lib/google-login";
 import { useSession } from "@/lib/use-session";
 
@@ -36,7 +36,14 @@ export default function LoginPage() {
     return safeNextPath(new URLSearchParams(window.location.search).get("next"), window.location.origin) ?? "/ess";
   };
 
-  // Already signed in → skip the form. Google 登入回來（?google=1）先確認是員工，不是就登出。
+  // 別的頁把非員工登出後導來這裡：顯示原因。
+  useEffect(() => {
+    const notice = takeLoginNotice();
+    if (notice) setError(notice);
+  }, []);
+
+  // Already signed in → skip the form. Google 登入的人先確認是員工，不是就登出；
+  // 用密碼登入的直接進去，由 AuthGate 確認。
   useEffect(() => {
     if (loading) return;
     const fromGoogle = new URLSearchParams(window.location.search).get("google") === "1";
@@ -44,20 +51,17 @@ export default function LoginPage() {
       if (fromGoogle) setError((prev) => prev ?? googleReturnError(window.location.search, window.location.hash));
       return;
     }
-    if (!fromGoogle) {
+    if (!fromGoogle && !isGoogleSession(session)) {
       router.replace(nextPath());
       return;
     }
     let active = true;
     (async () => {
       let problem: string | null = null;
-      if (!domainAllowed(session.user.email, process.env.NEXT_PUBLIC_GOOGLE_LOGIN_DOMAINS)) problem = GOOGLE_DOMAIN_BLOCKED;
-      else {
-        try {
-          await getMe();
-        } catch (err) {
-          problem = isNotEmployee(err) ? GOOGLE_NOT_EMPLOYEE : GOOGLE_FAILED;
-        }
+      try {
+        await getMe();
+      } catch (err) {
+        problem = isNotEmployee(err) ? GOOGLE_NOT_EMPLOYEE : GOOGLE_FAILED;
       }
       if (!active) return;
       if (!problem) {

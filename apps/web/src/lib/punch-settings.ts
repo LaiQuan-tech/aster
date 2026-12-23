@@ -1,4 +1,4 @@
-/** 打卡宣導／未打卡提醒設定的純函式（2026-12-24）。預設值與 API services/punch-reminders.ts 相同。 */
+/** 打卡宣導／未打卡提醒設定的純函式（2026-12-24）。預設值與 API 相同：宣導預設開、未打卡提醒預設關。 */
 export interface PunchSettingsForm {
   noticeEnabled: boolean;
   noticeTitle: string;
@@ -21,7 +21,7 @@ export function punchSettingsFrom(features: unknown): PunchSettingsForm {
     noticeEnabled: notice.enabled !== false,
     noticeTitle: str(notice.title),
     noticeBody: str(notice.body),
-    remindersEnabled: reminders.enabled !== false,
+    remindersEnabled: reminders.enabled === true,
     inTimes: (inTimes.length > 0 ? inTimes : ["10:05", "11:00"]).join(", "),
     outTime: str(reminders.outTime) || "20:00",
     excludeEmpIds: strings(reminders.excludeEmpIds),

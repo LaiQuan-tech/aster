@@ -38,12 +38,13 @@ export const tenantRouter = Router()
  * GET /api/tenant/branding — white-label config for the caller's own tenant.
  * Returns { branding, features }. Tenant is resolved from the JWT, so a user
  * can only ever read their own tenant's branding.
+ * 未打卡提醒的「不提醒名單」是員工 id，只有 HR／平台管理員的設定頁需要 → 其他人的回應拿掉這個欄位。
  */
 tenantRouter.get(
   "/api/tenant/branding",
   requireAuth,
   requireTenant,
-  async (_req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
       const { data, error } = await supabaseAdmin
@@ -56,7 +57,17 @@ tenantRouter.get(
         res.status(404).json({ error: "tenant_not_found" })
         return
       }
-      res.status(200).json({ branding: data.branding, features: data.features })
+      let features = data.features
+      const reminders = asRecord(asRecord(features).punchReminders)
+      // 大多數租戶沒有名單 → 不多查一次呼叫者。查身分失敗就回錯誤（不能悄悄拿掉：HR 拿到缺名單的設定再存檔會洗掉它）。
+      if (reminders.excludeEmpIds !== undefined) {
+        const self = await resolveSelf(tenantId, req.auth?.userId)
+        if (self?.role !== "hr_admin" && self?.role !== "platform_admin") {
+          const { excludeEmpIds: _hidden, ...visible } = reminders
+          features = { ...asRecord(features), punchReminders: visible }
+        }
+      }
+      res.status(200).json({ branding: data.branding, features })
     } catch (err) {
       next(err)
     }
@@ -411,6 +422,25 @@ tenantRouter.put(
           res.status(403).json({ error: "not_boss", message: "只有老闆可以變更獎金計算方式" })
           return
         }
+      }
+      // 未打卡提醒的不提醒名單：有帶就必須全部是本租戶員工；存成去重、小寫。
+      const incomingExclude = (incomingFeatures.punchReminders as { excludeEmpIds?: string[] } | undefined)?.excludeEmpIds
+      if (incomingExclude !== undefined) {
+        const ids = Array.from(new Set(incomingExclude.map((id) => id.toLowerCase())))
+        if (ids.length > 0) {
+          const { data: found, error: foundErr } = await supabaseAdmin.from("employees").select("id").eq("tenant_id", tenantId).in("id", ids)
+          if (foundErr) {
+            next(new Error(`PUT /api/tenant/settings (reminder exclusions): ${foundErr.message}`))
+            return
+          }
+          const known = new Set(((found ?? []) as Array<{ id: string }>).map((r) => r.id.toLowerCase()))
+          const unknown = ids.filter((id) => !known.has(id))
+          if (unknown.length > 0) {
+            res.status(400).json({ error: "invalid_employee", employeeIds: unknown, message: "不提醒名單裡有不屬於本公司的員工，請重新整理後再存" })
+            return
+          }
+        }
+        features.punchReminders = { ...asRecord(features.punchReminders), excludeEmpIds: ids }
       }
       // 請求有帶名單就存成去重、小寫的 id（比對一律小寫）——沒變更時也一樣，不留大小寫不一的髒值。
       if ((incomingFeatures.payroll as { periodUnlockEmpIds?: unknown } | undefined)?.periodUnlockEmpIds !== undefined) {

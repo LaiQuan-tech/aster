@@ -12,6 +12,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "@/lib/use-session";
+import { useRejectNonEmployee } from "@/lib/use-reject-non-employee";
 import { apiErrorMessage } from "@/lib/api-client";
 import { decidePendingAction, getPendingAction, type PendingAction } from "@/lib/mcp-access-api";
 
@@ -31,6 +32,7 @@ export default function ConfirmPendingActionPage() {
   const params = useParams<{ id: string }>();
   const id = String(params?.id ?? "");
   const { session, loading } = useSession();
+  useRejectNonEmployee(session);
   const [action, setAction] = useState<PendingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

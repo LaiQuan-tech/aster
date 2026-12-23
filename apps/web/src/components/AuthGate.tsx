@@ -7,6 +7,7 @@ import { getMeCached, resetEssState } from "@/lib/ess-state";
 import { getPunchToday } from "@/lib/ess-api";
 import { prefetchPunchToday } from "@/lib/punch-prefetch";
 import { loginRedirectPath } from "@/lib/mcp-safety";
+import { GOOGLE_NOT_EMPLOYEE, rejectAccount, shouldRejectAccount } from "@/lib/google-login";
 
 const SET_PASSWORD_PATH = "/auth/set-password";
 // 這個分頁曾經登入過（sessionStorage，分頁關掉就消失）：之後被登出就不帶 next，
@@ -46,7 +47,9 @@ export function resetMustChangeCache() {
  *
  * 另外讀一次 GET /me：`mustChangePassword` 為 true（HR 配發暫時密碼）且不在
  * /auth/set-password 時，導去 `/auth/set-password?mode=change` 強制改密碼。
- * /me 404（沒員工列的平台帳號）或 API 失敗一律不擋。
+ * 用密碼登入、/me 404（沒員工列的平台帳號）或 API 失敗一律不擋。
+ * 沒有租戶的帳號（403 no_tenant），或 Google 登入但不是員工（403／404）→ 登出並在登入頁說明（lib/google-login.ts）；
+ * 不管 Google 登入後落在哪一頁都一樣。
  *
  * /me 走 lib/ess-state 的 getMeCached（2026-09-30）：這裡是整頁載入第一個要 /me 的地方，
  * 裡面的 AdminGate、AdminShell／EssShell（useEssState）直接命中同一份快取，不再各打一次
@@ -60,6 +63,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [checked, setChecked] = useState<{ userId: string; mustChange: boolean } | null>(() =>
     cachedUserId ? { userId: cachedUserId, mustChange: cachedMustChange } : null,
   );
+
+  // 不是員工、正在登出的使用者：畫說明，不畫內容（登出失敗時也停在這裡）。
+  const [rejectedUserId, setRejectedUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && session) {
@@ -101,7 +107,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         const me = await getMeCached();
         mustChange = me.mustChangePassword === true;
         ok = true;
-      } catch {
+      } catch (err) {
+        if (active && session && shouldRejectAccount(err, session)) {
+          setRejectedUserId(userId);
+          await rejectAccount();
+          return;
+        }
         /* 404 / 網路錯誤：這次不擋 */
       }
       if (!active) return;
@@ -135,6 +146,16 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return (
       <main className="min-h-dvh flex items-center justify-center">
         <p className="text-gray-500">導向登入…</p>
+      </main>
+    );
+  }
+
+  if (rejectedUserId === userId) {
+    return (
+      <main className="min-h-dvh flex items-center justify-center p-6">
+        <p className="text-gray-600" role="alert">
+          {GOOGLE_NOT_EMPLOYEE}
+        </p>
       </main>
     );
   }

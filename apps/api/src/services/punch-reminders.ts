@@ -17,6 +17,8 @@ import { buildPunchOverview, type OverviewDay } from "./punch-overview.js"
  *
  * 觸發：每 5–15 分鐘打一次（Vercel Cron 或 worker 都行，可同時），由這裡判斷是否到點：
  *   到點後 45 分鐘內的第一次觸發會發；同一人同一天同一時段只發一次（punch_reminder_log 唯一索引），可重入。
+ *
+ * 預設關閉：管理員在「模組設定」打開（features.punchReminders.enabled === true）才會發，沒設定過的租戶一則都不發。
  */
 export interface PunchReminderSettings {
   enabled: boolean
@@ -28,7 +30,7 @@ export interface PunchReminderSettings {
   excludeEmpIds: string[]
 }
 
-export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: true, inTimes: ["10:05", "11:00"], outTime: "20:00", excludeEmpIds: [] }
+export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: false, inTimes: ["10:05", "11:00"], outTime: "20:00", excludeEmpIds: [] }
 /** 到點後多久內仍補發（排程晚到、漏一輪）。 */
 export const REMINDER_WINDOW_MINUTES = 45
 
@@ -42,7 +44,7 @@ export function resolvePunchReminders(features: unknown): PunchReminderSettings 
   const cfg = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
   const inTimes = Array.isArray(cfg.inTimes) ? Array.from(new Set(cfg.inTimes.filter(isHm))).sort() : null
   return {
-    enabled: cfg.enabled !== false,
+    enabled: cfg.enabled === true,
     inTimes: inTimes && inTimes.length > 0 ? inTimes : [...DEFAULT_PUNCH_REMINDERS.inTimes],
     outTime: isHm(cfg.outTime) ? cfg.outTime : DEFAULT_PUNCH_REMINDERS.outTime,
     excludeEmpIds: Array.isArray(cfg.excludeEmpIds) ? cfg.excludeEmpIds.filter((v): v is string => typeof v === "string").map((v) => v.toLowerCase()) : [],

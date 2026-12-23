@@ -11,6 +11,7 @@ vi.mock("@/lib/api-client", () => ({
 import LoginPage from "@/app/login/page";
 import { LineBindingBlock } from "@/app/ess/more/_components/LineBindingBlock";
 import { FixPunchForm } from "@/app/ess/requests/_components/FixPunchForm";
+import { SheetContent } from "@/components/ess-ui";
 import { todayKey } from "@/lib/ess-format";
 
 const form = (props: Partial<Parameters<typeof FixPunchForm>[0]> = {}) =>
@@ -36,6 +37,12 @@ describe("FixPunchForm", () => {
     expect(form({ lateRequired: { ...late, workDate: "2026-01-01" } })).not.toContain("遲到原因");
     expect(form({ lateRequired: late, initialPunchType: "out" })).not.toContain("遲到原因");
   });
+});
+
+it("BottomSheet 的 footer 在捲動區外面；沒給就不畫", () => {
+  const out = renderToStaticMarkup(<SheetContent footer={<button>我知道了</button>}><p>很長的內文</p></SheetContent>);
+  expect(out).toMatch(/<div class="[^"]*overflow-y-auto[^"]*"><p>很長的內文<\/p><\/div><div class="shrink-0[^"]*"><button>我知道了/);
+  expect(renderToStaticMarkup(<SheetContent>x</SheetContent>)).not.toContain("shrink-0");
 });
 
 it("LineBindingBlock：未綁定可產碼、已綁定可解除", () => {

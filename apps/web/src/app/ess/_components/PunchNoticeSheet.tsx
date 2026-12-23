@@ -25,16 +25,22 @@ export function PunchNoticeSheet({ notice, onClose }: { notice: PunchNoticeInfo 
   }
 
   return (
-    <BottomSheet open={!!notice} onClose={onClose} title={notice?.title ?? "提醒"}>
+    <BottomSheet
+      open={!!notice}
+      onClose={onClose}
+      title={notice?.title ?? "提醒"}
+      footer={
+        <div className="grid grid-cols-2 gap-3">
+          <Button variant="secondary" disabled={busy} onClick={() => void ack(true)}>
+            不再提示
+          </Button>
+          <Button disabled={busy} onClick={() => void ack(false)}>
+            我知道了
+          </Button>
+        </div>
+      }
+    >
       <p className="whitespace-pre-line text-base leading-relaxed text-gray-700 sm:text-sm">{notice?.body}</p>
-      <div className="mt-5 grid grid-cols-2 gap-3">
-        <Button variant="secondary" disabled={busy} onClick={() => void ack(true)}>
-          不再提示
-        </Button>
-        <Button disabled={busy} onClick={() => void ack(false)}>
-          我知道了
-        </Button>
-      </div>
     </BottomSheet>
   );
 }

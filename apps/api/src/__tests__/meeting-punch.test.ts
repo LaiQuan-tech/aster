@@ -1,7 +1,8 @@
 import { createHmac } from "node:crypto"
+import type { Server } from "node:http"
 import express, { type NextFunction, type Request, type Response } from "express"
 import request from "supertest"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 純測試：supabase 換成記憶體版，LINE API 以 global fetch 假裝；不連任何外部服務、不寄任何通知。
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
@@ -36,6 +37,14 @@ app.use(announcementsRouter, internalCronRouter, lineBindingRouter, punchRouter,
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
 })
+// 整檔共用一個綁 127.0.0.1 的 server：每次 request(app) 各開一個臨時 port，機器忙時可能撞到別的程序（回空的 404）。
+let server: Server
+beforeAll(async () => {
+  server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s))
+  })
+})
+afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
 
 const EMP = "e1000000-0000-4000-8000-000000000001"
 const MGR = "e1000000-0000-4000-8000-000000000002"
@@ -52,9 +61,9 @@ const ENV_KEYS = ["CRON_SECRET", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOK
 const saved: Record<string, string | undefined> = {}
 
 const as = (token: string) => ({
-  get: (path: string) => request(app).get(path).set("Authorization", `Bearer ${token}`),
-  post: (path: string) => request(app).post(path).set("Authorization", `Bearer ${token}`),
-  delete: (path: string) => request(app).delete(path).set("Authorization", `Bearer ${token}`),
+  get: (path: string) => request(server).get(path).set("Authorization", `Bearer ${token}`),
+  post: (path: string) => request(server).post(path).set("Authorization", `Bearer ${token}`),
+  delete: (path: string) => request(server).delete(path).set("Authorization", `Bearer ${token}`),
 })
 const tpe = (date: string, hm: string) => new Date(`${date}T${hm.length === 5 ? `${hm}:00` : hm}+08:00`).toISOString()
 const setNow = (date: string, hm: string) => vi.setSystemTime(new Date(tpe(date, hm)))
@@ -237,12 +246,28 @@ describe("4. 打卡後宣導", () => {
 
 describe("7. 未打卡提醒", () => {
   const cron = (auth?: string) => {
-    const r = request(app).get("/internal/cron/punch-reminders")
+    const r = request(server).get("/internal/cron/punch-reminders")
     return auth === undefined ? r : r.set("Authorization", auth)
   }
   const reminded = () => rows("notifications").filter((n) => n.type === "punch_reminder").map((n) => n.employee_id).sort()
+  const remind = (extra: Row = {}) => (rows("tenants")[0]!.features = { punchReminders: { enabled: true, ...extra } })
   beforeEach(() => {
     process.env.CRON_SECRET = "fake-cron"
+    remind()
+  })
+
+  it("預設關閉：沒設定過、只存了別的欄位、明確關閉 → 一則都不發", async () => {
+    setNow("2026-10-12", "10:05")
+    for (const features of [{}, { punchReminders: {} }, { punchReminders: { inTimes: ["10:05"], outTime: "20:00" } }, { punchReminders: { enabled: "true" } }, { punchReminders: { enabled: false } }]) {
+      rows("tenants")[0]!.features = features
+      const res = await cron("Bearer fake-cron")
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.sent ?? 0).toBe(0)
+    }
+    expect(rows("notifications")).toHaveLength(0)
+    expect(rows("punch_reminder_log")).toHaveLength(0)
+    remind()
+    expect((await cron("Bearer fake-cron")).body.sent).toBe(3)
   })
 
   it("守門：未設 503、錯的 401", async () => {
@@ -282,10 +307,10 @@ describe("7. 未打卡提醒", () => {
     const day = { dayType: "workday", status: "absent", leaveMinutes: 0, tags: [], shift: { end: null, crossesMidnight: false } } as unknown as Parameters<typeof needsReminder>[0]
     expect(needsReminder(day, "in", "10:05")).toBe(true)
     expect(needsReminder({ ...day, leaveMinutes: 180 }, "in", "10:05")).toBe(false)
-    rows("tenants")[0]!.features = { punchReminders: { excludeEmpIds: [EMP] } }
+    remind({ excludeEmpIds: [EMP] })
     setNow("2026-10-12", "11:00")
     expect((await cron("Bearer fake-cron")).body.sent).toBe(0)
-    rows("tenants")[0]!.features = {}
+    remind()
     setNow("2026-10-11", "10:05")
     expect((await cron("Bearer fake-cron")).body.sent).toBe(0)
   })
@@ -309,9 +334,10 @@ describe("7. 未打卡提醒", () => {
 
   it("設定：壞值退回預設；補發窗 45 分鐘；關閉就沒有", () => {
     expect(resolvePunchReminders({ punchReminders: { inTimes: ["25:00"], outTime: 5 } })).toEqual(DEFAULT_PUNCH_REMINDERS)
-    expect(dueSlots(DEFAULT_PUNCH_REMINDERS, 10 * 60 + 49)).toEqual([{ slot: "in1", type: "in" }])
-    expect(dueSlots(DEFAULT_PUNCH_REMINDERS, 10 * 60 + 50)).toEqual([])
-    expect(dueSlots({ ...DEFAULT_PUNCH_REMINDERS, enabled: false }, 20 * 60)).toEqual([])
+    const on = { ...DEFAULT_PUNCH_REMINDERS, enabled: true }
+    expect(dueSlots(on, 10 * 60 + 49)).toEqual([{ slot: "in1", type: "in" }])
+    expect(dueSlots(on, 10 * 60 + 50)).toEqual([])
+    expect(dueSlots(DEFAULT_PUNCH_REMINDERS, 20 * 60)).toEqual([])
     const ok = { punchReminders: { inTimes: ["10:05"], outTime: "20:00" }, punchNotice: { enabled: true, title: "", body: "x" } }
     expect(tenantSettingsSchema.safeParse({ features: ok }).success).toBe(true)
     expect(tenantSettingsSchema.safeParse({ features: { punchReminders: { inTimes: ["9:5"] } } }).success).toBe(false)
@@ -338,7 +364,7 @@ describe("9. LINE 綁定", () => {
   const sign = (body: string) => createHmac("sha256", SECRET).update(body).digest("base64")
   const webhook = (text: string, userId = LINE_A, source: Row = { type: "user" }, signature?: string) => {
     const body = JSON.stringify({ events: [{ type: "message", replyToken: "rt", source: { ...source, userId }, message: { type: "text", text } }] })
-    return request(app).post("/line/notify/webhook").set("Content-Type", "application/json").set("x-line-signature", signature ?? sign(body)).send(body)
+    return request(server).post("/line/notify/webhook").set("Content-Type", "application/json").set("x-line-signature", signature ?? sign(body)).send(body)
   }
   const profile = (id: string) => rows("employee_profiles").find((p) => p.employee_id === id)
   beforeEach(() => {

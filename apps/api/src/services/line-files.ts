@@ -390,6 +390,18 @@ export async function handleFileEvent(event: LineFileEvent, config: LineFilesCon
   }
 }
 
+/** 一次 webhook 的所有檔案事件（/line/files/webhook 與共用官方帳號時的 /line/notify/webhook 走同一段）。 */
+export async function handleFileEvents(body: unknown, config: LineFilesConfig): Promise<{ received: number; results: Record<string, number> }> {
+  const events = extractFileEvents(body)
+  const results: Record<string, number> = {}
+  for (const event of events) {
+    const status = await handleFileEvent(event, config)
+    results[status] = (results[status] ?? 0) + 1
+  }
+  if (events.length) logger.info({ results }, "line-files: webhook processed")
+  return { received: events.length, results }
+}
+
 /** 下載並存進 bucket（一次嘗試）。成功 → stored；永久失敗或試滿 MAX_ATTEMPTS → skipped；否則留 pending。 */
 export async function attemptStore(row: LineFileRow, config: LineFilesConfig): Promise<LineFileRow["status"]> {
   const attempts = row.attempts + 1

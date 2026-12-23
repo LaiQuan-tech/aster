@@ -22,6 +22,7 @@ import {
   type ProfileAggregate,
   type SaveProfileBody,
 } from "@/lib/ess-api";
+import { profileSaveBody, type ProfileField } from "@/lib/profile-form";
 import { accountErrorMessage, changeMyPassword } from "@/lib/auth-api";
 import { listProfileChangeRequests, type ProfileChangeRequest } from "@/lib/people-extras-api";
 
@@ -34,7 +35,7 @@ const TABS = ["基本資料", "通訊資料", "學歷證照", "工作經歷", "�
 type Tab = (typeof TABS)[number];
 
 // 基本資料 fields (key = SaveProfileBody camelCase).
-const BASIC_FIELDS: { key: keyof SaveProfileBody; label: string; type?: "date" }[] = [
+const BASIC_FIELDS: ProfileField[] = [
   { key: "lastName", label: "姓" },
   { key: "firstName", label: "名" },
   { key: "englishName", label: "英文姓名" },
@@ -55,7 +56,7 @@ const BASIC_FIELDS: { key: keyof SaveProfileBody; label: string; type?: "date" }
 ];
 
 // 通訊資料 fields.
-const CONTACT_FIELDS: { key: keyof SaveProfileBody; label: string; type?: "date" }[] = [
+const CONTACT_FIELDS: ProfileField[] = [
   { key: "phone", label: "電話(手機)" },
   { key: "phoneMobile2", label: "電話(手機2)" },
   { key: "phoneLandline", label: "電話(市話)" },
@@ -63,7 +64,7 @@ const CONTACT_FIELDS: { key: keyof SaveProfileBody; label: string; type?: "date"
   { key: "address", label: "聯絡地址" },
   { key: "companyEmail", label: "公司信箱" },
   { key: "personalEmail", label: "私人信箱" },
-  { key: "lineUserId", label: "LINE User ID" },
+  { key: "lineUserId", label: "LINE User ID", readOnly: true },
   { key: "emergencyContact", label: "緊急聯絡人" },
   { key: "emergencyRelationship", label: "緊急聯絡人關係" },
   { key: "emergencyPhone", label: "緊急聯絡人電話" },
@@ -121,7 +122,7 @@ function ProfileFieldsForm({
 }: {
   empId: string;
   data: ProfileAggregate;
-  fields: { key: keyof SaveProfileBody; label: string; type?: "date" }[];
+  fields: ProfileField[];
   onSaved: () => Promise<void>;
 }) {
   const initial = useMemo(() => {
@@ -141,11 +142,7 @@ function ProfileFieldsForm({
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setMsg(null);
-    const body: SaveProfileBody = {};
-    for (const f of fields) {
-      const v = (values[f.key as string] ?? "").trim();
-      (body as Record<string, string | null>)[f.key as string] = v || null;
-    }
+    const body = profileSaveBody(fields, values);
     try {
       const res = (await saveProfile(empId, body)) as unknown as {
         id?: string | null;
@@ -174,8 +171,10 @@ function ProfileFieldsForm({
               className={input}
               type={f.type ?? "text"}
               value={values[f.key as string] ?? ""}
-              onChange={(e) => setValues((p) => ({ ...p, [f.key as string]: e.target.value }))}
+              readOnly={f.readOnly}
+              onChange={f.readOnly ? undefined : (e) => setValues((p) => ({ ...p, [f.key as string]: e.target.value }))}
             />
+            {f.key === "lineUserId" && <p className="mt-1 text-xs text-gray-500">由「更多」頁的 LINE 綁定自動帶入，不能自行填寫。</p>}
           </div>
         ))}
       </div>

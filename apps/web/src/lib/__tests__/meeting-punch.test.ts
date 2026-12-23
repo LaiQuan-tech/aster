@@ -4,7 +4,9 @@ import type { SheetDayView } from "../attendance-sheets-api";
 import type { FixPunchContext, LeaveRequest } from "../ess-api";
 import { contentLines } from "../approval-view";
 import { fixPunchTimeRule, outLaterThanDefault } from "../fix-punch-form";
-import { domainAllowed, googleLoginEnabled, googleRedirectTo, googleReturnError, isNotEmployee, GOOGLE_FAILED, GOOGLE_NOT_EMPLOYEE } from "../google-login";
+import type { Session } from "@supabase/auth-js";
+import { googleLoginEnabled, googleRedirectTo, googleReturnError, isGoogleSession, isNotEmployee, shouldRejectAccount, GOOGLE_FAILED, GOOGLE_NOT_EMPLOYEE } from "../google-login";
+import { profileSaveBody } from "../profile-form";
 import { parseReminderTimes, punchSettingsFrom } from "../punch-settings";
 import { buildCreateBody, fixPunchTimingLines } from "../request-forms";
 import { sheetDayRuleNotes } from "../sheet-day-notes";
@@ -81,20 +83,40 @@ it("月表當天說明", () => {
 });
 
 it("打卡提醒設定", () => {
-  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: true, inTimes: "10:05, 11:00", outTime: "20:00" });
+  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: false, inTimes: "10:05, 11:00", outTime: "20:00" });
+  expect(punchSettingsFrom({ punchReminders: { inTimes: ["10:05"] } }).remindersEnabled).toBe(false);
+  expect(punchSettingsFrom({ punchReminders: { enabled: true } }).remindersEnabled).toBe(true);
   expect(parseReminderTimes("11:00，10:05 10:05")).toEqual(["10:05", "11:00"]);
   expect(parseReminderTimes("9:05")).toBeNull();
   expect(parseReminderTimes("")).toBeNull();
 });
 
+it("我的資料：唯讀欄位不送出，空白＝清空", () => {
+  const fields = [{ key: "phone" as const, label: "電話" }, { key: "lineUserId" as const, label: "LINE", readOnly: true }, { key: "address" as const, label: "地址" }];
+  expect(profileSaveBody(fields, { phone: " 0900 ", lineUserId: "Ufake", address: " " })).toEqual({ phone: "0900", address: null });
+});
+
 describe("Google 登入", () => {
-  it("預設關；網域預設不限制", () => {
+  const session = (amr: string[] | null, provider = "email") =>
+    ({ access_token: `h.${Buffer.from(JSON.stringify(amr ? { amr: amr.map((method) => ({ method })) } : {})).toString("base64url")}.s`, user: { id: "u", app_metadata: { provider } } }) as unknown as Session;
+  it("辨認 Google 登入：看這次的登入方式，不是帳號綁過什麼", () => {
+    expect(isGoogleSession(session(["oauth"]))).toBe(true);
+    expect(isGoogleSession(session(["password"], "google"))).toBe(false);
+    expect(isGoogleSession(session(null, "google"))).toBe(true);
+    expect(isGoogleSession({ access_token: "bad", user: { app_metadata: {} } } as unknown as Session)).toBe(false);
+  });
+  it("登出誰：沒有租戶一律登出；沒員工列只登出 Google；網路錯誤都不登出", () => {
+    const google = session(["oauth"]);
+    const password = session(["password"]);
+    expect(shouldRejectAccount({ status: 403, code: "no_tenant" }, password)).toBe(true);
+    expect(shouldRejectAccount({ status: 404 }, google)).toBe(true);
+    expect(shouldRejectAccount({ status: 404 }, password)).toBe(false);
+    expect(shouldRejectAccount({ status: 503 }, google)).toBe(false);
+    expect(shouldRejectAccount(new Error("offline"), google)).toBe(false);
+  });
+  it("預設關", () => {
     expect(googleLoginEnabled(undefined)).toBe(false);
     expect(googleLoginEnabled("true")).toBe(true);
-    expect(domainAllowed("a@gmail.com", undefined)).toBe(true);
-    expect(domainAllowed("a@gmail.com", "example.com")).toBe(false);
-    expect(domainAllowed("a@Example.com", " @example.com ,x.test")).toBe(true);
-    expect(domainAllowed("a@evil-example.com", "example.com")).toBe(false);
   });
   it("回跳網址與錯誤判讀", () => {
     expect(googleRedirectTo("https://hr.example.test", "/ess/approvals?id=1")).toBe("https://hr.example.test/login?google=1&next=%2Fess%2Fapprovals%3Fid%3D1");

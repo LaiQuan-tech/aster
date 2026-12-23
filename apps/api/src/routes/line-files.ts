@@ -3,8 +3,7 @@ import { z } from "zod"
 import { logger } from "../lib/logger.js"
 import {
   ackSynced,
-  extractFileEvents,
-  handleFileEvent,
+  handleFileEvents,
   lineFilesConfig,
   listPendingSync,
   purgeSynced,
@@ -62,13 +61,7 @@ lineFilesRouter.post(
         return
       }
       // LINE 後台的「Verify」按鈕送 events: []，照樣回 200。
-      const events = extractFileEvents(body)
-      const results: Record<string, number> = {}
-      for (const event of events) {
-        const status = await handleFileEvent(event, config)
-        results[status] = (results[status] ?? 0) + 1
-      }
-      if (events.length) logger.info({ results }, "line-files: webhook processed")
+      const { received, results } = await handleFileEvents(body, config)
       // 收檔與通知若是同一個官方帳號（secret 相同），LINE 只有一個 webhook 網址 → 收檔全部處理完才順便看綁定訊息；
       // 這段出任何錯都不影響收檔的結果與回應。
       const notify = lineNotifyConfig()
@@ -79,7 +72,12 @@ lineFilesRouter.post(
           logger.warn({ err }, "line-files: binding events failed (files already handled)")
         }
       }
-      res.status(200).json({ ok: true, received: events.length, results })
+      // error＝連登記都沒成功，之後沒有任何重試會撿到 → 不能回 200，讓 LINE 重送（同一則訊息不會重複備份）。
+      if (results.error) {
+        res.status(500).json({ error: "file_events_failed", results })
+        return
+      }
+      res.status(200).json({ ok: true, received, results })
     } catch (err) {
       next(err)
     }

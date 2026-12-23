@@ -2,12 +2,15 @@ import express, { Router, type NextFunction, type Request, type Response } from 
 import { requireAuth } from "../middleware/auth.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { createBindCode, handleBindingEvents, lineBindingAvailable, lineBindingStatus, unbindLine } from "../services/line-binding.js"
-import { verifyLineSignature } from "../services/line-files.js"
+import { logger } from "../lib/logger.js"
+import { createBindCode, handleBindingEvents, lineBindingAvailable, lineBindingStatus, lineNotifyConfig, unbindLine } from "../services/line-binding.js"
+import { handleFileEvents, lineFilesConfig, verifyLineSignature } from "../services/line-files.js"
 
 /**
  * LINE 通知自助綁定（services/line-binding.ts）。
  *   POST   /line/notify/webhook     LINE 打進來（驗簽；要原始 body，掛在全站 express.json 之前）
+ *                                   與檔案備份共用同一個官方帳號（兩個 SECRET 相同）時，LINE 只會打一個網址：
+ *                                   傳來的檔案先照 /line/files/webhook 的流程備份，再看綁定碼
  *   GET    /me/line-binding         { available, bound, addFriendUrl }；環境變數沒設＝available:false
  *   POST   /me/line-binding/code    產生一次性綁定碼 { code, expiresAt }；沒設 409 line_not_configured、太頻繁 429
  *   DELETE /me/line-binding         解除綁定
@@ -20,8 +23,11 @@ lineNotifyWebhookRouter.post(
   express.raw({ type: "*/*", limit: "1mb" }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const config = await lineBindingAvailable()
-      if (!config) {
+      const config = lineNotifyConfig()
+      const filesConfig = lineFilesConfig()
+      const sharedFiles = config && filesConfig?.channelSecret === config.channelSecret ? filesConfig : null
+      // 共用帳號時收檔不能被綁定功能拖累（綁定碼的表還沒建也照樣收檔）。
+      if (!config || (!sharedFiles && !(await lineBindingAvailable()))) {
         res.status(404).json({ error: "not_found" })
         return
       }
@@ -37,7 +43,23 @@ lineNotifyWebhookRouter.post(
         res.status(400).json({ error: "invalid_json" })
         return
       }
-      res.status(200).json({ ok: true, handled: await handleBindingEvents(body, config) })
+      if (!sharedFiles) {
+        res.status(200).json({ ok: true, handled: await handleBindingEvents(body, config) })
+        return
+      }
+      const files = await handleFileEvents(body, sharedFiles)
+      let handled = 0
+      try {
+        if (await lineBindingAvailable()) handled = await handleBindingEvents(body, config)
+      } catch (err) {
+        logger.warn({ err }, "line-notify: binding events failed (files already handled)")
+      }
+      // error＝連登記都沒成功，之後沒有任何重試會撿到 → 不能回 200，讓 LINE 重送（同一則訊息不會重複備份）。
+      if (files.results.error) {
+        res.status(500).json({ error: "file_events_failed", results: files.results })
+        return
+      }
+      res.status(200).json({ ok: true, handled, received: files.received, results: files.results })
     } catch (err) {
       next(err)
     }
