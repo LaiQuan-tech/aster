@@ -14,6 +14,7 @@ import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { generateJson, GeminiNotConfiguredError, isGeminiConfigured } from "../lib/gemini.js"
 import { isValidTaiwanTaxId, TAX_ID_RE } from "../services/tax-id.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { withExtraAccountHolders } from "../services/vendor-bank-accounts.js"
 import { allVendorsWithPendingBankChange, BankChangeError, createBankChangeRequest, vendorHasPendingBankChange, type BankFields } from "../services/vendor-bank-change.js"
 
 export const vendorsRouter = Router()
@@ -451,7 +452,7 @@ export async function duplicateVendorName(tenantId: string, next: RosterIdentity
   const isSelf = (v: { id: string }) => !!selfId && v.id.toLowerCase() === selfId.toLowerCase()
   const exact: Array<{ id: string; name: string }> = []
   const similar: Array<{ id: string; name: string }> = []
-  for (const v of roster) {
+  for (const v of await withExtraAccountHolders(tenantId, roster)) {
     if (isSelf(v) || (v.name ?? "").trim() === "") continue
     const kind = compareRosterKeySets(mine, rosterVendorKeys(v))
     if (kind === "exact") exact.push({ id: v.id, name: v.name ?? "" })

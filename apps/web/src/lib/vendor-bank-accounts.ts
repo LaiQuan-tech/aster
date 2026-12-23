@@ -48,6 +48,33 @@ export function bankAccountOptionLabel(a: VendorBankAccount): string {
   return [a.label, a.bankName, tail(a.bankAccount), a.accountHolder].filter(Boolean).join("・") + (a.isDefault ? "（預設）" : "");
 }
 
+/** 放款單載入帳號清單的結果；vendorId＝是哪一家的。accounts null＝不支援（migration 未套用）或載入失敗。 */
+export interface BankAccountsLoad {
+  vendorId: string;
+  accounts: VendorBankAccount[] | null;
+  error: boolean;
+}
+export type BankAccountsState = "none" | "loading" | "ready" | "error";
+
+/** 換廠商後、新清單載到前一律算載入中（不拿前一家的結果）；vendorId 空＝不需要清單。 */
+export function bankAccountsState(vendorId: string, load: BankAccountsLoad | null): BankAccountsState {
+  if (!vendorId) return "none";
+  if (!load || load.vendorId !== vendorId) return "loading";
+  return load.error ? "error" : "ready";
+}
+
+/** 還不能確定匯到哪個帳號就不能送出；null＝可送。 */
+export function bankAccountsBlockMessage(state: BankAccountsState): string | null {
+  if (state === "loading") return "正在載入這家廠商的收款帳號，請稍候再送出。";
+  if (state === "error") return "收款帳號載入失敗，無法確認要匯到哪個帳號，暫時不能送出。";
+  return null;
+}
+
+/** 不是主要帳戶時的明確提示（自動帶入預設帳號時最容易沒注意到）。 */
+export function nonPrimaryAccountNotice(a: VendorBankAccount): string {
+  return `這張單會匯到「${a.label}」（${[a.bankName, tail(a.bankAccount), a.accountHolder].filter(Boolean).join("・")}），不是主要帳戶。${a.isDefault ? "因為它是這家廠商的預設帳號，要改請在下方選擇。" : ""}`;
+}
+
 /** 放款單可選的帳號：主要帳戶＋已確認、未停用、沒有變更待覆核的其他帳號；單上目前選的那個一律保留（才看得到狀態）。 */
 export function selectableBankAccounts(accounts: VendorBankAccount[], currentId: string | null): VendorBankAccount[] {
   return accounts.filter((a) => a.isPrimary || a.id === currentId || (a.verified && !a.disabled && !a.changePending));
@@ -83,11 +110,14 @@ const ERR: Record<string, string> = {
   no_bank_change_reviewer: "目前沒有可核准的老闆或平台管理員（申請人以外），請先指定。",
   migration_required: "資料庫尚未更新，暫時只能使用主要帳戶。",
   invalid_body: "欄位格式不對：帳號只能填數字（可含空格或 -），名稱與戶名必填。",
+  label_change_separate: "名稱與帳戶內容請分開修改：先存名稱，再送帳戶變更覆核。",
   forbidden: "沒有權限（限會計與 HR）。",
   not_found: "找不到這個帳號（可能已停用）。",
 };
 export function humanizeBankAccountError(err: unknown): string {
-  const code = (err as { body?: { error?: unknown } } | null)?.body?.error;
+  const body = (err as { body?: { error?: unknown; message?: unknown } } | null)?.body;
+  const code = body?.error;
+  if (code === "invalid_account_label" && typeof body?.message === "string") return body.message;
   if (typeof code === "string" && ERR[code]) return ERR[code];
   const msg = err instanceof Error ? err.message : "";
   for (const [k, text] of Object.entries(ERR)) if (msg.includes(k)) return text;

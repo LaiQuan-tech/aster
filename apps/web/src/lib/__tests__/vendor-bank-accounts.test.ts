@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bankAccountOptionLabel, defaultBankAccountId, humanizeBankAccountError, selectableBankAccounts, vendorWithBankAccount, type VendorBankAccount,
+  bankAccountOptionLabel, bankAccountsBlockMessage, bankAccountsState, defaultBankAccountId, humanizeBankAccountError, nonPrimaryAccountNotice, selectableBankAccounts, vendorWithBankAccount, type VendorBankAccount,
 } from "../vendor-bank-accounts";
 import type { Vendor } from "../company-api";
 
@@ -42,7 +42,27 @@ describe("vendorWithBankAccount", () => {
   });
 });
 
+describe("放款單送出前要先確定匯到哪個帳號", () => {
+  const load = (vendorId: string, error = false) => ({ vendorId, accounts: error ? null : [acc(null)], error });
+  it("載入中、換廠商後還是前一家的清單、載入失敗 → 擋；載好或不需要 → 可送", () => {
+    expect(bankAccountsState("v1", null)).toBe("loading");
+    expect(bankAccountsState("v2", load("v1"))).toBe("loading");
+    expect(bankAccountsState("v1", load("v1", true))).toBe("error");
+    expect(bankAccountsState("v1", load("v1"))).toBe("ready");
+    expect(bankAccountsState("", load("v1"))).toBe("none");
+    expect(bankAccountsBlockMessage("loading")).toContain("正在載入");
+    expect(bankAccountsBlockMessage("error")).toContain("不能送出");
+    expect([bankAccountsBlockMessage("ready"), bankAccountsBlockMessage("none")]).toEqual([null, null]);
+  });
+  it("非主要帳戶的提示寫明名稱與末 4 碼，不露完整帳號", () => {
+    const text = nonPrimaryAccountNotice(acc("工程款", { isDefault: true }));
+    for (const t of ["工程款", "****3456", "不是主要帳戶", "預設帳號"]) expect(text).toContain(t);
+    expect(text).not.toContain("0000123456");
+  });
+});
+
 it("錯誤碼轉中文", () => {
   expect(humanizeBankAccountError(Object.assign(new Error("x"), { body: { error: "vendor_bank_account_duplicate" } }))).toContain("同一個帳號");
+  expect(humanizeBankAccountError(Object.assign(new Error("x"), { body: { error: "invalid_account_label", message: "名稱不可使用" } }))).toBe("名稱不可使用");
   expect(humanizeBankAccountError(new Error("其他"))).toBe("其他");
 });

@@ -71,7 +71,7 @@ export async function loadVendorBankAccount(tenantId: string, vendorId: string, 
   return (data ?? null) as unknown as VendorBankAccountRow | null
 }
 
-/** 本租戶已確認、未停用的額外帳號戶名（「其他」收款的相近名稱比對用）。未套用 → 空陣列。 */
+/** 本租戶已確認、未停用的額外帳號戶名（「其他」收款、名冊重名、副委託的相近名稱比對用）。未套用 → 空陣列。 */
 export async function activeExtraAccountHolders(tenantId: string): Promise<Array<{ vendor_id: string; account_holder: string }>> {
   if (!(await vendorBankAccountsReady())) return []
   const rows = await selectAllPages<{ vendor_id: string; account_holder: string | null }>(
@@ -86,4 +86,18 @@ export async function activeExtraAccountHolders(tenantId: string): Promise<Array
     "vendor_bank_accounts (holders)",
   )
   return rows.filter((r): r is { vendor_id: string; account_holder: string } => !!r.account_holder?.trim())
+}
+
+/** 把額外帳號的戶名掛到名冊廠商上（extra_account_holders），名冊重名與副委託比對共用。 */
+export async function withExtraAccountHolders<T extends { id: string }>(tenantId: string, vendors: T[]): Promise<Array<T & { extra_account_holders?: string[] }>> {
+  const byVendor = new Map<string, string[]>()
+  for (const a of await activeExtraAccountHolders(tenantId)) {
+    const key = a.vendor_id.toLowerCase()
+    byVendor.set(key, [...(byVendor.get(key) ?? []), a.account_holder])
+  }
+  if (byVendor.size === 0) return vendors
+  return vendors.map((v) => {
+    const holders = byVendor.get(v.id.toLowerCase())
+    return holders ? { ...v, extra_account_holders: holders } : v
+  })
 }

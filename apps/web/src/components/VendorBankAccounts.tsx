@@ -72,6 +72,10 @@ export function VendorBankAccounts({ vendorId, onReviewQueued }: { vendorId: str
       setError("更改帳號請填寫變更原因。");
       return;
     }
+    if (target && bankChanged && label !== target.label) {
+      setError("名稱與帳戶內容請分開修改：先存名稱，再送帳戶變更覆核。");
+      return;
+    }
     const reason = form.changeReason.trim();
     void run(
       () =>

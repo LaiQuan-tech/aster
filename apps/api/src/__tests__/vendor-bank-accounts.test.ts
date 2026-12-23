@@ -17,15 +17,17 @@ vi.mock("../lib/schema-compat.js", async (original) => {
 import { disbursementsRouter } from "../routes/disbursements.js"
 import { vendorBankAccountsRouter } from "../routes/vendor-bank-accounts.js"
 import { vendorBankChangesRouter } from "../routes/vendor-bank-changes.js"
+import { subcontractsRouter } from "../routes/subcontracts.js"
 import { vendorsRouter } from "../routes/vendors.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { assertPayeeNotRegisteredVendor, payDisbursement } from "../services/disbursements.js"
 import { resetDisbursementApprovalProbe, submitDisbursement } from "../services/disbursement-approval.js"
+import { loadRosterNameKeyIndex, rosterMatchesOf } from "../services/roster-name-keys.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 const app = express()
 app.use(express.json())
-for (const r of [vendorsRouter, vendorBankAccountsRouter, vendorBankChangesRouter, disbursementsRouter]) app.use(r)
+for (const r of [vendorsRouter, vendorBankAccountsRouter, vendorBankChangesRouter, disbursementsRouter, subcontractsRouter]) app.use(r)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
 })
@@ -42,6 +44,7 @@ const V2 = "aaaaaaaa-0000-4000-8000-000000000802"
 const VX = "aaaaaaaa-0000-4000-8000-000000000803"
 const A = "acacacac-0000-4000-8000-000000000801"
 const A2 = "acacacac-0000-4000-8000-000000000802"
+const P = "dddddddd-0000-4000-8000-000000000801"
 const AX = "acacacac-0000-4000-8000-000000000803"
 const actor = { empId: HR, role: "hr_admin" }
 
@@ -160,6 +163,58 @@ describe("帳號清單與雙人覆核", () => {
       expect((await as("acct-user", request(app).post(`/vendors/${V}/bank-accounts/${id}/disable`))).status).toBe(404)
     }
     expect(fake.writes.filter((w) => w.table === "vendor_bank_accounts")).toHaveLength(0)
+  })
+})
+
+describe("帳號名稱（標籤）", () => {
+  const edit = (body: Row) => as("acct-user", request(app).patch(`/vendors/${V}/bank-accounts/${A}`)).send(body)
+
+  it("不可冒用「主要帳戶」、不可含不可見或混用字元；新增與修改都擋、零寫入", async () => {
+    for (const label of ["主要帳戶", "主要 帳戶", "主要帳戶。", "工程\u200b款", "工程а款"]) {
+      const add = await as("acct-user", request(app).post(`/vendors/${V}/bank-accounts`)).send({ ...NEW, label })
+      expect([add.status, add.body.error], label).toEqual([400, "invalid_account_label"])
+      const upd = await edit({ label })
+      expect([upd.status, upd.body.error], label).toEqual([400, "invalid_account_label"])
+    }
+    expect(fake.db.vendor_bank_accounts).toHaveLength(3)
+    expect(row().label).toBe("備用")
+    expect((await edit({ label: "材料款專戶" })).status).toBe(200)
+    expect(row().label).toBe("材料款專戶")
+  })
+
+  it("待覆核期間不可改名稱；也不能跟帳戶變更同一次送", async () => {
+    const both = await edit({ label: "新名稱", bankAccount: "0000888", changeReason: "換帳號" })
+    expect([both.status, both.body.error]).toEqual([400, "label_change_separate"])
+    expect(fake.db.vendor_bank_change_requests).toHaveLength(0)
+    expect((await edit({ bankAccount: "0000888", changeReason: "換帳號" })).status).toBe(202)
+    const pending = await edit({ label: "新名稱" })
+    expect([pending.status, pending.body.error]).toEqual([409, "vendor_bank_change_pending"])
+    expect(row().label).toBe("備用")
+  })
+})
+
+describe("額外帳號的戶名也納入相近比對", () => {
+  beforeEach(() => {
+    row().account_holder = "範例丁營造有限公司"
+    fake.db.projects = [{ id: P, tenant_id: TENANT_ID, code: "T-1", name: "測試案", kind: "main", lead_emp_id: null, dept_id: null, archived_at: null, deleted_at: null }]
+  })
+
+  it("新增或改名廠商撞到別家的額外戶名 → 409；自己的額外戶名不算；停用後不比", async () => {
+    const add = () => as("hr-user", request(app).post("/vendors")).send({ name: "範例丁營造" })
+    const hit = await add()
+    expect([hit.status, hit.body.error, hit.body.matchedVendorName]).toEqual([409, "vendor_name_similar", "測試甲工程行"])
+    expect((await as("hr-user", request(app).patch(`/vendors/${V2}`)).send({ name: "範例丁營造" })).body.error).toBe("vendor_name_similar")
+    expect((await as("hr-user", request(app).patch(`/vendors/${V}`)).send({ name: "範例丁營造" })).status).toBe(200)
+    fake.db.vendors![0]!.name = "測試甲工程行"
+    row().disabled_at = "2026-12-01T00:00:00.000Z"
+    expect((await add()).status).toBe(201)
+  })
+
+  it("副委託填非登錄名稱撞到額外戶名 → 409 vendor_name_similar", async () => {
+    const index = await loadRosterNameKeyIndex(TENANT_ID, "test")
+    expect(rosterMatchesOf(index, "範例丁營造").similar.map((v) => v.id)).toEqual([V])
+    const put = await as("hr-user", request(app).put(`/projects/${P}/subcontracts`)).send({ subcontracts: [{ kind: "subcontract", vendorId: null, vendorName: "範例丁營造", amount: 100 }] })
+    expect([put.status, put.body.error], JSON.stringify(put.body)).toEqual([409, "vendor_name_similar"])
   })
 })
 

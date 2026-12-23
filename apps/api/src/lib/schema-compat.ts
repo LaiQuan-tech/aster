@@ -54,8 +54,8 @@ export function warnSchemaGapOnce(key: string, err: PgErrorLike | null | undefin
  * （departments.manager_emp_ids、approval_steps.candidate_emp_ids／step_kind），
  * 改成「探測一次、之後分支」：第一次呼叫打一次 `select <cols> limit 1`，
  * 「有」永久快取；「沒有」只快取 60 秒——遷移套完不必重啟 API 就會自動切到
- * 新行為。探測本身出錯（非 42703／PGRST204，例如連線失敗）視為「有」，
- * 讓後面真正的查詢把原始錯誤丟出來，不要在這裡吞掉。
+ * 新行為。探測本身出錯（非 42703／PGRST204，例如連線失敗）這一次視為「有」但不快取，
+ * 讓後面真正的查詢把原始錯誤丟出來，不要在這裡吞掉；下次呼叫重新探測。
  */
 
 const NEGATIVE_TTL_MS = 60_000
@@ -89,7 +89,8 @@ export async function columnsExist(table: string, columns: string): Promise<bool
       const { error } = await supabaseAdmin.from(table).select(columns).limit(1)
       const exists = !error || !isMissingColumnError(error)
       if (!exists) warnSchemaGapOnce(key, error)
-      probeCache.set(key, { exists, at: Date.now() })
+      // 只快取明確結果（查得到／明確缺欄位）；連線失敗等不確定的不快取，下次重新探測。
+      if (!error || !exists) probeCache.set(key, { exists, at: Date.now() })
       return exists
     })().finally(() => probeInflight.delete(key))
     probeInflight.set(key, inflight)
@@ -147,7 +148,7 @@ export async function tablesExist(...tables: string[]): Promise<boolean> {
         const { error } = await supabaseAdmin.from(table).select("id").limit(1)
         const exists = !error || (!isMissingTableError(error) && !isMissingColumnError(error))
         if (!exists) warnSchemaGapOnce(key, error)
-        probeCache.set(key, { exists, at: Date.now() })
+        if (!error || !exists) probeCache.set(key, { exists, at: Date.now() })
         return exists
       })().finally(() => probeInflight.delete(key))
       probeInflight.set(key, inflight)

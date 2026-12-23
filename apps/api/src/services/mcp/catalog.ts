@@ -139,6 +139,13 @@ const SPECIFIC: Record<string, string> = {
   "POST /disbursements/:id/pay":
     "標記放款單已匯款：已核准的單可付；草稿直接付款限 HR 帶 forceReason，但「其他」收款（手動帳戶）一律不行（403 other_payee_requires_boss_approval），須經老闆或平台管理員核准；登錄廠商帳戶須已確認。",
   "POST /disbursements/batch-pay": "批次付款：每張單規則同 POST /disbursements/:id/pay（「其他」收款須經老闆或平台管理員核准）。",
+  "POST /vendors/:id/bank-accounts":
+    "新增廠商的額外收款帳號（label、bankCode/bankName 擇一、bankAccount、accountHolder）：最高風險；回 202 送老闆／平台管理員 覆核，核准前不能用來放款。label 不可為「主要帳戶」或含不可見字元（400 invalid_account_label）。",
+  "PATCH /vendors/:id/bank-accounts/:accountId":
+    "修改額外收款帳號：改帳戶欄位（須帶 changeReason，送覆核）或 isDefault 為最高風險；只改 label 為中風險，待覆核期間不可改（409），也不可與帳戶欄位同一次送（400 label_change_separate）。",
+  "POST /vendors/:id/bank-accounts/:accountId/disable": "停用額外收款帳號（最高風險，立即生效）。",
+  "PUT /projects/:id/replaced-unpaid-bonus":
+    "舊階段被取代前未發的獎金是否納入季獎金（body: decision include|exclude|null、expectedTotal＝GET 回的 total）：限老闆，最高風險。",
   "DELETE /vendors/:id": "刪除廠商（HR）：仍有未付期款或未匯款放款單 → 409 vendor_in_use。",
   "GET /punch": "打卡紀錄；query: employeeId, deptId, from, to, type, source",
   "GET /attendance/punch-overview": "打卡當日總覽／週表；query: date 或 from/to, deptId, employeeId",

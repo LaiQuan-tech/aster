@@ -182,6 +182,9 @@ export const SNAPSHOT_TABLES: readonly SnapshotTableSpec[] = [
   { name: "project_documents" },
   { name: "clients" },
   { name: "vendors" },
+  // 廠商額外收款帳號與帳戶變更覆核紀錄（sql/0117、0093；未套用的環境記 skipped）。讀取權限與 vendors 相同（hr_admin）。
+  { name: "vendor_bank_accounts" },
+  { name: "vendor_bank_change_requests" },
   { name: "companies" },
   { name: "company_pages" },
   { name: "disbursements" },

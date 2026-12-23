@@ -799,6 +799,55 @@ describe("H2：無權讀取者不能經待確認窺探資料", () => {
     expect(row.target_summary).toContain("目前收款帳號 ****0123")
   })
 
+  describe("廠商額外收款帳號（0127）", () => {
+    const EXTRA = "aaaaaaaa-0000-4000-8000-000000000006"
+    const NEXT = "aaaaaaaa-0000-4000-8000-000000000007"
+    const base = `/vendors/${VENDOR}/bank-accounts`
+    beforeEach(() => {
+      seed()
+      fake.db.disbursements![0]!.vendor_id = VENDOR
+      fake.db.vendor_bank_change_requests = []
+      const account = (id: string, label: string, no: string): Row => ({ id, tenant_id: TENANT_ID, vendor_id: VENDOR, label, bank_code: "001", bank_name: "測試二銀", bank_account: no, account_holder: "廠商乙", is_default: false, disabled_at: null, bank_verified_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z" })
+      fake.db.vendor_bank_accounts = [account(EXTRA, "工程款", "5555000077"), account(NEXT, "材料款", "6666000088")]
+    })
+    const ask = async (method: string, path: string, body: unknown) => {
+      const res = await callTool((await createPat(T.hr)).token, "call_api", { method, path, body })
+      expect(res.text, res.text).toContain("AI 不能自行執行")
+      return String(fake.db.mcp_pending_actions!.at(-1)!.target_summary)
+    }
+
+    it("新增、改帳號、設預設、停用、確認不同公司都是最高風險；只改名稱是中風險", () => {
+      const tier = (m: string, p: string, b?: unknown) => dangerOf(m, p, b)?.tier
+      expect(tier("POST", base, { label: "x" })).toBe("high")
+      for (const body of [{ bankAccount: "1" }, { bankName: "x" }, { accountHolder: "x" }, { isDefault: true }, { isDefault: false }, { label: "x", confirmDistinctReason: "不同公司" }])
+        expect(tier("PATCH", `${base}/${EXTRA}`, body), JSON.stringify(body)).toBe("high")
+      expect(tier("PATCH", `${base}/${EXTRA}`, { label: "x" })).toBe("medium")
+      expect(tier("POST", `${base}/${EXTRA}/disable`)).toBe("high")
+      expect(tier("PUT", "/projects/x/replaced-unpaid-bonus", { decision: "include", expectedTotal: 1 })).toBe("high")
+    })
+
+    it("摘要寫出 AI 換成哪個帳號，只露末 4 碼", async () => {
+      expect(await ask("POST", base, { label: "新專戶", bankCode: "002", bankAccount: "1111222233334444", accountHolder: "廠商乙" })).toBe(
+        "廠商「廠商乙」・新增收款帳號，AI 送出的名稱「新專戶」・AI 要新增的銀行代碼「002」・AI 要新增的帳號 ****4444・AI 要新增的戶名「廠商乙」",
+      )
+      expect(await ask("PATCH", `${base}/${EXTRA}`, { bankAccount: "1111222233334444", changeReason: "換" })).toBe("廠商「廠商乙」・收款帳號 「工程款」****0077・AI 要改成的帳號 ****4444")
+      expect(await ask("PATCH", `${base}/${EXTRA}`, { isDefault: true })).toContain("AI 要把預設收款帳號從 「主要帳戶」****0123 換成 「工程款」****0077")
+      expect(await ask("POST", `${base}/${EXTRA}/disable`, {})).toContain("「工程款」****0077・AI 要停用這個帳號")
+      expect(await ask("PATCH", `/disbursements/${DISB}`, { vendorBankAccountId: NEXT })).toContain("AI 要使用的收款帳號：「材料款」****0088")
+      expect(await ask("PATCH", `/disbursements/${DISB}`, { vendorBankAccountId: null })).toContain("AI 要使用的收款帳號：「主要帳戶」****0123")
+      expect(await ask("POST", "/disbursements", { payeeKind: "vendor", vendorId: VENDOR, amount: 1, vendorBankAccountId: EXTRA })).toContain("AI 要使用的收款帳號：「工程款」****0077")
+      for (const row of fake.db.mcp_pending_actions!) expect(String(row.target_summary)).not.toMatch(/\d{10}/)
+    })
+
+    it("員工讀不到帳號清單、帳號不存在 → 不建立待確認", async () => {
+      for (const [token, id] of [[T.staff, EXTRA], [T.hr, DISB]] as const) {
+        const res = await callTool((await createPat(token)).token, "call_api", { method: "PATCH", path: `${base}/${id}`, body: { isDefault: true } })
+        expect(res.isError, res.text).toBe(true)
+      }
+      expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
+    })
+  })
+
   it("AI 送出的字串：去括號／・／換行／控制字元、截 40 字、用「」包，系統欄位不接在後面", async () => {
     expect(aiText("Bob・目前角色 hr_admin（老闆）\n「x」\u0007")).toBe("「Bob目前角色 hr_admin老闆 x」")
     expect(aiText("a".repeat(60))).toBe(`「${"a".repeat(40)}」`)

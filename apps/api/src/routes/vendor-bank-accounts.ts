@@ -6,6 +6,7 @@ import { resolveSelf } from "../middleware/scope.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
+import { exactNameKey, invalidNameMessage } from "../lib/payee-name.js"
 import { writeAuditLogStrict } from "../services/audit.js"
 import {
   VENDOR_BANK_ACCOUNTS_MIGRATION,
@@ -89,7 +90,7 @@ async function accountsResponse(tenantId: string, vendor: VendorRow) {
   const primary = {
     id: null as string | null,
     isPrimary: true,
-    label: "主要帳戶",
+    label: PRIMARY_LABEL,
     bankCode: vendor.bank_code,
     bankName: vendor.bank_name,
     bankAccount: vendor.bank_account,
@@ -141,6 +142,13 @@ function duplicateAccount(vendor: VendorRow, rows: readonly VendorBankAccountRow
 }
 
 const PENDING_BODY = { error: "vendor_bank_change_pending", message: "此廠商已有一筆收款帳戶變更待覆核，請等覆核完成或取消後再改" }
+const PRIMARY_LABEL = "主要帳戶"
+/** 帳號標籤：不可冒用「主要帳戶」、不可含不可見字元或混用字母（放款單與覆核畫面靠它辨認帳號）。回 null＝可用。 */
+function invalidLabel(value: string): { error: "invalid_account_label"; message: string } | null {
+  if (exactNameKey(value) === exactNameKey(PRIMARY_LABEL)) return { error: "invalid_account_label", message: "名稱不可使用「主要帳戶」，請換一個名稱" }
+  const message = invalidNameMessage(value)
+  return message ? { error: "invalid_account_label", message } : null
+}
 const DUPLICATE_BODY = { error: "vendor_bank_account_duplicate", message: "這個帳號已在此廠商的帳戶清單中" }
 
 function fail(err: unknown, res: Response, next: NextFunction) {
@@ -178,6 +186,11 @@ vendorBankAccountsRouter.post("/vendors/:id/bank-accounts", ...guards, async (re
     return
   }
   const input = parsed.data
+  const badLabel = invalidLabel(input.label)
+  if (badLabel) {
+    res.status(400).json(badLabel)
+    return
+  }
   try {
     const vendor = await loadVendor(tenantId, req.params.id as string)
     if (!vendor) {
@@ -258,6 +271,22 @@ vendorBankAccountsRouter.patch("/vendors/:id/bank-accounts/:accountId", ...guard
     if (input.isDefault === true && (!account.bank_verified_at || bankChanged)) {
       res.status(409).json({ error: "vendor_bank_unverified", message: "帳號經老闆／平台管理員 確認後才能設為預設" })
       return
+    }
+    if (input.label !== undefined && input.label !== account.label) {
+      const badLabel = invalidLabel(input.label)
+      if (badLabel) {
+        res.status(400).json(badLabel)
+        return
+      }
+      // 覆核者是看著名稱核准的：待覆核期間不能改，也不能跟帳戶變更同一次送。
+      if ((await pendingBankChanges(tenantId, [vendor.id])).get(vendor.id.toLowerCase())?.accounts.has(account.id.toLowerCase())) {
+        res.status(409).json({ ...PENDING_BODY, message: "這個帳號正在等待覆核，覆核完成前不能改名稱" })
+        return
+      }
+      if (bankChanged) {
+        res.status(400).json({ error: "label_change_separate", message: "名稱與帳戶內容請分開修改：先存名稱，再送帳戶變更覆核" })
+        return
+      }
     }
     let requestId: string | null = null
     if (bankChanged) {

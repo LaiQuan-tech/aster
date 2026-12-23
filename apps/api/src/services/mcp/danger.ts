@@ -170,6 +170,8 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "PUT", path: "/projects/:id/share-revision", label: "修訂專案分潤" },
   // 2026-11-19 每期款獎金（本期獎金／分潤／上限比例）會自動帶入季獎金批次發放：最高風險（原 2026-11-11 為中風險）。
   { method: "PUT", path: "/projects/:id/billing-shares", tier: "high", label: "修改每期款獎金（本期獎金／分潤／上限）" },
+  // 2026-12-24 舊階段被取代前未發獎金：決定納入會列入季獎金發放。
+  { method: "PUT", path: "/projects/:id/replaced-unpaid-bonus", tier: "high", label: "決定舊階段未發獎金是否納入季獎金" },
   { method: "PUT", path: "/projects/:id/subcontracts/:sid/payments", label: "修改複委託付款" },
   // 獎金批次
   { method: "POST", path: "/bonus-runs/:id/approve", tier: "high", label: "核准獎金批次" },
@@ -269,6 +271,14 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "POST", path: "/vendors", label: "新增廠商" },
   { method: "PATCH", path: "/vendors/:id", tier: "high", label: "修改廠商收款帳號", when: hasBankKey },
   { method: "PATCH", path: "/vendors/:id", label: "修改廠商" },
+  // 2026-12-24 廠商額外收款帳號（0127）：新增、改帳戶、換預設、停用都會改變錢匯去哪裡，比照改廠商收款帳號；只改名稱＝中風險。
+  { method: "POST", path: "/vendors/:id/bank-accounts", tier: "high", label: "新增廠商收款帳號（戶名與名冊廠商相近）", when: hasDistinctReason },
+  { method: "PATCH", path: "/vendors/:id/bank-accounts/:accountId", tier: "high", label: "修改廠商收款帳號（戶名與名冊廠商相近）", when: hasDistinctReason },
+  { method: "POST", path: "/vendors/:id/bank-accounts", tier: "high", label: "新增廠商收款帳號" },
+  { method: "PATCH", path: "/vendors/:id/bank-accounts/:accountId", tier: "high", label: "修改廠商收款帳號", when: hasBankKey },
+  { method: "PATCH", path: "/vendors/:id/bank-accounts/:accountId", tier: "high", label: "變更廠商預設收款帳號", when: hasAnyKey(["isDefault"]) },
+  { method: "PATCH", path: "/vendors/:id/bank-accounts/:accountId", label: "修改廠商收款帳號名稱" },
+  { method: "POST", path: "/vendors/:id/bank-accounts/:accountId/disable", tier: "high", label: "停用廠商收款帳號" },
   { method: "POST", path: "/salary-adjustments", tier: "high", label: "新增薪資調整" },
   { method: "PATCH", path: "/salary-adjustments/:id", tier: "high", label: "修改薪資調整" },
   {
