@@ -24,7 +24,6 @@ import {
   type OvertimeSegment,
   type RuleConfig,
   type SalaryStructure,
-  type LeavePayContext,
 } from "@hr/rules"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { early } from "../lib/parallel.js"
@@ -79,6 +78,7 @@ import {
   type AttendanceDayRow,
   type EmployeePayrollInputs,
 } from "./payroll-inputs.js"
+import type { LeaveRates } from "./leave-pay-context.js"
 import {
   SHEET_TRANSITIONS,
   type AnomalySeverity,
@@ -2112,7 +2112,7 @@ function round2(n: number): number {
 export function buildPayrollDays(
   days: SheetDayRow[],
   attendanceRows: AttendanceDayRow[],
-  leaveRates: Map<string, number> | LeavePayContext,
+  leaveRates: LeaveRates,
   beyondCapByDate?: Map<string, number>,
   /** 2026-10-11：老闆決定「不影響全勤」的遲到日期 → AttendanceDay.lateExempt（全勤不累計）。 */
   lateExemptDates?: Set<string>,

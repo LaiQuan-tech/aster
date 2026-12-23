@@ -1,3 +1,4 @@
+import { pensionDaysFor } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import type { EmploymentPeriod } from "./payroll-inputs.js"
 
@@ -6,9 +7,10 @@ import type { EmploymentPeriod } from "./payroll-inputs.js"
  *   • hire_date_missing：沒有到職日 → 只能當整月在職
  *   • active_with_end_date：在職，但離職日早於或落在本月
  *   • rehired_in_period：本月有離職後又再任的空檔，一段日期算不準
+ *   • partial_month_full_base：月薪制月中到職或離職，本薪仍照發整月（算法未改），附按日數折算的參考金額
  */
 export interface EmploymentWarning {
-  code: "hire_date_missing" | "active_with_end_date" | "rehired_in_period"
+  code: "hire_date_missing" | "active_with_end_date" | "rehired_in_period" | "partial_month_full_base"
   message: string
 }
 
@@ -38,6 +40,18 @@ export async function loadReactivations(tenantId: string, employeeIds: string[])
     if (terminatedAt && reactivatedOn) out.set(r.record_id, [...(out.get(r.record_id) ?? []), { terminatedAt, reactivatedOn }])
   }
   return out
+}
+
+/** 純函式。月薪制員工本月在職不滿整月、但本薪發整月 → 提醒；整月在職、整月不在職、不知道離職日 → null。 */
+export function partialMonthWarning(p: EmploymentPeriod | undefined, period: string, base: number): EmploymentWarning | null {
+  const days = pensionDaysFor(period, p) // 每月以 30 日計，月底離職＝整月
+  if (days <= 0 || days >= 30 || !(base > 0)) return null
+  const yuan = (n: number) => n.toLocaleString("zh-TW")
+  const dates = [p?.from?.startsWith(period) ? `${p.from} 到職` : null, p?.to?.startsWith(period) ? `${p.to} 離職` : null].filter(Boolean).join("、")
+  return {
+    code: "partial_month_full_base",
+    message: `${dates}，本月在職 ${days} 日（每月以 30 日計），本薪仍照發整月 ${yuan(base)} 元；按 ${days}/30 折算約 ${yuan(Math.round((base * days) / 30))} 元，要改請用加減項更正`,
+  }
 }
 
 /** 純函式。沒有在職資料（舊庫缺欄位）→ 不提醒。 */

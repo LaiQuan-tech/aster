@@ -791,6 +791,21 @@ describe("薪資單定案（2026-12-24）：金額差異只給使用者本人在
     expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
   })
 
+  it("日薪制請假重複扣：AI 不能自帶確認；確認頁列出多扣金額，使用者確認後才定案", async () => {
+    expect((await finalize({ confirmDailyWageLeave: { employeeId: STAFF_ID, doubleDeducted: 1600, added: 0 } })).text).toContain("不接受 confirmDailyWageLeave")
+    fake.db.attendance_sheets = []
+    fake.db.salary_structures = [{ id: "s1", tenant_id: TENANT_ID, employee_id: STAFF_ID, method: "by_attendance_days", daily_wage: "1600", hourly_wage: "200", labor_insured_salary: "0", health_insured_salary: "0" }]
+    fake.db.leave_types = [{ id: "lt-p", tenant_id: TENANT_ID, code: "personal", name: "事假", paid: false, deduct_rate: "1.00" }]
+    const row = (date: string, worked: number, leaves: Row | null): Row => ({ id: `ad-${date}`, tenant_id: TENANT_ID, employee_id: STAFF_ID, work_date: date, worked_minutes: worked, late_minutes: 0, overtime_minutes: 0, night_minutes: 0, early_leave_minutes: 0, day_type: "workday", anomaly: null, leave_breakdown: leaves })
+    fake.db.attendance_days = [row("2026-11-02", 480, null), row("2026-11-03", 0, { personal: 480 })]
+    expect((await run()).status).toBe(201)
+    const id = idOf((await finalize()).text)
+    expect((await as(request(app).get(`/me/mcp/pending/${id}`))).body.targetSummary).toContain("日薪制請假重複扣，多扣 1,600 元")
+    const ok = await decide(id)
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(fake.db.payslips![0]!.status).toBe("finalized")
+  })
+
   it("確認頁列出差異、AI 看不到金額；使用者按確認 → 帶著看過的差異定案", async () => {
     const res = await finalize()
     expect(res.text, res.text).toContain("AI 不能自行執行")

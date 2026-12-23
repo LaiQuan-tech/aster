@@ -135,3 +135,24 @@ describe("和月表核准時金額不同（409 approved_amount_changed）", () =
     await expect(finalizeWithConfirm("stale", server().finalize, nameOf, () => true)).rejects.toThrow("payslip_outdated");
   });
 });
+
+describe("日薪制請假重複扣（409 daily_wage_leave_unconfirmed）", () => {
+  const diff = { employeeId: "e1", approvedNet: 100, currentNet: 90, items: [{ label: "實發", approved: 100, current: 90 }] };
+  const leave = { employeeId: "e1", doubleDeducted: 1600, added: 0 };
+  const nameOf = (id: string) => `測試${id}`;
+
+  it("列出多扣金額，確認後帶回看過的內容；同時有核准金額差異就兩項都要確認", async () => {
+    const sent: unknown[] = [];
+    const finalize = async (_id: string, opts?: { confirmApprovedDiff?: unknown; confirmDailyWageLeave?: unknown }) => {
+      sent.push(opts);
+      if (!opts?.confirmApprovedDiff) throw Object.assign(new Error("[409]"), { code: "approved_amount_changed", body: { differences: [diff] } });
+      if (!opts.confirmDailyWageLeave) throw Object.assign(new Error("[409]"), { code: "daily_wage_leave_unconfirmed", body: { dailyWageLeave: leave } });
+    };
+    const asked: string[] = [];
+    expect(await finalizeWithConfirm("p", finalize, nameOf, (t) => asked.push(t) > 0)).toBe(true);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain("測試e1：多扣 1,600 元，本期加減項已補發 0 元");
+    expect(sent.at(-1)).toEqual({ confirmApprovedDiff: diff, confirmDailyWageLeave: leave });
+    expect(await finalizeWithConfirm("p", finalize, nameOf, () => false)).toBe(false);
+  });
+});

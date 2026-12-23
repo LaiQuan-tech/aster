@@ -3,6 +3,7 @@
  *   • 假別 code → 法定種類、公司設定的扣薪比例（薪資逐日取對員工有利者）；
  *   • 到職日與產假類請假整段的起日（年資未滿 6 個月減半，勞基法 §50；分多張單時看第一張）；
  *   • 該年度病假＋住院＋安胎＋第 4 日起生理假超過 30 日半薪額度的時數（逐日）。
+ * 2025-12 以前的薪資月份不套用（重算要和當時相同）：照公司比例表、產假未滿半年至少減半，見 loadLegacyLeavePay。
  * 只讀已核准的假單，不寫任何資料。
  */
 import {
@@ -11,6 +12,7 @@ import {
   sickPoolOverHours,
   statutoryLeaveDef,
   statutoryLeaveKindOf,
+  underSixMonths,
   partTimeFactor,
   type LeaveEntry,
   type LeavePayContext,
@@ -21,9 +23,15 @@ import { early } from "../lib/parallel.js"
 import { isMissingColumnError } from "../lib/schema-compat.js"
 import { fetchAllPages } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { DEFAULT_TIMEZONE, diffDaysKey, localDateKey } from "../lib/tz.js"
+import { DEFAULT_TIMEZONE, addDaysKey, diffDaysKey, localDateKey } from "../lib/tz.js"
 import { spreadLeaveHours } from "./leave-hours-by-date.js"
 import { leaveTypeColsWithKind } from "./menstrual-leave.js"
+
+/** 請假扣薪比例：2026-01 起帶法規背景；更早的月份只有比例表。 */
+export type LeaveRates = Map<string, number> | LeavePayContext
+
+/** 請假照法規逐日計薪的第一個薪資月份（與法定勞健保同一個切點）。 */
+export const STATUTORY_LEAVE_PAY_FROM = "2026-01"
 
 const isSeniorityKind = (k: StatutoryLeaveKind) => statutoryLeaveDef(k).versions.some((v) => v.deductRateUnderSixMonths !== undefined)
 
@@ -163,13 +171,89 @@ export function leavePayContextFor(
   }
 }
 
-const isContext = (r: Map<string, number> | LeavePayContext): r is LeavePayContext => "companyRateByCode" in r
+/** 舊算法的產假、流產假判斷（名稱為主）；未滿 3 個月的流產假不算。只給 2025-12 以前的月份用。 */
+function isLegacyMaternityType(t: { code?: string | null; name?: string | null }): boolean {
+  const name = (t.name ?? "").replace(/\s+/g, "")
+  const code = (t.code ?? "").trim()
+  if (/陪產|產檢/.test(name) || /^miscarriage_short$/i.test(code)) return false
+  return /^產假|分娩|流產/.test(name) || /^(maternity(_leave)?|miscarriage(_4w)?)$/i.test(code)
+}
+
+export interface LegacyLeavePay {
+  nameByCode: Map<string, string>
+  /** 只收比例和公司設定不同的人（產假未滿 6 個月）。 */
+  ratesByEmployee: Map<string, LeaveRates>
+  hireDateMissing: string[]
+}
+
+/**
+ * 2025-12 以前的薪資月份：請假扣款照公司比例表；年資未滿 6 個月的人產假、流產假至少扣一半。
+ * 年資看本期最早一張產假單的起日，沒有假單就看該月最後一天。算法不可更動，否則重算舊月份的金額會變。
+ */
+export async function loadLegacyLeavePay(
+  tenantId: string,
+  period: string,
+  scopeIds: string[],
+  companyRateIn: Promise<Map<string, number>>,
+): Promise<LegacyLeavePay> {
+  const out: LegacyLeavePay = { nameByCode: new Map(), ratesByEmployee: new Map(), hireDateMissing: [] }
+  const { data: ltData, error: ltErr } = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId)
+  if (ltErr) throw new Error(`loadPayrollInputs (maternity leave types): ${ltErr.message}`)
+  const types = (ltData ?? []) as Array<{ id: string; code: string; name: string }>
+  for (const t of types) if (t.code && t.name) out.nameByCode.set(t.code, t.name)
+  const maternity = types.filter(isLegacyMaternityType)
+  if (maternity.length === 0 || scopeIds.length === 0) return out
+
+  const { first, next } = bounds(period)
+  const requestsP = early(() =>
+    supabaseAdmin
+      .from("leave_requests")
+      .select("employee_id, start_at")
+      .eq("tenant_id", tenantId)
+      .eq("kind", "leave")
+      .eq("status", "approved")
+      .is("deleted_at", null)
+      .in("leave_type_id", maternity.map((t) => t.id))
+      .in("employee_id", scopeIds)
+      .lt("start_at", `${next}T00:00:00+08:00`)
+      .gte("end_at", `${first}T00:00:00+08:00`),
+  )
+  const hireP = early(() => supabaseAdmin.from("employees").select("id, hire_date").eq("tenant_id", tenantId).in("id", scopeIds))
+  const startByEmployee = new Map<string, string>()
+  const { data: reqData, error: reqErr } = await requestsP
+  // 假單讀不到不擋薪資：退回用該月最後一天判斷年資。
+  for (const r of (reqErr ? [] : (reqData ?? [])) as Array<{ employee_id: string; start_at: string }>) {
+    const date = localDateKey(r.start_at, DEFAULT_TIMEZONE)
+    const prev = startByEmployee.get(r.employee_id)
+    if (!prev || date < prev) startByEmployee.set(r.employee_id, date)
+  }
+  const { data: empData, error: empErr } = await hireP
+  if (empErr) {
+    if (!isMissingColumnError(empErr)) throw new Error(`loadPayrollInputs (hire_date): ${empErr.message}`)
+    out.hireDateMissing = [...startByEmployee.keys()]
+    return out
+  }
+  const companyRate = await companyRateIn
+  const lastDay = addDaysKey(next, -1)
+  for (const e of (empData ?? []) as Array<{ id: string; hire_date: string | null }>) {
+    if (!e.hire_date) {
+      if (startByEmployee.has(e.id)) out.hireDateMissing.push(e.id)
+    } else if (underSixMonths(e.hire_date, startByEmployee.get(e.id) ?? lastDay)) {
+      const rates = new Map(companyRate)
+      for (const { code } of maternity) rates.set(code, Math.max(rates.get(code) ?? 0, 0.5))
+      out.ratesByEmployee.set(e.id, rates)
+    }
+  }
+  return out
+}
+
+const isContext = (r: LeaveRates): r is LeavePayContext => "companyRateByCode" in r
 
 /**
  * attendance_days 一天的假別分鐘 → 引擎的 leaves。傳 LeavePayContext（正式計薪）→ 依當天法規逐段給比例，
  * 並標記請假時薪用月工資總額；傳單純的比例表 → 照表。假別主檔查不到的 code → unknownType。
  */
-export function leaveEntriesOf(date: string, breakdown: Record<string, unknown>, rates: Map<string, number> | LeavePayContext): LeaveEntry[] {
+export function leaveEntriesOf(date: string, breakdown: Record<string, unknown>, rates: LeaveRates): LeaveEntry[] {
   const out: LeaveEntry[] = []
   const known = isContext(rates) ? rates.companyRateByCode : rates
   for (const [code, raw] of Object.entries(breakdown)) {
