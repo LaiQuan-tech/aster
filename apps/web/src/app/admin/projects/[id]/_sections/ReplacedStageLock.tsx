@@ -26,7 +26,7 @@ export function ReplacedStageBanner({ replacedByProjectId }: { replacedByProject
   );
 }
 
-/** 被新階段取代前沒發的獎金：列出金額，老闆決定納入季獎金或不納入（之後可改）。沒有未發就不顯示。 */
+/** 被新階段取代前沒發的獎金：列出金額，老闆決定納入季獎金或不納入（之後可改）。沒有未發就不顯示。取消封存期間也要看得到，所以不看是否鎖定。 */
 export function ReplacedUnpaidCard({ projectId }: { projectId: string }) {
   const [data, setData] = useState<ReplacedUnpaidResponse | null>(null);
   const [saving, setSaving] = useState(false);

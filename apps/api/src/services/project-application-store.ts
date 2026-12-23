@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js"
+import { columnsExist } from "../lib/schema-compat.js"
 import { isOurContract } from "../lib/contract-role.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { localDateKey, DEFAULT_TIMEZONE } from "../lib/tz.js"
@@ -607,7 +608,10 @@ export const ANNUAL_REPLACED_NOTE = "舊階段：金額以已請款計，其餘�
 /** 沒有「顯示已封存」時的條件：未封存，或封存但已被新階段取代（舊階段的已請款與未收尾款仍要計入）。 */
 export const VISIBLE_PROJECT_FILTER = "archived_at.is.null,replaced_by_project_id.not.is.null"
 
-/** 下包列的比對鍵：複製時帶到新階段的那一列（廠商名稱可能改成名冊名稱，優先比廠商 id）。 */
+/** 新階段的下包是從舊階段哪一列複製來的（migration 0128）。 */
+export const SUBCONTRACT_SOURCE_COL = "copied_from_subcontract_id"
+
+/** 沒有來源標記的下包列才用的比對鍵（廠商名稱可能改成名冊名稱，優先比廠商 id）。 */
 function subcontractKey(s: Pick<SubcontractRow, "kind" | "discipline" | "vendor_id" | "vendor_name" | "item">): string {
   return [s.kind, (s.discipline ?? "").trim(), s.vendor_id?.toLowerCase() ?? (s.vendor_name ?? "").trim(), (s.item ?? "").trim()].join("|")
 }
@@ -697,6 +701,7 @@ export async function buildAnnualRows(
   const ids = projects.map((p) => p.id)
 
   const successorIds = uniq(projects.filter(isReplacedLocked).map((p) => p.replaced_by_project_id))
+  const hasSource = successorIds.length > 0 && (await columnsExist("project_subcontracts", SUBCONTRACT_SOURCE_COL))
   const [contracts, billings, subcontracts, clients, employees, children, successorSubs] = await Promise.all([
     batch<ContractLite & { project_id: string }>("contracts", CONTRACT_LITE_COLS, tenantId, ids, "project_id", true),
     batch<BillingRow>("project_billings", BILLING_COLS, tenantId, ids, "project_id", true),
@@ -706,7 +711,9 @@ export async function buildAnnualRows(
     // C2 防呆用：哪些母案底下掛了子案（子案可能在別的歸屬年度或已封存，所以另查，不從本年的列推）。
     batch<{ parent_project_id: string }>("projects", "parent_project_id", tenantId, ids, "parent_project_id", true),
     // 舊階段的下包若已帶到新階段，只在新階段計一次。
-    batch<SubcontractRow>("project_subcontracts", SUBCONTRACT_COLS, tenantId, successorIds, "project_id", true),
+    batch<SubcontractRow & { copied_from_subcontract_id?: string | null }>(
+      "project_subcontracts", hasSource ? `${SUBCONTRACT_COLS}, ${SUBCONTRACT_SOURCE_COL}` : SUBCONTRACT_COLS, tenantId, successorIds, "project_id", true,
+    ),
   ])
   const carriedSubs = groupBy(successorSubs, (s) => s.project_id)
   const clientName = new Map(clients.map((c) => [c.id, c.name]))
@@ -720,8 +727,10 @@ export async function buildAnnualRows(
     const pc = contractsBy.get(p.id) ?? []
     const pb = billingsBy.get(p.id) ?? []
     const replaced = isReplacedLocked(p)
-    const carried = new Set((replaced ? (carriedSubs.get(p.replaced_by_project_id as string) ?? []) : []).map(subcontractKey))
-    const ps = (subsBy.get(p.id) ?? []).filter((s) => !carried.has(subcontractKey(s)))
+    const carried = replaced ? (carriedSubs.get(p.replaced_by_project_id as string) ?? []) : []
+    const carriedIds = new Set(carried.map((s) => s.copied_from_subcontract_id).filter((id) => !!id))
+    const carriedKeys = new Set(carried.filter((s) => !s.copied_from_subcontract_id).map(subcontractKey))
+    const ps = (subsBy.get(p.id) ?? []).filter((s) => !carriedIds.has(s.id) && !carriedKeys.has(subcontractKey(s)))
     const summary = summarizeContracts(pc)
     const resolved = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
     const amountSource = resolved.amountSource

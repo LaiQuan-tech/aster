@@ -153,13 +153,15 @@ export type BonusProjectInput = {
  *   archivedOn         第一次被取代的日期（取消封存再封存不變）；
  *   receivedAtArchive  被取代前就登錄的累計未稅入帳（receiptBaseAmount）；
  *   paidAtArchive      員工 → 已算過這段入帳的批次發了多少（一般批次＋老闆決定納入的部分；被沖銷的批次不算）；
- *   unpaidDecision     老闆對「這段還沒發的」的決定與當時金額。
+ *   unpaidDecision     老闆對「這段還沒發的」的決定與當時每人金額。
  */
 export type ReplacedStageInput = {
   archivedOn: string
   receivedAtArchive: number
   paidAtArchive: ReadonlyMap<string, number>
-  unpaidDecision?: { decision: string | null; amount: number | null } | null
+  unpaidDecision?: UnpaidDecisionInput | null
+  /** 做決定時要一起存的比對資料（store 用；計算不看）。 */
+  decisionState?: { replacedAt: string; baseRunIds: string[]; reversedRunIds: string[] }
 }
 
 export type BonusSkipReason = "no_contract" | "no_pool"
@@ -370,12 +372,12 @@ export function overContractMessage(pct: number): string {
  *   • 「複製專案而封存的原案」（archive_reason＝project-duplicate.ts archiveReasonFor：
  *     「已由 {新 code} 取代：…」，或 replaced_by_project_id 有值）→ 被取代後才入帳或登錄的**尾款**照原案成員趴數發
  *     （2026-12-10 會議；receiptBaseAmount、replacedStageDue）；被取代前就登錄、卻沒有任何已發批次算過的，列給老闆決定。
- *     日期以「第一次被取代」為準，取消封存再封存不會變。每筆入帳只登記在一個階段的
+ *     日期以「第一次被取代」為準，取消封存期間與再封存都不會變；基準日早於取代日也一樣判斷。每筆入帳只登記在一個階段的
  *     期款上，新階段只算自己的入帳，所以兩邊不會重複。
  *   • 其他封存（結案自動封存、手動封存）→ 先照常計算；只要有任何成員「累計應得 ≠ 已發」
  *     （還有沒發的，或超發）就納入，全部結清才不列（computeBonusRun 的 archived 旗標）。
  *     例：10/5 進尾款、10/20 結案自動封存，之後沒有任何新動靜——尾款的獎金還沒發，仍要列。
- *   • 封存日在試算基準日之後（補做舊季批次）＝基準日當時還沒封存 → 當作未封存。
+ *   • 其他封存的封存日在試算基準日之後（補做舊季批次）＝基準日當時還沒封存 → 當作未封存。
  * ────────────────────────────────────────────────────────────────── */
 
 const DUPLICATE_ARCHIVE_RE = /^已由 .+ 取代：/
@@ -395,8 +397,9 @@ export function archiveStageOf(
   replacedByProjectId?: string | null,
 ): ArchiveStage {
   if (archivedOn === null) return "active"
-  if (asOf && archivedOn > asOf) return "active"
+  // 是不是舊階段看「現在」，不看基準日：補做取代前的那一季，取代前未發的仍要照老闆的決定。
   if (replacedByProjectId || isDuplicateReplacedArchive(archiveReason)) return "duplicate_replaced"
+  if (asOf && archivedOn > asOf) return "active"
   return "archived"
 }
 
@@ -425,6 +428,7 @@ export type ReceiptAudit = { at: string; oldRow: Record<string, unknown> | null;
 /**
  * 舊階段某一期的入帳，有多少屬於「被取代之前就登錄」（base）；其餘是尾款，自動列入季獎金。
  *   • 取代前一日（含）以前收款、而且取代當下已登錄 → base（金額取當下與現在較小者；多出來的算尾款）。
+ *     之後撤銷入帳、改用較晚的日期重登，仍是同一筆錢 → 還是 base。
  *   • 取代當天入帳、取代後才登錄（即使入帳日填在取代之前）→ 尾款。尾款也可能已被某批算過，
  *     但應發＝累計應得 − 已發，算過的不會再發。
  *   • 查不到登錄時間（舊資料）→ 只能看入帳日：取代日以前 → base（沒發過的列給老闆確認，不自動發）。
@@ -435,14 +439,13 @@ export function receiptBaseAmount(
   replacedAtIso: string,
   replacedOn: string,
 ): number {
-  if (b.receivedOn !== null && b.receivedOn >= replacedOn) return 0
   const at = Date.parse(replacedAtIso)
   const has = (r: Record<string, unknown> | null) => !!r && "received_on" in r
   const sorted = audits.filter((a) => has(a.oldRow) || has(a.newRow)).sort((x, y) => Date.parse(x.at) - Date.parse(y.at))
   const before = sorted.filter((a) => Date.parse(a.at) < at && has(a.newRow)).at(-1)
   const after = sorted.find((a) => Date.parse(a.at) >= at && has(a.oldRow))
   const state = before ? before.newRow : after ? after.oldRow : null
-  if (!state) return b.receivedAmount
+  if (!state) return b.receivedOn !== null && b.receivedOn >= replacedOn ? 0 : b.receivedAmount
   const on = state.received_on
   if (state.received_amount === null || state.received_amount === undefined) return 0
   if (typeof on === "string" && on >= replacedOn) return 0
@@ -453,11 +456,28 @@ export function receiptBaseAmount(
 /** 老闆對「封存前沒發的獎金」的決定。 */
 export type ReplacedUnpaidDecision = "include" | "exclude"
 
-/** 決定只對當時看到的金額有效：之後金額變大（例如又沖銷一批）要重新確認。 */
-export function effectiveUnpaidDecision(d: { decision: string | null; amount: number | null } | null | undefined, unpaidTotal: number): ReplacedUnpaidDecision | null {
+export type UnpaidDecisionInput = {
+  decision: string | null
+  /** 決定當時每人的未發金額；null＝沒有紀錄（視為待確認）。 */
+  members: ReadonlyMap<string, number> | null
+  /** 決定之後已照決定發出的（員工 → 金額）。 */
+  paidSince: ReadonlyMap<string, number>
+  /** 決定之後有算過這筆獎金的批次被沖銷。 */
+  reversedSince: boolean
+}
+
+/** 決定只對當時看到的每人金額有效：有人變多（改趴數、換人、入帳變動）或發出後被沖銷，都回到待確認。 */
+export function effectiveUnpaidDecision(d: UnpaidDecisionInput | null | undefined, members: ReadonlyArray<{ employeeId: string; amount: number }>): ReplacedUnpaidDecision | null {
   if (!d || (d.decision !== "include" && d.decision !== "exclude")) return null
-  if (d.amount === null || unpaidTotal > d.amount) return null
+  if (d.members === null || d.reversedSince) return null
+  if (members.some((m) => m.amount + (d.paidSince.get(m.employeeId) ?? 0) > (d.members!.get(m.employeeId) ?? 0))) return null
   return d.decision
+}
+
+/** 沒列入本批的原因（顯示用）；納入 → null。 */
+export function replacedUnpaidReason(decision: ReplacedUnpaidDecision | null): string | null {
+  if (decision === "include") return null
+  return decision === "exclude" ? "老闆已決定不納入，本批不發" : "待老闆確認是否納入，確認前本批不發"
 }
 
 export type ReplacedUnpaid = {
@@ -466,6 +486,8 @@ export type ReplacedUnpaid = {
   total: number
   /** null＝待老闆確認。 */
   decision: ReplacedUnpaidDecision | null
+  /** 沒列入本批的原因；納入 → null。 */
+  reason: string | null
   members: Array<{ employeeId: string; amount: number }>
 }
 
@@ -629,8 +651,8 @@ export function computeBonusRun(
         .filter((m) => m.amount > 0)
       const total = members.reduce((sum, m) => sum + m.amount, 0)
       if (total > 0) {
-        unpaidDecision = effectiveUnpaidDecision(stage.unpaidDecision, total)
-        replacedUnpaid.push({ projectId: p.projectId, replacedOn: stage.archivedOn, total, decision: unpaidDecision, members })
+        unpaidDecision = effectiveUnpaidDecision(stage.unpaidDecision, members)
+        replacedUnpaid.push({ projectId: p.projectId, replacedOn: stage.archivedOn, total, decision: unpaidDecision, reason: replacedUnpaidReason(unpaidDecision), members })
         if (unpaidDecision === null) {
           warnings.push({ projectId: p.projectId, kind: "replaced_unpaid", amount: total, message: `被新階段取代前還有 ${total.toLocaleString("en-US")} 元獎金沒發，待老闆確認是否納入` })
         }

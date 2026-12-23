@@ -13,7 +13,7 @@ import {
   MAX_CODE_ATTEMPTS,
 } from "./project-code.js"
 import { summarizeContracts, type ContractLite } from "./project-money.js"
-import { CONTRACT_LITE_COLS, batch, compareCode } from "./project-application-store.js"
+import { CONTRACT_LITE_COLS, SUBCONTRACT_SOURCE_COL, batch, compareCode } from "./project-application-store.js"
 import {
   computeStampDuty,
   resolveStampDutyRequired,
@@ -379,7 +379,7 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
     const { data: subs, error } = await supabaseAdmin
       .from("project_subcontracts")
       .select(
-        "kind, discipline, vendor_id, vendor_name, contact, item, amount, billing_basis, order_type, withholding_rate, withholding_threshold, sort_order, note",
+        "id, kind, discipline, vendor_id, vendor_name, contact, item, amount, billing_basis, order_type, withholding_rate, withholding_threshold, sort_order, note",
       )
       .eq("tenant_id", tenantId)
       .eq("project_id", source.id)
@@ -454,11 +454,14 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
         if ("deletedVendor" in raw && raw.fromVendorId) unboundFromDeleted.push({ id, fromVendorId: raw.fromVendorId, vendorName: raw.vendor_name })
         return { id, s }
       })
+      // 記住來源列：新階段之後改項目、廠商或科別，總表仍認得是同一筆（migration 0128 未套用就不記，總表退回比對文字）。
+      const markSource = await columnsExist("project_subcontracts", SUBCONTRACT_SOURCE_COL)
       const { error: insErr } = await supabaseAdmin.from("project_subcontracts").insert(
         rows.map(({ id, s }) => ({
           id,
           tenant_id: tenantId,
           project_id: newId,
+          ...(markSource ? { [SUBCONTRACT_SOURCE_COL]: s.id } : {}),
           kind: s.kind,
           discipline: s.discipline,
           ...vendorOf(s as { vendor_id: string | null; vendor_name: string | null }),
@@ -547,9 +550,10 @@ export async function duplicateProject(input: DuplicateProjectInput): Promise<Du
     // 已封存就不覆寫時點——重複封存不該把原本的封存日洗掉（同 project-status.ts）。
     if (!source.archived_at) patch.archived_at = nowIso
     // 上一次被取代時對未發獎金的決定不沿用到這一次。
-    if (await columnsExist("projects", "replaced_unpaid_decision, replaced_unpaid_amount")) {
+    if (await columnsExist("projects", "replaced_unpaid_decision, replaced_unpaid_amount, replaced_unpaid_snapshot")) {
       patch.replaced_unpaid_decision = null
       patch.replaced_unpaid_amount = null
+      patch.replaced_unpaid_snapshot = null
     }
     // 舊階段同步標示結案；本來就已結案／解約的保留原本的收場與日期。
     if (!isTerminal(source.status)) {

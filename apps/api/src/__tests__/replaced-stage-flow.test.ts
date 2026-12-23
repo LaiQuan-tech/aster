@@ -11,7 +11,7 @@ vi.mock("../lib/tenant-tz.js", () => ({ getTenantTimezone: async () => "Asia/Tai
 const gap = vi.hoisted(() => ({ missing: false }))
 vi.mock("../lib/schema-compat.js", async (original) => {
   const real = await original<typeof import("../lib/schema-compat.js")>()
-  return { ...real, columnsExist: async (t: string, c: string) => !(gap.missing && c.includes("replaced_unpaid")) && real.columnsExist(t, c) }
+  return { ...real, columnsExist: async (t: string, c: string) => !(gap.missing && /replaced_unpaid|copied_from/.test(c)) && real.columnsExist(t, c) }
 })
 
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
@@ -255,6 +255,145 @@ describe("被取代前沒發的獎金：老闆決定", () => {
   })
 })
 
+describe("不納入與待確認的獎金，換任何方式試算都不會被發出去", () => {
+  const url = `/projects/${OLD}/replaced-unpaid-bonus`
+  const decide = (decision: string | null, expectedTotal: number) => ok(call("put", url, "boss", { decision, expectedTotal }))
+  const U = [{ employeeId: A, amount: 21_000 }, { employeeId: B, amount: 8_400 }]
+  /** 3/10 入帳 40 萬沒發，5/10 強制取代。 */
+  async function forced(): Promise<string> {
+    await receive(1, "2026-03-10")
+    const id = (await ok(duplicate("2026-05-10", { force: true }), 201)).project.id as string
+    at("2026-05-11")
+    return id
+  }
+  const listed = (p: Row, decision: string | null, reason: string | null) => {
+    expect(p.snapshot.replacedUnpaid).toMatchObject([{ projectId: OLD, total: 29_400, decision, members: U }])
+    if (reason) expect(p.snapshot.replacedUnpaid[0].reason).toContain(reason)
+    else expect(p.snapshot.replacedUnpaid[0].reason).toBeNull()
+  }
+  async function reverse(run: Row, on: string) {
+    at(on)
+    const r = await ok(call("post", `/bonus-runs/${run.id}/reverse`, "hr", { reason: "發錯" }), 201)
+    await approve(r.run.id)
+    await ok(call("post", `/bonus-runs/${r.run.id}/pay`, "hr", { paidOn: on }))
+  }
+
+  it("基準日早於取代日（補做 Q1）：待確認、不納入都不發但列出；納入照發一次", async () => {
+    await forced()
+    const pending = await preview("2026-03-31", "2026-Q1")
+    expect(sum(pending)).toEqual({})
+    listed(pending, null, "待老闆確認")
+    await decide("exclude", 29_400)
+    const excluded = await preview("2026-03-31", "2026-Q1")
+    expect(sum(excluded)).toEqual({})
+    listed(excluded, "exclude", "不納入")
+    expect(await payQuarter("2026-Q1", "2026-03-31", "2026-05-12")).toEqual({})
+    await decide("include", 29_400)
+    expect(await payQuarter("2026-Q2", "2026-03-31", "2026-05-13")).toEqual({ 甲: 21_000, 乙: 8_400 })
+    for (const asOf of ["2026-03-31", "2026-06-30"]) {
+      const after = await preview(asOf, "2026-Q3")
+      expect(sum(after), asOf).toEqual({})
+      expect(after.snapshot).not.toHaveProperty("replacedUnpaid")
+    }
+  })
+
+  it("取代前已送出的 Q1 草稿：取代後重算就不再含這筆", async () => {
+    await receive(1, "2026-03-10")
+    at("2026-04-05")
+    const run = (await ok(call("post", "/bonus-runs", "hr", { asOf: "2026-03-31", label: "2026-Q1" }), 201)).run
+    await ok(duplicate("2026-05-10", { force: true }), 201)
+    expect(sum(await ok(call("get", `/bonus-runs/${run.id}`, "hr")))).toEqual({})
+  })
+
+  it.each([["exclude", "不納入"], [null, "待老闆確認"]] as const)("決定 %s：撤銷入帳後用較晚日期重登，仍不發並列出", async (decision, reason) => {
+    await forced()
+    if (decision) await decide(decision, 29_400)
+    await unreceive(1, "2026-05-15")
+    expect(sum(await preview("2026-06-30", "2026-Q2"))).toEqual({})
+    await receive(1, "2026-05-20")
+    const p = await preview("2026-06-30", "2026-Q2")
+    expect(sum(p)).toEqual({})
+    listed(p, decision, reason)
+  })
+
+  it.each([["exclude", "不納入"], [null, "待老闆確認"]] as const)("決定 %s：取消封存期間試算，仍不發並列出；尾款照發", async (decision, reason) => {
+    await forced()
+    if (decision) await decide(decision, 29_400)
+    await receive(2, "2026-06-20")
+    await archive("2026-06-21", false)
+    const p = await preview("2026-06-30", "2026-Q2")
+    expect(sum(p)).toEqual({ 甲: 10_500, 乙: 4_200 })
+    listed(p, decision, reason)
+    expect(await ok(call("get", url, "boss"))).toMatchObject({ unpaid: { total: 29_400, decision } })
+    await payQuarter("2026-Q2", "2026-06-30", "2026-07-05")
+    await archive("2026-07-06", true, "hr")
+    const next = await preview("2026-09-30", "2026-Q3")
+    expect(sum(next)).toEqual({})
+    listed(next, decision, reason)
+  })
+
+  it("不納入之後把新階段刪掉、舊階段回到一般案：仍不發，取消決定才發", async () => {
+    const successor = await forced()
+    await decide("exclude", 29_400)
+    fake.db.projects!.find((p) => p.id === successor)!.deleted_at = "2026-05-12T00:00:00Z"
+    Object.assign(old(), { archived_at: null, archive_reason: null, replaced_by_project_id: null, status: "active" })
+    const p = await preview("2026-06-30", "2026-Q2")
+    expect(sum(p)).toEqual({})
+    listed(p, "exclude", "不納入")
+    await decide(null, 29_400)
+    expect(sum(await preview("2026-06-30", "2026-Q2"))).toEqual({ 甲: 21_000, 乙: 8_400 })
+  })
+
+  it("沒有待決定的獎金不受影響：取代後才登錄的取代前收款，基準日早於取代日也照發", async () => {
+    await replaced()
+    await receive(2, "2026-04-20", "2026-05-12")
+    const p = await preview("2026-04-30", "2026-Q2")
+    expect(sum(p)).toEqual({ 甲: 10_500, 乙: 4_200 })
+    expect(p.snapshot).not.toHaveProperty("replacedUnpaid")
+  })
+
+  it("納入的批次沖銷後回到待確認，不自動再發；重新納入才發", async () => {
+    await forced()
+    await decide("include", 29_400)
+    expect(await payQuarter("2026-Q2", "2026-06-30", "2026-07-05")).toEqual({ 甲: 21_000, 乙: 8_400 })
+    await reverse(fake.db.bonus_runs![0]!, "2026-07-10")
+    const p = await preview("2026-09-30", "2026-Q3")
+    expect(sum(p)).toEqual({})
+    listed(p, null, "待老闆確認")
+    await decide("include", 29_400)
+    expect(await payQuarter("2026-Q3", "2026-09-30", "2026-10-05")).toEqual({ 甲: 21_000, 乙: 8_400 })
+    expect(sum(await preview("2026-12-31", "2026-Q4"))).toEqual({})
+  })
+
+  it("只含尾款的批次沖銷，不影響「不納入」的決定", async () => {
+    await forced()
+    await decide("exclude", 29_400)
+    await receive(2, "2026-06-20")
+    await payQuarter("2026-Q2", "2026-06-30", "2026-07-05")
+    await reverse(fake.db.bonus_runs![0]!, "2026-07-10")
+    const p = await preview("2026-09-30", "2026-Q3")
+    expect(sum(p)).toEqual({ 甲: 10_500, 乙: 4_200 })
+    listed(p, "exclude", "不納入")
+  })
+
+  it("改趴數後總額相同但每人不同 → 決定失效，回到待確認", async () => {
+    await forced()
+    await decide("include", 29_400)
+    for (const m of fake.db.project_members!.filter((m) => m.project_id === OLD)) m.share_pct = m.employee_id === A ? "40" : "30"
+    const p = await preview("2026-06-30", "2026-Q2")
+    expect(sum(p)).toEqual({})
+    expect(p.snapshot.replacedUnpaid).toMatchObject([{ total: 29_400, decision: null, members: [{ employeeId: A, amount: 16_800 }, { employeeId: B, amount: 12_600 }] }])
+  })
+
+  it("migration 0128 未套用：一律待確認，照列不發", async () => {
+    await forced()
+    gap.missing = true
+    const p = await preview("2026-03-31", "2026-Q1")
+    expect(sum(p)).toEqual({})
+    listed(p, null, "待老闆確認")
+  })
+})
+
 describe("已被取代的舊階段不可再次複製", () => {
   it("封存中、取消封存後都 409 並告知新階段；新階段刪除後可再複製", async () => {
     const successor = await replaced()
@@ -291,6 +430,49 @@ describe("總表與專案列表合計", () => {
       expect(row(t, OLD), q).toMatchObject({ amountUntaxed: 700_000, unreceived: 300_000 })
       expect(row(t, successor), q).toMatchObject({ amountUntaxed: 300_000 })
     }
+  })
+
+  describe("下包成本新舊階段只計一次", () => {
+    const S = (k: number) => `e0000000-0000-4000-8000-${String(k).padStart(12, "0")}`
+    const cost = async () => (await annual()).totals.subcontractTotal
+    beforeEach(() => {
+      fake.db.vendors = []
+      const base = { tenant_id: TENANT_ID, project_id: OLD, kind: "subcontract", discipline: "電機", vendor_id: null, contact: null, billing_basis: null, order_type: null, contract_id: null, withholding_rate: "0", withholding_threshold: "20000", note: null, deleted_at: null, created_at: "2026-01-01T00:00:00Z" }
+      fake.db.project_subcontracts = [
+        { ...base, id: S(1), vendor_name: "測試廠商甲", item: "配電", amount: "100000", sort_order: 1 },
+        { ...base, id: S(2), vendor_name: "測試廠商乙", item: "照明", amount: "50000", sort_order: 2 },
+      ]
+    })
+    const copies = (id: string) => fake.db.project_subcontracts!.filter((s) => s.project_id === id)
+
+    it("新階段改了項目、廠商、科別 → 仍是同一筆；新階段另加的照計", async () => {
+      expect(await cost()).toBe(150_000)
+      const id = await replaced()
+      expect(copies(id).map((s) => s.copied_from_subcontract_id)).toEqual([S(1), S(2)])
+      expect(await cost()).toBe(150_000)
+      Object.assign(copies(id)[0]!, { item: "改名項目", vendor_name: "測試廠商丙", discipline: "消防" })
+      expect(await cost()).toBe(150_000)
+      fake.db.project_subcontracts!.push({ ...copies(id)[0]!, id: S(9), copied_from_subcontract_id: null, item: "新增", amount: "7000" })
+      expect(await cost()).toBe(157_000)
+    })
+
+    it("有來源標記的列改成跟另一筆舊階段項目同名，不會誤把那筆排除", async () => {
+      const id = await replaced()
+      copies(id)[1]!.deleted_at = "2026-05-11T00:00:00Z"
+      Object.assign(copies(id)[0]!, { item: "照明", vendor_name: "測試廠商乙" })
+      expect(await cost()).toBe(150_000)
+    })
+
+    it("欄位還沒套用：複製不寫標記，總表退回文字比對", async () => {
+      gap.missing = true
+      const id = await replaced()
+      expect(copies(id)).toHaveLength(2)
+      expect(copies(id)[0]).not.toHaveProperty("copied_from_subcontract_id")
+      expect(await cost()).toBe(150_000)
+      gap.missing = false
+      resetColumnProbeCache()
+      expect(await cost()).toBe(150_000)
+    })
   })
 
   it("一般手動封存的案子：預設不列、勾了才列，金額照合約", async () => {

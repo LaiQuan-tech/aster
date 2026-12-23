@@ -60,4 +60,11 @@ describe("BonusAttentionLists", () => {
     for (const text of ["待老闆確認", "已入帳但沒填發獎金日", "每期款獎金超發", 'href="/admin/projects/p1"', "2026-03-10 入帳"]) expect(html).toContain(text)
     expect(render({})).toBe("")
   })
+
+  it("老闆決定不納入的也列出金額與原因；舊快照沒有原因就用決定文字", () => {
+    const base = { projectId: "p1", code: "T-1", name: "測試案", replacedOn: "2026-05-10", total: 29400, decision: "exclude", members: [{ employeeId: "a", name: "測試甲", amount: 29400 }] }
+    const html = render({ replacedUnpaid: [{ ...base, reason: "老闆已決定不納入，本批不發" }] })
+    for (const text of ["29,400", "測試甲", "老闆已決定不納入，本批不發"]) expect(html).toContain(text)
+    expect(render({ replacedUnpaid: [base] })).toContain("已決定不納入")
+  })
 })

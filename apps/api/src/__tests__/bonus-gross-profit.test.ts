@@ -176,7 +176,8 @@ describe("#4 封存專案納入規則（累計應得 ≠ 已發就納入）", ()
 
   it("封存日在試算基準日之後（補做舊季批次）→ 當作未封存；未封存 → active", () => {
     expect(archiveStageOf("2026-10-05", null, "2026-09-30")).toBe("active")
-    expect(archiveStageOf("2026-10-05", "已由 X-1 取代：變更", "2026-09-30")).toBe("active")
+    // 舊階段例外：基準日早於取代日也要照老闆的決定，不能當一般案算。
+    expect(archiveStageOf("2026-10-05", "已由 X-1 取代：變更", "2026-09-30")).toBe("duplicate_replaced")
     expect(archiveStageOf("2026-09-05", null, "2026-09-30")).toBe("archived")
     expect(archiveStageOf(null, null, "2026-09-30")).toBe("active")
   })
