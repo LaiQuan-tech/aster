@@ -23,6 +23,7 @@ import {
   summarizeReceivables,
   type BossSummaryLoaders,
 } from "../services/boss-summary.js"
+import { resetLawWatchNoticeCache } from "../services/law-watch/health.js"
 import { BEYOND_CAP_VOID_NOTE } from "../services/overtime-void.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -327,6 +328,17 @@ describe("GET /dashboard/boss-summary（fake supabase）", () => {
     expect(res.body.approvals.disbursements).toBe(2)
     expect(res.body.scope.leaveApprovals).toBe(true)
     expect(res.body.period).toMatch(/^\d{4}-\d{2}$/)
+  })
+
+  it("法規檢查停擺提示：HR 看得到；會計沒有；查詢失敗不影響首頁", async () => {
+    resetLawWatchNoticeCache()
+    expect((await get("/dashboard/boss-summary", ACC_TOKEN)).body.lawWatchNotice).toBeNull()
+    expect((await get("/dashboard/boss-summary", HR_TOKEN)).body.lawWatchNotice).toContain("尚未檢查過")
+    resetLawWatchNoticeCache()
+    fake.injectError({ table: "law_watch_locks", action: "select", error: { message: "boom" } })
+    const res = await get("/dashboard/boss-summary", HR_TOKEN)
+    expect(res.status).toBe(200)
+    resetLawWatchNoticeCache()
   })
 
   it("會計：沒有人事／加班另計／假單", async () => {

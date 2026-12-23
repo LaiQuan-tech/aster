@@ -96,6 +96,7 @@ import { mcpKeysRouter } from "./routes/mcp-keys.js"
 import { lineFilesRouter } from "./routes/line-files.js"
 import { lineBindingRouter, lineNotifyWebhookRouter } from "./routes/line-binding.js"
 import { punchNoticeRouter } from "./routes/punch-notice.js"
+import { lawWatchRouter } from "./routes/law-watch.js"
 
 const WEB_ORIGINS = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
   .split(",")
@@ -260,6 +261,12 @@ app.use(dutyRostersRouter) // /duty-rosters*（M8 值日／總機；WP8）
 app.use(specialLeaveDaysRouter) // /special-leave-days*（2026-11-17 特殊假日：颱風假等，有薪／無薪）
 app.use(profileChangeRequestsRouter) // /profile-change-requests*（W6 員工改資料審核；WP8）
 app.use(internalCronRouter) // /internal/leave/annual-grant、/internal/calendar/holiday-import（WP9；排程端點）
+// 法規監測的「系統內建版本」：與勞健保（statutory-tw）、法定假別（statutory-leave-tw）兩批合併後，取消下面四行註解。
+// import { DEFAULT_PENSION_WAGE_BRACKETS, STATUTORY_LEAVES, STATUTORY_TW } from "@hr/rules"
+// import { setStatutoryVersionProvider } from "./services/law-watch/builtin.js"
+// import { createBuiltinProvider } from "./services/law-watch/builtin-provider.js"
+// setStatutoryVersionProvider(createBuiltinProvider({ insurance: STATUTORY_TW, pension: DEFAULT_PENSION_WAGE_BRACKETS, leaves: STATUTORY_LEAVES }))
+app.use(lawWatchRouter) // /internal/cron/law-watch（Vercel Cron）、/law-watch*（後台「法規更新」；2026-12-24）
 // 2026-10-11 集團總覽
 app.use(groupOverviewRouter) // /group-overview、/group-overview/detail（跨公司入帳收入／放款支出／專案毛利；只有在職 platform_admin）
 // 2026-10-27 獎金分潤總表（版面同公司「專案獎金總表」；集團財務權限）

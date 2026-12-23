@@ -185,6 +185,7 @@ describe("resolveAdminPath：最長前綴", () => {
       "shifts",
       "calendar",
       "rules",
+      "lawWatch",
       "essTabs",
       "site",
       "optionLists",
@@ -543,8 +544,8 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
 
   it("hrOnly 目前只有「未核准加班」報表（2026-11；集團總覽 2026-10-27 移到首頁；獎金分潤同日併入、改在頁內區塊守門，見 lib/bonus-page-access.ts）", () => {
     const hrOnlyKeys = (Object.values(ADMIN_TABS).flat() as Array<{ key: string; hrOnly?: boolean }>).filter((t) => t.hrOnly).map((t) => t.key);
-    // 2026-11-17：特殊假別（API requireHrAdmin）也是 hrOnly。
-    expect(hrOnlyKeys).toEqual(["special", "payroll", "unapprovedOvertime"]);
+    // 2026-11-17：特殊假別（API requireHrAdmin）也是 hrOnly；2026-12-24 法規更新同。
+    expect(hrOnlyKeys).toEqual(["special", "payroll", "lawWatch", "unapprovedOvertime"]);
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("groupFinancials");
@@ -942,7 +943,7 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
   });
 
   it("目前的 hrOnly 分頁是月結發薪＋系統／未核准加班（2026-11；下面的路徑與提示測試會自動涵蓋）", () => {
-    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["attendance/special", "payroll/payroll", "system/unapprovedOvertime"]);
+    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["attendance/special", "payroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
   });
 
   it("isHrOnlyAdminPath：HR 限定頁（含 query／尾斜線／子路徑）→ true；其他頁、首頁、未知路徑 → false", () => {

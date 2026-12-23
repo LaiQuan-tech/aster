@@ -10,6 +10,7 @@ import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { buildBossSummary } from "../services/boss-summary.js"
 import { loadGroupOverviewAccess } from "../services/financial-visibility.js"
 import { logger } from "../lib/logger.js"
+import { lawWatchNotice } from "../services/law-watch/health.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
 
 export const dashboardRouter = Router()
@@ -161,16 +162,21 @@ dashboardRouter.get(
         logger.warn({ err }, "boss-summary：集團總覽可見性判斷失敗（當作看不到）")
         return false
       })
-      const summary = await buildBossSummary({
-        tenantId,
-        role: self.role,
-        features,
-        period: today.slice(0, 7),
-        today,
-        selfEmpId: self.id,
-        groupFinancials,
-      })
-      res.status(200).json(summary)
+      const isHr = self.role === "hr_admin" || self.role === "platform_admin"
+      const [notice, summary] = await Promise.all([
+        isHr ? lawWatchNotice() : null,
+        buildBossSummary({
+          tenantId,
+          role: self.role,
+          features,
+          period: today.slice(0, 7),
+          today,
+          selfEmpId: self.id,
+          groupFinancials,
+        }),
+      ])
+      // 法規檢查逾期提示（HR／平台管理員）：排程停擺時不能只靠排程自己通知。
+      res.status(200).json({ ...summary, lawWatchNotice: notice })
     } catch (err) {
       next(err)
     }

@@ -48,6 +48,9 @@ export const TYPE_LABEL: Record<string, string> = {
   worklog_reminder: "工作日誌提醒",
   punch_reminder: "未打卡提醒",
   worklog_interview: "工作日誌面談",
+  law_watch_change: "法規更新",
+  law_watch_failed: "法規更新",
+  law_watch_annual: "法規更新",
 };
 
 export function typeLabel(type: string | null | undefined): string {

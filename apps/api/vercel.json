@@ -18,6 +18,16 @@
       "maxDuration": 60
     }
   },
+  "crons": [
+    {
+      "path": "/internal/cron/law-watch",
+      "schedule": "0,10,20,30,40 22 * * *"
+    },
+    {
+      "path": "/internal/cron/punch-reminders",
+      "schedule": "*/15 0-15 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

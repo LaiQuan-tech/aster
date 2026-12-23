@@ -70,6 +70,7 @@ function requestApproverLink(payload: Record<string, unknown>): string {
  *   overtime_unapproved_punch → `/ess/approvals`（主管：請同仁補送加班單後在這裡核准）
  *   worklog_reminder    → `/ess/worklog`（本人：日誌／每週計畫未填）
  *   worklog_interview   → `/admin/punch-records?view=worklog`（主管／老闆：安排工作日誌面談）
+ *   law_watch_*         → `/admin/settings/law-watch`（HR／平台管理員：法規有更新、檢查連續失敗、年度數值未齊備）
  *   其他類型／缺 payload → null
  */
 export function notificationLink(n: NotificationLinkInput): string | null {
@@ -178,6 +179,10 @@ export function notificationLink(n: NotificationLinkInput): string | null {
       return "/ess/worklog"
     case "worklog_interview":
       return "/admin/punch-records?view=worklog"
+    case "law_watch_change":
+    case "law_watch_failed":
+    case "law_watch_annual":
+      return "/admin/settings/law-watch"
     // 2026-11-17 廠商收款帳戶變更雙人覆核：送出 → 覆核者到放款簽核頁上方的待覆核區塊；結果 → 申請人回該廠商頁。
     case "vendor_bank_change_request": {
       // 送出 → 覆核者：後台角色（recipientRole admin，或舊通知沒帶）到後台放款簽核頁；其他（非後台角色的設定老闆）到 ESS 簽核頁。
@@ -210,6 +215,9 @@ export function notificationNeedsAction(n: NotificationLinkInput): boolean {
     case "overtime_unapproved_punch":
     case "worklog_reminder":
     case "worklog_interview":
+    case "law_watch_change":
+    case "law_watch_failed":
+    case "law_watch_annual":
       return true
     case "attendance_sheet":
       return action === "submitted" || action === "manager_reviewed" || action === "returned" || action === "reopened" || action === "beyond_cap_settlement"
