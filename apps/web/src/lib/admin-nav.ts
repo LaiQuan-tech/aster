@@ -463,6 +463,14 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       desc: "差勤參數、勞健保費率、規則版本、表單參數與原始 JSON",
     },
     {
+      // 2026-12-24 法規更新監測（API requireHrAdmin → hrOnly）。唯讀提醒，不改費率或計薪。
+      key: "lawWatch",
+      label: "法規更新",
+      href: "/admin/settings/law-watch",
+      desc: "系統定期查官方法規網站，有變動會通知；只作提醒，不會自動改費率、假別或計薪",
+      hrOnly: true,
+    },
+    {
       key: "essTabs",
       label: "員工端功能開放",
       href: "/admin/module-settings/ess-tabs",

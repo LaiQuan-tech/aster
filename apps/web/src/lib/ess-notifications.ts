@@ -47,6 +47,9 @@ export const TYPE_LABEL: Record<string, string> = {
   // 2026-12-07 工作日誌：本人提醒（日誌／每週計畫未填）、主管／老闆的面談通知。
   worklog_reminder: "工作日誌提醒",
   worklog_interview: "工作日誌面談",
+  law_watch_change: "法規更新",
+  law_watch_failed: "法規更新",
+  law_watch_annual: "法規更新",
 };
 
 export function typeLabel(type: string | null | undefined): string {
