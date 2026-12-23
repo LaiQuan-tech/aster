@@ -712,9 +712,13 @@ describe("法定額度（2026-12-08）：事假超過 14 日不擋；育嬰假�
     ]
   })
 
-  it("事假已超過 14 日（記帳桶 used=120）→ 仍可送出（只提示，不擋）", async () => {
+  it("事假已超過 14 日（記帳桶 used=120）→ 先提示改特休、需主管同意，確認後仍可送出", async () => {
     fake.db.leave_balances = [bucket({ leave_type_id: LT_PERSONAL, entitled: 0, deferred: 0, used: 120 })]
-    await file(leaveOn("2027-06-03", 8, LT_PERSONAL))
+    const res = await post("/requests", STAFF_TOKEN).send(leaveOn("2027-06-03", 8, LT_PERSONAL))
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe("statutory_split_confirm_required")
+    expect(res.body.message).toContain("建議改請特休")
+    await file({ ...leaveOn("2027-06-03", 8, LT_PERSONAL), acknowledgeStatutorySplit: true })
   })
 
   it("育嬰假非整日 → 400 parental_leave_whole_days，不建單；整日 → 201", async () => {
@@ -722,7 +726,7 @@ describe("法定額度（2026-12-08）：事假超過 14 日不擋；育嬰假�
     const res = await post("/requests", STAFF_TOKEN).send({ ...leaveOn("2027-06-03", 4, LT_PARENTAL_T), endAt: "2027-06-03T05:00:00.000Z" })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("parental_leave_whole_days")
-    expect(res.body.message).toBe("育嬰假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）")
+    expect(res.body.message).toBe("育嬰假、育兒假須以日申請；臨時照顧小孩請改請家庭照顧假（可按小時）")
     expect(requestCount()).toBe(before)
     await file(leaveDays("2027-06-07", 2, LT_PARENTAL_T))
   })

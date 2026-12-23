@@ -93,9 +93,11 @@ describe("生理假預估併入病假（2026-11-17 驗收）", () => {
 });
 
 describe("isMenstrualLeaveType", () => {
-  it("有 statutoryKind 以它為準；舊 API 沒回時用名稱／code", () => {
+  it("HR 指定的 statutoryKind 優先；沒指定用內建代碼與精確名稱（與 API 同一支）", () => {
     expect(isMenstrualLeaveType({ name: "生理假", statutoryKind: "menstrual" })).toBe(true);
-    expect(isMenstrualLeaveType({ name: "生理假", statutoryKind: null })).toBe(false);
+    expect(isMenstrualLeaveType({ name: "生理假", statutoryKind: null })).toBe(true);
+    expect(isMenstrualLeaveType({ name: "女性生理關懷假", statutoryKind: null })).toBe(false);
+    expect(isMenstrualLeaveType({ name: "生理假", statutoryKind: "sick" })).toBe(false);
     expect(isMenstrualLeaveType({ name: "生理假" })).toBe(true);
     expect(isMenstrualLeaveType({ name: "女性假", code: "menstrual" })).toBe(true);
     expect(isMenstrualLeaveType({ name: "病假", code: "sick", statutoryKind: "sick" })).toBe(false);
@@ -103,18 +105,12 @@ describe("isMenstrualLeaveType", () => {
   });
 });
 
-describe("後台假別頁：名稱像病假／生理假卻沒設法定假別 → 提醒", () => {
-  it("含「病」或「生理」且 statutoryKind 為空 → 提醒；公傷病假、住院不提醒；已設定或舊 API 不提醒", () => {
-    const msg = "未設定法定假別，生理假規則不會套用";
-    expect(statutoryKindMissingWarning({ name: "病假", statutoryKind: null })).toBe(msg);
-    expect(statutoryKindMissingWarning({ name: "普通傷病假", statutoryKind: null })).toBe(msg);
-    expect(statutoryKindMissingWarning({ name: "生理假", statutoryKind: null })).toBe(msg);
-    expect(statutoryKindMissingWarning({ name: "女性生理休假", statutoryKind: null })).toBe(msg);
-    expect(statutoryKindMissingWarning({ name: "公傷病假", statutoryKind: null })).toBeNull();
-    expect(statutoryKindMissingWarning({ name: "住院病假", statutoryKind: null })).toBeNull();
-    expect(statutoryKindMissingWarning({ name: "病假", statutoryKind: "sick" })).toBeNull();
-    expect(statutoryKindMissingWarning({ name: "生理假", statutoryKind: "menstrual" })).toBeNull();
-    expect(statutoryKindMissingWarning({ name: "事假", statutoryKind: null })).toBeNull();
-    expect(statutoryKindMissingWarning({ name: "病假" })).toBeNull();
+describe("後台假別頁：名稱像法定假別、但系統沒有自動套用 → 提醒", () => {
+  it("半薪病假、女性生理休假、工傷假提醒；精確名稱、已指定、看不出關聯、舊 API 不提醒", () => {
+    const msg = "名稱像法定假別但沒有指定，計薪與額度照公司設定";
+    for (const name of ["半薪病假", "女性生理休假", "工傷假", "住院病假"]) expect(statutoryKindMissingWarning({ name, statutoryKind: null }), name).toBe(msg);
+    for (const name of ["病假", "普通傷病假", "生理假", "事假", "生日假"]) expect(statutoryKindMissingWarning({ name, statutoryKind: null }), name).toBeNull();
+    expect(statutoryKindMissingWarning({ name: "半薪病假", statutoryKind: "sick" })).toBeNull();
+    expect(statutoryKindMissingWarning({ name: "半薪病假" })).toBeNull();
   });
 });

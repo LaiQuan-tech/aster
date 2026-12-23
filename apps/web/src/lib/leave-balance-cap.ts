@@ -7,6 +7,7 @@
  * 前端只看得到桶（看不到簽核中的其他假單），所以最後以 API 為準：送單 400／核准 409
  * `{ error: "leave_balance_insufficient", leaveTypeId, requestedHours, availableHours }`。
  */
+import { statutoryLeaveKindOf, suggestStatutoryKind } from "@hr/rules";
 import { balanceBucketFor, type BalanceBucketLike } from "./request-forms";
 import { formatLeaveDuration } from "./leave-duration";
 import { todayKey } from "./ess-format";
@@ -118,30 +119,24 @@ export const MENSTRUAL_MONTHLY_CAP_CODE = "menstrual_monthly_cap";
 export const MENSTRUAL_EXCEEDS_SICK_BALANCE_CODE = "menstrual_exceeds_sick_balance";
 export const MENSTRUAL_MONTHLY_CAP_MESSAGE = "生理假每月以 1 日為限";
 
-/** 生理假假別：statutoryKind='menstrual'；舊 API 沒回 statutoryKind 時退回名稱／code 判斷（與 API 推斷同規則）。 */
+/** 生理假假別：statutoryKind='menstrual'；舊 API 沒回 statutoryKind 時退回名稱／code 判斷（與 API 同一支 @hr/rules statutoryLeaveKindOf）。 */
 export function isMenstrualLeaveType(
   type: { code?: string | null; name?: string | null; statutoryKind?: string | null } | null | undefined,
 ): boolean {
   if (!type) return false;
-  if (type.statutoryKind !== undefined) return type.statutoryKind === "menstrual";
-  return /生理假/.test(type.name ?? "") || /^menstrual/i.test((type.code ?? "").trim());
+  return statutoryLeaveKindOf(type) === "menstrual";
 }
 
-export const STATUTORY_KIND_MISSING_WARNING = "未設定法定假別，生理假規則不會套用";
+export const STATUTORY_KIND_MISSING_WARNING = "名稱像法定假別但沒有指定，計薪與額度照公司設定";
 
 /**
- * 後台假別頁提醒（2026-11-17 驗收）：名稱含「病」或「生理」、但法定假別（statutoryKind）沒設定的假別 → 提醒文字；
- * 公傷病假、住院（病假）本來就不該標成法定病假 → 不提醒。舊 API 沒回 statutoryKind（undefined）→ 不提醒（無從判斷）。
+ * 後台假別頁提醒：名稱像法定假別、但系統不會自動套用（只認內建代碼與精確名稱）也沒有指定種類 → 提醒文字。舊 API 沒回 statutoryKind（undefined）→ 不提醒（無從判斷）。
  */
 export function statutoryKindMissingWarning(
   type: { name?: string | null; statutoryKind?: string | null } | null | undefined,
 ): string | null {
   if (!type || type.statutoryKind === undefined) return null;
-  if (type.statutoryKind) return null;
-  const name = (type.name ?? "").trim();
-  if (!/病|生理/.test(name)) return null;
-  if (/公傷|住院/.test(name)) return null;
-  return STATUTORY_KIND_MISSING_WARNING;
+  return suggestStatutoryKind(type) ? STATUTORY_KIND_MISSING_WARNING : null;
 }
 
 /**

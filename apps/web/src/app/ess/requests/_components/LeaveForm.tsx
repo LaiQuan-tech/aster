@@ -45,7 +45,8 @@ import {
 import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, type FormCommonProps } from "./form-shared";
 import { useLeaveCalendar } from "./use-leave-calendar";
 import { specialDayHint, useMySpecialDays } from "./use-my-special-days";
-import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryLeaveHint } from "@/lib/statutory-leave-hints";
+import { BEREAVEMENT_RELATION_OPTIONS, statutoryLeaveKindOf } from "@hr/rules";
+import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryEventDateLabel, statutoryLeaveHint } from "@/lib/statutory-leave-hints";
 
 type DateMode = "single" | "range";
 
@@ -87,8 +88,10 @@ export function LeaveForm({
   submitError,
   onSubmit,
 }: LeaveFormProps) {
-  const ids = { type: useId(), start: useId(), hStart: useId(), hCount: useId(), day: useId() };
+  const ids = { type: useId(), start: useId(), hStart: useId(), hCount: useId(), day: useId(), event: useId(), relation: useId() };
   const [leaveTypeId, setLeaveTypeId] = useState("");
+  const [eventDate, setEventDate] = useState("");
+  const [relation, setRelation] = useState("");
   const [mode, setMode] = useState<DateMode>("single");
   const [startDate, setStartDate] = useState(initialDate || todayKey());
   const [period, setPeriod] = useState<LeavePeriod>("full");
@@ -143,11 +146,14 @@ export function LeaveForm({
 
   const selectedType = leaveTypes?.find((lt) => lt.id === leaveTypeId) ?? null;
   const requiresAttachment = selectedType?.requiresAttachment === true;
-  // 法定假別說明（2026-12-11）：可請幾日、給不給薪、要附什麼證明；喪假另列三項親屬關係對照。
-  const legalHint = statutoryLeaveHint(selectedType);
   const isBereavement = isBereavementLeaveType(selectedType);
   // 餘額桶依到職週年切期間，所以要用「申請起日」去找桶（後端扣假也看起日＝最早的那天），跨週年期的單才算得對。
   const bucketDate = isRange ? (list.segments[0]?.date ?? dayDates[0] ?? startDate) : startDate;
+  // 法定假別說明：可請幾日、給不給薪、要附什麼證明（依請假日期的法規版本）；喪假另列三項親屬關係對照。
+  const legalHint = statutoryLeaveHint(selectedType, bucketDate);
+  const notEffective = legalHint?.notBefore != null;
+  // 婚／喪／產檢／陪產：額度按「每次事件」算，填了日期系統才分得出是不是同一次。
+  const eventLabel = statutoryEventDateLabel(selectedType);
   // 有額度的假別（桶 entitled＋deferred > 0）才有剩餘；不限額（沒有桶／entitled=0 的記帳桶，如事假）→ null、不擋。
   // 超過剩餘 → 送出鈕停用並顯示原因（2026-11-08 業主：超過額度不能送出；API 另以簽核中假單一起算，最後以 API 為準）。
   // 補休假別沒有額度桶 → 看補休帳（與 API 同規則）。
@@ -160,14 +166,14 @@ export function LeaveForm({
       ? `此假別剩餘 ${formatLeaveDuration(Math.max(0, remaining), hoursPerDay)}，申請 ${formatLeaveDuration(totalHours, hoursPerDay)}，超過額度無法送出`
       : "";
   // 法定額度（2026-12-08，lib/statutory-leave-cap.ts）：事假 14 日（含家庭照顧假）、家庭照顧假 7 日、育嬰假、婚假——
-  // 沒有 HR 額度桶時顯示法定剩餘；超過只提示、不擋（法規允許勞資協商、特休抵充）。只看已核准，簽核中以簽核卡為準。
+  // 沒有 HR 額度桶時顯示法定剩餘；超過 → 送出時 API 算好拆分請員工確認。只看已核准，簽核中以簽核卡為準。
   const statQuota =
     leaveTypeId && remaining == null ? statutoryQuotaFor(balances, leaveTypes ?? [], leaveTypeId, bucketDate, hoursPerDay) : null;
   const overStatutory = statQuota != null && !formError && totalHours > statQuota.remainingHours + 0.001;
   // 育嬰假以日計：非整日 → 擋（API 同樣回 400 parental_leave_whole_days）。整天＝表單「整天」用的班別整天工時
   // （shiftWorkHours(defaultShift)，與 API services/full-day-hours.ts 同一來源），不是 payroll 的每日工時。
   const parentalNotWhole =
-    statutoryCapKindOf(selectedType) === "parental" &&
+    (statutoryCapKindOf(selectedType) === "parental" || statutoryLeaveKindOf(selectedType) === "childcare_leave") &&
     !formError &&
     totalHours > 0 &&
     !isWholeDayLeave({ hours: totalHours, segments: isRange ? list.segments : result.segments }, shiftWorkHours(defaultShift) || hoursPerDay || 8);
@@ -246,7 +252,9 @@ export function LeaveForm({
     setLocalError(null);
     if (leaveTypes && leaveTypes.length > 0 && !leaveTypeId) return setLocalError("請選擇假別");
     if (formError) return setLocalError(formError);
+    if (notEffective) return setLocalError(legalHint!.text);
     if (overBalance) return setLocalError(overBalanceText);
+    if (isBereavement && (!eventDate || !relation)) return setLocalError("請填往生日期與往生者跟你的關係");
     if (parentalNotWhole) return setLocalError(PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE);
     if (requiresAttachment && files.length === 0) return setLocalError("此假別需要附上憑證");
     const fileError = validateFiles(files);
@@ -256,6 +264,8 @@ export function LeaveForm({
       segments: isRange ? list.segments : result.segments,
       hours: totalHours,
       reason,
+      ...(eventLabel && eventDate ? { statutoryEventDate: eventDate } : {}),
+      ...(isBereavement && relation ? { bereavementRelation: relation } : {}),
     });
     if (isBuildError(body)) return setLocalError(body.error);
     const summary = `${selectedType?.name ?? "請假"} · ${describeBody(body, { shift: defaultShift, hoursPerDay })}`;
@@ -284,6 +294,8 @@ export function LeaveForm({
             value={leaveTypeId}
             onChange={(e) => {
               setLeaveTypeId(e.target.value);
+              setEventDate("");
+              setRelation("");
               setLocalError(null);
             }}
             aria-invalid={localError === "請選擇假別" ? true : undefined}
@@ -305,13 +317,37 @@ export function LeaveForm({
         )}
         {isBereavement && (
           <ul className="mt-2 space-y-0.5 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700" aria-label="喪假親屬關係對照">
-            <li className="font-medium">喪假依親屬關係選對應的項目：</li>
+            <li className="font-medium">可請日數依親屬關係：</li>
             {BEREAVEMENT_RELATIONS.map((r) => (
               <li key={r.days}>{`${r.relations}：${r.days} 日`}</li>
             ))}
           </ul>
         )}
       </Field>
+
+      {eventLabel && (
+        <Field
+          label={isBereavement ? eventLabel : `${eventLabel}（選填）`}
+          required={isBereavement}
+          htmlFor={ids.event}
+          hint="分次請假時請填同一天，系統才會算在同一次額度裡"
+        >
+          <Input id={ids.event} type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
+        </Field>
+      )}
+
+      {isBereavement && (
+        <Field label="往生者是你的" required htmlFor={ids.relation} hint="可請日數依這個關係計算">
+          <Select id={ids.relation} value={relation} onChange={(e) => setRelation(e.target.value)}>
+            <option value="">請選擇</option>
+            {BEREAVEMENT_RELATION_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {`${o.label}（${o.days} 日）`}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
 
       <div className="space-y-3">
         <Segmented<DateMode> aria-label="單日或多日" options={MODE_OPTIONS} value={mode} onChange={changeMode} />
@@ -514,7 +550,7 @@ export function LeaveForm({
         )}
         {overBalance && <SummaryLine tone="red">{overBalanceText}</SummaryLine>}
         {overStatutory && statQuota && (
-          <SummaryLine tone="amber">{`${statutoryOverText(statQuota.kind, bucketDate)}（仍可送出）`}</SummaryLine>
+          <SummaryLine tone="amber">{statutoryOverText(statQuota.kind, bucketDate)}</SummaryLine>
         )}
         {parentalNotWhole && <SummaryLine tone="red">{PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE}</SummaryLine>}
         {isMenstrual && menstrualUsage && (
@@ -548,7 +584,7 @@ export function LeaveForm({
 
       <SubmitBar
         submitting={submitting}
-        disabled={overBalance || menstrualOverMonth || parentalNotWhole}
+        disabled={overBalance || menstrualOverMonth || parentalNotWhole || notEffective}
         error={
           localError === "此假別需要附上憑證" || localError === overBalanceText || localError === PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE
             ? submitError

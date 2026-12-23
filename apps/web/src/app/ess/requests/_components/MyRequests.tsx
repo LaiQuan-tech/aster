@@ -12,7 +12,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Button, Card, ConfirmDialog, EmptyState, Icon, InlineError, Pill, Segmented, Skeleton, useToast } from "@/components/ess-ui";
-import { cancelRequest, uploadAttachment, type LeaveRequest } from "@/lib/ess-api";
+import { StatutoryInfoText } from "@/components/StatutoryInfo";
+import { cancelRequest, confirmStatutorySplit, uploadAttachment, type LeaveRequest } from "@/lib/ess-api";
 import { invalidateEssState } from "@/lib/ess-state";
 import type { ShiftLike } from "@/lib/leave-hours";
 import {
@@ -35,6 +36,8 @@ import {
   tripExpenseHref,
   type TripClaimSummary,
 } from "@/lib/trip-expense";
+import { needsSplitConfirm } from "@/lib/statutory-request-info";
+import { STATUTORY_SPLIT_CONFIRM_REQUIRED, promptSplitHours, statutoryPromptText } from "@/lib/statutory-split-prompt";
 import { describeError } from "./form-shared";
 
 type Filter = "all" | "pending" | "approved" | "rejected";
@@ -69,6 +72,9 @@ export function MyRequests({ requests, loading, error, highlightId, defaultShift
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [cancelTarget, setCancelTarget] = useState<LeaveRequest | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  // 確認拆分：先向 API 要最新的拆法與約扣金額，員工按確認才寫入（主管之後才能核准）。
+  const [splitPrompt, setSplitPrompt] = useState<{ id: string; message: string; hours: number } | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,6 +143,26 @@ export function MyRequests({ requests, loading, error, highlightId, defaultShift
     }
   }
 
+  async function confirmSplit(id: string, splitHours?: number) {
+    setActionError(null);
+    setConfirmingId(id);
+    try {
+      const res = await confirmStatutorySplit(id, splitHours);
+      setSplitPrompt(null);
+      toast.show(res.splitHours > 0 ? "已確認，主管可以核准了" : "這張單現在不需要拆分", "success");
+      await onReload();
+    } catch (err) {
+      const message = statutoryPromptText(err, STATUTORY_SPLIT_CONFIRM_REQUIRED);
+      if (message) setSplitPrompt({ id, message, hours: promptSplitHours(err) });
+      else {
+        setSplitPrompt(null);
+        setActionError(describeError(err, "確認失敗，請稍後再試"));
+      }
+    } finally {
+      setConfirmingId(null);
+    }
+  }
+
   async function confirmCancel() {
     if (!cancelTarget) return;
     setActionError(null);
@@ -193,6 +219,8 @@ export function MyRequests({ requests, loading, error, highlightId, defaultShift
               uploading={uploadingId === r.id}
               onUpload={() => pickFile(r.id)}
               onCancel={() => setCancelTarget(r)}
+              confirming={confirmingId === r.id}
+              onConfirmSplit={() => void confirmSplit(r.id)}
             />
           ))}
         </ul>
@@ -205,6 +233,18 @@ export function MyRequests({ requests, loading, error, highlightId, defaultShift
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={splitPrompt !== null}
+        title="確認請假拆分"
+        message={splitPrompt?.message}
+        confirmLabel="確認這樣拆"
+        busy={splitPrompt !== null && confirmingId === splitPrompt.id}
+        onConfirm={() => {
+          if (splitPrompt) void confirmSplit(splitPrompt.id, splitPrompt.hours);
+        }}
+        onCancel={() => (confirmingId ? undefined : setSplitPrompt(null))}
+      />
 
       <ConfirmDialog
         open={cancelTarget !== null}
@@ -229,6 +269,8 @@ function RequestRow({
   uploading,
   onUpload,
   onCancel,
+  confirming,
+  onConfirmSplit,
 }: {
   request: LeaveRequest;
   highlighted: boolean;
@@ -238,6 +280,8 @@ function RequestRow({
   uploading: boolean;
   onUpload: () => void;
   onCancel: () => void;
+  confirming: boolean;
+  onConfirmSplit: () => void;
 }) {
   const line = approvalLine(r);
   const comments = approvalComments(r);
@@ -257,6 +301,7 @@ function RequestRow({
         <Pill tone={STATUS_TONE[r.status] ?? "gray"}>{STATUS_LABEL[r.status] ?? r.status}</Pill>
       </div>
       <p className="mt-0.5 text-sm text-gray-600">{describeRequest(r, { shift: defaultShift, hoursPerDay })}</p>
+      <StatutoryInfoText row={r} className="mt-0.5 text-xs" />
       {/* M1：送單時就標記的月加班上限旗標（只標不擋；超額部分由公司另行給付） */}
       {r.beyond_cap === true && (
         <p className="mt-1">
@@ -283,6 +328,11 @@ function RequestRow({
             </span>
           )}
           {missing && <Pill tone="red">缺憑證</Pill>}
+          {needsSplitConfirm(r) && (
+            <Button size="sm" onClick={onConfirmSplit} loading={confirming}>
+              確認拆分
+            </Button>
+          )}
           {canUpload && (
             <Button size="sm" variant="secondary" onClick={onUpload} loading={uploading}>
               {missing ? "上傳憑證" : "補傳附件"}

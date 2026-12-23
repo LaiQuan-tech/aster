@@ -23,6 +23,7 @@ import {
   type OvertimeSegment,
   type RuleConfig,
   type SalaryStructure,
+  type LeavePayContext,
 } from "@hr/rules"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { early } from "../lib/parallel.js"
@@ -2106,7 +2107,7 @@ function round2(n: number): number {
 export function buildPayrollDays(
   days: SheetDayRow[],
   attendanceRows: AttendanceDayRow[],
-  deductRateByCode: Map<string, number>,
+  leaveRates: Map<string, number> | LeavePayContext,
   beyondCapByDate?: Map<string, number>,
   /** 2026-10-11：老闆決定「不影響全勤」的遲到日期 → AttendanceDay.lateExempt（全勤不累計）。 */
   lateExemptDates?: Set<string>,
@@ -2117,7 +2118,7 @@ export function buildPayrollDays(
   for (const d of days) byDate.set(d.work_date, d)
   const out: AttendanceDayInput[] = []
   for (const row of attendanceRows) {
-    const base = toAttendanceDay(row, deductRateByCode)
+    const base = toAttendanceDay(row, leaveRates)
     if (unapproved?.has(row.work_date)) {
       out.push({ ...excludeUnapprovedOvertime(base), ...(lateExemptDates?.has(row.work_date) ? { lateExempt: true } : {}) })
       continue
@@ -2396,7 +2397,7 @@ async function composeLiveView(
   const payrollDays = buildPayrollDays(
     dayRows,
     attendanceRows,
-    inputs?.deductRateByCode ?? new Map(),
+    inputs?.leavePay ?? inputs?.deductRateByCode ?? new Map(),
     settleSeparately ? beyondCapByDate : undefined,
     exemptDatesOf(lateReports.get(sheet.employee_id)),
     unapproved,
@@ -2405,7 +2406,7 @@ async function composeLiveView(
     ? buildPayrollDays(
         dayRows,
         attendanceRows,
-        inputs?.deductRateByCode ?? new Map(),
+        inputs?.leavePay ?? inputs?.deductRateByCode ?? new Map(),
         undefined,
         exemptDatesOf(lateReports.get(sheet.employee_id)),
         unapproved,

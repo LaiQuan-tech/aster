@@ -1,29 +1,32 @@
 /**
- * 法定假別一鍵補齊（2026-12-11 業主：「增加假別讓大家可以請喪假、家庭照顧假、公假、婚假；並查台灣勞基法有規定的假別補上系統；
- * 並根據勞基法把給薪規則也補上去」）。
+ * 法定假別內建（2026-12-24 業主：假別與計薪跟台灣最新法規連動，不要再讓管理員設定）。
  *
- * 後台「假別設定」頁的「一鍵補齊法定假別」按鈕：先 GET 預覽（列出將新增哪些、既有哪些已存在），業主確認後 POST 才寫入。
- * AI 不直接寫正式資料，資料列一律由業主自己按按鈕產生。
+ * 資料來源是 @hr/rules statutory-leave-tw.ts（依生效日分版），這裡把它轉成 leave_types 的列、判斷哪些已存在。
+ * 實際寫入在 services/statutory-leave-sync.ts：讀假別、跑薪資時自動補缺的，不需要管理員按按鈕。
  *
  * ── 冪等 ────────────────────────────────────────────────────────────
- *   • 以 code 判斷：租戶已有同 code 的假別 → 不覆寫、不新增。
- *   • 名稱相同（去空白）也視為已存在（HR 手動建過、code 不同的情形，避免重複兩筆「婚假」）。
- *   • 語意相同也視為已存在：例如既有「家庭照顧假」code 是 option_xxx、名稱也不同 → 用 matches 規則比對。
- *   • 寫入用 upsert(onConflict tenant_id,code, ignoreDuplicates)：同時按兩次也不會重複或覆寫。
+ *   • 租戶已有同 code、同名（去空白）、或 HR 已指定／明確對應到同一種法定假別的（@hr/rules statutoryLeaveKindOf）→ 視為已存在，
+ *     不覆寫、不新增；停用的也算已存在，不會再建回來。名稱只是相近的公司自訂假不算，另列給 HR 指定（possibleStatutoryMatches）。
+ *   • 泛用「喪假」→ 視為 8／6／3 日三項都已存在。
+ *   • 寫入用 upsert(onConflict tenant_id,code, ignoreDuplicates)：同時觸發也不會重複。
+ *   • 還沒生效的假別（育兒假 2027-01-01）到日期才建立。
  *
- * ── 給薪（deductRate：0＝全薪、0.5＝半薪、1＝不給薪；薪資引擎 請假時數 × 時薪 × deductRate 扣款）──
- * 依據：勞動基準法 §38、§43、§50、§59；勞工請假規則 §2–§10（2026-01-01、2026-10-01 修正施行）；
- * 性別平等工作法 §14–§16、§20（2023-08-16 版；2026-12-02 修正公布、施行日未定的新制尚未生效）。
- *   • 婚假、喪假、公假、公傷病假、產檢假、陪產檢及陪產假、特休：工資照給 → 0。
- *   • 普通傷病假、生理假、安胎休養（併入住院傷病假）：一年 30 日內工資折半 → 0.5。
- *   • 事假、家庭照顧假（併入事假）、育嬰留職停薪：不給薪 → 1。
- *   • 產假、流產假（妊娠 3 個月以上 4 週，miscarriage_4w）：受僱滿 6 個月工資照給、未滿減半（勞基法 §50）。
- *     假別主檔設 0，年資未滿 6 個月的員工由 payroll-inputs 逐人改成 0.5（以產假起日判斷年資）。
- *   • 流產假（妊娠未滿 3 個月：1 週／5 日，miscarriage_short）：性平法只給假、法無給薪義務 → 預設 1（不給薪），公司可自訂。
- *   • 公傷病假：勞基法 §59 雇主按原領工資補償 → 0（不扣薪）。
+ * ── 扣薪比例 ─────────────────────────────────────────────────────────
+ * 主檔存的是建立當下的法定比例；薪資一律依請假日取「公司設定與法定對員工有利者」（@hr/rules leavePortions），
+ * 後台不能存得比法定差（worseThanStatutory）。
  */
-
-import { bereavementDaysOfName } from "./statutory-leave-cap.js"
+import {
+  STATUTORY_LEAVES,
+  bereavementDaysOfName,
+  isBereavementName,
+  statutoryDeductRate,
+  statutoryLeaveAvailable,
+  statutoryLeaveDef,
+  statutoryLeaveKindOf,
+  statutoryLeaveVersion,
+  suggestStatutoryKind,
+  type StatutoryLeaveKind,
+} from "@hr/rules"
 
 export interface StatutoryLeavePreset {
   code: string
@@ -33,236 +36,31 @@ export interface StatutoryLeavePreset {
   special: boolean
   deductRate: number
   requiresAttachment: boolean
-  /** 只有 DB CHECK 允許的值（sick／menstrual）；其他法定語意靠 code／名稱推斷（statutory-leave-cap）。 */
+  /** 自動建立時只標 sick／menstrual；其他種類的 code 就是法定種類，不用另外標。 */
   statutoryKind: "sick" | "menstrual" | null
-  /** 法定天數與條件（預覽與說明書用）。 */
   rule: string
-  /** 法源。 */
   law: string
-  /** 既有假別若符合這個規則，也視為已存在（名稱去空白後比對）。 */
-  matches: (name: string, code: string) => boolean
+  kind: StatutoryLeaveKind
 }
 
-const has = (re: RegExp) => (name: string) => re.test(name)
-
-export const STATUTORY_LEAVE_PRESETS: readonly StatutoryLeavePreset[] = [
-  {
-    code: "annual",
-    name: "特休",
-    paid: true,
-    special: false,
-    deductRate: 0,
-    requiresAttachment: false,
-    statutoryKind: null,
-    rule: "依年資 3～30 日，工資照給；年度終結未休發給工資",
-    law: "勞基法 §38",
-    matches: (n, c) => /^特休|特別休假|年假/.test(n) || /^(annual(_leave)?|pto)$/i.test(c),
-  },
-  {
-    code: "sick",
-    name: "病假",
-    paid: true,
-    special: false,
-    deductRate: 0.5,
-    requiresAttachment: true,
-    statutoryKind: "sick",
-    rule: "未住院一年 30 日；住院二年內合計 1 年；一年內 30 日內工資折半",
-    law: "勞工請假規則 §4",
-    matches: (n, c) => /^(普通)?(傷)?病假/.test(n) || /^sick$/i.test(c),
-  },
-  {
-    code: "menstrual",
-    name: "生理假",
-    paid: true,
-    special: true,
-    deductRate: 0.5,
-    requiresAttachment: false,
-    statutoryKind: "menstrual",
-    rule: "每月 1 日；全年 3 日內不併入病假，超過併入病假；均減半發給",
-    law: "性別平等工作法 §14",
-    matches: (n, c) => /生理假/.test(n) || /^menstrual/i.test(c),
-  },
-  {
-    code: "personal",
-    name: "事假",
-    paid: false,
-    special: false,
-    deductRate: 1,
-    requiresAttachment: false,
-    statutoryKind: null,
-    rule: "一年 14 日（含家庭照顧假），不給薪",
-    law: "勞工請假規則 §7",
-    matches: (n, c) => /^事假/.test(n) || /^personal(_leave)?$/i.test(c),
-  },
-  {
-    code: "family_care",
-    name: "家庭照顧假",
-    paid: false,
-    special: true,
-    deductRate: 1,
-    requiresAttachment: false,
-    statutoryKind: null,
-    rule: "一年 7 日，併入事假 14 日計算；可按小時請；不給薪、不得影響全勤與考績",
-    law: "性別平等工作法 §20、勞工請假規則 §7",
-    matches: (n, c) => /家庭照顧/.test(n) || /^family_care$/i.test(c),
-  },
-  {
-    code: "marriage",
-    name: "婚假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "14 日（2026-10-01 起；之前 8 日），工資照給；結婚登記前 10 日起 3 個月內請畢",
-    law: "勞工請假規則 §2",
-    matches: (n, c) => /婚假/.test(n) || /^marriage(_leave)?$/i.test(c),
-  },
-  {
-    code: "bereavement_8",
-    name: "喪假（父母、養父母、繼父母、配偶）",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "8 日，工資照給",
-    law: "勞工請假規則 §3 第 1 款",
-    matches: (n, c) => /^bereavement_8$/i.test(c) || bereavementDaysOfName(n) === 8,
-  },
-  {
-    code: "bereavement_6",
-    name: "喪假（祖父母、子女、配偶之父母／養父母／繼父母）",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "6 日，工資照給",
-    law: "勞工請假規則 §3 第 2 款",
-    matches: (n, c) => /^bereavement_6$/i.test(c) || bereavementDaysOfName(n) === 6,
-  },
-  {
-    code: "bereavement_3",
-    name: "喪假（曾祖父母、兄弟姊妹、配偶之祖父母）",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "3 日，工資照給",
-    law: "勞工請假規則 §3 第 3 款",
-    matches: (n, c) => /^bereavement_3$/i.test(c) || bereavementDaysOfName(n) === 3,
-  },
-  {
-    code: "official",
-    name: "公假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "依實際需要（兵役召集、依法令應出席之公務等），工資照給",
-    law: "勞工請假規則 §8、§9",
-    matches: (n, c) => /^公假/.test(n) || /^official(_leave)?$/i.test(c),
-  },
-  {
-    code: "occupational_injury",
-    name: "公傷病假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "職業災害醫療期間依實際需要；雇主按原領工資補償",
-    law: "勞工請假規則 §6、勞基法 §59",
-    matches: (n, c) => /公傷/.test(n) || /^occupational_injury$/i.test(c),
-  },
-  {
-    code: "maternity",
-    name: "產假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "分娩前後 8 週（依曆連續計算）；受僱滿 6 個月工資照給，未滿 6 個月減半",
-    law: "勞基法 §50、性別平等工作法 §15",
-    matches: (n, c) => /^產假|分娩/.test(n) || /^maternity(_leave)?$/i.test(c),
-  },
-  {
-    code: "miscarriage_4w",
-    name: "流產假（妊娠 3 個月以上）",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "妊娠 3 個月以上流產 4 週；工資比照產假（受僱滿 6 個月照給，未滿減半）",
-    law: "勞基法 §50、性別平等工作法 §15",
-    matches: (n, c) => /^miscarriage(_4w)?$/i.test(c) || (/流產/.test(n) && /3個月以上|三個月以上|4週|四週/.test(n)),
-  },
-  {
-    code: "miscarriage_short",
-    name: "流產假（妊娠未滿 3 個月）",
-    paid: false,
-    special: true,
-    deductRate: 1,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "妊娠 2～3 個月 1 週、未滿 2 個月 5 日；法無給薪義務，公司可自訂（預設不給薪，可改扣薪比例）",
-    law: "性別平等工作法 §15",
-    matches: (n, c) => /^miscarriage_short$/i.test(c) || (/流產/.test(n) && /未滿|1週|一週|5日|五日/.test(n)),
-  },
-  {
-    code: "pregnancy_rest",
-    name: "安胎休養",
-    paid: true,
-    special: true,
-    deductRate: 0.5,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "依醫囑，併入住院傷病假計算；一年 30 日內工資折半",
-    law: "性別平等工作法 §15、勞工請假規則 §4",
-    matches: (n, c) => /安胎/.test(n) || /^pregnancy_rest$/i.test(c),
-  },
-  {
-    code: "prenatal",
-    name: "產檢假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "妊娠期間 7 日，可按半日或小時；工資照給",
-    law: "性別平等工作法 §15",
-    matches: (n, c) => /^產檢/.test(n) || /^prenatal(_leave)?$/i.test(c),
-  },
-  {
-    code: "paternity",
-    name: "陪產檢及陪產假",
-    paid: true,
-    special: true,
-    deductRate: 0,
-    requiresAttachment: true,
-    statutoryKind: null,
-    rule: "合計 7 日（陪產假須於分娩前後合計 15 日內請）；工資照給",
-    law: "性別平等工作法 §15、施行細則 §7",
-    matches: (n, c) => /陪產/.test(n) || /^paternity(_leave)?$/i.test(c),
-  },
-  {
-    code: "parental",
-    name: "育嬰假",
-    paid: false,
-    special: true,
-    deductRate: 1,
-    requiresAttachment: false,
-    statutoryKind: null,
-    rule: "育嬰留職停薪：子女滿 3 歲前最長 2 年，可以日申請（上限 30 日）；不給薪（另領就保育嬰留停津貼）",
-    law: "性別平等工作法 §16",
-    matches: (n, c) => /育嬰|育兒/.test(n) || /^(parental|childcare)(_leave)?$/i.test(c),
-  },
-]
+/** asOf（YYYY-MM-DD）當天適用的法定假別；還沒生效的不列。 */
+export function statutoryPresetsAt(asOf: string): StatutoryLeavePreset[] {
+  return STATUTORY_LEAVES.filter((d) => statutoryLeaveAvailable(d.kind, asOf)).map((d) => {
+    const v = statutoryLeaveVersion(d.kind, asOf)
+    return {
+      code: d.code,
+      name: d.name,
+      paid: v.deductRate < 1,
+      special: d.special,
+      deductRate: v.deductRate,
+      requiresAttachment: d.requiresAttachment,
+      statutoryKind: d.kind === "sick" || d.kind === "menstrual" ? d.kind : null,
+      rule: v.rule,
+      law: d.law,
+      kind: d.kind,
+    }
+  })
+}
 
 export interface ExistingLeaveTypeLike {
   id: string
@@ -270,6 +68,8 @@ export interface ExistingLeaveTypeLike {
   name: string
   paid?: boolean | null
   deduct_rate?: string | number | null
+  statutory_kind?: string | null
+  disabled_at?: string | null
 }
 
 export interface PresetPlanItem {
@@ -282,10 +82,10 @@ export interface PresetPlanItem {
   rule: string
   law: string
   /** 已存在 → 既有假別的 id／名稱（不新增、不覆寫）。 */
-  existing: { id: string; code: string; name: string } | null
+  existing: { id: string; code: string; name: string; disabled: boolean } | null
   /** 既有假別是用「名稱／代碼相近」比對到的（不是同 code、同名）→ 預覽列為「疑似重複」，請業主確認。 */
   suspectedDuplicate?: boolean
-  /** 預覽附註（例如既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
+  /** 附註（例如既有泛用「喪假」保留、不再拆 8/6/3 日）。 */
   note?: string
 }
 
@@ -302,7 +102,7 @@ export interface DeductRateIssue {
 const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "")
 
 /** 有效扣薪比例：deduct_rate 有值用它，否則 paid→0、unpaid→1（與 settlement.leaveDeductRate 同規則）。 */
-export function effectiveRate(t: ExistingLeaveTypeLike): number {
+export function effectiveRate(t: Pick<ExistingLeaveTypeLike, "paid" | "deduct_rate">): number {
   if (t.deduct_rate !== null && t.deduct_rate !== undefined && t.deduct_rate !== "") {
     const n = Number(t.deduct_rate)
     if (Number.isFinite(n)) return n
@@ -312,12 +112,12 @@ export function effectiveRate(t: ExistingLeaveTypeLike): number {
 
 const isBereavementPreset = (code: string) => /^bereavement_[863]$/.test(code)
 
-/** 名稱含「喪假」、但看不出是哪一種親屬關係（8/6/3 日）的既有假別，例如公司自建的「喪假」。 */
+/** 看不出是哪一種親屬關係（8/6/3 日）的既有假別，例如公司自建的「喪假」。 */
 function genericBereavement(existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
   return (
     existing.find((t) => {
       const n = norm(t.name)
-      return /喪假/.test(n) && !/^bereavement_[863]$/i.test(t.code.trim()) && bereavementDaysOfName(n) === null
+      return !t.statutory_kind && isBereavementName(n) && !/^bereavement_[863]$/i.test(t.code.trim()) && bereavementDaysOfName(n) === null
     }) ?? null
   )
 }
@@ -334,29 +134,23 @@ function findExistingHit(preset: StatutoryLeavePreset, existing: readonly Existi
   if (byCode) return { type: byCode, fuzzy: false }
   const byName = existing.find((t) => norm(t.name) === norm(preset.name))
   if (byName) return { type: byName, fuzzy: false }
-  const similar = existing.find((t) => preset.matches(norm(t.name), t.code.trim()))
-  if (similar) return { type: similar, fuzzy: true }
+  const similar = existing.find((t) => statutoryLeaveKindOf(t) === preset.kind)
+  const generic = isBereavementPreset(preset.code) ? genericBereavement(existing) : null
+  if (similar && similar !== generic) return { type: similar, fuzzy: true }
   // 泛用「喪假」：視為三項喪假都已存在（保留既有、不再新增 8/6/3 日三項）。
-  if (isBereavementPreset(preset.code)) {
-    const generic = genericBereavement(existing)
-    if (generic) {
-      return {
-        type: generic,
-        fuzzy: true,
-        note: `既有「${generic.name}」將保留，如需分 8/6/3 日請自行改名或停用`,
-      }
+  if (generic) {
+    return {
+      type: generic,
+      fuzzy: true,
+      note: `既有「${generic.name}」將保留，如需分 8/6/3 日請自行改名或停用`,
     }
   }
   return null
 }
 
-function findExisting(preset: StatutoryLeavePreset, existing: readonly ExistingLeaveTypeLike[]): ExistingLeaveTypeLike | null {
-  return findExistingHit(preset, existing)?.type ?? null
-}
-
-/** 預覽：每個法定假別是否已存在；existing＝null 的就是按下確認後會新增的。 */
-export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[]): PresetPlanItem[] {
-  return STATUTORY_LEAVE_PRESETS.map((p) => {
+/** 每個法定假別是否已存在；existing＝null 的會自動新增。 */
+export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[], asOf: string): PresetPlanItem[] {
+  return statutoryPresetsAt(asOf).map((p) => {
     const hit = findExistingHit(p, existing)
     return {
       code: p.code,
@@ -367,7 +161,7 @@ export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[])
       requiresAttachment: p.requiresAttachment,
       rule: p.rule,
       law: p.law,
-      existing: hit ? { id: hit.type.id, code: hit.type.code, name: hit.type.name } : null,
+      existing: hit ? { id: hit.type.id, code: hit.type.code, name: hit.type.name, disabled: !!hit.type.disabled_at } : null,
       ...(hit?.fuzzy ? { suspectedDuplicate: true } : {}),
       ...(hit?.note ? { note: hit.note } : {}),
     }
@@ -375,35 +169,48 @@ export function planStatutoryPresets(existing: readonly ExistingLeaveTypeLike[])
 }
 
 /**
- * 既有假別的扣薪比例檢查：對到法定假別（同 findExisting 規則）且有效比例 ≠ 法定比例 → 列出。
- * 例外：產假／流產假設 0.5 也算合法下限以外的錯（主檔應設 0，年資未滿 6 個月由薪資逐人減半）。
- * 比法定更優（扣得比法定少，例如事假設 0）屬勞資約定較優，不列。
+ * 既有假別的扣薪比例檢查：設定得比法定扣更多的 → 列出（薪資已自動改用法定，這裡只告知管理員）。
  */
-export function auditDeductRates(existing: readonly ExistingLeaveTypeLike[]): DeductRateIssue[] {
+export function auditDeductRates(existing: readonly ExistingLeaveTypeLike[], asOf: string): DeductRateIssue[] {
   const issues: DeductRateIssue[] = []
   for (const t of existing) {
-    const preset = STATUTORY_LEAVE_PRESETS.find((p) => findExisting(p, [t]) != null)
-    if (!preset) continue
-    const current = effectiveRate(t)
-    if (current > preset.deductRate + 0.001) {
-      issues.push({ id: t.id, code: t.code, name: t.name, current, expected: preset.deductRate, law: preset.law })
-    }
+    const worse = worseThanStatutory(t, asOf)
+    if (worse) issues.push({ id: t.id, code: t.code, name: t.name, current: effectiveRate(t), expected: worse.expected, law: worse.law })
   }
   return issues
 }
 
-/** POST 要寫的列（只含 codes 裡、且目前仍不存在的）。 */
+/** 這個假別的扣薪比例是否比 asOf 當天的法定（額度內、滿 6 個月）更不利；不是法定假別或沒有更差 → null。 */
+export function worseThanStatutory(
+  t: { code?: string | null; name?: string | null; statutory_kind?: string | null; paid?: boolean | null; deduct_rate?: string | number | null },
+  asOf: string,
+): { kind: StatutoryLeaveKind; expected: number; law: string } | null {
+  const kind = statutoryLeaveKindOf(t)
+  if (!kind) return null
+  const expected = statutoryDeductRate(kind, asOf)
+  return effectiveRate(t) > expected + 0.001 ? { kind, expected, law: statutoryLeaveDef(kind).law } : null
+}
+
+/** 公司自訂假別裡名稱可能相關、但系統不敢自動套用的 → 列給 HR 指定。停用的不列。 */
+export function possibleStatutoryMatches(existing: readonly ExistingLeaveTypeLike[]): Array<{ id: string; code: string; name: string; suggested: StatutoryLeaveKind }> {
+  return existing.flatMap((t) => {
+    const suggested = t.disabled_at ? null : suggestStatutoryKind(t)
+    return suggested ? [{ id: t.id, code: t.code, name: t.name, suggested }] : []
+  })
+}
+
+/** 要寫的列（只含目前不存在的）。 */
 export function presetRowsToInsert(
   tenantId: string,
   existing: readonly ExistingLeaveTypeLike[],
-  codes: readonly string[] | undefined,
+  asOf: string,
   withStatutoryKind: boolean,
 ): Record<string, unknown>[] {
-  const wanted = codes ? new Set(codes) : null
-  return planStatutoryPresets(existing)
-    .filter((item) => item.existing == null && (!wanted || wanted.has(item.code)))
+  const presets = new Map(statutoryPresetsAt(asOf).map((p) => [p.code, p]))
+  return planStatutoryPresets(existing, asOf)
+    .filter((item) => item.existing == null)
     .map((item) => {
-      const p = STATUTORY_LEAVE_PRESETS.find((x) => x.code === item.code)!
+      const p = presets.get(item.code)!
       const row: Record<string, unknown> = {
         tenant_id: tenantId,
         code: p.code,
@@ -416,50 +223,4 @@ export function presetRowsToInsert(
       if (withStatutoryKind) row.statutory_kind = p.statutoryKind
       return row
     })
-}
-
-/* ─────────────── 產假／流產假：年資未滿 6 個月減半（勞基法 §50）─────────────── */
-
-/** 產假／流產假（勞基法 §50 的停止工作期間）。名稱「陪產」「產檢」不算；未滿 3 個月的流產假（miscarriage_short）不算。 */
-export function isMaternityLeaveType(t: { code?: string | null; name?: string | null }): boolean {
-  const name = norm(t.name)
-  const code = (t.code ?? "").trim()
-  if (/陪產|產檢/.test(name)) return false
-  if (/^miscarriage_short$/i.test(code)) return false
-  return /^產假|分娩|流產/.test(name) || /^(maternity(_leave)?|miscarriage(_4w)?)$/i.test(code)
-}
-
-/**
- * 年資是否未滿 6 個月（勞基法 §50「受僱工作在六個月以上者，停止工作期間工資照給；未滿六個月者減半發給」）。
- * asOf＝產假起日（YYYY-MM-DD）；呼叫端讀不到請假起日時退回傳該期最後一天（只可能多給、不會少給）。
- * hireDate 缺 → false（不減半）。
- */
-export function underSixMonths(hireDate: string | null | undefined, asOf: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(hireDate ?? "")
-  if (!m) return false
-  let y = Number(m[1])
-  let mo = Number(m[2]) + 6
-  if (mo > 12) {
-    mo -= 12
-    y += 1
-  }
-  const d = Math.min(Number(m[3]), new Date(Date.UTC(y, mo, 0)).getUTCDate())
-  const sixMonths = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`
-  return asOf < sixMonths
-}
-
-/**
- * 某員工本期的假別扣薪比例：未滿 6 個月年資 → 產假／流產假的 code 改成 max(原比例, 0.5)；否則原表。
- * 回傳新 Map（不改原表）；不需要改時回傳原表本身。
- */
-export function deductRatesForEmployee(
-  base: Map<string, number>,
-  maternityCodes: ReadonlySet<string>,
-  hireDate: string | null | undefined,
-  asOf: string,
-): Map<string, number> {
-  if (maternityCodes.size === 0 || !underSixMonths(hireDate, asOf)) return base
-  const out = new Map(base)
-  for (const code of maternityCodes) out.set(code, Math.max(out.get(code) ?? 0, 0.5))
-  return out
 }

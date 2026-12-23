@@ -19,6 +19,8 @@ function item(id: string, hours: number, extra: Partial<LeaveSettlementItem> = {
     startDate: "2026-09-29",
     endDate: "2026-10-02",
     hours,
+    periodHours: hours,
+    split: null,
     requiresAttachment: false,
     attachmentCount: 0,
     settledAt: null,

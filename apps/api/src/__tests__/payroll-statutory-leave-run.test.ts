@@ -194,12 +194,12 @@ describe("POST /payroll/run — 產假年資未滿 6 個月減半（以產假起
     expect(bd(MOM).leaveDeduction).toBe(800)
   })
 
-  it("讀不到假單起日 → 退回期末日判斷（2026-12-31 已滿 6 個月 → 照給、不扣）", async () => {
+  it("讀不到假單起日 → 以請假當天判斷（12/01 未滿 6 個月 → 減半；12/11 已滿 → 照給）", async () => {
     fake.db.leave_requests = []
-    fake.db.attendance_days = [maternityDay("2026-12-01")]
+    fake.db.attendance_days = [maternityDay("2026-12-01"), maternityDay("2026-12-11")]
     const res = await runPayroll(MOM)
     expect(res.status, JSON.stringify(res.body)).toBe(201)
-    expect(bd(MOM).leaveDeduction).toBe(0)
+    expect(bd(MOM).leaveDeduction).toBe(800)
   })
 
   it("到職滿 6 個月 → 照給", async () => {
@@ -225,5 +225,19 @@ describe("POST /payroll/run — 產假年資未滿 6 個月減半（以產假起
     expect(res.body.warnings).toEqual(
       expect.arrayContaining([expect.objectContaining({ employeeId: MOM, code: "maternity_hire_date_missing" })]),
     )
+  })
+})
+
+describe("POST /payroll/run — 日薪制員工有請假", () => {
+  it("列警告請人工核對、金額照舊；沒請假的日薪制不列", async () => {
+    fake.db.salary_structures = [salaryRow(MOM, { method: "by_attendance_days", daily_wage: "1600", hourly_wage: "200" })]
+    fake.db.attendance_days = [day(MOM, "2026-12-01", 480, null), day(MOM, "2026-12-02", 0, { marriage: 480 })]
+    const res = await runPayroll(MOM)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(res.body.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ employeeId: MOM, code: "daily_wage_leave", message: expect.stringContaining("8 小時") })]))
+    expect(bd(MOM).base).toBe(1600)
+    fake.db.attendance_days = [day(MOM, "2026-12-01", 480, null)]
+    fake.db.payslips = []
+    expect((await runPayroll(MOM)).body.warnings ?? []).toEqual([])
   })
 })

@@ -31,11 +31,12 @@ export const leaveTypes = pgTable(
     requiresAttachment: boolean("requires_attachment").notNull().default(false),
     deductRate: numeric("deduct_rate", { precision: 3, scale: 2 }),
     /**
-     * 法定假別語意（migration 0102）：null 一般；'sick' 普通傷病假（未住院一年 30 日）；
-     * 'menstrual' 生理假（每月 1 日；全年 3 日內不併入病假，超過的部分併入 'sick' 假別計算）。
-     * DB 有 CHECK (statutory_kind in ('sick','menstrual'))。
+     * 對應的法定假別（migration 0102；0150 擴為全部種類，值＝@hr/rules StatutoryLeaveKind，DB 有 CHECK）。
+     * null＝沒有指定：只有內建 code 或精確名稱才視為法定假別，其餘照公司設定。
      */
     statutoryKind: text("statutory_kind"),
+    /** 停用時間（migration 0150）；null＝使用中。法定假別只停用、不刪除。 */
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

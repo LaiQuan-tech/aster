@@ -72,6 +72,9 @@ import {
   Textarea,
   useToast,
 } from "@/components/ess-ui";
+import { consentPromptText, employeeConfirmText } from "@/lib/statutory-split-prompt";
+import { StatutoryInfoText } from "@/components/StatutoryInfo";
+import { statutoryInfoLines } from "@/lib/statutory-request-info";
 
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
@@ -188,6 +191,8 @@ export default function ApprovalsPage() {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  /** 事假超過 14 日：要主管看過說明、明確同意才核准。 */
+  const [consent, setConsent] = useState<{ row: PendingApproval; message: string } | null>(null);
   const [batchApproveOpen, setBatchApproveOpen] = useState(false);
   const [batchRejectOpen, setBatchRejectOpen] = useState(false);
   const [batchReason, setBatchReason] = useState("");
@@ -303,12 +308,12 @@ export default function ApprovalsPage() {
     }
   }
 
-  async function onApprove(row: PendingApproval) {
+  async function onApprove(row: PendingApproval, overLimitConsent = false) {
     setBusyId(row.id);
     setError(null);
     try {
       const comment = (approveComment[row.id] ?? "").trim();
-      const res = await approveRequest(row.id, comment || undefined);
+      const res = await approveRequest(row.id, comment || undefined, overLimitConsent);
       toast.show(
         res.status === "approved" ? `已核准，已通知 ${applicantName(row)}` : `已送往第 ${res.currentStep} 關`,
         "success",
@@ -316,7 +321,9 @@ export default function ApprovalsPage() {
       setCommentOpenId((cur) => (cur === row.id ? null : cur));
       await afterDecision(res.status === "approved" ? { requestId: row.id } : undefined);
     } catch (err) {
-      setError(friendlyError(err));
+      const message = consentPromptText(err);
+      if (message) setConsent({ row, message });
+      else setError(employeeConfirmText(err) ?? friendlyError(err));
     } finally {
       setBusyId(null);
     }
@@ -685,6 +692,14 @@ export default function ApprovalsPage() {
                         </dd>
                       </>
                     )}
+                    {statutoryInfoLines(row).length > 0 && (
+                      <>
+                        <dt className="text-gray-400">法定假</dt>
+                        <dd>
+                          <StatutoryInfoText row={row} />
+                        </dd>
+                      </>
+                    )}
                     {row.kind === "leave" && row.leaveBalance && (
                       <>
                         <dt className="text-gray-400">剩餘假</dt>
@@ -954,6 +969,19 @@ export default function ApprovalsPage() {
           </div>
         </>
       )}
+
+      <ConfirmDialog
+        open={consent !== null}
+        title="這張單需要你同意"
+        message={consent?.message}
+        confirmLabel="我同意，核准"
+        onConfirm={() => {
+          const c = consent;
+          setConsent(null);
+          if (c) void onApprove(c.row, true);
+        }}
+        onCancel={() => setConsent(null)}
+      />
 
       <ConfirmDialog
         open={batchApproveOpen}

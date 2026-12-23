@@ -52,7 +52,7 @@ describe("statutoryQuotaFor（ESS 送單提示／我的假別額度）", () => {
 
 describe("文字", () => {
   it("超過事假提示", () => {
-    expect(statutoryOverText("personal", "2026-11-01")).toBe("超過法定事假 14 日上限，超出部分需主管同意或改請特休");
+    expect(statutoryOverText("personal", "2026-11-01")).toBe("超過法定事假 14 日上限，建議改請特休；仍要請事假需主管明確同意");
   });
   it("剩餘負數寫超過額度", () => {
     expect(statutoryRemainingText(-8, 8)).toBe("超過額度 1 天");

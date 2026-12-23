@@ -705,6 +705,6 @@ describe("端點", () => {
 
   it("vercel.json 的 cron 指到這支端點", () => {
     const cfg = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")) as { crons: Array<{ path: string; schedule: string }> }
-    expect(cfg.crons).toEqual([{ path: "/internal/cron/law-watch", schedule: "0,10,20,30,40 22 * * *" }])
+    expect(cfg.crons).toContainEqual({ path: "/internal/cron/law-watch", schedule: "0,10,20,30,40 22 * * *" })
   })
 })

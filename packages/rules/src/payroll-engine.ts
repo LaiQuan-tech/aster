@@ -40,11 +40,15 @@
  * 加班時薪基數(2026-11-08 業主確認):月薪制的加班類給付 (平日延長、休息日、例假、國定假日／特休出勤——即所有
  * overtime 規則——以及夜間加給) 改用 overtimeHourlyBase = round4((本薪 + 當月有效且「計入加班費基數」的固定津貼)
  * ÷ hourlyWageDivisor);員工明示了 hourlyWage 的月薪制 = round4(明示時薪 + 該津貼合計 ÷ divisor)。
- * 請假扣款、遲到早退扣款維持原本的 hourlyWage (不含津貼);時薪制／日薪制不攤入津貼。沒有計入加班基數的津貼
+ * 遲到早退扣款維持原本的 hourlyWage (不含津貼);時薪制／日薪制不攤入津貼。沒有計入加班基數的津貼
  * → 與原本完全相同,且不出現 overtimeHourlyBase 欄位。
  * 全勤獎金計入加班基數(2026-11-11 業主決定;規則 overtime.includeAttendanceBonus,省略 = false,需明確設 true):月薪制再加上
  * 當月實際發放的全勤獎金淨額 (基準 − 遲到扣款) → round4((本薪 + 津貼 + 全勤淨額) ÷ divisor)。全勤只看遲到分鐘,
  * 不依賴加班費,引擎先算全勤再算加班/夜間,不會循環。淨額 0 (未獲全勤或未設定) → 不加,結果與原本相同。
+ *
+ * 請假扣款時薪(2026-12-24):月薪制 = (本薪 + 計入加班基數的固定津貼 + 當月實發全勤淨額) ÷ divisor
+ * (勞動條2字第1140149454號:月工資總額含固定津貼與全勤,不含加班費)。只套用在帶 wageBase = "monthly_total" 的請假;
+ * 改版前已核准的月表快照沒有這個標記 → 照原本只用本薪算。全勤獎金不因請假扣。
  *
  * 勞退(2026-11-08):月提繳工資 pensionWage = 員工薪資資料「勞退月提繳工資」(有填就照填),留空 = (本薪 + 計入投保的
  * 固定津貼) 依勞退月提繳分級表 (rules.pension.wageBrackets,依 extras.period 選版;內建 114／115 年版) 向上取級距;
@@ -219,6 +223,22 @@ export function resolveOvertimeHourlyBase(
   if (salary.hourlyWage !== undefined && salary.hourlyWage > 0) return round4(salary.hourlyWage + otAllowances / divisor);
   if (salary.baseSalary !== undefined && salary.baseSalary > 0) return round4((salary.baseSalary + otAllowances) / divisor);
   return hourlyWage;
+}
+
+/**
+ * 請假扣款的時薪基數 (純函式):與加班時薪基數同一套認定,但全勤淨額一律計入 (不看 includeAttendanceBonus 規則)。
+ * 時薪制／日薪制回 hourlyWage。
+ */
+export function resolveLeaveHourlyBase(
+  salary: SalaryStructure,
+  rules: RuleConfig,
+  method: PayrollMethod,
+  hourlyWage: number,
+  fixedAllowances: readonly FixedAllowanceInput[],
+  attendanceBonus = 0,
+): number {
+  const withBonus: RuleConfig = { ...rules, overtime: { ...rules.overtime, includeAttendanceBonus: true } };
+  return resolveOvertimeHourlyBase(salary, withBonus, method, hourlyWage, fixedAllowances, attendanceBonus);
 }
 
 /** 當月有效且「計入加班費基數」(overtimeBase !== false) 的固定津貼合計 (整數元;含伙食費,與課稅無關)。 */
@@ -821,18 +841,22 @@ export function computePayslip(
   );
 
   // --- 請假扣款 / 遲到早退扣款 (扣項,不動 gross) ---------------------------
-  // 請假扣款 = Σ 請假分鐘 ÷ 60 × 時薪 × deductRate;比例由呼叫端隨每筆帶入
+  // 請假扣款 = Σ 請假分鐘 ÷ 60 × 請假時薪 × deductRate;比例由呼叫端隨每筆帶入
   // (事假 1、病假 0.5…),同 code 合併成一條明細。總額以未取整的合計四捨五入到分,
   // 逐 code 明細各自取整後,若與總額差 1 分則調整最後一條,確保 lines 加總對得上。
   // 時薪制 (isHourly) 不扣:本俸只付實際工作分鐘,請假的分鐘從未付過,再扣即雙扣。
+  const leaveHourlyTotal = resolveLeaveHourlyBase(salary, rules, method, hourlyWage, extras.fixedAllowances ?? [], attendanceBonus);
+  let usedLeaveTotal = false;
   const leaveByCode = new Map<string, number>();
   let leaveRaw = 0;
   for (const day of isHourly ? [] : days) {
     for (const leave of day.leaves ?? []) {
       // monthlyOnly (無薪特殊假日):日薪制本俸已少算那一天,不再扣 (2026-11-17)。
       if (leave.monthlyOnly && method !== "monthly") continue;
-      const amount = (leave.minutes / 60) * hourlyWage * leave.deductRate;
+      const total = leave.wageBase === "monthly_total";
+      const amount = (leave.minutes / 60) * (total ? leaveHourlyTotal : hourlyWage) * leave.deductRate;
       if (amount === 0) continue;
+      if (total) usedLeaveTotal = true;
       leaveRaw += amount;
       leaveByCode.set(leave.code, (leaveByCode.get(leave.code) ?? 0) + amount);
     }
@@ -969,6 +993,7 @@ export function computePayslip(
           overtimeBaseIncludesAttendanceBonus: otIncludesAttendanceBonus,
         }
       : {}),
+    ...(usedLeaveTotal && leaveHourlyTotal !== hourlyWage ? { leaveHourlyBase: leaveHourlyTotal } : {}),
     overtimePay,
     nightPay,
     // 時薪制有給薪假才帶 (2026-12-11);沒有 = 不帶,輸出與以前相同。

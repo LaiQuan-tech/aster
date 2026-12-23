@@ -20,7 +20,7 @@
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Card, Skeleton } from "@/components/ess-ui";
+import { Card, ConfirmDialog, Skeleton } from "@/components/ess-ui";
 import { useEssPageTitle } from "@/components/ess-page-title";
 import {
   cancelExpense,
@@ -77,6 +77,7 @@ import { OvertimeForm } from "./_components/OvertimeForm";
 import { SubmitSuccess } from "./_components/SubmitSuccess";
 import { TripForm } from "./_components/TripForm";
 import { describeError } from "./_components/form-shared";
+import { STATUTORY_SPLIT_CONFIRM_REQUIRED, promptSplitHours, statutoryPromptText } from "@/lib/statutory-split-prompt";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -174,6 +175,8 @@ function RequestsView() {
   // 上班補卡遲到、API 要求填原因（400 late_reason_required）：補卡表單顯示原因欄，填了再送。
   const [lateRequired, setLateRequired] = useState<LateReasonRequired | null>(null);
   const [success, setSuccess] = useState<SuccessInfo | null>(null);
+  // 超過法定額度：API 算好怎麼拆、各扣多少，員工確認後才帶 acknowledgeStatutorySplit 重送。
+  const [splitPrompt, setSplitPrompt] = useState<{ body: CreateRequestBody; files: File[]; summary: string; message: string; splitHours: number } | null>(null);
   const [formKey, setFormKey] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -280,6 +283,11 @@ function RequestsView() {
           if (late) {
             setLateRequired(late);
             setSubmitError("這筆上班補卡晚於上班時間，請填寫遲到原因後再送出一次");
+            return;
+          }
+          const splitText = statutoryPromptText(result.error, STATUTORY_SPLIT_CONFIRM_REQUIRED);
+          if (splitText) {
+            setSplitPrompt({ body, files, summary, message: splitText, splitHours: promptSplitHours(result.error) });
             return;
           }
           setSubmitError(
@@ -433,6 +441,19 @@ function RequestsView() {
       ) : (
         <Card title={`${KIND_LABEL[kind]}申請`}>{renderForm()}</Card>
       )}
+
+      <ConfirmDialog
+        open={splitPrompt !== null}
+        title="請確認請假內容"
+        message={splitPrompt?.message}
+        confirmLabel="確認並送出"
+        onConfirm={() => {
+          const p = splitPrompt;
+          setSplitPrompt(null);
+          if (p) void submit({ ...p.body, acknowledgeStatutorySplit: true, acknowledgedSplitHours: p.splitHours }, p.files, p.summary);
+        }}
+        onCancel={() => setSplitPrompt(null)}
+      />
 
       <div ref={listRef} className="scroll-mt-20">
         <MyRequests

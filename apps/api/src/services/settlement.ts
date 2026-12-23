@@ -51,6 +51,7 @@ import {
 } from "./employee-features.js"
 import { specialDayLabel } from "./special-leave-days.js"
 import { coveredMinutesOn, loadApprovedAbsences } from "./absence-cover.js"
+import { leaveRequestsHaveStatutorySplit, splitMinutesByDate, takeSplitMinutes } from "./statutory-split-record.js"
 import { dinnerPunchByDate, effectiveDinnerTaken, pairPunchesTz, type PairedDay } from "./punch-pairing.js"
 
 /**
@@ -123,6 +124,7 @@ interface LeaveRequestRow {
   end_at: string
   hours: string | number | null
   segments: Array<{ date?: string; startTime?: string; endTime?: string; hours?: number }> | null
+  statutory_split?: unknown
 }
 
 interface LeaveTypeRow {
@@ -1196,10 +1198,14 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   // 假單／在家／補休加班單：全公司整月通常數百張，但大公司或長區間重跑可達上千 → 一律分頁（排序以主鍵 id，頁間穩定）。
   const leaveDataP = early(async () => {
     const { rangeStart, rangeEnd } = await rangeOf()
+    // 超過法定額度改以事假計的逐日時數（migration 0150；沒套就不讀）。
+    const cols: string = (await leaveRequestsHaveStatutorySplit())
+      ? "id, employee_id, leave_type_id, start_at, end_at, hours, segments, statutory_split"
+      : "id, employee_id, leave_type_id, start_at, end_at, hours, segments"
     return selectAllPages<LeaveRequestRow>((rFrom, rTo) => {
       let q = supabaseAdmin
         .from("leave_requests")
-        .select("id, employee_id, leave_type_id, start_at, end_at, hours, segments")
+        .select(cols)
         .eq("tenant_id", tenantId)
         .eq("kind", "leave")
         .eq("status", "approved")
@@ -1314,6 +1320,8 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   for (const req of leaveData) {
     const code = req.leave_type_id ? (leaveTypes.get(req.leave_type_id)?.code ?? "unknown") : "unspecified"
     const reqDayTypeFor = (date: DateKey): DayType => dayTypeFor(req.employee_id, date)
+    const split = splitMinutesByDate(req.statutory_split)
+    const splitCode = split ? (leaveTypes.get(split.toLeaveTypeId)?.code ?? "unknown") : null
     for (const slice of sliceLeave(req, { tz, from, to, regularMinutes, shiftFor, dayTypeFor: reqDayTypeFor, defaultLunch })) {
       const key = `${req.employee_id}|${slice.date}`
       let dl = leaveByKey.get(key)
@@ -1322,7 +1330,9 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
         leaveByKey.set(key, dl)
       }
       dl.total += slice.minutes
-      dl.breakdown[code] = (dl.breakdown[code] ?? 0) + slice.minutes
+      const over = split ? takeSplitMinutes(split.minutes, slice.date, slice.minutes) : 0
+      if (over < slice.minutes) dl.breakdown[code] = (dl.breakdown[code] ?? 0) + slice.minutes - over
+      if (over > 0 && splitCode) dl.breakdown[splitCode] = (dl.breakdown[splitCode] ?? 0) + over
     }
     for (const { date, interval } of leaveIntervalsOf(req, { tz, from, to, shiftFor })) {
       const key = `${req.employee_id}|${date}`

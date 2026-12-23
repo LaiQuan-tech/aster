@@ -139,8 +139,6 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "POST", path: "/contracts/:id/switch-to-quotation", tier: "high", label: "合約書改報價單（作廢合約）" },
   // 薪資結算／執行、期間鎖定
   { method: "POST", path: "/payroll/run", tier: "high", label: "執行薪資計算（產生／覆寫薪資單）" },
-  // 2026-12-11 一鍵補齊法定假別：一次新增多個假別（含給薪比例，影響薪資）→ 最高風險，須老闆在畫面確認。
-  { method: "POST", path: "/leave-types/statutory-presets", tier: "high", label: "一鍵補齊法定假別（新增多個假別與給薪規則）" },
   { method: "POST", path: "/payslips/:id/finalize", tier: "high", label: "薪資單定案" },
   { method: "POST", path: "/payslips/:id/send", tier: "high", label: "寄送薪資單給員工" },
   { method: "POST", path: "/payslips/send-batch", tier: "high", label: "批次寄送薪資單" },
@@ -384,6 +382,34 @@ export function dangerOf(method: string, path: string, body?: unknown): Danger |
     return { label: "薪資／獎金／金流／規則相關的寫入", tier: "medium" }
   }
   return null
+}
+
+/** 只能本人在畫面上看過說明再按的確認（2026-12-24）：簽核人同意超過額度、員工同意把超過的部分改成事假扣薪。 */
+const PERSONAL_CONSENT_KEYS: ReadonlySet<string> = new Set(["overlimitconsent", "acknowledgestatutorysplit", "acknowledgedsplithours"])
+const PERSONAL_CONSENT_PATH = /^\/requests\/[^/]+\/confirm-statutory-split\/?$/i
+
+function hasConsentKey(value: unknown): boolean {
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) {
+    try {
+      return hasConsentKey(JSON.parse(value))
+    } catch {
+      return false
+    }
+  }
+  if (!value || typeof value !== "object") return false
+  return Object.entries(value).some(([k, v]) => PERSONAL_CONSENT_KEYS.has(k.toLowerCase()) || hasConsentKey(v))
+}
+
+/** AI 不能代替本人同意 → 回拒絕說明；可以執行 → null。不看旗標的值：帶了就拒絕。 */
+export function personalConsentBlock(path: string, body: unknown): string | null {
+  let plain = path
+  try {
+    plain = decodeURIComponent(path)
+  } catch {
+    /* 解不開的路徑照原樣比對 */
+  }
+  if (!PERSONAL_CONSENT_PATH.test(plain.replace(/\/{2,}/g, "/")) && !hasConsentKey(body)) return null
+  return "未執行：超過法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
 }
 
 /** list_endpoints 用：靜態 pattern 是不是危險（不看 body）。 */

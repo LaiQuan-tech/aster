@@ -2,17 +2,19 @@ import { actorIsInactive } from "../lib/actor-status.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
+import { BEREAVEMENT_RELATION_OPTIONS, isBereavementKind, statutoryEventLabel, statutoryLeaveKindOf, type BereavementRelation } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
-import { applyApprovalEffects } from "../services/ledger.js"
+import { applyApprovalEffects, debitUncappedLeave, type ApprovedRequest } from "../services/ledger.js"
 import { validateLeaveRequestHours } from "../services/leave-hours-validate.js"
 import {
   LEAVE_BALANCE_CHECK_FAILED,
   checkLeaveBalanceForApproval,
   checkLeaveBalanceForCreate,
   debitLeaveBalanceChecked,
+  undoCompDebit,
   type LeaveBalanceInsufficient,
 } from "../services/leave-balance-cap.js"
 import {
@@ -21,7 +23,8 @@ import {
   applyMenstrualOnFinalApproval,
   checkMenstrualForApproval,
   checkMenstrualForCreate,
-  leaveTypesHaveStatutoryKind,
+  leaveTypeColsWithKind,
+  leaveTypesHaveDisabledAt,
   reverseMenstrualSickMerge,
   type MenstrualViolation,
 } from "../services/menstrual-leave.js"
@@ -66,6 +69,32 @@ import {
   statutoryCapKindOf,
 } from "../services/statutory-leave-cap.js"
 import { loadFullDayHours } from "../services/full-day-hours.js"
+import {
+  LEAVE_TYPE_NOT_EFFECTIVE,
+  PERSONAL_OVER_LIMIT_CONSENT_REQUIRED,
+  SPLIT_EMPLOYEE_CONFIRM_REQUIRED,
+  STATUTORY_EVENT_REQUIRED,
+  STATUTORY_REVIEW_CONSENT_REQUIRED,
+  STATUTORY_SPLIT_CONFIRM_REQUIRED,
+  applyStatutorySplit,
+  confirmationOf,
+  estimateLeaveHourly,
+  markSplitAsked,
+  needsApproverConsent,
+  needsConfirm,
+  notEffectiveMessage,
+  planStatutoryLeave,
+  readSplitMeta,
+  reverseStatutorySplit,
+  splitConfirmed,
+  statutoryPlanMessage,
+  updateSplitMeta,
+  type SplitApplyResult,
+  type StatutoryPlan,
+} from "../services/statutory-leave-split.js"
+import { leaveRequestsHaveStatutorySplit, parseSplitMeta, type SplitConfirmation } from "../services/statutory-split-record.js"
+import { attachStatutoryInfo } from "../services/statutory-request-info.js"
+import { LeaveLockBusyError, withEmployeeLeaveLock } from "../services/leave-approval-lock.js"
 import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
 import { tripClaimWithdrawalNote, withdrawClaimsOfTrip, type TripClaimWithdrawal } from "../services/trip-claim-withdrawal.js"
 import { assertRequestOpen, closedPeriodsOfRequest, isRealDateKey } from "../services/period-lock.js"
@@ -105,6 +134,8 @@ const KINDS = ["leave", "ot", "fix_punch", "business_trip", "petty_cash", "wfh",
 
 // 與 services/ledger.ts PUNCH_TYPES 及 punch_records.type 同一組值。
 const PUNCH_SEGMENT_TYPES = ["in", "out", "break_in", "break_out", "outing_in", "outing_out"] as const
+
+const RELATION_VALUES = BEREAVEMENT_RELATION_OPTIONS.map((o) => o.value) as [BereavementRelation, ...BereavementRelation[]]
 
 const createSchema = z.object({
   kind: z.enum(KINDS),
@@ -159,6 +190,14 @@ const createSchema = z.object({
    */
   advanceRequested: z.number().nonnegative().optional(),
   remark: z.string().trim().max(250).optional(),
+  /** 請假事件日期（結婚登記、往生、預產／分娩）：同一天的婚／喪／產檢／陪產假算同一次額度（migration 0150）。 */
+  statutoryEventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDateKey, "statutoryEventDate must be a real calendar day").optional(),
+  /** 往生者與員工的關係（喪假必填；決定 8／6／3 日）。存在 statutory_split.relation。 */
+  bereavementRelation: z.enum(RELATION_VALUES).optional(),
+  /** 已看過「超過法定額度會拆成兩段／事假超過 14 日／期限已過」的說明、確認送出。 */
+  acknowledgeStatutorySplit: z.boolean().optional(),
+  /** 確認時畫面上顯示的拆分時數；跟現在算的不同 → 重新告知。 */
+  acknowledgedSplitHours: z.number().nonnegative().optional(),
   // ── 公務車預約（2026-11-05），僅 kind='vehicle_booking' 採用 ──────────
   vehicleId: z.string().uuid().optional(),
   passengers: z.number().int().min(1).max(60).optional(),
@@ -174,8 +213,22 @@ const createSchema = z.object({
   }
 })
 
+/** 員工確認待簽核的單怎麼拆（POST /requests/:id/confirm-statutory-split）。 */
+const confirmSplitSchema = z.object({
+  acknowledgeStatutorySplit: z.boolean().optional(),
+  acknowledgedSplitHours: z.number().nonnegative().optional(),
+})
+
+/** HR 補事件日期與關係（PATCH /requests/:id/statutory-event）。 */
+const statutoryEventSchema = z.object({
+  eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDateKey, "eventDate must be a real calendar day"),
+  relation: z.enum(RELATION_VALUES).optional(),
+})
+
 const decisionSchema = z.object({
   comment: z.string().trim().min(1).optional(),
+  /** 事假超過一年 14 日、或法定假期限已過／資料不全時，簽核人明確同意（services/statutory-leave-split.ts）。 */
+  overLimitConsent: z.boolean().optional(),
 })
 
 const querySchema = z.object({
@@ -196,6 +249,8 @@ const batchDecisionSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(100),
   action: z.enum(["approve", "reject"]),
   comment: z.string().trim().min(1).optional(),
+  /** 事假一年超過 14 日的主管同意；只在 ids 只有一張時有效（HR 代理簽核），多張要逐張看過才能同意。 */
+  overLimitConsent: z.boolean().optional(),
 })
 
 const changeApproverSchema = z.object({
@@ -227,7 +282,8 @@ function leaveRequestsHaveBeyondCap(): Promise<boolean> {
  * （schema-compat 探測，「沒有」只快取 60 秒，遷移套完不必重啟 API）。
  */
 async function requestCols(): Promise<string> {
-  return (await leaveRequestsHaveBeyondCap()) ? REQUEST_COLS_WITH_BEYOND_CAP : REQUEST_COLS
+  const base = (await leaveRequestsHaveBeyondCap()) ? REQUEST_COLS_WITH_BEYOND_CAP : REQUEST_COLS
+  return (await leaveRequestsHaveStatutorySplit()) ? `${base}, statutory_event_date, statutory_split` : base
 }
 
 /**
@@ -774,6 +830,7 @@ requestsRouter.post(
     let startAt = isVehicle ? new Date(parsed.data.startAt).toISOString() : parsed.data.startAt
     let endAt = isVehicle ? new Date(parsed.data.endAt).toISOString() : parsed.data.endAt
     let segments: FixPunchSegment[] | undefined = isVehicle ? undefined : parsed.data.segments
+    const statutoryEventDate = parsed.data.statutoryEventDate ?? null
 
     try {
       const self = await resolveSelf(tenantId, userId)
@@ -971,17 +1028,29 @@ requestsRouter.post(
       // 請假額度上限（2026-11-08，services/leave-balance-cap.ts）：有額度的假別（申請起日所屬餘額桶 entitled＋deferred > 0）
       // 本單＋同桶簽核中假單 > 剩餘 → 400 leave_balance_insufficient，不建單。沒有桶／entitled=0 的記帳桶（事假等）不擋。
       // 檢查本身失敗 → 503 leave_balance_check_failed（可重試），不默默放行。
+      let confirmed: SplitConfirmation | null = null
       if (kind === "leave" && leaveTypeId) {
         // 育嬰假以日計（2026-12-08，services/statutory-leave-cap.ts）：非整日 → 400 parental_leave_whole_days。
         // 假別讀不到只記 warn、不擋（前端同樣會擋；這是單位檢查，不是額度）。
+        let leaveType: CreateLeaveType | null = null
         try {
           const { data: lt, error: ltErr } = await supabaseAdmin
             .from("leave_types")
-            .select((await leaveTypesHaveStatutoryKind()) ? "code, name, statutory_kind" : "code, name")
+            .select(`${await leaveTypeColsWithKind("code, name")}${(await leaveTypesHaveDisabledAt()) ? ", disabled_at" : ""}`)
             .eq("tenant_id", tenantId)
             .eq("id", leaveTypeId)
             .maybeSingle()
           if (ltErr) throw new Error(ltErr.message)
+          leaveType = lt as unknown as CreateLeaveType | null
+          if (leaveType?.disabled_at) {
+            res.status(400).json({ error: "leave_type_disabled", message: `「${leaveType.name ?? ""}」已停用，請改選其他假別` })
+            return
+          }
+          const notYet = lt ? notEffectiveMessage(lt as { code?: string | null; name?: string | null }, localDateKey(startAt, await getTenantTimezone(tenantId))) : null
+          if (notYet) {
+            res.status(400).json({ error: LEAVE_TYPE_NOT_EFFECTIVE, message: notYet })
+            return
+          }
           if (lt && statutoryCapKindOf(lt as { code?: string | null; name?: string | null; statutory_kind?: string | null }) === "parental") {
             // 整天＝班別整天工時（與 ESS 表單同一來源），取不到班別才用每日工時（services/full-day-hours.ts）。
             const fullDay = await loadFullDayHours(tenantId)
@@ -992,6 +1061,15 @@ requestsRouter.post(
           }
         } catch (ltErr) {
           logger.warn({ err: ltErr, tenantId, employeeId: self.id }, "POST /requests: parental whole-day check skipped")
+        }
+        // 喪假：往生日期與關係必填——沒有就無法判斷是不是同一次喪事、可請幾日（2026-12-24 驗收）。
+        if (
+          isBereavementKind(statutoryLeaveKindOf(leaveType)) &&
+          (!statutoryEventDate || !parsed.data.bereavementRelation) &&
+          (await leaveRequestsHaveStatutorySplit())
+        ) {
+          res.status(400).json({ error: STATUTORY_EVENT_REQUIRED, message: "請填往生日期與往生者跟你的關係，系統依此判斷可請日數（8／6／3 日）" })
+          return
         }
         let insufficient: LeaveBalanceInsufficient | null = null
         try {
@@ -1017,6 +1095,34 @@ requestsRouter.post(
         }
         if (menstrual) {
           res.status(400).json(menstrual)
+          return
+        }
+        // 超過法定額度（2026-12-24，services/statutory-leave-split.ts）：家庭照顧、婚、喪、產檢、陪產超過的部分改以事假計，
+        // 事假一年超過 14 日、請假期限已過要簽核人同意 → 先告訴員工怎麼拆、扣多少；確認後才建單，確認的內容存在單上。
+        try {
+          const plan = await planStatutoryLeave(
+            {
+              tenantId,
+              employeeId: self.id,
+              leaveTypeId,
+              startAt,
+              endAt,
+              hours: hours ?? null,
+              segments: segments ?? null,
+              eventDate: statutoryEventDate,
+              relation: parsed.data.bereavementRelation,
+            },
+            { statuses: ["approved", "pending"] },
+          )
+          if (needsConfirm(plan) && !acknowledges(plan, parsed.data)) {
+            const hourly = await estimateLeaveHourly(tenantId, self.id, localDateKey(startAt, await getTenantTimezone(tenantId)).slice(0, 7))
+            res.status(409).json(splitPromptBody(plan, hourly))
+            return
+          }
+          confirmed = plan ? confirmationOf(plan, self.id) : null
+        } catch (planErr) {
+          logger.warn({ err: planErr, tenantId, employeeId: self.id }, "POST /requests: statutory split check failed")
+          res.status(503).json({ error: LEAVE_BALANCE_CHECK_FAILED })
           return
         }
       }
@@ -1069,6 +1175,14 @@ requestsRouter.post(
               : null,
           remark: remark ?? null,
           segments: segments ?? null,
+          ...(kind === "leave" && (await leaveRequestsHaveStatutorySplit())
+            ? {
+                ...(statutoryEventDate ? { statutory_event_date: statutoryEventDate } : {}),
+                ...(confirmed || parsed.data.bereavementRelation
+                  ? { statutory_split: { ...(parsed.data.bereavementRelation ? { relation: parsed.data.bereavementRelation } : {}), ...(confirmed ? { confirmed } : {}) } }
+                  : {}),
+              }
+            : {}),
           status: "pending",
           current_step: 1,
           ...(hasBeyondCapCols && beyondCap
@@ -1199,6 +1313,182 @@ requestsRouter.post(
   },
 )
 
+type CreateLeaveType = { code?: string | null; name?: string | null; statutory_kind?: string | null; disabled_at?: string | null }
+
+/** 員工看過並確認了「現在算出來的」拆法：帶確認旗標，且畫面上的時數（有帶的話）與現在相同。 */
+function acknowledges(plan: StatutoryPlan, body: { acknowledgeStatutorySplit?: boolean; acknowledgedSplitHours?: number }): boolean {
+  if (!body.acknowledgeStatutorySplit) return false
+  return body.acknowledgedSplitHours === undefined || Math.abs(body.acknowledgedSplitHours - (plan.split?.hours ?? 0)) < 0.01
+}
+
+function splitPromptBody(plan: StatutoryPlan, hourly: number | null) {
+  return {
+    error: STATUTORY_SPLIT_CONFIRM_REQUIRED,
+    message: statutoryPlanMessage(plan, hourly),
+    split: plan.split,
+    personalOver: plan.personalOver,
+    notices: plan.notices,
+  }
+}
+
+/**
+ * POST /requests/:id/confirm-statutory-split — 申請人確認自己待簽核的單超過法定額度要怎麼拆（2026-12-24）。
+ * 不帶 acknowledgeStatutorySplit → 409 回說明（含約扣多少）；帶了且內容沒變 → 記在單上，之後核准才會照這個拆。
+ * 以「已核准的其他假單」計算，與核准時同一個基準。
+ */
+requestsRouter.post(
+  "/requests/:id/confirm-statutory-split",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    const parsed = confirmSplitSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const self = await resolveSelf(tenantId, userId)
+      const requestId = req.params.id as string
+      const { data, error } = (await leaveRequestsHaveStatutorySplit())
+        ? await supabaseAdmin
+            .from("leave_requests")
+            .select(`${DECIDE_COLS}, statutory_event_date, statutory_split`)
+            .eq("tenant_id", tenantId)
+            .eq("id", requestId)
+            .is("deleted_at", null)
+            .maybeSingle()
+        : { data: null, error: null }
+      if (error) throw new Error(`confirm statutory split (load): ${error.message}`)
+      const lr = data as unknown as DecideRow | null
+      // 不是本人的單 → 當作不存在（HR 也不能代為確認）。
+      if (!lr || !self || lr.employee_id !== self.id || lr.kind !== "leave" || !lr.leave_type_id) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      if (lr.status !== "pending") {
+        res.status(409).json({ error: "not_pending" })
+        return
+      }
+      const plan = await planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })
+      if (!plan?.split) {
+        res.status(200).json({ confirmed: true, splitHours: 0 })
+        return
+      }
+      if (!acknowledges(plan, parsed.data)) {
+        const hourly = await estimateLeaveHourly(tenantId, self.id, localDateKey(lr.start_at, await getTenantTimezone(tenantId)).slice(0, 7))
+        res.status(409).json(splitPromptBody(plan, hourly))
+        return
+      }
+      await updateSplitMeta(tenantId, requestId, { confirmed: confirmationOf(plan, self.id)! })
+      await writeAuditLog({
+        tenantId,
+        tableName: "leave_requests",
+        recordId: requestId,
+        action: "UPDATE",
+        actorEmpId: self.id,
+        context: `員工確認拆分：${plan.split.hours} 小時改以「${plan.split.personalName}」計`,
+        oldRow: null,
+        newRow: { splitHours: plan.split.hours, entries: plan.split.entries },
+      })
+      res.status(200).json({ confirmed: true, splitHours: plan.split.hours })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/**
+ * PATCH /requests/:id/statutory-event — HR 補上（或更正）婚／喪／產檢／陪產假的事件日期與往生者關係。
+ * 給以前沒填的舊單用；只改這兩項資料、留稽核，不重算已核准的單，之後的單會依它判斷是不是同一次事件。
+ */
+requestsRouter.patch(
+  "/requests/:id/statutory-event",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const userId = req.auth?.userId
+    if (!userId) {
+      res.status(401).json({ error: "unauthorized" })
+      return
+    }
+    const parsed = statutoryEventSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const self = await resolveSelf(tenantId, userId)
+      if (!self || !isHrRole(self.role)) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      if (!(await leaveRequestsHaveStatutorySplit())) {
+        res.status(409).json({ error: "statutory_event_unavailable", message: "資料庫尚未更新，暫時不能補事件日期" })
+        return
+      }
+      const requestId = req.params.id as string
+      const { data, error } = await supabaseAdmin
+        .from("leave_requests")
+        .select("id, employee_id, kind, leave_type_id, statutory_event_date, statutory_split")
+        .eq("tenant_id", tenantId)
+        .eq("id", requestId)
+        .is("deleted_at", null)
+        .maybeSingle()
+      if (error) throw new Error(`statutory event (load): ${error.message}`)
+      const lr = data as { employee_id: string; kind: string; leave_type_id: string | null; statutory_event_date: string | null; statutory_split: unknown } | null
+      if (!lr || lr.kind !== "leave" || !lr.leave_type_id) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const { data: lt, error: ltErr } = await supabaseAdmin
+        .from("leave_types")
+        .select(await leaveTypeColsWithKind("id, code, name"))
+        .eq("tenant_id", tenantId)
+        .eq("id", lr.leave_type_id)
+        .maybeSingle()
+      if (ltErr) throw new Error(`statutory event (leave type): ${ltErr.message}`)
+      const typeKind = statutoryLeaveKindOf(lt as unknown as CreateLeaveType | null)
+      if (!statutoryEventLabel(typeKind)) {
+        res.status(400).json({ error: "statutory_event_not_applicable", message: "這種假別不需要事件日期" })
+        return
+      }
+      if (isBereavementKind(typeKind) && !parsed.data.relation) {
+        res.status(400).json({ error: STATUTORY_EVENT_REQUIRED, message: "喪假請一併選擇往生者與員工的關係" })
+        return
+      }
+      await withEmployeeLeaveLock(tenantId, lr.employee_id, async () => {
+        const { error: upErr } = await supabaseAdmin
+          .from("leave_requests")
+          .update({ statutory_event_date: parsed.data.eventDate })
+          .eq("tenant_id", tenantId)
+          .eq("id", requestId)
+        if (upErr) throw new Error(`statutory event (update): ${upErr.message}`)
+        if (isBereavementKind(typeKind)) await updateSplitMeta(tenantId, requestId, { relation: parsed.data.relation })
+      })
+      await writeAuditLog({
+        tenantId,
+        tableName: "leave_requests",
+        recordId: requestId,
+        action: "UPDATE",
+        actorEmpId: self.id,
+        context: "HR 補登法定假事件資料（不重算已核准的假單）",
+        oldRow: { statutory_event_date: lr.statutory_event_date, relation: parseSplitMeta(lr.statutory_split).relation ?? null },
+        newRow: { statutory_event_date: parsed.data.eventDate, relation: parsed.data.relation ?? null },
+      })
+      res.status(200).json({ id: requestId })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
 /**
  * GET /requests/fix-punch-context?date=YYYY-MM-DD — 補卡表單要的規則（2026-12-10，本人）：
  * `{ date, today, inTimeSource, outDefault, outDefaultSource }`（services/fix-punch-policy.ts）。
@@ -1299,7 +1589,7 @@ requestsRouter.get(
           next(new Error(`GET /requests (mine): ${error.message}`))
           return
         }
-        res.status(200).json({ requests: await enrichRequestRows(tenantId, asRequestRows(data)) })
+        res.status(200).json({ requests: await attachStatutoryInfo(tenantId, await enrichRequestRows(tenantId, asRequestRows(data))) })
         return
       }
 
@@ -1335,7 +1625,9 @@ requestsRouter.get(
           return
         }
         // 簽核中的請假單附剩餘假摘要（leaveBalance；後台簽核表格用，批次查詢）。
-        res.status(200).json({ requests: await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, asRequestRows(data))) })
+        res.status(200).json({
+          requests: await attachStatutoryInfo(tenantId, await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, asRequestRows(data)), { hr: true })),
+        })
         return
       }
 
@@ -1428,7 +1720,10 @@ requestsRouter.get(
 
       // 輪到我簽的請假單附剩餘假摘要（自己的單不附：自己的餘額走 GET /leave-balances 與 ESS 分頁守門）。
       res.status(200).json({
-        requests: await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, visible), (r) => r.employee_id !== selfId),
+        requests: await attachStatutoryInfo(
+          tenantId,
+          await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, visible), { only: (r) => r.employee_id !== selfId, hr: false }),
+        ),
       })
     } catch (err) {
       next(err)
@@ -1551,7 +1846,12 @@ requestsRouter.get(
       // 現行關卡候選與姓名）；current_approver_emp_id＝該關 approver_emp_id（第一候選），
       // 「輪到我」請看 current_candidate_emp_ids 是否含自己。
       // 請假單附剩餘假摘要 leaveBalance（看得到這列＝簽核人，不另開餘額權限；批次查詢，不隨列數 N+1）。
-      res.status(200).json({ requests: await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, mine)) })
+      res.status(200).json({
+        requests: await attachStatutoryInfo(
+          tenantId,
+          await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, mine), { hr: isHrRole(self.role) }),
+        ),
+      })
     } catch (err) {
       next(err)
     }
@@ -1599,6 +1899,12 @@ const DECISION_ERROR_STATUS: Record<string, number> = {
   // 生理假（2026-11-17）：每月 1 日上限、超過全年 3 日併入病假而病假剩餘不足（回應帶 message 與數字）。
   [MENSTRUAL_MONTHLY_CAP]: 409,
   [MENSTRUAL_EXCEEDS_SICK_BALANCE]: 409,
+  // 事假（含家庭照顧假）一年超過 14 日：主管要明確同意（overLimitConsent）才能核准（2026-12-24）。
+  [PERSONAL_OVER_LIMIT_CONSENT_REQUIRED]: 409,
+  // 法定假期限已過、或事件資料不全：簽核人看過再決定（同樣帶 overLimitConsent）。
+  [STATUTORY_REVIEW_CONSENT_REQUIRED]: 409,
+  // 要拆成事假的部分員工還沒確認、或與確認的不同：請員工到「我的申請」確認後再核准。
+  [SPLIT_EMPLOYEE_CONFIRM_REQUIRED]: 409,
 }
 
 /** 決策錯誤的中文說明（回應的 message；前端也有同一句對照）。 */
@@ -1639,6 +1945,7 @@ async function decide(
       actor: self,
       comment: parsed.data.comment,
       allowHrOverride: true,
+      overLimitConsent: parsed.data.overLimitConsent === true,
     })
     if (!outcome.ok) {
       const status = DECISION_ERROR_STATUS[outcome.error]
@@ -1804,6 +2111,8 @@ interface DecideRow {
   reason: string | null
   beyond_cap?: boolean | null
   beyond_cap_detail?: unknown
+  statutory_event_date?: string | null
+  statutory_split?: unknown
 }
 
 /**
@@ -1876,20 +2185,98 @@ async function earlierSignersOf(tenantId: string, requestId: string, stepOrder: 
   return out
 }
 
-async function decideOneRequest(params: {
+/** 假單 → 法定額度檢查的輸入。 */
+function splitTargetOf(tenantId: string, lr: DecideRow) {
+  return {
+    tenantId,
+    employeeId: lr.employee_id,
+    leaveTypeId: lr.leave_type_id as string,
+    startAt: lr.start_at,
+    endAt: lr.end_at,
+    hours: lr.hours,
+    segments: lr.segments,
+    eventDate: lr.statutory_event_date?.slice(0, 10) ?? null,
+    relation: parseSplitMeta(lr.statutory_split).relation ?? null,
+    requestId: lr.id,
+  }
+}
+
+interface DecideParams {
   action: "approve" | "reject"
   tenantId: string
   requestId: string
   actor: DecisionActor
   comment?: string
   allowHrOverride?: boolean
-}): Promise<DecisionOutcome> {
-  const { action, tenantId, requestId, actor, comment, allowHrOverride = false } = params
+  /** 事假超過 14 日、法定假期限已過等，簽核人明確同意。批次簽核不帶 → 這種單逐張回錯誤。 */
+  overLimitConsent?: boolean
+}
+
+/** 核准請假單：同一位員工一次只處理一張（14 日同意、拆段、扣額度都在鎖內判斷，同時核准繞不過）。其他情況直接執行。 */
+async function decideOneRequest(params: DecideParams): Promise<DecisionOutcome> {
+  const { action, tenantId, requestId } = params
+  if (action !== "approve") return decideUnlocked(params)
+  const { data, error } = await supabaseAdmin
+    .from("leave_requests")
+    .select("id, employee_id, kind, status")
+    .eq("tenant_id", tenantId)
+    .is("deleted_at", null)
+    .eq("id", requestId)
+    .maybeSingle()
+  if (error) return { ok: false, id: requestId, error: error.message }
+  const row = data as { employee_id: string; kind: string; status: string } | null
+  if (row?.kind !== "leave" || row.status !== "pending") return decideUnlocked(params)
+  try {
+    return await withEmployeeLeaveLock(tenantId, row.employee_id, () => decideUnlocked(params))
+  } catch (err) {
+    if (!(err instanceof LeaveLockBusyError)) throw err
+    logger.warn({ tenantId, requestId }, "decideOneRequest: another leave of the same employee is being approved")
+    return { ok: false, id: requestId, error: LEAVE_BALANCE_CHECK_FAILED }
+  }
+}
+
+/** 簽核前與最終核准寫入後共用：員工確認過拆法了嗎、簽核人同意了嗎。可以核准 → null。 */
+function statutoryGate(plan: StatutoryPlan | null, confirmedByEmployee: boolean, consent: boolean, requestId: string): Extract<DecisionOutcome, { ok: false }> | null {
+  if (!plan) return null
+  if (!confirmedByEmployee) {
+    return {
+      ok: false,
+      id: requestId,
+      error: SPLIT_EMPLOYEE_CONFIRM_REQUIRED,
+      message: `${statutoryPlanMessage({ ...plan, personalOver: null, notices: [] })}員工還沒確認這個拆法（或跟之前確認的不同），已通知員工到「我的申請」確認，確認後再核准。`,
+    }
+  }
+  if (needsApproverConsent(plan) && !consent) {
+    return { ok: false, id: requestId, error: plan.personalOver ? PERSONAL_OVER_LIMIT_CONSENT_REQUIRED : STATUTORY_REVIEW_CONSENT_REQUIRED, message: statutoryPlanMessage(plan) }
+  }
+  return null
+}
+
+/** 請員工確認拆法（只發站內；同樣內容只發一次）。失敗只記 log。 */
+async function askEmployeeToConfirm(tenantId: string, lr: DecideRow, plan: StatutoryPlan): Promise<void> {
+  try {
+    if (!(await markSplitAsked(tenantId, lr.id, plan))) return
+    await enqueue({
+      tenantId,
+      employeeIds: [lr.employee_id],
+      type: "approval",
+      title: "請確認請假單的拆分",
+      body: `${statutoryPlanMessage({ ...plan, personalOver: null, notices: [] })}請到「我的申請」確認，確認後主管才能核准。`,
+      payload: { requestId: lr.id, kind: "leave", event: "split_confirm", channels: [] },
+    })
+  } catch (err) {
+    logger.warn({ err, tenantId, requestId: lr.id }, "ask employee to confirm split failed")
+  }
+}
+
+async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
+  const { action, tenantId, requestId, actor, comment, allowHrOverride = false, overLimitConsent = false } = params
 
   // beyond_cap／beyond_cap_detail（migration 0050）只在欄位存在時一起讀：最終核准時要拿舊值重算。
   // select 字串是動態的（supabase-js 只會從字面值推列型別）→ 讀回來自己標成 DecideRow。
   const hasBeyondCapCols = await leaveRequestsHaveBeyondCap()
-  const decideCols: string = hasBeyondCapCols ? DECIDE_COLS_WITH_BEYOND_CAP : DECIDE_COLS
+  const hasSplitCols = await leaveRequestsHaveStatutorySplit()
+  const decideCols: string = `${hasBeyondCapCols ? DECIDE_COLS_WITH_BEYOND_CAP : DECIDE_COLS}${hasSplitCols ? ", statutory_event_date, statutory_split" : ""}`
   const { data: lrRow, error: lrErr } = await supabaseAdmin
     .from("leave_requests")
     .select(decideCols)
@@ -1998,11 +2385,28 @@ async function decideOneRequest(params: {
   }
   // 請假額度上限（2026-11-08）：有額度的假別每一關核准前都檢查「本單 > 剩餘」→ 409 leave_balance_insufficient，關卡不寫入。
   // 駁回不受限。最終核准另在寫入 approved 後以樂觀鎖「檢查＋扣」（見下），擋住併發核准。
+  let overLimitNote: string | null = null
   if (action === "approve" && lr.kind === "leave" && lr.leave_type_id) {
     const balOutcome = await leaveBalanceOutcome(tenantId, lr, requestId)
     if (balOutcome) return balOutcome
     const menstrualOutcome = await menstrualLeaveOutcome(tenantId, lr, requestId)
     if (menstrualOutcome) return menstrualOutcome
+    // 拆段要員工確認過；事假超過 14 日、期限已過、資料不全要簽核人明確同意（2026-12-24）。最終核准寫入後另有重查。
+    try {
+      const plan = await planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })
+      const blocked = statutoryGate(plan, splitConfirmed(plan, parseSplitMeta(lr.statutory_split)), overLimitConsent, requestId)
+      if (blocked) {
+        if (blocked.error === SPLIT_EMPLOYEE_CONFIRM_REQUIRED) await askEmployeeToConfirm(tenantId, lr, plan!)
+        return blocked
+      }
+      if (plan && needsApproverConsent(plan)) {
+        const what = [plan.personalOver ? `事假超過 14 日（${plan.personalOver.hours} 小時）` : null, ...plan.notices].filter(Boolean).join("；")
+        overLimitNote = !isCandidate && canOverride ? `${what}——由 HR 代主管同意` : `${what}——簽核人明確同意`
+      }
+    } catch (err) {
+      logger.warn({ err, tenantId, requestId }, "decideOneRequest: statutory leave check failed")
+      return { ok: false, id: requestId, error: LEAVE_BALANCE_CHECK_FAILED }
+    }
   }
   // 候選之一（含 platform_admin 簽老闆關）簽核 → approver_emp_id 改寫成實際簽的人（HR 代簽不改寫，見 markStep）。
   const takeOver = isCandidate && step.approver_emp_id !== actor.id
@@ -2016,6 +2420,7 @@ async function decideOneRequest(params: {
     : bossStepHrFallback && !isCandidate
       ? "，無可用老闆／平台管理員，HR 代簽"
       : `${takeOver ? "，候選代簽" : ""}${!isCandidate && canOverride ? "，HR 代簽" : ""}`
+  const consentNote = overLimitNote ? `；${overLimitNote}` : ""
 
   // 通知內文（申請人／假別）與「附件必要」檢查共用的上下文。
   let ctx: RequestContext
@@ -2138,7 +2543,7 @@ async function decideOneRequest(params: {
       recordId: requestId,
       action: "UPDATE",
       actorEmpId: actor.id,
-      context: `核准並推進到第 ${nextStep} 關（共 ${currentStep + laterSteps.length} 關${actedNote}）`,
+      context: `核准並推進到第 ${nextStep} 關（共 ${currentStep + laterSteps.length} 關${actedNote}）${consentNote}`,
       oldRow: { status: "pending", current_step: currentStep },
       newRow: {
         status: "pending",
@@ -2226,6 +2631,7 @@ async function decideOneRequest(params: {
   // 請假額度上限（2026-11-08）：有額度的假別在這裡「檢查＋扣」一次完成（樂觀鎖 CAS，services/leave-balance-cap.ts）。
   // 兩張同時最終核准只會有一張扣得到；不足（或檢查失敗）→ 本張退回 pending、本關回 pending，回 409（503），不做任何核准副作用。
   let leaveAlreadyDebited = false
+  let splitApplied: Extract<SplitApplyResult, { status: "ok" }> | null = null
   if (lr.kind === "leave" && lr.leave_type_id) {
     let failure: Extract<DecisionOutcome, { ok: false }> | null = null
     // 生理假（2026-11-17）：月上限重查（已核准＋簽核中＋本單）＋超過全年 3 日的部分記到病假桶（病假有額度時樂觀鎖檢查＋扣）。
@@ -2248,6 +2654,22 @@ async function decideOneRequest(params: {
       logger.warn({ err, tenantId, requestId }, "decideOneRequest: menstrual leave final check failed")
       failure = { ok: false, id: requestId, error: LEAVE_BALANCE_CHECK_FAILED }
     }
+    // 超過法定額度的部分改以事假計（2026-12-24，services/statutory-leave-split.ts）：以已核准的其他假單重算、寫在單上、事假桶記帳。
+    if (!failure) {
+      try {
+        const split = await applyStatutorySplit(splitTargetOf(tenantId, lr))
+        if (split.status === "ok") splitApplied = split
+        if (split.status === "insufficient") failure = { ok: false, id: requestId, error: split.info.error, balance: split.info }
+        else {
+          // 寫入後重查：剛好有別張同時核准（鎖的表還沒套用時）→ 沒確認或沒同意的一樣退回。
+          failure = statutoryGate(split.plan, split.status !== "unconfirmed", overLimitConsent, requestId)
+          if (split.status === "unconfirmed") await askEmployeeToConfirm(tenantId, lr, split.plan)
+        }
+      } catch (err) {
+        logger.warn({ err, tenantId, requestId }, "decideOneRequest: statutory split failed")
+        failure = { ok: false, id: requestId, error: LEAVE_BALANCE_CHECK_FAILED }
+      }
+    }
     if (!failure) {
       try {
         const debit = await debitLeaveBalanceChecked({
@@ -2259,15 +2681,34 @@ async function decideOneRequest(params: {
           hours: lr.hours,
           requestId,
         })
-        // 補休帳扣的是另一本帳：leave_balances 的記帳桶照舊由 applyApprovalEffects 累加（既有行為、畫面不變）。
-        if (debit.status === "debited" && debit.ledger === "balance") leaveAlreadyDebited = true
-        else if (debit.status === "insufficient") failure = { ok: false, id: requestId, error: debit.info.error, balance: debit.info }
+        // 補休帳扣的是另一本帳：leave_balances 的記帳桶照舊累加（畫面的「已請」）。
+        if (debit.status === "insufficient") failure = { ok: false, id: requestId, error: debit.info.error, balance: debit.info }
+        else if (!(debit.status === "debited" && debit.ledger === "balance")) {
+          // 不限額假別（與補休的「已請」）：寫不進去就不算核准成功，跟額度不足一樣退回。
+          try {
+            await debitUncappedLeave(supabaseAdmin, tenantId, lr as unknown as ApprovedRequest, splitApplied?.record.entries)
+          } catch (err) {
+            if (debit.status === "debited" && debit.ledger === "comp" && debit.compRowId) {
+              const target = { tenantId, employeeId: lr.employee_id, leaveTypeId: lr.leave_type_id, startAt: lr.start_at, requestId }
+              await undoCompDebit(target, debit.compRowId, debit.hours)
+            }
+            throw err
+          }
+        }
+        if (!failure) leaveAlreadyDebited = true
       } catch (err) {
         logger.warn({ err, tenantId, requestId }, "decideOneRequest: leave balance checked debit failed")
         failure = { ok: false, id: requestId, error: LEAVE_BALANCE_CHECK_FAILED }
       }
     }
     if (failure) {
+      if (splitApplied) {
+        try {
+          await reverseStatutorySplit(tenantId, requestId)
+        } catch (err) {
+          logger.error({ err, tenantId, requestId }, "decideOneRequest: statutory split reverse failed — 紀錄保留在單上，再核准時會先沖回")
+        }
+      }
       // 生理假這次併入病假的時數**先沖回、再退回待簽核**（2026-11-17 複驗）：沖回期間本單仍是 approved，
       // 別的簽核人不可能趁空窗再核准（核准要求 pending）→ 紀錄與病假桶不會不一致。
       // 沖回失敗不擋退回：紀錄已寫回單上（已沖回的標 reversed），再核准時只補回那幾筆。
@@ -2304,6 +2745,13 @@ async function decideOneRequest(params: {
             logger.error({ err, tenantId, requestId }, "decideOneRequest: menstrual merge restore failed after revert failure — 病假桶需人工補記")
           }
         }
+        if (splitApplied) {
+          try {
+            await applyStatutorySplit(splitTargetOf(tenantId, lr))
+          } catch (err) {
+            logger.error({ err, tenantId, requestId }, "decideOneRequest: statutory split restore failed after revert failure — 事假桶需人工補記")
+          }
+        }
         await writeAuditLog({
           tenantId,
           tableName: "leave_requests",
@@ -2337,7 +2785,7 @@ async function decideOneRequest(params: {
     recordId: requestId,
     action: "UPDATE",
     actorEmpId: actor.id,
-    context: `最終核准（第 ${currentStep} 關${actedNote}）`,
+    context: `最終核准（第 ${currentStep} 關${actedNote}）${consentNote}`,
     oldRow: { status: "pending", current_step: currentStep },
     newRow: {
       status: "approved",
@@ -2349,6 +2797,8 @@ async function decideOneRequest(params: {
       takeOver,
       hrOverride: !isCandidate && canOverride,
       bossByPlatformAdmin,
+      ...(splitApplied ? { statutorySplit: splitApplied.record } : {}),
+      ...(overLimitNote ? { overLimitConsent: true, consentByHrForManager: !isCandidate && canOverride } : {}),
     },
   })
 
@@ -2401,7 +2851,7 @@ async function decideOneRequest(params: {
     step: currentStep,
     actedByEmpId: actor.id,
     comment,
-    extraNote: beyondCapNote(approvalBeyondCap, "approved"),
+    extraNote: splitApplied ? statutoryPlanMessage({ ...splitApplied.plan, personalOver: null, notices: [] }) : beyondCapNote(approvalBeyondCap, "approved"),
     beyondCap: approvalBeyondCap,
   })
   return { ok: true, id: requestId, status: "approved", currentStep, notified }
@@ -2466,6 +2916,7 @@ async function releaseMenstrualMergeOnExit(tenantId: string, requestId: string, 
   if (kind !== "leave") return
   try {
     await reverseMenstrualSickMerge(tenantId, requestId)
+    await reverseStatutorySplit(tenantId, requestId)
   } catch (err) {
     logger.error({ err, tenantId, requestId, via }, "menstrual merge reverse on exit failed — 紀錄保留在單上，未沖回的病假時數需人工處理")
   }
@@ -2601,6 +3052,7 @@ requestsRouter.post(
               actor: self,
               comment: parsed.data.comment,
               allowHrOverride: true,
+              overLimitConsent: ids.length === 1 && parsed.data.overLimitConsent === true,
             }),
           )
         } catch (err) {

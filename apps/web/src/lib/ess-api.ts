@@ -288,6 +288,8 @@ export interface LeaveRequest {
   /* ── 月加班上限（M1，2026-09-23）：kind=ot 送單時累計超過上限即標記「超過月上限，另行給付」 ── */
   beyond_cap?: boolean;
   beyond_cap_detail?: BeyondCapDetail | null;
+  /** 法定假：事件日期、會不會拆成事假、員工確認了沒（請假單才有）。 */
+  statutory_info?: import("./statutory-request-info").StatutoryRequestInfo | null;
 }
 
 /**
@@ -319,8 +321,8 @@ export interface LeaveType {
   paid: boolean;
   /** 核准前是否須附憑證（例如病假須附診所收據）。舊版 API 沒有這個欄位，讀取要 optional。 */
   requiresAttachment?: boolean;
-  /** 法定假別語意（2026-11-17）：menstrual＝生理假、sick＝病假、null＝一般；舊 API 缺席。 */
-  statutoryKind?: "sick" | "menstrual" | null;
+  /** HR 指定的法定假別種類；null＝沒指定（只認內建代碼與精確名稱）；舊 API 缺席。 */
+  statutoryKind?: import("@hr/rules").StatutoryLeaveKind | null;
   created_at: string;
 }
 
@@ -346,6 +348,14 @@ export interface LeaveSegment {
 export interface CreateRequestBody {
   kind: RequestKind;
   leaveTypeId?: string;
+  /** 婚假、喪假、產檢假、陪產假的事件日期 YYYY-MM-DD（同一天算同一次事件）。 */
+  statutoryEventDate?: string;
+  /** 往生者與員工的關係（喪假必填；@hr/rules BEREAVEMENT_RELATION_OPTIONS）。 */
+  bereavementRelation?: string;
+  /** 員工已看過「超過法定額度怎麼拆、扣多少」並確認。 */
+  acknowledgeStatutorySplit?: boolean;
+  /** 確認時畫面上顯示的拆分時數；跟 API 現在算的不同會再回一次說明。 */
+  acknowledgedSplitHours?: number;
   startAt: string;
   endAt: string;
   hours?: number;
@@ -721,10 +731,19 @@ export function getPendingApprovals() {
   return apiFetch<{ requests: PendingApproval[] }>("/requests/pending-approvals");
 }
 
-export function approveRequest(id: string, comment?: string) {
+/** 申請人確認待簽核的單怎麼拆；不帶 splitHours → API 回 409 附說明（statutory_split_confirm_required），不會寫入。 */
+export function confirmStatutorySplit(id: string, splitHours?: number) {
+  return apiFetch<{ confirmed: true; splitHours: number }>(`/requests/${id}/confirm-statutory-split`, {
+    method: "POST",
+    body: JSON.stringify(splitHours === undefined ? {} : { acknowledgeStatutorySplit: true, acknowledgedSplitHours: splitHours }),
+  });
+}
+
+/** overLimitConsent：事假一年超過 14 日、或法定假期限／資料要確認時，簽核人的明確同意（沒帶會回 409）。 */
+export function approveRequest(id: string, comment?: string, overLimitConsent = false) {
   return apiFetch<{ status: RequestStatus; currentStep: number }>(`/requests/${id}/approve`, {
     method: "POST",
-    body: JSON.stringify(comment ? { comment } : {}),
+    body: JSON.stringify({ ...(comment ? { comment } : {}), ...(overLimitConsent ? { overLimitConsent } : {}) }),
   });
 }
 

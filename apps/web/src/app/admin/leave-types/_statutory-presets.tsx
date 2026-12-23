@@ -1,157 +1,162 @@
 "use client";
 
 /**
- * 「一鍵補齊法定假別」（2026-12-11）：按鈕 → 讀預覽（GET /leave-types/statutory-presets）→ 列出將新增的假別、
- * 已存在的假別、既有假別扣薪比例與法定不符的提醒 → 業主按「確認新增」才 POST 寫入。
- * 已存在的 code／名稱一律不覆寫；可重按（只補缺的）。
+ * 法定假別（2026-12-24）：假別由系統自動建立、給薪依請假日期套用當時法規，這裡只列出目前的規則、
+ * 對應到哪個公司假別、即將生效的變更，以及查不到明文、以保守方式處理的項目。
+ * 名稱只是相近的公司假別不會自動套法定，列出來由 HR 按「指定」。
  */
 
-import { useState } from "react";
-import { Button, ErrorText, PrimaryButton } from "@/components/admin-ui";
+import { useEffect, useState } from "react";
+import { STATUTORY_LEAVES, statutoryLeaveDef } from "@hr/rules";
+import { ErrorText } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
-import {
-  applyStatutoryLeavePresets,
-  getStatutoryLeavePresets,
-  type DeductRateIssue,
-  type StatutoryPresetItem,
-} from "@/lib/admin-api";
+import { getStatutoryLeavePresets, updateLeaveType, type StatutoryPresetItem, type StatutoryPresets } from "@/lib/admin-api";
 import { friendlyError } from "@/lib/attendance-sheets-api";
 
-/** API 錯誤轉中文（friendlyError 對照表；認不出來的英文代碼一律用中文 fallback，不把代碼丟給業主）。 */
-function presetErrorText(err: unknown, fallback: string): string {
-  const text = friendlyError(err, fallback);
-  return /[\u4e00-\u9fff]/.test(text) ? text : fallback;
+const HAS_CJK = /[\u4e00-\u9fff]/;
+
+/** 400 deduct_rate_below_statutory → API 附的中文說明；其他錯誤 → null。 */
+export function deductRateErrorText(err: unknown): string | null {
+  const e = err as { code?: string; body?: { message?: unknown } | null } | null;
+  if (e?.code !== "deduct_rate_below_statutory") return null;
+  return typeof e.body?.message === "string" ? e.body.message : "扣薪比例不能比法定扣得多";
 }
 
 const payText = (rate: number) => (rate <= 0 ? "全薪" : rate >= 1 ? "不給薪" : rate === 0.5 ? "半薪" : `扣 ${rate}`);
 
-export function StatutoryPresetsCard({ onApplied }: { onApplied: () => void | Promise<void> }) {
-  const [items, setItems] = useState<StatutoryPresetItem[] | null>(null);
-  const [issues, setIssues] = useState<DeductRateIssue[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [applying, setApplying] = useState(false);
+function statusText(i: StatutoryPresetItem): string {
+  if (!i.existing) return "系統會自動新增";
+  if (i.existing.disabled) return "已停用";
+  return i.existing.name === i.name ? "已啟用" : `使用公司假別「${i.existing.name}」`;
+}
+
+export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) {
+  const [data, setData] = useState<StatutoryPresets | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
 
-  const toAdd = (items ?? []).filter((i) => i.existing == null);
-  const existing = (items ?? []).filter((i) => i.existing != null);
+  useEffect(() => {
+    let alive = true;
+    getStatutoryLeavePresets()
+      .then((res) => {
+        if (alive) setData(res);
+      })
+      .catch((err) => {
+        const text = friendlyError(err, "讀取法定假別失敗，請重新整理");
+        if (alive) setError(HAS_CJK.test(text) ? text : "讀取法定假別失敗，請重新整理");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reload]);
 
-  async function preview() {
-    setLoading(true);
+  async function assign(m: NonNullable<StatutoryPresets["possibleMatches"]>[number]) {
+    if (!window.confirm(`把「${m.name}」指定為法定的「${statutoryLeaveDef(m.suggested).name}」？之後的給薪與可請日數會照法規計算。`)) return;
+    setSavingId(m.id);
     setError(null);
-    setMessage(null);
     try {
-      const res = await getStatutoryLeavePresets();
-      setItems(res.items);
-      setIssues(res.deductRateIssues);
+      await updateLeaveType(m.id, { statutoryKind: m.suggested });
+      setReload((n) => n + 1);
+      onChanged?.();
     } catch (err) {
-      setError(presetErrorText(err, "讀取法定假別失敗，請稍後再試"));
+      const message = (err as { body?: { message?: unknown } | null } | null)?.body?.message;
+      setError(deductRateErrorText(err) ?? (typeof message === "string" ? message : "指定失敗，請稍後再試"));
     } finally {
-      setLoading(false);
+      setSavingId(null);
     }
   }
 
-  async function apply() {
-    if (toAdd.length === 0) return;
-    setApplying(true);
-    setError(null);
-    try {
-      const res = await applyStatutoryLeavePresets(toAdd.map((i) => i.code));
-      setMessage(res.created.length > 0 ? `已新增 ${res.created.length} 個假別：${res.created.map((c) => c.name).join("、")}` : "沒有需要新增的假別");
-      setItems(null);
-      await onApplied();
-    } catch (err) {
-      setError(presetErrorText(err, "新增法定假別失敗，請稍後再試；已存在的假別不會被修改"));
-    } finally {
-      setApplying(false);
-    }
-  }
+  const upcoming = data
+    ? STATUTORY_LEAVES.flatMap((d) => d.versions.filter((v) => v.from > data.asOf).map((v) => ({ from: v.from, name: d.name, rule: v.rule })))
+    : [];
+  const unverified = STATUTORY_LEAVES.flatMap((d) => (d.unverified ?? []).map((text) => ({ name: d.name, text })));
 
   return (
-    <CollapsibleCard title="法定假別（一鍵補齊）" hint="依勞基法、勞工請假規則、性別平等工作法" defaultOpen>
+    <CollapsibleCard title="法定假別（系統自動維護）" hint="依勞基法、勞工請假規則、性別平等工作法" defaultOpen>
       <div className="space-y-3 text-sm text-gray-700">
         <p>
-          按「一鍵補齊法定假別」會先列出系統還沒有的法定假別與給薪規則，確認後才新增。已存在的假別不會被修改；可重複按，只會補缺的。
+          法定假別由系統自動建立，不需要設定；停用的不會再建回來。計薪時依請假日期套用當時的法規；公司設定比法定好就用公司的，比法定差就用法定的。
         </p>
-        <PrimaryButton onClick={() => void preview()} disabled={loading || applying}>
-          {loading ? "讀取中…" : "一鍵補齊法定假別"}
-        </PrimaryButton>
         {error && <ErrorText>{error}</ErrorText>}
-        {message && <p className="rounded-lg bg-green-50 px-3 py-2 text-green-800" role="status">{message}</p>}
-
-        {items && (
-          <div className="space-y-3">
-            {toAdd.length === 0 ? (
-              <p className="rounded-lg bg-gray-50 px-3 py-2">法定假別都已存在，不需要新增。</p>
-            ) : (
-              <div>
-                <p className="mb-2 font-medium">確認後將新增 {toAdd.length} 個假別：</p>
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-xs">
-                    <thead className="text-gray-500">
-                      <tr>
-                        <th className="py-1 pr-3">假別</th>
-                        <th className="py-1 pr-3">給薪（扣薪比例）</th>
-                        <th className="py-1 pr-3">需憑證</th>
-                        <th className="py-1 pr-3">法定規則</th>
-                        <th className="py-1">法源</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {toAdd.map((i) => (
-                        <tr key={i.code}>
-                          <td className="py-1 pr-3 font-medium">{i.name}</td>
-                          <td className="py-1 pr-3">{`${payText(i.deductRate)}（${i.deductRate}）`}</td>
-                          <td className="py-1 pr-3">{i.requiresAttachment ? "是" : "否"}</td>
-                          <td className="py-1 pr-3">{i.rule}</td>
-                          <td className="py-1">{i.law}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <PrimaryButton onClick={() => void apply()} disabled={applying}>
-                    {applying ? "新增中…" : `確認新增 ${toAdd.length} 個假別`}
-                  </PrimaryButton>
-                  <Button onClick={() => setItems(null)} disabled={applying}>
-                    取消
-                  </Button>
-                </div>
-              </div>
-            )}
-            {existing.some((i) => i.suspectedDuplicate) && (
-              <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                <p className="font-medium">疑似重複（名稱相近，視為已存在、不新增；如果其實是不同假別，請先改名再按一次）：</p>
-                <ul className="mt-1 list-disc pl-5">
-                  {[
-                    ...new Set(
-                      existing
-                        .filter((i) => i.suspectedDuplicate)
-                        .map((i) => i.note ?? `法定「${i.name}」↔ 既有「${i.existing?.name ?? ""}」`),
-                    ),
-                  ].map((text) => (
-                    <li key={text}>{text}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {existing.length > 0 && (
-              <p className="text-xs text-gray-500">
-                已存在（不更動）：{existing.map((i) => `${i.name}${i.existing && i.existing.name !== i.name ? `（現有「${i.existing.name}」）` : ""}`).join("、")}
-              </p>
-            )}
-            {issues.length > 0 && (
+        {!data && !error && <p className="text-gray-500">讀取中…</p>}
+        {data && (
+          <>
+            {data.deductRateIssues.length > 0 && (
               <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-                <p className="font-medium">以下既有假別的扣薪比例比法定扣得多，請在下方假別列表按「編輯」修改：</p>
+                <p className="font-medium">以下假別設定扣得比法定多，薪資已自動改用法定：</p>
                 <ul className="mt-1 list-disc pl-5">
-                  {issues.map((x) => (
-                    <li key={x.id}>{`${x.name}：目前 ${x.current}，依法應為 ${x.expected}（${x.law}）`}</li>
+                  {data.deductRateIssues.map((x) => (
+                    <li key={x.id}>{`${x.name}：設定 ${x.current}，計薪用 ${x.expected}（${x.law}）`}</li>
                   ))}
                 </ul>
               </div>
             )}
-          </div>
+            {(data.possibleMatches ?? []).length > 0 && (
+              <div className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900">
+                <p className="font-medium">以下公司假別可能是法定假別，目前照公司設定計算；是的話請按「指定」：</p>
+                <ul className="mt-1 space-y-1">
+                  {data.possibleMatches!.map((m) => (
+                    <li key={m.id} className="flex flex-wrap items-center gap-2">
+                      <span>{`${m.name} → ${statutoryLeaveDef(m.suggested).name}`}</span>
+                      <button
+                        type="button"
+                        className="rounded border border-blue-300 bg-white px-2 py-0.5 text-xs disabled:opacity-50"
+                        disabled={savingId !== null}
+                        onClick={() => void assign(m)}
+                      >
+                        指定
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-xs">
+                <thead className="text-gray-500">
+                  <tr>
+                    <th className="py-1 pr-3">假別</th>
+                    <th className="py-1 pr-3">給薪</th>
+                    <th className="py-1 pr-3">需憑證</th>
+                    <th className="py-1 pr-3">法定規則</th>
+                    <th className="py-1 pr-3">法源</th>
+                    <th className="py-1">狀態</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {data.items.map((i) => (
+                    <tr key={i.code}>
+                      <td className="py-1 pr-3 font-medium">{i.name}</td>
+                      <td className="py-1 pr-3">{payText(i.deductRate)}</td>
+                      <td className="py-1 pr-3">{i.requiresAttachment ? "是" : "否"}</td>
+                      <td className="py-1 pr-3">{i.rule}</td>
+                      <td className="py-1 pr-3">{i.law}</td>
+                      <td className="py-1">{statusText(i)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {upcoming.length > 0 && (
+              <div>
+                <p className="font-medium">即將生效（到日期自動套用）</p>
+                <ul className="mt-1 list-disc pl-5 text-xs">
+                  {upcoming.map((u) => (
+                    <li key={`${u.from}-${u.name}`}>{`${u.from} ${u.name}：${u.rule}`}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <details className="text-xs text-gray-500">
+              <summary className="cursor-pointer">法規沒有寫明、系統先這樣處理的項目</summary>
+              <ul className="mt-1 list-disc pl-5">
+                {unverified.map((u) => (
+                  <li key={`${u.name}-${u.text}`}>{`${u.name}：${u.text}`}</li>
+                ))}
+              </ul>
+            </details>
+          </>
         )}
       </div>
     </CollapsibleCard>

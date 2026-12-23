@@ -8,7 +8,7 @@ import { canonicalizePath, isBlockedPath, searchEndpoints } from "./catalog.js"
 import { compactJson, filterByKeyword } from "./compact.js"
 import { CONFIRM_TOKEN_TTL_SEC, PENDING_ACTION_TTL_SEC, webBaseUrl } from "./config.js"
 import { sha256Hex, stableStringify } from "./crypto.js"
-import { dangerOf } from "./danger.js"
+import { dangerOf, personalConsentBlock } from "./danger.js"
 import { dispatchAsUser, type DispatchResult } from "./dispatch.js"
 import type { McpIdentity } from "./identity.js"
 import { checkPendingBody, describeTarget } from "./pending-target.js"
@@ -103,6 +103,8 @@ export async function runApi(
   if (!(METHODS as readonly string[]).includes(method)) return textResult(`不支援的 method：${call.method}`, true)
   const pathError = validatePath(call.path)
   if (pathError) return textResult(pathError, true)
+  const consentError = personalConsentBlock(call.path, call.body)
+  if (consentError) return textResult(consentError, true)
   const normalized: ApiCall = { ...call, method }
   const { identity } = ctx
 
