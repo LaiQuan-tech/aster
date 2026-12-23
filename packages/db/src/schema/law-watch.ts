@@ -12,7 +12,7 @@ export const lawWatchSources = pgTable(
   {
     /** apps/api services/law-watch/sources.ts 的來源代碼。 */
     id: text("id").primaryKey(),
-    status: text("status").notNull().default("ok"),
+    status: text("status").notNull().default("pending"),
     lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
     lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
     amendedOn: date("amended_on"),
@@ -26,7 +26,7 @@ export const lawWatchSources = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    statusChk: check("law_watch_sources_status_chk", sql`${table.status} IN ('ok', 'failed')`),
+    statusChk: check("law_watch_sources_status_chk", sql`${table.status} IN ('pending', 'ok', 'failed')`),
   }),
 )
 

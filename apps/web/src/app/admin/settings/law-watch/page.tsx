@@ -4,6 +4,7 @@ import { BottomSheet, Button, Card, Empty, ErrorText, Pill, Textarea, useToast }
 import {
   checkLawWatch,
   checkSummary,
+  cronSummary,
   getLawWatch,
   lawWatchError,
   resolveLawChange,
@@ -47,7 +48,7 @@ function ChangeRow({ change, onResolve }: { change: LawWatchChange; onResolve?: 
           {change.impacts.length > 0 && <p>可能影響：{change.impacts.join("、")}</p>}
           {!open && (
             <p>
-              {taipeiTime(change.resolvedAt)} 由{change.resolvedBy}標為已處理{change.resolveNote ? `：${change.resolveNote}` : ""}
+              {taipeiTime(change.resolvedAt)} {change.resolvedBy === "系統" ? "由系統記錄" : `由${change.resolvedBy}標為已處理`}{change.resolveNote ? `：${change.resolveNote}` : ""}
             </p>
           )}
         </div>
@@ -70,7 +71,7 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
           <OfficialLink url={source.url}>{source.name}</OfficialLink>
         </span>
         <Pill tone={status.tone}>{status.text}</Pill>
-        {source.officialNewer && <Pill tone="amber">官方日期較新</Pill>}
+        {source.officialNewer && <Pill tone="amber">官方較內建版本新</Pill>}
       </div>
       <p className="mt-1 text-sm text-gray-500">{source.purpose}</p>
       <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
@@ -92,8 +93,11 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
           {source.lastError}。目前無法確認有沒有變動；上次成功檢查：{taipeiTime(source.lastSuccessAt)}
         </p>
       )}
+      {source.overdue && source.status !== "failed" && (
+        <p className="mt-2 text-sm text-red-700">太久沒有成功檢查，目前無法確認有沒有變動；上次成功檢查：{taipeiTime(source.lastSuccessAt)}</p>
+      )}
       {source.effectiveNote && <p className="mt-2 text-sm text-amber-700">{source.effectiveNote}</p>}
-      {source.group === "gazette" && source.latestItems.length > 0 && (
+      {(source.group === "gazette" || source.group === "dot") && source.latestItems.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm text-gray-600">
           {source.latestItems.map((item) => (
             <li key={item.id}>
@@ -139,7 +143,8 @@ export default function LawWatchPage() {
   async function check() {
     setChecking(true);
     try {
-      toast.show(checkSummary(await checkLawWatch()), "success");
+      const summary = checkSummary(await checkLawWatch());
+      toast.show(summary.text, summary.tone);
     } catch (err) {
       toast.show(lawWatchError(err), "error");
     }
@@ -172,6 +177,8 @@ export default function LawWatchPage() {
   }
 
   const open = view.changes.filter((c) => c.status === "open");
+  const cron = cronSummary(view.cron);
+  const overdue = view.sources.filter((s) => s.overdue).length;
   const done = view.changes.filter((c) => c.status === "resolved");
   return (
     <>
@@ -187,8 +194,15 @@ export default function LawWatchPage() {
         }
       >
         <div className="space-y-2 text-sm leading-6 text-gray-700">
+          <p className={cron.tone === "red" ? "font-medium text-red-700" : cron.tone === "amber" ? "font-medium text-amber-700" : ""}>{cron.text}</p>
+          {overdue > 0 && <p className="font-medium text-red-700">{overdue} 個來源逾期未檢查，目前無法確認這些法規有沒有變動。</p>}
           <p className="font-medium text-gray-900">這裡只作提醒。系統不會自動更改費率、假別或計薪；內建數值須人工核對官方公告後，再由系統更新。</p>
-          <p>系統目前{view.cadence === "daily" ? "每天" : "每週一"}早上自動檢查（10 月到隔年 1 月每天，其他月份每週一次），有變動或連續 3 次檢查失敗會通知 HR 與平台管理員。</p>
+          {view.cron.enabled && (
+            <p>
+              系統目前{view.cadence === "daily" ? "每天" : "每週一"}早上自動檢查（10 月到隔年 1 月每天，其他月份每週一次）。有變動，或連續 3 天檢查失敗，會通知 HR 與平台管理員；持續失敗每 7 天再通知一次。
+            </p>
+          )}
+          <p>法定數值全系統共用一份，所以「已處理」也是所有公司共用：平台管理員標記後，每家公司都會看到已處理。</p>
           <p>中央健康保險署網站不開放自動存取，健保費率與投保金額分級表改看行政院公報：全年每天讀最新一期，另外每週查一次歷史公報補漏。公報查詢較慢，會分批完成。</p>
           {checking && <p role="status">正在查詢官方網站，最長約 1 分鐘，請不要關閉頁面。</p>}
           {!view.ready && <p className="text-amber-700">資料表尚未建立，目前還不會執行檢查。</p>}
@@ -248,7 +262,7 @@ export default function LawWatchPage() {
 
       <BottomSheet open={target !== null} onClose={() => !saving && setTarget(null)} title="標為已處理">
         <div className="space-y-3 text-sm text-gray-700">
-          <p>{target?.sourceName}：確認已核對官方公告。這個動作只留下處理紀錄，不會更改任何費率或計薪。</p>
+          <p>{target?.sourceName}：確認已核對官方公告。所有公司共用這筆紀錄，標記後每家公司都會顯示已處理；不會更改任何費率或計薪。</p>
           <label className="block">
             <span className="mb-1 block font-medium">備註（選填）</span>
             <Textarea value={note} maxLength={500} rows={3} onChange={(e) => setNote(e.target.value)} />

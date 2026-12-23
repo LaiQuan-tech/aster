@@ -15,9 +15,11 @@ vi.mock("../middleware/auth.js", () => ({
 import express from "express"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { lawWatchRouter } from "../routes/law-watch.js"
+import { builtinStatutoryInfo, createBuiltinProvider } from "../services/law-watch/builtin-provider.js"
 import { setStatutoryVersionProvider } from "../services/law-watch/builtin.js"
+import { isOverdue, lawWatchNotice, resetLawWatchNoticeCache } from "../services/law-watch/health.js"
 import { assertAllowedUrl, fetchOfficialPage, type FetchLike } from "../services/law-watch/fetch.js"
-import { diffSnapshots, mergeSnapshot, parseSource, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
+import { diffSnapshots, mergeSnapshot, parseSource, textEdits, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
 import { annualGap, isDue, runLawWatch, type LawWatchRun, type SourceRow } from "../services/law-watch/run.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES, LAW_WATCH_HOSTS } from "../services/law-watch/sources.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID } from "./helpers/fake-supabase.js"
@@ -28,6 +30,8 @@ const BLI = fx("bli-0005475.html")
 const MOL = fx("mol-minimum-wage.html")
 const GAZETTE = fx("gazette-tables.html")
 const FEED = fx("gazette-latest.xml")
+const RULE = fx("mol-rule-FL049533.html")
+const DOT = fx("dot-withholding.html")
 const src = (key: string) => LAW_SOURCE_BY_KEY.get(key)!
 const LEAVE = src("moj_N0030006")
 
@@ -55,7 +59,7 @@ function site(overrides: Record<string, Reply> = {}) {
     if (!s) return new Response("", { status: 404 })
     const reply: Reply =
       overrides[s.key] ??
-      (s.group === "moj" ? (s.key === LEAVE.key ? MOJ : lawPage(s.key)) : s.key === "mol_minimum_wage" ? MOL : s.key === "bli_labor_brackets" ? BLI : s.key === "bli_labor_premiums" ? PREMIUM : s.key === "bli_pension_brackets" ? PENSION : s.key === "gazette_nhi_rate" ? RATE : s.key === "gazette_latest" ? FEED : GAZETTE)
+      (s.group === "moj" ? (s.key === LEAVE.key ? MOJ : lawPage(s.key)) : s.key === "mol_minimum_wage" ? MOL : s.key === "bli_labor_brackets" ? BLI : s.key === "bli_labor_premiums" ? PREMIUM : s.key === "bli_pension_brackets" ? PENSION : s.key === "gazette_nhi_rate" ? RATE : s.key === "gazette_latest" ? FEED : s.key === "mol_disaster_attendance" ? RULE : s.key === "dot_withholding_table" ? DOT : GAZETTE)
     if (reply === "timeout") {
       return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("timeout", "TimeoutError"))))
     }
@@ -86,6 +90,8 @@ const COMPLETE = () => ({ connected: true, bySource: {}, coveredYears: [2026, 20
 beforeEach(() => {
   fake.reset()
   resetColumnProbeCache()
+  resetLawWatchNoticeCache()
+  process.env.ENABLE_INTERNAL_JOBS = "true"
   setStatutoryVersionProvider(COMPLETE)
   Object.assign(fake.uniques, { law_watch_sources: [["id"]], law_watch_changes: [["source_id", "fingerprint"]], law_watch_locks: [["id"]] })
   fake.db.tenants = [
@@ -106,6 +112,7 @@ afterEach(() => {
   setStatutoryVersionProvider(null)
   vi.unstubAllGlobals()
   delete process.env.CRON_SECRET
+  delete process.env.ENABLE_INTERNAL_JOBS
   delete process.env.NOTIFICATION_DEFAULT_CHANNELS
 })
 
@@ -171,7 +178,9 @@ describe("解析與比對（官方頁面片段）", () => {
     const a = parseSource(GAZETTE, s) as ListSnapshot
     expect(a.items.map((i) => i.id)).toContain("169851")
     expect(a.items.find((i) => i.id === "169851")).toMatchObject({ draft: true, date: "2026-12-01" })
-    const fewer = parseSource(GAZETTE.split('<div class="List_Item">').slice(0, 3).join('<div class="List_Item">'), s)
+    const two = GAZETTE.split('<div class="List_Item">').slice(0, 3).join('<div class="List_Item">')
+    expect(() => parseSource(two, s)).toThrow("筆數對不上")
+    const fewer = parseSource(two.replace(/共5筆資料/, "共2筆資料"), s)
     expect(diffSnapshots(a, fewer)).toBeNull()
     // 累積看過的項目：之後舊公告又回到第一頁也不會誤報
     expect(diffSnapshots(mergeSnapshot(a, fewer), a)).toBeNull()
@@ -299,7 +308,8 @@ describe("執行：基準、變動、失敗、去重", () => {
   it("時間不夠：慢的留待下一批、不算失敗，下一批只補沒完成的", async () => {
     const r = await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl, fetchDeadlineMs: 20_000 })
     expect(outcomeOf(r, "gazette_nhi_rate")).toBe("deferred")
-    expect(fake.db.law_watch_sources!.some((s) => s.id === "gazette_nhi_rate")).toBe(false)
+    expect(row("gazette_nhi_rate")).toMatchObject({ status: "pending", created_at: T0.toISOString() })
+    expect(row("gazette_nhi_rate").last_success_at ?? null).toBeNull()
     const next = site()
     await runLawWatch({ trigger: "cron", now: later(0, 10), fetchImpl: next.impl })
     expect(next.calls.map((c) => LAW_SOURCES.find((s) => s.url === c.url)!.key)).toEqual(["gazette_tables", "gazette_nhi_rate"])
@@ -319,6 +329,54 @@ describe("執行：基準、變動、失敗、去重", () => {
     expect(await runLawWatch({ trigger: "cron", now: T0, fetchImpl: s.impl })).toEqual({ state: "not_migrated" })
     expect(s.calls).toEqual([])
     expect(fake.writes).toEqual([])
+  })
+
+  it("連續失敗：同一天較晚滿 3 天的來源另外通知；之後每 7 天再提醒一次；恢復後重新計算", async () => {
+    await run(T0)
+    const both = { [LEAVE.key]: 403, moj_N0030001: 500 }
+    for (const d of [1, 2]) await run(later(d), both)
+    // 第 3 天第一批只有請假規則失敗，第二批才輪到勞基法失敗
+    row("moj_N0030001").last_success_at = later(3).toISOString()
+    await run(later(3), { [LEAVE.key]: 403 })
+    row("moj_N0030001").last_success_at = null
+    await run(later(3, 10), both)
+    expect(notes("law_watch_failed").map((n) => n.payload.sourceKeys)).toEqual([...Array(3).fill([LEAVE.key]), ...Array(3).fill(["moj_N0030001"])])
+    for (let d = 4; d <= 9; d++) await run(later(d), both)
+    expect(notes("law_watch_failed")).toHaveLength(6)
+    await run(later(10), both)
+    expect(notes("law_watch_failed")).toHaveLength(9)
+    expect(notes("law_watch_failed").at(-1)!.payload.sourceKeys).toEqual(["moj_N0030001", LEAVE.key].sort())
+    await run(later(11)) // 恢復
+    for (const d of [12, 13]) await run(later(d), both)
+    expect(notes("law_watch_failed")).toHaveLength(9)
+    await run(later(14), both)
+    expect(notes("law_watch_failed")).toHaveLength(12)
+  })
+
+  it("舊項目文字小修：留紀錄（系統結案）、不通知；同一修訂只記一次", async () => {
+    await run(T0)
+    const edited = MOL.replace("每小時基本工資調整為168元", "每小時基本工資為168元")
+    expect(outcomeOf(await run(later(1), { mol_minimum_wage: edited }), "mol_minimum_wage")).toBe("unchanged")
+    await run(later(2), { mol_minimum_wage: edited })
+    expect(fake.db.law_watch_changes).toHaveLength(1)
+    expect(fake.db.law_watch_changes![0]).toMatchObject({ source_id: "mol_minimum_wage", status: "resolved", resolved_at: later(1).toISOString() })
+    expect(fake.db.law_watch_changes![0]!.summary).toContain("文字修訂")
+    expect(fake.db.notifications ?? []).toEqual([])
+  })
+
+  it("首次建基準：官方比內建版本新的直接列為待處理並通知；內建已涵蓋的不列", async () => {
+    setStatutoryVersionProvider(createBuiltinProvider(RULES_2026))
+    const r = await run(T0)
+    for (const key of ["bli_labor_brackets", "mol_minimum_wage", LEAVE.key]) expect(outcomeOf(r, key)).toBe("changed")
+    for (const key of ["moj_N0030001", "dot_withholding_table"]) expect(outcomeOf(r, key)).toBe("baseline")
+    const wage = fake.db.law_watch_changes!.find((c) => c.source_id === "mol_minimum_wage")!
+    expect(wage).toMatchObject({ status: "open", amended_on: "2026-10-16" })
+    expect(wage.summary).toContain("30,900元")
+    expect(wage.summary).not.toContain("29,500元")
+    expect(notes("law_watch_change").length).toBeGreaterThan(0)
+    const before = fake.db.law_watch_changes!.length
+    await run(later(1))
+    expect(fake.db.law_watch_changes).toHaveLength(before)
   })
 
   it("只寫監測三張表與通知，不碰費率或計薪資料", async () => {
@@ -357,8 +415,193 @@ describe("頻率與年度提醒", () => {
     expect(notes("law_watch_annual")).toHaveLength(6)
     setStatutoryVersionProvider(COMPLETE)
     expect(annualGap(T0)).toBeNull()
+    await run(11) // 補齊後停
+    expect(notes("law_watch_annual")).toHaveLength(6)
+  })
+
+  it("內建版本還沒接上：頁面有提示，但不發年度提醒", async () => {
     setStatutoryVersionProvider(null)
-    expect(annualGap(T0)).toMatchObject({ year: 2027 })
+    expect(annualGap(T0)?.reasons[0]).toContain("尚未接上")
+    for (const d of [0, 1, 7]) await runLawWatch({ trigger: "cron", now: later(d), fetchImpl: site().impl })
+    expect(fake.db.notifications ?? []).toEqual([])
+  })
+})
+
+/** 與 @hr/rules 的 STATUTORY_TW、DEFAULT_PENSION_WAGE_BRACKETS、STATUTORY_LEAVES 同形狀的假資料。 */
+const RULES_2026 = {
+  insurance: [{ effectiveFrom: "2026-01-01", pending: [] }],
+  pension: [{ effectiveFrom: "2025-01-01" }, { effectiveFrom: "2026-01-01" }],
+  leaves: [
+    { kind: "annual", law: "勞動基準法 §38", versions: [{ from: "1900-01-01" }] },
+    { kind: "marriage", law: "勞工請假規則 §2", versions: [{ from: "1900-01-01" }, { from: "2026-01-01" }] },
+    { kind: "paternity", law: "性別平等工作法 §15、施行細則 §7", versions: [{ from: "2027-01-01" }] },
+    { kind: "parental", law: "性別平等工作法 §16", versions: [{ from: "2026-01-01" }] },
+  ],
+}
+
+describe("內建版本 provider（依 @hr/rules 匯出的形狀）", () => {
+  const RULES_2027 = {
+    ...RULES_2026,
+    insurance: [...RULES_2026.insurance, { effectiveFrom: "2027-01-01", pending: ["健保費率（暫用現行 5.17%）", "就業保險投保薪資分級表（暫用預告草案）"] }],
+    pension: [...RULES_2026.pension, { effectiveFrom: "2027-01-01" }],
+  }
+
+  it("產生來源版本、已涵蓋年度與待公告項目；勞退分級表缺年度就不算齊備", () => {
+    const info = builtinStatutoryInfo(RULES_2027)
+    expect(info).toMatchObject({ connected: true, coveredYears: [2026, 2027] })
+    expect(info.pending).toEqual([
+      { year: 2027, label: "健保費率（暫用現行 5.17%）" },
+      { year: 2027, label: "就業保險投保薪資分級表（暫用預告草案）" },
+    ])
+    expect(info.bySource.bli_pension_brackets).toEqual({ label: "2027-01-01 起適用", effectiveFrom: "2027-01-01" })
+    expect(info.bySource.moj_N0030014).toMatchObject({ amendedOn: "2027-01-01" })
+    expect(info.bySource.moj_N0030015).toMatchObject({ amendedOn: "2027-01-01" })
+    expect(info.bySource.moj_N0030018).toMatchObject({ amendedOn: "2026-01-01" })
+    expect(info.bySource.moj_N0030001!.amendedOn).toBeUndefined()
+    for (const key of Object.keys(info.bySource)) expect(LAW_SOURCE_BY_KEY.has(key)).toBe(true)
+    expect(builtinStatutoryInfo({ ...RULES_2027, pension: RULES_2026.pension }).coveredYears).toEqual([2026])
+  })
+
+  it("等正式公告的項目：草案不算、去年度的不算，正式公告才列為待處理", async () => {
+    setStatutoryVersionProvider(createBuiltinProvider(RULES_2027))
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    expect((fake.db.law_watch_changes ?? []).filter((c) => c.source_id.startsWith("gazette"))).toEqual([])
+    fake.db.law_watch_sources = []
+    const formal = GAZETTE.replaceAll("勞動部公告：預告「就業保險投保薪資分級表」草案", "勞動部令：訂定「就業保險投保薪資分級表」")
+    const r = await runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ gazette_tables: formal }).impl })
+    expect(outcomeOf(r, "gazette_tables")).toBe("changed")
+    expect(fake.db.law_watch_changes!.map((c) => c.source_id).filter((k) => k.startsWith("gazette"))).toEqual(["gazette_tables"])
+  })
+
+  it("兩批合併後 app.ts 要接上（@hr/rules 有 STATUTORY_TW 就不能還是註解）", async () => {
+    const rules = (await import("@hr/rules")) as Record<string, unknown>
+    const appSource = readFileSync(new URL("../app.ts", import.meta.url), "utf8")
+    const merged = "STATUTORY_TW" in rules && "STATUTORY_LEAVES" in rules
+    expect(/^setStatutoryVersionProvider\(/m.test(appSource)).toBe(merged)
+  })
+})
+
+describe("停擺與逾期", () => {
+  const seen = (iso: string) => ({ last_success_at: iso, created_at: "2026-01-01T00:00:00Z" })
+
+  it("每天的來源超過 3 天、每週的超過 10 天沒成功＝逾期；從沒成功過用建立時間算", () => {
+    expect(isOverdue(seen(T0.toISOString()), {}, later(3))).toBe(false)
+    expect(isOverdue(seen(T0.toISOString()), {}, later(3, 1))).toBe(true)
+    expect(isOverdue(seen(T0.toISOString()), { cadence: "weekly" }, later(10))).toBe(false)
+    expect(isOverdue(seen(T0.toISOString()), { cadence: "weekly" }, later(10, 1))).toBe(true)
+    const june = new Date("2027-06-15T00:00:00Z")
+    expect(isOverdue(seen("2027-06-07T00:00:00Z"), {}, june)).toBe(false)
+    expect(isOverdue(seen("2027-06-07T00:00:00Z"), { cadence: "daily" }, june)).toBe(true)
+    // 10/1 剛改成每天：上週一查過的不會立刻變逾期
+    expect(isOverdue(seen("2027-09-26T22:00:00Z"), {}, new Date("2027-10-01T01:00:00Z"))).toBe(false)
+    expect(isOverdue({ last_success_at: null, created_at: T0.toISOString() }, { cadence: "weekly" }, later(11))).toBe(true)
+  })
+
+  it("一直因時間不足被延後的來源也算逾期", async () => {
+    for (let d = 0; d <= 11; d++) await runLawWatch({ trigger: "cron", now: later(d), fetchImpl: site().impl, fetchDeadlineMs: 25_000 })
+    expect(isOverdue(row("gazette_tables") as SourceRow, src("gazette_tables"), later(11))).toBe(true)
+    expect(isOverdue(row(LEAVE.key) as SourceRow, LEAVE, later(11))).toBe(false)
+    expect(await lawWatchNotice(later(11))).toContain("2 個法規來源逾期未檢查")
+  })
+
+  it("首頁提示：正常沒有、停擺才有；10 分鐘內不重查；關閉與從未執行寫清楚；讀不到不影響首頁", async () => {
+    expect(await lawWatchNotice(T0)).toContain("尚未執行過")
+    resetLawWatchNoticeCache()
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    expect(await lawWatchNotice(later(1))).toBeNull()
+    const reads = fake.reads.length
+    expect(await lawWatchNotice(later(1, 9))).toBeNull()
+    expect(fake.reads.length).toBe(reads)
+    expect(await lawWatchNotice(later(4))).toMatch(/已停擺，\d+ 個法規來源逾期未檢查/)
+    process.env.ENABLE_INTERNAL_JOBS = "false"
+    expect(await lawWatchNotice(later(5))).toContain("自動檢查已關閉")
+    fake.injectError({ table: "law_watch_sources", action: "select", error: { message: "boom" } })
+    await expect(lawWatchNotice(later(6))).resolves.toBeDefined()
+  })
+
+  it("只靠手動檢查時來源不逾期，但仍提示排程停擺", async () => {
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    await runLawWatch({ trigger: "manual", now: later(5), fetchImpl: site().impl })
+    const notice = await lawWatchNotice(later(5))
+    expect(notice).toContain("已停擺")
+    expect(notice).not.toContain("逾期")
+  })
+})
+
+describe("清單筆數、標題與最低工資句型", () => {
+  const wage = src("mol_minimum_wage")
+  const add = (text: string) => MOL.replace("</section>", `<p>♦${text}</p></section>`)
+  const diffWage = (text: string) => diffSnapshots(parseSource(MOL, wage), parseSource(add(text), wage))
+
+  it("最低工資三種寫法都讀得到；讀不懂的一則＝失敗", () => {
+    expect(diffWage("民國116年3月15日發布，自116年4月1日起實施，每小時最低工資調整為215元。")).toMatchObject({ amendedOn: "2027-03-15", items: [{ effectiveFrom: "2027-04-01" }] })
+    expect(diffWage("民國116年10月15日發布，自117年1月1日生效，每月最低工資為32,000元。")).toMatchObject({ items: [{ effectiveFrom: "2028-01-01" }] })
+    expect(diffWage("民國116年10月15日發布，自117年1月1日起實施，調整最低工資為每月32,000元，每小時212元。")).toMatchObject({ items: [{ effectiveFrom: "2028-01-01" }] })
+    expect(() => parseSource(add("民國116年10月15日核定，最低工資調為32,000元。"), wage)).toThrow("筆數對不上")
+    // 同一段接著寫第二則也要算到
+    expect(() => parseSource(MOL.replace("每小時最低工資為205元。", "每小時最低工資為205元。民國116年10月15日核定，最低工資調為32,000元。"), wage)).toThrow("筆數對不上")
+  })
+
+  it("金額改變＝變動；純文字小修＝只留紀錄", () => {
+    const a = parseSource(MOL, wage)
+    const fixed = parseSource(MOL.replace("30,900元", "30,950元"), wage)
+    expect(diffSnapshots(a, fixed)?.summary).toContain("既有公告內容改變")
+    expect(textEdits(a, fixed)).toBeNull()
+    const wording = parseSource(MOL.replace("每小時基本工資調整為168元", "每小時基本工資為168元"), wage)
+    expect(diffSnapshots(a, wording)).toBeNull()
+    expect(textEdits(a, wording)?.items).toHaveLength(1)
+  })
+
+  it("勞保局附件：同檔號改適用日＝變動；屬性順序不同也讀得到；讀不到標題＝失敗", () => {
+    const s = src("bli_labor_brackets")
+    const a = parseSource(BLI, s)
+    expect(diffSnapshots(a, parseSource(BLI.replaceAll("116年1月1日", "116年3月1日"), s))?.summary).toContain("既有公告內容改變")
+    const link = '<a class="download-filebase" title="下載勞工保險投保薪資分級表(117年1月1日起適用)(pdf" href="/Files/27777">x</a></body>'
+    expect(diffSnapshots(a, parseSource(BLI.replace("</body>", link), s))?.items.map((i) => i.id)).toEqual(["27777"])
+    const br = link.replace("適用)(pdf", "適用)<br>(pdf").replace("27777", "27778")
+    expect(diffSnapshots(a, parseSource(BLI.replace("</body>", br), s))?.items.map((i) => i.id)).toEqual(["27778"])
+    expect(() => parseSource(BLI.replace("</body>", '<a href="/Files/27777">新表</a></body>'), s)).toThrow("筆數對不上")
+  })
+
+  it("公報：預告轉為正式＝變動；每天看的關鍵字含職災、普通事故、眷口數、一般保險費、總統令", () => {
+    const s = src("gazette_tables")
+    const formal = GAZETTE.replaceAll("預告「就業保險投保薪資分級表」草案", "訂定「就業保險投保薪資分級表」")
+    expect(diffSnapshots(parseSource(GAZETTE, s), parseSource(formal, s))?.items.map((i) => i.id)).toEqual(["169894"])
+    const feed = src("gazette_latest").parser as { include: RegExp[] }
+    const hit = (t: string) => feed.include.some((re) => re.test(t))
+    for (const t of [
+      "勞動部令：修正「勞工職業災害保險適用行業別及費率表」",
+      "勞動部公告：勞工保險普通事故保險費率",
+      "衛生福利部公告：修正全民健康保險平均眷口數",
+      "衛生福利部公告：修正「全民健康保險一般保險費費率」",
+      "衛生福利部公告：修正「全民健康保險保險費率」，自116年1月1日生效",
+      "財政部公告：公告116年度綜合所得稅免稅額、標準扣除額",
+      "總統令：修正最低工資法",
+      "總統令：修正「勞動基準法」第38條條文",
+    ]) expect(hit(t), t).toBe(true)
+    for (const t of ["勞動部公告：預告修正「就業服務法」", "經濟部公告：電價費率", "總統令：修正公司法"]) expect(hit(t), t).toBe(false)
+  })
+
+  it("勞動部要點：以點計、改一點就抓到；賦稅署：新年度出現才算；版面改變＝失敗", () => {
+    const r = src("mol_disaster_attendance")
+    const a = parseSource(RULE, r) as LawPageSnapshot
+    expect(a).toMatchObject({ amendedOn: "2025-09-19", dateLabel: "修正日期" })
+    expect(Object.keys(a.articles).sort()).toEqual(["1", "2", "3", "4", "5", "6", "6-1", "7", "8", "9"])
+    expect(diffSnapshots(a, parseSource(RULE.replace("宜不扣發工資", "不得扣發工資"), r))?.summary).toBe("規定變動：第7點")
+    expect(() => parseSource(RULE.replace(/<pre>/g, "<div>"), r)).toThrow("格式改變")
+    const d = src("dot_withholding_table")
+    const b = parseSource(DOT, d) as ListSnapshot
+    expect(b.items).toHaveLength(10)
+    expect(b.items[1]).toMatchObject({ title: "114年度薪資所得扣繳稅額表", date: "2024-12-06" })
+    expect(diffSnapshots(b, parseSource(DOT, d))).toBeNull()
+    expect(diffSnapshots(b, parseSource(DOT.replaceAll("d8b68b83df0b4847a36e217c1e5df9b3", "a".repeat(32)).replaceAll("114年度薪資所得扣繳稅額表", "116年度薪資所得扣繳稅額表"), d))?.summary).toContain("116年度")
+    expect(() => parseSource(DOT.replace(/發布日期：/g, "日期"), d)).toThrow("格式改變")
+    expect(() => parseSource(DOT.replace("11 筆資料", "0 筆資料"), d)).toThrow("筆數對不上")
+  })
+
+  it("新制定法律名稱後的「（112.12.27制定）」註記不影響比對", () => {
+    const page = lawPage("moj_N0030028").replace(/(id="hlLawName"[^>]*>)[^<]+/, "$1最低工資法（112.12.27制定）")
+    expect(parseSource(page, src("moj_N0030028"))).toMatchObject({ mode: "law" })
   })
 })
 
@@ -390,9 +633,23 @@ describe("端點", () => {
     expect((await cron("Bearer wrong")).status).toBe(401)
     expect((await cron("test-cron-secret")).status).toBe(401)
     expect(s.calls).toEqual([])
+    process.env.ENABLE_INTERNAL_JOBS = "false"
+    expect(await cron("Bearer test-cron-secret")).toMatchObject({ status: 409, body: { error: "internal_jobs_paused" } })
+    expect(s.calls).toEqual([])
+    expect((await request(server).get("/law-watch").set(as(HR))).body.cron).toEqual({ enabled: false, lastRunAt: null, stale: false })
+    process.env.ENABLE_INTERNAL_JOBS = "true"
     const ok = await cron("Bearer test-cron-secret")
     expect(ok.status).toBe(200)
     expect(ok.body.state).toBe("done")
+    const view = (await request(server).get("/law-watch").set(as(HR))).body
+    expect(view.cron).toMatchObject({ enabled: true, stale: false })
+    expect(view.cron.lastRunAt).toBeTruthy()
+    // 排程停了：來源轉為逾期、頁首標停擺
+    for (const r of fake.db.law_watch_sources!) r.last_success_at = "2026-01-01T00:00:00Z"
+    fake.db.law_watch_locks!.find((l) => l.id === "cron")!.updated_at = "2026-01-01T00:00:00Z"
+    const stopped = (await request(server).get("/law-watch").set(as(HR))).body
+    expect(stopped.cron.stale).toBe(true)
+    expect(stopped.sources.every((x: { overdue: boolean }) => x.overdue)).toBe(true)
   })
 
   it("GET：一般員工、會計、離職 HR 403；HR 可看但不能操作", async () => {

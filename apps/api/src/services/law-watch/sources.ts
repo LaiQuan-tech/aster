@@ -4,11 +4,15 @@
  * 只收官方網站；抓取端（fetch.ts）只准連這裡列出的網域。要加法規：加一筆即可，畫面與排程會自己帶出來。
  * 中央健康保險署網站會擋自動存取（403），不繞過，健保費率／投保金額分級表改看行政院公報。
  */
-export type LawSourceGroup = "moj" | "bli" | "mol" | "gazette"
+export type LawSourceGroup = "moj" | "bli" | "mol" | "laws_mol" | "dot" | "gazette"
 
 export type LawSourceParser =
   /** 全國法規資料庫「所有條文」頁：法規名稱要相符、條文數不得少於 minArticles（防抓到半頁或錯頁）。 */
   | { kind: "law"; lawName: string; minArticles: number }
+  /** 勞動部勞動法令查詢系統「所有條文」頁（行政規則，以點計）。 */
+  | { kind: "mol_rule"; ruleName: string; minPoints: number }
+  /** 財政部賦稅署公告分類清單：至少要有一個標題符合 include。 */
+  | { kind: "dot_list"; include: RegExp }
   /** 勞保局下載頁：附件標題至少要有一個符合 titlePattern。 */
   | { kind: "attachments"; titlePattern: RegExp }
   /** 勞動部歷年最低工資頁。 */
@@ -35,10 +39,17 @@ export interface LawSource {
   timeoutMs: number
 }
 
-export const LAW_WATCH_HOSTS: ReadonlySet<string> = new Set(["law.moj.gov.tw", "www.bli.gov.tw", "www.mol.gov.tw", "gazette.nat.gov.tw"])
+export const LAW_WATCH_HOSTS: ReadonlySet<string> = new Set([
+  "law.moj.gov.tw",
+  "www.bli.gov.tw",
+  "www.mol.gov.tw",
+  "laws.mol.gov.tw",
+  "www.dot.gov.tw",
+  "gazette.nat.gov.tw",
+])
 
 const LAW_METHOD = "比對修正日期、各條文內容、附件清單與施行狀態（忽略整編截止日等頁面雜訊）"
-const FILES_METHOD = "比對下載附件清單，出現新的表或換檔即視為變動（忽略下載次數）"
+const FILES_METHOD = "比對下載附件清單與標題，出現新的表、換檔或適用日期改變即視為變動（忽略下載次數）"
 const GAZETTE_METHOD = "每週以標題關鍵字查歷史公報，補每天檢查可能漏掉的期別；出現新的公告即視為變動"
 
 function law(pcode: string, name: string, minArticles: number, purpose: string, impacts: string[]): LawSource {
@@ -64,10 +75,19 @@ const GAZETTE_TABLES = [
   /全民健康保險投保金額分級表/,
   /(?:就業保險|勞工保險|勞工職業災害保險)投保薪資分級表/,
   /勞工退休金月提繳(?:工資)?分級表/,
-  /^(?:勞動部|行政院|總統).*「最低工資(?:法)?」/,
+  /^(?:勞動部|行政院).*「最低工資(?:法)?」/,
   /勞工請假規則/,
 ]
-const GAZETTE_NHI_RATE = [/全民健康保險(?:保險|補充保險)?費率/]
+const GAZETTE_NHI_RATE = [/全民健康保險.*費率/]
+/** 只在每天的「最新一期」看的項目。 */
+const GAZETTE_DAILY_ONLY = [
+  /職業災害保險.*費率/,
+  /(?:勞工保險|勞保).*(?:普通事故|保險費率)/,
+  /就業保險.*費率/,
+  /平均眷口數/,
+  /薪資所得扣繳(?:稅額表|辦法)|各類所得扣繳率標準|綜合所得稅免稅額/,
+  /^總統(?!.*預告).*(?:勞動基準法|勞工保險條例|就業保險法|全民健康保險法|勞工退休金條例|性別平等工作法|最低工資法|職業災害保險及保護法|所得稅法|紀念日及節日實施條例)/,
+]
 
 /** 公報查詢網站很慢（實測一次 29～50 秒以上），所以關鍵字合併成兩個查詢，一批只查一個（run.ts GROUP_LIMITS）、每週補查一次；
  * 平常靠「最新一期」開放資料每天看，查詢用來補漏掉的期別。 */
@@ -81,13 +101,40 @@ export const LAW_SOURCES: readonly LawSource[] = [
   law("N0030015", "性別平等工作法施行細則", 10, "性別平等相關假別的計算方式", ["假別天數", "假別計算方式"]),
   law("N0030018", "育嬰留職停薪實施辦法", 6, "育嬰留停的申請單位與期間", ["育嬰留職停薪"]),
   law("N0050001", "勞工保險條例", 60, "勞保費率與負擔比例", ["勞保費扣款", "雇主負擔"]),
+  law("N0050002", "勞工保險條例施行細則", 80, "投保薪資申報、保險費計算與部分月份計費的細部規定", ["勞保費扣款", "勞保投保級距"]),
+  law("N0050031", "勞工職業災害保險及保護法", 80, "職災保險費率、投保薪資上限與雇主負擔", ["職災保險費（雇主負擔）", "職災投保級距", "公傷病假"]),
   law("N0050021", "就業保險法", 30, "就保費率、投保薪資與負擔比例", ["就保費扣款", "雇主負擔"]),
   law("L0060001", "全民健康保險法", 70, "健保費計算、眷屬人數與負擔比例", ["健保費扣款", "雇主負擔"]),
+  law("L0060002", "全民健康保險法施行細則", 55, "投保金額申報、眷屬與保險費計算的細部規定", ["健保費扣款", "健保投保級距"]),
   law("L0060027", "全民健康保險扣取及繳納補充保險費辦法", 8, "獎金等項目的補充保費扣取門檻", ["二代健保補充保費"]),
+  law("N0030028", "最低工資法", 15, "最低工資的審議、公告與生效方式", ["最低工資檢查"]),
   law("N0030020", "勞工退休金條例", 40, "雇主提繳率與自願提繳", ["勞退提繳"]),
   law("G0340013", "薪資所得扣繳辦法", 6, "薪資所得稅的扣繳方式", ["薪資所得稅扣繳"]),
   law("G0340028", "各類所得扣繳率標準", 10, "薪資、獎金與非居住者的扣繳率", ["薪資所得稅扣繳", "獎金扣繳"]),
   law("D0020095", "紀念日及節日實施條例", 5, "國定假日的日期與放假方式", ["行事曆國定假日", "國定假日出勤加給"]),
+  law("S0110022", "天然災害停止上班及上課作業辦法", 15, "颱風等天災停止上班的發布方式", ["特殊假日（颱風假）"]),
+  {
+    key: "mol_disaster_attendance",
+    name: "天然災害發生事業單位勞工出勤管理及工資給付要點（勞動部）",
+    group: "laws_mol",
+    url: "https://laws.mol.gov.tw/FLAW/FLAWDAT0202.aspx?id=FL049533",
+    purpose: "天災停班時的出勤、通勤協助與工資給付",
+    impacts: ["特殊假日（颱風假）給薪", "颱風天出勤加給"],
+    method: "比對修正日期與各點內容（這個網站每月更新一次，可能比公告晚）",
+    parser: { kind: "mol_rule", ruleName: "天然災害發生事業單位勞工出勤管理及工資給付要點", minPoints: 8 },
+    timeoutMs: 20_000,
+  },
+  {
+    key: "dot_withholding_table",
+    name: "薪資所得扣繳稅額表（財政部賦稅署）",
+    group: "dot",
+    url: "https://www.dot.gov.tw/multiplehtml/06afbfc0e60e4ccb88f3f7f956aaacc7?categoryCode=4",
+    purpose: "每年度薪資所得扣繳稅額表與免稅額申報表",
+    impacts: ["薪資所得稅扣繳", "獎金扣繳起扣點"],
+    method: "比對賦稅署「薪資所得扣繳稅額表」分類的公告清單，出現新的公告即視為變動",
+    parser: { kind: "dot_list", include: /薪資所得扣繳稅額表/ },
+    timeoutMs: 20_000,
+  },
   {
     key: "bli_labor_brackets",
     name: "勞工保險投保薪資分級表（勞保局）",
@@ -128,7 +175,7 @@ export const LAW_SOURCES: readonly LawSource[] = [
     url: "https://www.mol.gov.tw/1607/28162/28166/28180/99861/28184/29016/post",
     purpose: "每月與每小時最低工資",
     impacts: ["最低工資檢查", "投保級距下限", "補充保費門檻"],
-    method: "比對「發布日、實施日、月薪與時薪」的公告文字，出現新的一筆即視為變動",
+    method: "比對「發布日、實施日、月薪與時薪」的公告文字，出現新的一筆或金額改變即視為變動",
     parser: { kind: "minimum_wage" },
     timeoutMs: 20_000,
   },
@@ -137,10 +184,10 @@ export const LAW_SOURCES: readonly LawSource[] = [
     name: "行政院公報：最新一期",
     group: "gazette",
     url: "https://gazette.nat.gov.tw/egFront/OpenData/downloadXML.jsp",
-    purpose: "每天看當期公報有沒有健保費率、投保金額與投保薪資分級表、最低工資、勞工請假規則的公告或草案（健保署網站會擋自動存取，改看這裡）",
-    impacts: ["健保費扣款", "健保、勞保與就保投保級距", "最低工資檢查", "假別天數"],
+    purpose: "每天看當期公報有沒有健保費率、平均眷口數、投保金額與投保薪資分級表、勞保與職災費率、最低工資、勞工請假規則、薪資扣繳與相關法律修正的公告或草案（健保署網站會擋自動存取，改看這裡）",
+    impacts: ["健保費扣款", "勞保、就保與職災保險費", "健保、勞保與就保投保級距", "最低工資檢查", "假別天數", "薪資所得稅扣繳"],
     method: "全年每天讀官方開放資料，標題符合關鍵字即視為變動（含草案預告）",
-    parser: { kind: "gazette_feed", include: [...GAZETTE_TABLES, ...GAZETTE_NHI_RATE] },
+    parser: { kind: "gazette_feed", include: [...GAZETTE_TABLES, ...GAZETTE_NHI_RATE, ...GAZETTE_DAILY_ONLY] },
     timeoutMs: 15_000,
     cadence: "daily",
   },

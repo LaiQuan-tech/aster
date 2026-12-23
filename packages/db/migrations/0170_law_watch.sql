@@ -2,13 +2,16 @@
 --
 -- API（services/law-watch/）由 Vercel Cron 定期查官方法規頁面，只作提醒，**不改任何費率或計薪**。
 -- 政府資料與租戶無關，三張表全平台共用一份（沒有 tenant_id）：
---   • law_watch_sources  每個監測來源一列：上次檢查、連續失敗天數、上次結果快照（id＝程式內的來源代碼）。
---   • law_watch_changes  偵測到的變動：同一來源同一內容只有一列（唯一索引＝去重）；處理紀錄留在列上。
---   • law_watch_locks    租約鎖：避免重複執行（id='run'）與「立即檢查」限流（id='manual'）。
+--   • law_watch_sources  每個監測來源一列：上次檢查、連續失敗天數、上次結果快照（id＝程式內的來源代碼）；
+--                        status='pending'＝已列入清單、還沒有結果（created_at 用來算等了幾天）。
+--   • law_watch_changes  偵測到的變動：同一來源同一內容只有一列（唯一索引＝去重）；處理紀錄留在列上
+--                        （resolved 但沒有處理人＝系統自動留的文字修訂紀錄）。
+--   • law_watch_locks    租約鎖：避免重複執行（id='run'）與「立即檢查」限流（id='manual'），
+--                        另以 id='cron' 的 updated_at 記排程最後執行時間。
 -- RLS 開啟不給 policy（只走 API 的 service role）。可重跑；還原＝DROP 這三張表。
 CREATE TABLE IF NOT EXISTS public.law_watch_sources (
   id text PRIMARY KEY,
-  status text NOT NULL DEFAULT 'ok',
+  status text NOT NULL DEFAULT 'pending',
   last_attempt_at timestamptz,
   last_success_at timestamptz,
   amended_on date,
@@ -21,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.law_watch_sources (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 DO $$ BEGIN
-  ALTER TABLE public.law_watch_sources ADD CONSTRAINT law_watch_sources_status_chk CHECK (status IN ('ok', 'failed'));
+  ALTER TABLE public.law_watch_sources ADD CONSTRAINT law_watch_sources_status_chk CHECK (status IN ('pending', 'ok', 'failed'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE TABLE IF NOT EXISTS public.law_watch_changes (

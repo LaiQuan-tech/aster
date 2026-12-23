@@ -7,7 +7,8 @@ import { requireHrAdmin, requireRole } from "../middleware/role.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { writeAuditLog } from "../services/audit.js"
-import { getBuiltinStatutoryInfo } from "../services/law-watch/builtin.js"
+import { getBuiltinStatutoryInfo, officialAhead } from "../services/law-watch/builtin.js"
+import { cronStatus, isOverdue, lawWatchEnabled } from "../services/law-watch/health.js"
 import {
   annualGap,
   CHANGE_COLS,
@@ -17,6 +18,7 @@ import {
   runLawWatch,
   taipeiDate,
   type ChangeRow,
+  type SourceRow,
 } from "../services/law-watch/run.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES } from "../services/law-watch/sources.js"
 
@@ -24,6 +26,7 @@ import { LAW_SOURCE_BY_KEY, LAW_SOURCES } from "../services/law-watch/sources.js
  * 法規更新監測（2026-12-24）。只作提醒，不改任何費率或計薪。
  *
  *   GET  /internal/cron/law-watch         Vercel Cron（apps/api/vercel.json），驗 Authorization: Bearer CRON_SECRET
+ *                                         （ENABLE_INTERNAL_JOBS 不是 true ＝ 409，不執行）
  *   GET  /law-watch                       後台「法規更新」頁（HR／平台管理員）
  *   POST /law-watch/check                 立即檢查（平台管理員，10 分鐘一次）
  *   POST /law-watch/changes/:id/resolve   標為已處理（平台管理員；全平台共用一份，留處理人與備註）
@@ -48,6 +51,10 @@ lawWatchRouter.get("/internal/cron/law-watch", async (req: Request, res: Respons
     res.status(401).json({ error: "unauthorized" })
     return
   }
+  if (!lawWatchEnabled()) {
+    res.status(409).json({ error: "internal_jobs_paused" })
+    return
+  }
   try {
     res.status(200).json(await runLawWatch({ trigger: "cron" }))
   } catch (err) {
@@ -61,7 +68,8 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
     const now = new Date()
     const [ready, self] = await Promise.all([lawWatchReady(), resolveSelf(tenantId, req.auth?.userId)])
     const builtin = getBuiltinStatutoryInfo()
-    const rows = ready ? await loadSourceRows() : new Map()
+    const rows = ready ? await loadSourceRows() : new Map<string, SourceRow>()
+    const cron = ready ? await cronStatus(rows.values(), now) : { enabled: lawWatchEnabled(), lastRunAt: null, stale: false }
     let changes: ChangeRow[] = []
     if (ready) {
       const open = supabaseAdmin.from("law_watch_changes").select(CHANGE_COLS).eq("status", "open").order("detected_at", { ascending: false }).limit(100)
@@ -86,6 +94,7 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
       ready,
       canManage: self?.role === "platform_admin",
       cadence: isDailySeason(taipeiDate(now)) ? "daily" : "weekly",
+      cron,
       builtin: { connected: builtin.connected, coveredYears: builtin.coveredYears, pending: builtin.pending },
       annualGap: annualGap(now),
       sources: LAW_SOURCES.map((s) => {
@@ -101,7 +110,8 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
           purpose: s.purpose,
           method: s.method,
           impacts: s.impacts,
-          status: row ? row.status : "never",
+          status: !row || row.status === "pending" ? "never" : row.status,
+          overdue: isOverdue(row, s, now),
           lastAttemptAt: row?.last_attempt_at ?? null,
           lastSuccessAt: row?.last_success_at ?? null,
           amendedOn,
@@ -110,7 +120,7 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
           consecutiveFailures: row?.consecutive_failures ?? 0,
           lastError: row?.last_error ?? null,
           builtinLabel: version?.label ?? null,
-          officialNewer: !!(version?.amendedOn && amendedOn && amendedOn > version.amendedOn),
+          officialNewer: !!row?.snapshot && officialAhead(row.snapshot, version ?? undefined) !== null,
           openChanges: openCount.get(s.key) ?? 0,
         }
       }),
@@ -127,8 +137,8 @@ lawWatchRouter.get("/law-watch", requireAuth, requireTenant, requireHrAdmin, asy
         detectedAt: c.detected_at,
         status: c.status,
         resolvedAt: c.resolved_at,
-        resolvedBy: c.status === "resolved" ? (c.resolved_by_tenant_id === tenantId && names.get(c.resolved_by_emp_id ?? "")) || "平台管理員" : null,
-        resolveNote: c.resolved_by_tenant_id === tenantId ? c.resolve_note : null,
+        resolvedBy: c.status !== "resolved" ? null : !c.resolved_by_tenant_id ? "系統" : (c.resolved_by_tenant_id === tenantId && names.get(c.resolved_by_emp_id ?? "")) || "平台管理員",
+        resolveNote: !c.resolved_by_tenant_id || c.resolved_by_tenant_id === tenantId ? c.resolve_note : null,
       })),
     })
   } catch (err) {

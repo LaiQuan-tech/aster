@@ -3,9 +3,9 @@ import { supabaseAdmin } from "../../lib/supabase.js"
 import { logger } from "../../lib/logger.js"
 import { tablesExist } from "../../lib/schema-compat.js"
 import { enqueue } from "../notify.js"
-import { getBuiltinStatutoryInfo } from "./builtin.js"
+import { getBuiltinStatutoryInfo, officialAhead } from "./builtin.js"
 import { fetchOfficialPage, LawFetchError, type FetchLike } from "./fetch.js"
-import { diffSnapshots, LawParseError, mergeSnapshot, parseSource, type LawItem, type LawSnapshot } from "./parse.js"
+import { diffSnapshots, LawParseError, mergeSnapshot, parseSource, sha, textEdits, type LawDiff, type LawItem, type LawSnapshot } from "./parse.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES, type LawSource, type LawSourceGroup } from "./sources.js"
 
 /**
@@ -23,6 +23,10 @@ const LEASE_MS = 90_000
 const FETCH_DEADLINE_MS = 46_000
 export const MANUAL_THROTTLE_MS = 10 * 60_000
 export const FAILURE_ALERT_DAYS = 3
+/** 一直失敗：每隔幾天再提醒一次。 */
+export const FAILURE_REPEAT_DAYS = 7
+/** law_watch_locks 裡記「排程最後執行時間」的那一列（updated_at）。 */
+export const CRON_RUN_ID = "cron"
 /**
  * 每個網站同時最多幾個請求、剩多少時間才值得開始。公報查詢很慢（實測單次 29～50 秒以上，兩個同時送更慢），
  * 所以一次只查一個、時間不夠就留給下一批。
@@ -31,13 +35,17 @@ const GROUP_LIMITS: Record<LawSourceGroup, { concurrency: number; minMs: number 
   moj: { concurrency: 2, minMs: 3_000 },
   bli: { concurrency: 2, minMs: 3_000 },
   mol: { concurrency: 1, minMs: 3_000 },
+  laws_mol: { concurrency: 1, minMs: 3_000 },
+  dot: { concurrency: 1, minMs: 3_000 },
   gazette: { concurrency: 1, minMs: 30_000 },
 }
 const RECIPIENT_ROLES = ["hr_admin", "platform_admin"]
 
 export interface SourceRow {
   id: string
-  status: "ok" | "failed"
+  /** pending＝已列入清單、還沒有任何一次結果。 */
+  status: "pending" | "ok" | "failed"
+  created_at: string
   last_attempt_at: string | null
   last_success_at: string | null
   amended_on: string | null
@@ -48,7 +56,7 @@ export interface SourceRow {
   failure_alerted_at: string | null
 }
 const SOURCE_COLS =
-  "id, status, last_attempt_at, last_success_at, amended_on, snapshot, consecutive_failures, last_failed_on, last_error, failure_alerted_at"
+  "id, status, created_at, last_attempt_at, last_success_at, amended_on, snapshot, consecutive_failures, last_failed_on, last_error, failure_alerted_at"
 
 export interface ChangeRow {
   id: string
@@ -91,6 +99,7 @@ export function taipeiDate(now: Date): string {
   return new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10)
 }
 const weekday = (key: string) => new Date(`${key}T00:00:00Z`).getUTCDay()
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY)
 const mondayOf = (key: string) =>
   new Date(Date.parse(`${key}T00:00:00Z`) - ((weekday(key) + 6) % 7) * DAY).toISOString().slice(0, 10)
 
@@ -151,14 +160,57 @@ async function saveSource(id: string, patch: Partial<SourceRow>, nowIso: string)
   if (error) throw new Error(`law watch (save ${id}): ${error.message}`)
 }
 
+/** 還沒有列的來源先建一列：從沒輪到（時間不足被延後）的來源才算得出已經等了幾天。 */
+async function ensureSourceRows(nowIso: string): Promise<void> {
+  const rows = LAW_SOURCES.map((s) => ({ id: s.key, status: "pending", created_at: nowIso, updated_at: nowIso }))
+  const { error } = await supabaseAdmin.from("law_watch_sources").upsert(rows, { onConflict: "id", ignoreDuplicates: true })
+  if (error) throw new Error(`law watch (seed): ${error.message}`)
+}
+
+async function recordCronRun(holder: string, nowIso: string): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from("law_watch_locks")
+    .upsert({ id: CRON_RUN_ID, holder, locked_until: nowIso, updated_at: nowIso }, { onConflict: "id" })
+  if (error) throw new Error(`law watch (cron run): ${error.message}`)
+}
+
 /** 公報的「最新一期」與兩個查詢會看到同一則公告：別的公報來源已看過的不再算新，避免同一件事通知兩次。 */
-function withSeenElsewhere(source: LawSource, base: LawSnapshot, rows: Map<string, SourceRow>): LawSnapshot {
-  if (source.group !== "gazette" || base.mode !== "additive") return base
-  const others = LAW_SOURCES.filter((s) => s.group === "gazette" && s.key !== source.key).flatMap((s) => {
-    const snap = rows.get(s.key)?.snapshot
-    return snap?.mode === "additive" ? snap.items : []
+function seenElsewhere(source: LawSource, rows: Map<string, SourceRow>): Set<string> {
+  if (source.group !== "gazette") return new Set()
+  return new Set(
+    LAW_SOURCES.filter((s) => s.group === "gazette" && s.key !== source.key).flatMap((s) => {
+      const snap = rows.get(s.key)?.snapshot
+      return snap?.mode === "additive" ? snap.items.map((i) => i.id) : []
+    }),
+  )
+}
+
+const TEXT_EDIT_NOTE = "舊項目的文字修訂，日期與金額沒有改變，系統自動留紀錄、不通知"
+
+/** 寫入一筆變動；同一來源同一內容只會有一列（唯一索引）。textEdit＝只留紀錄，直接結案。 */
+async function recordChange(source: LawSource, prev: SourceRow | undefined, diff: LawDiff, nowIso: string, textEdit = false): Promise<void> {
+  const { error } = await supabaseAdmin.from("law_watch_changes").insert({
+    source_id: source.key,
+    fingerprint: diff.fingerprint,
+    amended_on: diff.amendedOn,
+    previous_amended_on: prev?.amended_on ?? null,
+    summary: diff.summary,
+    items: diff.items,
+    status: textEdit ? "resolved" : "open",
+    resolved_at: textEdit ? nowIso : null,
+    resolve_note: textEdit ? TEXT_EDIT_NOTE : null,
+    notified_at: null,
+    official_url: diff.items.length === 1 ? (diff.items[0]!.url ?? source.url) : source.url,
+    detected_at: nowIso,
   })
-  return { ...base, items: [...base.items, ...others] }
+  if (error && error.code !== "23505") throw new Error(`law watch (change ${source.key}): ${error.message}`)
+}
+
+/** 首次建基準：官方已比系統內建版本新 → 直接列為待處理，不能只默默記成基準。 */
+function baselineAhead(source: LawSource, next: LawSnapshot, seen: ReadonlySet<string>): LawDiff | null {
+  const ahead = officialAhead(next, getBuiltinStatutoryInfo().bySource[source.key])
+  if (!ahead || (ahead.items.length > 0 && ahead.items.every((i) => seen.has(i.id)))) return null
+  return { ...ahead, fingerprint: sha(`baseline|${ahead.amendedOn}|${ahead.items.map((i) => i.id).sort().join("|")}`) }
 }
 
 async function checkSource(
@@ -173,24 +225,13 @@ async function checkSource(
   try {
     const next = parseSource(await fetchOfficialPage(source.url, timeoutMs, fetchImpl), source)
     const base = prev?.snapshot ?? null
-    const diff = base ? diffSnapshots(withSeenElsewhere(source, base, rows), next) : null
-    if (diff) {
-      const { error } = await supabaseAdmin.from("law_watch_changes").insert({
-        source_id: source.key,
-        fingerprint: diff.fingerprint,
-        amended_on: diff.amendedOn,
-        previous_amended_on: prev?.amended_on ?? null,
-        summary: diff.summary,
-        items: diff.items,
-        status: "open",
-        notified_at: null,
-        official_url: diff.items.length === 1 ? (diff.items[0]!.url ?? source.url) : source.url,
-        detected_at: nowIso,
-      })
-      if (error && error.code !== "23505") throw new Error(`law watch (change ${source.key}): ${error.message}`)
-    }
+    const seen = seenElsewhere(source, rows)
+    const diff = base ? diffSnapshots(base, next, seen) : baselineAhead(source, next, seen)
+    const edits = base ? textEdits(base, next) : null
+    if (diff) await recordChange(source, prev, diff, nowIso)
+    if (edits) await recordChange(source, prev, edits, nowIso, true)
     const merged = mergeSnapshot(base, next)
-    const saved: Omit<SourceRow, "id"> = {
+    const saved: Omit<SourceRow, "id" | "created_at"> = {
       status: "ok",
       last_attempt_at: nowIso,
       last_success_at: nowIso,
@@ -202,7 +243,7 @@ async function checkSource(
       failure_alerted_at: null,
     }
     await saveSource(source.key, saved, nowIso)
-    rows.set(source.key, { id: source.key, ...saved })
+    rows.set(source.key, { id: source.key, created_at: prev?.created_at ?? nowIso, ...saved })
     return { outcome: diff ? "changed" : base ? "unchanged" : "baseline" }
   } catch (err) {
     // 只有「抓不到／讀不懂」算檢查失敗；資料庫錯誤往外丟。
@@ -346,23 +387,24 @@ async function notifyChanges(audience: Audience[], nowIso: string): Promise<numb
 }
 
 async function notifyFailures(audience: Audience[], now: Date): Promise<number> {
-  const failing = [...(await loadSourceRows()).values()].filter(
-    (r) => r.status === "failed" && r.consecutive_failures >= FAILURE_ALERT_DAYS && !r.failure_alerted_at && LAW_SOURCE_BY_KEY.has(r.id),
-  )
+  const today = taipeiDate(now)
+  const due = (r: SourceRow) => !r.failure_alerted_at || daysBetween(taipeiDate(new Date(r.failure_alerted_at)), today) >= FAILURE_REPEAT_DAYS
+  const failing = [...(await loadSourceRows()).values()]
+    .filter((r) => r.status === "failed" && r.consecutive_failures >= FAILURE_ALERT_DAYS && LAW_SOURCE_BY_KEY.has(r.id) && due(r))
+    .sort((a, b) => a.id.localeCompare(b.id))
   if (failing.length === 0) return 0
-  const list = failing.map((r) => `・${LAW_SOURCE_BY_KEY.get(r.id)!.name}：${r.last_error ?? "原因不明"}`)
+  const list = failing.map((r) => `・${LAW_SOURCE_BY_KEY.get(r.id)!.name}（連續 ${r.consecutive_failures} 天）：${r.last_error ?? "原因不明"}`)
+  const keys = failing.map((f) => f.id)
   const r = await notifyOnce(audience, {
     type: "law_watch_failed",
-    title: `法規檢查連續 ${FAILURE_ALERT_DAYS} 次失敗（${failing.length} 個來源）`,
+    title: `法規檢查連續失敗（${failing.length} 個來源）`,
     body: [...list, "這段期間無法確認這些法規有沒有變動，請先到官方網站人工查看。"].join("\n"),
-    dedupeKey: `failed:${taipeiDate(now)}`,
-    payload: { sourceKeys: failing.map((f) => f.id) },
+    // 含來源：同一天稍晚才失敗滿 3 天的其他來源，不會被前一則擋掉。
+    dedupeKey: `failed:${today}:${keys.join(",")}`,
+    payload: { sourceKeys: keys },
   })
   if (r.complete) {
-    const { error } = await supabaseAdmin
-      .from("law_watch_sources")
-      .update({ failure_alerted_at: now.toISOString() })
-      .in("id", failing.map((f) => f.id))
+    const { error } = await supabaseAdmin.from("law_watch_sources").update({ failure_alerted_at: now.toISOString() }).in("id", keys)
     if (error) throw new Error(`law watch (mark alerted): ${error.message}`)
   }
   return r.sent
@@ -370,12 +412,13 @@ async function notifyFailures(audience: Audience[], now: Date): Promise<number> 
 
 /**
  * 年度防呆：12 月看次年、1～11 月看當年。還沒內建該年數值或仍有「待正式公告」項目 → 要提醒。
- * 不需提醒回 null。
+ * 不需提醒回 null。內建版本還沒接上時只在頁面提示，不發通知（notifyAnnual）。
  */
 export function annualGap(now: Date): { year: number; reasons: string[] } | null {
   const today = taipeiDate(now)
   const year = Number(today.slice(0, 4)) + (today.slice(5, 7) === "12" ? 1 : 0)
   const info = getBuiltinStatutoryInfo()
+  if (!info.connected) return { year, reasons: [`系統內建版本尚未接上，無法判斷 ${year} 年的法定數值是否齊備，請人工確認`] }
   const reasons: string[] = []
   if (!info.coveredYears.includes(year)) reasons.push(`系統尚未內建 ${year} 年的法定數值`)
   const pending = info.pending.filter((p) => p.year === year)
@@ -384,7 +427,7 @@ export function annualGap(now: Date): { year: number; reasons: string[] } | null
 }
 
 async function notifyAnnual(audience: Audience[], now: Date): Promise<number> {
-  const gap = annualGap(now)
+  const gap = getBuiltinStatutoryInfo().connected ? annualGap(now) : null
   if (!gap) return 0
   const r = await notifyOnce(audience, {
     type: "law_watch_annual",
@@ -413,12 +456,15 @@ export async function runLawWatch(opts: {
     if (opts.trigger === "manual" && !(await acquireLease("manual", holder, MANUAL_THROTTLE_MS, now))) {
       return { state: "throttled", retryAfterSeconds: await leaseRemainingSeconds("manual", now) }
     }
+    const nowIso = now.toISOString()
+    if (opts.trigger === "cron") await recordCronRun(holder, nowIso)
+    await ensureSourceRows(nowIso)
     const rows = await loadSourceRows()
     const due = LAW_SOURCES.filter((s) => opts.trigger === "manual" || isDue(rows.get(s.key), now, s.cadence))
     const sources = await checkAll(due, rows, now, started + (opts.fetchDeadlineMs ?? FETCH_DEADLINE_MS), opts.fetchImpl)
     const audience = await loadAudience()
     const notified =
-      (await notifyChanges(audience, now.toISOString())) + (await notifyFailures(audience, now)) + (await notifyAnnual(audience, now))
+      (await notifyChanges(audience, nowIso)) + (await notifyFailures(audience, now)) + (await notifyAnnual(audience, now))
     return { state: "done", sources, notified }
   } finally {
     await releaseLease("run", holder)

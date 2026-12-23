@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminModulesOf, isAdminPathAllowed, roleNavOf } from "@/lib/admin-nav";
 import { getBossSummary, getPendingRequestsCount, type BossSummary } from "@/lib/dashboard-api";
@@ -107,6 +108,14 @@ export default function AdminOverview() {
   return (
     <>
       {viewer ? <HeadlineGrid tiles={tiles} /> : <HeadlineSkeleton />}
+      {summary.data?.lawWatchNotice && linkOn("/admin/settings/law-watch") && (
+        <Link
+          href="/admin/settings/law-watch"
+          className="block rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 hover:underline"
+        >
+          {summary.data.lawWatchNotice}。查看法規更新
+        </Link>
+      )}
       <TodoList items={items} state={listState} incomplete={incomplete} />
       {isGroupViewer && <GroupOverviewSection onDefaultResult={onDefaultOverview} />}
     </>
