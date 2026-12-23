@@ -110,7 +110,7 @@ export const LAW_SOURCES: readonly LawSource[] = [
     url: "https://laws.mol.gov.tw/FLAW/FLAWDAT0202.aspx?id=FL049533",
     purpose: "天災停班時的出勤、通勤協助與工資給付",
     impacts: ["特殊假日（颱風假）給薪", "颱風天出勤加給"],
-    method: "比對修正日期與各點內容（這個網站每月更新一次，可能比公告晚；從雲端常連不上，每天早上會重試五次）",
+    method: "比對修正日期與各點內容（這個網站每月更新一次，可能比公告晚；從雲端常連不上，檢查日早上會重試）",
     parser: { kind: "mol_rule", ruleName: "天然災害發生事業單位勞工出勤管理及工資給付要點", minPoints: 8 },
     timeoutMs: 20_000,
   },
