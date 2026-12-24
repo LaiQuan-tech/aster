@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isAdminPathAllowed, ACCOUNTANT_DEFAULT_NAV, resolveAdminPath } from "../admin-nav";
 import { notificationLink, typeLabel } from "../ess-notifications";
-import { checkSummary, cronSummary, safeUrl, sourceStatus, taipeiTime } from "../law-watch-api";
+import { checkSummary, cronSummary, runSummary, safeUrl, sourceStatus, taipeiTime } from "../law-watch-api";
 
 describe("法規更新頁的顯示規則", () => {
   it("檢查失敗、逾期優先於待處理變動，且不會是綠色", () => {
@@ -24,6 +24,11 @@ describe("法規更新頁的顯示規則", () => {
     expect(result("failed").tone).toBe("error");
     expect(result("deferred").tone).toBe("error");
     expect(result("baseline", "baseline")).toEqual({ text: "檢查完成：2 個建立基準", tone: "success" });
+  });
+
+  it("查詢紀錄摘要：只列有數字的結果，有變動與失敗排前面", () => {
+    expect(runSummary({ counts: { unchanged: 27, failed: 1, changed: 1, baseline: 0 } })).toBe("查了 29 個來源：有變動 1、檢查失敗 1、無變動 27");
+    expect(runSummary({ counts: { unchanged: 2, deferred: 27 } })).toBe("查了 2 個來源：無變動 2、時間不足，留待下次 27");
   });
 
   it("頁首：排程最後執行時間、停擺與關閉都寫清楚", () => {

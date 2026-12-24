@@ -67,7 +67,7 @@ Monorepo（npm workspace + Turbo）｜`apps/web` Next.js 16｜`apps/api` Express
 | `NOTIFICATION_DEFAULT_CHANNELS` | API | 通知預設投遞管道（逗號分隔，如 `email`）。未設＝只產生站內通知。員工可在 ESS 逐管道關閉（`user_preferences` 的 `notify.channels.v1`）。 |
 | `ENABLE_INTERNAL_JOBS` | API | `true` 才開 `/internal/*` 排程端點。非 true 時一律 409 `internal_jobs_paused`。 |
 | `INTERNAL_JOB_TOKEN` | API + worker | 排程端點的共用密鑰（header `x-internal-job-token`）。**API 端沒設＝所有 `/internal/*` 回 404**（對外裝作沒這條路由）；兩邊必須是同一把。 |
-| `CRON_SECRET` | API | Vercel Cron 打 `GET /internal/cron/law-watch`（法規更新監測，每天台北 06:00～06:40 每 10 分鐘一次、只補未完成的來源；見 `apps/api/vercel.json`）時驗的密鑰，Vercel 會自動帶 `Authorization: Bearer`。**未設＝回 503、不會執行**；`ENABLE_INTERNAL_JOBS` 不是 `true` 也不會執行（409，「法規更新」頁會顯示「自動檢查已關閉」）。與 `INTERNAL_JOB_TOKEN`、worker 無關。 |
+| `CRON_SECRET` | API | Vercel Cron 打 `GET /internal/cron/law-watch`（法規更新監測，每天台北 06:00～09:00 每小時醒來一次，但每個來源每月只查一次（1 日；失敗補查到滿 3 天）；見 `apps/api/vercel.json`）時驗的密鑰，Vercel 會自動帶 `Authorization: Bearer`。**未設＝回 503、不會執行**；`ENABLE_INTERNAL_JOBS` 不是 `true` 也不會執行（409，「法規更新」頁會顯示「自動檢查已關閉」）。與 `INTERNAL_JOB_TOKEN`、worker 無關。 |
 | `ENABLE_WORKER_SCHEDULERS` | worker | `true` 才註冊上面 9 支排程；非 true 會把已註冊的移除（暫停用）。 |
 
 帳號流程（A1）：HR 在後台「員工主檔」單筆或貼 CSV 批次建帳號 → 系統寄邀請信（`/auth/set-password?token_hash=…&type=invite`）→ 員工自設密碼；

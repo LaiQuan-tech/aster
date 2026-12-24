@@ -20,7 +20,7 @@ export interface LawWatchSource {
   method: string;
   impacts: string[];
   status: "never" | "ok" | "failed";
-  /** 太久沒有成功檢查（每天查的超過 3 天、每週查的超過 10 天；時間不足被延後的也算）。 */
+  /** 太久沒有成功檢查（每月查一次，超過 35 天；時間不足被延後的也算）。 */
   overdue: boolean;
   /** 每年出新表的來源：應該已公布、官網清單卻還找不到的西元年度；沒有＝null。 */
   awaitedYear: number | null;
@@ -28,13 +28,25 @@ export interface LawWatchSource {
   lastSuccessAt: string | null;
   amendedOn: string | null;
   effectiveNote: string | null;
-  latestItems: LawWatchItem[];
+  /** 最近一次成功查詢讀到的內容；還沒成功過＝null。 */
+  read?: LawReadDetail | null;
   consecutiveFailures: number;
   lastError: string | null;
   builtinLabel: string | null;
   /** 官網已有比系統內建版本新的內容。 */
   officialNewer: boolean;
   openChanges: number;
+}
+
+/** 一次查詢從官方網頁讀到的內容。 */
+export interface LawReadDetail {
+  amendedOn: string | null;
+  dateLabel: string;
+  count: number;
+  unit: "條" | "點" | "筆";
+  effectiveNote: string | null;
+  attachments: string[];
+  items: LawWatchItem[];
 }
 
 export interface LawWatchChange {
@@ -58,7 +70,6 @@ export interface LawWatchView {
   /** false＝資料表還沒建立。 */
   ready: boolean;
   canManage: boolean;
-  cadence: "daily" | "weekly";
   /** 自動排程：enabled=false＝已關閉；stale＝超過 3 天沒執行。 */
   cron: { enabled: boolean; lastRunAt: string | null; stale: boolean };
   builtin: { connected: boolean; coveredYears: number[]; pending: Array<{ year: number; label: string }> };
@@ -67,11 +78,39 @@ export interface LawWatchView {
   changes: LawWatchChange[];
 }
 
+export type LawOutcome = "baseline" | "unchanged" | "changed" | "failed" | "deferred";
 export interface LawWatchCheckResult {
-  sources: Array<{ key: string; outcome: "baseline" | "unchanged" | "changed" | "failed" | "deferred"; error?: string }>;
+  sources: Array<{ key: string; outcome: LawOutcome; error?: string }>;
+}
+
+/** 查詢紀錄：每次實際查詢官方網站一筆。 */
+export interface LawWatchRunSummary {
+  id: string;
+  trigger: "cron" | "manual";
+  startedAt: string;
+  finishedAt: string;
+  /** 手動檢查是誰按的；自動＝null。 */
+  actor: string | null;
+  counts: Partial<Record<LawOutcome, number>>;
+}
+export interface LawWatchRunSource {
+  key: string;
+  name: string;
+  url: string;
+  outcome: LawOutcome;
+  error: string | null;
+  ms: number | null;
+  read: LawReadDetail | null;
+  change: string | null;
+}
+export interface LawWatchRunDetail extends LawWatchRunSummary {
+  sources: LawWatchRunSource[];
 }
 
 export const getLawWatch = () => apiFetch<LawWatchView>("/law-watch");
+export const getLawWatchRuns = (before?: string) =>
+  apiFetch<{ runs: LawWatchRunSummary[]; hasMore: boolean }>(`/law-watch/runs${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+export const getLawWatchRun = (id: string) => apiFetch<LawWatchRunDetail>(`/law-watch/runs/${encodeURIComponent(id)}`);
 export const checkLawWatch = () => apiFetch<LawWatchCheckResult>("/law-watch/check", { method: "POST", body: "{}" });
 export const resolveLawChange = (id: string, note: string) =>
   apiFetch<{ ok: true }>(`/law-watch/changes/${encodeURIComponent(id)}/resolve`, { method: "POST", body: JSON.stringify({ note }) });
@@ -96,6 +135,23 @@ export function cronSummary(cron: LawWatchView["cron"]): { text: string; tone: L
   if (!cron.enabled) return { text: `自動檢查已關閉。${last}`, tone: "amber" };
   if (cron.stale) return { text: `自動檢查已停擺，超過 3 天沒有執行。${last}`, tone: "red" };
   return { text: last, tone: cron.lastRunAt ? "gray" : "amber" };
+}
+
+export const OUTCOME_LABEL: Record<LawOutcome, { text: string; tone: LawTone }> = {
+  changed: { text: "有變動", tone: "amber" },
+  unchanged: { text: "無變動", tone: "green" },
+  baseline: { text: "首次建立基準", tone: "gray" },
+  failed: { text: "檢查失敗", tone: "red" },
+  deferred: { text: "時間不足，留待下次", tone: "gray" },
+};
+
+/** 查詢紀錄一筆的摘要，例如「查了 29 個來源：有變動 1、檢查失敗 1、無變動 27」。 */
+export function runSummary(run: Pick<LawWatchRunSummary, "counts">): string {
+  const order: LawOutcome[] = ["changed", "failed", "unchanged", "baseline", "deferred"];
+  const parts = order.filter((o) => (run.counts[o] ?? 0) > 0).map((o) => `${OUTCOME_LABEL[o].text} ${run.counts[o]}`);
+  // 時間不足、留待下次的沒有真的查到，不算進「查了」。
+  const total = order.filter((o) => o !== "deferred").reduce((sum, o) => sum + (run.counts[o] ?? 0), 0);
+  return `查了 ${total} 個來源：${parts.join("、")}`;
 }
 
 /** 「立即檢查」結束後的一句話；有失敗或沒檢查完就不是成功。 */

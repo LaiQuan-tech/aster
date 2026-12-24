@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../../lib/supabase.js"
 import { logger } from "../../lib/logger.js"
-import { CRON_RUN_ID, isDailySeason, lawWatchReady, taipeiDate, type SourceRow } from "./run.js"
+import { CRON_RUN_ID, lawWatchReady, taipeiDate, type SourceRow } from "./run.js"
 import type { LawSnapshot } from "./parse.js"
 import { LAW_SOURCES, type LawSource } from "./sources.js"
 
@@ -9,10 +9,9 @@ import { LAW_SOURCES, type LawSource } from "./sources.js"
  * 由「法規更新」頁與後台首頁（GET /dashboard/boss-summary）載入時檢查。
  */
 const DAY = 86_400_000
-/** 每天查的來源超過 3 天、每週查的超過 10 天沒有成功＝逾期。 */
-export const OVERDUE_DAILY_DAYS = 3
-export const OVERDUE_WEEKLY_DAYS = 10
-/** 排程每天都會跑（沒有到期來源的日子也會留下執行時間）。 */
+/** 每月查一次：超過 35 天（最長的月份＋補查 3 天）沒有成功＝逾期。 */
+export const OVERDUE_DAYS = 35
+/** 排程每天都會醒來看有沒有到期的來源（沒有就不連任何網站，但會留下執行時間）。 */
 export const CRON_STALE_DAYS = 3
 const NOTICE_TTL_MS = 10 * 60_000
 /** 首頁最多等這麼久；逾時就先不顯示，1 分鐘後再試。 */
@@ -25,14 +24,11 @@ export const lawWatchEnabled = () => process.env.ENABLE_INTERNAL_JOBS === "true"
 
 const olderThan = (iso: string, days: number, now: Date) => now.getTime() - Date.parse(iso) > days * DAY
 
-export function isOverdue(row: Freshness | undefined, source: Pick<LawSource, "cadence">, now: Date): boolean {
+export function isOverdue(row: Freshness | undefined, now: Date): boolean {
   // 沒有列＝剛加入清單、還沒跑過第一次；排程停擺另由 cronStatus 判斷。
   if (!row) return false
-  // 剛從每週改成每天的頭幾天（10 月初），仍用每週的期限。
-  const daily =
-    source.cadence === "daily" ||
-    (isDailySeason(taipeiDate(now)) && isDailySeason(taipeiDate(new Date(now.getTime() - OVERDUE_DAILY_DAYS * DAY))))
-  return olderThan(row.last_success_at ?? row.created_at, daily ? OVERDUE_DAILY_DAYS : OVERDUE_WEEKLY_DAYS, now)
+  // 從來沒成功過的不必等一個月：補查 3 天都不行就算。
+  return row.last_success_at ? olderThan(row.last_success_at, OVERDUE_DAYS, now) : olderThan(row.created_at, CRON_STALE_DAYS, now)
 }
 
 /** 每年出新表的來源：應該已經公布、清單裡卻還沒有的西元年度；沒有就 null。12/20 起看次年度，其餘看當年度。 */
@@ -65,7 +61,7 @@ async function buildNotice(now: Date): Promise<string | null> {
   if (error) throw new Error(`law watch (notice): ${error.message}`)
   const rows = new Map(((data ?? []) as Array<Freshness & { id: string }>).map((r) => [r.id, r]))
   const cron = await cronStatus(rows.values(), now)
-  const overdue = LAW_SOURCES.filter((s) => isOverdue(rows.get(s.key), s, now)).length
+  const overdue = LAW_SOURCES.filter((s) => isOverdue(rows.get(s.key), now)).length
   // 從沒執行過就直接提示，不等 3 天：密鑰沒設時排程永遠不會來。
   if (cron.lastRunAt && overdue === 0 && !cron.stale) return null
   const parts = [

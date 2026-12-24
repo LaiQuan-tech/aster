@@ -69,3 +69,23 @@ export const lawWatchLocks = pgTable("law_watch_locks", {
   lockedUntil: timestamp("locked_until", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 })
+
+/** 查詢紀錄（migration 0190 ＝ sql/0180）：每次實際查詢官方網站一列；results＝每個來源讀到什麼。 */
+export const lawWatchRuns = pgTable(
+  "law_watch_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    trigger: text("trigger").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+    actorTenantId: uuid("actor_tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+    actorEmpId: uuid("actor_emp_id").references(() => employees.id, { onDelete: "set null" }),
+    counts: jsonb("counts").notNull().default({}),
+    results: jsonb("results").notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    startedIdx: index("law_watch_runs_started_idx").on(table.startedAt.desc()),
+    triggerChk: check("law_watch_runs_trigger_chk", sql`${table.trigger} IN ('cron', 'manual')`),
+  }),
+)

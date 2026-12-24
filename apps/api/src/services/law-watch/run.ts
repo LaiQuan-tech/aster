@@ -11,11 +11,12 @@ import { LAW_SOURCE_BY_KEY, LAW_SOURCES, type LawSource, type LawSourceGroup } f
 /**
  * 法規更新監測的執行（Vercel Cron 與後台「立即檢查」共用）。
  *
- *   • 頻率：10 月到隔年 1 月每天、其餘每週一（台北日期；來源可用 cadence 固定成全年每天）；上次失敗的隔天補查，超過 7 天沒成功也補查。
- *     Cron 每天早上隔一小時打四次：第一次跑全部到期的來源，後面只補還沒成功的（分批續跑）。
+ *   • 頻率：每月一次（台北日期每月 1 日；2026-12-24 起）。失敗的隔天補查，補到滿 3 天為止，之後等下個月。
+ *     Cron 每天早上隔一小時打四次，但沒有到期的來源就不會連任何網站；1 日第一次跑全部，後面只補還沒成功的（分批續跑）。
+ *   • 每次有實際查詢就在 law_watch_runs 留一筆紀錄（誰觸發、每個來源讀到什麼）。
  *   • 失敗（連不上、逾時、版面改變）記 failed，**保留上次基準**，絕不當成沒有變動；連續失敗以「天」計。
  *   • 變動先寫 law_watch_changes（來源＋內容指紋唯一）再更新基準；中途中斷，下次重跑不會漏也不會重複。
- *   • 只寫這三張表與站內通知，不碰任何費率、假別或計薪資料。
+ *   • 只寫 law_watch_* 表與站內通知，不碰任何費率、假別或計薪資料。
  */
 
 const LEASE_MS = 90_000
@@ -23,8 +24,8 @@ const LEASE_MS = 90_000
 const FETCH_DEADLINE_MS = 46_000
 export const MANUAL_THROTTLE_MS = 10 * 60_000
 export const FAILURE_ALERT_DAYS = 3
-/** 一直失敗：每隔幾天再提醒一次。 */
-export const FAILURE_REPEAT_DAYS = 7
+/** 一直失敗：大約每個月再提醒一次（28＝最短的月份，下個月又補查滿 3 天都失敗就會再提醒）。 */
+export const FAILURE_REPEAT_DAYS = 28
 /** law_watch_locks 裡記「排程最後執行時間」的那一列（updated_at）。 */
 export const CRON_RUN_ID = "cron"
 /** 每個網站同時最多幾個請求。 */
@@ -75,6 +76,53 @@ export interface LawWatchResult {
   sources: Array<{ key: string; outcome: SourceOutcome; error?: string }>
   notified: number
 }
+
+/** 查詢紀錄裡，一個來源這次讀到的內容。 */
+export interface LawReadDetail {
+  amendedOn: string | null
+  /** 修正日期／發布日期…；清單型＝最新日期。 */
+  dateLabel: string
+  /** 條數、點數或符合條件的項目數。 */
+  count: number
+  unit: "條" | "點" | "筆"
+  effectiveNote: string | null
+  attachments: string[]
+  /** 清單型：最新的幾筆（標題含官方公布的金額或費率）。 */
+  items: LawItem[]
+}
+export interface LawRunSource {
+  key: string
+  /** 當時的名稱與實際讀的網址（可能是備援）：來源以後改名、換網址，舊紀錄仍看得懂。 */
+  name: string
+  url: string
+  outcome: SourceOutcome
+  error: string | null
+  ms: number | null
+  read: LawReadDetail | null
+  /** 這次發現的變動說明。 */
+  change: string | null
+}
+export interface LawWatchActor {
+  tenantId: string
+  empId: string | null
+}
+type CheckedSource = LawWatchResult["sources"][number] & Pick<LawRunSource, "url" | "ms" | "read" | "change">
+
+const DETAIL_ITEMS = 20
+export function readDetail(s: LawSnapshot): LawReadDetail {
+  if (s.mode === "law") {
+    return {
+      amendedOn: s.amendedOn,
+      dateLabel: s.dateLabel,
+      count: Object.keys(s.articles).length,
+      unit: s.unit ?? "條",
+      effectiveNote: s.effectiveNote || null,
+      attachments: s.attachments.slice(0, DETAIL_ITEMS),
+      items: [],
+    }
+  }
+  return { amendedOn: s.amendedOn, dateLabel: "最新日期", count: s.items.length, unit: "筆", effectiveNote: null, attachments: [], items: s.items.slice(0, DETAIL_ITEMS) }
+}
 export type LawWatchRun =
   | { state: "not_migrated" }
   | { state: "busy" }
@@ -95,17 +143,13 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
 const mondayOf = (key: string) =>
   new Date(Date.parse(`${key}T00:00:00Z`) - ((weekday(key) + 6) % 7) * DAY).toISOString().slice(0, 10)
 
-/** 10 月到隔年 1 月＝每天；其餘每週。 */
-export function isDailySeason(dateKey: string): boolean {
-  return [10, 11, 12, 1].includes(Number(dateKey.slice(5, 7)))
-}
-
-export function isDue(row: SourceRow | undefined, now: Date, cadence?: LawSource["cadence"]): boolean {
-  if (!row?.last_success_at) return true
+/** 每月查一次：這個月還沒查過就要查；查失敗的隔天補查，這個月失敗滿 3 天為止（第 3 天當天的後幾批照試）。 */
+export function isDue(row: SourceRow | undefined, now: Date): boolean {
+  if (!row?.last_attempt_at) return true
   const today = taipeiDate(now)
-  if (taipeiDate(new Date(row.last_success_at)) === today) return false
-  if (cadence === "daily" || isDailySeason(today) || row.status === "failed" || weekday(today) === 1) return true
-  return now.getTime() - Date.parse(row.last_success_at) >= 7 * DAY
+  if (taipeiDate(new Date(row.last_attempt_at)).slice(0, 7) !== today.slice(0, 7)) return true
+  if (row.status !== "failed") return false
+  return row.consecutive_failures < FAILURE_ALERT_DAYS || row.last_failed_on === today
 }
 
 // ── 租約鎖 ───────────────────────────────────────────────────────────
@@ -195,7 +239,7 @@ function baselineAhead(source: LawSource, next: LawSnapshot): LawDiff | null {
 }
 
 /** 抓一個來源並解析。主要網址連不上時改讀備援（同一份官方資料）；整個來源共用 timeoutMs。 */
-async function readSource(source: LawSource, timeoutMs: number, now: Date, fetchImpl?: FetchLike): Promise<LawSnapshot> {
+async function readSource(source: LawSource, timeoutMs: number, now: Date, fetchImpl?: FetchLike): Promise<{ snapshot: LawSnapshot; url: string }> {
   const until = Date.now() + timeoutMs
   let page: string
   let primary = true
@@ -217,7 +261,7 @@ async function readSource(source: LawSource, timeoutMs: number, now: Date, fetch
     const table = snapshot.items[0]!
     snapshot.items.unshift(nhiPremiumBasis(await fetchOfficialPage(nhiFileUrl(table.id), until - Date.now(), fetchImpl), table))
   }
-  return snapshot
+  return { snapshot, url: primary ? source.url : source.fallbackUrl! }
 }
 
 async function checkSource(
@@ -226,11 +270,11 @@ async function checkSource(
   timeoutMs: number,
   now: Date,
   fetchImpl?: FetchLike,
-): Promise<{ outcome: SourceOutcome; error?: string }> {
+): Promise<Omit<CheckedSource, "key" | "ms">> {
   const nowIso = now.toISOString()
   const prev = rows.get(source.key)
   try {
-    const next = await readSource(source, timeoutMs, now, fetchImpl)
+    const { snapshot: next, url } = await readSource(source, timeoutMs, now, fetchImpl)
     const base = prev?.snapshot ?? null
     const diff = base ? diffSnapshots(base, next) : baselineAhead(source, next)
     const edits = base ? textEdits(base, next) : null
@@ -250,18 +294,20 @@ async function checkSource(
     }
     await saveSource(source.key, saved, nowIso)
     rows.set(source.key, { id: source.key, created_at: prev?.created_at ?? nowIso, ...saved })
-    return { outcome: diff ? "changed" : base ? "unchanged" : "baseline" }
+    return { outcome: diff ? "changed" : base ? "unchanged" : "baseline", url, read: readDetail(next), change: (diff ?? edits)?.summary ?? null }
   } catch (err) {
     // 只有「抓不到／讀不懂」算檢查失敗；資料庫錯誤往外丟。
     if (!(err instanceof LawFetchError) && !(err instanceof LawParseError)) throw err
     const today = taipeiDate(now)
-    const failures = (prev?.consecutive_failures ?? 0) + (prev?.last_failed_on === today ? 0 : 1)
+    // 每月重新起算：上個月的失敗不能吃掉這個月的補查次數。
+    const sameMonth = prev?.last_failed_on?.slice(0, 7) === today.slice(0, 7)
+    const failures = (sameMonth ? prev!.consecutive_failures : 0) + (prev?.last_failed_on === today ? 0 : 1)
     await saveSource(
       source.key,
       { status: "failed", last_attempt_at: nowIso, consecutive_failures: failures, last_failed_on: today, last_error: err.message.slice(0, 300) },
       nowIso,
     )
-    return { outcome: "failed", error: err.message }
+    return { outcome: "failed", error: err.message, url: source.url, read: null, change: null }
   }
 }
 
@@ -271,33 +317,34 @@ async function checkAll(
   now: Date,
   deadline: number,
   fetchImpl?: FetchLike,
-): Promise<LawWatchResult["sources"]> {
+): Promise<{ checked: CheckedSource[]; error: unknown }> {
   const groups = new Map<LawSourceGroup, LawSource[]>()
   // 快的先跑；同樣快的，最久沒試的先跑（萬一時間不夠，下一批會從剩下的接著跑）。
   const ordered = [...sources].sort(
     (a, b) => a.timeoutMs - b.timeoutMs || (rows.get(a.key)?.last_attempt_at ?? "").localeCompare(rows.get(b.key)?.last_attempt_at ?? ""),
   )
   for (const s of ordered) groups.set(s.group, [...(groups.get(s.group) ?? []), s])
-  const results: LawWatchResult["sources"] = []
+  const results: CheckedSource[] = []
   const errors: unknown[] = []
   const worker = async (queue: LawSource[]) => {
     for (let s = queue.shift(); s; s = queue.shift()) {
       const remaining = deadline - Date.now()
       if (remaining < MIN_FETCH_MS) {
-        results.push({ key: s.key, outcome: "deferred" })
+        results.push({ key: s.key, outcome: "deferred", url: s.url, ms: null, read: null, change: null })
         continue
       }
       try {
-        results.push({ key: s.key, ...(await checkSource(s, rows, Math.min(s.timeoutMs, remaining), now, fetchImpl)) })
+        const began = Date.now()
+        const checked = await checkSource(s, rows, Math.min(s.timeoutMs, remaining), now, fetchImpl)
+        results.push({ key: s.key, ...checked, ms: Date.now() - began })
       } catch (err) {
         errors.push(err)
       }
     }
   }
   await Promise.all([...groups].flatMap(([group, queue]) => Array.from({ length: GROUP_CONCURRENCY[group] }, () => worker(queue))))
-  if (errors.length > 0) throw errors[0]
   const order = new Map(LAW_SOURCES.map((s, i) => [s.key, i]))
-  return results.sort((a, b) => order.get(a.key)! - order.get(b.key)!)
+  return { checked: results.sort((a, b) => order.get(a.key)! - order.get(b.key)!), error: errors[0] }
 }
 
 // ── 通知（站內；channels:[] ＝ 不寄 Email／LINE）─────────────────────────
@@ -392,11 +439,12 @@ async function notifyChanges(audience: Audience[], nowIso: string): Promise<numb
   return sent
 }
 
+/** 只在當天真的查過又失敗時提醒，不拿舊結果發通知。 */
 async function notifyFailures(audience: Audience[], now: Date): Promise<number> {
   const today = taipeiDate(now)
   const due = (r: SourceRow) => !r.failure_alerted_at || daysBetween(taipeiDate(new Date(r.failure_alerted_at)), today) >= FAILURE_REPEAT_DAYS
   const failing = [...(await loadSourceRows()).values()]
-    .filter((r) => r.status === "failed" && r.consecutive_failures >= FAILURE_ALERT_DAYS && LAW_SOURCE_BY_KEY.has(r.id) && due(r))
+    .filter((r) => r.status === "failed" && r.last_failed_on === today && r.consecutive_failures >= FAILURE_ALERT_DAYS && LAW_SOURCE_BY_KEY.has(r.id) && due(r))
     .sort((a, b) => a.id.localeCompare(b.id))
   if (failing.length === 0) return 0
   const list = failing.map((r) => `・${LAW_SOURCE_BY_KEY.get(r.id)!.name}（連續 ${r.consecutive_failures} 天）：${r.last_error ?? "原因不明"}`)
@@ -446,9 +494,38 @@ async function notifyAnnual(audience: Audience[], now: Date): Promise<number> {
   return r.sent
 }
 
+// ── 查詢紀錄 ─────────────────────────────────────────────────────────
+export const OUTCOMES: readonly SourceOutcome[] = ["changed", "unchanged", "baseline", "failed", "deferred"]
+
+/** 留一筆查詢紀錄。表還沒建立或寫入失敗只記 log：紀錄寫不進去不能讓檢查結果與通知跟著失敗。 */
+async function recordRun(trigger: "cron" | "manual", actor: LawWatchActor | undefined, startedAt: string, checked: CheckedSource[]): Promise<void> {
+  if (checked.length === 0) return
+  const results: LawRunSource[] = checked.map((c) => {
+    const s = LAW_SOURCE_BY_KEY.get(c.key)!
+    return { key: c.key, name: s.name, url: c.url, outcome: c.outcome, error: c.error ?? null, ms: c.ms, read: c.read, change: c.change }
+  })
+  try {
+    if (!(await tablesExist("law_watch_runs"))) return
+    const { error } = await supabaseAdmin.from("law_watch_runs").insert({
+      trigger,
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      actor_tenant_id: actor?.tenantId ?? null,
+      actor_emp_id: actor?.empId ?? null,
+      counts: Object.fromEntries(OUTCOMES.map((o) => [o, checked.filter((c) => c.outcome === o).length])),
+      results,
+    })
+    if (error) throw new Error(error.message)
+  } catch (err) {
+    logger.error({ err }, "law watch: 查詢紀錄寫入失敗")
+  }
+}
+
 // ── 進入點 ───────────────────────────────────────────────────────────
 export async function runLawWatch(opts: {
   trigger: "cron" | "manual"
+  /** 「立即檢查」是誰按的。 */
+  actor?: LawWatchActor
   now?: Date
   fetchImpl?: FetchLike
   /** 測試用：縮短抓取截止時間。 */
@@ -467,8 +544,12 @@ export async function runLawWatch(opts: {
     if (opts.trigger === "cron") await recordCronRun(holder, nowIso)
     await ensureSourceRows(nowIso)
     const rows = await loadSourceRows()
-    const due = LAW_SOURCES.filter((s) => opts.trigger === "manual" || isDue(rows.get(s.key), now, s.cadence))
-    const sources = await checkAll(due, rows, now, started + (opts.fetchDeadlineMs ?? FETCH_DEADLINE_MS), opts.fetchImpl)
+    const due = LAW_SOURCES.filter((s) => opts.trigger === "manual" || isDue(rows.get(s.key), now))
+    const { checked, error } = await checkAll(due, rows, now, started + (opts.fetchDeadlineMs ?? FETCH_DEADLINE_MS), opts.fetchImpl)
+    // 途中資料庫出錯也先留下已經查完的，再往外丟。
+    await recordRun(opts.trigger, opts.actor, nowIso, checked)
+    if (error) throw error
+    const sources = checked.map(({ key, outcome, error }) => ({ key, outcome, ...(error ? { error } : {}) }))
     const audience = await loadAudience()
     const notified =
       (await notifyChanges(audience, nowIso)) + (await notifyFailures(audience, now)) + (await notifyAnnual(audience, now))

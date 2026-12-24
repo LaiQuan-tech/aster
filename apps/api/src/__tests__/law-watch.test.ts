@@ -20,7 +20,7 @@ import { setStatutoryVersionProvider } from "../services/law-watch/builtin.js"
 import { awaitedYear, isOverdue, lawWatchNotice, resetLawWatchNoticeCache } from "../services/law-watch/health.js"
 import { assertAllowedUrl, fetchOfficialPage, type FetchLike } from "../services/law-watch/fetch.js"
 import { diffSnapshots, mergeSnapshot, nhiPremiumBasis, parseSource, textEdits, type LawPageSnapshot, type ListSnapshot } from "../services/law-watch/parse.js"
-import { annualGap, isDue, runLawWatch, type LawWatchRun, type SourceRow } from "../services/law-watch/run.js"
+import { annualGap, isDue, runLawWatch, taipeiDate, type LawWatchRun, type SourceRow } from "../services/law-watch/run.js"
 import { LAW_SOURCE_BY_KEY, LAW_SOURCES, LAW_WATCH_HOSTS } from "../services/law-watch/sources.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID } from "./helpers/fake-supabase.js"
 
@@ -111,6 +111,14 @@ const row = (key: string) => fake.db.law_watch_sources!.find((r) => r.id === key
 // 2026-12-24 06:00 台北（週四）
 const T0 = new Date("2026-12-23T22:00:00Z")
 const later = (days: number, minutes = 0) => new Date(T0.getTime() + days * 86_400_000 + minutes * 60_000)
+/** 測比對與通知用：讓已查過的來源再次到期（頻率另外測），不必每一步都跨月。 */
+const dueAgain = (now: Date) => {
+  for (const r of fake.db.law_watch_sources ?? []) if (!r.last_attempt_at || Date.parse(r.last_attempt_at as string) < now.getTime()) r.last_attempt_at = null
+}
+const cronRun = (now: Date, overrides: Record<string, Reply> = {}) => {
+  dueAgain(now)
+  return runLawWatch({ trigger: "cron", now, fetchImpl: site(overrides).impl })
+}
 const COMPLETE = () => ({ connected: true, bySource: {}, coveredYears: [2026, 2027], pending: [] })
 
 beforeEach(() => {
@@ -276,7 +284,7 @@ describe("健保署開放資料與最新消息", () => {
   })
 
   it("主網址連不上改讀備援；兩個都不行＝失敗並寫出兩邊原因", async () => {
-    const run = (d: number, overrides: Record<string, Reply>) => runLawWatch({ trigger: "cron", now: later(d), fetchImpl: site(overrides).impl })
+    const run = (d: number, overrides: Record<string, Reply>) => cronRun(later(d), overrides)
     await run(0, {})
     expect(outcomeOf(await run(1, { nhi_bracket_table: 403, "nhi_bracket_table:fallback": NHI_BRACKETS_DATAGOV }), "nhi_bracket_table")).toBe("unchanged")
     expect(outcomeOf(await run(2, { nhi_bracket_table: 403, "nhi_bracket_table:fallback": 500 }), "nhi_bracket_table")).toBe("failed")
@@ -288,7 +296,7 @@ describe("健保署開放資料與最新消息", () => {
   it("116 年負擔金額表上架 → 列為變動，同時寫出推算的費率與平均眷口數", async () => {
     await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
     expect(fake.db.law_watch_changes ?? []).toEqual([])
-    await runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ nhi_premium_table: withNext(NHI_PREMIUMS) }).impl })
+    await cronRun(later(1), { nhi_premium_table: withNext(NHI_PREMIUMS) })
     expect(fake.db.law_watch_changes!.map((c) => [c.source_id, c.summary])).toEqual([
       ["nhi_premium_table", "新增：依116年1月負擔金額表推算：健保費率 5.17%、平均眷口數 0.56 人；116年1月有一定雇主受僱者健保費負擔金額表"],
     ])
@@ -333,7 +341,7 @@ describe("抓取限制", () => {
 })
 
 describe("執行：基準、變動、失敗、去重", () => {
-  const run = (now: Date, overrides: Record<string, Reply> = {}, trigger: "cron" | "manual" = "cron") => runLawWatch({ trigger, now, fetchImpl: site(overrides).impl })
+  const run = cronRun
   const CHANGED = MOJ.replace("婚假十四日", "婚假十六日").replace("115 年 09 月 30 日", "116 年 01 月 05 日")
 
   it("首次只建基準、不通知；隔天沒變也不通知", async () => {
@@ -425,25 +433,25 @@ describe("執行：基準、變動、失敗、去重", () => {
     expect(fake.writes).toEqual([])
   })
 
-  it("連續失敗：同一天較晚滿 3 天的來源另外通知；之後每 7 天再提醒一次；恢復後重新計算", async () => {
+  it("連續失敗：同一天較晚滿 3 天的來源另外通知；之後約每月再提醒一次；恢復後重新計算", async () => {
     await run(T0)
     const both = { [LEAVE.key]: 403, moj_N0030001: 500 }
     for (const d of [1, 2]) await run(later(d), both)
     // 第 3 天第一批只有請假規則失敗，第二批才輪到勞基法失敗
-    row("moj_N0030001").last_success_at = later(3).toISOString()
+    Object.assign(row("moj_N0030001"), { status: "ok", last_attempt_at: later(3).toISOString() })
     await run(later(3), { [LEAVE.key]: 403 })
-    row("moj_N0030001").last_success_at = null
+    Object.assign(row("moj_N0030001"), { status: "failed", last_attempt_at: null })
     await run(later(3, 10), both)
     expect(notes("law_watch_failed").map((n) => n.payload.sourceKeys)).toEqual([...Array(3).fill([LEAVE.key]), ...Array(3).fill(["moj_N0030001"])])
-    for (let d = 4; d <= 9; d++) await run(later(d), both)
+    for (const d of [4, 5, 10, 30]) await run(later(d), both)
     expect(notes("law_watch_failed")).toHaveLength(6)
-    await run(later(10), both)
+    await run(later(31), both)
     expect(notes("law_watch_failed")).toHaveLength(9)
     expect(notes("law_watch_failed").at(-1)!.payload.sourceKeys).toEqual(["moj_N0030001", LEAVE.key].sort())
-    await run(later(11)) // 恢復
-    for (const d of [12, 13]) await run(later(d), both)
+    await run(later(32)) // 恢復
+    for (const d of [33, 34]) await run(later(d), both)
     expect(notes("law_watch_failed")).toHaveLength(9)
-    await run(later(14), both)
+    await run(later(35), both)
     expect(notes("law_watch_failed")).toHaveLength(12)
   })
 
@@ -473,25 +481,57 @@ describe("執行：基準、變動、失敗、去重", () => {
     expect(fake.db.law_watch_changes).toHaveLength(before)
   })
 
-  it("只寫監測三張表與通知，不碰費率或計薪資料", async () => {
+  it("只寫監測的表與通知，不碰費率或計薪資料", async () => {
     await run(T0)
     await run(later(1), { [LEAVE.key]: CHANGED })
-    expect(new Set(fake.writes.map((w) => w.table))).toEqual(new Set(["law_watch_locks", "law_watch_sources", "law_watch_changes", "notifications"]))
+    expect(new Set(fake.writes.map((w) => w.table))).toEqual(new Set(["law_watch_locks", "law_watch_sources", "law_watch_changes", "law_watch_runs", "notifications"]))
   })
 })
 
 describe("頻率與年度提醒", () => {
-  const ok = (iso: string, status: "ok" | "failed" = "ok") => ({ last_success_at: iso, status }) as SourceRow
-  it("10 月到 1 月每天；其餘每週一，失敗或超過 7 天會補查；同一天成功過就不再查", () => {
+  const at = (iso: string, status: "ok" | "failed" = "ok", failures = 0) => ({ last_attempt_at: iso, last_success_at: iso, status, consecutive_failures: failures, last_failed_on: status === "failed" ? taipeiDate(new Date(iso)) : null }) as SourceRow
+  it("每月一次：同月查過就不再查，跨月（台北日期）才查；失敗補查到滿 3 天為止", () => {
     expect(isDue(undefined, T0)).toBe(true)
-    expect(isDue(ok("2026-12-22T22:00:00Z"), T0)).toBe(true)
-    expect(isDue(ok("2026-12-23T22:00:00Z"), later(0, 20))).toBe(false)
-    const wed = new Date("2027-05-04T22:00:00Z") // 台北 5/5（三）
-    expect(isDue(ok("2027-05-02T22:00:00Z"), wed)).toBe(false)
-    expect(isDue(ok("2027-05-02T22:00:00Z", "failed"), wed)).toBe(true)
-    expect(isDue(ok("2027-04-27T21:00:00Z"), wed)).toBe(true)
-    expect(isDue(ok("2027-05-02T22:00:00Z"), new Date("2027-05-09T22:00:00Z"))).toBe(true) // 台北 5/10（一）
-    expect(isDue(ok("2027-05-03T22:00:00Z"), wed, "daily")).toBe(true)
+    expect(isDue({ last_attempt_at: null, status: "pending" } as SourceRow, T0)).toBe(true)
+    const done = at("2026-12-01T22:00:00Z")
+    for (const now of ["2026-12-02T22:00:00Z", "2026-12-23T22:00:00Z", "2026-12-31T15:59:00Z"]) expect(isDue(done, new Date(now))).toBe(false)
+    expect(isDue(done, new Date("2026-12-31T22:00:00Z"))).toBe(true) // 台北 1/1 06:00
+    // 月中手動查失敗：補到連續 3 天，之後等下個月
+    expect(isDue(at("2026-12-20T22:00:00Z", "failed", 2), new Date("2026-12-21T22:00:00Z"))).toBe(true)
+    expect(isDue(at("2026-12-21T22:00:00Z", "failed", 3), new Date("2026-12-22T22:00:00Z"))).toBe(false)
+    // 第 3 天當天的後幾批照試；下個月重新來過
+    const stuck = at("2027-01-02T22:00:00Z", "failed", 3)
+    expect(isDue(stuck, new Date("2027-01-02T23:00:00Z"))).toBe(true)
+    expect(isDue(stuck, new Date("2027-01-03T22:00:00Z"))).toBe(false)
+    expect(isDue(stuck, new Date("2027-01-31T22:00:00Z"))).toBe(true)
+  })
+
+  it("一個月的排程：1 日查全部，之後每天醒來都不連網站；一直失敗的只試 3 天，紀錄也只留有查的日子", async () => {
+    const start = Date.parse("2026-12-31T22:00:00Z") // 台北 1/1 06:00
+    const hits: number[] = []
+    for (let d = 0; d <= 31; d++) {
+      const s = site({ [LEAVE.key]: 403 })
+      for (const hour of [0, 1]) await runLawWatch({ trigger: "cron", now: new Date(start + d * 86_400_000 + hour * 3_600_000), fetchImpl: s.impl })
+      if (s.calls.length > 0) hits.push(d + 1)
+      if (d === 1) expect(s.calls.map((c) => c.url)).toEqual([LEAVE.url, LEAVE.url])
+    }
+    expect(hits).toEqual([1, 2, 3, 32]) // 32＝2/1
+    expect(fake.db.law_watch_runs).toHaveLength(8)
+  })
+
+  it("一直失敗：每月只在第 3 天提醒一次；月初排程停過幾天，補查一樣試滿 3 天", async () => {
+    const day = (iso: string) => runLawWatch({ trigger: "cron", now: new Date(`${iso}T22:00:00Z`), fetchImpl: site({ [LEAVE.key]: 403 }).impl })
+    const sent: string[] = []
+    const seen = () => notes("law_watch_failed").length
+    for (let t = Date.parse("2026-12-31"); t <= Date.parse("2027-02-28"); t += 86_400_000) {
+      const iso = new Date(t).toISOString().slice(0, 10)
+      if (iso >= "2027-01-31" && iso <= "2027-02-03") continue // 台北 2/1～2/4 停擺
+      const before = seen()
+      await day(iso)
+      if (seen() > before) sent.push(iso)
+    }
+    expect(sent).toEqual(["2027-01-02", "2027-02-06"]) // 台北 1/3、2/7
+    expect(notes("law_watch_failed").at(-1)!.body).toContain("連續 3 天")
   })
 
   it("12/1 起看次年：沒內建或有待公告項目 → 每週一則；齊備就不提醒", async () => {
@@ -593,17 +633,13 @@ describe("內建版本 provider（依 @hr/rules 匯出的形狀）", () => {
 describe("停擺與逾期", () => {
   const seen = (iso: string) => ({ last_success_at: iso, created_at: "2026-01-01T00:00:00Z" })
 
-  it("每天的來源超過 3 天、每週的超過 10 天沒成功＝逾期；從沒成功過用建立時間算", () => {
-    expect(isOverdue(seen(T0.toISOString()), {}, later(3))).toBe(false)
-    expect(isOverdue(seen(T0.toISOString()), {}, later(3, 1))).toBe(true)
-    const june = new Date("2027-06-15T00:00:00Z")
-    expect(isOverdue(seen("2027-06-05T00:00:00Z"), {}, june)).toBe(false)
-    expect(isOverdue(seen("2027-06-04T23:59:00Z"), {}, june)).toBe(true)
-    expect(isOverdue(seen("2027-06-07T00:00:00Z"), {}, june)).toBe(false)
-    expect(isOverdue(seen("2027-06-07T00:00:00Z"), { cadence: "daily" }, june)).toBe(true)
-    // 10/1 剛改成每天：上週一查過的不會立刻變逾期
-    expect(isOverdue(seen("2027-09-26T22:00:00Z"), {}, new Date("2027-10-01T01:00:00Z"))).toBe(false)
-    expect(isOverdue({ last_success_at: null, created_at: T0.toISOString() }, {}, later(11))).toBe(true)
+  it("超過 35 天沒成功＝逾期；從沒成功過的，加入清單超過 3 天就算", () => {
+    expect(isOverdue(undefined, T0)).toBe(false)
+    expect(isOverdue(seen(T0.toISOString()), later(35))).toBe(false)
+    expect(isOverdue(seen(T0.toISOString()), later(35, 1))).toBe(true)
+    const never = { last_success_at: null, created_at: T0.toISOString() }
+    expect(isOverdue(never, later(3))).toBe(false)
+    expect(isOverdue(never, later(4))).toBe(true)
   })
 
   it("一直因時間不足被延後的來源也算逾期", async () => {
@@ -611,8 +647,8 @@ describe("停擺與逾期", () => {
     expect(row("mol_news")).toMatchObject({ status: "pending" })
     await runLawWatch({ trigger: "cron", now: later(4), fetchImpl: site().impl })
     Object.assign(row("mol_news"), { status: "pending", last_success_at: null })
-    expect(isOverdue(row("mol_news") as SourceRow, src("mol_news"), later(4))).toBe(true)
-    expect(isOverdue(row(LEAVE.key) as SourceRow, LEAVE, later(4))).toBe(false)
+    expect(isOverdue(row("mol_news") as SourceRow, later(4))).toBe(true)
+    expect(isOverdue(row(LEAVE.key) as SourceRow, later(4))).toBe(false)
     expect(await lawWatchNotice(later(4))).toContain("1 個法規來源逾期未檢查")
   })
 
@@ -624,11 +660,12 @@ describe("停擺與逾期", () => {
     const reads = fake.reads.length
     expect(await lawWatchNotice(later(1, 9))).toBeNull()
     expect(fake.reads.length).toBe(reads)
-    expect(await lawWatchNotice(later(4))).toMatch(/已停擺，\d+ 個法規來源逾期未檢查/)
+    expect(await lawWatchNotice(later(4))).toBe("法規自動檢查已停擺，請確認排程設定")
+    expect(await lawWatchNotice(later(36))).toMatch(/已停擺，\d+ 個法規來源逾期未檢查/)
     process.env.ENABLE_INTERNAL_JOBS = "false"
-    expect(await lawWatchNotice(later(5))).toContain("自動檢查已關閉")
+    expect(await lawWatchNotice(later(37))).toContain("自動檢查已關閉")
     fake.injectError({ table: "law_watch_sources", action: "select", error: { message: "boom" } })
-    await expect(lawWatchNotice(later(6))).resolves.toBeDefined()
+    await expect(lawWatchNotice(later(38))).resolves.toBeDefined()
   })
 
   it("首頁提示逾時：先回沒有、一分鐘內不再等；查詢晚點完成就用它的結果", async () => {
@@ -833,6 +870,61 @@ describe("端點", () => {
     expect(view.body.canManage).toBe(true)
     const leave = view.body.sources.find((s: { key: string }) => s.key === LEAVE.key)
     expect(leave).toMatchObject({ status: "ok", amendedOn: "2026-09-30", builtinLabel: "2026-01-01 起適用", officialNewer: true })
+  })
+
+  it("查詢紀錄：自動與手動各留一筆，細節含每個來源讀到的資料；姓名只給同公司；一般員工看不到", async () => {
+    vi.stubGlobal("fetch", site({ [LEAVE.key]: 403 }).impl)
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site({ [LEAVE.key]: 403 }).impl })
+    expect((await request(server).post("/law-watch/check").set(as(PLATFORM)).send({})).status).toBe(200)
+    const list = (await request(server).get("/law-watch/runs").set(as(HR))).body
+    expect(list.hasMore).toBe(false)
+    expect(list.runs).toHaveLength(2)
+    const manual = list.runs.find((r: { trigger: string }) => r.trigger === "manual")
+    const auto = list.runs.find((r: { trigger: string }) => r.trigger === "cron")
+    expect(manual.actor).toBe("測試platform_admin")
+    expect(auto).toMatchObject({ actor: null, counts: { failed: 1, baseline: LAW_SOURCES.length - 1, changed: 0 } })
+    expect(auto).not.toHaveProperty("sources")
+
+    const detail = (await request(server).get(`/law-watch/runs/${auto.id}`).set(as(HR))).body
+    expect(detail.sources).toHaveLength(LAW_SOURCES.length)
+    const of = (key: string) => detail.sources.find((s: { key: string }) => s.key === key)
+    expect(of(LEAVE.key)).toMatchObject({ name: LEAVE.name, url: LEAVE.url, outcome: "failed", read: null })
+    expect(of(LEAVE.key).error).toContain("403")
+    expect(of("nhi_premium_table").read.items[0].title).toContain("健保費率 5.17%")
+    expect(of("mol_disaster_attendance").read).toMatchObject({ amendedOn: "2025-09-19", dateLabel: "修正日期", count: 10, unit: "點" })
+
+    fake.db.law_watch_runs!.find((r) => r.trigger === "manual")!.actor_tenant_id = OTHER_TENANT_ID
+    expect((await request(server).get(`/law-watch/runs/${manual.id}`).set(as(HR))).body.actor).toBe("平台管理員")
+    for (const path of ["/law-watch/runs", `/law-watch/runs/${auto.id}`]) {
+      for (const id of [STAFF, ACCOUNTANT, GONE_HR]) expect((await request(server).get(path).set(as(id))).status).toBe(403)
+    }
+    expect((await request(server).get("/law-watch/runs/abc").set(as(HR))).status).toBe(400)
+    expect((await request(server).get("/law-watch/runs?before=abc").set(as(HR))).status).toBe(400)
+    expect((await request(server).get("/law-watch/runs/c3000000-0000-4000-8000-000000000009").set(as(HR))).status).toBe(404)
+  })
+
+  it("查詢紀錄分頁：每頁 20 筆，往前翻不重複", async () => {
+    fake.db.law_watch_runs = Array.from({ length: 25 }, (_, i) => ({ id: `c4000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`, trigger: "cron", started_at: later(i).toISOString(), finished_at: later(i).toISOString(), actor_tenant_id: null, actor_emp_id: null, counts: {}, results: [] }))
+    const first = (await request(server).get("/law-watch/runs").set(as(HR))).body
+    expect([first.runs.length, first.hasMore, first.runs[0].startedAt]).toEqual([20, true, later(24).toISOString()])
+    const second = (await request(server).get("/law-watch/runs").query({ before: first.runs.at(-1).startedAt }).set(as(HR))).body
+    expect([second.runs.length, second.hasMore, second.runs.at(-1).startedAt]).toEqual([5, false, later(0).toISOString()])
+  })
+
+  it("查到一半資料庫出錯：已查完的仍留紀錄，錯誤照樣往外丟", async () => {
+    await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    dueAgain(later(1))
+    fake.injectError({ table: "law_watch_changes", action: "insert", error: { message: "boom" } })
+    await expect(runLawWatch({ trigger: "cron", now: later(1), fetchImpl: site({ [LEAVE.key]: MOJ.replace("婚假十四日", "婚假十六日") }).impl })).rejects.toThrow("boom")
+    expect(fake.db.law_watch_runs).toHaveLength(2)
+    expect((fake.db.law_watch_runs![1]!.results as unknown[]).length).toBe(LAW_SOURCES.length - 1)
+  })
+
+  it("查詢紀錄寫不進去：檢查結果與通知照常", async () => {
+    fake.injectError({ table: "law_watch_runs", action: "insert", error: { message: "boom" } })
+    const r = await runLawWatch({ trigger: "cron", now: T0, fetchImpl: site().impl })
+    expect(r.state).toBe("done")
+    expect(row(LEAVE.key).status).toBe("ok")
   })
 
   it("標為已處理：留處理人、時間、備註與稽核；重複按 409；別家公司看不到姓名與備註", async () => {

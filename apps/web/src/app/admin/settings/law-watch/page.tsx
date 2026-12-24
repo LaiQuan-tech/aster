@@ -6,12 +6,19 @@ import {
   checkSummary,
   cronSummary,
   getLawWatch,
+  getLawWatchRun,
+  getLawWatchRuns,
   lawWatchError,
+  OUTCOME_LABEL,
   resolveLawChange,
+  runSummary,
   safeUrl,
   sourceStatus,
   taipeiTime,
+  type LawReadDetail,
   type LawWatchChange,
+  type LawWatchRunDetail,
+  type LawWatchRunSummary,
   type LawWatchSource,
   type LawWatchView,
 } from "@/lib/law-watch-api";
@@ -75,6 +82,155 @@ function ChangeRow({ change, onResolve }: { change: LawWatchChange; onResolve?: 
   );
 }
 
+/** 從官方網頁讀到的內容：日期、條數或筆數、附件與最新項目。 */
+function ReadDetail({ read }: { read: LawReadDetail }) {
+  return (
+    <div className="space-y-1 text-sm text-gray-600">
+      <p>
+        {read.dateLabel} {read.amendedOn ?? "—"}．{read.unit === "筆" ? `符合條件的項目 ${read.count} 筆` : `共 ${read.count} ${read.unit}`}
+      </p>
+      {read.effectiveNote && <p>{read.effectiveNote}</p>}
+      {read.attachments.length > 0 && <p className="break-words">附件：{read.attachments.join("、")}</p>}
+      {read.items.length > 0 && (
+        <ul className="space-y-1">
+          {read.items.map((item) => (
+            <li key={item.id} className="break-words">
+              {item.date} {item.draft ? "（草案預告）" : ""}
+              <OfficialLink url={item.url}>{item.title}</OfficialLink>
+            </li>
+          ))}
+        </ul>
+      )}
+      {read.count > read.items.length && read.items.length > 0 && <p className="text-gray-500">只列最新 {read.items.length} 筆。</p>}
+    </div>
+  );
+}
+
+/** 查詢紀錄：每次查詢一列，點開看每個來源讀到什麼。version 改變（剛按過立即檢查）就重新載入。 */
+function RunHistory({ version }: { version: number }) {
+  const [runs, setRuns] = useState<LawWatchRunSummary[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<LawWatchRunSummary | null>(null);
+  const [detail, setDetail] = useState<LawWatchRunDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getLawWatchRuns()
+      .then((res) => {
+        if (!active) return;
+        setRuns(res.runs);
+        setHasMore(res.hasMore);
+        setError(null);
+      })
+      .catch((err) => active && setError(lawWatchError(err)));
+    return () => {
+      active = false;
+    };
+  }, [version]);
+
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    getLawWatchRun(selectedId)
+      .then((res) => active && setDetail(res))
+      .catch((err) => active && setDetailError(lawWatchError(err)));
+    return () => {
+      active = false;
+    };
+  }, [selectedId]);
+
+  async function more() {
+    const last = runs?.at(-1);
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const res = await getLawWatchRuns(last.startedAt);
+      setRuns((prev) => [...(prev ?? []), ...res.runs]);
+      setHasMore(res.hasMore);
+      setError(null);
+    } catch (err) {
+      setError(lawWatchError(err));
+    }
+    setLoadingMore(false);
+  }
+
+  function open(run: LawWatchRunSummary) {
+    if (run.id === selected?.id) return;
+    setDetail(null);
+    setDetailError(null);
+    setSelected(run);
+  }
+
+  const who = (run: LawWatchRunSummary) => (run.trigger === "cron" ? "系統自動" : `${run.actor ?? "平台管理員"}手動檢查`);
+  return (
+    <Card title="查詢紀錄">
+      {error && <ErrorText>{error}</ErrorText>}
+      {!runs ? (
+        !error && <Empty>載入中…</Empty>
+      ) : runs.length === 0 ? (
+        <Empty>還沒有紀錄。下次查詢後，這裡會列出查詢時間與每個來源讀到的內容。</Empty>
+      ) : (
+        <ul className="divide-y divide-gray-100">
+          {runs.map((run) => (
+            <li key={run.id} className="flex flex-col gap-2 py-3 text-sm first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="font-semibold text-gray-900">
+                  {taipeiTime(run.startedAt)}．{who(run)}
+                </p>
+                <p className="text-gray-600">{runSummary(run)}</p>
+              </div>
+              <Button variant="secondary" size="sm" className="shrink-0" onClick={() => open(run)} aria-label={`看 ${taipeiTime(run.startedAt)} 的查詢細節`}>
+                看細節
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hasMore && (
+        <div className="mt-3">
+          <Button variant="secondary" size="sm" loading={loadingMore} onClick={more}>
+            看更早的紀錄
+          </Button>
+        </div>
+      )}
+
+      <BottomSheet open={selected !== null} onClose={() => setSelected(null)} title="查詢細節">
+        {selected && (
+          <p className="mb-3 text-sm text-gray-600">
+            {taipeiTime(selected.startedAt)}．{who(selected)}．{runSummary(selected)}
+          </p>
+        )}
+        {detailError ? (
+          <ErrorText>{detailError}</ErrorText>
+        ) : !detail ? (
+          <Empty>載入中…</Empty>
+        ) : (
+          <ul className="divide-y divide-gray-100">
+            {detail.sources.map((s) => (
+              <li key={s.key} className="space-y-1 py-3 text-sm first:pt-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-gray-900">
+                    <OfficialLink url={s.url}>{s.name}</OfficialLink>
+                  </span>
+                  <Pill tone={OUTCOME_LABEL[s.outcome].tone}>{OUTCOME_LABEL[s.outcome].text}</Pill>
+                  {s.ms !== null && <span className="text-xs text-gray-500">{(s.ms / 1000).toFixed(1)} 秒</span>}
+                </div>
+                {s.error && <p className="break-words text-red-700">{s.error}</p>}
+                {s.change && <p className="break-words text-amber-800">{s.outcome === "unchanged" ? "文字小修，只留紀錄" : "變動內容"}：{s.change}</p>}
+                {s.read && <ReadDetail read={s.read} />}
+              </li>
+            ))}
+          </ul>
+        )}
+      </BottomSheet>
+    </Card>
+  );
+}
+
 function SourceRow({ source, builtinConnected }: { source: LawWatchSource; builtinConnected: boolean }) {
   const status = sourceStatus(source);
   return (
@@ -111,19 +267,17 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
       )}
       {source.awaitedYear && (
         <p className="mt-2 text-sm text-amber-700">
-          官網還找不到 {source.awaitedYear - 1911} 年度的表，可能尚未公布，也可能換了頁面，請人工確認。
+          {taipeiTime(source.lastSuccessAt)} 查詢時，官網還沒有 {source.awaitedYear - 1911} 年度的表。之後可能已經公布，請按「立即檢查」或到官網確認。
         </p>
       )}
       {source.effectiveNote && <p className="mt-2 text-sm text-amber-700">{source.effectiveNote}</p>}
-      {source.latestItems.length > 0 && (
-        <ul className="mt-2 space-y-1 text-sm text-gray-600">
-          {source.latestItems.map((item) => (
-            <li key={item.id}>
-              {item.date} {item.draft ? "（草案預告）" : ""}
-              <OfficialLink url={item.url}>{item.title}</OfficialLink>
-            </li>
-          ))}
-        </ul>
+      {source.read && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-sm font-medium text-gray-700">讀到的資料（{taipeiTime(source.lastSuccessAt)}）</summary>
+          <div className="mt-2">
+            <ReadDetail read={source.read} />
+          </div>
+        </details>
       )}
       <p className="mt-2 text-xs text-gray-500">比對方式：{source.method}</p>
     </li>
@@ -138,6 +292,7 @@ export default function LawWatchPage() {
   const [target, setTarget] = useState<LawWatchChange | null>(null);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -167,6 +322,7 @@ export default function LawWatchPage() {
       toast.show(lawWatchError(err), "error");
     }
     await load();
+    setVersion((v) => v + 1);
     setChecking(false);
   }
 
@@ -217,7 +373,7 @@ export default function LawWatchPage() {
           <p className="font-medium text-gray-900">這裡只作提醒。系統不會自動更改費率、假別或計薪；內建數值須人工核對官方公告後，再由系統更新。</p>
           {view.cron.enabled && (
             <p>
-              系統目前{view.cadence === "daily" ? "每天" : "每週一"}早上自動檢查（10 月到隔年 1 月每天，其他月份每週一次）。有變動，或連續 3 天檢查失敗，會通知 HR 與平台管理員；持續失敗每 7 天再通知一次。
+              系統每月 1 日早上自動檢查一次；失敗的來源隔天再試，最多試 3 天，仍失敗就等下個月。有變動，或連續 3 天檢查失敗，會通知 HR 與平台管理員。月中想知道最新狀況，平台管理員可按「立即檢查」。排程每天早上會看有沒有該查的來源，不一定會連到官網；實際查詢時間請看「查詢紀錄」。
             </p>
           )}
           <p>法定數值全系統共用一份，所以「已處理」也是所有公司共用：平台管理員標記後，每家公司都會看到已處理。</p>
@@ -264,6 +420,8 @@ export default function LawWatchPage() {
           </ul>
         )}
       </Card>
+
+      <RunHistory version={version} />
 
       <Card title="監測來源">
         <ul className="divide-y divide-gray-100">

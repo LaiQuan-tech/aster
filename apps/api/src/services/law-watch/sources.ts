@@ -40,8 +40,6 @@ export interface LawSource {
   /** 給人看的比對方式。 */
   method: string
   parser: LawSourceParser
-  /** 省略＝旺季（10 月～隔年 1 月）每天、其餘每週；daily＝全年每天。 */
-  cadence?: "daily"
   /** 每年都會出新表的來源：標題第一個括號是民國年度。12/20 起找不到次年度的表＝「待確認」（health.ts awaitedYear）。 */
   yearly?: RegExp
   timeoutMs: number
@@ -199,26 +197,24 @@ export const LAW_SOURCES: readonly LawSource[] = [
     url: "https://www.bli.gov.tw/0000009.html",
     purpose: "勞保、就保、職災保險的投保薪資分級表、費率與保險費分擔金額表的公告消息",
     impacts: ["勞保與就保投保級距", "勞保、就保與職災保險費"],
-    method: "全年每天讀最新消息清單，標題提到分級表、費率、分擔金額表或相關法律即視為變動；清單超過 45 天沒有新消息記為檢查失敗",
+    method: "讀最新消息清單（約涵蓋近 4 個月），標題提到分級表、費率、分擔金額表或相關法律即視為變動；清單超過 45 天沒有新消息記為檢查失敗",
     parser: { kind: "news", layout: "bli", include: /分級表|費率|分[擔攤]金額表|就業保險法|勞工保險條例|職業災害保險及保護法(?!公布)/, minItems: 15 },
-    cadence: "daily",
     timeoutMs: 20_000,
   },
   {
     key: "mol_news",
     name: "勞動部新聞稿：勞動新制",
     group: "mol",
-    url: "https://www.mol.gov.tw/1607/1632/1633/lpsimplelist?Page=1&PageSize=30",
+    url: "https://www.mol.gov.tw/1607/1632/1633/lpsimplelist?Page=1&PageSize=40",
     purpose: "投保薪資分級表、最低工資、假別與勞動法律修正的消息（含草案預告）",
     impacts: ["勞保與就保投保級距", "最低工資檢查", "假別天數", "特殊假日（颱風假）給薪"],
-    method: "全年每天讀最新 30 則新聞稿，標題提到分級表、勞動新制、最低工資或相關法律修正即視為變動；超過 45 天沒有新消息記為檢查失敗",
+    method: "讀最新 40 則新聞稿（約涵蓋近 50 天），標題提到分級表、勞動新制、最低工資或相關法律修正即視為變動；超過 45 天沒有新消息記為檢查失敗",
     parser: {
       kind: "news",
       layout: "mol",
       include: /分級表|勞動新制|最低工資(?:審議|調|為|自)|(?:性別平等工作法|就業保險法|勞動基準法|勞工請假規則|勞工保險條例|職業災害保險及保護法).*(?:修正|預告|三讀)|天然災害發生事業單位/,
       minItems: 25,
     },
-    cadence: "daily",
     timeoutMs: 20_000,
   },
 ]

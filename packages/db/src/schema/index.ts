@@ -95,4 +95,4 @@ export { projectBillingShares, projectBillingBonusDates, projectBillingBonusCaps
 export { specialLeaveDays } from "./special-leave-days"
 export { workLogs, workPlans, worklogInterviews } from "./worklogs"
 export { punchNoticeAcks, punchReminderLog, lineBindCodes } from "./punch-notices"
-export { lawWatchSources, lawWatchChanges, lawWatchLocks } from "./law-watch"
+export { lawWatchSources, lawWatchChanges, lawWatchLocks, lawWatchRuns } from "./law-watch"
