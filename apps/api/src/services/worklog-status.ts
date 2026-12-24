@@ -1,5 +1,6 @@
 import {
   isWorklogModuleEnabled,
+  isWorklogNotificationsEnabled,
   sortWorklogPrompts,
   type WeeklyPlanState,
   type WorklogPrompt,
@@ -138,6 +139,13 @@ export async function worklogEnabled(tenantId: string): Promise<boolean> {
   if (error) throw new Error(`worklog (tenant features): ${error.message}`)
   if (!isWorklogModuleEnabled((data?.features as Record<string, unknown> | null) ?? null)) return false
   return worklogTablesExist()
+}
+
+/** 主動通知是否開啟（預設暫停，見 @hr/rules isWorklogNotificationsEnabled）。 */
+export async function worklogNotificationsEnabled(tenantId: string): Promise<boolean> {
+  const { data, error } = await readTenantFeatures(tenantId)
+  if (error) throw new Error(`worklog (tenant features): ${error.message}`)
+  return isWorklogNotificationsEnabled((data?.features as Record<string, unknown> | null) ?? null)
 }
 
 /** 某些員工在 [from, to]（租戶時區）有上班打卡的日子：employeeId → Set<date>。 */
@@ -306,9 +314,9 @@ export function disabledWorklogStatus(today: DateKey): WorklogStatus {
   }
 }
 
-/** GET /my/worklog/status。 */
+/** GET /my/worklog/status（只有 ESS 首頁提醒卡在用；通知暫停中 → 回空狀態，卡片不顯示）。 */
 export async function computeWorklogStatus(tenantId: string, employeeId: string, now: Date = new Date()): Promise<WorklogStatus> {
-  if (!(await worklogEnabled(tenantId))) return disabledWorklogStatus(todayKey(await getTenantTimezone(tenantId), now))
+  if (!(await worklogNotificationsEnabled(tenantId)) || !(await worklogEnabled(tenantId))) return disabledWorklogStatus(todayKey(await getTenantTimezone(tenantId), now))
   const s = await snapshotFor(tenantId, employeeId, now)
   return {
     enabled: true,
@@ -334,6 +342,7 @@ export async function worklogPromptsForPunch(input: {
   workDate?: DateKey
   now?: Date
 }): Promise<WorklogPrompt[] | undefined> {
+  if (!(await worklogNotificationsEnabled(input.tenantId))) return undefined
   if (!(await worklogEnabled(input.tenantId))) return undefined
   const s = await snapshotFor(input.tenantId, input.employeeId, input.now ?? new Date(), input.workDate)
   const covered = coveredByInterviews(s.open)

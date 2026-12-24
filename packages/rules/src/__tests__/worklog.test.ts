@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isWorklogModuleEnabled, sortWorklogPrompts, promptActionLabel, promptActions, promptMessage, promptTitle, type WorklogPrompt } from "../worklog"
+import { isWorklogModuleEnabled, isWorklogNotificationsEnabled, sortWorklogPrompts, promptActionLabel, promptActions, promptMessage, promptTitle, type WorklogPrompt } from "../worklog"
 
 const base: WorklogPrompt = { kind: "daily_today", dates: ["2030-03-04"], weekStart: null, mustChoose: false }
 
@@ -32,6 +32,15 @@ describe("worklog prompt helpers", () => {
     }
     expect(promptMessage({ ...base, kind: "daily_overdue", dates: ["2030-03-05", "2030-03-04"] })).toContain("3/4、3/5")
     expect(promptMessage({ ...base, kind: "daily_last_chance", dates: [], mustChoose: true })).toContain("主管辦公室")
+  })
+})
+
+describe("isWorklogNotificationsEnabled（預設暫停）", () => {
+  it("只有明確 true 才開", () => {
+    for (const f of [null, {}, { worklog: null }, { worklog: [] }, { worklog: {} }, { worklog: { notificationsEnabled: "true" } }, { adminModules: { worklog: true } }]) {
+      expect(isWorklogNotificationsEnabled(f)).toBe(false)
+    }
+    expect(isWorklogNotificationsEnabled({ worklog: { notificationsEnabled: true } })).toBe(true)
   })
 })
 

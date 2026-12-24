@@ -6,7 +6,7 @@ import { AnnualLeaveError, grantAnnualLeave } from "../services/annual-leave.js"
 import { CalendarImportNotMigratedError, runHolidayImportJob } from "../services/holiday-import.js"
 import { runVehicleReminders } from "../services/vehicle-reminders.js"
 import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
-import { isWorklogModuleEnabled } from "@hr/rules"
+import { isWorklogModuleEnabled, isWorklogNotificationsEnabled } from "@hr/rules"
 import { worklogTablesExist } from "../lib/schema-compat.js"
 import { tablesExist } from "../lib/schema-compat.js"
 import { runPunchReminders } from "../services/punch-reminders.js"
@@ -276,12 +276,15 @@ const worklogJobSchema = z.object({
 
 type WorklogJobRow = ({ tenantId: string; ok: true } & Omit<WorklogJobResult, "date">) | { tenantId: string; ok: false; error: string }
 
-/** 工作日誌模組開著（程式預設開，只有 adminModules.worklog === false 才關）的 active 租戶。 */
+/** 工作日誌模組開著、且主動通知沒有暫停（features.worklog.notificationsEnabled，預設暫停）的 active 租戶。 */
 async function worklogTenantIds(context: string): Promise<string[]> {
   const { data, error } = await supabaseAdmin.from("tenants").select("id, features").eq("status", "active")
   if (error) throw new Error(`${context} (tenants): ${error.message}`)
   return ((data ?? []) as Array<{ id: string; features: unknown }>)
-    .filter((t) => isWorklogModuleEnabled((t.features as Record<string, unknown> | null) ?? null))
+    .filter((t) => {
+      const f = (t.features as Record<string, unknown> | null) ?? null
+      return isWorklogModuleEnabled(f) && isWorklogNotificationsEnabled(f)
+    })
     .map((t) => t.id)
 }
 

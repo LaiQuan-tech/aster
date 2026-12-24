@@ -219,6 +219,7 @@ export {
   promptTitle,
   promptMessage,
   isWorklogModuleEnabled,
+  isWorklogNotificationsEnabled,
   WORKLOG_MODULE_KEY,
   WORKLOG_PROMPT_PRIORITY,
   sortWorklogPrompts,

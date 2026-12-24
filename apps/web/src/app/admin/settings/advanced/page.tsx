@@ -28,6 +28,7 @@ import Link from "next/link";
 import { Card, InlineError, Pill, Skeleton, useToast } from "@/components/admin-ui";
 import { saveTenantSettings, type AccountsFeatureSettings } from "@/lib/admin-api";
 import { accountsFeatureOf } from "@/lib/auth-api";
+import { isWorklogNotificationsEnabled } from "@hr/rules";
 import { getBrandingCached, invalidateBranding } from "@/lib/ess-state";
 import { PeriodUnlockCard } from "./_components/PeriodUnlockCard";
 import { RoleShareStartCard } from "./_components/RoleShareStartCard";
@@ -68,6 +69,9 @@ export default function AdvancedFeaturesPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<AdminModuleKey | null>(null);
   const [savingAccounts, setSavingAccounts] = useState(false);
+  /** 工作日誌主動通知；null＝尚未載入。 */
+  const [worklogNotify, setWorklogNotify] = useState<boolean | null>(null);
+  const [savingWorklog, setSavingWorklog] = useState(false);
   /** 會計可用範圍；null＝尚未載入。 */
   const [roleNav, setRoleNav] = useState<RoleNavConfig | null>(null);
   const [savingRoleNav, setSavingRoleNav] = useState(false);
@@ -79,6 +83,7 @@ export default function AdvancedFeaturesPage() {
         if (!active) return;
         setModules(adminModulesOf(res.features));
         setAccounts(accountsFeatureOf(res.features));
+        setWorklogNotify(isWorklogNotificationsEnabled(res.features));
         // roleNavOf 以「會計」的身分問一次，拿到的就是租戶目前生效的會計範圍
         // （沒設定時＝ACCOUNTANT_DEFAULT_NAV）。
         setRoleNav(roleNavOf("accountant", res.features) ?? ACCOUNTANT_DEFAULT_NAV);
@@ -125,6 +130,23 @@ export default function AdvancedFeaturesPage() {
       toast.show(errMsg(err, "儲存失敗"), "error");
     } finally {
       setSavingAccounts(false);
+    }
+  }
+
+  async function toggleWorklogNotify(enabled: boolean) {
+    if (worklogNotify === null || savingWorklog) return;
+    const prev = worklogNotify;
+    setWorklogNotify(enabled); // optimistic
+    setSavingWorklog(true);
+    try {
+      await saveTenantSettings({ features: { worklog: { notificationsEnabled: enabled } } });
+      invalidateBranding();
+      toast.show(enabled ? "已開啟工作日誌通知" : "已暫停工作日誌通知", "success");
+    } catch (err) {
+      setWorklogNotify(prev); // 回滾
+      toast.show(errMsg(err, "儲存失敗"), "error");
+    } finally {
+      setSavingWorklog(false);
     }
   }
 
@@ -221,6 +243,34 @@ export default function AdvancedFeaturesPage() {
           </Link>
           』常駐於設定，不在此列。
         </p>
+      </Card>
+
+      <Card title="工作日誌通知">
+        {loading ? (
+          <Skeleton lines={2} />
+        ) : (
+          <div className="flex items-start gap-3 py-1">
+            <input
+              id="advanced-worklog-notifications"
+              type="checkbox"
+              checked={worklogNotify === true}
+              disabled={worklogNotify === null || savingWorklog}
+              onChange={(e) => void toggleWorklogNotify(e.target.checked)}
+              className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 accent-[var(--brand)] disabled:opacity-60"
+            />
+            <label htmlFor="advanced-worklog-notifications" className="min-w-0 flex-1 cursor-pointer">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-gray-800">開啟工作日誌通知</span>
+                {savingWorklog && <span className="text-xs text-gray-400">儲存中…</span>}
+              </span>
+              <span className="mt-0.5 block text-sm text-gray-500">
+                沒勾＝暫停：打卡後不跳出填寫提醒、首頁不顯示未寫天數、不發每週計畫提醒、不自動建立面談紀錄，也不通知主管與老闆。
+                同仁仍可自行填寫日誌與每週計畫。
+                <span className="block">重新開啟時會往回看 14 天，暫停期間沒寫的日子也會算進去，可能立刻產生面談紀錄與通知。</span>
+              </span>
+            </label>
+          </div>
+        )}
       </Card>
 
       <Card title="帳號安全">

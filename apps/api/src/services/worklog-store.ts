@@ -14,7 +14,7 @@ import { bossNotificationRecipients, isBossOrPlatformAdmin, loadConfiguredBossEm
 import { addDaysKey, type DateKey } from "../lib/tz.js"
 import { isHrRole, managedDeptIds, managerOfEmployee, type SelfEmployee } from "../middleware/scope.js"
 import { enqueue } from "./notify.js"
-import { coveredByInterviews, loadOpenInterviews, mondayOf } from "./worklog-status.js"
+import { coveredByInterviews, loadOpenInterviews, mondayOf, worklogNotificationsEnabled } from "./worklog-status.js"
 
 /**
  * 工作日誌／每週計畫／面談紀錄的讀寫（2026-12-07，migration 0123）。路由在 routes/worklogs.ts，
@@ -414,6 +414,8 @@ export async function notifyWorklogInterview(input: {
   refDates: string[]
   managerEmpId: string | null
 }): Promise<number> {
+  // 通知暫停中（預設）：面談紀錄照建，不通知主管與老闆。
+  if (!(await worklogNotificationsEnabled(input.tenantId))) return 0
   const boss = await loadConfiguredBossEmpId(input.tenantId)
   const bossAudience = await bossNotificationRecipients(input.tenantId, boss, [input.employeeId])
   const recipients = Array.from(

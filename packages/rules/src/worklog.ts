@@ -186,6 +186,17 @@ export function isWorklogModuleEnabled(features: Record<string, unknown> | null 
 }
 
 /**
+ * 工作日誌的主動通知是否開啟（2026-12-25 業主：先暫停）。**預設暫停**——只有 `features.worklog.notificationsEnabled === true`
+ * 才開；與模組開關分開，暫停時日誌／計畫／面談頁面照常可用。暫停＝打卡後不跳填寫提示、週二不發計畫提醒、
+ * 不自動建面談紀錄、面談不通知主管與老闆。
+ */
+export function isWorklogNotificationsEnabled(features: Record<string, unknown> | null | undefined): boolean {
+  const raw = features?.worklog
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
+  return (raw as Record<string, unknown>).notificationsEnabled === true
+}
+
+/**
  * 同一次打卡有多個提示時的顯示順序（2026-12-07 驗收）：所有「最後機會」（mustChoose）在前，其餘依
  * weekly_monday → daily_today；上班卡只有 daily_overdue。API 的 `worklogPrompts` 依此排序，`worklogPrompt`＝第一個。
  */

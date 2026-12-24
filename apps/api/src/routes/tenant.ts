@@ -207,6 +207,8 @@ export const tenantSettingsSchema = z.object({
           periodUnlockEmpIds: z.array(z.string().uuid()).max(50).optional(),
         })
         .optional(),
+      /** 工作日誌主動通知（2026-12-25）：沒設＝暫停；見 @hr/rules isWorklogNotificationsEnabled。 */
+      worklog: z.object({ notificationsEnabled: z.boolean().optional() }).optional(),
       /** 打卡後宣導彈窗（2026-12-24，services/punch-notice.ts）；title／body 空字串＝用預設文字。改內容＝新版，會再提示一次。 */
       punchNotice: z
         .object({

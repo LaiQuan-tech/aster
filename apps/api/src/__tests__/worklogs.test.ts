@@ -120,8 +120,8 @@ beforeEach(() => {
   clearTenantTimezoneCache()
   punchSeq = 0
   fake.db.tenants = [
-    { id: TENANT_ID, status: "active", timezone: "Asia/Taipei", features: { approval: { fallbackApproverEmpId: BOSS } } },
-    { id: OTHER_TENANT_ID, status: "active", timezone: "Asia/Taipei", features: {} },
+    { id: TENANT_ID, status: "active", timezone: "Asia/Taipei", features: { approval: { fallbackApproverEmpId: BOSS }, worklog: { notificationsEnabled: true } } },
+    { id: OTHER_TENANT_ID, status: "active", timezone: "Asia/Taipei", features: { worklog: { notificationsEnabled: true } } },
   ]
   const emp = (id: string, user: string | null, role: string, name: string, dept: string | null, tenant = TENANT_ID) => ({
     id,
@@ -298,7 +298,7 @@ describe("POST /punch → worklogPrompt（三個時點）", () => {
     expect(missing.body).not.toHaveProperty("worklogPrompt")
 
     resetColumnProbeCache()
-    fake.db.tenants![0]!.features = { approval: { fallbackApproverEmpId: BOSS }, adminModules: { worklog: false } }
+    fake.db.tenants![0]!.features = { approval: { fallbackApproverEmpId: BOSS }, worklog: { notificationsEnabled: true }, adminModules: { worklog: false } }
     setNow("2026-12-02", "18:30")
     const off = await as(TOKENS.emp).post("/punch").send({ type: "out" })
     expect(off.status).toBe(201)
@@ -543,7 +543,7 @@ describe("POST /internal/worklog/overdue-scan", () => {
   it("沒帶 token → 401；模組關閉的租戶不跑", async () => {
     const unauth = await request(server).post("/internal/worklog/overdue-scan").send({})
     expect(unauth.status).toBe(401)
-    fake.db.tenants![0]!.features = { adminModules: { worklog: false } }
+    fake.db.tenants![0]!.features = { worklog: { notificationsEnabled: true }, adminModules: { worklog: false } }
     seedDay(EMP, "2026-12-01")
     seedDay(EMP, "2026-12-02")
     seedDay(EMP, "2026-12-03")
@@ -551,6 +551,40 @@ describe("POST /internal/worklog/overdue-scan", () => {
     const res = await cron("/internal/worklog/overdue-scan")
     expect(res.body.results.map((r: Row) => r.tenantId)).toEqual([OTHER_TENANT_ID])
     expect(interviews()).toHaveLength(0)
+  })
+})
+
+describe("通知暫停（預設，2026-12-25）", () => {
+  beforeEach(() => {
+    fake.db.tenants![0]!.features = { approval: { fallbackApproverEmpId: BOSS } }
+  })
+
+  it("打卡不帶提示；排程不跑、不建面談紀錄；員工選主管辦公室仍建紀錄但不通知", async () => {
+    for (const d of ["2026-12-01", "2026-12-02", "2026-12-03"]) seedDay(EMP, d)
+    setNow("2026-12-04", "07:30")
+    for (const path of ["/internal/worklog/overdue-scan", "/internal/worklog/weekly-reminder"]) {
+      const res = await cron(path)
+      expect(res.status).toBe(200)
+      expect(res.body.results.map((r: Row) => r.tenantId)).toEqual([OTHER_TENANT_ID])
+    }
+    expect(interviews()).toHaveLength(0)
+
+    seedPunch(EMP, "2026-12-04", "in")
+    setNow("2026-12-04", "18:05")
+    const punch = await as(TOKENS.emp).post("/punch").send({ type: "out" })
+    expect(punch.status).toBe(201)
+    expect(punch.body).not.toHaveProperty("worklogPrompts")
+
+    const status = await as(TOKENS.emp).get("/my/worklog/status")
+    expect(status.body).toMatchObject({ enabled: false, missingDates: [] }) // 首頁提醒卡不顯示
+    const today = await as(TOKENS.emp).get("/punch/today")
+    expect(today.status).toBe(200)
+    expect(today.body).not.toHaveProperty("worklogPrompts")
+    expect((await as(TOKENS.emp).get("/my/worklogs?from=2026-12-01&to=2026-12-04")).status).toBe(200) // 日誌頁照常可用
+    const office = await as(TOKENS.emp).post("/my/worklog/office-visit").send({ kind: "daily", dates: ["2026-12-03"] })
+    expect(office.status).toBeLessThan(300)
+    expect(interviews()).toHaveLength(1)
+    expect((fake.db.notifications ?? []).filter((n) => String(n.type).startsWith("worklog"))).toHaveLength(0)
   })
 })
 
