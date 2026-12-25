@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 
 /**
@@ -10,13 +11,24 @@ import { supabaseAdmin } from "../lib/supabase.js"
  */
 const PER_PAGE = 1000
 
-export async function emailsByUserId(userIds: string[]): Promise<Map<string, string | null>> {
+const listPage = (page: number) => supabaseAdmin.auth.admin.listUsers({ page, perPage: PER_PAGE })
+
+/**
+ * `userIds` 可給 promise：第 1 頁立刻發出，與「查員工列」同時進行（呼叫端必須已通過授權檢查）。
+ * ids 查失敗 → 丟 ids 的錯誤；ids 是空的 → 不看第 1 頁的結果（含錯誤）。
+ */
+export async function emailsByUserId(userIds: string[] | Promise<string[]>): Promise<Map<string, string | null>> {
+  const firstPage = Array.isArray(userIds) ? null : early(() => listPage(1))
+  return collectEmails(await userIds, firstPage)
+}
+
+async function collectEmails(userIds: string[], firstPage: ReturnType<typeof listPage> | null): Promise<Map<string, string | null>> {
   const wanted = new Set(userIds.filter((id) => id.length > 0))
   const result = new Map<string, string | null>()
   if (wanted.size === 0) return result
 
   for (let page = 1; ; page++) {
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: PER_PAGE })
+    const { data, error } = await (page === 1 && firstPage ? firstPage : listPage(page))
     if (error) throw new Error(`emailsByUserId: listUsers page ${page}: ${error.message}`)
     const users = data?.users ?? []
     for (const user of users) {

@@ -6,6 +6,7 @@ import { BEREAVEMENT_RELATION_OPTIONS, isBereavementKind, statutoryEventLabel, s
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { early } from "../lib/parallel.js"
 import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
 import { applyApprovalEffects, debitUncappedLeave, type ApprovedRequest } from "../services/ledger.js"
 import { validateLeaveRequestHours } from "../services/leave-hours-validate.js"
@@ -32,8 +33,7 @@ import { otOverlapMessage, otOverlapsNormalHours } from "../services/settlement.
 import { checkOtRequestCaps, findOverlappingOtRequest, otRequestOverlapMessage, splitMinutesByLocalDay, validateOtRequestTimes, type OtCapExceeded } from "../services/overtime-approval.js"
 import { findSheet, recomputeSheet } from "../services/attendance-sheets.js"
 import { resolveApproverChain, type StepKind } from "../services/approval-chain.js"
-import { enrichRequestRows } from "../services/request-enrich.js"
-import { attachLeaveBalances } from "../services/leave-balance-summary.js"
+import { withRequestExtras } from "../services/request-list-extras.js"
 import {
   BOSS_STEP_KIND,
   CHANGE_APPROVER_DENIAL_MESSAGE,
@@ -93,7 +93,6 @@ import {
   type StatutoryPlan,
 } from "../services/statutory-leave-split.js"
 import { leaveRequestsHaveStatutorySplit, parseSplitMeta, type SplitConfirmation } from "../services/statutory-split-record.js"
-import { attachStatutoryInfo } from "../services/statutory-request-info.js"
 import { LeaveLockBusyError, withEmployeeLeaveLock } from "../services/leave-approval-lock.js"
 import { writeAuditLog, writeAuditLogStrict } from "../services/audit.js"
 import { tripClaimWithdrawalNote, withdrawClaimsOfTrip, type TripClaimWithdrawal } from "../services/trip-claim-withdrawal.js"
@@ -540,37 +539,36 @@ async function loadRequestContext(
   leaveTypeId: string | null,
   kind?: string,
 ): Promise<RequestContext> {
-  const { data: emp, error: empErr } = await supabaseAdmin
-    .from("employees")
-    .select("name, emp_no")
-    .eq("tenant_id", tenantId)
-    .eq("id", employeeId)
-    .maybeSingle()
+  // 三種讀取互不依賴 → 先一起發出，再照原順序 await（錯誤優先序不變，見 lib/parallel.ts）。
+  const empP = early(() =>
+    supabaseAdmin.from("employees").select("name, emp_no").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle(),
+  )
+  const typeCols = (cols: string) =>
+    supabaseAdmin.from("leave_types").select(cols).eq("tenant_id", tenantId).eq("id", leaveTypeId as string).maybeSingle()
+  // requires_attachment 是較晚的 migration 才加的欄位：欄位不存在就退回只讀名稱（schema-compat 慣例）。
+  const typeP = leaveTypeId
+    ? early(async () => {
+        const res = await typeCols("name, requires_attachment")
+        if (!res.error || !isMissingColumnError(res.error)) return res
+        warnSchemaGapOnce("leave_types.requires_attachment", res.error)
+        return typeCols("name")
+      })
+    : null
+  // 只有請假單要換算天＋時（沒填假別的請假單也要，所以看 kind 不看 leaveTypeId）；
+  // 讀不到時 loadDailyRegularHours 退回 8、不丟錯。
+  const hoursP = (kind ? kind === "leave" : leaveTypeId != null) ? early(() => loadDailyRegularHours(tenantId)) : null
+
+  const { data: emp, error: empErr } = await empP
   if (empErr) throw new Error(`request context (employee): ${empErr.message}`)
 
   let leaveTypeName: string | null = null
   let requiresAttachment = false
-  if (leaveTypeId) {
-    // requires_attachment 是下一批 migration 才加的欄位：先用容錯 select，
-    // 欄位不存在就退回只讀名稱（schema-compat 慣例）。
-    let { data: lt, error: ltErr } = await supabaseAdmin
-      .from("leave_types")
-      .select("name, requires_attachment")
-      .eq("tenant_id", tenantId)
-      .eq("id", leaveTypeId)
-      .maybeSingle()
-    if (ltErr && isMissingColumnError(ltErr)) {
-      warnSchemaGapOnce("leave_types.requires_attachment", ltErr)
-      ;({ data: lt, error: ltErr } = await supabaseAdmin
-        .from("leave_types")
-        .select("name")
-        .eq("tenant_id", tenantId)
-        .eq("id", leaveTypeId)
-        .maybeSingle())
-    }
+  if (typeP) {
+    const { data, error: ltErr } = await typeP
     if (ltErr) throw new Error(`request context (leave type): ${ltErr.message}`)
-    leaveTypeName = (lt?.name as string | null) ?? null
-    requiresAttachment = ((lt as Record<string, unknown> | null)?.requires_attachment as boolean | undefined) ?? false
+    const lt = data as unknown as { name?: string | null; requires_attachment?: boolean } | null
+    leaveTypeName = lt?.name ?? null
+    requiresAttachment = lt?.requires_attachment ?? false
   }
 
   return {
@@ -578,9 +576,7 @@ async function loadRequestContext(
     applicantEmpNo: (emp?.emp_no as string | null) ?? null,
     leaveTypeName,
     requiresAttachment,
-    // 只有請假單要換算天＋時（沒填假別的請假單也要，所以看 kind 不看 leaveTypeId）；
-    // 讀不到時 loadDailyRegularHours 退回 8、不丟錯。
-    dailyRegularHours: (kind ? kind === "leave" : leaveTypeId != null) ? await loadDailyRegularHours(tenantId) : undefined,
+    dailyRegularHours: hoursP ? await hoursP : undefined,
   }
 }
 
@@ -1604,7 +1600,7 @@ requestsRouter.get(
           next(new Error(`GET /requests (mine): ${error.message}`))
           return
         }
-        res.status(200).json({ requests: await attachStatutoryInfo(tenantId, await enrichRequestRows(tenantId, asRequestRows(data))) })
+        res.status(200).json({ requests: await withRequestExtras(tenantId, asRequestRows(data)) })
         return
       }
 
@@ -1640,9 +1636,7 @@ requestsRouter.get(
           return
         }
         // 簽核中的請假單附剩餘假摘要（leaveBalance；後台簽核表格用，批次查詢）。
-        res.status(200).json({
-          requests: await attachStatutoryInfo(tenantId, await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, asRequestRows(data)), { hr: true })),
-        })
+        res.status(200).json({ requests: await withRequestExtras(tenantId, asRequestRows(data), { hr: true }) })
         return
       }
 
@@ -1735,10 +1729,7 @@ requestsRouter.get(
 
       // 輪到我簽的請假單附剩餘假摘要（自己的單不附：自己的餘額走 GET /leave-balances 與 ESS 分頁守門）。
       res.status(200).json({
-        requests: await attachStatutoryInfo(
-          tenantId,
-          await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, visible), { only: (r) => r.employee_id !== selfId, hr: false }),
-        ),
+        requests: await withRequestExtras(tenantId, visible, { only: (r) => r.employee_id !== selfId, hr: false }),
       })
     } catch (err) {
       next(err)
@@ -1747,11 +1738,57 @@ requestsRouter.get(
 )
 
 /**
+ * 老闆關：platform_admin 與目前設定的老闆也是簽核人（2026-10-27 業主：平台管理員就是老闆；第三輪驗收 2）——全租戶待簽、
+ * 現行關卡是老闆關的單都列進來，但不含自己的單。老闆關的判斷套 bossGateStep（第三輪驗收 5：舊單候選含老闆的關卡、
+ * S2：鏈裡完全沒有老闆的舊單最後一關）。step_kind 是 migration 0049 的欄位，未套用時只認候選。
+ * 不是老闆／平台管理員 → 空。
+ */
+async function loadBossPendingSteps(tenantId: string, self: { id: string; role: string }): Promise<Map<string, Set<number>>> {
+  const out = new Map<string, Set<number>>()
+  const bossEmpId = await loadConfiguredBossEmpId(tenantId)
+  if (!isPlatformAdminRole(self.role) && !isConfiguredBoss(bossEmpId, self.id)) return out
+  if (!(await approvalStepsHaveCandidates())) return out
+  const { data: pendReqs, error: pendErr } = await supabaseAdmin
+    .from("leave_requests")
+    .select("id, kind, current_step, employee_id")
+    .eq("tenant_id", tenantId)
+    .is("deleted_at", null)
+    .eq("status", "pending")
+  if (pendErr) throw new Error(`GET /requests/pending-approvals (boss requests): ${pendErr.message}`)
+  const reqs = ((pendReqs ?? []) as Array<{ id: string; kind: string; current_step: number; employee_id: string }>).filter(
+    (r) => r.employee_id !== self.id,
+  )
+  if (reqs.length === 0) return out
+  const { data: allSteps, error: bossErr } = await supabaseAdmin
+    .from("approval_steps")
+    .select("request_id, step_order, approver_emp_id, candidate_emp_ids, step_kind")
+    .eq("tenant_id", tenantId)
+    .in("request_id", reqs.map((r) => r.id))
+  if (bossErr) throw new Error(`GET /requests/pending-approvals (boss steps): ${bossErr.message}`)
+  const byReq = new Map<string, Array<ChainStepRow & { request_id: string }>>()
+  for (const st of (allSteps ?? []) as Array<ChainStepRow & { request_id: string }>) {
+    const arr = byReq.get(st.request_id) ?? []
+    arr.push(st)
+    byReq.set(st.request_id, arr)
+  }
+  for (const r of reqs) {
+    const steps = byReq.get(r.id) ?? []
+    const cur = steps.find((st) => st.step_order === r.current_step)
+    if (!cur) continue
+    if (!isBossStep(bossGateStep(cur, bossGateCtxOf(r.kind, bossEmpId, steps, r.current_step)))) continue
+    out.set(r.id, new Set([r.current_step]))
+  }
+  return out
+}
+
+/**
  * GET /requests/pending-approvals — 「輪到我簽」的單，任何角色都可呼叫，只回
  * 自己是**現行關卡**簽核者的 pending 單（HR 也只拿自己被指派的，整租戶清單走
  * GET /requests）。主管端 ESS 簽核頁（/ess/approvals）與 EssHeader 的「待我簽核」
  * 徽章用。每列附申請人姓名／工號／部門、假別名稱、附件數與關卡進度——非 HR
  * 拿不到 GET /employees，這些名稱必須由這裡一併帶出。
+ *
+ * `?countOnly=1` → `{ requests: [], count }`：同一套可見性過濾，只算張數、不補齊顯示欄位（選單徽章用）。
  */
 requestsRouter.get(
   "/requests/pending-approvals",
@@ -1764,15 +1801,20 @@ requestsRouter.get(
       res.status(401).json({ error: "unauthorized" })
       return
     }
+    const countOnly = req.query.countOnly === "1"
+    const none = countOnly ? { requests: [], count: 0 } : { requests: [] }
     try {
       const self = await resolveSelf(tenantId, userId)
       // 非在職（停用／離職）帳號不是任何關的簽核人（2026-10-27 業主追加 A）。
       if (!self || !self.active) {
-        res.status(200).json({ requests: [] })
+        res.status(200).json(none)
         return
       }
 
-      const { data: mySteps, error: stepErr } = await myStepsQuery(tenantId, self.id, { pendingOnly: true })
+      // 「我有份的關卡」與「老闆關」兩條讀取互不依賴 → 一起發出，照原順序處理結果。
+      const myStepsP = early(() => myStepsQuery(tenantId, self.id, { pendingOnly: true }))
+      const bossStepsP = early(() => loadBossPendingSteps(tenantId, self))
+      const { data: mySteps, error: stepErr } = await myStepsP
       if (stepErr) {
         next(new Error(`GET /requests/pending-approvals (steps): ${stepErr.message}`))
         return
@@ -1783,60 +1825,17 @@ requestsRouter.get(
         set.add(s.step_order as number)
         stepByRequest.set(s.request_id as string, set)
       }
-      // 老闆關：platform_admin 與目前設定的老闆也是簽核人（2026-10-27 業主：平台管理員就是老闆；第三輪驗收 2）——全租戶待簽、
-      // 現行關卡是老闆關的單都列進來，但不含自己的單。老闆關的判斷套 bossGateStep（第三輪驗收 5：舊單候選含老闆的關卡、
-      // S2：鏈裡完全沒有老闆的舊單最後一關）。step_kind 是 migration 0049 的欄位，未套用時只認候選。
-      const bossStepByRequest = new Map<string, Set<number>>()
-      const bossEmpIdForSelf = await loadConfiguredBossEmpId(tenantId)
-      const selfIsBossish = isPlatformAdminRole(self.role) || isConfiguredBoss(bossEmpIdForSelf, self.id)
-      if (selfIsBossish && (await approvalStepsHaveCandidates())) {
-        const { data: pendReqs, error: pendErr } = await supabaseAdmin
-          .from("leave_requests")
-          .select("id, kind, current_step, employee_id")
-          .eq("tenant_id", tenantId)
-          .is("deleted_at", null)
-          .eq("status", "pending")
-        if (pendErr) {
-          next(new Error(`GET /requests/pending-approvals (boss requests): ${pendErr.message}`))
-          return
-        }
-        const reqs = ((pendReqs ?? []) as Array<{ id: string; kind: string; current_step: number; employee_id: string }>).filter(
-          (r) => r.employee_id !== self.id,
-        )
-        if (reqs.length > 0) {
-          const { data: allSteps, error: bossErr } = await supabaseAdmin
-            .from("approval_steps")
-            .select("request_id, step_order, approver_emp_id, candidate_emp_ids, step_kind")
-            .eq("tenant_id", tenantId)
-            .in("request_id", reqs.map((r) => r.id))
-          if (bossErr) {
-            next(new Error(`GET /requests/pending-approvals (boss steps): ${bossErr.message}`))
-            return
-          }
-          const byReq = new Map<string, Array<ChainStepRow & { request_id: string }>>()
-          for (const st of (allSteps ?? []) as Array<ChainStepRow & { request_id: string }>) {
-            const arr = byReq.get(st.request_id) ?? []
-            arr.push(st)
-            byReq.set(st.request_id, arr)
-          }
-          for (const r of reqs) {
-            const steps = byReq.get(r.id) ?? []
-            const cur = steps.find((st) => st.step_order === r.current_step)
-            if (!cur) continue
-            if (!isBossStep(bossGateStep(cur, bossGateCtxOf(r.kind, bossEmpIdForSelf, steps, r.current_step)))) continue
-            bossStepByRequest.set(r.id, new Set([r.current_step]))
-          }
-        }
-      }
+      const bossStepByRequest = await bossStepsP
       const candidateIds = Array.from(new Set([...stepByRequest.keys(), ...bossStepByRequest.keys()]))
       if (candidateIds.length === 0) {
-        res.status(200).json({ requests: [] })
+        res.status(200).json(none)
         return
       }
 
+      const cols: string = countOnly ? "id, employee_id, current_step" : await requestCols()
       const { data: rows, error: rowErr } = await supabaseAdmin
         .from("leave_requests")
-        .select(await requestCols())
+        .select(cols)
         .eq("tenant_id", tenantId)
         .is("deleted_at", null)
         .eq("status", "pending")
@@ -1852,8 +1851,12 @@ requestsRouter.get(
           r.employee_id !== self.id &&
           (!!stepByRequest.get(r.id)?.has(r.current_step) || !!bossStepByRequest.get(r.id)?.has(r.current_step)),
       )
+      if (countOnly) {
+        res.status(200).json({ requests: [], count: mine.length })
+        return
+      }
       if (mine.length === 0) {
-        res.status(200).json({ requests: [] })
+        res.status(200).json(none)
         return
       }
 
@@ -1862,10 +1865,7 @@ requestsRouter.get(
       // 「輪到我」請看 current_candidate_emp_ids 是否含自己。
       // 請假單附剩餘假摘要 leaveBalance（看得到這列＝簽核人，不另開餘額權限；批次查詢，不隨列數 N+1）。
       res.status(200).json({
-        requests: await attachStatutoryInfo(
-          tenantId,
-          await attachLeaveBalances(tenantId, await enrichRequestRows(tenantId, mine), { hr: isHrRole(self.role) }),
-        ),
+        requests: await withRequestExtras(tenantId, mine, { hr: isHrRole(self.role) }),
       })
     } catch (err) {
       next(err)
@@ -2191,13 +2191,38 @@ async function earlierSignersOf(tenantId: string, requestId: string, stepOrder: 
   let { data, error } = await query("step_order, approver_emp_id, decision, acted_by_emp_id")
   if (error && isMissingColumnError(error)) ({ data, error } = await query("step_order, approver_emp_id, decision"))
   if (error) return error.message
+  return signersOf((data ?? []) as unknown as SignedStepRow[])
+}
+
+type SignedStepRow = { approver_emp_id: string; decision: string | null; acted_by_emp_id?: string | null }
+
+/** 已核准的關卡是誰簽的（小寫 id）。純函式。 */
+function signersOf(rows: readonly SignedStepRow[]): Set<string> {
   const out = new Set<string>()
-  for (const r of (data ?? []) as unknown as Array<{ approver_emp_id: string; decision: string | null; acted_by_emp_id?: string | null }>) {
+  for (const r of rows) {
     if (r.decision !== "approved") continue
     const signer = r.acted_by_emp_id ?? r.approver_emp_id
     if (signer) out.add(signer.toLowerCase())
   }
   return out
+}
+
+type DecisionStepRow = ChainStepRow & SignedStepRow & { id: string }
+
+/** 簽核判斷要用的整條鏈（step_order 升冪），一次讀完；回錯誤訊息或列。acted_by_emp_id 未套用時不帶。 */
+async function loadDecisionSteps(tenantId: string, requestId: string): Promise<DecisionStepRow[] | string> {
+  const multi = await approvalStepsHaveCandidates()
+  const query = (cols: string) =>
+    supabaseAdmin
+      .from("approval_steps")
+      .select(stepSelectCols(cols, multi))
+      .eq("tenant_id", tenantId)
+      .eq("request_id", requestId)
+      .order("step_order", { ascending: true })
+  let { data, error } = await query("id, step_order, approver_emp_id, decision, acted_by_emp_id")
+  if (error && isMissingColumnError(error)) ({ data, error } = await query("id, step_order, approver_emp_id, decision"))
+  if (error) return error.message
+  return (data ?? []) as unknown as DecisionStepRow[]
 }
 
 /** 假單 → 法定額度檢查的輸入。 */
@@ -2304,17 +2329,43 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   if (!lr) return { ok: false, id: requestId, error: "not_found" }
   if (lr.status !== "pending") return { ok: false, id: requestId, error: "not_pending" }
 
-  const multi = await approvalStepsHaveCandidates()
-  const { data: stepRow, error: stepErr } = await supabaseAdmin
-    .from("approval_steps")
-    .select(stepSelectCols("id, approver_emp_id, step_order", multi))
-    .eq("tenant_id", tenantId)
-    .eq("request_id", requestId)
-    .eq("step_order", lr.current_step)
-    .maybeSingle()
-  if (stepErr) return { ok: false, id: requestId, error: stepErr.message }
-  if (!stepRow) return { ok: false, id: requestId, error: "current_step_not_found" }
-  const step = stepRow as unknown as { id: string; approver_emp_id: string; step_order: number; candidate_emp_ids?: unknown; step_kind?: string | null }
+  // 以下都是純讀取、都依這張單的內容 → 一起發出，之後照原本的順序 await，錯誤優先序不變（lib/parallel.ts）。
+  // ⚠️ 關卡一定要在讀到 lr **之後**才讀：current_step 已推進時前一關的簽核人必定讀得到，「同一人不能簽兩關」才擋得住同時按。
+  // 寫入後的重查（後續關卡、加班上限、額度扣款、拆段）不在這裡，仍在原位置重新讀。
+  const approveLeave = action === "approve" && lr.kind === "leave" && !!lr.leave_type_id
+  const approveOt = action === "approve" && lr.kind === "ot"
+  const stepsP = early(() => loadDecisionSteps(tenantId, requestId))
+  const bossEmpP = early(() => loadConfiguredBossEmpId(tenantId))
+  const closedP = early(() => closedPeriodsOfRequest(tenantId, lr))
+  const otSpan = { tenantId, employeeId: lr.employee_id, startAt: lr.start_at, endAt: lr.end_at }
+  const otCapP = approveOt ? early(() => otCapOutcome(tenantId, lr, requestId)) : null
+  const otOverlapP = approveOt ? early(() => otOverlapsNormalHours(otSpan)) : null
+  const otOtherP = approveOt ? early(() => findOverlappingOtRequest({ ...otSpan, excludeRequestId: requestId })) : null
+  const balanceP = approveLeave ? early(() => leaveBalanceOutcome(tenantId, lr, requestId)) : null
+  const menstrualP = approveLeave ? early(() => menstrualLeaveOutcome(tenantId, lr, requestId)) : null
+  const planP = approveLeave ? early(() => planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })) : null
+  const ctxP = early(() => loadRequestContext(tenantId, lr.employee_id, lr.leave_type_id ?? null, lr.kind))
+  // 附件數只有該假別要求附件時才查（駁回不查）。
+  const attachmentsP =
+    action === "approve" && lr.kind === "leave"
+      ? early(async () =>
+          (await ctxP).requiresAttachment
+            ? await supabaseAdmin
+                .from("request_attachments")
+                .select("id", { count: "exact", head: true })
+                .eq("tenant_id", tenantId)
+                .eq("request_id", requestId)
+            : null,
+        )
+      : null
+
+  const chain = await stepsP
+  if (typeof chain === "string") return { ok: false, id: requestId, error: chain }
+  const currentRows = chain.filter((s) => s.step_order === lr.current_step)
+  // 同一關有兩列（資料異常）：跟 maybeSingle() 一樣當錯誤，不挑其中一列。
+  if (currentRows.length > 1) return { ok: false, id: requestId, error: "JSON object requested, multiple (or no) rows returned" }
+  const step = currentRows[0]
+  if (!step) return { ok: false, id: requestId, error: "current_step_not_found" }
 
   // 輪到我：是該關 approver_emp_id 或候選之一（多級簽核的 HR 覆核關任一 HR 皆可）；老闆關另外
   // 任一在職 platform_admin 也算（2026-10-27 業主：平台管理員就是老闆；動態判斷，進行中的單也適用）。
@@ -2322,10 +2373,8 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   // 需要老闆關的單據（零用金、出差）：候選含老闆的關卡一律視為老闆關（第二輪安全驗收 H1；舊單老闆那關是 kind='manager'）。
   // 第三輪驗收 2：老闆關也放行「目前設定、在職、非申請人、本輪未簽過」的老闆（送簽後才設定／換人的新老闆），與
   // lib/boss.ts bossSignerChecker 的可簽判準一致。S2：鏈裡完全沒有老闆的舊單，最後一關視為老闆關。
-  const bossEmpId = await loadConfiguredBossEmpId(tenantId)
-  const allSteps = requestKindRequiresBoss(lr.kind) ? await loadRequestSteps(tenantId, requestId) : null
-  if (typeof allSteps === "string") return { ok: false, id: requestId, error: allSteps }
-  const gateCtx = bossGateCtxOf(lr.kind, bossEmpId, allSteps, step.step_order)
+  const bossEmpId = await bossEmpP
+  const gateCtx = bossGateCtxOf(lr.kind, bossEmpId, chain, step.step_order)
   const gate = bossGateStep(step, gateCtx)
   const standing = stepActorStanding(gate, actor, lr.employee_id, { bossEmpId })
   if (standing === "own_request") return { ok: false, id: requestId, error: "own_request" }
@@ -2333,8 +2382,7 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   const bossByCurrentBoss = standing === "boss"
   const isCandidate = standingCanAct(standing)
   // 同一張單同一人不能簽兩關（含代簽；2026-10-27 安全驗收 L1，與放款單一致）。
-  const earlier = await earlierSignersOf(tenantId, requestId, step.step_order)
-  if (typeof earlier === "string") return { ok: false, id: requestId, error: earlier }
+  const earlier = signersOf(chain.filter((s) => s.step_order < step.step_order))
   let signedBefore = earlier.has(actor.id.toLowerCase())
   // 老闆關可簽者狀態（第三輪 S1）：fresh＝扣掉簽過前面關卡的人仍有老闆／平台管理員可簽；any＝只扣申請人仍有。
   const bossState = isBossStep(gate)
@@ -2363,36 +2411,25 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   }
   // 發薪鎖定：這張單碰到已結算月（日期、segments、跨月區間）→ 不能核准也不能駁回。逐張回結果（批次簽核
   // 其他張照常），不丟例外——批次那層會把例外吞成 internal_error。
-  const closedPeriods = await closedPeriodsOfRequest(tenantId, lr)
+  const closedPeriods = await closedP
   if (closedPeriods.length > 0) return { ok: false, id: requestId, error: "period_closed", period: closedPeriods[0] }
   // 加班事前核准制（2026-11-01）：每一關核准前都重算上限（某月已核准〔排除本張〕＋本張落在該月 > 月上限，或某天
   // 正常＋已核准延長＋本張落在該天 > 12h；時數用起訖差）→ 409 overtime_cap_exceeded，關卡不寫入。駁回不受限。
   // 檢查失敗 → 503 overtime_cap_check_failed（可重試），不默默放行。最終核准寫入後另有併發重查（見下）。
-  if (action === "approve" && lr.kind === "ot") {
-    const capOutcome = await otCapOutcome(tenantId, lr, requestId)
+  if (otCapP) {
+    const capOutcome = await otCapP
     if (capOutcome) return capOutcome
     // 加班時段蓋到正常上班時間（2026-12-16 驗收 X2）：每一關核准前都檢查（送出後才改班表／舊單）→ 400，關卡不寫入。
     // 檢查失敗只記 log、不擋（結算端另有防護）。
     try {
-      const overlap = await otOverlapsNormalHours({
-        tenantId,
-        employeeId: lr.employee_id as string,
-        startAt: lr.start_at as string,
-        endAt: lr.end_at as string,
-      })
+      const overlap = await otOverlapP
       if (overlap) return { ok: false, id: requestId, error: OT_OVERLAPS_WORK_HOURS, message: otOverlapMessage(overlap) }
     } catch (err) {
       logger.warn({ err, tenantId, requestId }, "decideOneRequest: OT normal-hours overlap check failed")
     }
     // 同一段時間只能一張加班單（Y2）：與同一位員工另一張簽核中／已核准的加班單重疊 → 400。
     try {
-      const other = await findOverlappingOtRequest({
-        tenantId,
-        employeeId: lr.employee_id as string,
-        startAt: lr.start_at as string,
-        endAt: lr.end_at as string,
-        excludeRequestId: requestId,
-      })
+      const other = await otOtherP
       if (other) return { ok: false, id: requestId, error: OT_REQUEST_OVERLAP, message: otRequestOverlapMessage(other, await getTenantTimezone(tenantId)) }
     } catch (err) {
       logger.warn({ err, tenantId, requestId }, "decideOneRequest: OT request overlap check failed")
@@ -2401,14 +2438,14 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   // 請假額度上限（2026-11-08）：有額度的假別每一關核准前都檢查「本單 > 剩餘」→ 409 leave_balance_insufficient，關卡不寫入。
   // 駁回不受限。最終核准另在寫入 approved 後以樂觀鎖「檢查＋扣」（見下），擋住併發核准。
   let overLimitNote: string | null = null
-  if (action === "approve" && lr.kind === "leave" && lr.leave_type_id) {
-    const balOutcome = await leaveBalanceOutcome(tenantId, lr, requestId)
+  if (planP) {
+    const balOutcome = await balanceP
     if (balOutcome) return balOutcome
-    const menstrualOutcome = await menstrualLeaveOutcome(tenantId, lr, requestId)
+    const menstrualOutcome = await menstrualP
     if (menstrualOutcome) return menstrualOutcome
     // 拆段要員工確認過；事假超過 14 日、期限已過、資料不全要簽核人明確同意（2026-12-24）。最終核准寫入後另有重查。
     try {
-      const plan = await planStatutoryLeave(splitTargetOf(tenantId, lr), { statuses: ["approved"] })
+      const plan = await planP
       const blocked = statutoryGate(plan, splitConfirmed(plan, parseSplitMeta(lr.statutory_split)), overLimitConsent, requestId)
       if (blocked) {
         if (blocked.error === SPLIT_EMPLOYEE_CONFIRM_REQUIRED) await askEmployeeToConfirm(tenantId, lr, plan!)
@@ -2440,19 +2477,16 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   // 通知內文（申請人／假別）與「附件必要」檢查共用的上下文。
   let ctx: RequestContext
   try {
-    ctx = await loadRequestContext(tenantId, lr.employee_id as string, (lr.leave_type_id as string | null) ?? null, lr.kind as string)
+    ctx = await ctxP
   } catch (err) {
     return { ok: false, id: requestId, error: err instanceof Error ? err.message : "request_context_failed" }
   }
 
   // 該假別要求附件（leave_types.requires_attachment）而這張單一個附件都沒有 →
   // 不准核准（駁回不受此限）。欄位尚未套用時 requiresAttachment 恆為 false。
-  if (action === "approve" && lr.kind === "leave" && ctx.requiresAttachment) {
-    const { count, error: attErr } = await supabaseAdmin
-      .from("request_attachments")
-      .select("id", { count: "exact", head: true })
-      .eq("tenant_id", tenantId)
-      .eq("request_id", requestId)
+  const attachments = attachmentsP ? await attachmentsP : null
+  if (attachments) {
+    const { count, error: attErr } = attachments
     if (attErr) return { ok: false, id: requestId, error: attErr.message }
     if ((count ?? 0) === 0) return { ok: false, id: requestId, error: "attachment_required" }
   }
@@ -2535,7 +2569,7 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
 
   const { data: laterRows, error: cntErr } = await supabaseAdmin
     .from("approval_steps")
-    .select(stepSelectCols("step_order, approver_emp_id", multi))
+    .select(stepSelectCols("step_order, approver_emp_id", await approvalStepsHaveCandidates()))
     .eq("tenant_id", tenantId)
     .eq("request_id", requestId)
     .gt("step_order", currentStep)

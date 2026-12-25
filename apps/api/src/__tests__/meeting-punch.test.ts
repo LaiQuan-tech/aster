@@ -5,7 +5,9 @@ import request from "supertest"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 純測試：supabase 換成記憶體版，LINE API 以 global fetch 假裝；不連任何外部服務、不寄任何通知。
-vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
+vi.mock("../lib/supabase.js", async () =>
+  (await import("./helpers/json-path-select.js")).withJsonPathSelect((await import("./helpers/fake-supabase.js")).fakeSupabaseModule()),
+)
 
 import { announcementsRouter } from "../routes/announcements.js"
 import { internalCronRouter } from "../routes/internal-cron.js"

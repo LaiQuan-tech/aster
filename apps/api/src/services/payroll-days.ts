@@ -1,4 +1,5 @@
 import { computePayslip, resolveOvertimeExcludeUnapproved, type AttendanceDay, type PayrollMethod, type RuleConfig } from "@hr/rules"
+import { early } from "../lib/parallel.js"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import type { SheetSnapshot } from "./attendance-sheets.js"
@@ -30,6 +31,8 @@ export async function loadEngineDays(
   const daysByEmployee = new Map<string, AttendanceDay[]>()
   const fromSnapshot = new Set<string>()
   const approvedMoneyByEmployee = new Map<string, unknown>()
+  // 遲到說明只依賴員工與月份 → 與月表快照同時讀，用到時再 await（錯誤仍排在出勤資料之後）。
+  const lateReportsP = early(() => loadLateReportsForPeriod(tenantId, period, employeeIds))
   const { data: sheets, error } = await supabaseAdmin
     .from("attendance_sheets")
     .select("employee_id, status, snapshot")
@@ -59,7 +62,7 @@ export async function loadEngineDays(
   // 規則「未核准不計入」（預設關）：HR 在月表覆寫過的日子照覆寫計，與月表試算相同。
   if (resolveOvertimeExcludeUnapproved(inputs.rules)) await applyUnapprovedOvertimePolicy(tenantId, period, live, daysByEmployee)
   // 老闆決定「不影響全勤」的遲到日，全勤不累計。
-  const lateReportsByEmployee = await loadLateReportsForPeriod(tenantId, period, employeeIds)
+  const lateReportsByEmployee = await lateReportsP
   for (const id of live) {
     const days = daysByEmployee.get(id)
     const exempt = exemptDatesOf(lateReportsByEmployee.get(id))

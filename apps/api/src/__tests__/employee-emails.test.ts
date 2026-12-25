@@ -54,4 +54,20 @@ describe("emailsByUserId", () => {
     listUsers.mockResolvedValueOnce({ data: null, error: { message: "boom" } })
     await expect(emailsByUserId(["u1"])).rejects.toThrow(/page 1: boom/)
   })
+
+  it("ids 給 promise：第 1 頁先發、結果相同；ids 是空的不看第 1 頁的錯誤；ids 失敗丟 ids 的錯誤", async () => {
+    let give!: (ids: string[]) => void
+    listUsers.mockResolvedValueOnce(page([{ id: "u1", email: "a@x.tw" }]))
+    const pending = emailsByUserId(new Promise<string[]>((resolve) => (give = resolve)))
+    expect(listUsers).toHaveBeenCalledTimes(1)
+    give(["u1"])
+    expect((await pending).get("u1")).toBe("a@x.tw")
+    expect(listUsers).toHaveBeenCalledTimes(1)
+
+    listUsers.mockResolvedValueOnce({ data: null, error: { message: "boom" } })
+    expect((await emailsByUserId(Promise.resolve([]))).size).toBe(0)
+
+    listUsers.mockResolvedValueOnce({ data: null, error: { message: "boom" } })
+    await expect(emailsByUserId(Promise.reject(new Error("ids down")))).rejects.toThrow("ids down")
+  })
 })

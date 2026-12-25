@@ -6,6 +6,8 @@
 import { bereavementRelation, statutoryEventLabel } from "@hr/rules"
 import { formatLeaveDuration } from "../lib/leave-duration.js"
 import { logger } from "../lib/logger.js"
+import { mapLimit } from "../lib/map-limit.js"
+import { early } from "../lib/parallel.js"
 import type { LeaveBalanceSummary, LeaveTypeBalanceEntry } from "./leave-balance-summary.js"
 import { loadDailyRegularHours } from "./daily-regular-hours.js"
 import { loadStatutoryTypeRows, needsApproverConsent, planAppliesTo, planStatutoryLeave, splitConfirmed, statutoryPlanMessage } from "./statutory-leave-split.js"
@@ -45,21 +47,28 @@ interface Row {
   leaveBalancesByType?: LeaveTypeBalanceEntry[]
 }
 
-const BATCH = 5
+/** 每張簽核中的單各自現算；同時算這麼多張（多半只有幾張，一輪就讀完）。 */
+const PLAN_CONCURRENCY = 20
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** 每列附 statutory_info；原始 statutory_split（含餘額桶 id）不外流。 */
-export async function attachStatutoryInfo<T extends object>(tenantId: string, input: T[]): Promise<Array<Omit<T, "statutory_split"> & { statutory_info?: StatutoryRequestInfo | null }>> {
-  const rows = input as unknown as Array<Row & T>
-  const infoById = new Map<string, StatutoryRequestInfo>()
-  const balanceById = new Map<string, Pick<Row, "leaveBalance" | "leaveBalancesByType">>()
-  const targets = rows.filter((r) => r.kind === "leave" && r.leave_type_id && (r.status === "pending" || r.status === "approved"))
+/** loadStatutoryInfo 的結果：每張單的資訊，與事件型假別「這次事件」的已請與額度。 */
+export interface StatutoryInfoLookup {
+  infoById: Map<string, StatutoryRequestInfo>
+  eventById: Map<string, { usedHours: number; capHours: number }>
+}
+
+/** 讀每張請假單的法定假資訊（不改列）；讀不到只記 warn，已算好的照附。 */
+export async function loadStatutoryInfo(tenantId: string, input: readonly object[]): Promise<StatutoryInfoLookup> {
+  const infoById: StatutoryInfoLookup["infoById"] = new Map()
+  const eventById: StatutoryInfoLookup["eventById"] = new Map()
+  const targets = (input as readonly Row[]).filter((r) => r.kind === "leave" && r.leave_type_id && (r.status === "pending" || r.status === "approved"))
   try {
     if (targets.length > 0) {
+      const hpdP = early(() => loadDailyRegularHours(tenantId))
       const types = await loadStatutoryTypeRows(tenantId)
       const byId = new Map(types.map((t) => [t.id, t]))
-      const hpd = (await loadDailyRegularHours(tenantId)) || 8
-      const one = async (r: Row): Promise<void> => {
+      const hpd = (await hpdP) || 8
+      await mapLimit(targets, PLAN_CONCURRENCY, async (r) => {
         const type = byId.get(r.leave_type_id as string)
         if (!type || !planAppliesTo(type.kind)) return
         const meta = parseSplitMeta(r.statutory_split)
@@ -86,7 +95,7 @@ export async function attachStatutoryInfo<T extends object>(tenantId: string, in
             info.employeeConfirmed = plan.split ? splitConfirmed(plan, meta) : null
             info.needsConsent = needsApproverConsent(plan)
             info.infos = plan.infos
-            if (plan.event) balanceById.set(r.id, eventBalance(r, plan.event))
+            if (plan.event) eventById.set(r.id, plan.event)
           }
         } else {
           const done = parseStatutorySplit(r.statutory_split)
@@ -96,17 +105,25 @@ export async function attachStatutoryInfo<T extends object>(tenantId: string, in
           }
         }
         infoById.set(r.id, info)
-      }
-      for (let i = 0; i < targets.length; i += BATCH) await Promise.all(targets.slice(i, i + BATCH).map(one))
+      })
     }
   } catch (err) {
     logger.warn({ err, tenantId }, "attachStatutoryInfo failed — 清單不附法定假資訊")
   }
-  return rows.map(({ statutory_split: _raw, ...rest }) => ({
-    ...rest,
-    ...balanceById.get(rest.id),
-    ...(rest.kind === "leave" ? { statutory_info: infoById.get(rest.id) ?? null } : {}),
-  })) as unknown as Array<Omit<T, "statutory_split"> & { statutory_info?: StatutoryRequestInfo | null }>
+  return { infoById, eventById }
+}
+
+/** 每列附 statutory_info；原始 statutory_split（含餘額桶 id）不外流。純函式。 */
+export function mergeStatutoryInfo<T extends object>(input: T[], { infoById, eventById }: StatutoryInfoLookup): Array<Omit<T, "statutory_split"> & { statutory_info?: StatutoryRequestInfo | null }> {
+  return (input as unknown as Array<Row & T>).map((row) => {
+    const { statutory_split: _raw, ...rest } = row
+    const event = eventById.get(row.id)
+    return {
+      ...rest,
+      ...(event ? eventBalance(row, event) : {}),
+      ...(row.kind === "leave" ? { statutory_info: infoById.get(row.id) ?? null } : {}),
+    }
+  }) as unknown as Array<Omit<T, "statutory_split"> & { statutory_info?: StatutoryRequestInfo | null }>
 }
 
 /** 婚、喪、產檢、陪產的額度是「每次事件」：剩餘假改用同一次事件的已請計算，不是整年合計。 */

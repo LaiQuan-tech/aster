@@ -418,7 +418,8 @@ export async function loadProjectFinance(
   tenantId: string,
   projectId: string,
   otherExpenses: number,
-  settings: P3Settings,
+  /** 只有最後試算才用到稅率；可給 promise，跟金流明細同時讀。 */
+  settings: P3Settings | Promise<P3Settings>,
 ): Promise<ProjectFinanceBundle> {
   const [contracts, billings, subcontracts] = await Promise.all([
     loadContractsLite(tenantId, projectId),
@@ -426,12 +427,13 @@ export async function loadProjectFinance(
     loadSubcontracts(tenantId, projectId),
   ])
   const payments = await loadPayments(tenantId, subcontracts.map((s) => s.id))
+  const { vatRate } = await settings
   const summary = summarizeContracts(contracts)
   const { amountUntaxed, amountSource } = resolveAmountUntaxed(summary.total, summary.latestQuotation, summary.quotationOnly)
   const money = computeMoney({
     amountUntaxed,
     amountSource,
-    vatRate: settings.vatRate,
+    vatRate,
     billings: billings.map(toMoneyBilling),
     subcontracts: subcontracts.map((s) => ({ kind: s.kind, amount: num(s.amount) ?? 0 })),
     otherExpenses,

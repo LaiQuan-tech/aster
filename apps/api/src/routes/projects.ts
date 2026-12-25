@@ -53,6 +53,7 @@ import {
 import { todayKey, localDateKey } from "../lib/tz.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { early } from "../lib/parallel.js"
 import {
   PROJECT_KINDS,
   INVOICE_TYPES,
@@ -831,6 +832,8 @@ export async function loadScope(
   const self = await resolveSelf(tenantId, userId)
   if (!self) return { ok: false, status: 403, error: "forbidden" }
 
+  // 老闆設定（租戶 features）與專案列一起讀；專案不存在 → 照舊 404，結果不用。
+  const bossP = early(() => loadProjectBossEmpId(tenantId))
   const { data: proj, error } = await supabaseAdmin
     .from("projects")
     .select(PROJECT_COLS)
@@ -843,7 +846,8 @@ export async function loadScope(
   if (!proj) return { ok: false, status: 404, error: "not_found" }
   const project = proj as ProjectRow
 
-  const bossEmpId = await loadProjectBossEmpId(tenantId)
+  const bossEmpId = await bossP
+  const canSeeProfitP = early(() => canSeeProjectProfit(tenantId, self, bossEmpId))
   const access = await resolveProjectAccess(
     tenantId,
     self,
@@ -857,7 +861,7 @@ export async function loadScope(
     canManage: access.finance,
     canSeeBonus: access.bonus,
     bonusEdit: bonusEditAccessOf(self, bossEmpId),
-    canSeeProfit: await canSeeProjectProfit(tenantId, self, bossEmpId),
+    canSeeProfit: await canSeeProfitP,
   }
 }
 
@@ -1580,10 +1584,13 @@ async function assembleProjectDetail(
   flags: { finance: boolean; bonus: boolean; profit: boolean },
 ) {
   const { finance, bonus } = flags
+  const settingsP = early(() => loadP3Settings(tenantId))
+  // 金流明細跟基本資料同一波讀；只有**已確定**有 finance 權限才發查詢，沒權限的人完全不查。
+  const bundleP = finance ? early(() => loadProjectFinance(tenantId, row.id, num(row.other_expenses) ?? 0, settingsP)) : null
   const [signed, client, settings, companies, sharePctByRole, guildRepaymentNote] = await Promise.all([
     signedProjectIds(tenantId, [row.id]),
     loadClient(tenantId, row.client_id),
-    loadP3Settings(tenantId),
+    settingsP,
     loadTenantCompanies(tenantId),
     bonus ? loadProjectSharePct(tenantId, row.id) : Promise.resolve(null),
     loadProjectGuildRepaymentNote(tenantId, row.id),
@@ -1599,7 +1606,7 @@ async function assembleProjectDetail(
     // 承接公司的有效名稱（申請單／列印頁左上角用）：company_id 為 null 時是租戶預設公司。
     companyName: effectiveCompanyOf(row.company_id, companies)?.name ?? null,
   }
-  if (!finance) {
+  if (!bundleP) {
     return {
       project,
       money: null,
@@ -1610,7 +1617,7 @@ async function assembleProjectDetail(
       settings,
     }
   }
-  const bundle = await loadProjectFinance(tenantId, row.id, num(row.other_expenses) ?? 0, settings)
+  const bundle = await bundleP
   const paymentsBySub = new Map<string, typeof bundle.payments>()
   for (const p of bundle.payments) {
     const arr = paymentsBySub.get(p.subcontract_id)

@@ -1,5 +1,5 @@
 import type { RequestListener } from "node:http"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 import { viaLabel } from "../../lib/internal-identity.js"
@@ -12,6 +12,7 @@ import { dangerOf, personalConsentBlock } from "./danger.js"
 import { dispatchAsUser, type DispatchResult } from "./dispatch.js"
 import type { McpIdentity } from "./identity.js"
 import { checkPendingBody, describeTarget } from "./pending-target.js"
+import type { McpSdk } from "./sdk.js"
 import { consumeConfirmation, createConfirmation, createPendingAction, getPendingAction } from "./store.js"
 
 /**
@@ -271,8 +272,8 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 const DANGER = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const
 
 /** 建一個綁定本次呼叫者身分的 MCP server（stateless：每個 HTTP 請求一個）。 */
-export function createMcpServer(ctx: ToolContext): McpServer {
-  const server = new McpServer(
+export function createMcpServer(ctx: ToolContext, sdk: Pick<McpSdk, "McpServer">): McpServer {
+  const server = new sdk.McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions: [

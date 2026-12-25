@@ -225,6 +225,18 @@ const SHEET_COLS =
 const DAY_COLS =
   "id, sheet_id, work_date, weekday, day_type, first_in, last_out, worked_minutes, late_minutes, early_leave_minutes, overtime_minutes_computed, ot_tier1_minutes, ot_tier2_minutes, ot_tier3_minutes, outing_minutes, leave_minutes_computed, leave_summary, wfh, anomalies, overtime_minutes_override, override_reason, content, outing_note, project_id, note, anomaly_ack"
 
+/**
+ * 月表清單的欄位：不撈整包核准快照（一張數十 KB），只取清單用到的兩個合計值（jsonb 路徑，保留數字／字串型別；
+ * 沒有快照或沒有那個值＝null）。
+ */
+const SHEET_LIST_COLS =
+  "id, employee_id, period, status, manager_emp_id, submitted_at, approved_at, computed_at, month_anomalies, snapshot_ot_total:snapshot->totals->otTotal, snapshot_alert:snapshot->totals->overtimeMonthlyAlert"
+
+type SheetListRow = Pick<
+  SheetRow,
+  "id" | "employee_id" | "period" | "status" | "manager_emp_id" | "submitted_at" | "approved_at" | "computed_at" | "month_anomalies"
+> & { snapshot_ot_total?: number | null; snapshot_alert?: SheetTotals["overtimeMonthlyAlert"] | null }
+
 /** The seven columns a recompute never touches. */
 export const MANUAL_DAY_FIELDS = [
   "overtime_minutes_override",
@@ -1844,6 +1856,16 @@ interface EmployeeInfo {
 async function loadEmployeeInfo(tenantId: string, employeeIds: string[]): Promise<Map<string, EmployeeInfo>> {
   const map = new Map<string, EmployeeInfo>()
   if (employeeIds.length === 0) return map
+  // 職稱：employee_job_history 最新一筆（無則 null）；不依賴員工列，一起發出。
+  const jobsP = early(() =>
+    supabaseAdmin
+      .from("employee_job_history")
+      .select("employee_id, title, effective_date")
+      .eq("tenant_id", tenantId)
+      .in("employee_id", employeeIds)
+      .not("title", "is", null)
+      .order("effective_date", { ascending: false }),
+  )
   const { data, error } = await supabaseAdmin
     .from("employees")
     .select("id, name, emp_no, hire_date, dept_id")
@@ -1865,14 +1887,7 @@ async function loadEmployeeInfo(tenantId: string, employeeIds: string[]): Promis
     const nameById = new Map((depts ?? []).map((d) => [d.id as string, d.name as string]))
     for (const info of map.values()) if (info.deptId) info.deptName = nameById.get(info.deptId) ?? null
   }
-  // 職稱：employee_job_history 最新一筆（無則 null）。
-  const { data: jobs, error: jErr } = await supabaseAdmin
-    .from("employee_job_history")
-    .select("employee_id, title, effective_date")
-    .eq("tenant_id", tenantId)
-    .in("employee_id", employeeIds)
-    .not("title", "is", null)
-    .order("effective_date", { ascending: false })
+  const { data: jobs, error: jErr } = await jobsP
   if (jErr) {
     if (!isMissingTableError(jErr)) throw new Error(`attendance-sheets (job history): ${jErr.message}`)
   } else {
@@ -2325,11 +2340,50 @@ function liveHeader(sheet: SheetRow): Pick<
   }
 }
 
+/** 一張月表的個人資料：同一次組表會用到好幾處，各讀一次、一起發出。 */
+interface SheetPersonal {
+  /** 個人開關（加班最低門檻等）；讀不到＝null，照公司規則。 */
+  features: Promise<EmployeeFeatures | null | undefined>
+  /** 薪資結構的薪資制度（沒有薪資結構＝undefined）；看不到金額 → null＝完全不查。 */
+  method: Promise<string | null | undefined> | null
+  /** 身分類別（畫面過濾用）；不需要 → null。 */
+  employmentType: Promise<string | null | undefined> | null
+}
+
+function startSheetPersonal(
+  tenantId: string,
+  sheet: SheetRow,
+  opts: { includeMoney: boolean; sparse: boolean; layoutContext?: SheetLayoutContext },
+): SheetPersonal {
+  // 批次匯出已整批讀好個人開關與薪資制度；整批讀取失敗（undefined）才逐張讀。
+  const batch = opts.layoutContext?.period === sheet.period ? opts.layoutContext : undefined
+  return {
+    features: batch?.features
+      ? Promise.resolve(batch.features.get(sheet.employee_id))
+      : early(() => loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null)),
+    method: opts.includeMoney && !batch ? early(() => loadPayMethodOf(tenantId, sheet.employee_id)) : null,
+    employmentType: opts.sparse ? early(() => loadEmploymentType(tenantId, sheet.employee_id)) : null,
+  }
+}
+
+async function loadEmploymentType(tenantId: string, employeeId: string): Promise<string | null | undefined> {
+  const { data, error } = await supabaseAdmin.from("employees").select("employment_type").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
+  if (error) throw new Error(`employment type: ${error.message}`)
+  return (data as { employment_type?: string | null } | null)?.employment_type
+}
+
+async function loadPayMethodOf(tenantId: string, employeeId: string): Promise<string | null | undefined> {
+  const { data, error } = await supabaseAdmin.from("salary_structures").select("method").eq("tenant_id", tenantId).eq("employee_id", employeeId).limit(1)
+  if (error) throw new Error(`pay method: ${error.message}`)
+  return ((data ?? []) as Array<{ method: string | null }>)[0]?.method
+}
+
 /** Internal: the live view plus the engine-ready material a snapshot needs. */
 async function composeLiveView(
   tenantId: string,
   sheet: SheetRow,
   opts: { includeMoney: boolean },
+  personal: SheetPersonal = startSheetPersonal(tenantId, sheet, { includeMoney: false, sparse: false }),
 ): Promise<{
   view: SheetView
   payrollDays: AttendanceDayInput[]
@@ -2337,29 +2391,38 @@ async function composeLiveView(
   payrollDaysUncapped: AttendanceDayInput[]
   inputs: EmployeePayrollInputs | null
 }> {
+  // 彼此不依賴的讀取一起發出，後面照原順序 await（錯誤優先序不變，見 lib/parallel.ts）。
+  const dayRowsP = early(() => loadDays(tenantId, sheet.id))
+  const ruleConfigP = early(() => loadRuleConfigFor(tenantId, sheet.period))
+  const projectNamesP = early(async () =>
+    loadProjectNames(tenantId, Array.from(new Set((await dayRowsP).map((d) => d.project_id).filter((id): id is string => !!id)))),
+  )
+  // 規則「未核准不計入」（2026-12-24，預設關；關著時不多查）。
+  const unapprovedDatesP = early(async () =>
+    resolveOvertimeExcludeUnapproved((await ruleConfigP).rules)
+      ? (await loadUnapprovedOvertimeDates(tenantId, sheet.period, [sheet.employee_id])).get(sheet.employee_id)
+      : undefined,
+  )
+  const inputsP = opts.includeMoney ? early(() => buildPayrollInputs(tenantId, sheet.employee_id, sheet.period)) : null
   const [dayRows, empInfo, attendanceRows, leaveNames, ruleConfig, lateReports] = await Promise.all([
-    loadDays(tenantId, sheet.id),
+    dayRowsP,
     loadEmployeeInfo(tenantId, [sheet.employee_id, ...(sheet.manager_emp_id ? [sheet.manager_emp_id] : [])]),
     loadAttendanceRowsForSheet(tenantId, sheet),
     loadLeaveNames(tenantId),
     // M1／M24 都要規則：月加班上限（超額歸屬）與加班級距欄名。依「這張表的
     // period」選版，與 generate/recompute 當時用的版本一致。
-    loadRuleConfigFor(tenantId, sheet.period),
+    ruleConfigP,
     // 2026-10-11 遲到說明：老闆決定不影響全勤的日子，薪資試算／核准快照的全勤不累計。
     loadLateReportsForPeriod(tenantId, sheet.period, [sheet.employee_id]),
   ])
-  const projectIds = Array.from(new Set(dayRows.map((d) => d.project_id).filter((id): id is string => !!id)))
-  const projectNames = await loadProjectNames(tenantId, projectIds)
+  const projectNames = await projectNamesP
   const rules = ruleConfig.rules
   // M1：超額分鐘依日期序歸屬（畫面／匯出兩種模式都顯示；只有 settle_separately
   // 才從薪資的加班分鐘扣掉）。
-  // 規則「未核准不計入」（2026-12-24，預設關；關著時不多查）。HR 人工覆寫過加班的日子視為已確認，照計。
+  // HR 人工覆寫過加班的日子視為已確認，照計。
   const unapproved = new Map<string, number>()
-  if (resolveOvertimeExcludeUnapproved(rules)) {
-    const dates = (await loadUnapprovedOvertimeDates(tenantId, sheet.period, [sheet.employee_id])).get(sheet.employee_id)
-    const overridden = new Set(dayRows.filter((r) => r.overtime_minutes_override != null).map((r) => r.work_date))
-    for (const [date, minutes] of dates ?? []) if (!overridden.has(date)) unapproved.set(date, minutes)
-  }
+  const overridden = new Set(dayRows.filter((r) => r.overtime_minutes_override != null).map((r) => r.work_date))
+  for (const [date, minutes] of (await unapprovedDatesP) ?? []) if (!overridden.has(date)) unapproved.set(date, minutes)
   const ptoWorkDates = new Set(attendanceRows.filter((r) => oneRestOneOffFlags(r.anomaly).ptoWork).map((r) => r.work_date))
   const beyondCapByDate = allocateBeyondCap(
     dayRows.map((r) => ({
@@ -2393,11 +2456,11 @@ async function composeLiveView(
     if (r.leave_breakdown && typeof r.leave_breakdown === "object") breakdownByDate.set(r.work_date, r.leave_breakdown)
   }
   // 表頭說明（加班認定「未滿 N 分不計」）照個人加班最低門檻（2026-12-11 驗收 S5）；讀不到＝照公司規則。
-  const personalRules = rulesForEmployee(await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null), rules)
+  const personalRules = rulesForEmployee(await personal.features, rules)
   const totals = buildTotals(days, breakdownByDate, leaveNames, personalRules)
   const monthAnomalies = Array.isArray(sheet.month_anomalies) ? sheet.month_anomalies : []
 
-  const inputs = opts.includeMoney ? await buildPayrollInputs(tenantId, sheet.employee_id, sheet.period) : null
+  const inputs = inputsP ? await inputsP : null
   const settleSeparately = resolveOvertimeBeyondCap(rules) === "settle_separately"
   const payrollDays = buildPayrollDays(
     dayRows,
@@ -2486,26 +2549,30 @@ export async function sheetViewFromRow(
   sheet: SheetRow,
   opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext },
 ): Promise<SheetView> {
-  const view = await sheetViewFromRowBase(tenantId, sheet, opts)
+  // 批次匯出（layoutContext）不需要畫面過濾，不多查。
+  const personal = startSheetPersonal(tenantId, sheet, { ...opts, sparse: !opts.layoutContext })
+  const view = await sheetViewFromRowBase(tenantId, sheet, opts, personal)
   // Excel 出勤統計表版型（SheetView.hourlyLayout）：2026-12-11 業主「時薪、月薪統一用時薪版」→ 不分薪資制度、不分角色一律帶
   //（後台、員工端、會計、匯出同一份，驗收 2026-12-11 B #4）。薪資制度只在看得到金額時查（費率區第一列「時薪」或「本薪」），
   // 看不到金額的視圖（會計／主管）不查、不帶任何跟薪資制度有關的訊號。opts.hourlyLayout 已無作用（保留相容）。
-  const out = await withHourlyLayout(tenantId, sheet, view, opts.includeMoney, opts.layoutContext)
-  // 批次匯出（layoutContext）不需要畫面過濾，不多查。
-  if (opts.layoutContext) return out
-  const sparse = await isSparseDaysEmployee(tenantId, sheet.employee_id, opts.includeMoney).catch(() => false)
+  const out = await withHourlyLayout(tenantId, sheet, view, opts.includeMoney, personal, opts.layoutContext)
+  if (!personal.employmentType) return out
+  const sparse = await isSparseOf(personal.employmentType, personal.method).catch(() => false)
   return sparse ? { ...out, sparseDays: true } : out
 }
 
 /** 時薪／兼職人員（畫面預設只列有紀錄的日子）。byMethod=false → 只看身分類別、不查薪資制度。 */
 export async function isSparseDaysEmployee(tenantId: string, employeeId: string, byMethod: boolean): Promise<boolean> {
-  const { data: emp, error } = await supabaseAdmin.from("employees").select("employment_type").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
-  if (error) throw new Error(`isSparseDaysEmployee: ${error.message}`)
-  if (isPartTimeType((emp as { employment_type?: string | null } | null)?.employment_type)) return true
-  if (!byMethod) return false
-  const { data, error: mErr } = await supabaseAdmin.from("salary_structures").select("method").eq("tenant_id", tenantId).eq("employee_id", employeeId).limit(1)
-  if (mErr) throw new Error(`isSparseDaysEmployee (method): ${mErr.message}`)
-  return ((data ?? []) as Array<{ method: string | null }>)[0]?.method === "hourly"
+  return isSparseOf(
+    early(() => loadEmploymentType(tenantId, employeeId)),
+    byMethod ? early(() => loadPayMethodOf(tenantId, employeeId)) : null,
+  )
+}
+
+/** 兼職身分優先；不是兼職才看薪資制度（method=null＝不看）。 */
+async function isSparseOf(employmentType: Promise<string | null | undefined>, method: SheetPersonal["method"]): Promise<boolean> {
+  if (isPartTimeType(await employmentType)) return true
+  return method ? (await method) === "hourly" : false
 }
 
 /**
@@ -2527,15 +2594,18 @@ export async function loadSheetLayoutContext(
   employeeIds: string[],
   includeMoney: boolean,
 ): Promise<SheetLayoutContext> {
-  const rules = (await loadRuleConfigFor(tenantId, period)).rules
-  const tz = await getTenantTimezone(tenantId)
-  const features = employeeIds.length > 0 ? await loadEmployeeFeaturesMap(tenantId, employeeIds).catch(() => undefined) : undefined
-  if (!includeMoney || employeeIds.length === 0) return { period, rules, tz, features }
-  const { data, error } = await supabaseAdmin
-    .from("salary_structures")
-    .select("employee_id, method")
-    .eq("tenant_id", tenantId)
-    .in("employee_id", employeeIds)
+  const rulesP = early(() => loadRuleConfigFor(tenantId, period))
+  const tzP = early(() => getTenantTimezone(tenantId))
+  const featuresP = employeeIds.length > 0 ? early(() => loadEmployeeFeaturesMap(tenantId, employeeIds).catch(() => undefined)) : undefined
+  const methodsP =
+    includeMoney && employeeIds.length > 0
+      ? early(() => supabaseAdmin.from("salary_structures").select("employee_id, method").eq("tenant_id", tenantId).in("employee_id", employeeIds))
+      : null
+  const rules = (await rulesP).rules
+  const tz = await tzP
+  const features = await featuresP
+  if (!methodsP) return { period, rules, tz, features }
+  const { data, error } = await methodsP
   if (error) throw new Error(error.message)
   const methods = new Map<string, string | null>()
   for (const r of (data ?? []) as Array<{ employee_id: string; method: string | null }>) methods.set(r.employee_id, r.method)
@@ -2554,6 +2624,7 @@ async function withHourlyLayout(
   sheet: SheetRow,
   view: SheetView,
   includeMoney: boolean,
+  personal: SheetPersonal,
   ctx?: SheetLayoutContext,
 ): Promise<SheetView> {
   try {
@@ -2562,22 +2633,13 @@ async function withHourlyLayout(
       const features = ctx.features?.get(sheet.employee_id)
       return { ...view, hourlyLayout: hourlyLayoutOf(payableDaysOf(view.days), rulesForEmployee(features, ctx.rules), ctx.tz, method, features) }
     }
+    const tzP = early(() => getTenantTimezone(tenantId))
     const rules = (await loadRuleConfigFor(tenantId, sheet.period)).rules
-    let method: string | null | undefined
-    if (includeMoney) {
-      const { data, error } = await supabaseAdmin
-        .from("salary_structures")
-        .select("method")
-        .eq("tenant_id", tenantId)
-        .eq("employee_id", sheet.employee_id)
-        .limit(1)
-      if (error) throw new Error(error.message)
-      // 沒有薪資結構 → rules.payroll.method（與 settlement loadHourlyEmployeeIds 同口徑）。
-      method = ((data ?? []) as Array<{ method: string | null }>)[0]?.method ?? rules.payroll.method
-    }
-    const tz = await getTenantTimezone(tenantId)
+    // 沒有薪資結構 → rules.payroll.method（與 settlement loadHourlyEmployeeIds 同口徑）。
+    const method = includeMoney ? ((await (personal.method ?? loadPayMethodOf(tenantId, sheet.employee_id))) ?? rules.payroll.method) : undefined
+    const tz = await tzP
     // 個人加班最低門檻（備註文字）與凌晨加班至少 2 倍（凌晨移出 9-10／11-12）：讀不到＝照公司規則，不拖垮版型。
-    const features = await loadEmployeeFeatures(tenantId, sheet.employee_id).catch(() => null)
+    const features = await personal.features
     return { ...view, hourlyLayout: hourlyLayoutOf(payableDaysOf(view.days), rulesForEmployee(features, rules), tz, method, features) }
   } catch (err) {
     logger.warn({ err, tenantId, sheetId: sheet.id }, "attendance-sheets: hourly layout unavailable")
@@ -2589,6 +2651,7 @@ async function sheetViewFromRowBase(
   tenantId: string,
   sheet: SheetRow,
   opts: { includeMoney: boolean },
+  personal: SheetPersonal,
 ): Promise<SheetView> {
   if (isFrozenStatus(sheet.status) && sheet.snapshot && Array.isArray(sheet.snapshot.days)) {
     const snap = sheet.snapshot
@@ -2624,7 +2687,7 @@ async function sheetViewFromRowBase(
       anomalyCount: snap.anomalyCount ?? countAnomalies(snap.days, snap.monthAnomalies ?? []),
     }
   }
-  const { view } = await composeLiveView(tenantId, sheet, opts)
+  const { view } = await composeLiveView(tenantId, sheet, opts, personal)
   return view
 }
 
@@ -2660,40 +2723,20 @@ export interface ListFilter {
   employeeIds?: string[]
 }
 
-export async function listSheets(tenantId: string, filter: ListFilter): Promise<SheetListItem[]> {
-  if (!periodRe.test(filter.period)) throw new SheetError("invalid_period", 400)
-  if (filter.employeeIds && filter.employeeIds.length === 0) return []
-  // 2026-12：月表與每日列都分頁讀完。以前每日列沒分頁：超過約 32 人（×31 天 > 1000 列）就被 PostgREST 靜默截斷，
-  // 後面員工的異常數與加班時數少算；employee_id／sheet_id 清單也分批，免得 URL 過長。
-  const sheetPages = await Promise.all(
-    (filter.employeeIds ? chunk(filter.employeeIds, 200) : [null]).map(async (ids) => {
-      const res = await fetchAllPages<SheetRow>((from, to) => {
-        let query = supabaseAdmin
-          .from("attendance_sheets")
-          .select(SHEET_COLS)
-          .eq("tenant_id", tenantId)
-          .eq("period", filter.period)
-        if (filter.status) query = query.eq("status", filter.status)
-        if (ids) query = query.in("employee_id", ids)
-        return query.order("id", { ascending: true }).range(from, to)
-      }, "listSheets")
-      if (res.error) throw wrapDbError("listSheets", res.error)
-      return res.data
-    }),
-  )
-  let sheets = sheetPages.flat()
-  if (sheets.length === 0) return []
+interface ListDayRow {
+  sheet_id: string
+  work_date: string
+  day_type: string | null
+  anomalies: SheetAnomaly[] | null
+  overtime_minutes_computed: number | null
+  overtime_minutes_override: number | null
+}
 
-  const empInfo = await loadEmployeeInfo(tenantId, Array.from(new Set(sheets.map((s) => s.employee_id))))
-  if (filter.deptId) sheets = sheets.filter((s) => empInfo.get(s.employee_id)?.deptId === filter.deptId)
-  if (sheets.length === 0) return []
-
-  const dayPages = await Promise.all(
-    chunk(
-      sheets.map((s) => s.id),
-      200,
-    ).map(async (ids) => {
-      const res = await fetchAllPages<unknown>(
+/** 清單統計用的每日列：sheet_id 分批、每批分頁讀完。 */
+async function loadListDays(tenantId: string, sheetIds: string[]): Promise<ListDayRow[]> {
+  const pages = await Promise.all(
+    chunk(sheetIds, 200).map(async (ids) => {
+      const res = await fetchAllPages<ListDayRow>(
         (from, to) =>
           supabaseAdmin
             .from("attendance_sheet_days")
@@ -2708,10 +2751,46 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
       return res.data
     }),
   )
+  return pages.flat()
+}
+
+export async function listSheets(tenantId: string, filter: ListFilter): Promise<SheetListItem[]> {
+  if (!periodRe.test(filter.period)) throw new SheetError("invalid_period", 400)
+  if (filter.employeeIds && filter.employeeIds.length === 0) return []
+  // 2026-12：月表與每日列都分頁讀完。以前每日列沒分頁：超過約 32 人（×31 天 > 1000 列）就被 PostgREST 靜默截斷，
+  // 後面員工的異常數與加班時數少算；employee_id／sheet_id 清單也分批，免得 URL 過長。
+  const sheetPages = await Promise.all(
+    (filter.employeeIds ? chunk(filter.employeeIds, 200) : [null]).map(async (ids) => {
+      const res = await fetchAllPages<SheetListRow>((from, to) => {
+        let query = supabaseAdmin
+          .from("attendance_sheets")
+          .select(SHEET_LIST_COLS)
+          .eq("tenant_id", tenantId)
+          .eq("period", filter.period)
+        if (filter.status) query = query.eq("status", filter.status)
+        if (ids) query = query.in("employee_id", ids)
+        return query.order("id", { ascending: true }).range(from, to)
+      }, "listSheets")
+      if (res.error) throw wrapDbError("listSheets", res.error)
+      return res.data
+    }),
+  )
+  let sheets = sheetPages.flat()
+  if (sheets.length === 0) return []
+
+  // 員工資料、每日列、規則互不依賴 → 一起發出，照原順序 await。篩部門時要先知道員工部門才知道讀哪些月表的每日列。
+  const rulesP = early(() => loadRuleConfigFor(tenantId, filter.period))
+  const daysOf = (rows: SheetListRow[]) => early(() => loadListDays(tenantId, rows.map((s) => s.id)))
+  const allDaysP = filter.deptId ? null : daysOf(sheets)
+  const empInfo = await loadEmployeeInfo(tenantId, Array.from(new Set(sheets.map((s) => s.employee_id))))
+  if (filter.deptId) sheets = sheets.filter((s) => empInfo.get(s.employee_id)?.deptId === filter.deptId)
+  if (sheets.length === 0) return []
+
+  const dayRows = await (allDaysP ?? daysOf(sheets))
   // 月加班警示門檻與月表同一來源（該月份規則）；讀不到就用預設 36／40／46，列表不因此失敗。
   let rules: RuleConfig | null = null
   try {
-    rules = (await loadRuleConfigFor(tenantId, filter.period)).rules
+    rules = (await rulesP).rules
   } catch (err) {
     logger.warn({ err, tenantId, period: filter.period }, "attendance-sheets: alert thresholds unavailable for list")
   }
@@ -2725,7 +2804,7 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
     : null
   // ot＝加班合計；countable＝算進 36／40／46 小時的分鐘（與 buildTotals 同口徑：例假、國定假日、特休出勤只計 8 小時以外）。
   const agg = new Map<string, { error: number; warn: number; info: number; ot: number; countable: number }>()
-  for (const d of dayPages.flat() as Array<{ sheet_id: string; work_date: string; day_type: string | null; anomalies: SheetAnomaly[] | null; overtime_minutes_computed: number | null; overtime_minutes_override: number | null }>) {
+  for (const d of dayRows) {
     let a = agg.get(d.sheet_id)
     if (!a) {
       a = { error: 0, warn: 0, info: 0, ot: 0, countable: 0 }
@@ -2744,7 +2823,7 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
   const items: SheetListItem[] = sheets.map((s) => {
     const a = agg.get(s.id) ?? { error: 0, warn: 0, info: 0, ot: 0, countable: 0 }
     // 已核准／鎖定：明細看核准快照，列表也看同一份。
-    const frozenTotals = isFrozenStatus(s.status) ? s.snapshot?.totals : undefined
+    const frozen = isFrozenStatus(s.status)
     const count = { error: a.error, warn: a.warn, info: a.info }
     for (const m of Array.isArray(s.month_anomalies) ? s.month_anomalies : []) count[m.severity] += 1
     const info = empInfo.get(s.employee_id)
@@ -2759,8 +2838,8 @@ export async function listSheets(tenantId: string, filter: ListFilter): Promise<
       status: s.status,
       managerEmpId: s.manager_emp_id,
       anomalyCount: count,
-      otTotalMinutes: frozenTotals?.otTotal ?? a.ot,
-      overtimeMonthlyAlert: frozenTotals?.overtimeMonthlyAlert ?? overtimeMonthlyAlert(a.countable, alertHours),
+      otTotalMinutes: (frozen ? s.snapshot_ot_total : null) ?? a.ot,
+      overtimeMonthlyAlert: (frozen ? s.snapshot_alert : null) ?? overtimeMonthlyAlert(a.countable, alertHours),
       submittedAt: s.submitted_at,
       approvedAt: s.approved_at,
       computedAt: s.computed_at,

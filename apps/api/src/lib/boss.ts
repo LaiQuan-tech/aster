@@ -69,10 +69,13 @@ export async function bossNotificationRecipients(
   bossEmpId: string | null | undefined,
   exclude: ReadonlyArray<string | null | undefined> = [],
 ): Promise<string[]> {
-  const admins = await loadPlatformAdminEmpIds(tenantId).catch(() => [] as string[])
+  const [admins, activeBoss] = await Promise.all([
+    loadPlatformAdminEmpIds(tenantId).catch(() => [] as string[]),
+    bossEmpId ? activeEmpIdsAmong(tenantId, [bossEmpId]).catch(() => [bossEmpId.toLowerCase()]) : [],
+  ])
   // 非在職（停用／離職）的老闆不收「寄給老闆」的通知、也不算可核准的人（2026-10-27 安全驗收 L3／C）。
   // 查不到在職狀態（查詢失敗）→ 照舊算進去（通知是盡力而為）。
-  const boss = bossEmpId && (await activeEmpIdsAmong(tenantId, [bossEmpId]).catch(() => [bossEmpId.toLowerCase()])).length > 0 ? bossEmpId : null
+  const boss = activeBoss.length > 0 ? bossEmpId : null
   const skip = new Set(exclude.filter((id): id is string => !!id).map((id) => id.toLowerCase()))
   const out: string[] = []
   const seen = new Set<string>()

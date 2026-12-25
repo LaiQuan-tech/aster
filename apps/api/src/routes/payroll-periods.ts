@@ -4,6 +4,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { isHrRole, resolveSelf } from "../middleware/scope.js"
+import { early } from "../lib/parallel.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { localDateKey } from "../lib/tz.js"
 import { SheetError } from "../services/attendance-sheets.js"
@@ -100,9 +101,10 @@ payrollPeriodsRouter.get(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      const closesP = early(() => listPeriodCloses(tenantId))
       const tz = await getTenantTimezone(tenantId)
       const currentPeriod = localDateKey(new Date().toISOString(), tz).slice(0, 7)
-      const closes = await listPeriodCloses(tenantId)
+      const closes = await closesP
       res.status(200).json({
         currentPeriod,
         canClose,

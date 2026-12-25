@@ -11,6 +11,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { moneyFromPreview, salaryRaiseOf } from "../lib/statements/preview-money.js"
 import { partialInsuranceOf } from "../lib/insurance-days.js"
 import { logger } from "../lib/logger.js"
+import { early } from "../lib/parallel.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { employeesHaveCompany } from "../lib/schema-compat.js"
@@ -495,8 +496,8 @@ export async function loadStatementData(
   period: string,
   opts: LoadStatementOptions,
 ): Promise<StatementData | null> {
-  const found = await loadEmployee(tenantId, employeeId)
-  if (!found) return null
+  // 員工列與其他資料一起讀；員工不存在（或不在本租戶）仍回 null。其他讀取都包在 safe 裡，不會有沒人接的 rejection。
+  const foundPromise = early(() => loadEmployee(tenantId, employeeId))
   const ctx = { tenantId, employeeId, period }
   const includeMoney = opts.includeMoney
   const finalizedOnly = opts.finalizedOnly === true
@@ -514,10 +515,12 @@ export async function loadStatementData(
   const payMethodPromise = finalizedOnly || !includeMoney
     ? Promise.resolve(null)
     : safe("pay method", () => loadPayMethod(tenantId, employeeId), null, ctx)
-  const [tz, attendance, company, rules, leaveNames, expenses, title, payslipMoney, salary] = await Promise.all([
+  // 個人加班最低門檻（C5）：出勤統計表備註的加班認定文字照個人值；讀不到＝公司規則。
+  const featuresPromise = safe("features", () => loadEmployeeFeatures(tenantId, employeeId), null, ctx)
+  const wavePromise = Promise.all([
     tzPromise,
     safe("attendance", () => loadAttendance(tenantId, employeeId, period, includeMoney && !finalizedOnly, opts.attendanceSnapshot), null, ctx),
-    safe("company", () => loadCompany(tenantId, found.companyId), null, ctx),
+    safe("company", async () => loadCompany(tenantId, (await foundPromise)?.companyId ?? null), null, ctx),
     safe("rules", async () => (await loadRuleConfigFor(tenantId, period)).rules, null, ctx),
     safe("leave types", () => loadLeaveNames(tenantId), {} as Record<string, string>, ctx),
     safe("expenses", () => loadExpenses(tenantId, employeeId, period), null, ctx),
@@ -527,11 +530,13 @@ export async function loadStatementData(
     includeMoney && !finalizedOnly ? safe("salary", () => loadSalaryInfo(tenantId, employeeId, period), null, ctx) : null,
   ])
 
+  const found = await foundPromise
+  if (!found) return null
+  const [tz, attendance, company, rules, leaveNames, expenses, title, payslipMoney, salary] = await wavePromise
   const [calendar, leaveDays] = await extrasPromise
   const payMethodRow = await payMethodPromise
   const payMethod = payMethodRow ?? (finalizedOnly ? null : (rules?.payroll.method ?? null))
-  // 個人加班最低門檻（C5）：出勤統計表備註的加班認定文字照個人值；讀不到＝公司規則。
-  const features = rules ? await safe("features", () => loadEmployeeFeatures(tenantId, employeeId), null, ctx) : null
+  const features = await featuresPromise
   const personalRules = rules ? rulesForEmployee(features, rules) : null
   // 給付日期（規則 payroll.payDay）：看得到薪資制度才依制度；看不到（會計）只在兩制度同一天時顯示，不洩漏制度。
   const payDate = !rules

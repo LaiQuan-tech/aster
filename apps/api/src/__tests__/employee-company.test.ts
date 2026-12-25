@@ -30,7 +30,7 @@ vi.mock("../lib/schema-compat.js", async (importOriginal) => ({
 
 // email 在 auth.users：這裡只關心公司欄位，換成確定性的假 email。
 vi.mock("../services/employee-emails.js", () => ({
-  emailsByUserId: async (userIds: string[]) => new Map(userIds.map((id) => [id, `${id}@example.test`])),
+  emailsByUserId: async (userIds: string[] | Promise<string[]>) => new Map((await userIds).map((id) => [id, `${id}@example.test`])),
 }))
 
 import { employeesRouter } from "../routes/employees.js"

@@ -13,7 +13,6 @@ import {
   approveSheet,
   findSheet,
   generateSheets,
-  getSheetView,
   listSheets,
   loadSheet,
   patchSheetDay,
@@ -350,7 +349,8 @@ attendanceSheetsRouter.get(
         res.status(404).json({ error: "not_found" })
         return
       }
-      const view = await getSheetView(tenantId, id, { includeMoney: caller.canSeeMoney, hourlyLayout: true })
+      // 用剛才授權檢查過的那一列組表，不重讀。
+      const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: caller.canSeeMoney, hourlyLayout: true })
       // 表頭計算說明只給後台（HR／會計）；主管審核、本人查詢都是員工端，不回。
       res.status(200).json({ sheet: caller.isHr ? view : withoutColumnNotes(view) })
     } catch (err) {

@@ -747,11 +747,18 @@ export async function dinnerPromptForOpenShift(input: {
   const meal = resolveOvertimeMealBreak(companyRules)
   if (!meal || meal.mode !== "opt_in") return { optIn: false, fromAt: null, workDate }
   // 個人加班最低門檻（2026-12-11 驗收 S5）：提示「幾點後勾晚餐會扣」與結算同一份個人規則；讀不到＝照公司規則。
-  const rules = rulesForEmployee(await loadEmployeeFeatures(tenantId, employeeId).catch(() => null), companyRules)
+  // 2026-12-26 效能：個人設定、日別、班別、薪資制度互不相依 → 一起發出，照原順序 await。薪資制度只看 rules.payroll，
+  // 個人規則（rulesForEmployee）只改 overtime.rounding，所以用公司規則查結果相同。
+  const scope = { tenantId, from: workDate, to: workDate, employeeIds: [employeeId] }
+  const featuresP = early(() => loadEmployeeFeatures(tenantId, employeeId))
+  const dayTypesP = early(() => loadDayTypeResolver(scope))
+  const resolverP = early(() => loadShiftResolver(scope))
+  const hourlyIdsP = early(() => loadHourlyEmployeeIds(tenantId, companyRules, [employeeId]))
+  const rules = rulesForEmployee(await featuresP.catch(() => null), companyRules)
 
-  const dayTypes = await loadDayTypeResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
+  const dayTypes = await dayTypesP
   const dayType: DayType = dayTypes.forDay(employeeId, workDate)
-  const resolver = await loadShiftResolver({ tenantId, from: workDate, to: workDate, employeeIds: [employeeId] })
+  const resolver = await resolverP
   const resolvedShift = resolver.forDay(employeeId, workDate, dayType)
   const scheduledShift = resolvedShift.shift
   const shift = pickDayShift(
@@ -769,7 +776,7 @@ export async function dinnerPromptForOpenShift(input: {
   )
 
   // Excel 出勤口徑（2026-12-11）：與結算同一個判斷（選項沒開＝不查、false）。
-  const hourlyPay = (await loadHourlyEmployeeIds(tenantId, rules, [employeeId])).has(employeeId)
+  const hourlyPay = (await hourlyIdsP).has(employeeId)
   const inMs = new Date(last.punch_at).getTime()
   const deductsAt = (minutesAfterIn: number): boolean => {
     const outIso = new Date(inMs + minutesAfterIn * 60_000).toISOString()

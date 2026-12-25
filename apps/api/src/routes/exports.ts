@@ -5,6 +5,8 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { resolveLetterhead } from "../lib/letterhead.js"
+import { mapLimit } from "../lib/map-limit.js"
+import { early } from "../lib/parallel.js"
 import { buildAttendanceWorkbook, workbookToBuffer, toRocYear } from "../lib/xlsx/index.js"
 import { getSheetView, listSheets, loadSheetLayoutContext, SheetError } from "../services/attendance-sheets.js"
 import { SHEET_TRANSITIONS, type SheetStatus, type SheetView } from "../services/attendance-sheet-types.js"
@@ -86,6 +88,9 @@ exportsRouter.get(
   },
 )
 
+/** 全員匯出同時組幾張月表（每張約 20 次讀取，不一次全開）。 */
+const VIEW_CONCURRENCY = 5
+
 const STATUS_VALUES = Object.keys(SHEET_TRANSITIONS) as [SheetStatus, ...SheetStatus[]]
 
 const listQuerySchema = z.object({
@@ -122,17 +127,18 @@ exportsRouter.get(
       const self = await resolveSelf(tenantId, userId)
       const canSeeMoney = isHrRole(self?.role)
       const items = await listSheets(tenantId, { period, status })
-      const views: SheetView[] = []
+      const letterheadP = early(() => resolveLetterhead(tenantId))
       // 版型資料（規則、時區、薪資制度）整批讀一次，不逐張查。
       const layoutContext =
         items.length > 0
           ? await loadSheetLayoutContext(tenantId, period, [...new Set(items.map((i) => i.employeeId))], canSeeMoney)
           : undefined
-      for (const item of items) {
-        views.push(await getSheetView(tenantId, item.id, { includeMoney: canSeeMoney, layoutContext }))
-      }
+      // 同時組 5 張；結果照 listSheets 的順序（一人一 sheet 的順序不變）。
+      const views: SheetView[] = await mapLimit(items, VIEW_CONCURRENCY, (item) =>
+        getSheetView(tenantId, item.id, { includeMoney: canSeeMoney, layoutContext }),
+      )
 
-      const letterhead = await resolveLetterhead(tenantId)
+      const letterhead = await letterheadP
       const wb = await buildAttendanceWorkbook(views, letterhead)
       const buffer = await workbookToBuffer(wb)
 

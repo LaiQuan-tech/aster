@@ -8,7 +8,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { clientIpOf } from "../lib/client-ip.js"
 import { writeAuditLog } from "../services/audit.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
-import { dayWindowUtc, localDateKey, localParts, todayKey } from "../lib/tz.js"
+import { DEFAULT_TIMEZONE, dayWindowUtc, localDateKey, localParts, todayKey } from "../lib/tz.js"
 import { logger } from "../lib/logger.js"
 import { checkPunchCooldown, cooldownSeconds, statusFromRecords } from "../services/punch-guard.js"
 import { findCarryOverIn } from "../services/punch-carry-over.js"
@@ -32,7 +32,9 @@ import {
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
 import { early } from "../lib/parallel.js"
-import { worklogOutWorkDate, worklogPromptsForPunch } from "../services/worklog-status.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
+import { loadRuleConfigFor } from "../services/payroll-inputs.js"
+import { worklogNotificationsEnabled, worklogOutWorkDate, worklogPromptsForPunch } from "../services/worklog-status.js"
 import type { WorklogPrompt } from "@hr/rules"
 
 export const punchRouter = Router()
@@ -197,6 +199,8 @@ async function worklogPromptField(
  */
 async function outPunchWorkDate(tenantId: string, employeeId: string, outAt: Date): Promise<string | undefined> {
   try {
+    // 日誌通知暫停中（預設）→ worklogPromptsForPunch 一定不帶欄位，工作日用不到，不必查打卡配對。
+    if (!(await worklogNotificationsEnabled(tenantId))) return undefined
     return await worklogOutWorkDate({ tenantId, employeeId, outAt })
   } catch (err) {
     logger.warn({ err, tenantId, employeeId }, "worklog: out-punch work date lookup failed — using today")
@@ -601,14 +605,13 @@ punchRouter.post(
       // 多出一張上班卡）。
       if (lateReport && lateness && lateReason) {
         try {
+          // 姓名只是讀取 → 與掛 id 的寫入同時發出；寫入先完成才通知，順序不變。
+          const nameP = lateReport.needsNotify
+            ? early(() => supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", self.id).maybeSingle())
+            : null
           await attachPunchToLateReport(tenantId, lateReport.id, data.id as string)
-          if (lateReport.needsNotify) {
-            const { data: emp } = await supabaseAdmin
-              .from("employees")
-              .select("name")
-              .eq("tenant_id", tenantId)
-              .eq("id", self.id)
-              .maybeSingle()
+          if (nameP) {
+            const { data: emp } = await nameP
             await notifyLateReport({
               tenantId,
               employeeId: self.id,
@@ -683,26 +686,28 @@ punchRouter.get(
         return
       }
 
-      const { start, end, today } = await todayWindow(tenantId)
-      const cols = await selectCols()
+      // 2026-12-26 效能：彼此無關的讀取一起發出（lib/parallel.ts early），再照原順序 await。規則版本與租戶設定走請求內
+      // memo，下面的晚餐提示／工作日誌提示直接共用；預讀失敗不留在 memo，用到的地方會照舊重查、照舊處理錯誤。
+      early(() => readTenantFeatures(tenantId))
+      early(() => loadRuleConfigFor(tenantId, todayKey(DEFAULT_TIMEZONE).slice(0, 7)))
+      const [{ start, end, today }, cols] = await Promise.all([todayWindow(tenantId), selectCols()])
       // 跨午夜仍在上班中：前一天還開著的上班卡放在最前面（標 carry_over），首頁才會顯示「下班打卡」。
       // 規則見 services/punch-carry-over.ts；查詢失敗回 null（照舊），不讓這支 500。
-      const carried = await findCarryOverIn({
-        tenantId,
-        employeeId: self.id,
-        todayStartIso: start,
-        today,
-        now: new Date(),
-        cols,
-      })
-      const { data, error } = await supabaseAdmin
-        .from("punch_records")
-        .select(cols)
-        .eq("tenant_id", tenantId)
-        .eq("employee_id", self.id)
-        .gte("punch_at", start)
-        .lt("punch_at", end)
-        .order("punch_at", { ascending: true })
+      const carriedP = early(() =>
+        findCarryOverIn({ tenantId, employeeId: self.id, todayStartIso: start, today, now: new Date(), cols }),
+      )
+      const todayP = early(() =>
+        supabaseAdmin
+          .from("punch_records")
+          .select(cols)
+          .eq("tenant_id", tenantId)
+          .eq("employee_id", self.id)
+          .gte("punch_at", start)
+          .lt("punch_at", end)
+          .order("punch_at", { ascending: true }),
+      )
+      const carried = await carriedP
+      const { data, error } = await todayP
 
       if (error) {
         next(new Error(`GET /punch/today: ${error.message}`))
@@ -711,6 +716,12 @@ punchRouter.get(
       const todayRows = (data ?? []) as unknown as Array<Record<string, unknown>>
       const records = carried ? [{ ...carried, carry_over: true }, ...todayRows] : todayRows
       const status = statusFromRecords(records as unknown as Array<{ type: string }>)
+      // 工作日誌提示（2026-12-07）：依最後一張 in／out 卡（含跨午夜帶過來的那張；下班卡算配對上班卡那天），
+      // 讓首頁重新整理後還找得到剛才關掉的提示。沒有 in／out → 不算。失敗＝不帶欄位。與晚餐提示無關 → 同時查。
+      const worklogP = early(async () => {
+        const basis = await todayPromptBasis(tenantId, self.id, records as Array<Record<string, unknown>>, today)
+        return basis ? await worklogPromptField(tenantId, self.id, basis.type, new Date(), basis.workDate) : {}
+      })
       // 晚餐勾選提示（2026-10-17）：上班中且規則是「有勾才扣」時，回「從幾點起下班＝有延長工時」，
       // 首頁到了那個時間才在下班打卡鈕旁顯示「今天有用公司晚餐」。判斷出錯只記 warn、回 null（不影響打卡）。
       let dinnerPrompt: DinnerPrompt | null = null
@@ -725,10 +736,7 @@ punchRouter.get(
           logger.warn({ err, tenantId, employeeId: self.id }, "GET /punch/today: dinner prompt failed")
         }
       }
-      // 工作日誌提示（2026-12-07）：依最後一張 in／out 卡（含跨午夜帶過來的那張；下班卡算配對上班卡那天），
-      // 讓首頁重新整理後還找得到剛才關掉的提示。沒有 in／out → 不算。失敗＝不帶欄位。
-      const basis = await todayPromptBasis(tenantId, self.id, records as Array<Record<string, unknown>>, today)
-      const worklog = basis ? await worklogPromptField(tenantId, self.id, basis.type, new Date(), basis.workDate) : {}
+      const worklog = await worklogP
       res.status(200).json({ records, status, dinnerPrompt, ...worklog })
     } catch (err) {
       next(err)

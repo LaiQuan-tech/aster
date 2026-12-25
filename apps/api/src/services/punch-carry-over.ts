@@ -3,6 +3,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { localDateKey, zonedTimeToUtc, type DateKey } from "../lib/tz.js"
 import { logger } from "../lib/logger.js"
+import { early } from "../lib/parallel.js"
 import { shiftBoundsOn } from "./absence-cover.js"
 import { loadShiftResolver } from "./employee-shifts.js"
 import { loadDayTypeResolver } from "./day-type.js"
@@ -73,9 +74,11 @@ export async function findCarryOverIn(input: {
 
     const tz = await getTenantTimezone(tenantId)
     const inDate = localDateKey(row.punch_at, tz)
-    const dayTypes = await loadDayTypeResolver({ tenantId, from: inDate, to: inDate, employeeIds: [employeeId] })
+    const scope = { tenantId, from: inDate, to: inDate, employeeIds: [employeeId] }
+    const resolverP = early(() => loadShiftResolver(scope))
+    const dayTypes = await loadDayTypeResolver(scope)
     const dayType: DayType = dayTypes.forDay(employeeId, inDate)
-    const resolver = await loadShiftResolver({ tenantId, from: inDate, to: inDate, employeeIds: [employeeId] })
+    const resolver = await resolverP
     const shift = resolver.forDay(employeeId, inDate, dayType).shift
     return carryOverOpenIn(row, todayStartIso, now, carryOverCutoffMs({ inDate, today, shift, tz }))
   } catch (err) {

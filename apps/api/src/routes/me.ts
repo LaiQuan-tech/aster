@@ -6,12 +6,12 @@ import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { departmentsHaveManagerList, employeesHaveCompany } from "../lib/schema-compat.js"
-import { employeesHavePersonalSettings } from "../services/employee-shifts.js"
+import { employeesHavePersonalSettings, isPartTimeType } from "../services/employee-shifts.js"
 import { normalizeEmployeeFeatures } from "../services/employee-features.js"
 import { canGrantGroupFinancials, canSeeGroupFinancials, canSeeGroupOverview } from "../services/financial-visibility.js"
 import { loadProjectBossEmpId } from "../services/project-scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
-import { isSparseDaysEmployee } from "../services/attendance-sheets.js"
+import { early } from "../lib/parallel.js"
 import { essTabsFor } from "../middleware/ess-tab-guard.js"
 
 export const meRouter = Router()
@@ -41,29 +41,58 @@ async function isDeptManager(tenantId: string, empId: string): Promise<boolean> 
 }
 
 /**
- * 本人的所屬公司（migration 0072）。員工列的 company_id 與公司名冊並行查（名冊是小表，整張讀回再對）；
- * 欄位未套 → null；任何查詢錯誤 → null＋warn（只是顯示用，不能讓 /me 整支 500、把人擋在登入後）。
+ * 本人的所屬公司（migration 0072）：`companyId` 來自員工列（欄位未套＝null），名稱查公司名冊（小表，整張讀回再對）。
+ * 任何查詢錯誤 → 兩個都 null＋warn（只是顯示用，不能讓 /me 整支 500、把人擋在登入後）。
  */
-async function loadOwnCompany(tenantId: string, empId: string): Promise<{ companyId: string | null; companyName: string | null }> {
+async function loadOwnCompany(
+  tenantId: string,
+  empId: string,
+  companyId: string | null,
+): Promise<{ companyId: string | null; companyName: string | null }> {
   const none = { companyId: null, companyName: null }
+  if (!companyId) return none
   try {
-    if (!(await employeesHaveCompany())) return none
-    const [own, roster] = await Promise.all([
-      supabaseAdmin.from("employees").select("company_id").eq("tenant_id", tenantId).eq("id", empId).maybeSingle(),
-      supabaseAdmin.from("companies").select("id, name").eq("tenant_id", tenantId),
-    ])
-    if (own.error || roster.error) {
-      logger.warn({ tenantId, empId, employeeError: own.error?.message ?? null, companiesError: roster.error?.message ?? null }, "GET /me: 讀所屬公司失敗，回 null")
+    const roster = await supabaseAdmin.from("companies").select("id, name").eq("tenant_id", tenantId)
+    if (roster.error) {
+      logger.warn({ tenantId, empId, companiesError: roster.error.message }, "GET /me: 讀所屬公司失敗，回 null")
       return none
     }
-    const companyId = (own.data as { company_id?: string | null } | null)?.company_id ?? null
-    if (!companyId) return none
     const company = ((roster.data ?? []) as Array<{ id: string; name: string }>).find((c) => c.id === companyId)
     return { companyId, companyName: company?.name ?? null }
   } catch (err) {
     logger.warn({ tenantId, empId, err: err instanceof Error ? err.message : String(err) }, "GET /me: 讀所屬公司失敗，回 null")
     return none
   }
+}
+
+/**
+ * 時薪／兼職（同 services/attendance-sheets.ts isSparseDaysEmployee(…, true)，身分類別直接用已讀到的員工列）。
+ * 讀不到 → false（照月薪員工的顯示）。
+ */
+async function isSparseDays(tenantId: string, empId: string, employmentType: string | null): Promise<boolean> {
+  if (isPartTimeType(employmentType)) return true
+  const { data, error } = await supabaseAdmin
+    .from("salary_structures")
+    .select("method")
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", empId)
+    .limit(1)
+  if (error) return false
+  return ((data ?? []) as Array<{ method: string | null }>)[0]?.method === "hourly"
+}
+
+/** 個人預設班別（employees.default_shift_id → shifts）；沒設或班別已刪 → null。 */
+async function loadDefaultShift(tenantId: string, shiftId: string | null): Promise<{ id: string; name: string; start: string; end: string } | null> {
+  if (!shiftId) return null
+  const { data: shift, error } = await supabaseAdmin
+    .from("shifts")
+    .select("id, name, start_time, end_time")
+    .eq("tenant_id", tenantId)
+    .eq("id", shiftId)
+    .maybeSingle()
+  if (error) throw new Error(`GET /me (default shift): ${error.message}`)
+  if (!shift) return null
+  return { id: shift.id as string, name: shift.name as string, start: shift.start_time as string, end: shift.end_time as string }
 }
 
 /**
@@ -109,9 +138,15 @@ meRouter.get(
     }
 
     try {
-      const { data, error } = await supabaseAdmin
+      // 2026-12-26 效能：老闆設定（租戶 features，請求內 memo）與員工列一起讀；查無員工列 → 照舊 404，結果不用。
+      const bossP = early(() => loadProjectBossEmpId(tenantId))
+      // 員工列只讀一次：個人設定（0068）與所屬公司（0072）的欄位探測到已套才加進 select，未套不會讓整支 /me 500。
+      const [hasPersonal, hasCompany] = await Promise.all([employeesHavePersonalSettings(), employeesHaveCompany()])
+      const { data: row, error } = await supabaseAdmin
         .from("employees")
-        .select("id, name, role, dept_id, emp_no, status, employment_type, must_change_password")
+        .select(
+          `id, name, role, dept_id, emp_no, status, employment_type, must_change_password${hasPersonal ? ", features, default_shift_id" : ""}${hasCompany ? ", company_id" : ""}`,
+        )
         .eq("tenant_id", tenantId)
         .eq("user_id", userId)
         .maybeSingle()
@@ -120,61 +155,37 @@ meRouter.get(
         next(new Error(`GET /me: ${error.message}`))
         return
       }
-      if (!data) {
+      if (!row) {
         res.status(404).json({ error: "not_found" })
         return
       }
-
-      // 個人設定：另查一次（欄位可能還沒套，不能塞進上面的 select 讓整支 /me 500）。
-      let features = normalizeEmployeeFeatures(null)
-      let defaultShift: { id: string; name: string; start: string; end: string } | null = null
-      if (await employeesHavePersonalSettings()) {
-        const { data: personal, error: personalErr } = await supabaseAdmin
-          .from("employees")
-          .select("features, default_shift_id")
-          .eq("tenant_id", tenantId)
-          .eq("id", data.id as string)
-          .maybeSingle()
-        if (personalErr) throw new Error(`GET /me (personal settings): ${personalErr.message}`)
-        const row = personal as { features?: unknown; default_shift_id?: string | null } | null
-        features = normalizeEmployeeFeatures(row?.features)
-        if (row?.default_shift_id) {
-          const { data: shift, error: shiftErr } = await supabaseAdmin
-            .from("shifts")
-            .select("id, name, start_time, end_time")
-            .eq("tenant_id", tenantId)
-            .eq("id", row.default_shift_id)
-            .maybeSingle()
-          if (shiftErr) throw new Error(`GET /me (default shift): ${shiftErr.message}`)
-          if (shift) {
-            defaultShift = {
-              id: shift.id as string,
-              name: shift.name as string,
-              start: shift.start_time as string,
-              end: shift.end_time as string,
-            }
-          }
-        }
-      }
-
-      // 所屬公司：同樣另查（0072 未套時不能塞進主 select）。讀不到（任何錯誤）→ 兩個都 null＋warn，不讓 /me 500。
-      const { companyId, companyName } = await loadOwnCompany(tenantId, data.id as string)
-
+      const data = row as unknown as Record<string, unknown>
+      const empId = data.id as string
       const employmentType = (data.employment_type as string | null) ?? null
       // 有效角色：非在職（停用／離職）降成 employee——前端導覽只剩 ESS，老闆／集團財務旗標也一律 false（lib/actor-status.ts）。
       const active = isActiveStatus(data.status as string | null)
-      const self = { id: data.id as string, role: actorRoleOf(data.id as string, data.role as string, data.status as string | null), active }
+      const self = { id: empId, role: actorRoleOf(empId, data.role as string, data.status as string | null), active }
+      const features = normalizeEmployeeFeatures(hasPersonal ? data.features : null)
+
+      // 其餘讀取只依賴員工列 → 一起發出（lib/parallel.ts early），下面照原順序 await。
+      const defaultShiftP = early(() => loadDefaultShift(tenantId, (data.default_shift_id as string | null | undefined) ?? null))
+      const companyP = early(() => loadOwnCompany(tenantId, empId, (data.company_id as string | null | undefined) ?? null))
+      const sparseDaysP = early(() => isSparseDays(tenantId, empId, employmentType))
+      const isManagerP = early(async () => active && (await isDeptManager(tenantId, empId)))
+
+      const defaultShift = await defaultShiftP
+      const { companyId, companyName } = await companyP
       // 查老闆失敗 → 兩個集團財務旗標降級為 false＋warn，不讓 /me 500（只是導覽可見性，API 各自守門）。
       let bossLookupOk = true
       let bossEmpId: string | null = null
       try {
-        bossEmpId = await loadProjectBossEmpId(tenantId)
+        bossEmpId = await bossP
       } catch (err) {
         bossLookupOk = false
-        logger.warn({ tenantId, empId: data.id, err: err instanceof Error ? err.message : String(err) }, "GET /me: 讀老闆設定失敗，集團財務旗標回 false")
+        logger.warn({ tenantId, empId, err: err instanceof Error ? err.message : String(err) }, "GET /me: 讀老闆設定失敗，集團財務旗標回 false")
       }
       // 時薪／兼職：月表與打卡紀錄頁預設只列有紀錄的日子（2026-12-24）。讀不到 → false（照月薪員工的顯示）。
-      const sparseDays = await isSparseDaysEmployee(tenantId, data.id as string, true).catch(() => false)
+      const sparseDays = await sparseDaysP.catch(() => false)
       res.status(200).json({
         id: data.id,
         name: data.name,
@@ -186,7 +197,7 @@ meRouter.get(
         mustChangePassword: data.must_change_password === true,
         employmentType,
         essTabs: await resolveEssTabs(tenantId, employmentType),
-        isManager: active && (await isDeptManager(tenantId, data.id as string)),
+        isManager: await isManagerP,
         features,
         sparseDays,
         defaultShift,

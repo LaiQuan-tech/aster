@@ -25,6 +25,7 @@ import { resolveOvertimeRequirePreApproval, type DayType, type RuleConfig } from
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { early } from "../lib/parallel.js"
 import { addDaysKey, dayWindowUtc, localDateKey, localParts, monthRangeKeys, splitMinutesByLocalDay, todayKey, type DateKey } from "../lib/tz.js"
 import { managerOfEmployee } from "../middleware/scope.js"
 import { buildNotificationRows } from "./notify.js"
@@ -237,14 +238,10 @@ export async function notifyManagerUnapprovedOtPunch(input: {
   notice: OvertimeNotice
 }): Promise<number> {
   const { tenantId, employeeId, workDate, notice } = input
+  const nameP = early(() => supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle())
   const manager = await managerOfEmployee(tenantId, employeeId)
   if (!manager || manager.toLowerCase() === employeeId.toLowerCase()) return 0
-  const { data: emp } = await supabaseAdmin
-    .from("employees")
-    .select("name")
-    .eq("tenant_id", tenantId)
-    .eq("id", employeeId)
-    .maybeSingle()
+  const { data: emp } = await nameP
   const name = ((emp as { name?: string | null } | null)?.name ?? "").trim() || "同仁"
   const dayLabel = notice.kind === "regular_leave_day" ? "例假日" : (OFF_DAY_LABEL[notice.dayType] ?? "非工作日")
   const [row] = buildNotificationRows({

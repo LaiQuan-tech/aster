@@ -191,12 +191,11 @@ export async function notifyLateReport(input: {
   /** true＝這筆來自核准的補卡單。 */
   fromFixPunch?: boolean
 }): Promise<number> {
-  const [manager, boss] = await Promise.all([
+  const [manager, bossAudience] = await Promise.all([
     managerOfEmployee(input.tenantId, input.employeeId),
-    loadBossEmpId(input.tenantId),
+    // 老闆＋所有 platform_admin（2026-10-27：平台管理員視同老闆）；不通知本人、去重。與主管鏈無關，不必等它。
+    loadBossEmpId(input.tenantId).then((boss) => bossNotificationRecipients(input.tenantId, boss, [input.employeeId])),
   ])
-  // 老闆＋所有 platform_admin（2026-10-27：平台管理員視同老闆）；不通知本人、去重。
-  const bossAudience = await bossNotificationRecipients(input.tenantId, boss, [input.employeeId])
   const recipients = Array.from(
     new Set([manager, ...bossAudience].filter((id): id is string => !!id && id.toLowerCase() !== input.employeeId.toLowerCase())),
   )

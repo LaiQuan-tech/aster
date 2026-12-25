@@ -6,6 +6,7 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { early } from "../lib/parallel.js"
 import { todayKey } from "../lib/tz.js"
 import { isRealDateKey } from "../services/period-lock.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -314,13 +315,24 @@ employeesRouter.get(
       // 員工個人設定（0068）：套了才多撈 default_shift_id、features（features 只吐已知鍵）。
       // 員工所屬公司（0072）：套了才多撈 company_id；公司名稱另查名冊（小表，一次查完）。
       const [personal, hasCompany] = await Promise.all([employeesHavePersonalSettings(), employeesHaveCompany()])
-      const { data, error } = await supabaseAdmin
-        .from("employees")
-        .select(
-          `id, tenant_id, user_id, name, role, dept_id, emp_no, employment_type, hire_date, terminated_at, status, created_at${personal ? ", default_shift_id, features" : ""}${hasCompany ? ", company_id" : ""}`,
-        )
-        .eq("tenant_id", tenantId)
-        .order("created_at", { ascending: true })
+      // 2026-12-26 效能：員工列、公司名冊、帳號 email（auth listUsers 第 1 頁）一起發出（lib/parallel.ts early），照原順序 await。
+      // 走到這裡已通過 requireFinance；個資欄位（profile extras）仍等員工列回來才查。
+      const employeesP = early(() =>
+        supabaseAdmin
+          .from("employees")
+          .select(
+            `id, tenant_id, user_id, name, role, dept_id, emp_no, employment_type, hire_date, terminated_at, status, created_at${personal ? ", default_shift_id, features" : ""}${hasCompany ? ", company_id" : ""}`,
+          )
+          .eq("tenant_id", tenantId)
+          .order("created_at", { ascending: true }),
+      )
+      const companiesP = hasCompany ? early(() => loadTenantCompanies(tenantId)) : null
+      const emailsP = early(() =>
+        emailsByUserId(
+          employeesP.then((r) => ((r.data ?? []) as unknown as Array<{ user_id: string | null }>).map((row) => row.user_id).filter((id): id is string => !!id)),
+        ),
+      )
+      const { data, error } = await employeesP
 
       if (error) {
         next(new Error(`GET /employees: ${error.message}`))
@@ -329,7 +341,7 @@ employeesRouter.get(
       // email 在 auth.users 不在 employees 表：一次撈回本租戶員工綁定的帳號 email 補到每列，
       // user_id 為 null 或帳號已不存在 → null。
       const companyName = new Map(
-        hasCompany ? (await loadTenantCompanies(tenantId)).map((c) => [c.id, c.name] as const) : [],
+        companiesP ? (await companiesP).map((c) => [c.id, c.name] as const) : [],
       )
       const rows: Array<Record<string, unknown>> = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((row) => {
         const companyId = (row.company_id as string | null | undefined) ?? null
@@ -343,7 +355,7 @@ employeesRouter.get(
         }
       })
       const [emails, extras] = await Promise.all([
-        emailsByUserId(rows.map((row) => row.user_id as string | null).filter((id): id is string => !!id)),
+        emailsP,
         profileFields
           ? loadProfileExtras(tenantId, rows.map((row) => row.id as string), profileFields)
           : Promise.resolve(null),

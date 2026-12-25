@@ -1,11 +1,11 @@
 import express, { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express"
 import type { IncomingMessage, RequestListener } from "node:http"
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { bearerOf } from "../lib/internal-identity.js"
 import { clientIpOf } from "../lib/client-ip.js"
 import { logger } from "../lib/logger.js"
 import { MCP_SCOPE, isMcpConfigured, isOriginAllowed, publicBaseUrl } from "../services/mcp/config.js"
 import { resolveMcpIdentity } from "../services/mcp/identity.js"
+import { loadMcpSdk } from "../services/mcp/sdk.js"
 import { createMcpServer } from "../services/mcp/tools.js"
 
 /**
@@ -77,13 +77,15 @@ mcpRouter.post(MCP_PATH, originGuard, express.json({ limit: "4mb" }), async (req
   }
   if (!identity) return unauthorized(req, res, true)
 
-  const server = createMcpServer({ app: req.app as unknown as RequestListener, identity, clientIp: clientIpOf(req) })
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-  res.on("close", () => {
-    void transport.close()
-    void server.close()
-  })
   try {
+    // 認證通過才載入 SDK（services/mcp/sdk.ts）；載入失敗走下面的 500，下一個請求會重試。
+    const sdk = await loadMcpSdk()
+    const server = createMcpServer({ app: req.app as unknown as RequestListener, identity, clientIp: clientIpOf(req) }, sdk)
+    const transport = new sdk.StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+    res.on("close", () => {
+      void transport.close()
+      void server.close()
+    })
     await server.connect(transport)
     // req.auth 是本專案的 AuthedUser（/mcp 不跑 requireAuth，這裡永遠是 undefined），型別與 SDK 的 AuthInfo 撞名，轉型即可。
     await transport.handleRequest(req as unknown as IncomingMessage, res, req.body)
