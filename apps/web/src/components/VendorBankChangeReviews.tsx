@@ -42,7 +42,16 @@ function BankBlock({ label, b, highlight }: { label: string; b: VendorBankFields
   );
 }
 
-export function VendorBankChangeReviews({ vendorId, onChanged }: { vendorId?: string; onChanged?: () => void }) {
+export function VendorBankChangeReviews({
+  vendorId,
+  onChanged,
+  hidden = false,
+}: {
+  vendorId?: string;
+  onChanged?: () => void;
+  /** 先掛載、先抓資料但不畫（員工端簽核頁的待簽清單還沒回來時）。 */
+  hidden?: boolean;
+}) {
   const [rows, setRows] = useState<VendorBankChangeRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -88,7 +97,7 @@ export function VendorBankChangeReviews({ vendorId, onChanged }: { vendorId?: st
     }
   }
 
-  if (rows.length === 0 && !msg && !error) return null;
+  if (hidden || (rows.length === 0 && !msg && !error)) return null;
   return (
     <Card className="mb-4 border-amber-300">
       <h2 className="mb-2 text-sm font-semibold text-amber-800">廠商收款帳戶變更待覆核（{rows.length}）</h2>

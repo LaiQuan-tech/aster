@@ -19,11 +19,7 @@ import {
 } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import {
-  getExpenseCategories,
-  getExpenseClaims,
   getExpenseAttachments,
-  getExpenseReview,
-  getExpenseSettlements,
   getEmployees,
   settleExpenses,
   upsertExpenseCategory,
@@ -37,6 +33,12 @@ import {
 import { money } from "@/lib/cash-payouts-api";
 import { receiptCellOf } from "@/lib/expense-receipt-cell";
 import { expenseSettleSummary, reviewIssueCount } from "@/lib/finance-hub";
+import {
+  hubExpenseCategories,
+  hubExpenseClaims,
+  hubExpenseReview,
+  hubExpenseSettlements,
+} from "@/lib/finance-hub-data";
 
 export function ExpensesSection({
   period,
@@ -65,10 +67,10 @@ export function ExpensesSection({
     setError(null);
     try {
       const [rev, sets, cats, cls] = await Promise.all([
-        getExpenseReview(period),
-        getExpenseSettlements(period),
-        getExpenseCategories(),
-        getExpenseClaims({ period }),
+        hubExpenseReview(period),
+        hubExpenseSettlements(period),
+        hubExpenseCategories(),
+        hubExpenseClaims(period),
       ]);
       setReview(rev);
       setSettlement(sets.settlements[0] ?? null);

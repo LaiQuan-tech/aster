@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ReplacedUnpaidCard, missingBonusRate, LockedBonusDatesCard, ReplacedStageBanner } from "./_sections/ReplacedStageLock";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -15,16 +15,13 @@ import {
 import { applicationSheetPlan, reportForProject, resolveSheetClient, type ProjectScopedReport, type SheetSaveContext } from "@/lib/project-application-sheet-save";
 import { unsavedChangesMessage } from "@/lib/unsaved-changes";
 import { useUnsavedChangesGuard } from "@/components/useUnsavedChangesGuard";
-import { getDepartments, getEmployees, getMe, type Department, type Employee } from "@/lib/admin-api";
+import { type Department, type Employee } from "@/lib/admin-api";
 import { pickableEmployees } from "@/lib/employee-status";
 import { isAdminRole } from "@/lib/roles";
-import { listVendors, type Vendor } from "@/lib/company-api";
+import { loadProjectDetailData, type ProjectDetailReuse } from "@/lib/project-detail-load";
+import { type Vendor } from "@/lib/company-api";
 import {
-  getProjectMembers,
-  getProjectAdjustments,
-  getProjectDocuments,
   deleteProjectDocument,
-  getContracts,
   type ProjectMember,
   type ProjectMemberRole,
   type ProjectBonusEstimateSummary,
@@ -36,19 +33,11 @@ import {
   type OurRole,
 } from "@/lib/projects-api";
 import {
-  getProjectDetail,
   updateProjectFields,
-  getBillingSchedule,
-  getProjectSubcontracts,
-  listCompanies,
-  listProjectsExt,
-  getP3SettingsLite,
   listClients,
   listApplicationVersions,
-  getBillingShares,
   getApplicationVersion,
   createApplicationVersion,
-  loadContractsForProjectAccess,
   engineerDisciplinesOf,
   duplicateSubcontractWarningText,
   PROJECT_KIND_LABELS,
@@ -78,22 +67,31 @@ import {
   emptyBillingSchedule,
   type SubRow,
 } from "./_sections/shared";
-import { ProjectSettingsCard } from "./_sections/ProjectSettingsCard";
+import { ProjectSettingsCard as ProjectSettingsCardBase } from "./_sections/ProjectSettingsCard";
 import { ApplicationSheet, type ApplicationSheetSaveReport } from "./_sections/ApplicationSheet";
 import { effectiveRoleSharePct } from "@/lib/project-share-calculation";
-import { ContractsCard } from "./_sections/ContractsCard";
-import { BillingsCard } from "./_sections/BillingsCard";
-import { SubcontractsCard } from "./_sections/SubcontractsCard";
-import { StatusCard } from "./_sections/StatusCard";
-import { DocumentsCard } from "./_sections/DocumentsCard";
+import { ContractsCard as ContractsCardBase } from "./_sections/ContractsCard";
+import { BillingsCard as BillingsCardBase } from "./_sections/BillingsCard";
+import { SubcontractsCard as SubcontractsCardBase } from "./_sections/SubcontractsCard";
+import { StatusCard as StatusCardBase } from "./_sections/StatusCard";
+import { DocumentsCard as DocumentsCardBase } from "./_sections/DocumentsCard";
 
 // 首屏以下的卡片（變更歷史、獎金分潤、分潤歷程、刪除）與複製對話框改成按需載入；
 // 首屏主體 ApplicationSheet 仍靜態載入。卸載重掛時用已快取的 chunk，不會重新下載。
-const LineageCard = dynamic(() => import("./_sections/LineageCard").then((m) => m.LineageCard));
+const LineageCard = memo(dynamic(() => import("./_sections/LineageCard").then((m) => m.LineageCard)));
 const DuplicateProjectDialog = dynamic(() => import("./_sections/LineageCard").then((m) => m.DuplicateProjectDialog));
-const BonusShareCard = dynamic(() => import("./_sections/BonusShareCard").then((m) => m.BonusShareCard));
-const AdjustmentsCard = dynamic(() => import("./_sections/AdjustmentsCard").then((m) => m.AdjustmentsCard));
+const BonusShareCard = memo(dynamic(() => import("./_sections/BonusShareCard").then((m) => m.BonusShareCard)));
+const AdjustmentsCard = memo(dynamic(() => import("./_sections/AdjustmentsCard").then((m) => m.AdjustmentsCard)));
 const DeleteProjectCard = dynamic(() => import("./_sections/DeleteProjectCard").then((m) => m.DeleteProjectCard));
+
+// 申請單每打一個字整頁就重算一次：下方卡片用 memo 擋掉不相干的重畫。它們的資料全部由 props 進來，
+// 傳進去的 callback（load／saveProjectField／removeDoc）與資料都是穩定的參考，props 沒變＝畫面不會變。
+const ProjectSettingsCard = memo(ProjectSettingsCardBase);
+const StatusCard = memo(StatusCardBase);
+const ContractsCard = memo(ContractsCardBase);
+const BillingsCard = memo(BillingsCardBase);
+const SubcontractsCard = memo(SubcontractsCardBase);
+const DocumentsCard = memo(DocumentsCardBase);
 
 /**
  * 專案詳情頁。B0 拆檔後這裡只留：資料載入、共用 state、header、各 Card 的組裝；
@@ -229,40 +227,40 @@ export default function AdminProjectDetailPage() {
   const [originalPayments, setOriginalPayments] = useState<Record<string, SubcontractPayment[]>>({});
   const [savingPayments, setSavingPayments] = useState<string | null>(null);
 
-  async function load() {
+  /** 畫面上的資料是哪個 projectId 載入的（換專案時整頁換成「載入中」；同一案存檔後重抓則留著舊畫面）。 */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  /** 最近一次載入結束（成功或失敗）的 projectId；跟網址不同＝這一案還在載。 */
+  const [settledFor, setSettledFor] = useState<string | null>(null);
+  /** 每次載入結束 +1：下方卡片重掛，卡片自己的暫存照舊回到新資料（以前是載入期間整頁卸載達到同樣效果）。 */
+  const [contentVersion, setContentVersion] = useState(0);
+  /** 這一案重新載入失敗的訊息：畫面仍是更新前的資料，一定要講明。 */
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const loadSeq = useRef(0);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const loadedForRef = useRef<string | null>(null);
+  /** 存檔後重抓時沿用的公司／設定／/me（lib/project-detail-load.ts）；換專案就重抓。 */
+  const reuseRef = useRef<ProjectDetailReuse | null>(null);
+
+  const load = useCallback(async () => {
+    if (projectIdRef.current !== projectId) return; // 存檔途中已切到別的專案：不要用舊的那案蓋掉
+    const seq = ++loadSeq.current;
+    const sameProject = loadedForRef.current === projectId;
     setLoading(true);
     setError(null);
+    setReloadError(null);
     try {
-      // access 由 detail 回應決定；先取得它，避免非 finance 使用者先打合約 API 收到 403，
-      // 進而讓整頁 Promise.all 失敗。
-      const detail = await getProjectDetail(projectId);
-      const [m, adj, docs, contractsForAccess, bs, subs, d, e, ven, comp, p3, mains, cl, me, vers, shares] = await Promise.all([
-        getProjectMembers(projectId),
-        getProjectAdjustments(projectId),
-        getProjectDocuments(projectId),
-        loadContractsForProjectAccess(detail.access.finance, () => getContracts(projectId)),
-        getBillingSchedule(projectId).catch(() => emptyBillingSchedule()),
-        getProjectSubcontracts(projectId).catch(() => emptySubcontractsResponse()),
-        // GET /departments 目前仍是 requireHrAdmin（routes/departments.ts 不在 WP5 範圍）。
-        // 會計進得來這一頁，但拿不到部門清單——整頁不該因此掛掉，「所屬部門」下拉空著就好。
-        getDepartments().catch(() => ({ departments: [] as Department[] })),
-        getEmployees(),
-        listVendors(),
-        listCompanies(),
-        getP3SettingsLite().catch(() => null),
-        // 補母案的下拉：只要主案（後端 ?kind=main）；主案本身不顯示這個下拉，就不必抓。
-        // 失敗不該讓整頁掛掉，下拉空著就好。
-        detail.project.kind === "main"
-          ? Promise.resolve({ projects: [] as ProjectListItem[] })
-          : listProjectsExt({ includeArchived: true, kinds: ["main"] }).catch(() => ({ projects: [] as ProjectListItem[] })),
-        // 客戶名冊只有可編輯申請單的人需要；讀不到就退回專案帶的 client。
-        detail.access.finance ? listClients().catch(() => ({ clients: [] as Client[] })) : Promise.resolve({ clients: [] as Client[] }),
-        getMe().catch(() => null),
-        // 申請單版本（finance 才看得到；讀不到或 migration 未套用＝隱藏版本 UI）。
-        detail.access.finance ? listApplicationVersions(projectId).catch(() => null) : Promise.resolve(null),
-        // 每期款獎金分潤：只有 finance ∧ bonus ∧ profit 的人才打（其他人後端 403，不送請求）。
-        detail.access.billingShares ? getBillingShares(projectId).catch(() => null) : Promise.resolve(null),
-      ]);
+      const res = await loadProjectDetailData(projectId, {
+        emptySchedule: emptyBillingSchedule,
+        emptySubcontracts: emptySubcontractsResponse,
+        reuse: sameProject ? reuseRef.current : null,
+      });
+      if (seq !== loadSeq.current) return;
+      reuseRef.current = res.reuse;
+      const {
+        detail, members: m, adjustments: adj, documents: docs, contracts: contractsForAccess, schedule: bs, subcontracts: subs,
+        departments: d, employees: e, vendors: ven, companies: comp, settings: p3, mains, clients: cl, me, versions: vers, shares,
+      } = res;
       const sharesView = shares && shares.available ? shares : null;
       const clientsEditable = isAdminRole(me?.role);
       const disciplineList = engineerDisciplinesOf(p3?.settings.disciplines ?? null);
@@ -346,17 +344,22 @@ export default function AdminProjectDetailPage() {
       setEmps(e.employees);
       setVendors(ven.vendors);
       setCompanies(comp.companies);
+      loadedForRef.current = projectId;
+      setLoadedFor(projectId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
-    } finally {
-      setLoading(false);
+      if (seq !== loadSeq.current) return;
+      const message = err instanceof Error ? err.message : "載入失敗";
+      setError(message);
+      if (sameProject) setReloadError(message);
     }
-  }
+    setSettledFor(projectId);
+    setContentVersion((v) => v + 1);
+    setLoading(false);
+  }, [projectId]);
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+    void load();
+  }, [load]);
 
   const canFinance = access.finance;
 
@@ -382,32 +385,40 @@ export default function AdminProjectDetailPage() {
   /** W4：分潤區（獎金池／成員趴數／異動史）。會計有 finance 但沒有 bonus。 */
   const canBonus = access.bonus;
 
-  async function saveProjectField(patch: Parameters<typeof updateProjectFields>[1]) {
-    if (!project) return;
+  const savedProjectId = project?.id;
+  const saveProjectField = useCallback(async (patch: Parameters<typeof updateProjectFields>[1]) => {
+    if (!savedProjectId) return;
     setError(null);
     try {
-      await updateProjectFields(project.id, patch);
+      await updateProjectFields(savedProjectId, patch);
       await load();
     } catch (err) {
       setError(humanError(err, "更新失敗"));
     }
-  }
+  }, [savedProjectId, load]);
 
   // 掃描檔跟著合約列顯示，專案文件區只列專案層級的；作廢合約的掃描檔會退回專案文件區（帶標記），不會消失。
-  const activeContractIds = new Set(contracts.map((c) => c.id));
-  const scansByContract = new Map<string, ProjectDocument[]>();
-  const projectLevelDocs: ProjectDocument[] = [];
-  for (const doc of documents) {
-    if (doc.contractId && activeContractIds.has(doc.contractId)) {
-      const list = scansByContract.get(doc.contractId) ?? [];
-      list.push(doc);
-      scansByContract.set(doc.contractId, list);
-    } else {
-      projectLevelDocs.push(doc);
+  const { scansByContract, projectLevelDocs } = useMemo(() => {
+    const activeContractIds = new Set(contracts.map((c) => c.id));
+    const scansByContract = new Map<string, ProjectDocument[]>();
+    const projectLevelDocs: ProjectDocument[] = [];
+    for (const doc of documents) {
+      if (doc.contractId && activeContractIds.has(doc.contractId)) {
+        const list = scansByContract.get(doc.contractId) ?? [];
+        list.push(doc);
+        scansByContract.set(doc.contractId, list);
+      } else {
+        projectLevelDocs.push(doc);
+      }
     }
-  }
+    return { scansByContract, projectLevelDocs };
+  }, [contracts, documents]);
+  const parentChoices = useMemo(
+    () => (project ? parentProjectChoices(mainProjects, project.id, project.parentProjectId) : []),
+    [mainProjects, project],
+  );
 
-  async function removeDoc(doc: ProjectDocument) {
+  const removeDoc = useCallback(async (doc: ProjectDocument) => {
     if (!confirm(`確定刪除文件「${doc.fileName}」？`)) return;
     setError(null);
     try {
@@ -416,34 +427,48 @@ export default function AdminProjectDetailPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "刪除失敗");
     }
-  }
+  }, [projectId, load]);
 
   // 申請單未儲存的欄位數（含客戶名冊、合約、付款階段、發包單位格子）：離開頁面（連結、上一頁、關分頁）前提醒。
-  const sheetContext: SheetSaveContext | null = project
-    ? {
-        project,
-        canFinance,
-        canEditClient: canEditClients,
-        disciplines,
-        client: sheetDraft ? resolveSheetClient(clients, project, sheetDraft.clientId) : null,
-        money,
-        contracts,
-        billings: schedule?.installments ?? [],
-        subcontracts: savedSubs,
-        vendors,
-        billingShares,
-      }
-    : null;
-  const sheetDirtyCount = sheetContext && sheetDraft ? applicationSheetPlan(sheetContext, sheetDraft).dirtyCount : 0;
+  // 只跟下列資料有關：改別張卡片（開票表單、合約草稿…）時不必重算整份存檔計畫。
+  const sheetDirtyCount = useMemo(() => {
+    if (!project || !sheetDraft) return 0;
+    const context: SheetSaveContext = {
+      project,
+      canFinance,
+      canEditClient: canEditClients,
+      disciplines,
+      client: resolveSheetClient(clients, project, sheetDraft.clientId),
+      money,
+      contracts,
+      billings: schedule?.installments ?? [],
+      subcontracts: savedSubs,
+      vendors,
+      billingShares,
+    };
+    return applicationSheetPlan(context, sheetDraft).dirtyCount;
+  }, [project, sheetDraft, canFinance, canEditClients, disciplines, clients, money, contracts, schedule, savedSubs, vendors, billingShares]);
   useUnsavedChangesGuard(sheetDirtyCount > 0, unsavedChangesMessage(sheetDirtyCount));
 
-  if (loading) return <Empty>載入中…</Empty>;
-  if (!project) return <ErrorText>{error ?? "找不到專案"}</ErrorText>;
+  // 第一次載入或換專案：整頁「載入中」。同一案存檔後重抓：留著目前畫面，新資料到了再換（期間鎖住不能操作，見下方 inert）。
+  if (settledFor !== projectId) return <Empty>載入中…</Empty>;
+  if (!project || loadedFor !== projectId) return <ErrorText>{error ?? "找不到專案"}</ErrorText>;
 
   const headerDesc = project.kind !== "main" ? `類型：${PROJECT_KIND_LABELS[project.kind]}` : "";
 
   return (
-    <>
+    // 重抓期間 inert：不能打字、不能按（同以前整頁卸載時），免得這段時間的輸入被新資料蓋掉，或對著舊金額再存一次。
+    // space-y 同後台頁框的 <main>，版面不變。
+    <div className={`space-y-4 md:space-y-6 ${loading ? "opacity-60" : ""}`} inert={loading} aria-busy={loading}>
+      {reloadError && !loading && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>重新載入失敗（{reloadError}），以下仍是更新前的資料，請以重新載入後的內容為準。</span>
+          <Button variant="secondary" size="sm" onClick={() => void load()}>
+            重新載入
+          </Button>
+        </div>
+      )}
+      <Fragment key={contentVersion}>
       {/* 頁首動作：一律次要外框按鈕、大小一致，手機自動換行（DetailHeading 已 flex-wrap）。 */}
       <DetailHeading title={project.name} desc={headerDesc || undefined}>
         {canBonus && (
@@ -538,6 +563,7 @@ export default function AdminProjectDetailPage() {
         onRefreshClients={async () => setClients((await listClients()).clients)}
         canEditClients={canEditClients}
         saveReport={sheetSaveReport}
+        reloadState={loading ? "loading" : reloadError ? "failed" : null}
         onSaveReport={(report) => setSheetSaveStored(report ? { projectId, report } : null)}
         load={load}
         billingShares={billingShares}
@@ -552,7 +578,7 @@ export default function AdminProjectDetailPage() {
       {/* ② 申請單上沒有、系統要的設定：母案／部門／負責人／年度／預定起迄日 */}
       <ProjectSettingsCard
         project={project} depts={depts} emps={emps}
-        parentChoices={parentProjectChoices(mainProjects, project.id, project.parentProjectId)}
+        parentChoices={parentChoices}
         canEdit={canFinance}
         saveProjectField={saveProjectField} error={error}
       />
@@ -662,6 +688,7 @@ export default function AdminProjectDetailPage() {
       )}
       {/* 未儲存提醒列是 fixed 在底部，留出空間免得蓋住最下面的成員分潤。 */}
       {sheetDirtyCount > 0 && <div aria-hidden="true" className="h-16" />}
-    </>
+      </Fragment>
+    </div>
   );
 }

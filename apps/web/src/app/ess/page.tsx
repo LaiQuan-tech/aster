@@ -7,7 +7,7 @@ import {
   getAnnouncements,
   getPunchNotice,
   getPunchToday,
-  getRequests,
+  getMyPendingFixPunches,
   isPunchTooSoon,
   lateReasonRequiredOf,
   postPunch,
@@ -45,7 +45,7 @@ import {
   type PunchType,
 } from "@/lib/punch-state";
 import { runWhileVisible } from "@/lib/visible-interval";
-import { punchTodayWithPrefetch } from "@/lib/punch-prefetch";
+import { pendingFixPunchWithPrefetch, punchTodayWithPrefetch } from "@/lib/punch-prefetch";
 import { PUNCH_POLL_MS, pendingFixDueOnPoll } from "@/lib/punch-poll";
 import { getSupabaseBrowser } from "@/lib/supabase-browser";
 import { isPromiseTimeout, withTimeout } from "@/lib/with-timeout";
@@ -256,7 +256,10 @@ function fetchTodayRecords(waitMs: number): Promise<PunchLike[] | null> {
  * 待核准的上班補卡」（lib/pending-fix-punch.ts）。成功 → 清單；403（沒開「請假」分頁，API essTabGuard 擋）→
  * "forbidden"；其他失敗或超過 `waitMs` → null。絕不 reject。
  */
-function fetchPendingFixPunches(waitMs: number): Promise<PendingFixPunchRequestLike[] | "forbidden" | null> {
+function fetchPendingFixPunches(
+  waitMs: number,
+  fetcher: () => ReturnType<typeof getMyPendingFixPunches> = getMyPendingFixPunches,
+): Promise<PendingFixPunchRequestLike[] | "forbidden" | null> {
   return new Promise((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -267,7 +270,7 @@ function fetchPendingFixPunches(waitMs: number): Promise<PendingFixPunchRequestL
       resolve(result);
     };
     timer = setTimeout(() => finish(null), waitMs);
-    getRequests({ scope: "mine", status: "pending", kind: "fix_punch" }).then(
+    fetcher().then(
       (res) => finish(Array.isArray(res?.requests) ? res.requests : null),
       (err: unknown) => finish((err as { status?: unknown } | null)?.status === 403 ? "forbidden" : null),
     );
@@ -830,7 +833,7 @@ export default function EssHome() {
       const seq = ++loadSeqRef.current;
       // 輪詢降頻：待簽核補卡單每 PENDING_FIX_POLL_EVERY 輪才抓一次（沒抓的那輪沿用上次結果，同「逾時」的處理）。
       const skipPending = poll && !pendingFixDueOnPoll(pollCountRef.current++);
-      // 冷啟動第一次載入：用 AuthGate 跟 /me 同時發的 /punch/today 預抓（只讀；失敗就現抓，見 lib/punch-prefetch.ts）。
+      // 冷啟動第一次載入：用 AuthGate 跟 /me 同時發的 /punch/today 與待簽核補卡單預抓（只讀；失敗就現抓，見 lib/punch-prefetch.ts）。
       const usePrefetch = !quiet && firstLoadRef.current;
       firstLoadRef.current = false;
       if (!quiet) {
@@ -840,17 +843,23 @@ export default function EssHome() {
       try {
         // 待簽核補卡單跟今日打卡並行抓（不會 reject、最多等 3 秒）：今天的上班補卡還沒核准也當作已上班。
         // 逾時（PUNCH_LOAD_TIMEOUT_MS）當成失敗：首次載入改顯示「上班／下班」兩顆可按的鈕，不再永遠「載入中…」。
+        const userIdP = usePrefetch
+          ? getSupabaseBrowser()
+              .auth.getSession()
+              .then(({ data }) => data.session?.user.id ?? null)
+          : null;
         const [today, pending] = await Promise.all([
           withTimeout(
-            usePrefetch
-              ? getSupabaseBrowser()
-                  .auth.getSession()
-                  .then(({ data }) => punchTodayWithPrefetch(data.session?.user.id ?? null, getPunchToday))
-              : getPunchToday(),
+            userIdP ? userIdP.then((id) => punchTodayWithPrefetch(id, getPunchToday)) : getPunchToday(),
             PUNCH_LOAD_TIMEOUT_MS,
             "GET /punch/today",
           ),
-          pendingForbiddenRef.current || skipPending ? Promise.resolve(null) : fetchPendingFixPunches(PENDING_FIX_WAIT_MS),
+          pendingForbiddenRef.current || skipPending
+            ? Promise.resolve(null)
+            : fetchPendingFixPunches(
+                PENDING_FIX_WAIT_MS,
+                userIdP ? () => userIdP.then((id) => pendingFixPunchWithPrefetch(id, getMyPendingFixPunches)) : undefined,
+              ),
         ]);
         if (!activeRef.current || seq !== loadSeqRef.current) return;
         if (pending === "forbidden") {

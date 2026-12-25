@@ -67,7 +67,8 @@ function employeeLines(items: BonusRunItem[]): Array<{ employeeId: string; name:
   return [...map.values()].sort((a, b) => b.amount - a.amount);
 }
 
-export function BonusRunApprovalsSection() {
+/** `hidden`：待簽清單還沒回來時先掛載、先抓資料但不畫，清單到了一起出現（不再等清單回來才開始抓）。 */
+export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean }) {
   const toast = useToast();
   const [runs, setRuns] = useState<BonusRunDetail[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -136,7 +137,7 @@ export function BonusRunApprovalsSection() {
     }
   }
 
-  if (runs.length === 0 && !error) return null;
+  if (hidden || (runs.length === 0 && !error)) return null;
 
   return (
     <div className="space-y-3">

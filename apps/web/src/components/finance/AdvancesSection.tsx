@@ -15,7 +15,6 @@ import {
 } from "@/components/admin-ui";
 import {
   getAdvances,
-  getOutstandingAdvances,
   payAdvance,
   getEmployees,
   type Advance,
@@ -24,6 +23,7 @@ import {
 import { getAdvanceSettlementPreview } from "@/lib/advances-api";
 import { advanceDate, advanceSubject, type SettlementPreview } from "@/lib/advance-view";
 import { money } from "@/lib/cash-payouts-api";
+import { hubOutstandingAdvances, hubRequestedAdvances } from "@/lib/finance-hub-data";
 import { AdvanceSettleSheet, type AdvanceRow } from "@/components/finance/AdvanceSettleSheet";
 
 /** 撥款管道詢問（原頁的兩段 confirm）：確定＝現金；取消→再問匯款；再取消＝放棄。 */
@@ -65,8 +65,8 @@ export function AdvancesSection({
     setError(null);
     try {
       const [req, out, set] = await Promise.all([
-        getAdvances({ status: "requested" }),
-        getOutstandingAdvances(),
+        hubRequestedAdvances(),
+        hubOutstandingAdvances(),
         getAdvances({ status: "settled" }),
       ]);
       setRequested(req.advances);

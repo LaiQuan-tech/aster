@@ -134,6 +134,8 @@ app.use(
   cors({
     origin: WEB_ORIGINS,
     credentials: true,
+    // 預檢結果讓瀏覽器快取 2 小時（Chrome 上限 7200 秒）；沒帶時預設只有 5 秒，幾乎每個請求都要先多打一次 OPTIONS。
+    maxAge: 7200,
   }),
 )
 

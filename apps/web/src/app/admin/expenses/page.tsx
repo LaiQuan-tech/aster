@@ -13,22 +13,12 @@
  * 舊網址（/admin/payroll-tax 等）由 next.config 轉址到 `?section=`。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { Card, ErrorText, Pill, inputCls, labelCls } from "@/components/admin-ui";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
-import { AdvancesSection } from "@/components/finance/AdvancesSection";
-import { ExpensesSection } from "@/components/finance/ExpensesSection";
-import { FestivalSection } from "@/components/finance/FestivalSection";
 import { FinanceDetailPanel } from "@/components/finance/FinanceDetailPanel";
-import { OvertimeSection } from "@/components/finance/OvertimeSection";
-import { TaxSection } from "@/components/finance/TaxSection";
 import {
-  getAdvances,
   getEmployees,
-  getExpenseCategories,
-  getExpenseClaims,
-  getExpenseReview,
-  getExpenseSettlements,
-  getOutstandingAdvances,
   type Employee,
   type ExpenseCategory,
   type ExpenseClaim,
@@ -36,9 +26,8 @@ import {
 } from "@/lib/admin-api";
 import { advanceSubject } from "@/lib/advance-view";
 import {
-  FESTIVALS,
   FESTIVAL_LABEL,
-  getFestivalBonuses,
+  getFestivalBonusesOfYear,
   getOvertimeSettlements,
   money,
   type Festival,
@@ -66,7 +55,23 @@ import {
   type QueueItem,
   type QueueKind,
 } from "@/lib/finance-hub";
+import {
+  hubExpenseCategories,
+  hubExpenseClaims,
+  hubExpenseReview,
+  hubExpenseSettlements,
+  hubOutstandingAdvances,
+  hubRequestedAdvances,
+} from "@/lib/finance-hub-data";
 import { isHrRole } from "@/lib/roles";
+
+// 下方五個分區預設收合、展開才掛載 → 程式碼也等展開（或 ?section= 指定）才下載。
+const sectionLoading = () => <p className="px-1 text-sm text-gray-500">載入中…</p>;
+const ExpensesSection = dynamic(() => import("@/components/finance/ExpensesSection").then((m) => m.ExpensesSection), { loading: sectionLoading });
+const AdvancesSection = dynamic(() => import("@/components/finance/AdvancesSection").then((m) => m.AdvancesSection), { loading: sectionLoading });
+const OvertimeSection = dynamic(() => import("@/components/finance/OvertimeSection").then((m) => m.OvertimeSection), { loading: sectionLoading });
+const FestivalSection = dynamic(() => import("@/components/finance/FestivalSection").then((m) => m.FestivalSection), { loading: sectionLoading });
+const TaxSection = dynamic(() => import("@/components/finance/TaxSection").then((m) => m.TaxSection), { loading: sectionLoading });
 
 interface HubData {
   claims: ExpenseClaim[];
@@ -163,16 +168,14 @@ export default function FinanceHubPage() {
     const year = Number(period.slice(0, 4)) || new Date().getFullYear();
     const festivalYears = [year - 1, year];
     const [claims, review, settlements, categories, toPay, toSettle, overtime, festival] = await Promise.allSettled([
-      getExpenseClaims({ period }),
-      getExpenseReview(period),
-      getExpenseSettlements(period),
-      getExpenseCategories(),
-      getAdvances({ status: "requested" }),
-      getOutstandingAdvances(),
+      hubExpenseClaims(period),
+      hubExpenseReview(period),
+      hubExpenseSettlements(period),
+      hubExpenseCategories(),
+      hubRequestedAdvances(),
+      hubOutstandingAdvances(),
       isHr ? getOvertimeSettlements({ period, status: "draft" }) : Promise.resolve({ settlements: [] }),
-      isHr
-        ? Promise.all(festivalYears.flatMap((y) => FESTIVALS.map((f) => getFestivalBonuses(f, y))))
-        : Promise.resolve([]),
+      isHr ? Promise.all(festivalYears.map((y) => getFestivalBonusesOfYear(y))) : Promise.resolve([]),
     ]);
     setData({
       claims: claims.status === "fulfilled" ? claims.value.claims : [],

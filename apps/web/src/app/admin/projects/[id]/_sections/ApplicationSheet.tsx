@@ -298,6 +298,11 @@ interface ApplicationSheetProps {
   saveReport?: ApplicationSheetSaveReport | null;
   onSaveReport?: (report: ApplicationSheetSaveReport | null) => void;
   /**
+   * 存檔後的重新載入：loading＝新資料還沒到，格子裡仍是舊金額 → 先不說「已儲存」，只顯示「更新中…」；
+   * failed＝重新載入失敗 → 存檔結果照樣顯示，並講明畫面是存檔前的資料。
+   */
+  reloadState?: "loading" | "failed" | null;
+  /**
    * 唯讀檢視（2026-11-10 申請單舊版本）：同一版面、金額照顯示，但沒有任何輸入框、儲存列與說明文字。
    * 與 canFinance=false 不同：canFinance=false 連金額都不顯示。
    */
@@ -356,6 +361,7 @@ export function ApplicationSheet({
   onRefreshClients,
   canEditClients = true,
   saveReport: controlledReport,
+  reloadState = null,
   onSaveReport,
   readOnly = false,
   versionLabel,
@@ -1867,7 +1873,8 @@ export function ApplicationSheet({
         {validation.length > 0 && editable && (
           <ul className="text-sm text-red-600" data-testid="sheet-validation">{validation.map((m) => <li key={m}>{m}</li>)}</ul>
         )}
-        {report && (
+        {report && reloadState === "loading" && <p role="status" className="text-sm text-gray-500" data-testid="sheet-updating">更新中…</p>}
+        {report && reloadState !== "loading" && (
           <div role="status" className="space-y-1 text-sm" data-testid="sheet-save-report">
             {failedSteps.length > 0 && (
               <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-700">
@@ -1897,6 +1904,9 @@ export function ApplicationSheet({
             )}
             {okSteps.length > 0 && (
               <p className="text-green-700">已儲存：{okSteps.map((st) => st.label).join("、")}。</p>
+            )}
+            {reloadState === "failed" && okSteps.length + warningSteps.length > 0 && (
+              <p className="text-amber-700" data-testid="sheet-stale-notice">{failedSteps.length > 0 ? "上列已儲存的部分已寫入" : "存檔已完成"}，但重新載入失敗：畫面上仍是存檔前的資料，請先重新載入。</p>
             )}
             {report.notices.map((n) => <p key={n} className="text-amber-700">{n}</p>)}
           </div>

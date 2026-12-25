@@ -14,7 +14,7 @@ export async function findLatestNonEmptyPeriod<T>(
   period: string,
   fetchPeriod: (period: string) => Promise<T[]>,
   opts: { maxBack?: number; batch?: number; isStale?: () => boolean } = {},
-): Promise<string | null> {
+): Promise<{ period: string; items: T[] } | null> {
   const maxBack = opts.maxBack ?? 12;
   const batch = Math.max(1, opts.batch ?? 3);
   for (let start = 1; start <= maxBack; start += batch) {
@@ -26,7 +26,7 @@ export async function findLatestNonEmptyPeriod<T>(
     for (let i = 0; i < results.length; i++) {
       const r = results[i]!;
       if (r.status === "rejected") throw r.reason;
-      if (r.value.length > 0) return prevPeriod(period, backs[i]!);
+      if (r.value.length > 0) return { period: prevPeriod(period, backs[i]!), items: r.value };
     }
   }
   return null;

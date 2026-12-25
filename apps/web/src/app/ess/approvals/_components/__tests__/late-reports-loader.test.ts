@@ -23,12 +23,12 @@ describe("loadLateReportsData：結果與舊版序列相同、老闆時兩支並
     for (const boss of [true, false]) {
       it(`canDecide=${canDecide} 猜老闆=${boss}`, async () => {
         const calls: string[] = [];
-        const fm = async () => (calls.push("month"), await tick(20), month(canDecide));
-        const fu = async () => (calls.push("undecided"), await tick(20), undecided);
-        const t0 = Date.now();
+        let inFlight = 0, max = 0;
+        const busy = async () => { max = Math.max(max, ++inFlight); await tick(20); inFlight--; };
+        const fm = async () => (calls.push("month"), await busy(), month(canDecide));
+        const fu = async () => (calls.push("undecided"), await busy(), undecided);
         const got = await loadLateReportsData({ fetchMonth: fm, fetchUndecided: fu, looksLikeBoss: async () => boss });
-        const elapsed = Date.now() - t0;
-        if (canDecide && boss) expect(elapsed).toBeLessThan(38); // 兩支同時在途：約 1 個 RTT，不是 2 個
+        if (canDecide && boss) expect(max).toBe(2); // 兩支同時在途：約 1 個 RTT，不是 2 個（不量時間，機器忙時會誤判）
         if (!boss) expect(calls.filter((c) => c === "undecided").length).toBe(canDecide ? 1 : 0);
         expect(got).toEqual(await oldLoad(fm as never, fu as never));
       });

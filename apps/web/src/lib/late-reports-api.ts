@@ -7,6 +7,7 @@
  * 形狀手抄自 apps/api/src/services/late-reports.ts 的 LateReportView。
  */
 import { apiFetch } from "./api-client";
+import { shareInflight } from "./inflight-share";
 import { describePeriodClosed } from "./period-closed";
 
 export type LateDecision = "affects" | "exempt" | null;
@@ -62,6 +63,14 @@ export function getLateReports(params: { period?: string; employeeId?: string; d
   if (params.decision) qs.set("decision", params.decision);
   const query = qs.toString();
   return apiFetch<LateReportList>(`/late-reports${query ? `?${query}` : ""}`);
+}
+
+/**
+ * 還沒決定的遲到說明（老闆）：頁框徽章與簽核頁同時要時共用同一支在途請求（lib/inflight-share.ts：
+ * 只共用在途、不快取；有任何寫入就不再共用寫入前發出的那支）。
+ */
+export function getUndecidedLateReports(): Promise<LateReportList> {
+  return shareInflight("late-reports:undecided", () => getLateReports({ decision: "undecided" }));
 }
 
 export function decideLateReport(id: string, decision: "affects" | "exempt", note?: string) {

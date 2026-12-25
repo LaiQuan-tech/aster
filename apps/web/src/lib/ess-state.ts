@@ -10,7 +10,7 @@
  *     （visibilitychange）時過期就重抓；簽核／決定遲到說明／標記已讀後呼叫 `invalidateEssState()`
  *     立刻重抓，徽章在同一頁就會更新。
  *   - `pendingLateReports`（2026-10-12）：老闆待決定的遲到說明筆數，員工端「簽核」紅點＝它＋pendingApprovals
- *     （lib/ess-badges.ts）。要先知道是不是老闆（/me＋branding 回來）才抓，所以是同一輪 load 的第二段；
+ *     （lib/ess-badges.ts）。要先知道是不是老闆（/me＋branding 回來）才抓，跟另外兩個計數各自回來各自更新；
  *     不是老闆不抓、恆為 0；抓失敗當 0，不影響其他欄位。pendingApprovals 的語意不變（後台也在用）。
  *   - `getMeCached()`／`getBrandingCached()` 給頁面直接拿資料用，in-flight 去重
  *     （同時多個呼叫只打一次）。整頁載入時 AuthGate（/me）與根 layout 的 TenantBranding
@@ -29,7 +29,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import {
   getMe,
-  getPendingApprovals,
+  getPendingApprovalsCount,
   getUnreadNotificationCount,
   isAdminRole,
   type Branding,
@@ -38,11 +38,16 @@ import {
 import { clearBrandingCache, getBrandingCached, resetBrandingCache } from "@/lib/branding-cache";
 import { clearDirectoryCache } from "@/lib/directory-cache";
 import { countPendingLateReports } from "@/lib/ess-badges";
-import { getLateReports } from "@/lib/late-reports-api";
+import { clearInflightShares } from "@/lib/inflight-share";
+import { getUndecidedLateReports } from "@/lib/late-reports-api";
 import { isBossOrPlatformAdmin } from "@/lib/payroll-periods-api";
 
 export interface EssState {
-  /** 第一輪載入（四支 API 全部 settle）是否完成；完成前所有欄位是退化預設值。 */
+  /**
+   * /me 與 branding 是否都已有結果（成功或失敗）；完成前所有欄位是退化預設值。角色、分頁、features 看這個就夠。
+   * 三個計數（pendingApprovals／unreadNotifications／pendingLateReports）**不在內**：晚一步才到，到之前是 0
+   * （或上一輪的數字），畫面只拿來畫「大於 0 才出現」的徽章，不能把 0 當成「確定沒有」。
+   */
   loaded: boolean;
   me: Me | null;
   /** HR／平台管理員（可進 /admin）。 */
@@ -100,6 +105,8 @@ let countsAt: number | null = null;
 let loadInflight: Promise<void> | null = null;
 /** load 進行中時收到 invalidate：跑完再補一輪。 */
 let reloadPending = false;
+/** 簽核頁寫入待簽筆數的次數：load 途中變了，就不拿那一輪較早發出的筆數蓋掉它。 */
+let pendingPrimes = 0;
 
 function emit() {
   for (const notify of listeners) notify();
@@ -149,14 +156,15 @@ function countsStale(): boolean {
  */
 async function fetchPendingLateReports(meId: string | null | undefined): Promise<number> {
   try {
-    return countPendingLateReports(await getLateReports({ decision: "undecided" }), meId);
+    return countPendingLateReports(await getUndecidedLateReports(), meId);
   } catch {
     return 0;
   }
 }
 
 /**
- * 載入一輪：me＋branding（有快取就直接命中）＋兩個計數；是老闆再抓第二段（待決定的遲到說明）。
+ * 載入一輪：me＋branding（有快取就直接命中）與兩個計數同時發。me＋branding 一到就先發布（分頁、角色、品牌
+ * 不等計數），計數到了再補；是老闆就在 me＋branding 到的那一刻開始抓待決定的遲到說明，也不等計數。
  * 任何一支失敗都退化，不 reject。同時多次呼叫只跑一次；`force`（invalidate）在進行中會排一輪補抓。
  */
 function load(force = false): Promise<void> {
@@ -165,18 +173,14 @@ function load(force = false): Promise<void> {
     return loadInflight;
   }
   const gen = generation;
+  const primesAtStart = pendingPrimes;
   loadInflight = (async () => {
-    const [meRes, brandRes, pendingRes, unreadRes] = await Promise.allSettled([
-      getMeCached(),
-      getBrandingCached(),
-      getPendingApprovals(),
-      getUnreadNotificationCount(),
-    ]);
+    const countsP = Promise.allSettled([getPendingApprovalsCount(), getUnreadNotificationCount()]);
+    const [meRes, brandRes] = await Promise.allSettled([getMeCached(), getBrandingCached()]);
     if (gen !== generation) return; // 已登出：丟棄
     const me = meRes.status === "fulfilled" ? meRes.value : null;
     const brand = brandRes.status === "fulfilled" ? brandRes.value : null;
     const isBoss = isBossOrPlatformAdmin(brand?.features ?? null, me);
-    countsAt = Date.now();
     setSnapshot({
       loaded: true,
       me,
@@ -186,15 +190,23 @@ function load(force = false): Promise<void> {
       essTabs: me && Array.isArray(me.essTabs) ? me.essTabs : null,
       branding: brand?.branding ?? null,
       features: brand?.features ?? null,
-      pendingApprovals: pendingRes.status === "fulfilled" ? pendingRes.value.requests.length : 0,
-      unreadNotifications:
-        unreadRes.status === "fulfilled" && typeof unreadRes.value?.count === "number" ? unreadRes.value.count : 0,
-      // 不是老闆 → 0；是老闆先留著上一輪的數字（第二段回來再換），紅點不會每輪閃一下歸零。
+      // 不是老闆 → 0；是老闆先留著上一輪的數字（回來再換），紅點不會每輪閃一下歸零。另外兩個計數同樣先留著。
       ...(isBoss ? {} : { pendingLateReports: 0 }),
     });
-    if (!isBoss) return;
-    // 第二段：是老闆才抓待決定的遲到說明（要等 /me＋branding 才知道是不是老闆）。
-    const pendingLateReports = await fetchPendingLateReports(me?.id);
+    const lateP = isBoss ? fetchPendingLateReports(me?.id) : null;
+    const [pendingRes, unreadRes] = await countsP;
+    if (gen !== generation) return; // 已登出：丟棄
+    countsAt = Date.now();
+    setSnapshot({
+      // 這一輪途中簽核頁已用自己的完整清單寫過筆數（primeEssPendingApprovals）→ 以它為準，不用較早發出的這支蓋回去。
+      ...(pendingPrimes === primesAtStart
+        ? { pendingApprovals: pendingRes.status === "fulfilled" ? pendingRes.value : 0 }
+        : {}),
+      unreadNotifications:
+        unreadRes.status === "fulfilled" && typeof unreadRes.value?.count === "number" ? unreadRes.value.count : 0,
+    });
+    if (!lateP) return;
+    const pendingLateReports = await lateP;
     if (gen !== generation) return; // 已登出：丟棄
     setSnapshot({ pendingLateReports });
   })().finally(() => {
@@ -238,6 +250,7 @@ export function invalidateEssCounts() {
  * 不必再打一次 GET /requests/pending-approvals。
  */
 export function primeEssPendingApprovals(count: number) {
+  pendingPrimes += 1;
   if (snapshot.pendingApprovals === count) return;
   setSnapshot({ pendingApprovals: count });
 }
@@ -275,6 +288,7 @@ export function resetEssState() {
   meCache = null;
   meInflight = null;
   resetBrandingCache();
+  clearInflightShares();
   clearDirectoryCache(); // 後台員工／部門清單快取不跨使用者
   countsAt = null;
   loadInflight = null;

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ getMe: vi.fn() }));
 vi.mock("@/lib/ess-api", () => ({
   getMe: h.getMe,
-  getPendingApprovals: vi.fn(async () => ({ requests: [] })),
+  getPendingApprovalsCount: vi.fn(async () => 0),
   getUnreadNotificationCount: vi.fn(async () => ({ count: 0 })),
   isAdminRole: () => false,
 }));
@@ -12,7 +12,7 @@ vi.mock("@/lib/branding-cache", () => ({
   clearBrandingCache: vi.fn(),
   resetBrandingCache: vi.fn(),
 }));
-vi.mock("@/lib/late-reports-api", () => ({ getLateReports: vi.fn() }));
+vi.mock("@/lib/late-reports-api", () => ({ getUndecidedLateReports: vi.fn() }));
 
 import { getMeCached, invalidateEssCounts, invalidateEssState, resetEssState } from "../ess-state";
 

@@ -1,5 +1,5 @@
 import { getBrandingCached, getMeCached } from "@/lib/ess-state";
-import { getLateReports, type LateReport, type LateReportList } from "@/lib/late-reports-api";
+import { getLateReports, getUndecidedLateReports, type LateReport, type LateReportList } from "@/lib/late-reports-api";
 import { periodOf } from "@/lib/late-reason";
 import { isBossOrPlatformAdmin } from "@/lib/payroll-periods-api";
 
@@ -40,7 +40,7 @@ export async function loadLateReportsData(deps: {
 function fetchLateReportsData(): Promise<LateReportsData> {
   return loadLateReportsData({
     fetchMonth: () => getLateReports({ period: periodOf() }),
-    fetchUndecided: () => getLateReports({ decision: "undecided" }),
+    fetchUndecided: getUndecidedLateReports,
     looksLikeBoss: async () => {
       const [me, brand] = await Promise.all([getMeCached(), getBrandingCached()]);
       return isBossOrPlatformAdmin(brand.features ?? null, me);

@@ -52,7 +52,7 @@ const subcontracts: Subcontract[] = [{
   amount: 20000, billingBasis: "完工", orderType: null, withholdingRate: 0.1, withholdingThreshold: 20000, note: null,
 }]
 
-function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "edit" | "print"; draft?: Partial<ApplicationSheetDraft>; money?: ProjectMoney; load?: () => Promise<void>; readOnly?: boolean; billings?: BillingExt[]; saveReport?: ApplicationSheetSaveReport | null } = {}) {
+function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "edit" | "print"; draft?: Partial<ApplicationSheetDraft>; money?: ProjectMoney; load?: () => Promise<void>; readOnly?: boolean; billings?: BillingExt[]; saveReport?: ApplicationSheetSaveReport | null; reloadState?: "loading" | "failed" | null } = {}) {
   const draft = { ...applicationSheetDraftOf(project, []), ...opts.draft }
   return renderToStaticMarkup(
     <ApplicationSheet
@@ -74,6 +74,7 @@ function render(opts: { canFinance?: boolean; canEditClients?: boolean; mode?: "
       load={opts.load}
       readOnly={opts.readOnly}
       saveReport={opts.saveReport}
+      reloadState={opts.reloadState}
     />,
   )
 }
@@ -499,3 +500,34 @@ describe("部分存檔：沒存成的格子標紅、可前往（2026-12-10）", 
   })
 })
 
+describe("存檔後重新載入期間的存檔結果", () => {
+  const ok = { section: "project", label: "專案資料", status: "ok" } as const
+  const failed = { section: "receipt", label: "付款階段第 1 列入帳日期", status: "failed", message: "算不出這期金額" } as const
+  const report = (steps: unknown[]) => ({ steps, notices: [] }) as unknown as ApplicationSheetSaveReport
+
+  it("新資料還沒到：只說「更新中…」，不在舊金額旁邊說「已儲存」；到了才顯示", () => {
+    const loading = render({ saveReport: report([ok]), reloadState: "loading" })
+    expect(loading).toContain("更新中…")
+    expect(loading).not.toContain("已儲存：")
+    const done = render({ saveReport: report([ok]) })
+    expect(done).not.toContain("更新中…")
+    expect(done).toContain("已儲存：專案資料。")
+  })
+  it("沒有存檔結果（別張卡片觸發的重抓）→ 不顯示「更新中…」", () => {
+    expect(render({ saveReport: null, reloadState: "loading" })).not.toContain("更新中…")
+  })
+  it("重新載入失敗：存檔結果照樣顯示，並講明畫面是存檔前的資料", () => {
+    const html = render({ saveReport: report([ok]), reloadState: "failed" })
+    expect(html).toContain("已儲存：專案資料。")
+    expect(html).toContain("畫面上仍是存檔前的資料")
+  })
+  it("部分失敗：重抓成功或失敗後，沒存成的項目都看得到", () => {
+    for (const reloadState of [null, "failed"] as const) {
+      const html = render({ saveReport: report([ok, failed]), reloadState })
+      expect(html).toContain("算不出這期金額")
+      expect(html).toContain("已儲存：專案資料。")
+    }
+    // 全部沒存成就沒有「存檔已完成」。
+    expect(render({ saveReport: report([failed]), reloadState: "failed" })).not.toContain("存檔已完成")
+  })
+})

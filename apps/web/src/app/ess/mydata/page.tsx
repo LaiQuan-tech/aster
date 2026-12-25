@@ -189,9 +189,9 @@ function ProfileFieldsForm({
 /**
  * 「資料異動待審」橫幅（W6）：送出後到 HR 核准之前，員工看到的是**舊資料**——
  * 沒有這條橫幅會以為自己沒存成功、然後一直重送。列出每一筆待審的欄位與新值。
- * `refreshKey` 變動（每次重新載入 profile）就重查一次。
+ * `refreshKey` 變動（每次存檔後重新載入 profile）就重查一次；第一次載入 profile 不會變，只查一次。
  */
-function PendingChangesBanner({ refreshKey }: { refreshKey: unknown }) {
+function PendingChangesBanner({ refreshKey }: { refreshKey: number }) {
   const [rows, setRows] = useState<ProfileChangeRequest[]>([]);
 
   useEffect(() => {
@@ -276,9 +276,19 @@ export default function MyDataPage() {
     description: "",
   });
 
+  /** 存檔後重新載入的次數：待審橫幅據此重查。 */
+  const [savedCount, setSavedCount] = useState(0);
   const load = useCallback(async (id: string) => {
     setData(await getProfile(id));
   }, []);
+  /** 存檔後：重抓 profile，並讓待審橫幅重查一次。 */
+  const reload = useCallback(
+    async (id: string) => {
+      await load(id);
+      setSavedCount((n) => n + 1);
+    },
+    [load],
+  );
 
   useEffect(() => {
     let active = true;
@@ -316,7 +326,7 @@ export default function MyDataPage() {
     setShowEduForm(false);
     setEduProofFile(null);
     setEdu({ school: "", degree: "", majorCategory: "", major: "", studyType: "日間部", studyStatus: "畢業", region: "", startDate: "", endDate: "", isHighest: false });
-    await load(empId);
+    await reload(empId);
   }
 
   async function submitCert(e: FormEvent) {
@@ -333,19 +343,19 @@ export default function MyDataPage() {
     setShowCertForm(false);
     setCertAttachmentFile(null);
     setCert({ name: "", issuer: "", issuedDate: "", expiryDate: "" });
-    await load(empId);
+    await reload(empId);
   }
 
   async function onPhotoFile(file: File | null) {
     if (!empId || !file) return;
     await uploadProfilePhoto(empId, file);
-    await load(empId);
+    await reload(empId);
   }
 
   async function removePhoto() {
     if (!empId) return;
     await deleteProfilePhoto(empId);
-    await load(empId);
+    await reload(empId);
   }
 
   async function submitWork(e: FormEvent) {
@@ -361,7 +371,7 @@ export default function MyDataPage() {
     });
     setShowWorkForm(false);
     setWork({ company: "", title: "", startDate: "", endDate: "", description: "" });
-    await load(empId);
+    await reload(empId);
   }
 
   async function removeItem(kind: "edu" | "cert" | "work", id: string) {
@@ -369,7 +379,7 @@ export default function MyDataPage() {
     if (kind === "edu") await deleteEducation(id);
     if (kind === "cert") await deleteCertification(id);
     if (kind === "work") await deleteWorkHistory(id);
-    await load(empId);
+    await reload(empId);
   }
 
   const yearsLabel = (y: number | null) => (y == null ? "N/A" : y.toFixed(1));
@@ -377,7 +387,7 @@ export default function MyDataPage() {
   return (
     <div className="space-y-4">
       {error && <InlineError>{error}</InlineError>}
-      <PendingChangesBanner refreshKey={data} />
+      <PendingChangesBanner refreshKey={savedCount} />
       {!data ? (
         <p className="text-sm text-gray-400">載入中…</p>
       ) : (
@@ -427,12 +437,12 @@ export default function MyDataPage() {
                   )}
                 </div>
               </div>
-              <ProfileFieldsForm empId={empId} data={data} fields={BASIC_FIELDS} onSaved={() => load(empId)} />
+              <ProfileFieldsForm empId={empId} data={data} fields={BASIC_FIELDS} onSaved={() => reload(empId)} />
             </>
           )}
 
           {tab === "通訊資料" && empId && (
-            <ProfileFieldsForm empId={empId} data={data} fields={CONTACT_FIELDS} onSaved={() => load(empId)} />
+            <ProfileFieldsForm empId={empId} data={data} fields={CONTACT_FIELDS} onSaved={() => reload(empId)} />
           )}
 
           {tab === "學歷證照" && (
@@ -517,7 +527,7 @@ export default function MyDataPage() {
                         )}
                       </span>
                       <div className="flex gap-2">
-                        {e.proof_url && <button onClick={() => empId && deleteEducationAttachment(e.id).then(() => load(empId))} className="text-gray-500 hover:underline">刪附件</button>}
+                        {e.proof_url && <button onClick={() => empId && deleteEducationAttachment(e.id).then(() => reload(empId))} className="text-gray-500 hover:underline">刪附件</button>}
                         <button onClick={() => removeItem("edu", e.id)} className="text-red-600 hover:underline">
                           刪除
                         </button>
@@ -576,7 +586,7 @@ export default function MyDataPage() {
                         )}
                       </span>
                       <div className="flex gap-2">
-                        {c.attachment_url && <button onClick={() => empId && deleteCertificationAttachment(c.id).then(() => load(empId))} className="text-gray-500 hover:underline">刪附件</button>}
+                        {c.attachment_url && <button onClick={() => empId && deleteCertificationAttachment(c.id).then(() => reload(empId))} className="text-gray-500 hover:underline">刪附件</button>}
                         <button onClick={() => removeItem("cert", c.id)} className="text-red-600 hover:underline">
                           刪除
                         </button>

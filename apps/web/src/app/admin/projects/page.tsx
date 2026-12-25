@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, Empty, ErrorText, useToast } from "@/components/admin-ui";
-import { getDepartments, getEmployees, getMe, type Department, type Employee } from "@/lib/admin-api";
+import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { listVendors, type Vendor } from "@/lib/company-api";
 import {
@@ -24,7 +25,6 @@ import {
   listClients,
   listCompanies,
   createClient,
-  getP3SettingsLite,
   engineerDisciplinesOf,
   humanizeClientError,
   clientSaveWarningText,
@@ -35,6 +35,7 @@ import {
   type ClientInput,
   type Company,
   type CreateProjectExtBody,
+  type P3SettingsLite,
 } from "@/lib/projects-ext-api";
 import {
   MASKED,
@@ -45,8 +46,14 @@ import {
   registerRowCells,
   visibleRegisterColumns,
 } from "@/lib/project-register";
-import { ProjectApplicationForm } from "./_components/ProjectApplicationForm";
+import { getMeCached } from "@/lib/ess-state";
+import { latestOnly } from "@/lib/latest-only";
 import { createAndOpenProject } from "./_components/project-application-form";
+
+// 新增專案的申請單預設收起：程式碼等第一次展開才下載。
+const ProjectApplicationForm = dynamic(() => import("./_components/ProjectApplicationForm").then((m) => m.ProjectApplicationForm), {
+  loading: () => <p className="text-sm text-gray-500">載入中…</p>,
+});
 
 export default function AdminProjectsPage() {
   const toast = useToast();
@@ -67,6 +74,8 @@ export default function AdminProjectsPage() {
   // 專案申請單整張可收放（業主 2026-10-07）：預設收起，點標題列展開、再點一下收起。
   // 收起只是 hidden，不卸載，填到一半的內容會保留。
   const [formOpen, setFormOpen] = useState(false);
+  /** 第一次展開才掛載；之後收起只是隱藏。 */
+  const [formMounted, setFormMounted] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   // 名冊 → 公司主體：申請單左上角「承接公司」下拉的選項（預設選 isDefault 那間）。
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -82,6 +91,8 @@ export default function AdminProjectsPage() {
   const [bossConfigured, setBossConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** 列表（或名冊）載入失敗；跟 error 分開，新增專案、存設定的錯誤不會被當成列表讀不到。 */
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // 檢視選項：封存的要向後端要（預設不回），案情篩選在前端做就好。
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -99,49 +110,75 @@ export default function AdminProjectsPage() {
 
   const [saving, setSaving] = useState(false);
 
+  /** 換排序／年度／封存時只採用最後一次的列表（lib/latest-only.ts）。 */
+  const [runLatest] = useState(latestOnly);
+  /** 名冊、設定、權限（不隨排序／篩選變動）：進頁抓一次，之後沿用；失敗就清掉，下次換條件時一起重試。 */
+  const staticLoad = useRef<Promise<void> | null>(null);
+
+  async function loadStatic() {
+    const [cl, comp, d, e, st, ven, me] = await Promise.all([
+      listClients(),
+      // 公司名冊拿不到不該讓整個專案列表掛掉：退成空陣列，下拉會顯示「尚未設定公司主體」。
+      listCompanies().catch(() => ({ companies: [] as Company[] })),
+      // 同 [id]/page.tsx：GET /departments 還是 HR 限定，會計拿不到就給空清單，
+      // 不要讓整個專案列表因為一個下拉選單掛掉。
+      getDepartments().catch(() => ({ departments: [] as Department[] })),
+      getEmployees(),
+      getProjectSettings(),
+      listVendors(),
+      getMeCached(),
+    ]);
+    // 科別與稅率也在同一份 /project-settings 裡，不另外再打一次。
+    const p3 = st.settings as Partial<P3SettingsLite>;
+    setSettings(st.settings);
+    setClients(cl.clients);
+    setCompanies(comp.companies);
+    setDepts(d.departments);
+    setEmps(e.employees.filter((x) => isEmployeeActive(x)));
+    setVendors(ven.vendors);
+    setDisciplines(engineerDisciplinesOf(p3.disciplines));
+    setVatRate(p3.vatRate ?? 0.05);
+    setCanFinance(["hr_admin", "platform_admin", "accountant"].includes(me.role));
+    setCanBonus(["hr_admin", "platform_admin"].includes(me.role));
+    setCanEditBonus(st.canEditBonus === true);
+    setBossConfigured(st.bossConfigured === true);
+  }
+
   async function load() {
     setLoading(true);
     setError(null);
+    setLoadError(null);
+    staticLoad.current ??= loadStatic().catch((err) => {
+      staticLoad.current = null;
+      throw err;
+    });
+    const ready = staticLoad.current;
     try {
-      const [p, cl, comp, d, e, st, ven, p3, me] = await Promise.all([
-        listProjectsExt({ includeArchived, sort, dir, year: yearFilter ? Number(yearFilter) : null, view: "register" }),
-        listClients(),
-        // 公司名冊拿不到不該讓整個專案列表掛掉：退成空陣列，下拉會顯示「尚未設定公司主體」。
-        listCompanies().catch(() => ({ companies: [] as Company[] })),
-        // 同 [id]/page.tsx：GET /departments 還是 HR 限定，會計拿不到就給空清單，
-        // 不要讓整個專案列表因為一個下拉選單掛掉。
-        getDepartments().catch(() => ({ departments: [] as Department[] })),
-        getEmployees(),
-        getProjectSettings(),
-        listVendors(),
-        getP3SettingsLite().catch(() => null),
-        getMe(),
-      ]);
-      setSettings(st.settings);
+      const listed = await runLatest(() =>
+        Promise.all([
+          listProjectsExt({ includeArchived, sort, dir, year: yearFilter ? Number(yearFilter) : null, view: "register" }),
+          ready,
+        ]),
+      );
+      if (listed.stale) return; // 又換了條件：由最後那次收尾
+      const [p] = listed.value;
       setProjects(p.projects);
       setRegisterDisciplines(p.registerDisciplines ?? []);
-      setClients(cl.clients);
-      setCompanies(comp.companies);
-      setDepts(d.departments);
-      setEmps(e.employees.filter((x) => isEmployeeActive(x)));
-      setVendors(ven.vendors);
-      setDisciplines(engineerDisciplinesOf(p3?.settings.disciplines));
-      setVatRate(p3?.settings.vatRate ?? 0.05);
-      setCanFinance(["hr_admin", "platform_admin", "accountant"].includes(me.role));
-      setCanBonus(["hr_admin", "platform_admin"].includes(me.role));
-      setCanEditBonus(st.canEditBonus === true);
-      setBossConfigured(st.bossConfigured === true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
-    } finally {
-      setLoading(false);
+      const message = err instanceof Error ? err.message : "載入失敗";
+      setError(message);
+      setLoadError(message);
     }
+    setLoading(false);
   }
 
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [includeArchived, sort, dir, yearFilter]);
+
+  /** 一筆都還沒讀到就失敗：列表位置顯示錯誤，不能說「尚無專案」。 */
+  const listFailed = !loading && loadError !== null && projects.length === 0;
 
   // 總表會列出已被取代的舊階段；沒勾「顯示已封存」時不讓它出現在母案選單。
   const mainProjects = projects.filter((p) => (p.kind ?? "main") === "main" && (includeArchived || !p.archivedAt));
@@ -242,7 +279,10 @@ export default function AdminProjectsPage() {
       {canFinance ? <Card>
         <button
           type="button"
-          onClick={() => setFormOpen((open) => !open)}
+          onClick={() => {
+            setFormMounted(true);
+            setFormOpen((open) => !open);
+          }}
           aria-expanded={formOpen}
           aria-controls="project-application-form"
           className="flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-left hover:bg-gray-100"
@@ -261,9 +301,9 @@ export default function AdminProjectsPage() {
           </span>
         </button>
         {/* 錯誤（載入、儲存設定）原本只顯示在申請單裡；收起時改顯示在這裡，免得被藏住。 */}
-        {!formOpen && error ? <div className="mt-3"><ErrorText>{error}</ErrorText></div> : null}
+        {!formOpen && error && !listFailed ? <div className="mt-3"><ErrorText>{error}</ErrorText></div> : null}
         <div id="project-application-form" hidden={!formOpen} className="mt-4">
-        <ProjectApplicationForm
+        {formMounted && <ProjectApplicationForm
           clients={clients}
           companies={companies}
           departments={depts}
@@ -285,7 +325,7 @@ export default function AdminProjectsPage() {
           onSubmit={submit}
           onCreateClient={submitNewClient}
           onRefreshClients={async () => setClients((await listClients()).clients)}
-        />
+        />}
         </div>
       </Card> : null}
 
@@ -397,8 +437,12 @@ export default function AdminProjectsPage() {
           )}
           </div>
         </div>
+        {/* 上面的申請單卡只有財務看得到：其他人的錯誤顯示在這裡。 */}
+        {!canFinance && error && !listFailed && !loading ? <div className="mb-3"><ErrorText>{error}</ErrorText></div> : null}
         {loading ? (
           <Empty>載入中…</Empty>
+        ) : listFailed ? (
+          <ErrorText>{loadError}</ErrorText>
         ) : shown.length === 0 ? (
           <Empty>{projects.length === 0 ? "尚無專案" : "沒有符合條件的專案"}</Empty>
         ) : (

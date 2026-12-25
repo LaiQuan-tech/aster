@@ -168,6 +168,8 @@ export default function ApprovalsPage() {
   const [rows, setRows] = useState<PendingApproval[]>([]);
   const [disbursements, setDisbursements] = useState<PendingDisbursementApproval[]>([]);
   const [loading, setLoading] = useState(true);
+  /** 「重新整理」時 +1：獎金批次、帳戶變更兩段重掛重抓。 */
+  const [sectionsKey, setSectionsKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // 核准意見（選填）：預設收起，「加註意見」才展開單行輸入
@@ -297,6 +299,7 @@ export default function ApprovalsPage() {
   }
 
   async function retry() {
+    setSectionsKey((k) => k + 1);
     setLoading(true);
     setError(null);
     try {
@@ -932,9 +935,10 @@ export default function ApprovalsPage() {
       )}
 
       {/* 遲到說明（2026-10-11）：主管看部屬的（唯讀）、老闆直接按「影響／不影響全勤」；沒有就不顯示 */}
-      {!loading && <BonusRunApprovalsSection />}
+      {/* 兩段都在進頁時就掛載抓資料（hidden＝先不畫），跟待簽清單並行；按「重新整理」換 key 重掛重抓。 */}
+      <BonusRunApprovalsSection key={`bonus-${sectionsKey}`} hidden={loading} />
       {/* 2026-11-17 驗收 C／F5：廠商收款帳戶變更待覆核——只對能覆核的人（設定老闆／platform_admin，/me.canReviewVendorBankChanges）渲染 */}
-      {!loading && canReviewBank && <VendorBankChangeReviews />}
+      {canReviewBank && <VendorBankChangeReviews key={`bank-${sectionsKey}`} hidden={loading} />}
       {!loading && <LateReportsSection />}
 
       {/* 多選批次簽核：底部固定列（手機浮在底部分頁列之上，桌機貼底）＋預留空間，最後一張卡不會被蓋住 */}

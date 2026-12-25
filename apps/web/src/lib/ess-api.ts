@@ -602,6 +602,11 @@ export function getRequests(opts?: RequestStatus | RequestQuery) {
   return apiFetch<{ requests: LeaveRequest[] }>(`/requests${qs ? `?${qs}` : ""}`);
 }
 
+/** 本人待簽核的補卡單（打卡首頁「補卡待核准」用；AuthGate 預抓與首頁現抓共用同一個查詢）。 */
+export function getMyPendingFixPunches() {
+  return getRequests({ scope: "mine", status: "pending", kind: "fix_punch" });
+}
+
 /** POST /requests 的回應；除了 requestId 之外都是 2026-09 新版 API 才有的 optional 欄位。 */
 export interface CreateRequestResult {
   requestId: string;
@@ -729,6 +734,15 @@ export interface PendingApproval extends LeaveRequest {
 /** 「輪到我簽」的單；任何角色都可呼叫，沒有就是空陣列。 */
 export function getPendingApprovals() {
   return apiFetch<{ requests: PendingApproval[] }>("/requests/pending-approvals");
+}
+
+/**
+ * 「輪到我簽」的筆數（徽章用）：countOnly=1 → API 只回 `{ requests: [], count }`，不撈整批列。
+ * web 與 api 分開部署：舊 API 不認得這個參數、照樣回整份清單而沒有 count → 退回 requests.length。
+ */
+export async function getPendingApprovalsCount(): Promise<number> {
+  const res = await apiFetch<{ requests?: unknown[]; count?: number }>("/requests/pending-approvals?countOnly=1");
+  return typeof res.count === "number" ? res.count : (res.requests?.length ?? 0);
 }
 
 /** 申請人確認待簽核的單怎麼拆；不帶 splitHours → API 回 409 附說明（statutory_split_confirm_required），不會寫入。 */

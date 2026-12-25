@@ -157,25 +157,30 @@ export default function AttendanceStatementsPage() {
 
   // 當月還沒有月表（月初、或 demo 資料在別的月份）且網址沒指定月份、沒套篩選（狀態／部門／異常）、沒選員工：往前找最近有月表的月份（最多 12 個月）。
   const autoJumped = useRef(false);
+  const probedSheets = useRef<{ period: string; items: SheetListItem[] } | null>(null);
   const loadSheets = useCallback(async () => {
     sheetsSeq.current += 1;
     const seq = sheetsSeq.current;
     setLoading(true);
     try {
-      const res = await listAttendanceSheets({ period });
+      // 往前找月份時剛抓到的那一份：只用一次、只給那個月份用，之後的重抓一律重打。
+      const probed = probedSheets.current;
+      probedSheets.current = null;
+      const res = probed?.period === period ? { sheets: probed.items } : await listAttendanceSheets({ period });
       if (seq !== sheetsSeq.current) return;
       if (res.sheets.length === 0 && !autoJumped.current && !periodFromUrl.current && !employeeIdRef.current && !filtersActiveRef.current) {
         autoJumped.current = true;
         // 每批 3 個月並行（lib/latest-sheet-period.ts），取最近的非空月份——規則同以前的逐月序列。
-        const candidate = await findLatestNonEmptyPeriod(
+        const found = await findLatestNonEmptyPeriod(
           period,
           async (p) => (await listAttendanceSheets({ period: p })).sheets,
           { isStale: () => seq !== sheetsSeq.current },
         );
         if (seq !== sheetsSeq.current) return;
-        if (candidate) {
-          setMessage(`${period} 尚無月表，已切到最近有資料的 ${candidate}`);
-          setPeriod(candidate);
+        if (found) {
+          setMessage(`${period} 尚無月表，已切到最近有資料的 ${found.period}`);
+          probedSheets.current = found; // 這個月的清單剛抓到，換月份後那次載入直接用
+          setPeriod(found.period);
           return;
         }
       }

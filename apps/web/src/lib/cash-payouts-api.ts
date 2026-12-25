@@ -98,6 +98,15 @@ export function getFestivalBonuses(festival: Festival, year: number) {
   return apiFetch<{ bonuses: FestivalBonus[] }>(`/festival-bonuses?festival=${festival}&year=${year}`);
 }
 
+/**
+ * 某一年全部節別的獎金列：一次抓整年（API 的 festival 可省略），順序同「照 FESTIVALS 逐節各抓一次再接起來」——
+ * 每一節內維持 API 的排序；不在 FESTIVALS 的節別照舊不列。
+ */
+export async function getFestivalBonusesOfYear(year: number): Promise<{ bonuses: FestivalBonus[] }> {
+  const { bonuses } = await apiFetch<{ bonuses: FestivalBonus[] }>(`/festival-bonuses?year=${year}`);
+  return { bonuses: FESTIVALS.flatMap((f) => bonuses.filter((b) => b.festival === f)) };
+}
+
 /** 產生／重算該節該年的草稿（已發放的列會被跳過並列在 skipped）。 */
 export function prepareFestivalBonuses(body: {
   festival: Festival;

@@ -15,7 +15,7 @@ describe("findLatestNonEmptyPeriod", () => {
     const cases: string[][] = [[], ["2026-11"], ["2026-10"], ["2026-09", "2026-05"], ["2026-08"], ["2025-12"], ["2026-03", "2026-11"], ["2024-01"]];
     for (const nonEmpty of cases) {
       const f = async (p: string) => (nonEmpty.includes(p) ? [1] : []);
-      expect(await findLatestNonEmptyPeriod("2026-12", f), nonEmpty.join(",")).toBe(await sequential("2026-12", f));
+      expect((await findLatestNonEmptyPeriod("2026-12", f))?.period ?? null, nonEmpty.join(",")).toBe(await sequential("2026-12", f));
     }
   });
 
@@ -28,7 +28,7 @@ describe("findLatestNonEmptyPeriod", () => {
       inFlight--;
       return p === "2026-07" ? [1] : [];
     };
-    expect(await findLatestNonEmptyPeriod("2026-12", f)).toBe("2026-07");
+    expect(await findLatestNonEmptyPeriod("2026-12", f)).toEqual({ period: "2026-07", items: [1] });
     expect(max).toBe(3);
     expect(asked.length).toBe(6); // 兩批
   });
@@ -51,7 +51,7 @@ describe("findLatestNonEmptyPeriod", () => {
       if (p === "2026-10" || p === "2026-09") throw new Error(`boom ${p}`);
       return p === "2026-11" ? [1] : [];
     };
-    expect(await findLatestNonEmptyPeriod("2026-12", f)).toBe("2026-11");
+    expect(await findLatestNonEmptyPeriod("2026-12", f)).toEqual({ period: "2026-11", items: [1] });
   });
 
   it("較新月份失敗 → 丟錯（與序列版相同，即使同批較舊月份有資料）", async () => {
@@ -67,7 +67,7 @@ describe("findLatestNonEmptyPeriod", () => {
       if (p === "2026-09") throw new Error("boom oldest");
       return p === "2026-10" ? [1] : [];
     };
-    expect(await findLatestNonEmptyPeriod("2026-12", f)).toBe("2026-10");
+    expect(await findLatestNonEmptyPeriod("2026-12", f)).toEqual({ period: "2026-10", items: [1] });
   });
 });
 

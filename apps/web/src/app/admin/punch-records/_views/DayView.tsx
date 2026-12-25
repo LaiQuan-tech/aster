@@ -14,6 +14,8 @@ import {
   type OverviewFilter,
   type PunchOverview,
 } from "@/lib/punch-overview";
+import { currentMonthTaipei } from "@/lib/current-month";
+import { loadDayWithLate } from "@/lib/day-late-reports";
 import { getLateReports, type LateReport } from "@/lib/late-reports-api";
 import { lateReportsOnDay } from "@/lib/late-reason";
 import { PunchTime, Tag } from "./punch-bits";
@@ -46,6 +48,8 @@ function Stat({ label, value, tone, active, onClick }: { label: string; value: n
 /** 「今天」頁自動刷新間隔（頁面可見時）。 */
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
+const NO_LATE_REPORTS: LateReport[] = [];
+
 export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onRangeChange?: (from: string, to: string) => void }) {
   // ""＝今天（由 API 依租戶時區決定）。首次載入不帶日期、回應後也不回填 date → 不會因為 date 改變再打一次。
   const [date, setDate] = useState("");
@@ -74,14 +78,31 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
     if (next !== "all") requestAnimationFrame(() => tableRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
   };
 
+  // 遲到說明（那天所在月份＋員工篩選）；null＝還沒讀到。讀不到不擋總覽，只是兩欄顯示「—」。
+  const [late, setLate] = useState<{ month: string; employeeId: string | undefined; reports: LateReport[]; canDecide: boolean } | null>(null);
+
+  /** 這個畫面做過幾次遲到決定：重新整理途中有人按了決定，就不拿決定前發出的清單蓋回去。 */
+  const decisions = useRef(0);
+
+  // 總覽與遲到說明同時發：沒選日期先用台北的月份，伺服器回的月份不同再改抓（lib/day-late-reports.ts）。
   const load = useCallback(async () => {
     const seq = ++reqSeq.current;
+    const employeeId = filter.employeeId;
     setLoading(true);
     try {
-      const res = await getPunchOverview(date ? { date } : {}, filter);
-      if (seq !== reqSeq.current) return;
-      setData(res);
-      setError(null);
+      await loadDayWithLate({
+        guessMonth: date ? date.slice(0, 7) : currentMonthTaipei(),
+        fetchOverview: () => getPunchOverview(date ? { date } : {}, filter),
+        fetchLate: (month) => getLateReports({ period: month, employeeId }),
+        decisions: () => decisions.current,
+        isCurrent: () => seq === reqSeq.current,
+        onOverview: (res) => {
+          setData(res);
+          setError(null);
+          setLoading(false);
+        },
+        onLate: (month, res) => setLate(res && { month, employeeId, reports: res.lateReports, canDecide: res.canDecide }),
+      });
     } catch (err) {
       if (seq !== reqSeq.current) return;
       setError(err instanceof Error ? err.message : "載入失敗");
@@ -119,33 +140,16 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
 
   const shownEmployees = data ? filterEmployeesByDay(data.employees, day, statFilter) : [];
 
-  // 遲到說明（那天所在月份；換月份才重抓）。讀不到不擋總覽，只是兩欄顯示「—」。
-  const lateMonth = day ? day.slice(0, 7) : "";
-  const [lateReports, setLateReports] = useState<LateReport[]>([]);
-  const [canDecide, setCanDecide] = useState(false);
-  const [lateLoaded, setLateLoaded] = useState(false);
-  const lateSeq = useRef(0);
-  const loadLate = useCallback(async () => {
-    if (!lateMonth) return;
-    const seq = ++lateSeq.current;
-    try {
-      const res = await getLateReports({ period: lateMonth, employeeId: filter.employeeId });
-      if (seq !== lateSeq.current) return;
-      setLateReports(res.lateReports);
-      setCanDecide(res.canDecide);
-      setLateLoaded(true);
-    } catch {
-      if (seq === lateSeq.current) {
-        setLateReports([]);
-        setLateLoaded(false);
-      }
-    }
-  }, [lateMonth, filter.employeeId]);
-  useEffect(() => {
-    void loadLate();
-  }, [loadLate, data]);
+  // 換月份／換員工時新的還沒到：不拿舊的那份當這一天的（否則遲到的人會被說成「未填說明」）。
+  const dayLate = late && late.month === day.slice(0, 7) && late.employeeId === filter.employeeId ? late : null;
+  const lateReports = dayLate?.reports ?? NO_LATE_REPORTS;
+  const canDecide = dayLate?.canDecide ?? false;
+  const lateLoaded = dayLate !== null;
   const lateByEmp = useMemo(() => lateReportsOnDay(lateReports, day), [lateReports, day]);
-  const decider = useLateDecider((next) => setLateReports((prev) => prev.map((r) => (r.id === next.id ? next : r))));
+  const decider = useLateDecider((next) => {
+    decisions.current += 1;
+    setLate((prev) => prev && { ...prev, reports: prev.reports.map((r) => (r.id === next.id ? next : r)) });
+  });
 
   return (
     <Card>

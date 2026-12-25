@@ -15,7 +15,7 @@
  * 變更簽核人／註銷；已核准＝註銷 disabled；已駁回／已取消＝註銷；附件只在該單有附件時顯示「查看附件（N）」（列表 API 帶 attachment_count；展開才抓、依 id 快取）；
  * 單位／附件整批都沒資料就整欄隱藏（lib/visible-columns）。
  * 批次列（簽核意見＋批次核准／駁回）只在 pending／in_progress；統計方塊只在 all。
- * 決策成功 → toast＋`invalidateEssState()`（側欄待簽徽章）＋重抓；錯誤 InlineError。
+ * 決策成功 → toast＋`invalidateEssCounts()`（側欄待簽徽章）＋重抓；錯誤 InlineError。
  * 純函式（解析／分桶／篩選／統計／CSV／操作表）在 `@/lib/approval-view`，有單元測試。
  * 頁框（標題「簽核」／分頁列／Toast）由 admin/layout 的 AdminShell 提供，本檔只回內容。
  */
@@ -64,7 +64,7 @@ import {
   type LeaveRequest,
   type RequestKind,
 } from "@/lib/admin-api";
-import { getMeCached, invalidateEssState } from "@/lib/ess-state";
+import { getMeCached, invalidateEssCounts } from "@/lib/ess-state";
 // 標記文案與 ESS「我的申請」共用一份（純字串常數，不牽連 ESS 的資料層）。
 import { BEYOND_CAP_LABEL } from "@/lib/request-forms";
 import { errorMessageOf, periodClosedMessage } from "@/lib/period-closed";
@@ -316,7 +316,7 @@ function ApprovalsView() {
 
   /** 決定做完：側欄徽章重抓＋列表重抓（列表失敗只顯示錯誤，不影響已成功的決定）。 */
   async function afterDecision() {
-    invalidateEssState();
+    invalidateEssCounts(); // 決定單子不會改到 /me，只重抓計數
     await load();
   }
 
