@@ -9,6 +9,9 @@ import { DayView } from "./_views/DayView";
 import { WeekView } from "./_views/WeekView";
 import { LateReportsView } from "./_views/LateReportsView";
 import { WorklogView } from "./_views/WorklogView";
+import { companyStaffIds, useCompanyScope } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
+import { ErrorText } from "@/components/admin-ui";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote, todayTaipei } from "@/lib/employee-status";
 
@@ -64,7 +67,16 @@ function PunchViews({ tab }: { tab: Tab }) {
     else url.searchParams.set("view", next);
     window.history.replaceState(null, "", url);
   };
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [allEmployees, setEmployees] = useState<Employee[]>([]);
+  const [rosterError, setRosterError] = useState(false);
+  // 後台公司切換：四個檢視都只看這家公司的人。
+  const { companyId } = useCompanyScope();
+  const staff = useMemo(() => companyStaffIds(allEmployees, companyId), [allEmployees, companyId]);
+  const employees = useMemo(() => (staff ? allEmployees.filter((e) => staff.has(e.id)) : allEmployees), [allEmployees, staff]);
+  const unassigned = useMemo(
+    () => employedInPeriod(allEmployees, todayTaipei(), todayTaipei(), []).filter((e) => !e.company_id).length,
+    [allEmployees],
+  );
   const [departments, setDepartments] = useState<Department[]>([]);
   const [fDept, setFDept] = useState("");
   const [fEmp, setFEmp] = useState("");
@@ -80,7 +92,7 @@ function PunchViews({ tab }: { tab: Tab }) {
         setEmployees(employeeRes.employees);
         setDepartments(departmentRes.departments);
       })
-      .catch(() => null);
+      .catch(() => setRosterError(true));
   }, []);
 
   // 選了單位就只列該單位的員工；原本選的員工不在該單位 → 清掉。
@@ -94,8 +106,12 @@ function PunchViews({ tab }: { tab: Tab }) {
   useEffect(() => {
     if (fEmp && fDept && !empOptions.some((e) => e.id === fEmp)) setFEmp("");
   }, [empOptions, fDept, fEmp]);
+  // 換公司後，原本選的員工不在這家 → 清掉。
+  useEffect(() => {
+    if (fEmp && staff && allEmployees.length > 0 && !staff.has(fEmp)) setFEmp("");
+  }, [allEmployees, fEmp, staff]);
 
-  const filter = { deptId: fDept || undefined, employeeId: fEmp || undefined };
+  const filter = { companyId: companyId ?? undefined, deptId: fDept || undefined, employeeId: fEmp || undefined };
 
   return (
     <>
@@ -126,9 +142,11 @@ function PunchViews({ tab }: { tab: Tab }) {
         )}
       </div>
 
+      <CompanyHiddenNote className="mb-3">{unassigned > 0 && `另有 ${unassigned} 位在職員工未指派公司，不在這裡。`}</CompanyHiddenNote>
+      {companyId && rosterError && <ErrorText>員工名冊讀不到，無法依公司篩選，請重新整理。</ErrorText>}
       {tab === "day" && <DayView filter={filter} onRangeChange={onRangeChange} />}
       {tab === "week" && <WeekView filter={filter} onRangeChange={onRangeChange} />}
-      {tab === "late" && <LateReportsView />}
+      {tab === "late" && <LateReportsView staff={staff} />}
       {tab === "records" && (
         <RecordsView
           employees={employees}

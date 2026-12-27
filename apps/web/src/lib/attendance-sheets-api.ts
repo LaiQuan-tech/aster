@@ -552,8 +552,8 @@ export function exportAttendanceSheetXlsx(id: string, filename: string) {
   return apiDownload(`/attendance-sheets/${id}/export.xlsx`, filename);
 }
 
-export function exportAttendanceSheetsXlsx(period: string, filename: string) {
-  return apiDownload(`/attendance-sheets/export.xlsx?period=${encodeURIComponent(period)}`, filename);
+export function exportAttendanceSheetsXlsx(period: string, filename: string, companyId?: string | null) {
+  return apiDownload(`/attendance-sheets/export.xlsx?period=${encodeURIComponent(period)}${companyId ? `&companyId=${companyId}` : ""}`, filename);
 }
 
 // ---------------------------------------------------------------------------

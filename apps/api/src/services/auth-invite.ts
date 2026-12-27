@@ -513,6 +513,8 @@ export async function bulkInviteFromCsv(opts: {
    * 不同人就擋下，避免把新人的帳號綁到別人身上；比對不分大小寫。批次匯入不帶，仍以工號為準。
    */
   singleCreate?: boolean
+  /** 新建員工的所屬公司（呼叫端已驗證）；undefined＝照預設規則。 */
+  companyId?: string | null
   actorEmpId?: string | null
   context: string
 }): Promise<BulkInviteSummary> {
@@ -565,7 +567,7 @@ export async function bulkInviteFromCsv(opts: {
   const appName = await tenantAppName(tenantId)
   // 新建員工的所屬公司（0072）：整份共用一次查詢——恰好一家啟用中公司 → 帶入；否則未指派；未套 0072 不帶欄位。
   // 綁定既有員工（action=bound）不動他原本的公司。
-  const newEmployeeCompany = companyInsertPatch(await defaultCompanyIdForNewEmployee(tenantId))
+  const newEmployeeCompany = companyInsertPatch(opts.companyId !== undefined ? opts.companyId : await defaultCompanyIdForNewEmployee(tenantId))
   const dryRun = !!opts.dryRun || !isMailConfigured()
   const summary: BulkInviteSummary = {
     created: 0,

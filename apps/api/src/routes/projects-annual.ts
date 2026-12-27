@@ -10,6 +10,7 @@ import { financeProjectIds } from "../services/project-scope.js"
 import { parseYearParam, overdueDays, receivableState, compareReceivables, type OverdueBasis } from "../services/project-money.js"
 import { buildAnnualTable, buildReceivables, loadP3Settings } from "../services/project-application-store.js"
 import { annualFilename, annualWorkbookBuffer } from "../lib/xlsx/projects-annual.js"
+import { companyProjectIds, readCompanyScope } from "../services/company-scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
 
 export const projectsAnnualRouter = Router()
@@ -29,6 +30,8 @@ export const projectsAnnualRouter = Router()
  * `view=totals`（選填，2026-09-30 效能；後台首頁「本年合約總額」卡片用）：只回
  * `{ today, year, rocYear, totals }`，不回每案明細與月份小計。合計照樣由同一個
  * buildAnnualTable 算，數字與完整表保證一致；只能配 format=json（配 xlsx → 400）。
+ *
+ * `companyId=`（選填，後台公司切換）：只列那家公司承接的專案（null＝預設公司），xlsx 的公司名也換成那家。
  */
 projectsAnnualRouter.get(
   "/projects/annual",
@@ -64,11 +67,19 @@ projectsAnnualRouter.get(
       }
       const layout = req.query.layout === "register" ? "register" : "annual"
 
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
+      const scope = company.scope
+      const projectIds = scope ? await companyProjectIds(tenantId, scope) : undefined
+
       // 時區與 P3 設定互不相依：一起查（以前是串行兩趟，冷啟動時各要等一趟 DB）。
       const [tz, settings] = await Promise.all([getTenantTimezone(tenantId), loadP3Settings(tenantId)])
       const today = todayKey(tz)
       const year = explicitYear ?? Number(today.slice(0, 4))
-      const table = await buildAnnualTable(tenantId, year, { sort, includeArchived, settings })
+      const table = await buildAnnualTable(tenantId, year, { sort, includeArchived, settings, projectIds })
 
       if (totalsOnly) {
         res.status(200).json({ today, year: table.year, rocYear: table.rocYear, totals: table.totals })
@@ -80,7 +91,7 @@ projectsAnnualRouter.get(
       }
 
       // A2 的公司名：companies 的預設主體 → 租戶名稱。
-      const companyName = await defaultCompanyName(tenantId)
+      const companyName = scope?.companies.find((c) => c.id === scope.companyId)?.name ?? (await defaultCompanyName(tenantId))
       const buffer = await annualWorkbookBuffer(table, { companyName, today, layout })
       const filename = annualFilename(settings.codeFormat.prefix, table.rocYear)
       res
@@ -120,6 +131,7 @@ async function defaultCompanyName(tenantId: string): Promise<string> {
  * 'billed'｜'invoiced'，沒設就 'billed'）重算——預設從請款日起算，已請款未開票
  * 的錢也算得出逾期，這是本批要修的問題（舊行為只從開票日算，未開票者永遠不逾期）。
  * `?state=` 可再篩一段狀態；`all`（預設）＝不篩。
+ * `?companyId=`（後台公司切換）：再縮到那家公司承接的專案，看得到的範圍只會變小。
  */
 projectsAnnualRouter.get(
   "/projects/receivables",
@@ -148,13 +160,20 @@ projectsAnnualRouter.get(
         res.status(403).json({ error: "forbidden" })
         return
       }
-      const [tz, settings, projectIds, basis] = await Promise.all([
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
+      const [tz, settings, visibleIds, basis] = await Promise.all([
         getTenantTimezone(tenantId),
         loadP3Settings(tenantId),
         financeProjectIds(tenantId, self),
         loadOverdueBasis(tenantId),
       ])
       const today = todayKey(tz)
+      const ofCompany = company.scope ? await companyProjectIds(tenantId, company.scope) : null
+      const projectIds = !ofCompany ? visibleIds : visibleIds === null ? ofCompany : new Set([...visibleIds].filter((id) => ofCompany.has(id)))
       const built = await buildReceivables(tenantId, { projectIds, status, today, settings })
       let rows = built.map((r) => {
         // unreceived 一併傳入：部分入帳（有入帳日但未收足）的期別仍要算逾期、
@@ -183,7 +202,7 @@ projectsAnnualRouter.get(
         status,
         state,
         basis,
-        scope: projectIds === null ? "all" : "mine",
+        scope: visibleIds === null ? "all" : "mine",
         receivables: rows,
         summary: {
           count: rows.length,

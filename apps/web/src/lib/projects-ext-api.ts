@@ -1263,14 +1263,15 @@ export function getP3SettingsLite() {
  * 專案列表「下載 Excel」：與原「專案申請單總表」Excel 一模一樣（後端 layout=register：
  * 無請款進度%／收款進度%／狀態／期數、I:N 隱藏）。`year` 省略＝後端依租戶時區取今年。
  */
-export function downloadProjectRegisterXlsx(params: { year?: number | null; includeArchived?: boolean }) {
+export function downloadProjectRegisterXlsx(params: { year?: number | null; includeArchived?: boolean; companyId?: string | null; companyName?: string | null }) {
   const q = new URLSearchParams()
   if (params.year != null) q.set("year", String(params.year))
   if (params.includeArchived) q.set("includeArchived", "1")
   q.set("format", "xlsx")
   q.set("layout", "register")
+  if (params.companyId) q.set("companyId", params.companyId)
   const label = params.year != null ? `民國${params.year >= 1911 ? params.year - 1911 : params.year}` : "今年度"
-  return apiDownload(`/projects/annual?${q.toString()}`, `專案申請單總表_${label}.xlsx`)
+  return apiDownload(`/projects/annual?${q.toString()}`, `專案申請單總表_${label}${params.companyName ? `_${params.companyName}` : ""}.xlsx`)
 }
 
 /* -------------------------------------------------------------- 未收款 -- */
@@ -1342,9 +1343,10 @@ export interface ReceivablesResponse {
   summary: { count: number; unreceivedTotal: number; overdueCount: number }
 }
 
-export function getReceivables(status: "open" | "all" = "open", state: ReceivableState | "all" = "all") {
+export function getReceivables(status: "open" | "all" = "open", state: ReceivableState | "all" = "all", companyId?: string | null) {
   const q = new URLSearchParams({ status })
   if (state !== "all") q.set("state", state)
+  if (companyId) q.set("companyId", companyId)
   return apiFetch<ReceivablesResponse>(`/projects/receivables?${q.toString()}`)
 }
 

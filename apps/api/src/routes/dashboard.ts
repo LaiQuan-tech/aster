@@ -15,6 +15,7 @@ import { readTenantFeatures } from "../lib/tenant-features.js"
 import { requireGroupOverview, resolvePeriod } from "./group-overview.js"
 import { buildGroupMoney, buildGroupStatus } from "../services/group-status.js"
 import { buildCashflow } from "../services/cashflow.js"
+import { readCompanyScope, type CompanyScope } from "../services/company-scope.js"
 
 export const dashboardRouter = Router()
 
@@ -156,6 +157,12 @@ dashboardRouter.get(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      // 後台公司切換（選填 ?companyId=）：只縮小檢視範圍，權限不變；沒帶＝全集團。
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
       const today = todayKey(tz)
       // features 讀不到（欄位異常）→ 當作沒設定：會計退回預設範圍，HR 不受影響。
       const features = tenant.error ? null : ((tenant.data as { features?: unknown } | null)?.features ?? null)
@@ -176,6 +183,7 @@ dashboardRouter.get(
           today,
           selfEmpId: self.id,
           groupFinancials,
+          company: company.scope,
         }),
       ])
       // 法規檢查逾期提示（HR／平台管理員）：排程停擺時不能只靠排程自己通知。
@@ -190,9 +198,10 @@ dashboardRouter.get(
  * GET /dashboard/group-money?year=&month=[&pending=1] — 首頁已收／已匯出（帶 pending=1 再加待匯出）；換年月只重打這支。
  * GET /dashboard/group-status              — 首頁專案、出缺勤、最近一期發薪、最近款項（與期間無關）。
  * GET /dashboard/cashflow?year=&month=     — 款項往來：每筆收入與匯出。
+ * 三支都可帶 &companyId=（後台公司切換）：只算那家公司；不是本租戶的公司 → 400 invalid_company；沒帶＝全集團。
  * 都是唯讀，權限與 /group-overview 完全相同（在職 platform_admin，其他人 403）。口徑見 services/group-status.ts、cashflow.ts 檔頭。
  */
-function groupView<T>(build: (input: { tenantId: string; year: number; month: number | null; today: string; features: unknown; pending: boolean }) => Promise<T>) {
+function groupView<T>(build: (input: { tenantId: string; year: number; month: number | null; today: string; features: unknown; pending: boolean; scope: CompanyScope | null }) => Promise<T>) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
@@ -201,9 +210,14 @@ function groupView<T>(build: (input: { tenantId: string; year: number; month: nu
         res.status(400).json({ error: period.error })
         return
       }
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
       // features 讀不到 → 逾期起算日用預設（請款日），與 boss-summary 相同。
       const features = tenant.error ? null : ((tenant.data as { features?: unknown } | null)?.features ?? null)
-      res.status(200).json(await build({ tenantId, year: period.year, month: period.month, today: period.today, features, pending: req.query.pending === "1" }))
+      res.status(200).json(await build({ tenantId, year: period.year, month: period.month, today: period.today, features, pending: req.query.pending === "1", scope: company.scope }))
     } catch (err) {
       next(err)
     }

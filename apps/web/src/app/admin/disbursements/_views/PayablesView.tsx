@@ -5,6 +5,7 @@ import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, PrimaryButton } from "@/components/admin-ui";
 import { DISBURSEMENT_STATUS_LABELS, type Disbursement, type Payable } from "@/lib/disbursements-api";
+import { useOnCompanyChange } from "@/lib/company-scope";
 import { matchesKeyword } from "@/lib/billing-disbursement";
 
 export type PayableGroupView = { key: string; vendorId: string | null; vendorName: string; rows: Payable[] };
@@ -32,6 +33,7 @@ export default function PayablesView({
   onCreateFromGroup: (group: PayableGroupView, chosen: Payable[]) => void;
 }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  useOnCompanyChange(() => setSelected({}));
 
   const linkedByPayment = useMemo(() => {
     const m = new Map<string, Disbursement>();

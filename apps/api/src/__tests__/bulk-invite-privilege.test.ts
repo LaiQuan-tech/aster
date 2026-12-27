@@ -322,3 +322,18 @@ describe("單筆新增（singleCreate）：工號命中既有員工時姓名也�
     expect(rowOf(FREE_EMP).user_id).not.toBeNull()
   })
 })
+
+describe("companyId：新增的人帶所選公司；綁到既有列的人不改公司（後台公司切換）", () => {
+  const CO = "cccccccc-0000-4000-8000-00000000000a"
+  it("新列寫入 company_id；既有列維持原樣；沒帶＝照原本的預設", async () => {
+    fake.db.companies = [CO, "cccccccc-0000-4000-8000-00000000000b"].map((id, i) => ({ id, tenant_id: TENANT_ID, name: `測試公司${i}`, is_default: i === 0, is_active: true }))
+    const run = (csv: string, companyId?: string | null) => bulkInviteFromCsv({ tenantId: TENANT_ID, csv, dryRun: true, actorEmpId: HR, context: "test", companyId })
+    await run(csvOf("新人甲,new-a@example.test,N001,employee", "待開通員工,free@example.test,E100,employee"), CO)
+    await run(csvOf("新人乙,new-b@example.test,N002,employee"))
+    const byNo = (no: string) => fake.db.employees.find((r) => r.emp_no === no) as Row
+    expect(byNo("N001").company_id).toBe(CO)
+    expect(rowOf(FREE_EMP).company_id ?? null).toBeNull()
+    // 兩家公司：沒帶就不猜。
+    expect(byNo("N002").company_id ?? null).toBeNull()
+  })
+})

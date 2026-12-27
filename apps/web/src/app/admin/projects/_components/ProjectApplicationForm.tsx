@@ -93,6 +93,8 @@ interface ProjectApplicationFormProps {
   onCreateClient: (body: ClientInput) => Promise<Client>;
   /** 重新抓客戶名冊（客戶名稱格聚焦時呼叫：別的分頁剛新增的客戶才選得到）。 */
   onRefreshClients?: () => Promise<void>;
+  /** 後台左下角目前切在哪家公司；null／省略＝全集團（預設公司）。 */
+  scopeCompanyId?: string | null;
 }
 
 export function ProjectApplicationForm({
@@ -114,6 +116,7 @@ export function ProjectApplicationForm({
   onSubmit,
   onCreateClient,
   onRefreshClients,
+  scopeCompanyId,
 }: ProjectApplicationFormProps) {
   const [draft, setDraft] = useState<ProjectApplicationDraft>(() =>
     emptyProjectApplicationDraft(new Date().toLocaleDateString("sv-SE"), disciplines, roleShareDefaults),
@@ -158,7 +161,9 @@ export function ProjectApplicationForm({
   // 新專案只能選啟用的公司：已停用的不列（新表單沒有「原本已存」的公司要保留）。
   const selectableCompanies = companies.filter(isCompanyActive);
   // 草稿的 companyId 留空＝沒動過；顯示與送出都用 selectedCompanyId 解成預設公司，名冊晚到也不會卡空值。
-  const companyId = selectedCompanyId(draft.companyId, selectableCompanies);
+  // 後台左下角切在某家公司時，沒動過的預設就是那家（停用的不算）；送出的跟畫面上顯示的一樣。
+  const scopeCompany = scopeCompanyId && selectableCompanies.some((company) => company.id === scopeCompanyId) ? scopeCompanyId : "";
+  const companyId = selectedCompanyId(draft.companyId || scopeCompany, selectableCompanies);
   const companyChoices = companyOptions(selectableCompanies, null, { markDefault: true });
   const amounts = useMemo(() => projectApplicationAmounts(draft, vatRate), [draft, vatRate]);
   const schedule = useMemo(() => projectApplicationSchedule(draft), [draft]);
@@ -176,7 +181,7 @@ export function ProjectApplicationForm({
     setFormErrors(errors);
     if (errors.length > 0) return;
     // 承接公司：使用者沒選（或選的已不在名冊）＝送 null，由後端補租戶預設公司（同編輯頁）。
-    const chosenCompany = draft.companyId && selectableCompanies.some((company) => company.id === draft.companyId) ? draft.companyId : "";
+    const chosenCompany = draft.companyId && selectableCompanies.some((company) => company.id === draft.companyId) ? draft.companyId : draft.companyId ? "" : scopeCompany;
     await onSubmit(toAuthorizedCreateProjectBody({ ...draft, companyId: chosenCompany }, { canFinance, canBonus }));
   }
 

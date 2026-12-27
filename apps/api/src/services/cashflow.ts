@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { chunk, selectAllPages } from "../lib/select-all-pages.js"
 import { overdueBasisOf } from "./boss-summary.js"
+import { companyProjectIds, type CompanyScope } from "./company-scope.js"
 import {
   BILLING_COLS,
   companyResolver,
@@ -316,6 +317,8 @@ export async function buildCashflow(input: {
   month: number | null
   today: string
   features: unknown
+  /** 後台公司切換：只列這家公司的款項（公司口徑同 cashflowRows）。 */
+  scope?: CompanyScope | null
 }): Promise<Cashflow> {
   const { tenantId, year, month, today } = input
   const [data, open, receivables] = await Promise.all([
@@ -331,7 +334,7 @@ export async function buildCashflow(input: {
     { projectIds: [...allocations.map((a) => a.project_id), ...receivables.map((r) => r.projectId)], vendorIds: open.map((d) => d.vendor_id) },
     data,
   )
-  const all = cashflowRows({
+  const everything = cashflowRows({
     companies: data.companies,
     received: data.billings.filter((b) => monthOfDate(b.received_on, year) !== null),
     undatedReceived: data.undatedReceived,
@@ -343,6 +346,8 @@ export async function buildCashflow(input: {
     basis: overdueBasisOf(input.features),
     today,
   })
+  const scopeId = input.scope?.companyId
+  const all = scopeId ? everything.filter((r) => r.companyId === scopeId) : everything
   const inPeriod = (r: CashflowRow) => {
     if (r.date === null) return true
     const m = monthOfDate(r.date, year)
@@ -365,7 +370,8 @@ export async function buildCashflow(input: {
 }
 
 /** 首頁「最近款項」：不分年度，最近 `limit` 筆實際收到／匯出的錢（日期不晚於今天）。 */
-export async function buildRecentCashflow(tenantId: string, today: string, limit: number, roster: Promise<CompanyLite[]> = loadTenantCompanies(tenantId)): Promise<CashflowRow[]> {
+export async function buildRecentCashflow(tenantId: string, today: string, limit: number, roster: Promise<CompanyLite[]> = loadTenantCompanies(tenantId), scope: CompanyScope | null = null): Promise<CashflowRow[]> {
+  if (scope) return recentOfCompany(tenantId, today, limit, scope)
   const [companies, billingRes, disbursementRes] = await Promise.all([
     roster,
     supabaseAdmin.from("project_billings").select(BILLING_COLS).eq("tenant_id", tenantId).is("deleted_at", null)
@@ -377,8 +383,44 @@ export async function buildRecentCashflow(tenantId: string, today: string, limit
   ])
   if (billingRes.error) throw new Error(`recent cashflow billings: ${billingRes.error.message}`)
   if (disbursementRes.error) throw new Error(`recent cashflow disbursements: ${disbursementRes.error.message}`)
-  const received = (billingRes.data ?? []) as unknown as BillingInputRow[]
-  const disbursements = (disbursementRes.data ?? []) as unknown as DisbursementInputRow[]
+  return recentRows(tenantId, today, limit, companies, (billingRes.data ?? []) as unknown as BillingInputRow[], (disbursementRes.data ?? []) as unknown as DisbursementInputRow[])
+}
+
+/** 單一公司的最近款項：收入要看專案的公司才知道是誰的，所以由新到舊一頁一頁讀，湊滿 `limit` 筆才停。 */
+async function recentOfCompany(tenantId: string, today: string, limit: number, scope: CompanyScope): Promise<CashflowRow[]> {
+  const projectIds = await companyProjectIds(tenantId, scope)
+  const PAGE = 200
+  const newestReceived = async () => {
+    const hit: BillingInputRow[] = []
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabaseAdmin.from("project_billings").select(BILLING_COLS).eq("tenant_id", tenantId).is("deleted_at", null)
+        .not("received_on", "is", null).lte("received_on", today)
+        .order("received_on", { ascending: false }).order("id", { ascending: true }).range(from, from + PAGE - 1)
+      if (error) throw new Error(`recent cashflow billings: ${error.message}`)
+      const page = (data ?? []) as unknown as BillingInputRow[]
+      hit.push(...page.filter((b) => projectIds.has(b.project_id)))
+      if (hit.length >= limit || page.length < PAGE) return hit.slice(0, limit)
+    }
+  }
+  const [received, disbursementRes] = await Promise.all([
+    newestReceived(),
+    supabaseAdmin.from("disbursements").select(DISBURSEMENT_COLS).eq("tenant_id", tenantId).eq("status", "paid")
+      .eq("paying_company_id", scope.companyId).not("paid_on", "is", null).lte("paid_on", today)
+      .order("paid_on", { ascending: false }).order("id", { ascending: true }).limit(limit),
+  ])
+  if (disbursementRes.error) throw new Error(`recent cashflow disbursements: ${disbursementRes.error.message}`)
+  return recentRows(tenantId, today, limit, scope.companies, received, (disbursementRes.data ?? []) as unknown as DisbursementInputRow[], scope.companyId)
+}
+
+async function recentRows(
+  tenantId: string,
+  today: string,
+  limit: number,
+  companies: CompanyLite[],
+  received: BillingInputRow[],
+  disbursements: DisbursementInputRow[],
+  companyId?: string,
+): Promise<CashflowRow[]> {
   // 已經湊滿時，舊路徑只需要看比最後一筆更新的。
   const dates = [...received.map((b) => b.received_on), ...disbursements.map((d) => d.paid_on)].filter((d): d is string => !!d).sort().reverse()
   const [legacy, allocations] = await Promise.all([
@@ -389,5 +431,6 @@ export async function buildRecentCashflow(tenantId: string, today: string, limit
     projectIds: [...received.map((b) => b.project_id), ...allocations.map((a) => a.project_id), ...legacy.map((p) => p.project_id)],
     vendorIds: [...disbursements.map((d) => d.vendor_id), ...legacy.map((p) => p.vendor_id)],
   })
-  return cashflowRows({ companies, received, disbursements, legacy, allocations, ...names, today }).slice(0, limit)
+  const rows = cashflowRows({ companies, received, disbursements, legacy, allocations, ...names, today })
+  return (companyId ? rows.filter((r) => r.companyId === companyId) : rows).slice(0, limit)
 }

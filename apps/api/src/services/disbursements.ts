@@ -39,6 +39,8 @@ import { loadDisbursementNoFormat, nextDisbursementNo } from "./disbursement-no.
 import { recomputeBonusRunsBestEffort } from "./bonus-run-store.js"
 import { writeAuditLog, writeAuditLogStrict } from "./audit.js"
 import { firstNewlyPickedInactive } from "./company-lifecycle.js"
+import { inCompany, type CompanyScope } from "./company-scope.js"
+import { loadTenantCompanies } from "./project-company.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { isHrRole } from "../middleware/scope.js"
 import { composeAccountSnapshot, holderSegment, maskBankAccount, normalizeAccountNumber, splitAccountSnapshot, bankChangeBlocks, pendingBankChanges } from "./vendor-bank-change.js"
@@ -1498,7 +1500,7 @@ export const MANUAL_PAID_ALL_TIME_FROM = "1900-01-01"
  */
 export async function listManualPaidPayments(
   tenantId: string,
-  filters: { from?: string; to?: string; vendorId?: string; projectId?: string },
+  filters: { from?: string; to?: string; vendorId?: string; projectId?: string; companyId?: string },
 ): Promise<{ from: string; to: string; items: ManualPaidRow[] }> {
   const today = await tenantToday(tenantId)
   const to = filters.to ?? today
@@ -1510,11 +1512,14 @@ export async function listManualPaidPayments(
     (p) => p.paid_on !== null && !p.disbursement_id && p.paid_on! >= from && p.paid_on! <= to,
   )
   const companies = await loadCompanies(tenantId, paymentRows.map((p) => p.paying_company_id ?? "").filter(Boolean))
+  const mine = filters.companyId ? inCompany({ companyId: filters.companyId, companies: await loadTenantCompanies(tenantId) }) : null
   const items: ManualPaidRow[] = []
   for (const p of paymentRows) {
     const s = subById.get(p.subcontract_id)
     const project = s ? projectById.get(s.project_id) : undefined
     if (!s || !project) continue
+    // 公司口徑同集團總覽：期款的付款公司，沒填才看專案。
+    if (mine && !mine(p.paying_company_id || project.company_id)) continue
     items.push({
       subcontractPaymentId: p.id,
       subcontractId: s.id,
@@ -1542,7 +1547,7 @@ export async function listManualPaidPayments(
  * 老闆卡
  * ────────────────────────────────────────────────────────────────── */
 
-export async function buildSummary(tenantId: string, opts: { from?: string; to?: string }): Promise<DisbursementSummary> {
+export async function buildSummary(tenantId: string, opts: { from?: string; to?: string; /** 後台公司切換；省略＝全集團。 */ scope?: CompanyScope | null }): Promise<DisbursementSummary> {
   const today = await tenantToday(tenantId)
   const yearStart = `${today.slice(0, 4)}-01-01`
   const from = opts.from ?? yearStart
@@ -1559,7 +1564,8 @@ export async function buildSummary(tenantId: string, opts: { from?: string; to?:
     .lte("paid_on", hi)
     .limit(5000)
   if (error) throw new Error(`buildSummary: ${error.message}`)
-  const rows = (data ?? []) as unknown as DisbursementRow[]
+  const mine = opts.scope ? inCompany(opts.scope) : null
+  const rows = ((data ?? []) as unknown as DisbursementRow[]).filter((r) => !mine || mine(r.paying_company_id))
   const [serialized, payables] = await Promise.all([serializeMany(tenantId, rows), buildPayables(tenantId, {})])
   const inputs: SummaryDisbursementInput[] = serialized
     .filter((d) => d.paidOn !== null)
@@ -1580,7 +1586,8 @@ export async function buildSummary(tenantId: string, opts: { from?: string; to?:
         withheldAmount: a.withheldAmount,
       })),
     }))
-  return summarizeDisbursements(inputs, payables.payables, { from, to, today })
+  const unpaid = mine ? payables.payables.filter((p) => mine(p.payingCompanyId || p.projectCompanyId)) : payables.payables
+  return summarizeDisbursements(inputs, unpaid, { from, to, today })
 }
 
 /* ──────────────────────────────────────────────────────────────────

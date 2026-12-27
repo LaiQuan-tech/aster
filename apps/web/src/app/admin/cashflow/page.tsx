@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { canSeeGroupOverviewOf } from "@/lib/admin-nav";
 import { csvText } from "@/lib/approval-view";
 import { readOverviewParams, type HomePeriod, type Load } from "@/lib/boss-dashboard";
+import { setCompanyScope, useCompanyScope } from "@/lib/company-scope";
 import { currentYearTaipei } from "@/lib/current-month";
 import { useEssState } from "@/lib/ess-state";
 import {
@@ -36,7 +37,10 @@ function CashflowScreen() {
     return { year: year ?? thisYear, month };
   }, [search, thisYear]);
   const [keyword, setKeyword] = useState("");
-  const filters = useMemo<CashflowFilters>(() => ({ ...readCashflowFilters(search), keyword }), [search, keyword]);
+  // 公司跟著左下角的公司切換走，不寫進網址；舊連結帶 ?company= 時切到那家（名冊裡有才採用），再從網址拿掉。
+  const { companyId } = useCompanyScope();
+  const filters = useMemo<CashflowFilters>(() => ({ ...readCashflowFilters(search), companyId: companyId ?? "", keyword }), [search, companyId, keyword]);
+  const linkedCompany = useMemo(() => readCashflowFilters(search).companyId, [search]);
   const [state, setState] = useState<Load<Cashflow>>({ loading: true, error: null, data: null });
 
   // 網址不是這一頁自己改的（點了分頁、上一頁）→ 關鍵字一起清掉，畫面與網址才一致。
@@ -49,16 +53,29 @@ function CashflowScreen() {
 
   function update(p: HomePeriod, f: CashflowFilters) {
     setKeyword(f.keyword);
-    const next = cashflowSearch(p, f);
-    if (next === cashflowSearch(period, filters)) return;
+    if (f.companyId !== filters.companyId) setCompanyScope(f.companyId || null);
+    const next = cashflowSearch(p, { ...f, companyId: "" });
+    if (next === cashflowSearch(period, { ...filters, companyId: "" })) return;
     written.current = next;
     window.history.replaceState(null, "", `/admin/cashflow?${next}`);
   }
 
   useEffect(() => {
+    if (!linkedCompany) return;
+    setCompanyScope(linkedCompany);
+    const next = cashflowSearch(period, { ...readCashflowFilters(search), companyId: "" });
+    written.current = next;
+    window.history.replaceState(null, "", `/admin/cashflow?${next}`);
+  }, [linkedCompany, period, search]);
+
+  const loadedCompany = useRef(companyId);
+  useEffect(() => {
     let active = true;
-    setState((prev) => ({ loading: true, error: null, data: prev.data }));
-    getCashflow(period.year, period.month)
+    // 換公司：上一家的數字不留在畫面上。
+    const sameCompany = loadedCompany.current === companyId;
+    loadedCompany.current = companyId;
+    setState((prev) => ({ loading: true, error: null, data: sameCompany ? prev.data : null }));
+    getCashflow(period.year, period.month, companyId)
       .then((data) => {
         if (!active) return;
         for (const c of data.companies) seenNames.set(c.id, c.name);
@@ -69,13 +86,13 @@ function CashflowScreen() {
     return () => {
       active = false;
     };
-  }, [period.year, period.month]);
+  }, [period.year, period.month, companyId]);
 
   function exportCsv(rows: CashflowRow[]) {
     const url = URL.createObjectURL(new Blob([csvText(cashflowCsvMatrix(rows))], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `款項往來-${period.year}${period.month === null ? "" : `-${String(period.month).padStart(2, "0")}`}.csv`;
+    a.download = `款項往來-${period.year}${period.month === null ? "" : `-${String(period.month).padStart(2, "0")}`}${companyId ? `-${seenNames.get(companyId) ?? "單一公司"}` : ""}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

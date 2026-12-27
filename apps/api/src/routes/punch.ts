@@ -32,6 +32,7 @@ import {
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
 import { early } from "../lib/parallel.js"
+import { companyEmployeeIds, readCompanyScope } from "../services/company-scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
 import { loadRuleConfigFor } from "../services/payroll-inputs.js"
 import { worklogNotificationsEnabled, worklogOutWorkDate, worklogPromptsForPunch } from "../services/worklog-status.js"
@@ -78,6 +79,8 @@ const punchSchema = z.object({
 const querySchema = z.object({
   employeeId: z.string().uuid().optional(),
   deptId: z.string().uuid().optional(),
+  /** 後台公司切換：只看這家公司的人（只有 HR 看全公司時有作用；mine／一般員工一律只看自己）。 */
+  companyId: z.string().optional(),
   type: z.enum(["in", "out", "break_in", "break_out", "outing_in", "outing_out"]).optional(),
   source: z.enum(["gps", "web", "line", "manual"]).optional(),
   from: z.string().regex(dateRe).optional(),
@@ -788,7 +791,7 @@ punchRouter.get(
       res.status(400).json({ error: "invalid_query", details: parsed.error.flatten() })
       return
     }
-    const { employeeId, deptId, type, source, from, to, order, mine } = parsed.data
+    const { employeeId, deptId, companyId, type, source, from, to, order, mine } = parsed.data
 
     try {
       const self = await resolveSelf(tenantId, userId)
@@ -820,6 +823,15 @@ punchRouter.get(
           }
           const ids = (deptEmployees ?? []).map((employee) => employee.id as string)
           query = ids.length > 0 ? query.in("employee_id", ids) : query.eq("employee_id", "00000000-0000-0000-0000-000000000000")
+        }
+        const company = await readCompanyScope(tenantId, companyId)
+        if (!company.ok) {
+          res.status(400).json({ error: "invalid_company" })
+          return
+        }
+        if (company.scope) {
+          const staff = await companyEmployeeIds(tenantId, company.scope.companyId)
+          query = query.in("employee_id", staff.size > 0 ? [...staff] : ["00000000-0000-0000-0000-000000000000"])
         }
       } else {
         // Non-HR: always pinned to self. No employee row → impossible filter →

@@ -93,6 +93,8 @@ export interface PunchOverview {
 export const MAX_RANGE_DAYS = 31;
 
 export interface OverviewFilter {
+  /** 後台公司切換；省略＝全集團。 */
+  companyId?: string;
   deptId?: string;
   employeeId?: string;
 }
@@ -105,11 +107,11 @@ function query(params: Record<string, string | undefined>): string {
 }
 
 export function punchOverviewPath(range: { date?: string; from?: string; to?: string }, filter: OverviewFilter = {}): string {
-  return `/attendance/punch-overview${query({ ...range, deptId: filter.deptId, employeeId: filter.employeeId })}`;
+  return `/attendance/punch-overview${query({ ...range, companyId: filter.companyId, deptId: filter.deptId, employeeId: filter.employeeId })}`;
 }
 
 export function punchWeekExportPath(from: string, to: string, filter: OverviewFilter = {}): string {
-  return `/attendance/punch-overview/export.xlsx${query({ from, to, deptId: filter.deptId, employeeId: filter.employeeId })}`;
+  return `/attendance/punch-overview/export.xlsx${query({ from, to, companyId: filter.companyId, deptId: filter.deptId, employeeId: filter.employeeId })}`;
 }
 
 export function getPunchOverview(range: { date?: string; from?: string; to?: string }, filter: OverviewFilter = {}) {

@@ -6,7 +6,8 @@ import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card, Empty, ErrorText, Segmented, inputCls } from "@/components/admin-ui";
 import { listVendors, type Vendor } from "@/lib/company-api";
-import { defaultActiveCompanyId } from "@/lib/company-options";
+import { defaultActiveCompanyId, isCompanyActive } from "@/lib/company-options";
+import { belongsToCompany, currentCompanyId, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { suggestPayingCompany, suggestReceiptIssuer, summarizeManualPaid, type ManualPaidTotals } from "@/lib/disbursement-autofill";
 import { getReceivables, listCompanies, type Company, type ReceivablesResponse } from "@/lib/projects-ext-api";
 import { listProjects } from "@/lib/projects-api";
@@ -93,20 +94,28 @@ function BillingDisbursementsPage() {
   const [acceptanceBlocked, setAcceptanceBlocked] = useState(false);
   const [isHr, setIsHr] = useState(false);
 
+  // 後台公司切換：請款看專案的公司，放款看付款公司（期款沒填付款公司才看專案）。統計、清單與匯出同一個範圍。
+  const company = useCompanyScope();
+  const { companyId } = company;
+  const baseSeq = useRef(0);
   const loadBase = useCallback(async () => {
+    void companyId; // 換公司就重抓
+    const scopeId = currentCompanyId();
+    const seq = ++baseSeq.current;
     setLoading(true);
     setError(null);
     try {
-      const manualP = listManualPaidPayments().catch(() => null);
+      const manualP = listManualPaidPayments({ companyId: scopeId ?? undefined }).catch(() => null);
       const [s, v, c, p, pay, list, rec] = await Promise.all([
-        getDisbursementSummary(),
+        getDisbursementSummary({ companyId: scopeId ?? undefined }),
         listVendors(undefined, { bankVerified: true }),
         listCompanies(),
         listProjects(),
         getPayables(),
         listDisbursements(),
-        getReceivables("open"),
+        getReceivables("open", "all", scopeId),
       ]);
+      if (seq !== baseSeq.current) return;
       setSummary(s);
       setVendors(v.vendors);
       setCompanies(c.companies);
@@ -117,13 +126,23 @@ function BillingDisbursementsPage() {
       setDisbursements(list.disbursements);
       setOpenReceivables(rec);
       setAllReceivables(null);
-      void manualP.then((manual) => setManualPaid(manual ? summarizeManualPaid(manual.items, pay.today) : null));
+      void manualP.then((manual) => seq === baseSeq.current && setManualPaid(manual ? summarizeManualPaid(manual.items, pay.today) : null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === baseSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
-      setLoading(false);
+      if (seq === baseSeq.current) setLoading(false);
     }
-  }, []);
+  }, [companyId]);
+
+  // 換公司：上一家的數字先清掉，填到一半的放款單收起來，免得存到看錯公司的單。
+  useOnCompanyChange(() => {
+    setSummary(null);
+    setManualPaid(null);
+    setOpenReceivables(null);
+    setAllReceivables(null);
+    setFormOpen(false);
+    setFormInitial(undefined);
+  });
 
   useEffect(() => {
     void loadBase();
@@ -132,10 +151,17 @@ function BillingDisbursementsPage() {
   // 「全部」模式才另抓已收完的請款期別（只抓一次，重新整理時清掉）。
   useEffect(() => {
     if (scope !== "all" || allReceivables) return;
-    void getReceivables("all")
-      .then(setAllReceivables)
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
-  }, [scope, allReceivables]);
+    let active = true;
+    void getReceivables("all", "all", companyId)
+      .then((res) => active && setAllReceivables(res))
+      .catch((err) => active && setError(err instanceof Error ? err.message : "載入失敗"));
+    return () => {
+      active = false;
+    };
+  }, [scope, allReceivables, companyId]);
+
+  const payableInScope = useCallback((p: Payable) => belongsToCompany(company, p.payingCompanyId || p.projectCompanyId), [company]);
+  const shownPayables = useMemo(() => payables.filter(payableInScope), [payables, payableInScope]);
 
   useEffect(() => {
     void (async () => {
@@ -158,26 +184,34 @@ function BillingDisbursementsPage() {
   );
 
   const ledgerReceivables = scope === "all" ? allReceivables : openReceivables;
-  const ledger = useMemo(
-    () =>
-      buildLedger({
-        receivables: ledgerReceivables?.receivables ?? [],
-        payables,
-        disbursements,
-        acceptanceTracked,
-        includePaid: scope === "all",
-      }),
-    [ledgerReceivables, payables, disbursements, acceptanceTracked, scope],
-  );
+  const ledger = useMemo(() => {
+    const payableById = new Map(payables.map((p) => [p.subcontractPaymentId, p]));
+    const payingCompany = new Map(disbursements.map((d) => [d.id, d.payingCompanyId]));
+    return buildLedger({
+      receivables: ledgerReceivables?.receivables ?? [],
+      payables,
+      disbursements,
+      acceptanceTracked,
+      includePaid: scope === "all",
+      // 已開放款單的看付款公司，還沒開的看期款；期款與放款單仍用全部資料互相對照，狀態才不會判錯。
+      vendorRowFilter: company.companyId
+        ? (row) => {
+            if (row.disbursement) return belongsToCompany(company, payingCompany.get(row.disbursement.id));
+            const p = row.subcontractPaymentId ? payableById.get(row.subcontractPaymentId) : undefined;
+            return !!p && payableInScope(p);
+          }
+        : undefined,
+    });
+  }, [ledgerReceivables, payables, disbursements, acceptanceTracked, scope, company, payableInScope]);
 
-  /** 可放款＝全租戶「已核准、期款都已驗收」的放款單（不受關鍵字影響）。 */
+  /** 可放款＝目前公司（或全集團）「已核准、期款都已驗收」的放款單（不受關鍵字影響）。 */
   const readyToPay = useMemo(() => {
     const ids = new Map<string, number>();
-    for (const p of buildLedger({ receivables: [], payables, disbursements: activeDisbursements, acceptanceTracked, includePaid: false })) {
+    for (const p of buildLedger({ receivables: [], payables, disbursements: activeDisbursements.filter((d) => belongsToCompany(company, d.payingCompanyId)), acceptanceTracked, includePaid: false })) {
       for (const v of p.vendorRows) if (v.state === "ready_to_pay" && v.disbursement) ids.set(v.disbursement.id, v.disbursement.amount);
     }
     return { count: ids.size, total: [...ids.values()].reduce((s, n) => s + n, 0) };
-  }, [payables, activeDisbursements, acceptanceTracked]);
+  }, [payables, activeDisbursements, acceptanceTracked, company]);
 
   const reloadAll = useCallback(async () => {
     setReloadKey((k) => k + 1);
@@ -231,7 +265,8 @@ function BillingDisbursementsPage() {
   }, [formOpen]);
 
   function openCreateBlank() {
-    setFormInitial({ payeeKind: "vendor", payingCompanyId: defaultActiveCompanyId(companies) || null, status: "draft", allocations: [] });
+    const inScope = companies.find((c) => c.id === companyId && isCompanyActive(c))?.id;
+    setFormInitial({ payeeKind: "vendor", payingCompanyId: inScope ?? (defaultActiveCompanyId(companies) || null), status: "draft", allocations: [] });
     setSaveError(null);
     setAcceptanceBlocked(false);
     setFormOpen(true);
@@ -321,7 +356,7 @@ function BillingDisbursementsPage() {
       {view === "receivables" && <ReceivablesView q={q} />}
       {view === "payables" && (
         <PayablesView
-          payables={payables}
+          payables={shownPayables}
           activeDisbursements={activeDisbursements}
           acceptanceTracked={acceptanceTracked}
           loading={loading}

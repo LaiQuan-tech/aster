@@ -73,7 +73,7 @@ export interface BossSummary {
   lawWatchNotice?: string | null;
 }
 
-/** 首頁要的數字一次回傳（finance 層可打，依角色裁切）。 */
-export function getBossSummary(): Promise<BossSummary> {
-  return apiFetch<BossSummary>("/dashboard/boss-summary");
+/** 首頁要的數字一次回傳（finance 層可打，依角色裁切）。`companyId`＝只看那家公司，省略＝全集團。 */
+export function getBossSummary(companyId?: string | null): Promise<BossSummary> {
+  return apiFetch<BossSummary>(`/dashboard/boss-summary${companyId ? `?companyId=${companyId}` : ""}`);
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -25,6 +25,7 @@ import { buildRemittanceText, copyText } from "@/lib/remittance";
 import { visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { setCompanyScope, useCompanyScope } from "@/lib/company-scope";
 import { appliedFilters } from "@/lib/filter-panel";
 
 /** 分攤專案（去重、頓號串）；沒有分攤回空字串（格子留白）。 */
@@ -70,7 +71,9 @@ export default function RecordsView({
   const [fTo, setFTo] = useState("");
   const [fVendorId, setFVendorId] = useState("");
   const [fProjectId, setFProjectId] = useState("");
-  const [fCompanyId, setFCompanyId] = useState("");
+  // 付款公司跟左下角的公司切換是同一個篩選。
+  const fCompanyId = useCompanyScope().companyId ?? "";
+  const setFCompanyId = (id: string) => setCompanyScope(id || null);
   const [fStatus, setFStatus] = useState<DisbursementStatus | "">("");
   const [fQ, setFQ] = useState("");
 
@@ -79,7 +82,10 @@ export default function RecordsView({
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [submitMsg, setSubmitMsg] = useState<string | null>(null);
 
+  /** 換公司／篩選很快時，慢回來的舊回應不能蓋掉新的。 */
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++reqSeq.current;
     void reloadKey; // 外部要求重抓（建單／批次放款之後）：值變了 load 就會換新、effect 重跑
     setLoading(true);
     setError(null);
@@ -94,15 +100,15 @@ export default function RecordsView({
     try {
       if (showManualPaid) {
         const r = await listManualPaidPayments(filters);
-        setManualPaid(r.items);
+        if (seq === reqSeq.current) setManualPaid(r.items);
       } else {
         const r = await listDisbursements({ ...filters, status: fStatus || undefined });
-        setRecords(r.disbursements);
+        if (seq === reqSeq.current) setRecords(r.disbursements);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === reqSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
   }, [showManualPaid, fFrom, fTo, fVendorId, fProjectId, fCompanyId, fStatus, fQ, reloadKey]);
 
@@ -170,18 +176,16 @@ export default function RecordsView({
       ["迄", fTo],
       ["廠商", fVendorId ? (vendor ? vendorOptionLabel(vendor) : "已選") : ""],
       ["專案", fProjectId ? (project ? `${project.code ? `${project.code} ` : ""}${project.name}` : "已選") : ""],
-      ["付款公司", fCompanyId ? (companies.find((c) => c.id === fCompanyId)?.name ?? "已選") : ""],
       ["狀態", !showManualPaid && fStatus ? DISBURSEMENT_STATUS_LABELS[fStatus] : ""],
       ["關鍵字", fQ],
     ]);
-  }, [companies, fCompanyId, fFrom, fProjectId, fQ, fStatus, fTo, fVendorId, projects, showManualPaid, vendors]);
+  }, [fFrom, fProjectId, fQ, fStatus, fTo, fVendorId, projects, showManualPaid, vendors]);
 
   function clearFilters() {
     setFFrom("");
     setFTo("");
     setFVendorId("");
     setFProjectId("");
-    setFCompanyId("");
     setFStatus("");
     setFQ("");
   }
@@ -216,7 +220,7 @@ export default function RecordsView({
           <div>
             <label className={labelCls}>付款公司</label>
             <select className={inputCls} value={fCompanyId} onChange={(e) => setFCompanyId(e.target.value)}>
-              <option value="">全部</option>
+              <option value="">全集團</option>
               {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>

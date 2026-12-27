@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { apiDownload } from "@/lib/api-client";
 import { sheet } from "@/lib/sheet-styles";
@@ -40,19 +40,24 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
   const [downloading, setDownloading] = useState(false);
   const invalid = rangeError(from, to);
 
+  /** 只採用最後一次請求的回應：換公司／換週很快時舊回應不會蓋掉新的。 */
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
     if (rangeError(from, to)) return;
+    const seq = ++reqSeq.current;
     setLoading(true);
     try {
-      setData(await getPunchOverview({ from, to }, filter));
+      const res = await getPunchOverview({ from, to }, filter);
+      if (seq !== reqSeq.current) return;
+      setData(res);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === reqSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, filter.deptId, filter.employeeId]);
+  }, [from, to, filter.companyId, filter.deptId, filter.employeeId]);
 
   useEffect(() => {
     void load();
