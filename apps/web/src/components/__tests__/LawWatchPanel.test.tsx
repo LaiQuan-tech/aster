@@ -64,13 +64,25 @@ describe("LawWatchContent", () => {
     for (const text of ["檢查方式", "待處理變動（1）", "測試變動摘要", "查詢紀錄", "監測來源", "測試法規來源", "最近處理紀錄", "已處理的測試變動"]) expect(html, text).toContain(text);
   });
 
-  it("唯讀與否只差按鈕與那一句提示：其餘 HTML 完全相同", () => {
+  it("唯讀與否只差按鈕、那一句提示、以及提到按「立即檢查」的句子：其餘 HTML 完全相同", () => {
     const strip = (html: string) => html.replace(/<button[^>]*>.*?<\/button>/g, "").replace(/<p class="text-gray-500">這裡只供查看。[^<]*<\/p>/, "");
     const a = strip(render(view(), false));
     const b = strip(render(view(), true));
     // 按鈕外層的空容器（Card 的 action 區、ChangeRow 的按鈕）拿掉後比較文字內容
     const text = (html: string) => html.replace(/<[^>]+>/g, "");
-    expect(text(b)).toBe(text(a));
+    expect(text(a)).toContain("月中想知道最新狀況，平台管理員可按「立即檢查」。排程每天早上");
+    expect(text(b)).toContain("月中想知道最新狀況，平台管理員可到「設定 → 法規更新」重新檢查。排程每天早上");
+    expect(text(b).replace("平台管理員可到「設定 → 法規更新」重新檢查。", "平台管理員可按「立即檢查」。")).toBe(text(a));
+  });
+
+  it("唯讀時畫面上沒有叫人按「立即檢查」的句子（那顆按鈕不在這裡）；非唯讀文字不變", () => {
+    const awaiting = view();
+    awaiting.sources = [{ ...awaiting.sources[0]!, awaitedYear: 2027 }];
+    const normal = render(awaiting, false);
+    const readOnly = render(awaiting, true);
+    expect(normal).toContain("之後可能已經公布，請按「立即檢查」或到官網確認。");
+    expect(readOnly).toContain("之後可能已經公布，請到「設定 → 法規更新」重新檢查，或到官網確認。");
+    expect(readOnly).not.toContain("按「立即檢查」");
   });
 
   it("載入前：兩種模式都先顯示載入中（不打 API 就不會有按鈕）", () => {
