@@ -8,11 +8,15 @@ import {
   applyOvertimeForm,
   applyPensionForm,
   buildTieredRule,
+  changesByOthers,
+  divisorChangeWarning,
+  editedKeys,
   hydrateAnnualLeaveForm,
   hydrateOvertimeForm,
   hydratePensionForm,
   loadCard,
   refreshCard,
+  tierTableProblem,
   type AnnualLeaveForm,
   type FormCard,
   type OvertimeParamsForm,
@@ -275,6 +279,66 @@ describe("合理上限與必填日期", () => {
     const al = hydrateAnnualLeaveForm(c);
     expect(() => applyAnnualLeaveForm(c, card(al, { maxDays: BAD_NUMBER }))).toThrow("加給上限");
     expect(() => applyPensionForm(c, card(hydratePensionForm(c), { employerRatePct: BAD_NUMBER }))).toThrow("數字");
+  });
+});
+
+describe("晚餐重新啟用、時薪除數、倍率表警告", () => {
+  const withMeal = (mealBreak: unknown) => base({ rules: STATUTORY_OVERTIME_RULES, mealBreak }) as RuleConfig;
+  it("畫面上重新啟用（自動扣）：要套用的那版是「有勾才扣」，仍照畫面存成自動扣", () => {
+    const later = withMeal({ mode: "opt_in", afterMinutes: 0, deductMinutes: 60 });
+    const screen = hydrateOvertimeForm(withMeal(null));
+    const next = applyOvertimeForm(later, card(screen, { mealBreakEnabled: true, mealDeductMinutes: "45" }));
+    expect(next.overtime.mealBreak).toEqual({ mode: "auto", afterMinutes: 180, deductMinutes: 45 });
+    expect(applyOvertimeForm(later, card(screen, { mealBreakEnabled: true })).overtime.mealBreak).toEqual({ mode: "auto", afterMinutes: 180, deductMinutes: 30 });
+    // 要套用的那版已經一模一樣：不寫。
+    const already = withMeal({ mode: "auto" });
+    expect(applyOvertimeForm(already, card(screen, { mealBreakEnabled: true }))).toEqual(already);
+  });
+  it("時薪除數超過原值 ±50% 才問；沒設定＝240", () => {
+    const d = (hourlyWageDivisor?: number) => ({ ...base({}), payroll: { method: "monthly", dailyRegularHours: 8, ...(hourlyWageDivisor && { hourlyWageDivisor }) } }) as RuleConfig;
+    expect(divisorChangeWarning(d(), d(24))).toContain("從 240 改成 24");
+    expect(divisorChangeWarning(d(24), d())).toContain("從 24 改成 240");
+    for (const to of [120, 174, 360]) expect(divisorChangeWarning(d(), d(to)), String(to)).toBeNull();
+    for (const to of [119, 361]) expect(divisorChangeWarning(d(), d(to)), String(to)).not.toBeNull();
+  });
+  it("倍率表有缺口、最後一段有上限 → 警告；正常或沒設定 → 沒有", () => {
+    const t = (uptoHours: string, multiplier: string) => ({ uptoHours, multiplier });
+    expect(tierTableProblem([t("2", "1.34"), t("8", "1.67")], "平日")).toContain("超過 8 小時");
+    expect(tierTableProblem([t("", "1.34"), t("", "2")], "平日")).toContain("第 1 段要填上限");
+    expect(tierTableProblem([t("2", "1.34"), t("", "1.67"), t("", "")], "平日")).toBeNull();
+    expect(tierTableProblem([t("", ""), t("", "")], "平日")).toBeNull();
+  });
+});
+
+describe("重新載入：別人也改過同一欄", () => {
+  const c = (unitMinutes: number, mealBreak: unknown = { mode: "auto", afterMinutes: 180, deductMinutes: 30 }) =>
+    base({ rules: STATUTORY_OVERTIME_RULES, rounding: { unitMinutes, mode: "floor", minimumMinutes: 30 }, mealBreak }) as RuleConfig;
+  const v = (version: number, effectiveFrom: string, config: RuleConfig): RuleConfigVersionFull => ({ version, effectiveFrom, createdAt: null, active: false, isDefault: false, configValid: true, config });
+
+  it("別人改的是下個月：目前生效的值沒變，也抓得到；改回原值仍算我的決定", () => {
+    const before = [v(1, "2020-01-01", c(30))];
+    const after = [v(2, "2027-01-01", c(60)), ...before];
+    const others = changesByOthers(before, after, new Set(), hydrateOvertimeForm);
+    expect(others).toEqual([{ key: "unitMinutes", value: "60", month: "2027-01" }]);
+    expect(changesByOthers(before, after, new Set([2]), hydrateOvertimeForm)).toEqual([]);
+    const mine = refreshCard(card(hydrateOvertimeForm(c(30)), { unitMinutes: "45" }), hydrateOvertimeForm(c(30)), undefined, others.map((o) => o.key));
+    const back = { ...mine, form: { ...mine.form, unitMinutes: "30" } };
+    expect(editedKeys(back)).toEqual(["unitMinutes"]);
+    expect(applyOvertimeForm(c(60), back).overtime.rounding?.unitMinutes).toBe(30);
+  });
+  it("別人改了晚餐扣除方式、我改了扣除分鐘：保留舊方式，存檔擋下", () => {
+    const theirs = c(30, { mode: "opt_in", afterMinutes: 0, deductMinutes: 60 });
+    const mine = refreshCard(card(hydrateOvertimeForm(c(30)), { mealDeductMinutes: "45" }), hydrateOvertimeForm(theirs));
+    expect(mine.form.mealMode).toBe("auto");
+    expect(() => applyOvertimeForm(theirs, mine)).toThrow(/晚餐扣除方式.*不一樣/);
+  });
+  it("倍率表兩人都改：就算我改回原樣也擋下", () => {
+    const start = hydrateOvertimeForm(c(30));
+    const theirs = c(30);
+    theirs.overtime.rules = theirs.overtime.rules.map((r) => (r.when === "weekday_ot" ? { ...r, tiers: three } : r));
+    const mine = refreshCard(card(start, { weekdayTiers: [{ uptoHours: "", multiplier: "9" }] }), hydrateOvertimeForm(theirs));
+    expect(() => applyOvertimeForm(theirs, mine)).toThrow(/平日加班倍率.*不一樣/);
+    expect(() => applyOvertimeForm(theirs, { ...mine, form: { ...mine.form, weekdayTiers: start.weekdayTiers } })).toThrow(/平日加班倍率.*不一樣/);
   });
 });
 
