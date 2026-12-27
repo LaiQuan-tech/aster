@@ -160,6 +160,9 @@ const SPECIFIC: Record<string, string> = {
   "POST /disbursements/:id/reject": "駁回放款單",
   "GET /payslips": "薪資單；query: period(YYYY-MM), employeeId, scope=mine",
   "GET /payroll-periods/:period/checklist": "發薪前檢查清單",
+  "GET /payroll-periods/:period/run-check": "執行薪資前檢查：會被略過的人與原因、需重跑的草稿",
+  "POST /payroll/run":
+    "執行薪資；body: period, employeeId（選填）。整批執行時有未說明異常或超額另計衝突的人會略過、不產生也不更新薪資單，請看 skippedDetails 的 reason 並告知使用者；只指定一個人時有問題回 409。",
   "GET /my/bonus-approvals": "輪到我簽的獎金批次",
   "GET /dashboard/boss-summary": "老闆摘要（財務層以上）",
   "GET /audit-logs": "稽核紀錄（HR）",

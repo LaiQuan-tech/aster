@@ -8,7 +8,7 @@
  *
  * 每項回 `done／total`（完成數／應完成數）與未完成清單（誰、哪張；最多 CHECKLIST_LIST_LIMIT 筆，
  * `pendingCount` 是真實總數）。另外附 `warnings`（**不擋**，只提醒）：還有待簽核的申請單碰到這個月——
- * 鎖定後在重新開放前無法核准、駁回或撤回。
+ * 鎖定後在重新開放前無法核准、駁回或撤回；以及在職但沒有薪資設定的人（薪資作業算不到他們）。
  *
  * 判定本身全是純函式（summarise*，有單元測試）；evaluatePeriodChecklist 只負責把資料撈齊再餵進去。
  * 鎖定／解鎖流程在 services/backup-snapshot.ts（closePeriod／reopenPeriod）。
@@ -21,6 +21,7 @@ import { columnsExist, isMissingTableError, warnSchemaGapOnce } from "../lib/sch
 import { loadDailyRegularHours } from "./daily-regular-hours.js"
 import { staleDraftPayslipsSafe } from "./fixed-allowances.js"
 import { shiftPeriod } from "./period-lock.js"
+import { SALARY_STRUCTURE_ISSUE_LABELS, salaryStructureIssue } from "./salary-completeness.js"
 
 export type ChecklistKey = "sheets" | "leave_settlement" | "expense_settlement" | "payslips"
 
@@ -60,9 +61,11 @@ export interface ChecklistItem {
 }
 
 export interface ChecklistWarning {
-  code: "pending_requests"
+  code: "pending_requests" | "salary_missing"
   count: number
   message: string
+  /** 只有 salary_missing 帶：是哪些人（畫面連到該員薪資設定）。 */
+  employees?: Array<{ employeeId: string; employeeName: string }>
 }
 
 export interface PeriodChecklist {
@@ -346,6 +349,48 @@ export function pendingRequestsWarning(count: number): ChecklistWarning | null {
   }
 }
 
+/** 在職但薪資算不出來的人：none＝沒有薪資設定；incomplete＝有設定但該填的薪資是 0 或空的（見 label）。 */
+export interface SalaryGap {
+  employeeId: string
+  kind: "none" | "incomplete"
+  label: string
+}
+
+export interface SalaryLite {
+  employee_id: string
+  method: string | null
+  base_salary: string | number | null
+  daily_wage: string | number | null
+  hourly_wage: string | number | null
+}
+
+/** 該月在職的人裡，誰沒有薪資設定、誰的設定沒填完整（判準同薪資存檔檢查 services/salary-completeness.ts）。純函式。 */
+export function collectSalaryGaps(employed: readonly EmployeeLite[], salaries: readonly SalaryLite[]): SalaryGap[] {
+  const byEmp = new Map(salaries.map((s) => [s.employee_id, s]))
+  const out: SalaryGap[] = []
+  for (const e of employed) {
+    const s = byEmp.get(e.id)
+    if (!s) {
+      out.push({ employeeId: e.id, kind: "none", label: "還沒有薪資設定" })
+      continue
+    }
+    const issue = salaryStructureIssue({ method: s.method, baseSalary: s.base_salary, dailyWage: s.daily_wage, hourlyWage: s.hourly_wage })
+    if (issue) out.push({ employeeId: e.id, kind: "incomplete", label: SALARY_STRUCTURE_ISSUE_LABELS[issue] })
+  }
+  return out
+}
+
+/** 鎖定檢查的提醒（不擋）。純函式。 */
+export function salaryMissingWarning(gaps: readonly SalaryGap[], names: ReadonlyMap<string, string>): ChecklistWarning | null {
+  if (gaps.length === 0) return null
+  return {
+    code: "salary_missing",
+    count: gaps.length,
+    message: `有 ${gaps.length} 位在職員工沒有薪資設定或薪資沒填，這個月可能不會有正確的薪資單；要發薪請先補上再執行薪資。`,
+    employees: gaps.map((g) => ({ employeeId: g.employeeId, employeeName: nameOf(names, g.employeeId) })),
+  }
+}
+
 /** 四項全過才算 ready。純函式。 */
 export function buildChecklist(period: string, items: ChecklistItem[], warnings: ChecklistWarning[]): PeriodChecklist {
   return { period, ready: items.length === 4 && items.every((i) => i.passed), items, warnings }
@@ -469,6 +514,8 @@ export interface PeriodChecklistData {
   leaveTypeNames: Map<string, string>
   claims: ClaimLite[]
   withSalary: Set<string>
+  /** 在職但沒有薪資設定、或設定沒填完整的人（提醒，不擋鎖定）。 */
+  salaryGaps: SalaryGap[]
   payslips: PayslipLite[]
   /** 碰到這個月的待簽核申請（排除公務車預約）。 */
   pendingRequests: PendingRequestLite[]
@@ -509,7 +556,7 @@ export async function loadPeriodChecklistData(tenantId: string, period: string):
       .gt("end_at", rangeStart),
     supabaseAdmin.from("leave_types").select("id, name").eq("tenant_id", tenantId),
     supabaseAdmin.from("expense_claims").select("id, employee_id, status, amount").eq("tenant_id", tenantId).eq("period", period),
-    supabaseAdmin.from("salary_structures").select("employee_id").eq("tenant_id", tenantId),
+    supabaseAdmin.from("salary_structures").select("employee_id, method, base_salary, daily_wage, hourly_wage").eq("tenant_id", tenantId),
     supabaseAdmin.from("payslips").select("id, employee_id, status").eq("tenant_id", tenantId).eq("period", period),
     supabaseAdmin
       .from("leave_requests")
@@ -523,6 +570,7 @@ export async function loadPeriodChecklistData(tenantId: string, period: string):
       .gt("end_at", rangeStart),
   ])
 
+  const salaries = rowsOrThrow<SalaryLite>("salary_structures", salaryRes)
   return {
     tz,
     hoursPerDay,
@@ -533,7 +581,8 @@ export async function loadPeriodChecklistData(tenantId: string, period: string):
     leaves: rowsOrThrow<LeaveLite>("leave_requests", leaveRes),
     leaveTypeNames: new Map(rowsOrThrow<{ id: string; name: string }>("leave_types", leaveTypeRes).map((t) => [t.id, t.name])),
     claims: rowsOrThrow<ClaimLite>("expense_claims", claimRes),
-    withSalary: new Set(rowsOrThrow<{ employee_id: string }>("salary_structures", salaryRes).map((r) => r.employee_id)),
+    withSalary: new Set(salaries.map((r) => r.employee_id)),
+    salaryGaps: collectSalaryGaps(employed, salaries),
     payslips: rowsOrThrow<PayslipLite>("payslips", slipRes),
     pendingRequests: rowsOrThrow<PendingRequestLite>("leave_requests (pending)", pendingRes),
   }
@@ -552,8 +601,8 @@ export function collectChecklist(d: PeriodChecklistData): Array<{ key: Checklist
 /** 資料 → 檢查清單（純函式）。 */
 export function checklistFromData(period: string, d: PeriodChecklistData): PeriodChecklist {
   const items = collectChecklist(d).map((c) => finishItem(c.key, c.total, c.done, c.pending))
-  const warning = pendingRequestsWarning(d.pendingRequests.length)
-  return buildChecklist(period, items, warning ? [warning] : [])
+  const warnings = [pendingRequestsWarning(d.pendingRequests.length), salaryMissingWarning(d.salaryGaps, d.names)]
+  return buildChecklist(period, items, warnings.filter((w) => w !== null))
 }
 
 /**
@@ -600,6 +649,8 @@ export interface PeriodEmployeeRow {
     sentAt: string | null
     net: number | null
   }
+  /** 在職但沒有薪資設定、或設定沒填完整；沒問題＝null。提醒、不擋鎖定。 */
+  salaryGap: { kind: SalaryGap["kind"]; label: string } | null
   /** 擋住鎖定的項目（與 closePeriod 的檢查清單一致）。 */
   blockers: ChecklistKey[]
   /** 提醒（不擋）：pending_requests／late_reports。 */
@@ -637,6 +688,7 @@ export function buildPeriodEmployeeRows(d: PeriodChecklistData, extra: PeriodEmp
       blockersByEmp.set(p.employeeId, set)
     }
   }
+  const gapByEmp = new Map(d.salaryGaps.map((g) => [g.employeeId, { kind: g.kind, label: g.label }]))
   const employedIds = new Set(d.employed.map((e) => e.id))
   const sheetByEmp = new Map(d.sheets.map((s) => [s.employee_id, s]))
   const slipByEmp = new Map(d.payslips.map((p) => [p.employee_id, p]))
@@ -704,6 +756,7 @@ export function buildPeriodEmployeeRows(d: PeriodChecklistData, extra: PeriodEmp
         sentAt: info?.sentAt ?? null,
         net: info?.net ?? null,
       },
+      salaryGap: gapByEmp.get(id) ?? null,
       blockers,
       reminders,
       ready: blockers.length === 0,

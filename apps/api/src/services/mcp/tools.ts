@@ -534,7 +534,7 @@ export function createMcpServer(ctx: ToolContext, sdk: Pick<McpSdk, "McpServer">
   reg(
     "list_payslips",
     "查薪資單",
-    "查薪資單。HR 可看全公司（可帶 employeeId），其他人只看得到自己的。",
+    "查薪資單。HR 可看全公司（可帶 employeeId），其他人只看得到自己已定案的（草稿不顯示）；mine=true 也只回自己已定案的。",
     { period: period.optional().describe("YYYY-MM"), employeeId: id.optional(), mine: z.boolean().optional(), ...paging },
     READ,
     async (a) =>

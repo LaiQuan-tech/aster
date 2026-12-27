@@ -70,6 +70,14 @@ export function payslipInputsRef(i: {
   }
 }
 
+/** 草稿內嵌的摘要 vs 現在的摘要（null＝沒有薪資設定）→ 需要重跑的原因；null＝沒變。純函式。 */
+export function outdatedReasonOf(breakdown: unknown, now: PayslipInputsRef | null): string | null {
+  const ref = (breakdown as { inputsRef?: PayslipInputsRef } | null)?.inputsRef
+  if (!ref?.attendance) return "薪資算法已更新"
+  if (!now) return "員工目前沒有薪資設定"
+  return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
+}
+
 interface CurrentInputs {
   /** 沒有薪資設定＝null。 */
   ref: PayslipInputsRef | null
@@ -119,13 +127,9 @@ export interface DraftReview {
 /** 草稿定案前的檢查（已定案的薪資單不用）。沒有摘要的草稿＝這個檢查上線前算的，一律視為過期。 */
 export async function reviewDraft(tenantId: string, employeeId: string, period: string, breakdown: unknown): Promise<DraftReview> {
   const current = await loadCurrent(tenantId, employeeId, period)
-  const ref = (breakdown as { inputsRef?: PayslipInputsRef } | null)?.inputsRef
   const outdated = (): string | null => {
     if (current.sheetMissing) return "出勤月表還沒核准，或核准後又重新開放（請先核准月表）"
-    if (!ref?.attendance) return "薪資算法已更新"
-    const now = current.ref
-    if (!now) return "員工目前沒有薪資設定"
-    return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
+    return outdatedReasonOf(breakdown, current.ref)
   }
   return {
     outdated: outdated(),

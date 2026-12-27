@@ -333,8 +333,8 @@ describe("evaluatePeriodChecklist — 整條（記憶體版 DB）", () => {
     ]
     fake.db.leave_types = [{ id: LT, tenant_id: TENANT_ID, name: "事假" }]
     fake.db.salary_structures = [
-      { id: "ss1", tenant_id: TENANT_ID, employee_id: E1 },
-      { id: "ss2", tenant_id: TENANT_ID, employee_id: E2 },
+      { id: "ss1", tenant_id: TENANT_ID, employee_id: E1, method: "monthly", base_salary: "40000" },
+      { id: "ss2", tenant_id: TENANT_ID, employee_id: E2, method: "monthly", base_salary: "40000" },
       { id: "ss5", tenant_id: TENANT_ID, employee_id: E5 },
     ]
     fake.db.attendance_sheets = [

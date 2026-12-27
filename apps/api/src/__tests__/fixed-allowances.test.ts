@@ -433,7 +433,11 @@ describe("第二輪：草稿過期偵測（比照加減項）", () => {
     const del = await as(T.hr).delete(`/fixed-allowances/${id}`)
     expect(del.body.stalePeriods).toEqual([OCT])
     const mine = await as(T.emp).get(`/payslips?scope=mine`)
-    expect(mine.body.payslips[0].fixed_allowances_stale).toBeUndefined()
+    expect(mine.body.payslips).toEqual([]) // 草稿不給員工看（2026-12-27）
+    slipOf(EMP).status = "finalized"
+    const done = await as(T.emp).get(`/payslips?scope=mine`)
+    expect(done.body.payslips).toHaveLength(1)
+    expect(done.body.payslips[0].fixed_allowances_stale).toBeUndefined()
   })
 
   it("沒有津貼的員工：舊草稿不會被誤判過期，照常定案", async () => {
