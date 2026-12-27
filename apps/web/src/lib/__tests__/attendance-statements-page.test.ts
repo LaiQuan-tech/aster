@@ -140,11 +140,11 @@ describe("狀態磚與動作", () => {
   });
 
   it("依狀態可用的動作與原詳細頁相同", () => {
-    expect(sheetActions("manager_reviewed")).toEqual({ approve: true, return: true, reopen: false, recompute: false });
-    expect(sheetActions("submitted")).toEqual({ approve: false, return: true, reopen: false, recompute: false });
-    expect(sheetActions("approved")).toEqual({ approve: false, return: true, reopen: true, recompute: false });
-    expect(sheetActions("draft")).toEqual({ approve: false, return: false, reopen: false, recompute: true });
-    expect(sheetActions("returned")).toEqual({ approve: false, return: false, reopen: false, recompute: true });
-    expect(sheetActions("locked")).toEqual({ approve: false, return: false, reopen: false, recompute: false });
+    expect(sheetActions("manager_reviewed")).toEqual({ submit: false, review: false, approve: true, return: true, reopen: false, recompute: false });
+    expect(sheetActions("submitted")).toEqual({ submit: false, review: true, approve: false, return: true, reopen: false, recompute: false });
+    expect(sheetActions("approved")).toEqual({ submit: false, review: false, approve: false, return: true, reopen: true, recompute: false });
+    expect(sheetActions("draft")).toEqual({ submit: true, review: false, approve: false, return: false, reopen: false, recompute: true });
+    expect(sheetActions("returned")).toEqual({ submit: true, review: false, approve: false, return: false, reopen: false, recompute: true });
+    expect(sheetActions("locked")).toEqual({ submit: false, review: false, approve: false, return: false, reopen: false, recompute: false });
   });
 });

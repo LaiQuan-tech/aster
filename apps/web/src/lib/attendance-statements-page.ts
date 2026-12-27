@@ -159,8 +159,11 @@ export function statusStats(sheets: readonly SheetListItem[], dept: string): Sta
 }
 
 /** 依月表狀態可用的簽核動作（與原 /admin/attendance-sheets/[id] 相同；後端仍會再擋）。 */
-export function sheetActions(status: SheetStatus): { approve: boolean; return: boolean; reopen: boolean; recompute: boolean } {
+export function sheetActions(status: SheetStatus): { submit: boolean; review: boolean; approve: boolean; return: boolean; reopen: boolean; recompute: boolean } {
   return {
+    /** 代員工送出、代主管審核（2026-12-27）：API 本來就允許 HR／會計，這裡只決定按鈕出不出現。 */
+    submit: status === "draft" || status === "returned",
+    review: status === "submitted",
     approve: status === "manager_reviewed",
     return: status === "submitted" || status === "manager_reviewed" || status === "approved",
     reopen: status === "approved",
