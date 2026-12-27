@@ -229,12 +229,12 @@ describe("待處理事項 todoItems", () => {
     expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE })).toEqual([]);
   });
 
-  it("會計：沒有全公司假單、加班另計；只列輪到自己簽的假單（連員工端）與放款單；開不了的頁不列", () => {
+  it("會計：沒有全公司假單、加班另計；只列輪到自己簽的假單與放款單；開不了的頁不列", () => {
     const acc = (mine: MyApprovals, linkOn = ACC_LINK) => todoItems({ summary: s(accSummary()), pendingLeave: NONE, linkOn, mine });
     expect(acc(MINE).map((i) => i.key)).toEqual(["overdue", "compliance", "anomalies"]);
     const items = acc(mineOf(2, 1, 50_000));
     expect(items.map((i) => i.key)).toEqual(["overdue", "compliance", "leave", "disbursements", "anomalies"]);
-    expect(items[2]).toMatchObject({ text: "假單待你簽核", count: "2 張", href: bossLinks.essApprovals });
+    expect(items[2]).toMatchObject({ text: "假單待你簽核", count: "2 張", href: bossLinks.leaveApprovals });
     expect(items[3]).toMatchObject({ text: "放款單待你簽核・NT$ 5 萬", count: "1 張", href: bossLinks.disbursementApprovals });
     // 後台頁開不了 → 改連員工端簽核頁；員工端也沒開 → 不列
     expect(acc(mineOf(2, 1), () => false).map((i) => i.href)).toEqual([bossLinks.essApprovals, bossLinks.essApprovals]);
