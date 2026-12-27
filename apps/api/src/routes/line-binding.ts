@@ -1,9 +1,12 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express"
 import { requireAuth } from "../middleware/auth.js"
 import { resolveSelf } from "../middleware/scope.js"
+import { requireHrAdmin } from "../middleware/role.js"
 import { requireTenant } from "../middleware/tenant.js"
+import { tablesExist } from "../lib/schema-compat.js"
 import { logger } from "../lib/logger.js"
-import { createBindCode, handleBindingEvents, lineBindingAvailable, lineBindingStatus, lineNotifyConfig, unbindLine } from "../services/line-binding.js"
+import { createBindCode, handleBindingEvents, lineBindingStatus, lineNotifyConfig, unbindLine } from "../services/line-binding.js"
+import { lineReminderStatus } from "../services/line-reminder-status.js"
 import { handleFileEvents, lineFilesConfig, verifyLineSignature } from "../services/line-files.js"
 
 /**
@@ -11,9 +14,10 @@ import { handleFileEvents, lineFilesConfig, verifyLineSignature } from "../servi
  *   POST   /line/notify/webhook     LINE 打進來（驗簽；要原始 body，掛在全站 express.json 之前）
  *                                   與檔案備份共用同一個官方帳號（兩個 SECRET 相同）時，LINE 只會打一個網址：
  *                                   傳來的檔案先照 /line/files/webhook 的流程備份，再看綁定碼
- *   GET    /me/line-binding         { available, bound, addFriendUrl }；環境變數沒設＝available:false
- *   POST   /me/line-binding/code    產生一次性綁定碼 { code, expiresAt }；沒設 409 line_not_configured、太頻繁 429
+ *   GET    /me/line-binding         { available, bound, addFriendUrl, remind }；環境變數沒設＝available:false
+ *   POST   /me/line-binding/code    產生一次性綁定碼 { code, expiresAt, openUrl }；沒設 409 line_not_configured、太頻繁 429
  *   DELETE /me/line-binding         解除綁定
+ *   GET    /punch-reminders/line-status  HR：用哪個官方帳號、已綁定人數、未綁定名單、本月則數與額度（不含任何金鑰）
  */
 export const lineNotifyWebhookRouter = Router()
 export const lineBindingRouter = Router()
@@ -27,7 +31,7 @@ lineNotifyWebhookRouter.post(
       const filesConfig = lineFilesConfig()
       const sharedFiles = config && filesConfig?.channelSecret === config.channelSecret ? filesConfig : null
       // 共用帳號時收檔不能被綁定功能拖累（綁定碼的表還沒建也照樣收檔）。
-      if (!config || (!sharedFiles && !(await lineBindingAvailable()))) {
+      if (!config || (!sharedFiles && !(await tablesExist("line_bind_codes")))) {
         res.status(404).json({ error: "not_found" })
         return
       }
@@ -50,7 +54,7 @@ lineNotifyWebhookRouter.post(
       const files = await handleFileEvents(body, sharedFiles)
       let handled = 0
       try {
-        if (await lineBindingAvailable()) handled = await handleBindingEvents(body, config)
+        if (await tablesExist("line_bind_codes")) handled = await handleBindingEvents(body, config)
       } catch (err) {
         logger.warn({ err }, "line-notify: binding events failed (files already handled)")
       }
@@ -90,7 +94,7 @@ lineBindingRouter.post("/me/line-binding/code", requireAuth, requireTenant, asyn
       res.status(r.error === "too_many_requests" ? 429 : 409).json({ error: r.error })
       return
     }
-    res.status(200).json({ code: r.code, expiresAt: r.expiresAt })
+    res.status(200).json({ code: r.code, expiresAt: r.expiresAt, openUrl: r.openUrl })
   } catch (err) {
     next(err)
   }
@@ -102,6 +106,14 @@ lineBindingRouter.delete("/me/line-binding", requireAuth, requireTenant, async (
     if (!empId) return
     await unbindLine(res.locals.tenantId as string, empId)
     res.status(200).json({ ok: true })
+  } catch (err) {
+    next(err)
+  }
+})
+
+lineBindingRouter.get("/punch-reminders/line-status", requireAuth, requireTenant, requireHrAdmin, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.status(200).json(await lineReminderStatus(res.locals.tenantId as string))
   } catch (err) {
     next(err)
   }

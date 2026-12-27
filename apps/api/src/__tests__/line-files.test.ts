@@ -262,3 +262,56 @@ describe("NAS 同步端點", () => {
     expect((await request(app).post("/line-files/sync/not-a-uuid/ack").set(auth).send({ sha256: "a".repeat(64) })).status).toBe(400)
   })
 })
+
+describe("打卡提醒沿用同一個官方帳號時，收檔行為不變（2026-12-27）", () => {
+  const ON = { punchReminders: { enabled: true, channels: ["line"] } }
+  /** 群組檔案、私訊檔案、群組文字（含綁定碼樣子的）、加入群組、一般私訊：回傳收檔的所有結果與打出去的 LINE 請求。 */
+  const run = async (features: Record<string, unknown>) => {
+    fake.reset()
+    storage.objects.clear()
+    fake.db.tenants = [{ id: TENANT_ID, status: "active", features }]
+    fake.db.line_bind_codes = []
+    fake.rpcHandlers.rate_limit_touch = () => ({ data: true, error: null })
+    const calls: string[] = []
+    const base = globalThis.fetch
+    globalThis.fetch = ((input: string, init?: RequestInit) => {
+      if (String(input).includes("line.me")) calls.push(String(input))
+      return base(input, init)
+    }) as typeof fetch
+    try {
+      const user = { type: "user", userId: `U${"a".repeat(32)}` }
+      const group = { type: "group", groupId: "Cgroup000001", userId: user.userId }
+      const say = (source: unknown, text: string) => ({ type: "message", replyToken: "rt", timestamp: TS, source, message: { id: "t", type: "text", text } })
+      const responses = []
+      for (const events of [
+        [fileEvent()],
+        [fileEvent()], // LINE 重送同一則
+        [fileEvent({ source: user, message: { id: "msg-2", type: "image" } }), say(group, "ASTER-2345-6789"), say(group, "大家好")],
+        [{ type: "join", replyToken: "rt", source: group }, say(user, "你好")],
+      ]) {
+        const res = await postWebhook({ events })
+        responses.push([res.status, res.body])
+      }
+      const files = (fake.db.line_file_backups ?? []).map(({ id: _id, created_at: _c, updated_at: _u, ...row }) => row)
+      return { responses, files, objects: [...storage.objects.keys()].sort(), calls }
+    } finally {
+      globalThis.fetch = base
+    }
+  }
+
+  it("提醒開或關：回應、收檔紀錄、存檔、對 LINE 的請求完全一樣，也不回任何訊息", async () => {
+    const off = await run({})
+    const on = await run(ON)
+    expect(off.files).toHaveLength(2)
+    expect(off.files.every((f) => f.status === "stored")).toBe(true)
+    expect(on).toEqual(off)
+    expect(on.calls.some((u) => u.includes("/reply") || u.includes("/push"))).toBe(false)
+  })
+
+  it("綁定那段壞掉（讀設定失敗）→ 檔案照收、照樣回 200", async () => {
+    fake.db.tenants = [{ id: TENANT_ID, status: "active", features: ON }]
+    fake.injectError({ table: "tenants", action: "select", error: { code: "XX000", message: "boom" } })
+    const res = await postWebhook({ events: [fileEvent()] })
+    expect([res.status, res.body.results]).toEqual([200, { stored: 1 }])
+  })
+})

@@ -1,8 +1,10 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
+import { logger } from "../lib/logger.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { settleAttendance } from "../services/settlement.js"
 import { deliverPendingNotifications } from "../services/notification-delivery.js"
+import { runPunchRemindersForAll } from "../services/punch-reminders.js"
 import { scanMissingPunches, detectAnomalies } from "../services/detection.js"
 import { autoArchiveProjects } from "../services/project-archive.js"
 import { generateSheets, previousPeriod } from "../services/attendance-sheets.js"
@@ -297,9 +299,31 @@ internalJobsRouter.post(
       return
     }
 
+    // 未打卡提醒掛在這支前面（2026-12-27）：線上 worker 每 5 分鐘一定會打這支，不必重新部署 worker。提醒自己佔位、
+    // 自己投遞（不進 pending 佇列），所以不佔下面的 50 筆，也不怕和 worker／cron 的 punch-reminders 同時跑。
+    // 60 秒上限：提醒最多用到 30 秒（逾時就不等了），投遞 45 秒後不再開始新的一則，留給下一輪。
+    const startedAt = Date.now()
+    let reminders: { sent: number; failed: number } | { error: string } | { skipped: string }
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const result = await deliverPendingNotifications(parsed.data.limit)
-      res.status(200).json(result)
+      const run = await Promise.race([
+        runPunchRemindersForAll({ deadline: startedAt + 25_000 }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("punch_reminders_timeout")), 30_000)
+        }),
+      ])
+      reminders = "skipped" in run ? run : { sent: run.sent, failed: run.failed }
+      if (!("skipped" in run) && run.failed > 0) logger.warn({ results: run.results.filter((r) => !r.ok) }, "punch reminders failed for some tenants")
+    } catch (err) {
+      logger.warn({ err }, "punch reminders failed — delivering pending notifications anyway")
+      reminders = { error: err instanceof Error ? err.message : "punch_reminders_failed" }
+    } finally {
+      clearTimeout(timer)
+    }
+
+    try {
+      const result = await deliverPendingNotifications(parsed.data.limit, { deadline: startedAt + 45_000 })
+      res.status(200).json({ ...result, reminders })
     } catch (err) {
       next(err)
     }

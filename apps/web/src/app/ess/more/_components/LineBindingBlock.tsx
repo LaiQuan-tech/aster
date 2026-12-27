@@ -2,15 +2,17 @@
 
 /**
  * LINE 通知綁定（2026-12-24）：產生一次性綁定碼 → 員工加官方帳號好友、把碼傳過去 → 後端驗證後綁到本人。
+ * 一鍵綁定（2026-12-27）：按「用 LINE 綁定」→ 產碼並打開 LINE、碼已填好，按送出就完成；回到本頁自動更新。
+ * 查不到官方帳號 ID（openUrl 空）或在電腦上 → 照下面的碼手動傳。
  * 只在 GET /me/line-binding 回 available 時由外層畫出來。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ess-ui";
-import { createLineBindCode, getLineBinding, removeLineBinding, type LineBindingStatus } from "@/lib/ess-api";
+import { createLineBindCode, getLineBinding, removeLineBinding, type LineBindCode, type LineBindingStatus } from "@/lib/ess-api";
 import { fmtHm } from "@/lib/ess-format";
 
 export function LineBindingBlock({ status, onChange }: { status: LineBindingStatus; onChange: (next: LineBindingStatus) => void }) {
-  const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [code, setCode] = useState<LineBindCode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,6 +36,31 @@ export function LineBindingBlock({ status, onChange }: { status: LineBindingStat
       else setError("還沒收到綁定碼，請確認已傳給官方帳號");
       onChange(next);
     }, "查詢失敗，請稍後再試");
+
+  // 從 LINE 回來就自動查一次；還沒綁到不出錯誤訊息（可能只是切個 App）。
+  useEffect(() => {
+    if (!code) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      getLineBinding()
+        .then((next) => {
+          if (!next.bound) return;
+          setCode(null);
+          setError(null);
+          onChange(next);
+        })
+        .catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [code, onChange]);
+
+  const start = () =>
+    run(async () => {
+      const next = await createLineBindCode();
+      setCode(next);
+      if (next.openUrl) window.location.href = next.openUrl;
+    }, "產生綁定碼失敗，請稍後再試");
 
   return (
     <div className="mt-3 rounded-xl bg-gray-50 px-3.5 py-3 text-sm text-gray-700">
@@ -59,6 +86,18 @@ export function LineBindingBlock({ status, onChange }: { status: LineBindingStat
           <p>尚未綁定 LINE，綁定後才會收到 LINE 通知。</p>
           {code ? (
             <div className="mt-2 space-y-2">
+              {code.openUrl && (
+                <>
+                  <a
+                    href={code.openUrl}
+                    className="flex min-h-11 items-center justify-center rounded-xl px-4 text-base font-medium text-white"
+                    style={{ backgroundColor: "var(--brand)" }}
+                  >
+                    打開 LINE，按送出
+                  </a>
+                  <p className="text-xs text-gray-500">LINE 沒有打開，或用電腦操作時，請用手機照下面步驟：</p>
+                </>
+              )}
               <p>
                 1. {status.addFriendUrl ? (
                   <a href={status.addFriendUrl} target="_blank" rel="noreferrer" className="underline">
@@ -81,9 +120,9 @@ export function LineBindingBlock({ status, onChange }: { status: LineBindingStat
               size="md"
               className="mt-2"
               disabled={busy}
-              onClick={() => void run(async () => setCode(await createLineBindCode()), "產生綁定碼失敗，請稍後再試")}
+              onClick={() => void start()}
             >
-              產生綁定碼
+              用 LINE 綁定
             </Button>
           )}
         </>

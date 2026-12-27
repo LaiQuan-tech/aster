@@ -7,7 +7,7 @@ import { fixPunchTimeRule, outInFuture, outLaterThanDefault } from "../fix-punch
 import type { Session } from "@supabase/auth-js";
 import { googleLoginEnabled, googleRedirectTo, googleReturnError, isGoogleSession, isNotEmployee, shouldRejectAccount, GOOGLE_FAILED, GOOGLE_NOT_EMPLOYEE } from "../google-login";
 import { profileSaveBody } from "../profile-form";
-import { parseReminderTimes, punchSettingsFrom } from "../punch-settings";
+import { failureSummary, isReminderTime, maxMonthlyPushes, parseInReminder, punchSettingsFrom, reminderTimesText } from "../punch-settings";
 import { buildCreateBody, fixPunchTimingLines } from "../request-forms";
 import { sheetDayRuleNotes } from "../sheet-day-notes";
 
@@ -90,14 +90,24 @@ it("月表當天說明", () => {
 });
 
 it("打卡提醒設定", () => {
-  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: false, inTimes: "10:05, 11:00", outTime: "20:00" });
+  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: false, startTime: "09:00", intervalMinutes: "5", count: "3", outTime: "20:00" });
   expect(punchSettingsFrom({ punchReminders: { inTimes: ["10:05"] } }).remindersEnabled).toBe(false);
   expect(punchSettingsFrom({ punchReminders: { enabled: true } }).remindersEnabled).toBe(true);
   expect(punchSettingsFrom({ punchReminders: { enabled: true } })).toMatchObject({ remindByEmail: false, remindByLine: false });
   expect(punchSettingsFrom({ punchReminders: { channels: ["line"] } })).toMatchObject({ remindByEmail: false, remindByLine: true });
-  expect(parseReminderTimes("11:00，10:05 10:05")).toEqual(["10:05", "11:00"]);
-  expect(parseReminderTimes("9:05")).toBeNull();
-  expect(parseReminderTimes("")).toBeNull();
+  // 舊格式時間清單：開著的照原時間換算；沒開過又是舊預設 → 新預設；有新欄位就看新欄位。
+  const legacy = { inTimes: ["11:00", "10:05"] };
+  expect(punchSettingsFrom({ punchReminders: { ...legacy, enabled: true } })).toMatchObject({ startTime: "10:05", intervalMinutes: "55", count: "2" });
+  expect(punchSettingsFrom({ punchReminders: legacy })).toMatchObject({ startTime: "09:00", intervalMinutes: "5", count: "3" });
+  expect(punchSettingsFrom({ punchReminders: { ...legacy, enabled: true, startTime: "08:30", intervalMinutes: 10, count: 2 } })).toMatchObject({ startTime: "08:30", intervalMinutes: "10", count: "2" });
+  expect(parseInReminder({ startTime: "09:00", intervalMinutes: "5", count: "3" })).toEqual({ startTime: "09:00", intervalMinutes: 5, count: 3 });
+  for (const bad of [{ startTime: "9:00" }, { intervalMinutes: "4" }, { count: "0" }, { count: "" }]) {
+    expect(typeof parseInReminder({ startTime: "09:00", intervalMinutes: "5", count: "3", ...bad })).toBe("string");
+  }
+  expect(reminderTimesText({ startTime: "09:00", intervalMinutes: "5", count: "3" })).toBe("09:00、09:05、09:10");
+  expect([isReminderTime("20:00"), isReminderTime("9:5")]).toEqual([true, false]);
+  expect(maxMonthlyPushes(28, 3)).toBe(2464);
+  expect(failureSummary({ quota_exceeded: 2, error: 1 })).toBe("本月額度已用完 2 次、其他錯誤 1 次");
 });
 
 it("我的資料：唯讀欄位不送出，空白＝清空", () => {

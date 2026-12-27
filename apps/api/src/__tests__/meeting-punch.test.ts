@@ -25,7 +25,7 @@ import { generateSheets, getSheetView, listSheets } from "../services/attendance
 import { parseBindCode } from "../services/line-binding.js"
 import { deliverPendingNotifications, deliveryChannels } from "../services/notification-delivery.js"
 import { excludeUnapprovedOvertime } from "../services/overtime-approval.js"
-import { DEFAULT_PUNCH_REMINDERS, dueSlots, needsReminder, resolvePunchReminders } from "../services/punch-reminders.js"
+import { DEFAULT_PUNCH_REMINDERS, dueInAttempt, needsReminder, outDue, resolvePunchReminders } from "../services/punch-reminders.js"
 import { resolvePunchNotice } from "../services/punch-notice.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
@@ -302,7 +302,8 @@ describe("7. 未打卡提醒", () => {
     return auth === undefined ? r : r.set("Authorization", auth)
   }
   const reminded = () => rows("notifications").filter((n) => n.type === "punch_reminder").map((n) => n.employee_id).sort()
-  const remind = (extra: Row = {}) => (rows("tenants")[0]!.features = { punchReminders: { enabled: true, ...extra } })
+  // 舊格式時間清單（2026-12-27 起新設定用 startTime／intervalMinutes／count，見 line-punch-reminders.test.ts）。
+  const remind = (extra: Row = {}) => (rows("tenants")[0]!.features = { punchReminders: { enabled: true, inTimes: ["10:05", "11:00"], ...extra } })
   beforeEach(() => {
     process.env.CRON_SECRET = "fake-cron"
     remind()
@@ -412,12 +413,14 @@ describe("7. 未打卡提醒", () => {
     expect(rows("notifications")).toHaveLength(0)
   })
 
-  it("設定：壞值退回預設；補發窗 45 分鐘；關閉就沒有", () => {
+  it("設定：壞值退回預設；上班補發窗 15 分鐘、下班 45 分鐘；關閉就沒有", () => {
     expect(resolvePunchReminders({ punchReminders: { inTimes: ["25:00"], outTime: 5 } })).toEqual(DEFAULT_PUNCH_REMINDERS)
-    const on = { ...DEFAULT_PUNCH_REMINDERS, enabled: true }
-    expect(dueSlots(on, 10 * 60 + 49)).toEqual([{ slot: "in1", type: "in" }])
-    expect(dueSlots(on, 10 * 60 + 50)).toEqual([])
-    expect(dueSlots(DEFAULT_PUNCH_REMINDERS, 20 * 60)).toEqual([])
+    const on = resolvePunchReminders({ punchReminders: { enabled: true, inTimes: ["11:00", "10:05"] } })
+    expect(on).toMatchObject({ startTime: "10:05", offsets: [0, 55] })
+    expect(dueInAttempt(on, null, 10 * 60 + 19)).toBe(1)
+    expect(dueInAttempt(on, null, 10 * 60 + 20)).toBeNull()
+    expect(dueInAttempt(on, null, 11 * 60)).toBe(2)
+    expect([outDue(on, 20 * 60 + 44), outDue(on, 20 * 60 + 45), outDue(DEFAULT_PUNCH_REMINDERS, 20 * 60)]).toEqual([true, false, false])
     const ok = { punchReminders: { inTimes: ["10:05"], outTime: "20:00" }, punchNotice: { enabled: true, title: "", body: "x" } }
     expect(tenantSettingsSchema.safeParse({ features: ok }).success).toBe(true)
     expect(tenantSettingsSchema.safeParse({ features: { punchReminders: { inTimes: ["9:5"] } } }).success).toBe(false)

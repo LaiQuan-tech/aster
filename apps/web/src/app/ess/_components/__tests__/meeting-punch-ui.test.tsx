@@ -6,13 +6,17 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, r
 vi.mock("@/lib/api-client", () => ({
   apiFetch: () => Promise.reject(new Error("no network in tests")),
   apiErrorMessage: (_e: unknown, f: string) => f,
+  onApiMutation: () => undefined,
 }));
 
 import LoginPage from "@/app/login/page";
 import { LineBindingBlock } from "@/app/ess/more/_components/LineBindingBlock";
+import { LineReminderPanel } from "@/app/admin/module-settings/_components/PunchReminderSettings";
+import { LineBindHintCard, lineRemindersOn } from "@/app/ess/_components/LineBindHint";
 import { FixPunchForm } from "@/app/ess/requests/_components/FixPunchForm";
 import { SheetContent } from "@/components/ess-ui";
 import { todayKey } from "@/lib/ess-format";
+import { punchSettingsFrom } from "@/lib/punch-settings";
 
 const form = (props: Partial<Parameters<typeof FixPunchForm>[0]> = {}) =>
   renderToStaticMarkup(
@@ -47,8 +51,40 @@ it("BottomSheet 的 footer 在捲動區外面；沒給就不畫", () => {
 
 it("LineBindingBlock：未綁定可產碼、已綁定可解除", () => {
   const status = { available: true, bound: false, addFriendUrl: null };
-  expect(renderToStaticMarkup(<LineBindingBlock status={status} onChange={() => undefined} />)).toContain("產生綁定碼");
+  expect(renderToStaticMarkup(<LineBindingBlock status={status} onChange={() => undefined} />)).toContain("用 LINE 綁定");
   expect(renderToStaticMarkup(<LineBindingBlock status={{ ...status, bound: true }} onChange={() => undefined} />)).toContain("解除綁定");
+});
+
+it("首頁 LINE 提示：只有公司開了 LINE 提醒才算開；可關閉、連到綁定區", () => {
+  expect(lineRemindersOn(null)).toBe(false);
+  expect(lineRemindersOn({ punchReminders: { enabled: false, channels: ["line"] } })).toBe(false);
+  expect(lineRemindersOn({ punchReminders: { enabled: true, channels: [] } })).toBe(false);
+  expect(lineRemindersOn({ punchReminders: { enabled: true, channels: ["line"] } })).toBe(true);
+  const out = renderToStaticMarkup(<LineBindHintCard onDismiss={() => undefined} />);
+  expect(out).toContain('href="/ess/more#line"');
+  expect(out).toContain("不再提示");
+});
+
+it("後台 LINE 狀態：未接／沿用收檔／已接、未綁定名單、額度與每月最多則數", () => {
+  const form = punchSettingsFrom(null);
+  const base = { account: "none" as const, active: false, accountId: null, boundCount: 0, optedOutCount: 0, unbound: [{ id: "x", name: "員工甲" }], quota: null, failures: {} };
+  const html = (status: Parameters<typeof LineReminderPanel>[0]["status"]) => renderToStaticMarkup(<LineReminderPanel status={status} form={form} />);
+  const none = html(base);
+  expect(none).toContain("尚未接官方帳號");
+  const files = html({ ...base, account: "files", accountId: "@fake" });
+  expect(files).toContain("沿用收檔的官方帳號（@fake）");
+  expect(files).toContain("不需要再設定金鑰");
+  expect(files).toContain("員工才能綁定");
+  expect(html({ ...base, account: "files", active: true })).not.toContain("員工才能綁定");
+  expect(none).toContain("員工甲");
+  expect(none).not.toContain("本月 LINE 已用");
+  const on = html({ ...base, account: "notify", active: true, accountId: "@fake", boundCount: 28, unbound: [], quota: { used: 57, limit: 200 }, failures: { quota_exceeded: 2 } });
+  expect(on).toContain("已接官方帳號（@fake）");
+  expect(on).toContain("2,464");
+  expect(on).toContain("額度 200 則");
+  expect(on).toContain("超過本月剩餘額度");
+  expect(on).toContain("本月額度已用完 2 次");
+  expect(on).not.toContain("收檔");
 });
 
 describe("登入頁 Google 按鈕", () => {

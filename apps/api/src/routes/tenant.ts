@@ -221,7 +221,12 @@ export const tenantSettingsSchema = z.object({
       punchReminders: z
         .object({
           enabled: z.boolean().optional(),
+          /** 舊格式（時間清單）；有 startTime 就不看它。 */
           inTimes: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)).min(1).max(4).optional(),
+          /** 上班提醒：第一次時間＋間隔（排程每 5 分鐘跑一次，最小 5）＋次數。 */
+          startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+          intervalMinutes: z.number().int().min(5).max(60).optional(),
+          count: z.number().int().min(1).max(6).optional(),
           outTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
           excludeEmpIds: z.array(z.string().uuid()).max(100).optional(),
           /** 站內以外的通道；沒設＝只發站內。 */

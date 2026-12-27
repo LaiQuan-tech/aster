@@ -16,7 +16,7 @@ import {
   type LineFilesConfig,
 } from "../services/line-files.js"
 
-import { handleBindingEvents, lineBindingAvailable, lineNotifyConfig } from "../services/line-binding.js"
+import { handleBindingEvents, lineBindingAvailable } from "../services/line-binding.js"
 
 /**
  * LINE 官方帳號收檔 → NAS 備份（2026-12-04；說明在 services/line-files.ts 檔頭）。
@@ -64,13 +64,12 @@ lineFilesRouter.post(
       const { received, results } = await handleFileEvents(body, config)
       // 收檔與通知若是同一個官方帳號（secret 相同），LINE 只有一個 webhook 網址 → 收檔全部處理完才順便看綁定訊息；
       // 這段出任何錯都不影響收檔的結果與回應。
-      const notify = lineNotifyConfig()
-      if (notify && notify.channelSecret === config.channelSecret) {
-        try {
-          if (await lineBindingAvailable()) await handleBindingEvents(body, notify)
-        } catch (err) {
-          logger.warn({ err }, "line-files: binding events failed (files already handled)")
-        }
+      // 沒有另外設通知帳號、而管理員開了未打卡提醒並勾 LINE 時，lineBindingAvailable 回的就是收檔帳號（同一個 secret）。
+      try {
+        const notify = await lineBindingAvailable(config.tenantId)
+        if (notify && notify.channelSecret === config.channelSecret) await handleBindingEvents(body, notify)
+      } catch (err) {
+        logger.warn({ err }, "line-files: binding events failed (files already handled)")
       }
       // error＝連登記都沒成功，之後沒有任何重試會撿到 → 不能回 200，讓 LINE 重送（同一則訊息不會重複備份）。
       if (results.error) {
