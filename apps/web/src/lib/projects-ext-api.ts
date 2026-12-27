@@ -50,6 +50,8 @@ export interface Client {
   shortName?: string | null
   /** 關係企業（集團內姊妹公司）：集團總覽的集團合計會剔除這家客戶的專案收入。選填：web 先於 API 部署時舊回應沒有這個鍵。 */
   isAffiliate?: boolean
+  /** 停用（有往來紀錄不刪、改停用；2026-12-27）。 */
+  isActive?: boolean
   /** 分類 code（選項清單 client_category）：可空，既有名冊未必補得回。 */
   category: ClientCategory | null
   /** Excel「客戶資料」的「序」「區域」「編號」（0076）。選填：舊回應沒有這些鍵。 */

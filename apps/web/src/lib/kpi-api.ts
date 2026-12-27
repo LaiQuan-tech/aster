@@ -81,8 +81,16 @@ export function scoreKpiReview(id: string, scores: KpiScore[]) {
 export function submitKpiReview(id: string) {
   return apiFetch<{ review: KpiReview }>(`/kpi-reviews/${id}/submit`, { method: "POST" })
 }
+export interface KpiBonusSettings { enabled: boolean; baseAmount: number; tiers: Array<{ minScore: number; grade: string; coefficient: number }> }
+export interface KpiBonusResult { enabled: boolean; grade: string; coefficient: number; amount: number; period: string; adjustmentId: string | null; skipped?: string }
+export function getKpiBonusSettings() {
+  return apiFetch<{ settings: KpiBonusSettings; defaults: KpiBonusSettings }>("/kpi-bonus-settings");
+}
+export function saveKpiBonusSettings(settings: KpiBonusSettings) {
+  return apiFetch<{ settings: KpiBonusSettings }>("/kpi-bonus-settings", { method: "PUT", body: JSON.stringify(settings) });
+}
 export function finalizeKpiReview(id: string) {
-  return apiFetch<{ review: KpiReview }>(`/kpi-reviews/${id}/finalize`, { method: "POST" })
+  return apiFetch<{ id: string; status: string; bonus?: KpiBonusResult }>(`/kpi-reviews/${id}/finalize`, { method: "POST" })
 }
 
 /** 與後端 computeTotal 同一條公式：Σ (score / maxScore) × weight，四捨五入到小數 2 位。 */

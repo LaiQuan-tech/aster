@@ -5,6 +5,9 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { grantKpiBonus, kpiBonusSettingsOf, DEFAULT_KPI_BONUS } from "../services/kpi-bonus.js"
+import { readTenantFeatures, forgetTenantFeatures } from "../lib/tenant-features.js"
+import { writeAuditLog } from "../services/audit.js"
 
 export const kpiReviewsRouter = Router()
 
@@ -339,7 +342,7 @@ async function transition(
 
     const { data: review, error: revErr } = await supabaseAdmin
       .from("kpi_reviews")
-      .select("id, reviewer_emp_id, status")
+      .select("id, reviewer_emp_id, status, employee_id, period, total_score")
       .eq("tenant_id", tenantId)
       .eq("id", id)
       .maybeSingle()
@@ -395,7 +398,11 @@ async function transition(
       res.status(409).json({ error: action === "submit" ? "not_draft" : "not_submitted" })
       return
     }
-    res.status(200).json({ id: updated.id, status: updated.status })
+    // 考核定案 → 獎金連動（2026-12-27）：依等級係數產生薪資加減項，明細可追溯考核。
+    const bonus = action === "finalize"
+      ? await grantKpiBonus(tenantId, review as { id: string; employee_id: string; period: string; total_score: number | string | null }, self.id)
+      : undefined
+    res.status(200).json({ id: updated.id, status: updated.status, ...(bonus ? { bonus } : {}) })
   } catch (err) {
     next(err)
   }
@@ -423,3 +430,46 @@ kpiReviewsRouter.post(
   requireHrAdmin,
   (req: Request, res: Response, next: NextFunction) => transition("finalize", req, res, next),
 )
+
+/** GET /kpi-bonus-settings — 考核獎金連動設定（HR）。 */
+kpiReviewsRouter.get("/kpi-bonus-settings", requireAuth, requireTenant, requireHrAdmin, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const { data, error } = await readTenantFeatures(tenantId)
+    if (error) throw new Error(error.message)
+    res.status(200).json({ settings: kpiBonusSettingsOf(data?.features), defaults: DEFAULT_KPI_BONUS })
+  } catch (err) { next(err) }
+})
+
+const kpiBonusBody = z.object({
+  enabled: z.boolean(),
+  baseAmount: z.number().min(0).max(10_000_000),
+  tiers: z.array(z.object({
+    minScore: z.number().min(0).max(1000),
+    grade: z.string().trim().min(1).max(10),
+    coefficient: z.number().min(0).max(100),
+  })).min(1).max(10),
+})
+
+/** PUT /kpi-bonus-settings — 調整基準金額／等級係數（HR；留稽核）。 */
+kpiReviewsRouter.put("/kpi-bonus-settings", requireAuth, requireTenant, requireHrAdmin, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = kpiBonusBody.safeParse(req.body)
+  if (!parsed.success) { res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() }); return }
+  try {
+    const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+    const { data, error } = await readTenantFeatures(tenantId)
+    if (error) throw new Error(error.message)
+    const before = kpiBonusSettingsOf(data?.features)
+    const features = { ...((data?.features as Record<string, unknown>) ?? {}), kpiBonus: parsed.data }
+    const { error: upErr } = await supabaseAdmin.from("tenants").update({ features }).eq("id", tenantId)
+    if (upErr) throw new Error(upErr.message)
+    forgetTenantFeatures(tenantId)
+    await writeAuditLog({
+      tenantId, tableName: "tenants", recordId: tenantId, action: "UPDATE",
+      oldRow: { kpiBonus: before }, newRow: { kpiBonus: parsed.data }, actorEmpId: self?.id ?? null,
+      context: "考核獎金連動設定調整",
+    })
+    res.status(200).json({ settings: kpiBonusSettingsOf(features) })
+  } catch (err) { next(err) }
+})

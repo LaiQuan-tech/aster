@@ -3,7 +3,7 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
-import { listClients, deleteClient, PAYMENT_METHOD_LABELS, type Client, type ClientCategory } from "@/lib/projects-ext-api";
+import { listClients, deleteClient, updateClient, PAYMENT_METHOD_LABELS, type Client, type ClientCategory } from "@/lib/projects-ext-api";
 import { ManageOptionsButton } from "@/components/ManageOptions";
 import { OPTION_INACTIVE_MARK, optionLabel, useOptionList } from "@/lib/option-lists-api";
 import { useRosterRoles } from "@/components/roster-detail";
@@ -79,8 +79,19 @@ export default function ClientsPage() {
   );
   const firstScrollKey = columns.find((c) => c.key !== "region" && c.key !== "shortName")?.key;
 
+  async function toggleActive(c: Client) {
+    const next = c.isActive === false;
+    if (!confirm(next ? `重新啟用客戶「${c.name}」？` : `停用客戶「${c.name}」？停用後新建專案的客戶下拉不會列出，往來紀錄保留。`)) return;
+    try {
+      await updateClient(c.id, { name: c.name, isActive: next });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "停用失敗（要確認資料庫更新 0211 是否已套用）");
+    }
+  }
+
   async function remove(c: Client) {
-    if (!confirm(`刪除客戶「${c.name}」？（軟刪除，往來紀錄仍保留）`)) return;
+    if (!confirm(`刪除客戶「${c.name}」？有往來紀錄（專案／合約／請款）的客戶不能刪除，系統會擋下並提示改停用。`)) return;
     try {
       await deleteClient(c.id);
       await load();
@@ -183,6 +194,7 @@ export default function ClientsPage() {
                             <td key={col.key} className={`${ROSTER_TD_HOVER} min-w-[10rem] py-2 pr-3 text-gray-900`}>
                               <Link href={href} className="hover:text-[var(--brand)] hover:underline">{value}</Link>
                               {c.isAffiliate === true && <Pill tone="blue" className="ml-1.5 align-middle">關係企業</Pill>}
+                              {c.isActive === false && <Pill tone="gray" className="ml-1.5 align-middle">已停用</Pill>}
                               {c.category && (
                                 <span className="ml-1.5 rounded-full bg-gray-100 px-2 py-0.5 align-middle text-xs text-gray-600">{categoryText(c.category)}</span>
                               )}
@@ -201,7 +213,10 @@ export default function ClientsPage() {
                       <td className={ROSTER_TD_ACTIONS}>
                         <Link href={href} className="mr-3 text-xs text-gray-600 hover:underline">編輯</Link>
                         {canDelete && (
-                          <button type="button" onClick={() => void remove(c)} className="text-xs text-gray-400 hover:text-red-600">刪除</button>
+                          <>
+                            <button type="button" onClick={() => void toggleActive(c)} className="mr-3 text-xs text-gray-600 hover:underline">{c.isActive === false ? "啟用" : "停用"}</button>
+                            <button type="button" onClick={() => void remove(c)} className="text-xs text-gray-400 hover:text-red-600">刪除</button>
+                          </>
                         )}
                       </td>
                     </tr>
