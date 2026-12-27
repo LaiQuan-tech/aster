@@ -23,6 +23,7 @@ import {
   resolveNhiDependents,
 } from "../services/nhi-dependents-count.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { manualAmount } from "../lib/money-schema.js"
 import { assertPeriodOpen } from "../services/period-lock.js"
 import {
   NEI_STATUTORY_WARNING,
@@ -754,15 +755,17 @@ payrollTaxRouter.get(
   },
 )
 
-const neiMoney = z.number().nonnegative().max(999_999_999)
+const neiMoney = manualAmount()
+/** 扣繳稅額、補充保費：整數元。 */
+const neiWholeMoney = manualAmount({ integer: true })
 const neiSchema = z.object({
   payeeName: z.string().trim().min(1),
   idNumber: optStr,
   incomeType: optStr,
   amount: neiMoney,
   withholdRate: z.number().min(0).max(1).optional(),
-  taxWithheld: neiMoney.nullish(),
-  supplementaryPremium: neiMoney.nullish(),
+  taxWithheld: neiWholeMoney.nullish(),
+  supplementaryPremium: neiWholeMoney.nullish(),
   overrideReason: z.string().trim().max(300).nullish(),
   payDate: z.string().regex(dateRe).nullish(),
   note: optStr,

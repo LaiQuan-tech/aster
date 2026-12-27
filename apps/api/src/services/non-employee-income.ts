@@ -11,7 +11,9 @@ import { columnsExist } from "../lib/schema-compat.js"
  *   override_reason    手改原因；NULL＝沒改過
  *
  * 舊資料（新欄位都是 NULL）＝沒改過：系統數字就是現有數字，扣繳率由「扣繳 ÷ 金額」反推。
- * 這兩個數字是依法要扣的，改了不擋，但回 warnings 讓畫面提醒。
+ * 這兩個數字是依法要扣的，改了不擋，但回 warnings 讓畫面提醒。金額欄位：給付金額最多兩位小數；扣繳、補充保費只能整數元。
+ * 鎖：給付日所在月份已發薪鎖定就不能修改（新增不擋）。同一批的另外兩處——特休折現擋「薪資單已定稿、該月已發薪鎖定」；
+ * 加班超額另計不擋鎖定月份，只擋已付款與作廢中（services/overtime-override.ts）。
  */
 export const NEI_BASE_COLS = "id, tenant_id, payee_name, id_number, income_type, amount, tax_withheld, supplementary_premium, pay_date, note, created_at"
 export const NEI_OVERRIDE_COLS = "calculated_tax_withheld, calculated_supplementary_premium, withhold_rate, override_reason, overridden_by_emp_id, overridden_at, updated_at"

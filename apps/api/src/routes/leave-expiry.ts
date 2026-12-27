@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod"
+import { manualAmount } from "../lib/money-schema.js"
 import { requireAuth } from "../middleware/auth.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { resolveSelf } from "../middleware/scope.js"
@@ -22,13 +23,13 @@ const settleSchema = z.object({
   action: z.enum(["payout", "defer", "dismiss"]),
   expectedHours: z.number().positive(),
   expectedAmount: z.number().nullable(),
-  overrideAmount: z.number().positive().max(99_999_999).nullish(),
+  overrideAmount: manualAmount({ positive: true }).nullish(),
   overrideReason: z.string().trim().max(300).nullish(),
   payrollPeriod: z.string().regex(PERIOD_RE).optional(),
   note: z.string().trim().max(300).nullish(),
 })
 const amendSchema = z.object({
-  amount: z.number().positive().max(99_999_999).nullable(),
+  amount: manualAmount({ positive: true }).nullable(),
   reason: z.string().trim().max(300).nullish(),
 })
 

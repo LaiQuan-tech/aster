@@ -144,6 +144,19 @@ describe("修改（PATCH）", () => {
   })
 })
 
+describe("金額格式", () => {
+  it("扣繳稅額、補充保費只能整數元；給付金額最多兩位小數、有上限、不可為負 → 400，不寫入", async () => {
+    const a = (await create()).body.id as string
+    for (const body of [{ taxWithheld: 4000.5 }, { supplementaryPremium: 1000.01 }, { taxWithheld: -1 }, { taxWithheld: 100_000_000 }, { amount: 50000.123 }, { amount: -1 }, { amount: 100_000_000 }]) {
+      expect((await patch(a, { ...body, overrideReason: "x" })).status, JSON.stringify(body)).toBe(400)
+      expect((await create({ payeeName: "講師丁", ...body, overrideReason: "x" })).status, JSON.stringify(body)).toBe(400)
+    }
+    expect(rows()).toHaveLength(1)
+    expect(rowOf(a)).toMatchObject({ amount: 50000, tax_withheld: 5000, supplementary_premium: 1055 })
+    expect((await patch(a, { amount: 50000.5 })).status).toBe(200)
+  })
+})
+
 describe("申報匯出用最終數字", () => {
   it("扣繳明細帶手改後的扣繳稅額；補充保費改成 0 的不列入補充保費明細", async () => {
     const a = (await create()).body.id as string

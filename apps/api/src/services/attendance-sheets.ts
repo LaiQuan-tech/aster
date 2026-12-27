@@ -66,7 +66,7 @@ import { writeAuditLog } from "./audit.js"
 import { loadUnapprovedOvertimeDates } from "./unapproved-overtime-report.js"
 import { dayFlagsOf, specialDayLabelOf } from "./day-flags.js"
 import { specialDayLabel } from "./special-leave-days.js"
-import { effectiveBeyondCapAmount, overtimeSettlementsHaveOverride } from "./overtime-override.js"
+import { overtimeSettlementsHaveOverride, reapprovedAmounts } from "./overtime-override.js"
 import { BEYOND_CAP_VOID_NOTE } from "./overtime-void.js"
 import { assertPeriodOpen } from "./period-lock.js"
 import { exemptDatesOf, loadLateReportsForPeriod, undecidedCountOf, type LateReportRow } from "./late-reports.js"
@@ -3377,7 +3377,7 @@ async function upsertBeyondCapSettlement(
     const split = await overtimeSettlementsHaveOverride()
     const { data: found, error: selErr } = await supabaseAdmin
       .from("overtime_settlements")
-      .select((split ? "id, status, minutes, override_amount" : "id, status, minutes") as "id, status, minutes")
+      .select((split ? "id, status, minutes, calculated_amount, override_amount" : "id, status, minutes") as "id, status, minutes")
       .eq("tenant_id", tenantId)
       .eq("employee_id", sheet.employee_id)
       .eq("period", sheet.period)
@@ -3391,7 +3391,7 @@ async function upsertBeyondCapSettlement(
       throw new Error(selErr.message)
     }
 
-    const existing = found as { id: string; status: string; minutes: number; override_amount?: unknown } | null
+    const existing = found as { id: string; status: string; minutes: number; calculated_amount?: unknown; override_amount?: unknown } | null
     if (!existing) {
       if (minutes <= 0) return warnings
       const { error } = await supabaseAdmin.from("overtime_settlements").insert({
@@ -3433,21 +3433,46 @@ async function upsertBeyondCapSettlement(
       return warnings
     }
 
-    if ((existing.minutes as number) === minutes) return warnings
-    const calculated = minutes > 0 ? computed.amount : 0
-    const override = split ? existing.override_amount : null
+    // 手改金額是針對「當時的系統金額」改的：重新核准後系統金額沒變才帶回；變了（超額時數或算法變了）或已無超額就不套用、清掉。
+    const next = reapprovedAmounts(minutes, computed.amount, split ? existing : {})
+    // 分鐘沒變就不動——除非還掛著一筆已經不適用的手改（例：重開後重新核准已無超額），那要清掉。
+    if ((existing.minutes as number) === minutes && next.dropped === null) return warnings
     const { error } = await supabaseAdmin
       .from("overtime_settlements")
       .update(
         split
-          ? { minutes, amount: effectiveBeyondCapAmount(minutes, calculated, override), calculated_amount: calculated, sheet_id: sheet.id, note }
-          : { minutes, amount: calculated, sheet_id: sheet.id, note },
+          ? {
+              minutes,
+              amount: next.amount,
+              calculated_amount: next.calculated,
+              ...(next.dropped !== null ? { override_amount: null, override_reason: null, overridden_by_emp_id: null, overridden_at: null } : {}),
+              sheet_id: sheet.id,
+              ...(minutes > 0 ? { note } : {}),
+            }
+          : { minutes, amount: next.calculated, sheet_id: sheet.id, note },
       )
       .eq("tenant_id", tenantId)
       .eq("id", existing.id as string)
     if (error) throw new Error(error.message)
-    if (minutes > 0 && override != null) warnings.push(`超過月加班上限另計：系統重算了金額，人資手改的金額已保留，請到加班另行給付帳核對`)
-    else if (minutes > 0) missingHint()
+    if (next.dropped !== null) {
+      const amountText = next.dropped.toLocaleString("zh-TW", { maximumFractionDigits: 2 })
+      warnings.push(
+        next.reason === "no_beyond_cap"
+          ? `超過月加班上限另計：原本手改的 ${amountText} 元沒有套用，因為重新核准後已經沒有超額時數，請重新確認`
+          : `超過月加班上限另計：原本手改的 ${amountText} 元沒有套用，因為超額時數變了，請重新確認`,
+      )
+      await writeAuditLog({
+        tenantId,
+        tableName: "overtime_settlements",
+        recordId: existing.id,
+        action: "UPDATE",
+        oldRow: { calculated_amount: existing.calculated_amount ?? null, override_amount: next.dropped },
+        newRow: { minutes, amount: next.amount, calculated_amount: next.calculated, override_amount: null },
+        actorEmpId,
+        context: `月表重新核准（${sheet.period}）：系統金額與手改當時不同，手改金額未套用`,
+      })
+    } else if (next.keepOverride) warnings.push(`超過月加班上限另計：系統金額沒有變，人資手改的金額已保留，請到加班另行給付帳核對`)
+    if (minutes > 0) missingHint()
   } catch (err) {
     logger.error(
       { err: err instanceof Error ? err.message : err, sheetId: sheet.id, period: sheet.period },
@@ -3466,8 +3491,8 @@ export { BEYOND_CAP_VOID_NOTE }
  *     月表重開後薪資會改讀 attendance_days 全額，另計表若還留著分鐘就是兩邊都付。重新核准時分鐘不同 → 重算。
  *   • paid → 不動（DB trigger 也擋），回傳警示：已另行付款的超額，重新核准前薪資若照全額算就會重複給付。
  * 永不讓退回／重開失敗：表不存在或寫入出錯只記 log。回傳要給 HR 的提示。
- * sql/0212 之後：作廢只清「系統金額」（calculated_amount）與最終金額 amount；人資手改的 override_amount、override_reason
- * 留著，重新核准（還有超額分鐘）時 upsertBeyondCapSettlement 會自動帶回，不必重填。
+ * sql/0212 之後：作廢只把最終金額 amount 歸 0；calculated_amount（手改當時的系統金額）與 override_amount、override_reason
+ * 都留著，重新核准時 upsertBeyondCapSettlement 拿來比：系統金額沒變才帶回手改，變了或已無超額就清掉並提醒。
  */
 async function voidBeyondCapSettlement(tenantId: string, sheet: SheetRow, actorEmpId: string): Promise<string[]> {
   const warnings: string[] = []
@@ -3496,7 +3521,7 @@ async function voidBeyondCapSettlement(tenantId: string, sheet: SheetRow, actorE
       if (row.status !== "draft" || ((row.minutes ?? 0) === 0 && Number(row.amount ?? 0) === 0)) continue
       const { error: upErr } = await supabaseAdmin
         .from("overtime_settlements")
-        .update({ minutes: 0, amount: 0, note: BEYOND_CAP_VOID_NOTE, ...((await overtimeSettlementsHaveOverride()) ? { calculated_amount: 0 } : {}) })
+        .update({ minutes: 0, amount: 0, note: BEYOND_CAP_VOID_NOTE })
         .eq("tenant_id", tenantId)
         .eq("id", row.id)
       if (upErr) throw new Error(upErr.message)

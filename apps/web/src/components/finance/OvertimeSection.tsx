@@ -286,7 +286,7 @@ export function OvertimeSection({
         <p className="mb-4 text-xs text-gray-400">
           月加班超過上限的分鐘不計入薪資單的加班費，核准出勤月表時自動列在這裡。
           逐筆決定給付方式（現金／補休／併入薪資）與金額，付款後整列凍結、不能再改。
-          {overrideEnabled && " 金額是系統依月表算的，可以直接改（要寫原因）；之後月表重開、重新核准只會更新系統算的數字，你改的金額會留著。"}
+          {overrideEnabled && " 金額是系統依月表算的，可以直接改（要寫原因）。之後月表重開再核准：系統算的數字沒變，你改的金額會留著；超額時數變了，改的金額不會沿用，要重新確認。"}
         </p>
 
         <div className="mb-4 grid grid-cols-2 gap-3">
@@ -458,7 +458,7 @@ function SettlementRow({
       <td className="py-2 pr-3 text-xs text-gray-500">{OT_SOURCE_LABEL[row.source] ?? row.source}</td>
       <td className="py-2 pr-3 text-right font-medium text-orange-700">{minutesLabel(row.minutes)}</td>
       <td className="py-2 pr-3">
-        {paid ? (
+        {paid || voided ? (
           <span className="text-gray-600">{OT_CHANNEL_LABEL[row.channel as OvertimeChannel] ?? row.channel}</span>
         ) : (
           <select
@@ -485,10 +485,11 @@ function SettlementRow({
               </div>
             )}
           </>
-        ) : split && voided ? (
+        ) : voided ? (
+          // 作廢中整列不能改、不能付（API 會擋）：月表重新核准後才重算。
           <div className="text-xs text-gray-500">
             月表重新核准後重算
-            {overridden && <div>你改的金額 {money(row.override_amount)} 已保留，重新核准後自動帶回</div>}
+            {overridden && <div>你改的金額 {money(row.override_amount)} 先留著；重新核准後超額時數沒變才會帶回</div>}
           </div>
         ) : split ? (
           <div className="flex flex-col items-end gap-1">
@@ -543,7 +544,7 @@ function SettlementRow({
         )}
       </td>
       <td className="py-2 pr-3">
-        {paid ? (
+        {paid || voided ? (
           <span className="text-gray-500">{row.note ?? ""}</span>
         ) : (
           <input

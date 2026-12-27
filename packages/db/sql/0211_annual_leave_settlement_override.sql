@@ -6,6 +6,7 @@
 --   override_reason      人工改金額的原因；NULL＝沒改過
 --   overridden_by_emp_id / overridden_at  誰、什麼時候改的
 -- 舊資料 calculated_amount、override_reason 都是 NULL：程式視為「沒改過，系統數字＝amount」，不回填（避免洗一批稽核紀錄）。
+-- 鎖（程式端）：放進的那個月薪資單已定稿、或該月已發薪鎖定，就不能再改金額。
 -- 未套用時：折現照舊（只是不能改金額），API 會判斷欄位是否存在。可重跑。
 BEGIN;
 

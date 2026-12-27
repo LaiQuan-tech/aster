@@ -674,6 +674,12 @@ export async function amendLeaveSettlementAmount(input: AmendInput): Promise<{ i
   const blocked = await finalizedBlock(tenantId, row.employee_id, row.payroll_period)
   if (blocked) throw new LeaveExpiryError(409, blocked.error, `${row.payroll_period} 的薪資單已定稿，不能再改金額；要更正請在下個月用薪資加減項調整`)
 
+  // 先讀薪資裡這筆加減項現在的金額與備註：萬一要回復（剛好被定稿），回復成「讀到的現值」，不是折現紀錄上的數字——
+  // 薪資頁可能另外改過這筆，兩邊不一定一樣。
+  const { data: currentAdj, error: curErr } = await supabaseAdmin.from("payroll_adjustments").select("id, amount, note").eq("tenant_id", tenantId).eq("id", row.adjustment_id).is("deleted_at", null).maybeSingle()
+  if (curErr) throw new Error(`leave-expiry (amend adjustment read): ${curErr.message}`)
+  if (!currentAdj) throw new LeaveExpiryError(409, "adjustment_missing", "薪資裡的這筆折現已經被刪掉了，請重新整理後重新處理")
+  const prior = currentAdj as { amount: unknown; note: string | null }
   const setAdjustment = (value: number, note: string | null) =>
     supabaseAdmin.from("payroll_adjustments").update({ amount: value, note, updated_at: new Date().toISOString() }).eq("tenant_id", tenantId).eq("id", row.adjustment_id!).is("deleted_at", null).select("id")
   const adjNote = (r: string | null, calc: number | null) => [row.note, r ? overrideNote(calc, r) : null].filter(Boolean).join("；") || null
@@ -683,7 +689,7 @@ export async function amendLeaveSettlementAmount(input: AmendInput): Promise<{ i
   // 改的同時剛好被定稿 → 改回去，不留下「薪資單定稿了、數字卻又變了」。
   const late = await finalizedBlock(tenantId, row.employee_id, row.payroll_period)
   if (late) {
-    const { error: backErr } = await setAdjustment(before, adjNote(row.override_reason ?? null, calculatedAmount))
+    const { error: backErr } = await setAdjustment(num(prior.amount), prior.note ?? null)
     if (backErr) throw new Error(`leave-expiry (amend revert ${row.adjustment_id}): ${backErr.message}`)
     throw new LeaveExpiryError(409, late.error, late.message)
   }

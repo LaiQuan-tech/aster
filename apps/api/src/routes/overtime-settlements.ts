@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
+import { manualAmount } from "../lib/money-schema.js"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
@@ -34,7 +35,11 @@ import {
  *   PATCH /overtime-settlements/:id                HR（僅 draft 可改）
  *         金額（sql/0212 之後）：月表自動產生的列，系統金額與手改金額分開存——
  *         `amount: 數字` ＝手改（要附 `overrideReason`）；`amount: null` ＝還原成系統金額。
- *         之後月表重開／重新核准只更新系統金額，手改的保留（services/overtime-override.ts）。
+ *         之後月表重新核准：系統金額沒變 → 手改的保留；系統金額變了（超額時數或算法變了）或已無超額 → 手改不套用、
+ *         清掉並提醒人資重新確認（services/overtime-override.ts）。
+ *   鎖：只擋「已付款」（409 settlement_paid）與「月表重開作廢中」（409 settlement_voided；作廢中整列不能改、不能付）。
+ *       **不擋已發薪鎖定的月份**——另計本來就是月結之後才付現，鎖定月份的草稿仍要能改金額、標記付款
+ *       （特休折現與非員工所得則會擋鎖定月份）。
  *   POST /overtime-settlements/:id/pay             HR（draft → paid，之後整列凍結）
  *
  * 守門一律 `requireHrAdmin`：這是「另行給付」的帳，只有老闆與 HR 看得到，
@@ -71,7 +76,7 @@ const createBody = z.object({
   employeeId: z.string().uuid(),
   period: z.string().regex(periodRe, "period must be YYYY-MM"),
   minutes: z.number().int().min(0),
-  amount: z.number().min(0).nullish(),
+  amount: manualAmount().nullish(),
   channel: z.enum(CHANNELS).optional(),
   note: z.string().trim().max(2000).nullish(),
 })
@@ -79,7 +84,7 @@ const createBody = z.object({
 const patchBody = z
   .object({
     minutes: z.number().int().min(0).optional(),
-    amount: z.number().min(0).nullish(),
+    amount: manualAmount().nullish(),
     /** 手改金額的原因（月表自動產生的列改金額時必填）。 */
     overrideReason: z.string().trim().max(300).nullish(),
     channel: z.enum(CHANNELS).optional(),
@@ -93,7 +98,7 @@ const patchBody = z
 const payBody = z.object({
   paidOn: z.string().regex(dateRe, "paidOn must be YYYY-MM-DD").optional(),
   channel: z.enum(CHANNELS).optional(),
-  amount: z.number().min(0).nullish(),
+  amount: manualAmount().nullish(),
   overrideReason: z.string().trim().max(300).nullish(),
 })
 
@@ -228,6 +233,8 @@ async function loadRow(tenantId: string, id: string): Promise<SettlementRow | nu
 
 const hrGuards = [requireAuth, requireTenant, requireHrAdmin] as const
 
+const VOIDED_BODY = { error: "settlement_voided", message: "月表已重開，這筆暫時作廢；重新核准月表後才能修改或付款" }
+
 type AmountChange =
   | { ok: true; patch: Record<string, unknown>; audit: string | null }
   | { ok: false; status: 400 | 409; body: { error: string; message: string } }
@@ -252,7 +259,7 @@ async function amountChange(row: SettlementRow, amount: number | null | undefine
     return { ok: true, patch: { override_reason: reason }, audit: "修改手改金額的原因" }
   }
   if (isVoidedBeyondCapDraft(row)) {
-    return { ok: false, status: 409, body: { error: "settlement_voided", message: "月表已重開，這筆暫時作廢；重新核准月表後才能改金額" } }
+    return { ok: false, status: 409, body: VOIDED_BODY }
   }
   const system = systemAmountOf(row)
   const stamp = { overridden_by_emp_id: actorEmpId, overridden_at: new Date().toISOString() }
@@ -535,6 +542,12 @@ overtimeSettlementsRouter.patch(
         res.status(409).json({ error: "settlement_paid" })
         return
       }
+      // 月表重開作廢中：整列不能改（含備註、分鐘、給付方式）。「作廢中」是靠 0 分 0 元＋作廢註記判斷的，
+      // 讓人改備註或分鐘就等於把作廢標記拿掉，接著就能改金額、付款，和薪資重複給付。
+      if (isVoidedBeyondCapDraft(row)) {
+        res.status(409).json(VOIDED_BODY)
+        return
+      }
       const patch: Record<string, unknown> = {}
       if (parsed.data.minutes !== undefined) patch.minutes = parsed.data.minutes
       if (parsed.data.channel !== undefined) patch.channel = parsed.data.channel
@@ -602,6 +615,11 @@ overtimeSettlementsRouter.post(
       }
       if (row.status === "paid") {
         res.status(409).json({ error: "settlement_paid" })
+        return
+      }
+      // 作廢中的列不能付款：月表重開後這筆錢會照全額進薪資，付了就是重複給付。
+      if (isVoidedBeyondCapDraft(row)) {
+        res.status(409).json(VOIDED_BODY)
         return
       }
       const self = userId ? await resolveSelf(tenantId, userId) : null

@@ -386,6 +386,34 @@ describe("人工修改折現金額（sql/0211）", () => {
     expect((await amend(dismissed.body.id, { amount: 9000, reason: "想改" })).body.error).toBe("not_payout")
   })
 
+  it("金額格式：0、0.00、負數、超過兩位小數、超過上限 → 400，不寫入；兩位小數可以", async () => {
+    for (const overrideAmount of [0, 0.001, -5, 9000.555, 100_000_000]) {
+      expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount, overrideReason: "x" })).status, String(overrideAmount)).toBe(400)
+    }
+    expect(live()).toHaveLength(0)
+    expect(adjustments()).toHaveLength(0)
+    const paid = await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 9000.55, overrideReason: "含零頭" })
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201)
+    for (const amount of [0, 0.004, -1, 1.234, 100_000_000]) expect((await amend(paid.body.id, { amount, reason: "x" })).status, String(amount)).toBe(400)
+    expect(adjustments()[0]!.amount).toBe(9000.55)
+  })
+
+  it("改金額的同時薪資單剛好被定稿 → 加減項回復成改之前讀到的現值（不是折現紀錄上的數字）", async () => {
+    const paid = await settle({ action: "payout", payrollPeriod: "2026-12", note: "原備註" })
+    // 薪資頁另外把這筆改成 7,777：和折現紀錄上的 10,500 已經不一樣
+    Object.assign(adjustments()[0]!, { amount: 7777, note: "薪資頁改過" })
+    // 加減項一被寫入，薪資單就定稿（模擬兩件事同時發生）
+    fake.checks.payroll_adjustments = () => {
+      if (!(fake.db.payslips ?? []).length) fake.db.payslips = [{ id: id(72), tenant_id: TENANT_ID, employee_id: EMP, period: "2026-12", status: "finalized" }]
+      return null
+    }
+    const res = await amend(paid.body.id, { amount: 9000, reason: "想改" })
+    expect([res.status, res.body.error]).toEqual([409, "payslip_finalized"])
+    expect(fake.writes.some((w) => w.table === "payroll_adjustments" && w.action === "update" && (w.payload as Row).amount === 9000)).toBe(true)
+    expect(adjustments()[0]).toMatchObject({ amount: 7777, note: "薪資頁改過" })
+    expect(live()[0]).toMatchObject({ amount: 10500, override_reason: null })
+  })
+
   it("資料庫欄位還沒套用（0211 未跑）：照系統金額折現照常、清單照常；改金額回尚未啟用", async () => {
     fake.injectError({ table: "annual_leave_settlements", action: "select", error: { message: "column annual_leave_settlements.calculated_amount does not exist", code: "42703" } })
     expect(await settlementsHaveOverride()).toBe(false)
