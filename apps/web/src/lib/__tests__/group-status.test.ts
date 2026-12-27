@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  attendanceOf,
   cashflowCsvMatrix,
   cashflowHref,
   cashflowProjectOptions,
@@ -113,5 +114,18 @@ describe("發薪", () => {
     expect(payrollStateLabel({ ...p, drafts: 3 })).toBe("草稿");
     expect(payrollStateLabel({ ...p, drafts: 1 })).toBe("草稿 1 張");
     expect(periodLabel("2026-03")).toBe("2026 年 3 月");
+  });
+});
+
+describe("HR 首頁的今天出缺勤 attendanceOf", () => {
+  const overview = (dayTypes: string[], stats?: Record<string, number>) =>
+    ({ today: "2026-03-10", employees: dayTypes.map((dayType) => ({ days: [{ date: "2026-03-10", dayType }] })), stats: stats ? { "2026-03-10": stats } : {} }) as unknown as Parameters<typeof attendanceOf>[0];
+
+  it("帶出當天數字；全部人都不是工作日才算休假日；舊 API 沒有的欄位當 0", () => {
+    expect(attendanceOf(overview(["workday", "rest_day"], { expected: 3, arrived: 2, late: 1, absent: 1, onLeave: 0, notYet: 0 }))).toEqual({
+      dayOff: null, expected: 3, arrived: 2, late: 1, absent: 1, onLeave: 0, notYet: 0, holidayWork: 0,
+    });
+    expect(attendanceOf(overview(["fixed_holiday", "fixed_holiday"])).dayOff).toBe("國定假日");
+    expect(attendanceOf(overview([])).dayOff).toBeNull();
   });
 });

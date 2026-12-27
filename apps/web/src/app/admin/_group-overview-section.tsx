@@ -1,25 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import type { ApiError } from "@/lib/api-client";
-import { currentYearTaipei } from "@/lib/current-month";
+import type { HomePeriod } from "@/lib/boss-dashboard";
 import { getGroupOverview, getGroupOverviewDetail, type GroupOverviewResult } from "@/lib/group-overview-api";
 import {
-  MONTH_OPTIONS,
   OVERVIEW_BASIS_NOTE,
   SINGLE_COMPANY_HINT,
   realCompanyCount,
   toggleExcluded,
-  yearOptions,
 } from "@/lib/group-overview";
 import { loadErrorText } from "@/lib/load-error";
 import { CompanyTable, DataQualityNotice, StatCards, TrendCard, type DetailState } from "./_group-overview-components";
 
 /**
- * 集團總覽明細（/admin/group-overview，由首頁「看明細」進入）：公司勾選、月趨勢對象、口徑說明、資料品質提醒、
- * 完整公司表與下鑽、人事成本。2026-12-27 業主要求首頁一目瞭然，這一整塊從首頁移回獨立頁（首頁精簡版見 _group-home.tsx）。
+ * 集團總覽頁下半部的明細：公司勾選、月趨勢對象、口徑說明、資料品質提醒、毛利與人事成本、各公司表與下鑽。
+ * 上半部（款項、專案、人員、發薪、最近款項）與年度、月份篩選在 group-overview/page.tsx，已收款、已匯出、在職人數只在那裡列。
  * 只給在職 platform_admin：AdminShell 擋直開，API 也只放行在職 platform_admin（其他人 403）。
  *
  * 集團總覽（2026-10-11 業主拍板第一版）：跨公司彙總入帳收入、放款支出與專案毛利。
@@ -37,16 +35,13 @@ function errorText(err: unknown): string {
 }
 
 export function GroupOverviewSection({
-  initial,
+  period: { year, month },
+  initialCompanyId,
 }: {
-  /** 首頁「看明細」帶過來的期間與要先展開的公司；省略＝今年全年、都不展開。 */
-  initial?: { year: number | null; month: number | null; companyId: string | null };
-} = {}) {
-  const [thisYear] = useState(() => currentYearTaipei());
-  const years = useMemo(() => yearOptions(thisYear), [thisYear]);
-
-  const [year, setYear] = useState(initial?.year ?? thisYear);
-  const [month, setMonth] = useState<number | null>(initial?.month ?? null);
+  period: HomePeriod;
+  /** 網址帶來、要先展開的公司。 */
+  initialCompanyId: string | null;
+}) {
   /** 不納入集團合計的公司 id（預設空＝全選）。 */
   const [excluded, setExcluded] = useState<string[]>([]);
   const [data, setData] = useState<GroupOverviewResult | null>(null);
@@ -54,7 +49,7 @@ export function GroupOverviewSection({
   const [error, setError] = useState<string | null>(null);
   /** 月趨勢圖看誰："group" 或公司 id。 */
   const [trendTarget, setTrendTarget] = useState("group");
-  const [expandedId, setExpandedId] = useState<string | null>(initial?.companyId ?? null);
+  const [expandedId, setExpandedId] = useState<string | null>(initialCompanyId);
   const [detail, setDetail] = useState<DetailState | null>(null);
   const seq = useRef(0);
 
@@ -116,37 +111,11 @@ export function GroupOverviewSection({
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
             <h2 id="go-heading" className="text-base font-semibold text-gray-900">
-              期間與範圍
-              <span className="ml-2 align-middle text-xs font-normal text-gray-400">僅平台管理員可見</span>
+              各公司明細
             </h2>
             <p className="mt-0.5 max-w-2xl text-xs text-gray-500">{OVERVIEW_BASIS_NOTE}</p>
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <label className={labelCls} htmlFor="go-year">年度</label>
-              <select id="go-year" className={inputCls} value={year} onChange={(e) => setYear(Number(e.target.value))}>
-                {years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelCls} htmlFor="go-month">月份</label>
-              <select
-                id="go-month"
-                className={inputCls}
-                value={month ?? ""}
-                onChange={(e) => setMonth(e.target.value === "" ? null : Number(e.target.value))}
-              >
-                {MONTH_OPTIONS.map((m) => (
-                  <option key={m.label} value={m.value ?? ""}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
             {data && (
               <div>
                 <label className={labelCls} htmlFor="go-trend">月趨勢對象</label>
@@ -192,7 +161,7 @@ export function GroupOverviewSection({
                 </button>
               )}
             </div>
-            <p className="mt-1.5 text-xs text-gray-400">沒勾的公司不計入集團合計，仍在下面的表格裡以灰色顯示。</p>
+            <p className="mt-1.5 text-xs text-gray-400">沒勾的公司不計入下面的集團合計，仍在表格裡以灰色顯示；上方的數字一律是全集團。</p>
           </fieldset>
         )}
         <ErrorText>{error}</ErrorText>

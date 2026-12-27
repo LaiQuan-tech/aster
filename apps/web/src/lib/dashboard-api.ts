@@ -1,6 +1,6 @@
 /**
- * 後台首頁（app/admin/page.tsx）的讀取：GET /dashboard/boss-summary 一次拿齊「4 個大數字＋需要你處理」要的數字
- * （平台管理員的集團狀況另由 GET /dashboard/group-status 提供，見 lib/group-status.ts）；boss-summary 404（API 還是舊版）時退回 getPendingRequestsCount 只算假單。
+ * 後台首頁（app/admin/page.tsx）的讀取：GET /dashboard/boss-summary 一次拿齊「待處理事項＋公司總覽」要的數字
+ * （平台管理員的專案、出缺勤、發薪另由 GET /dashboard/group-status 提供，見 lib/group-status.ts）；boss-summary 404（API 還是舊版）時退回 getPendingRequestsCount 只算假單。
  */
 import { apiFetch } from "./api-client";
 
@@ -29,7 +29,7 @@ export interface BossScope {
   receivables?: boolean;
   monthDisbursements?: boolean;
   /**
-   * 2026-10-26 依身分分版才有：可看集團總覽（本年收入／毛利率、首頁集團狀況；2026-10-27 起只有在職 platform_admin，
+   * 2026-10-26 依身分分版才有：可看集團總覽（本年收入／毛利率、集團總覽；2026-10-27 起只有在職 platform_admin，
    * 欄位名沿用）；false → 首頁不打 /dashboard/group-status、第 1 格改 HR 日常數字。舊 API 沒回（undefined）→ 前端退回「角色是 platform_admin」。
    */
   groupFinancials?: boolean;
@@ -73,7 +73,7 @@ export interface BossSummary {
   lawWatchNotice?: string | null;
 }
 
-/** 首頁要的數字一次回傳（finance 層可打，依角色裁切）。 */
-export function getBossSummary(): Promise<BossSummary> {
-  return apiFetch<BossSummary>("/dashboard/boss-summary");
+/** 首頁要的數字一次回傳（finance 層可打，依角色裁切）。companyId 省略＝全部公司（公司切換上線前都不帶）。 */
+export function getBossSummary(companyId?: string): Promise<BossSummary> {
+  return apiFetch<BossSummary>(`/dashboard/boss-summary${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ""}`);
 }

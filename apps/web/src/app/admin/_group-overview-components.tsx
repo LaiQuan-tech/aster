@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 首頁集團總覽區塊的零件（2026-10-27 從 /admin/group-overview 搬來）：數字卡、各公司表（點列展開下鑽）、月趨勢圖。
+ * 集團總覽頁明細的零件：數字卡、各公司表（點列展開下鑽）、月趨勢圖。
  * 2026-10-25 加上人事：在職人數、人事成本、扣人事成本後（人事依員工所屬公司，未指派另列不分攤）。
  * 狀態與資料抓取在 _group-overview-section.tsx；金額格式、圖表座標等純邏輯在 lib/group-overview.ts（有單元測試）。
  */
@@ -61,9 +61,7 @@ function supplementTitle(row: { payrollCostNet?: number | null; overtimeSettleme
   return parts.length ? parts.join("；") : undefined;
 }
 
-/** 人數：舊版 API 沒有欄位 → 「—」。 */
-const fmtCount = (n: number | null | undefined) => (n == null ? "—" : `${n.toLocaleString("zh-TW")} 人`);
-
+/** 收入、支出、在職人數在頁面上方與各公司表，這裡只列那兩處沒有的。 */
 export function StatCards({
   group,
   year,
@@ -77,16 +75,13 @@ export function StatCards({
 }) {
   const noPayroll = group.payrollCost == null;
   const cards: Array<{ label: string; value: string; hint: string; tone?: string }> = [
-    { label: "集團入帳收入", value: fmtMoney(group.revenue), hint: "實際入帳、未稅" },
     { label: "已開票（參考）", value: fmtMoney(group.invoiced), hint: "依開票日、未稅，不併入收入" },
-    { label: "放款支出", value: fmtMoney(group.expense), hint: "已匯款放款＋已付複委託、代扣前" },
     { label: "專案毛利", value: fmtMoney(group.grossProfit), hint: "入帳收入 − 放款支出", tone: negative(group.grossProfit) },
     { label: "毛利率", value: fmtPct(group.grossMarginPct), hint: "毛利 ÷ 入帳收入", tone: group.grossMarginPct != null && group.grossMarginPct < 0 ? "text-red-600" : "text-gray-900" },
   ];
-  // 人事三張卡：舊版 API（沒有 payroll）不顯示，免得出現一排「—」。
+  // 人事兩張卡：舊版 API（沒有 payroll）不顯示，免得出現一排「—」。
   if (payroll) {
     cards.push(
-      { label: "在職人數", value: fmtCount(group.headcount), hint: "目前在職，含未指派公司" },
       { label: "人事成本", value: fmtMoney(group.payrollCost), hint: noPayroll ? NO_PAYROLL_TEXT : "薪資單應發（gross）合計" },
       {
         label: "扣人事成本後",
@@ -99,7 +94,7 @@ export function StatCards({
   const notes = payrollNotes(payroll, group);
   return (
     <Card title={`集團合計 · ${periodLabel(year, month)}`}>
-      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${payroll ? "lg:grid-cols-4" : "lg:grid-cols-5"}`}>
+      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${payroll ? "lg:grid-cols-5" : ""}`}>
         {cards.map((c) => (
           <div key={c.label} className="rounded-xl bg-slate-50 p-3">
             <p className="text-xs font-medium text-gray-500">{c.label}</p>

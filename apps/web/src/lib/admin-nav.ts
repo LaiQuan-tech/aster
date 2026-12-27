@@ -29,7 +29,7 @@
  *     `canSeeGroupFinancials: false` 時剔除。讀 /me 走 canSeeGroupFinancialsOf（舊 API 缺欄位時退回 HR 角色）。
  *     API 守門在 routes/bonus-sheet.ts 的專案獎金總表端點（403 group_financials_forbidden）。
  *   - 集團總覽（2026-10-27 起不是分頁；2026-12-27 業主：首頁要一目瞭然）：首頁只留精簡版，完整內容在獨立頁
- *     /admin/group-overview（側欄不列，由首頁「看明細」進入）。只給 /me.canSeeGroupOverview（在職 platform_admin），
+ *     /admin/group-overview，側欄第二項（navItemsFor）。只給 /me.canSeeGroupOverview（在職 platform_admin），
  *     直開由 isAdminPathAllowed 帶 canSeeGroupOverview 擋下；API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
@@ -62,7 +62,7 @@ export type AdminModuleKey =
 export type AdminModulesConfig = Partial<Record<AdminModuleKey, boolean>>;
 
 /** 分區圖示名稱（SVG 定義在 components/AdminShell.tsx 的 ADMIN_ICONS）。 */
-export type AdminIconName = AdminSectionKey;
+export type AdminIconName = AdminSectionKey | "groupOverview";
 
 export interface AdminSection {
   key: AdminSectionKey;
@@ -72,6 +72,9 @@ export interface AdminSection {
   href: string;
   desc: string;
 }
+
+/** 側欄的一項：分區，或集團總覽（獨立頁，不是分區：會計可用範圍設定不會列到它）。 */
+export type AdminNavItem = Omit<AdminSection, "key"> & { key: AdminIconName };
 
 /** detail 頁（/admin/projects/[id] 這類動態子路徑）的頁首設定。 */
 export interface AdminDetailDef {
@@ -104,7 +107,7 @@ export interface AdminTab {
   hrOnly?: boolean;
   /** 集團財務頁（2026-10-26）：只給 /me.canSeeGroupFinancials（老闆／platform_admin／授權 HR）。 */
   groupFinancials?: boolean;
-  /** 集團收支頁（2026-12-27 款項往來）：只給在職平台管理員（/me.canSeeGroupOverview），與首頁集團狀況、API 同一條規則。 */
+  /** 集團收支頁（2026-12-27 款項往來）：只給在職平台管理員（/me.canSeeGroupOverview），與集團總覽、API 同一條規則。 */
   groupOverview?: boolean;
   /** 個人設定頁（2026-11-02 AI 連接）：管的是登入者自己的東西，任何能進後台的角色都列、直開都放行（不受會計範圍限縮）。 */
   personal?: boolean;
@@ -158,7 +161,7 @@ export interface ResolvedAdminRoute {
  * 「人事與薪資」。網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來。
  */
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
-  { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "老闆數字與需要處理的事項" },
+  { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "待處理事項與公司總覽" },
   { key: "finance", label: "專案與財務", icon: "finance", href: "/admin/projects", desc: "專案、請款放款、獎金與名冊" },
   { key: "attendanceApprovals", label: "出勤與簽核", icon: "attendanceApprovals", href: "/admin/approvals", desc: "簽假單、打卡與出勤統計、假別餘額" },
   { key: "peoplePayroll", label: "人事與薪資", icon: "peoplePayroll", href: "/admin/employees", desc: "員工資料、每月發薪、報銷與部門" },
@@ -749,7 +752,7 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
 
 /* ------------------------------------------------------------- 路由表 --- */
 
-/** 集團總覽明細頁。 */
+/** 集團總覽。 */
 export const GROUP_OVERVIEW_PATH = "/admin/group-overview";
 
 const HOME_ROUTE: AdminRoute = { prefix: "/admin", exact: true, section: "home", tab: null, title: "" };
@@ -786,13 +789,12 @@ function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
 export const ADMIN_ROUTES: readonly AdminRoute[] = [
   HOME_ROUTE,
   {
-    // 集團總覽明細：不在分頁列與側欄，由首頁「看明細」進入；只給平台管理員（isGroupOverviewAdminPath）。
+    // 集團總覽：側欄第二項（navItemsFor），沒有分頁列；只給平台管理員（isGroupOverviewAdminPath）。
     prefix: GROUP_OVERVIEW_PATH,
     section: "home",
     tab: null,
     title: "集團總覽",
-    desc: "各公司收入、支出、毛利與人事成本的完整明細",
-    parent: "/admin",
+    desc: "全集團的款項、專案、人員與發薪，以及各公司明細",
   },
   ...ADMIN_SECTIONS.flatMap((section) => ADMIN_TABS[section.key].flatMap((tab) => routesOfTab(section.key, tab))),
   {
@@ -887,7 +889,7 @@ export function sectionForPath(pathname: string): AdminSection {
   return ADMIN_SECTIONS.find((section) => section.key === key) ?? ADMIN_SECTIONS[0];
 }
 
-/** 返回鍵目標：detail 頁（去掉最後一段）與有設 parent 的頁（集團總覽 → 首頁），其餘 null。 */
+/** 返回鍵目標：detail 頁（去掉最後一段）與有設 parent 的頁，其餘 null。 */
 export function parentPathFor(pathname: string): string | null {
   return resolveAdminPath(pathname).parentPath;
 }
@@ -1083,6 +1085,26 @@ export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modul
     out.push(first.href === section.href ? section : { ...section, href: first.href });
   }
   return out;
+}
+
+const GROUP_OVERVIEW_NAV: AdminNavItem = {
+  key: "groupOverview",
+  label: "集團總覽",
+  icon: "groupOverview",
+  href: GROUP_OVERVIEW_PATH,
+  desc: "全集團的款項、專案、人員與各公司明細",
+};
+
+/** 側欄（桌機與手機選單共用）：該角色的分區；平台管理員在首頁後面多一項「集團總覽」。 */
+export function navItemsFor(roleNav: RoleNavConfig | null | undefined, modules: AdminModulesConfig | null | undefined, canSeeGroupOverview: boolean): AdminNavItem[] {
+  const [home, ...rest] = sectionsForRole(roleNav, modules);
+  return canSeeGroupOverview ? [home, GROUP_OVERVIEW_NAV, ...rest] : [home, ...rest];
+}
+
+/** 目前網址在側欄要亮哪一項。 */
+export function activeNavKey(pathname: string): AdminNavItem["key"] {
+  const { route, section } = resolveAdminPath(pathname);
+  return route.prefix === GROUP_OVERVIEW_PATH ? "groupOverview" : section;
 }
 
 /* ---------------------------------------------------------- 路徑守門 --- */

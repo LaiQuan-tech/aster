@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   ADMIN_REDIRECTS,
   canSeeGroupFinancialsOf,
+  activeNavKey,
   canSeeGroupOverviewOf,
+  navItemsFor,
+  sectionsForRole,
   isAdminPathAllowed,
   isGroupFinancialsAdminPath,
   isGroupOverviewAdminPath,
@@ -13,7 +16,7 @@ import {
 } from "../admin-nav";
 
 // 集團財務（/me.canSeeGroupFinancials，2026-10-26）只給老闆／platform_admin／授權 HR。
-// 集團總覽不是分頁、只給在職 platform_admin（2026-12-27 起完整內容在 /admin/group-overview，由首頁進入）；
+// 集團總覽不是分頁、只給在職 platform_admin（2026-12-27 起在 /admin/group-overview，側欄第二項）；
 // 獎金分潤併入獎金季發放，專案獎金總表改在頁內區塊守門——目前沒有分頁帶 groupFinancials（機制保留）。
 describe("集團財務導覽", () => {
   const financeKeys = (canSeeGroupFinancials?: boolean) =>
@@ -89,5 +92,24 @@ describe("集團總覽明細、款項往來：只給在職平台管理員（2026
     expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key)).toEqual(["projects"]);
     expect(open("hr_admin", false, "/admin")).toBe(true);
     expect(open("hr_admin", false, "/admin/disbursements")).toBe(true);
+  });
+});
+
+describe("側欄「集團總覽」：首頁之後第二項，只有平台管理員", () => {
+  const labels = (role: string, flag?: boolean) => navItemsFor(roleNavOf(role, null), null, canSeeGroupOverviewOf({ role, canSeeGroupOverview: flag })).map((i) => i.label);
+
+  it("各角色看到的項目；其他角色與原本的分區完全相同", () => {
+    expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "專案與財務", "出勤與簽核", "人事與薪資", "公告與資訊", "設定", "系統"]);
+    expect(labels("hr_admin", true)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "公告與資訊", "設定", "系統"]);
+    expect(labels("accountant", true)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "設定"]);
+    expect(labels("platform_admin", false)).not.toContain("集團總覽");
+    for (const role of ["hr_admin", "accountant"]) expect(navItemsFor(roleNavOf(role, null), null, false)).toEqual(sectionsForRole(roleNavOf(role, null)));
+  });
+
+  it("亮起的項目：集團總覽亮自己、不亮首頁；其他頁照分區", () => {
+    expect(activeNavKey("/admin/group-overview")).toBe("groupOverview");
+    expect(activeNavKey("/admin/group-overview?year=2026")).toBe("groupOverview");
+    expect(activeNavKey("/admin")).toBe("home");
+    expect(activeNavKey("/admin/cashflow")).toBe("finance");
   });
 });

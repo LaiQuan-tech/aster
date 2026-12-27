@@ -147,8 +147,8 @@ describe("resolveAdminPath：最長前綴", () => {
     expect(resolveAdminPath("/admin/companies")).toMatchObject({ tab: "directory", sub: "companies" });
   });
 
-  it("/admin/group-overview 是獨立頁（2026-12-27）：不在分頁列、屬首頁分區、返回首頁，沒有轉址", () => {
-    expect(resolveAdminPath("/admin/group-overview")).toMatchObject({ section: "home", tab: null, title: "集團總覽", parentPath: "/admin" });
+  it("/admin/group-overview 是獨立頁（2026-12-27）：不在分頁列、沒有返回鍵，沒有轉址", () => {
+    expect(resolveAdminPath("/admin/group-overview")).toMatchObject({ section: "home", tab: null, title: "集團總覽", parentPath: null });
     expect(ADMIN_REDIRECTS.some((r) => r.source === "/admin/group-overview")).toBe(false);
     expect(subTabsFor("finance", "groupOverview")).toEqual([]);
   });

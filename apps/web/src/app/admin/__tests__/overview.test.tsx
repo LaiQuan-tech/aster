@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { HeadlineTile, Load } from "@/lib/boss-dashboard";
 import { EMPTY_CASHFLOW_FILTERS, type Cashflow, type CashflowFilters, type CashflowRow, type GroupStatus } from "@/lib/group-status";
-import { GroupHome } from "../_group-home";
+import { OverviewFigures, PeriodPicker } from "../_overview-figures";
 import { CashflowView } from "../cashflow/_view";
 
 // 名稱、金額都是假的（repo 是公開的）。
@@ -36,29 +36,15 @@ const base: GroupStatus = {
 };
 const tile: HeadlineTile = { key: "received", label: "已收款", loading: false, value: "1", sub: null, href: "/x", tone: "normal" };
 
-function home(status: Load<GroupStatus>, over: Partial<ComponentProps<typeof GroupHome>> = {}): string {
-  return renderToStaticMarkup(
-    <GroupHome
-      period={{ year: 2026, month: null }}
-      onPeriodChange={() => {}}
-      thisYear={2026}
-      status={status}
-      qualityIssues={0}
-      tiles={[tile]}
-      people={{ loading: false, error: null, data: { active: 9, hires: 1, exits: 0 } }}
-      todo={{ items: [], state: { loading: false, error: null }, incomplete: false }}
-      {...over}
-    />,
-  );
+function home(status: Load<GroupStatus>, over: Partial<ComponentProps<typeof OverviewFigures>> = {}): string {
+  return renderToStaticMarkup(<OverviewFigures thisYear={2026} status={status} tiles={[tile]} people={{ loading: false, error: null, data: { active: 9, hires: 1, exits: 0 } }} {...over} />);
 }
 const ok = (over: Partial<GroupStatus> = {}) => home({ loading: false, error: null, data: { ...base, ...over } });
 
-describe("首頁集團狀況", () => {
-  it("專案、出缺勤、發薪、最近款項都有，且保留舊錨點", () => {
+describe("公司總覽／集團總覽共用區塊", () => {
+  it("專案、出缺勤、發薪、最近款項都有", () => {
     const html = ok();
     const t = text(html);
-    expect(html).toContain('id="group-overview"');
-    expect(html).toContain('href="/admin/group-overview?year=2026"');
     expect(t).toContain("進行中 2 案");
     expect(t).toContain("已收 24%");
     expect(t).toContain("逾期 8 天");
@@ -66,8 +52,9 @@ describe("首頁集團狀況", () => {
     expect(t).toContain("應發較 1 月 +2 萬，人數 7 → 8");
     expect(t).toContain("已定案，8 人");
     expect(t).toContain("|+1,000|");
-    expect(t).not.toContain("待核對");
-    expect(text(home({ loading: false, error: null, data: base }, { qualityIssues: 3 }))).toContain("3 筆資料待核對");
+    const picker = (qualityIssues?: number) => text(renderToStaticMarkup(<PeriodPicker title="公司總覽" period={{ year: 2026, month: null }} onChange={() => {}} thisYear={2026} qualityIssues={qualityIssues} />));
+    expect(picker()).not.toContain("待核對");
+    expect(picker(3)).toContain("3 筆資料待核對");
   });
 
   it("單塊讀不到只影響那一塊，不會顯示 0", () => {
@@ -91,7 +78,7 @@ describe("首頁集團狀況", () => {
     expect(t).toContain("今天沒有應到人員，2 人請假或出差");
     expect(t).not.toMatch(/未打卡|應到 0 人/);
     expect(text(ok({ projects: { active: 1, attention: [{ ...base.projects!.attention[0], receivedPct: 99.6 }] } }))).toContain("已收 99%");
-    expect(home({ loading: true, error: null, data: null })).toMatch(/role="status"[^>]*>集團狀況載入中</);
+    expect(home({ loading: true, error: null, data: null })).toMatch(/role="status"[^>]*>總覽載入中</);
     expect(ok()).toMatch(/role="status"[^>]*><\/p>/);
   });
 

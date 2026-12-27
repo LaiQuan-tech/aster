@@ -3,10 +3,10 @@
 /**
  * 後台共用頁框（由 app/admin/layout.tsx 掛，包住所有 /admin 底下的頁面）。
  *
- * - 桌機（md+）：左側固定側欄只列該角色可見的分區（lib/admin-nav.ts 的 sectionsForRole，HR 是全部 7 個）；分區內的分頁
+ * - 桌機（md+）：左側固定側欄只列該角色可見的分區（lib/admin-nav.ts 的 navItemsFor，HR 是全部 7 個，平台管理員再加「集團總覽」）；分區內的分頁
  *   在內容區頂部以 tab 列切換，有 children 的分頁再多一列子分頁膠囊——全部依路由表渲染。
  * - 手機（<md）：頂列「漢堡／頁標題／員工端」＋橫捲 tab 列（＋子分頁列）；漢堡開 BottomSheet
- *   抽屜列 7 個分區，pathname 一變就自動關。
+ *   抽屜列同一份清單，pathname 一變就自動關。
  * - 頁首（h1／desc／返回鍵）由這裡依路由表畫，頁面本身不再放 PageHeader；detail 頁
  *   （/admin/projects/[id] 等）的 h1 用 detail.title，動態標題由頁面的 DetailHeading 補。
  *   首頁（title ""）不畫頁首。
@@ -35,21 +35,22 @@ import type { Me } from "@/lib/admin-api";
 import { useEssState } from "@/lib/ess-state";
 import {
   ADMIN_TABS,
+  activeNavKey,
   adminModulesOf,
   canSeeGroupOverviewOf,
   isAdminPathAllowed,
   canSeeGroupFinancialsOf,
   isModuleEnabled,
+  navItemsFor,
   offLimitsCopy,
   queryTabFor,
   resolveAdminPath,
   roleNavOf,
-  sectionsForRole,
   subTabsFor,
   tabsForSection,
   type AdminIconName,
   type AdminModulesConfig,
-  type AdminSection,
+  type AdminNavItem,
   type AdminSubTab,
   type AdminTab,
   type RoleNavConfig,
@@ -67,13 +68,21 @@ const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
 /* ------------------------------------------------------------- icons --- */
 
-/** 7 個分區的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
+/** 側欄各項的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
 export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
   home: (
     <>
       <path d="M3 11l9-8 9 8" />
       <path d="M5 10v10h14V10" />
       <path d="M10 20v-6h4v6" />
+    </>
+  ),
+  groupOverview: (
+    <>
+      <path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16" />
+      <path d="M14 10h5a1 1 0 0 1 1 1v10" />
+      <path d="M2 21h20" />
+      <path d="M8 8h2M8 12h2M8 16h2" />
     </>
   ),
   finance: (
@@ -381,11 +390,13 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const modules = adminModulesOf(state.features);
   // W4：角色範圍。roleNav 為 null＝不限縮（HR／平台管理員與其他角色）。
   const roleNav = roleNavOf(me.role, state.features);
-  const sections: AdminSection[] = sectionsForRole(roleNav, modules);
+  const canSeeGroupOverview = canSeeGroupOverviewOf(me);
+  const navItems: AdminNavItem[] = navItemsFor(roleNav, modules, canSeeGroupOverview);
+  const activeNav = activeNavKey(pathname);
   // 集團財務頁（獎金分潤）只給老闆／platform_admin／授權 HR（/me.canSeeGroupFinancials，2026-10-26）。
-  // 集團總覽明細 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview），不在導覽裡，由首頁「看明細」進入。
+  // 集團總覽 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview）：側欄不列、直開也擋。
   const canSeeGroupFinancials = canSeeGroupFinancialsOf(me);
-  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
+  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials, canSeeGroupOverview });
   const allowedTabKeys = roleNav?.tabs[resolved.section]
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
     : null;
@@ -398,7 +409,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     }),
   };
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
-  const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
+  const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview });
   const roleLabel = me.role === "accountant" ? "會計" : "此角色";
   // 直開被擋的整頁說明：HR 限定頁（獎金分潤）說「此頁僅限 HR／管理者」，其餘說「此頁未開放給{角色}」。
   const offLimits = offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });
@@ -426,7 +437,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <ToastProvider>
       <div className="admin-shell min-h-dvh md:flex" style={brandStyle}>
-        {/* 桌機側欄：7 個分區 */}
+        {/* 桌機側欄 */}
         <aside className="ios-glass hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-black/[0.06]">
           <div className="px-5 pb-3 pt-5">
             <Link href="/admin" className="block truncate text-[17px] font-semibold leading-snug tracking-tight" style={{ color: "var(--brand)" }}>
@@ -434,8 +445,8 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
             </Link>
           </div>
           <nav aria-label="後台分區" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
-            {sections.map((section) => {
-              const active = section.key === resolved.section;
+            {navItems.map((section) => {
+              const active = section.key === activeNav;
               return (
                 <Link
                   key={section.key}
@@ -560,12 +571,12 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
           </div>
         </div>
 
-        {/* 手機抽屜：7 個分區＋使用者卡＋員工端＋登出 */}
+        {/* 手機抽屜：與側欄同一份清單＋使用者卡＋員工端＋登出 */}
         <BottomSheet open={drawerOpen} onClose={closeDrawer} title="功能選單">
           <nav aria-label="後台分區">
             <ul className="ios-card divide-y divide-black/[0.08] overflow-hidden rounded-2xl bg-white">
-              {sections.map((section) => {
-                const active = section.key === resolved.section;
+              {navItems.map((section) => {
+                const active = section.key === activeNav;
                 return (
                   <li key={section.key}>
                     <Link
