@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Card, EmptyState, Field, InlineError, Input, Pill, Select, Skeleton } from "@/components/admin-ui";
 import { addDays, fmtDateTime, fmtMoney, todayKey } from "@/lib/ess-format";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { fmtKm, localInputToIso, vehicleErrorMessage } from "@/lib/vehicle-view";
 import { listVehicleTrips, listVehicles, type Vehicle, type VehicleTrip } from "@/lib/vehicles-api";
 
@@ -104,7 +105,7 @@ function TripsInner() {
         ) : rows.length === 0 ? (
           <EmptyState title="沒有符合的用車紀錄" />
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="用車紀錄">
             <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -145,7 +146,7 @@ function TripsInner() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </div>

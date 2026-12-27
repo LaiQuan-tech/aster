@@ -10,6 +10,7 @@ import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } fro
 import { AuditActionBadge, AuditDiffTable, actorLabel } from "@/components/AuditDrawer";
 import { getEmployees, type Employee } from "@/lib/admin-api";
 import {
+  AUDIT_ACTION_LABELS,
   formatAuditTime,
   listAuditLogs,
   listAuditTables,
@@ -21,6 +22,9 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
+import { CollapsibleFilters } from "@/components/CollapsibleFilters";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { appliedFilters } from "@/lib/filter-panel";
 const PAGE_SIZE = 50;
 
 /** 篩選器預設只展開常用的幾張表；其餘收在「更多」。 */
@@ -155,9 +159,24 @@ export default function AuditLogsPage() {
     [employees, from, to, actorEmpId],
   );
 
+  /** 折疊列上的「已套用條件」：以**已送出**的查詢為準（表單上改了還沒按查詢的不算）。 */
+  const appliedTexts = useMemo(() => {
+    const tableLabels = (applied.table ?? []).map((name) => tables.find((t) => t.table === name)?.label ?? name);
+    const actor = employees.find((e) => e.id === applied.actorEmpId);
+    return appliedFilters([
+      ["資料表", tableLabels.join("、")],
+      ["動作", applied.action ? AUDIT_ACTION_LABELS[applied.action] : ""],
+      ["操作者", applied.actorEmpId ? (actor?.name ?? "已選") : ""],
+      ["起日", applied.from],
+      ["迄日", applied.to],
+      ["關鍵字", applied.q],
+    ]);
+  }, [applied, employees, tables]);
+
   return (
     <div className="space-y-6">
       <Card>
+        <CollapsibleFilters pageKey="audit-logs" applied={appliedTexts} onClear={onReset}>
         <form onSubmit={onSearch} className="space-y-4">
           <ErrorText>{metaError}</ErrorText>
           <div>
@@ -249,13 +268,14 @@ export default function AuditLogsPage() {
             <PrimaryButton type="submit" disabled={loading}>查詢</PrimaryButton>
           </div>
         </form>
+        </CollapsibleFilters>
       </Card>
 
       <Card>
         <ErrorText>{error}</ErrorText>
         {!loading && !error && logs.length === 0 && <Empty>沒有符合條件的稽核紀錄。</Empty>}
         {logs.length > 0 && (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="稽核紀錄">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -276,7 +296,7 @@ export default function AuditLogsPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
         <div className="mt-4 flex items-center gap-4">
           {loading && <span className="text-sm text-gray-400">載入中…</span>}

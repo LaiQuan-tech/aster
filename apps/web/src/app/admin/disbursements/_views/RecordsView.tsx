@@ -23,6 +23,9 @@ import {
 } from "@/lib/disbursements-api";
 import { buildRemittanceText, copyText } from "@/lib/remittance";
 import { visibleColumns } from "@/lib/visible-columns";
+import { CollapsibleFilters } from "@/components/CollapsibleFilters";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { appliedFilters } from "@/lib/filter-panel";
 
 /** 分攤專案（去重、頓號串）；沒有分攤回空字串（格子留白）。 */
 function allocationProjectsText(d: Disbursement): string {
@@ -158,9 +161,35 @@ export default function RecordsView({
     }
   }
 
+  /** 折疊列上的「已套用條件」（components/CollapsibleFilters）；「已付但無匯款單」清單不吃狀態條件，所以那時不算。 */
+  const appliedTexts = useMemo(() => {
+    const vendor = vendors.find((v) => v.id === fVendorId);
+    const project = projects.find((p) => p.id === fProjectId);
+    return appliedFilters([
+      ["起", fFrom],
+      ["迄", fTo],
+      ["廠商", fVendorId ? (vendor ? vendorOptionLabel(vendor) : "已選") : ""],
+      ["專案", fProjectId ? (project ? `${project.code ? `${project.code} ` : ""}${project.name}` : "已選") : ""],
+      ["付款公司", fCompanyId ? (companies.find((c) => c.id === fCompanyId)?.name ?? "已選") : ""],
+      ["狀態", !showManualPaid && fStatus ? DISBURSEMENT_STATUS_LABELS[fStatus] : ""],
+      ["關鍵字", fQ],
+    ]);
+  }, [companies, fCompanyId, fFrom, fProjectId, fQ, fStatus, fTo, fVendorId, projects, showManualPaid, vendors]);
+
+  function clearFilters() {
+    setFFrom("");
+    setFTo("");
+    setFVendorId("");
+    setFProjectId("");
+    setFCompanyId("");
+    setFStatus("");
+    setFQ("");
+  }
+
   return (
     <>
       <Card>
+        <CollapsibleFilters pageKey="disbursement-records" applied={appliedTexts} onClear={clearFilters}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
           <div>
             <label className={labelCls}>起</label>
@@ -205,6 +234,7 @@ export default function RecordsView({
             <input className={inputCls} value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="單號／收款方／用途" />
           </div>
         </div>
+        </CollapsibleFilters>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-1.5 text-sm text-gray-600">
             <input type="checkbox" checked={showManualPaid} onChange={(e) => setShowManualPaid(e.target.checked)} />
@@ -231,7 +261,7 @@ export default function RecordsView({
           manualPaid.length === 0 ? (
             <Empty>沒有「已付但無匯款單」的期款</Empty>
           ) : (
-            <div className="overflow-x-auto">
+            <StickyTableScroll label="已付但無匯款單">
               <table className="w-full whitespace-nowrap text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-gray-500">
@@ -264,12 +294,12 @@ export default function RecordsView({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )
         ) : records.length === 0 ? (
           <Empty>沒有符合條件的匯款紀錄</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="放款紀錄">
             <table className="w-full whitespace-nowrap text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -351,7 +381,7 @@ export default function RecordsView({
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

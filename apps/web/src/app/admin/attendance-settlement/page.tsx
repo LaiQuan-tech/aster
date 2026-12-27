@@ -11,6 +11,7 @@ import {
   type Employee,
 } from "@/lib/admin-api";
 import { errorMessageOf } from "@/lib/period-closed";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
@@ -368,7 +369,7 @@ export default function AttendanceSettlementPage() {
         ) : filteredRows.length === 0 ? (
           <Empty>查無結算資料</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="結算結果">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -399,7 +400,7 @@ export default function AttendanceSettlementPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

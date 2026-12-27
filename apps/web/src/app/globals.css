@@ -260,6 +260,34 @@ body {
   }
 }
 
+/* 長清單表格：表頭釘選（components/StickyTableScroll.tsx）。
+   外框同時負責橫向與直向捲動，表頭釘在框的頂端——手機左右捲照常可用，也不會被固定頂列蓋住。
+   只鎖定直屬表格的表頭；展開列裡的巢狀表格不受影響。
+   底線改畫在 th 自己身上（inset 陰影）：border-collapse 下 tr 的框線留在表格原位，不會跟著釘住的 th 走。 */
+.table-sticky-scroll {
+  max-height: max(20rem, calc(100dvh - 12rem));
+  overflow: auto;
+}
+.table-sticky-scroll > table > thead > tr {
+  border-bottom-width: 0;
+}
+.table-sticky-scroll > table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--ios-card);
+  box-shadow: inset 0 -1px 0 var(--color-gray-200);
+}
+@media print {
+  .table-sticky-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .table-sticky-scroll > table > thead > tr > th {
+    position: static;
+  }
+}
+
 /* 尊重「減少動態效果」：transition 縮成瞬間、按壓縮放取消（轉圈 spinner 不受影響）。 */
 @media (prefers-reduced-motion: reduce) {
   *,

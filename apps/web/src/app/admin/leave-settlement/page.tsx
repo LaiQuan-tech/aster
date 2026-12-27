@@ -20,6 +20,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Card, PrimaryButton, ErrorText, Empty } from "@/components/admin-ui";
 import { MonthPicker } from "@/components/MonthPicker";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { getDepartments, type Department } from "@/lib/admin-api";
 import { formatLeaveDuration } from "@/lib/leave-duration";
 import { hasCount } from "@/lib/visible-columns";
@@ -309,7 +310,7 @@ export default function LeaveSettlementPage() {
         ) : items.length === 0 ? (
           <Empty>查無符合條件的假單</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="假單清單">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -442,7 +443,7 @@ export default function LeaveSettlementPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

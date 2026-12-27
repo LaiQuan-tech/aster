@@ -106,6 +106,9 @@ import { visibleColumns } from "@/lib/visible-columns";
 import { consentPromptText, employeeConfirmText, overLimitConsentItemText } from "@/lib/statutory-split-prompt";
 import { StatutoryInfoText } from "@/components/StatutoryInfo";
 import { StatutoryEventSheet } from "./_StatutoryEventSheet";
+import { CollapsibleFilters } from "@/components/CollapsibleFilters";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { appliedFilters } from "@/lib/filter-panel";
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
 const BUCKET_TONE: Record<ApprovalBucket, PillTone> = {
@@ -287,6 +290,18 @@ function ApprovalsView() {
     [lookup, visible],
   );
   const options = useMemo(() => viewOptions(counts), [counts]);
+  /** 篩選區收起時顯示在折疊列上的「已套用條件」（components/CollapsibleFilters）；只是文字，不影響篩選本身。 */
+  const appliedFilterTexts = useMemo(() => {
+    const employee = employees.find((item) => item.id === employeeId);
+    return appliedFilters([
+      ["表單類型", KIND_OPTIONS.find((option) => option.value === kind)?.label],
+      ["單位", deptId ? (departments.find((department) => department.id === deptId)?.name ?? "已選") : ""],
+      ["人員", employeeId ? (employee ? employeeLabel(employee) : "已選") : ""],
+      ["申請起日", from],
+      ["申請迄日", to],
+      ["關鍵字", keyword],
+    ]);
+  }, [departments, deptId, employeeId, employees, from, keyword, kind, to]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectableRows = useMemo(
@@ -500,6 +515,15 @@ function ApprovalsView() {
     }
   }
 
+  function clearFilters() {
+    setKind("");
+    setDeptId("");
+    setEmployeeId("");
+    setFrom("");
+    setTo("");
+    setKeyword("");
+  }
+
   function exportCsv() {
     if (visible.length === 0) {
       setError("目前沒有可匯出的表單");
@@ -569,6 +593,16 @@ function ApprovalsView() {
       )}
 
       <Card>
+        <CollapsibleFilters
+          pageKey="approvals"
+          applied={appliedFilterTexts}
+          onClear={clearFilters}
+          actions={
+            <Button variant="secondary" onClick={exportCsv} disabled={showSkeleton} className="md:min-h-10">
+              匯出 CSV
+            </Button>
+          }
+        >
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-8">
           <div>
             <label className={labelCls} htmlFor="approvals-kind">
@@ -627,9 +661,6 @@ function ApprovalsView() {
             <Button variant="primary" onClick={() => void load()} disabled={loading} className="flex-1 md:min-h-10 lg:flex-none">
               搜尋
             </Button>
-            <Button variant="secondary" onClick={exportCsv} disabled={showSkeleton} className="flex-1 md:min-h-10 lg:flex-none">
-              匯出 CSV
-            </Button>
           </div>
           <div className="md:col-span-2 lg:col-span-8">
             <label className={labelCls} htmlFor="approvals-keyword">
@@ -643,6 +674,7 @@ function ApprovalsView() {
             />
           </div>
         </div>
+        </CollapsibleFilters>
       </Card>
 
       <Card>
@@ -699,7 +731,7 @@ function ApprovalsView() {
             hint={keyword || deptId ? "試試清除關鍵字或單位篩選" : undefined}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="簽核清單">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -923,7 +955,7 @@ function ApprovalsView() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

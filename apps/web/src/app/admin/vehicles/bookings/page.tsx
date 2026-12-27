@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BottomSheet, Button, Card, EmptyState, Field, InlineError, Input, Pill, Select, Skeleton, useToast } from "@/components/admin-ui";
 import { addDays, fmtDateTime, todayKey } from "@/lib/ess-format";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { BOOKING_STATUS_LABEL, BOOKING_STATUS_TONE, localInputToIso, vehicleErrorMessage } from "@/lib/vehicle-view";
 import {
   cancelVehicleBooking,
@@ -131,7 +132,7 @@ function BookingsInner() {
         ) : sorted.length === 0 ? (
           <EmptyState title="這段期間沒有預約" />
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll label="預約清單">
             <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -192,7 +193,7 @@ function BookingsInner() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
