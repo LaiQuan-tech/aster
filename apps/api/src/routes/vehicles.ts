@@ -294,18 +294,26 @@ function toVehicleRow(input: Record<string, unknown>): Row {
   return row
 }
 
-/** last／interval 有變、next 沒有明指 → 依 interval 重算 next。 */
-function fillNextMaintenance(merged: Row, patch: Row): void {
-  const touched = ["last_maintenance_on", "last_maintenance_odometer", "maintenance_interval_km", "maintenance_interval_months"].some((c) => c in patch)
-  if (!touched) return
+const MAINTENANCE_BASIS = ["last_maintenance_on", "last_maintenance_odometer", "maintenance_interval_km", "maintenance_interval_months"]
+
+/**
+ * last／interval 有變、next 沒有明指 → 依 interval 重算 next。
+ * next 送空值也算沒有明指（畫面「留空＝依間隔自動推算」），但只在新增、清掉原本的值、或上次保養／間隔
+ * 真的有改時才算——整張表單沒改就存檔，不動既有車輛。`before`：新增時為 null。
+ */
+function fillNextMaintenance(before: Row | null, patch: Row): void {
+  const merged: Row = { ...before, ...patch }
+  const basisSent = MAINTENANCE_BASIS.some((c) => c in patch)
+  const basisChanged = MAINTENANCE_BASIS.some((c) => c in patch && String(patch[c] ?? "") !== String(before?.[c] ?? ""))
+  const auto = (col: string) => (col in patch ? patch[col] == null && (basisChanged || before?.[col] != null) : basisSent)
   const next = nextMaintenance({
     lastOn: merged.last_maintenance_on ?? null,
     lastOdometer: merged.last_maintenance_odometer ?? null,
     intervalKm: merged.maintenance_interval_km ?? null,
     intervalMonths: merged.maintenance_interval_months ?? null,
   })
-  if (!("next_maintenance_on" in patch) && next.nextOn) patch.next_maintenance_on = next.nextOn
-  if (!("next_maintenance_odometer" in patch) && next.nextOdometer != null) patch.next_maintenance_odometer = next.nextOdometer
+  if (auto("next_maintenance_on") && next.nextOn) patch.next_maintenance_on = next.nextOn
+  if (auto("next_maintenance_odometer") && next.nextOdometer != null) patch.next_maintenance_odometer = next.nextOdometer
 }
 
 function plateValid(plate: string): boolean {
@@ -325,7 +333,7 @@ vehiclesRouter.post(
       res.status(400).json({ error: "invalid_body", details: { formErrors: [], fieldErrors: { plateNo: ["車牌須為 1–20 字"] } } })
       return
     }
-    fillNextMaintenance(row, row)
+    fillNextMaintenance(null, row)
     const { data, error } = await supabaseAdmin
       .from("vehicles")
       .insert({
@@ -373,7 +381,7 @@ vehiclesRouter.patch(
       res.status(400).json({ error: "odometer_decrease", currentOdometer: Number(before.current_odometer ?? 0) })
       return
     }
-    fillNextMaintenance({ ...before, ...patch }, patch)
+    fillNextMaintenance(before, patch)
     // HR 手動設定里程＝新的重算基準點（之後更正較舊的行程不會蓋掉這個值）。
     if (patch.current_odometer !== undefined) {
       patch.odometer_set_at = nowIso()

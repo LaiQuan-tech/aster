@@ -247,6 +247,34 @@ describe("車輛主檔", () => {
     expect(staff.body.error).toBe("forbidden")
   })
 
+  it("下次保養留空：新增就依間隔推算；明確填的照舊；資料不足維持空白", async () => {
+    const base = { model: "測試車", currentOdometer: 1000, maintenanceIntervalKm: 5000, maintenanceIntervalMonths: 6, lastMaintenanceOn: "2026-08-31", lastMaintenanceOdometer: 1000 }
+    const auto = await as(HR).post("/vehicles", { ...base, plateNo: "ZZZ-1001", nextMaintenanceOn: null, nextMaintenanceOdometer: null })
+    expect(auto.status, JSON.stringify(auto.body)).toBe(201)
+    expect(auto.body.vehicle).toMatchObject({ nextMaintenanceOn: "2027-02-28", nextMaintenanceOdometer: 6000 })
+    const fixed = await as(HR).post("/vehicles", { ...base, plateNo: "ZZZ-1002", nextMaintenanceOn: "2026-12-01", nextMaintenanceOdometer: null })
+    expect(fixed.body.vehicle).toMatchObject({ nextMaintenanceOn: "2026-12-01", nextMaintenanceOdometer: 6000 })
+    const none = await as(HR).post("/vehicles", { ...base, plateNo: "ZZZ-1003", lastMaintenanceOn: null, lastMaintenanceOdometer: null, nextMaintenanceOn: null, nextMaintenanceOdometer: null })
+    expect(none.body.vehicle).toMatchObject({ nextMaintenanceOn: null, nextMaintenanceOdometer: null })
+  })
+
+  it("編輯車輛：整張沒改就存檔不動下次保養；改了上次保養或清掉原值才推算；明確填的不蓋", async () => {
+    const car = fake.db.vehicles!.find((v) => v.id === CAR)!
+    Object.assign(car, { maintenance_interval_km: 5000, maintenance_interval_months: 6, last_maintenance_on: "2026-08-31", last_maintenance_odometer: 9000, next_maintenance_on: null, next_maintenance_odometer: null })
+    const form = { maintenanceIntervalKm: 5000, maintenanceIntervalMonths: 6, lastMaintenanceOn: "2026-08-31", lastMaintenanceOdometer: 9000, nextMaintenanceOn: null, nextMaintenanceOdometer: null }
+    const same = await as(HR).patch(`/vehicles/${CAR}`, form)
+    expect(same.body.vehicle).toMatchObject({ nextMaintenanceOn: null, nextMaintenanceOdometer: null })
+
+    const changed = await as(HR).patch(`/vehicles/${CAR}`, { ...form, lastMaintenanceOdometer: 9500 })
+    expect(changed.body.vehicle).toMatchObject({ nextMaintenanceOn: "2027-02-28", nextMaintenanceOdometer: 14500 })
+
+    const explicit = await as(HR).patch(`/vehicles/${CAR}`, { ...form, maintenanceIntervalKm: 8000, nextMaintenanceOn: "2026-12-01", nextMaintenanceOdometer: 12000 })
+    expect(explicit.body.vehicle).toMatchObject({ nextMaintenanceOn: "2026-12-01", nextMaintenanceOdometer: 12000 })
+
+    const cleared = await as(HR).patch(`/vehicles/${CAR}`, { ...form, maintenanceIntervalKm: 8000 })
+    expect(cleared.body.vehicle).toMatchObject({ nextMaintenanceOn: "2027-02-28", nextMaintenanceOdometer: 17000 })
+  })
+
   it("GET /vehicles：員工看不到 HR 欄位與停用車；HR 看得到 alerts，includeRetired=1 才含停用", async () => {
     fake.db.vehicles![0].insurance_expires_on = new Date(Date.now() + 10 * 86400_000).toISOString().slice(0, 10)
     const staff = await as(STAFF).get("/vehicles")

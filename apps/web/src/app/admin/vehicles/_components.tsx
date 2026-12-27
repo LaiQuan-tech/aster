@@ -39,15 +39,18 @@ interface Draft {
 
 const str = (v: number | string | null | undefined) => (v === null || v === undefined ? "" : String(v));
 
-function draftOf(v: Vehicle | null): Draft {
+/** 新車的保養間隔起始值；既有車沒填就維持空白，不替人補。 */
+const NEW_VEHICLE_INTERVAL = { km: 5000, months: 6 };
+
+export function draftOf(v: Vehicle | null): Draft {
   return {
     plateNo: v?.plateNo ?? "",
     model: v?.model ?? "",
     seats: str(v?.seats),
     status: v?.status ?? "available",
     currentOdometer: str(v?.currentOdometer ?? 0),
-    maintenanceIntervalKm: str(v?.maintenanceIntervalKm),
-    maintenanceIntervalMonths: str(v?.maintenanceIntervalMonths),
+    maintenanceIntervalKm: str(v ? v.maintenanceIntervalKm : NEW_VEHICLE_INTERVAL.km),
+    maintenanceIntervalMonths: str(v ? v.maintenanceIntervalMonths : NEW_VEHICLE_INTERVAL.months),
     lastMaintenanceOn: v?.lastMaintenanceOn ?? "",
     lastMaintenanceOdometer: str(v?.lastMaintenanceOdometer),
     nextMaintenanceOn: v?.nextMaintenanceOn ?? "",
@@ -67,7 +70,7 @@ function intOrNull(s: string): number | null {
   return Number.isInteger(n) && n >= 0 ? n : Number.NaN;
 }
 
-function toInput(d: Draft): { ok: true; body: VehicleInput } | { ok: false; message: string } {
+export function toInput(d: Draft): { ok: true; body: VehicleInput } | { ok: false; message: string } {
   if (!d.plateNo.trim()) return { ok: false, message: "請填車牌" };
   if (!d.model.trim()) return { ok: false, message: "請填車型" };
   const nums = {
@@ -216,10 +219,10 @@ export function VehicleFormSheet({
             <Field label="上次保養里程" htmlFor="vf-lmodo">
               <Input id="vf-lmodo" inputMode="numeric" value={draft.lastMaintenanceOdometer} onChange={(e) => set({ lastMaintenanceOdometer: e.target.value })} />
             </Field>
-            <Field label="下次保養日" htmlFor="vf-nmon" hint="留空＝依間隔自動推算">
+            <Field label="下次保養日" htmlFor="vf-nmon" hint="留空＝依上次保養日＋間隔推算">
               <Input id="vf-nmon" type="date" value={draft.nextMaintenanceOn} onChange={(e) => set({ nextMaintenanceOn: e.target.value })} />
             </Field>
-            <Field label="下次保養里程" htmlFor="vf-nmodo">
+            <Field label="下次保養里程" htmlFor="vf-nmodo" hint="留空＝依上次保養里程＋間隔推算">
               <Input id="vf-nmodo" inputMode="numeric" value={draft.nextMaintenanceOdometer} onChange={(e) => set({ nextMaintenanceOdometer: e.target.value })} />
             </Field>
           </div>
