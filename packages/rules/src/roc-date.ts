@@ -7,7 +7,7 @@ export const MIN_DATE_YEAR = 1900;
 const ROC_AUTO_MIN = 30;
 const ROC_MAX = 199;
 
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?=$|T)/;
+const DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?=$|T)/;
 
 /** '0115-11-02' → '2026-11-02'；不是民國年 → null。 */
 export function rocDateToAd(value: string): string | null {

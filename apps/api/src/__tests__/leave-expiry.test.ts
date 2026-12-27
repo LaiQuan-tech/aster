@@ -74,6 +74,7 @@ describe("純函式", () => {
     const b = { period_start: "2026-01-01", period_end: "2026-12-31" }
     expect(dueDateOf(b, { hire_date: null, terminated_at: null })).toEqual({ dueDate: "2026-12-31", reason: "year_end" })
     expect(dueDateOf(b, { hire_date: "2020-01-01", terminated_at: "2026-06-30" })).toEqual({ dueDate: "2026-06-30", reason: "termination" })
+    expect(dueDateOf(b, { hire_date: "2020-01-01", terminated_at: "2026-12-31" })).toEqual({ dueDate: "2026-12-31", reason: "termination" })
     expect(dueDateOf(b, { hire_date: "2020-01-01", terminated_at: "2027-03-01" })?.dueDate).toBe("2026-12-31")
     expect(dueDateOf(b, { hire_date: "2020-01-01", terminated_at: "2025-06-30" })).toBeNull()
     expect(dueDateOf(b, { hire_date: "2026-01-01", terminated_at: "2024-06-30" })?.dueDate).toBe("2026-12-31")
@@ -185,6 +186,65 @@ describe("處理", () => {
     expect((await settle({ action: "dismiss", note: "上線前已休完" })).status).toBe(201)
     expect(adjustments()).toHaveLength(0)
     expect((await list()).settled[0]).toMatchObject({ action: "dismiss", note: "上線前已休完", changed: false })
+  })
+  it("加減項已寫入、後面的查詢才失敗 → 收回加減項；重做只付一次", async () => {
+    // payslips 的第 3 次查詢＝加減項寫入之後的「剛好被定稿嗎」檢查。
+    fake.injectError({ table: "payslips", action: "select", error: { message: "timeout" }, skip: 2 })
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).status).toBe(500)
+    expect(fake.db.payroll_adjustments).toHaveLength(1) // 真的寫進去過
+    expect(adjustments()).toHaveLength(0)
+    expect(live()).toHaveLength(0)
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).status).toBe(201)
+    expect(adjustments()).toHaveLength(1)
+  })
+  it("收回也失敗 → 紀錄留著、名單不再列出，不會付第二次", async () => {
+    fake.injectError({ table: "payslips", action: "select", error: { message: "timeout" }, skip: 2 })
+    fake.injectError({ table: "payroll_adjustments", action: "update", error: { message: "timeout" } })
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).status).toBe(500)
+    expect(adjustments()).toHaveLength(1)
+    expect((await list()).items).toHaveLength(0)
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).body.error).toBe("already_settled")
+  })
+  it("下一年度已處理過或也到期 → 不能延過去", async () => {
+    bucket(NEXT).period_end = "2026-12-20"
+    expect((await list()).items.find((i: Row) => i.balanceId === OLD).canDefer).toBe(false)
+    expect((await settle({ action: "defer" })).body.error).toBe("cannot_defer")
+    expect(bucket(NEXT).deferred).toBe(0)
+  })
+  it("離職日＝年度終結日 → 不能延期；沒本薪 → 不能延期", async () => {
+    fake.db.employees!.find((e) => e.id === EMP)!.terminated_at = "2026-10-31"
+    expect((await settle({ action: "defer" })).body.error).toBe("cannot_defer")
+    fake.db.employees!.find((e) => e.id === EMP)!.terminated_at = null
+    fake.db.salary_structures![0]!.base_salary = null
+    expect((await settle({ action: "defer", expectedAmount: null })).body.error).toBe("cannot_defer")
+  })
+  it("下一年度已手動填延期 → 不能折現或延期，只能標不用折現", async () => {
+    bucket(NEXT).deferred = 56
+    expect((await list()).items[0].blockedReason).toContain("56 小時")
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).body.error).toBe("manual_deferred")
+    expect((await settle({ action: "defer" })).body.error).toBe("manual_deferred")
+    expect((await settle({ action: "dismiss", note: "已延到下一年度" })).status).toBe(201)
+  })
+  it("到期後調薪沒有原本薪 → 用到期前最近一筆新本薪；都沒有就提醒核對", async () => {
+    const adj = (n: number, effective_date: string, new_salary: number): Row => ({ id: id(n), tenant_id: TENANT_ID, employee_id: EMP, effective_date, prev_salary: null, new_salary, created_at: "2026-01-01T00:00:00Z" })
+    fake.db.salary_adjustments = [adj(80, "2026-12-01", 60000)]
+    expect((await list()).items[0].wageNote).toContain("請核對")
+    fake.db.salary_adjustments.push(adj(81, "2026-01-01", 45000))
+    fake.db.salary_structures![0]!.base_salary = 60000
+    expect((await list()).items[0]).toMatchObject({ dailyWage: 1500, wageNote: "本薪 45,000 ÷ 30" })
+  })
+  it("薪資頁改了折現金額、手動改了延期時數 → 提醒核對；延期被改成 0 仍可取消；月份太遠擋下", async () => {
+    expect((await settle({ action: "payout", payrollPeriod: "2206-12" })).body.error).toBe("invalid_period")
+    const paid = await settle({ action: "payout", payrollPeriod: "2026-12" })
+    adjustments()[0]!.amount = 1
+    expect((await list()).settled[0].changed).toBe(true)
+    await api("delete", `/leave-expiry/settlements/${paid.body.id}`)
+    const deferred = await settle({ action: "defer" })
+    expect((await list()).settled[0].changed).toBe(false)
+    bucket(NEXT).deferred = 0
+    expect((await list()).settled[0].changed).toBe(true)
+    expect((await api("delete", `/leave-expiry/settlements/${deferred.body.id}`)).status).toBe(204)
+    expect(bucket(NEXT).deferred).toBe(0)
   })
   it("寫薪資時失敗 → 佔位作廢，可以重試", async () => {
     fake.injectError({ table: "payroll_adjustments", action: "insert", error: { message: "db down" } })

@@ -127,7 +127,7 @@ export function LeaveExpiryPanel() {
                 <span className="text-gray-500">{s.periodStart}～{s.periodEnd}</span>
                 <span className="text-gray-700">{settledText(s, data.dailyRegularHours)}</span>
                 {s.note && <span className="text-gray-500">{s.note}</span>}
-                {s.changed && <Pill tone="amber">處理後特休時數又變了，請核對</Pill>}
+                {s.changed && <Pill tone="amber">處理後時數或金額又被改過，請核對</Pill>}
                 <button type="button" className="ml-auto text-sm text-gray-500 underline-offset-2 hover:underline" onClick={() => { setMessage(null); setUndoing(s); }}>
                   取消處理
                 </button>
@@ -171,8 +171,8 @@ function SettleSheet({ item, time, onClose, onDone }: { item: ExpiryItem; time: 
   const [error, setError] = useState<string | null>(null);
 
   const options: { value: ExpiryAction; label: string; hint: string; disabled?: boolean }[] = [
-    { value: "payout", label: `折現 ${money(item.amount)} 元`, hint: noPayout ? `不能試算：${noPayout}` : "放進薪資，發薪時一起付", disabled: !!noPayout },
-    ...(item.canDefer ? [{ value: "defer" as const, label: "延到下一年度", hint: "要先跟員工談好；只能延一次，再沒休完就要折現" }] : []),
+    { value: "payout", label: `折現 ${money(item.amount)} 元`, hint: noPayout ?? "放進薪資，發薪時一起付", disabled: !!noPayout },
+    ...(item.canDefer && !item.blockedReason ? [{ value: "defer" as const, label: "延到下一年度", hint: "要先跟員工談好；只能延一次，再沒休完就要折現" }] : []),
     { value: "dismiss", label: "不用折現", hint: "例如上線前已經休完、已經另外付過" },
   ];
 

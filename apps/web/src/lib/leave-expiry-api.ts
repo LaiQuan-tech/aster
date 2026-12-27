@@ -23,6 +23,7 @@ export interface ExpiryItem {
   pendingRequests: number;
   suggestedPeriod: string;
   canDefer: boolean;
+  blockedReason: string | null;
 }
 
 export interface SettledItem {
@@ -65,10 +66,9 @@ export function dueText(item: Pick<ExpiryItem, "reason" | "daysLeft" | "expired"
   return item.daysLeft === 0 ? `今天${verb}` : `${item.daysLeft} 天後${verb}`;
 }
 
-/** 能不能折現；不能就回原因。 */
-export function payoutBlock(item: ExpiryItem): string | null {
-  if (item.amount === null) return item.wageNote;
-  return null;
+/** 不能折現的原因；null＝可以。 */
+export function payoutBlock(item: Pick<ExpiryItem, "amount" | "wageNote" | "blockedReason">): string | null {
+  return item.blockedReason ?? (item.amount === null ? `不能試算：${item.wageNote}` : null);
 }
 
 export function settledText(s: SettledItem, hoursPerDay: number): string {
