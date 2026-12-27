@@ -1,7 +1,7 @@
 /**
  * 月結一條龍（2026-12-27）：出勤確認 → 待確認處理 → 送出／核准 → 補薪資設定 →
  * 執行薪資 → 定案 → 寄送 → 鎖定。兩頁共用的步驟定義與純邏輯（不 import React）。
- * 批次填說明只開放加班類（與後端 BATCH_ACK_CODES 同步）；真異常逐筆。
+ * 所有類別都可勾選批次填說明；加班類預設全勾，其餘預設不勾、說明必填。
  */
 
 export type MonthCloseStepKey = "sheets" | "anomalies" | "approve" | "salary" | "payroll" | "lock";

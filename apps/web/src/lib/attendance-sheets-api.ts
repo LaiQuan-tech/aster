@@ -581,8 +581,10 @@ export interface AnomalyGroup {
   message: string;
   count: number;
   people: number;
-  /** 加班類可同類批次填說明；其餘真異常逐筆（後端同樣擋）。 */
+  /** 所有類別都可勾選批次填說明。 */
   batchable: boolean;
+  /** 加班類預設全勾；其餘類別預設不勾，須逐項勾選確認。 */
+  defaultChecked?: boolean;
   items: AnomalyGroupItem[];
   truncated: boolean;
 }

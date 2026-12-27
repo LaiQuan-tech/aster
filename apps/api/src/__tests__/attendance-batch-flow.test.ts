@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { planBatchAck, planBatchSubmit, type UnackedItem } from "../routes/attendance-sheets.js"
 
-/** 月結簡化批次挑選：加班類可批次填說明、真異常擋下；代送只挑草稿／退回，自動核准只挑無異常待核准。 */
+/** 月結簡化批次挑選：所有類別可勾選批次填說明；代送只挑草稿／退回，自動核准只挑無異常待核准。 */
 const item = (sheetId: string, date: string, code: string, status: UnackedItem["status"] = "draft"): UnackedItem => ({
   sheetId, employeeId: `e-${sheetId}`, employeeName: sheetId, date, code, message: code, status,
 })
@@ -25,10 +25,10 @@ describe("planBatchAck", () => {
       { sheetId: "z", date: "2026-11-03", reason: "already_done_or_not_found" },
     ])
   })
-  it("真異常（缺卡）不給批次", () => {
+  it("缺卡等非加班類勾選後也可批次", () => {
     const plan = planBatchAck(current, "missing_out", [{ sheetId: "c", date: "2026-11-05" }])
-    expect(plan.ready).toEqual([])
-    expect(plan.skipped[0].reason).toBe("not_batchable")
+    expect(plan.ready.map((i) => i.sheetId)).toEqual(["c"])
+    expect(plan.skipped).toEqual([])
   })
 })
 

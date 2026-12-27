@@ -609,14 +609,15 @@ attendanceSheetsRouter.post(
 // ─────────────────────────────────────────────────────────────────────────────
 // 月結簡化（2026-12-27）：待確認同類批次填說明＋草稿批次代送（可連同無異常自動核准）。
 // 原則：只省「逐人逐項點選」，不省判斷——
-//   • 批次填說明只開放「加班類」待確認（加班屬實與否是同一個判斷）；缺卡、曠職、
-//     一例一休／超時等真異常逐筆處理，後端擋下批次（not_batchable）。
+//   • 所有待確認類別都可勾選批次填說明（2026-12-28 使用者要求明細要有勾選框）；
+//     非加班類前端預設不勾、說明必填，由管理員逐項勾選確認後才送。
 //   • 已有說明的不覆寫；已鎖定的不動；逐日走 patchSheetDay（快照鏡射、audit trigger 同單筆）。
 //   • 批次代送逐張走 submitSheet（重算、待確認閘門、代送通知寫明代送人同單張）；
 //     自動核准只核「主管已審（或無主管直達）且完全無異常」的，逐張走 approveSheet。
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 可同類批次填說明的待確認代碼：加班類（同一個「加班屬實」判斷）。其餘真異常逐筆。 */
+/** 預設全勾的待確認代碼：加班類（同一個「加班屬實」判斷）。其餘類別也可批次，
+ *  但前端預設不勾、須管理員逐項勾選並填說明（batchable 一律 true，defaultChecked 區分）。 */
 export const BATCH_ACK_CODES = new Set(["overtime_unapproved", "overtime_beyond_cap_unapproved", "monthly_ot_threshold"])
 
 export interface UnackedItem {
@@ -643,13 +644,10 @@ export function planBatchAck(
     const key = `${r.sheetId}|${r.date}`
     if (seen.has(key)) continue
     seen.add(key)
-    if (!BATCH_ACK_CODES.has(code)) skipped.push({ ...r, reason: "not_batchable" })
-    else {
-      const item = byKey.get(key)
-      if (!item) skipped.push({ ...r, reason: "already_done_or_not_found" })
-      else if (item.status === "locked") skipped.push({ ...r, reason: "locked" })
-      else ready.push(item)
-    }
+    const item = byKey.get(key)
+    if (!item) skipped.push({ ...r, reason: "already_done_or_not_found" })
+    else if (item.status === "locked") skipped.push({ ...r, reason: "locked" })
+    else ready.push(item)
   }
   return { ready, skipped }
 }
@@ -733,11 +731,12 @@ attendanceSheetsRouter.get(
           message: list[0]?.message ?? code,
           count: list.length,
           people: new Set(list.map((i) => i.employeeId)).size,
-          batchable: BATCH_ACK_CODES.has(code),
+          batchable: true,
+          defaultChecked: BATCH_ACK_CODES.has(code),
           items: list.slice(0, 500),
           truncated: list.length > 500,
         }))
-        .sort((a, b) => Number(b.batchable) - Number(a.batchable) || b.count - a.count)
+        .sort((a, b) => Number(b.defaultChecked) - Number(a.defaultChecked) || b.count - a.count)
       res.status(200).json({ period: parsed.data.period, total: items.length, groups })
     } catch (err) {
       sendSheetError(res, err, next)
@@ -752,7 +751,7 @@ const batchAckSchema = z.object({
   items: z.array(z.object({ sheetId: z.string().uuid(), date: z.string().regex(dateRe) })).min(1).max(500),
 })
 
-/** POST /attendance-sheets/batch-ack — 同類待確認一次填同一句說明（只限加班類；逐日 patchSheetDay，不覆寫已有說明）。 */
+/** POST /attendance-sheets/batch-ack — 同類待確認一次填同一句說明（所有類別、只送勾選項；逐日 patchSheetDay，不覆寫已有說明）。 */
 attendanceSheetsRouter.post(
   "/attendance-sheets/batch-ack",
   requireAuth,
