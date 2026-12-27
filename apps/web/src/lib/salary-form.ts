@@ -3,6 +3,7 @@
  *   • salaryFormFromStructure：API 讀進來的薪資結構 → 表單字串。PostgREST 的 numeric 可能回數字，
  *     先前直接放進 state，存檔比對時對數字呼叫 .trim() 丟 TypeError，畫面沒有任何訊息就停住。
  *   • buildSalaryPutBody：表單 → PUT /salary/:id 的 body（純函式，測試用同一份）。
+ *   • 約定每週工天數沒有任何計算會用，2026-12-27 起不在畫面、也不送（API 沒收到就不動資料庫既有值）。
  *   • 月薪制時薪 0／空白＝不另設，加班費與請假扣款依本薪自動換算（API 與引擎都不擋）。
  */
 import { wageFieldsChanged, type WageFormValues } from "./salary-completeness";
@@ -23,7 +24,6 @@ export interface SalaryStructureLike {
   daily_wage?: unknown;
   hourly_wage?: unknown;
   agreed_hours_per_week?: unknown;
-  agreed_days_per_week?: unknown;
   labor_insured_salary?: unknown;
   health_insured_salary?: unknown;
   pension_voluntary_rate?: unknown;
@@ -39,7 +39,6 @@ export interface SalaryFormState {
   dailyWage: string;
   hourlyWage: string;
   agreedHoursPerWeek: string;
-  agreedDaysPerWeek: string;
   laborGrade: string;
   healthGrade: string;
   /** 勞退自提率（%）。 */
@@ -59,7 +58,6 @@ export function salaryFormFromStructure(s: SalaryStructureLike): SalaryFormState
     dailyWage: formStr(s.daily_wage),
     hourlyWage: formStr(s.hourly_wage),
     agreedHoursPerWeek: formStr(s.agreed_hours_per_week),
-    agreedDaysPerWeek: formStr(s.agreed_days_per_week),
     laborGrade: formStr(s.labor_insured_salary),
     healthGrade: formStr(s.health_insured_salary),
     pensionPct: rateNum !== null && Number.isFinite(rateNum) ? String(Math.round(rateNum * 10000) / 100) : "",
@@ -74,7 +72,6 @@ export interface SalaryPutBody {
   dailyWage?: number | null;
   hourlyWage?: number;
   agreedHoursPerWeek: number | null;
-  agreedDaysPerWeek: number | null;
   laborInsuredSalary?: number | null;
   healthInsuredSalary?: number | null;
   pensionVoluntaryRate: number | null;
@@ -120,7 +117,6 @@ export function buildSalaryPutBody(
         }
       : {}),
     agreedHoursPerWeek: num(form.agreedHoursPerWeek),
-    agreedDaysPerWeek: num(form.agreedDaysPerWeek),
     ...(labor !== num(loaded.insured.labor) ? { laborInsuredSalary: labor } : {}),
     ...(health !== num(loaded.insured.health) ? { healthInsuredSalary: health } : {}),
     pensionVoluntaryRate: pct === null ? null : pct / 100,
@@ -128,4 +124,51 @@ export function buildSalaryPutBody(
     ...(form.pensionNewSystem !== loaded.pension.newSystem ? { pensionNewSystem: form.pensionNewSystem } : {}),
     ...(change ? { change } : {}),
   };
+}
+
+/** 表單上會依計薪方式決定擺哪裡的欄位。 */
+export type SalaryField =
+  | "baseSalary"
+  | "dailyWage"
+  | "hourlyWage"
+  | "agreedHoursPerWeek"
+  | "laborGrade"
+  | "healthGrade"
+  | "pensionWage"
+  | "pensionNewSystem";
+
+type WageField = "baseSalary" | "dailyWage" | "hourlyWage" | "agreedHoursPerWeek";
+const WAGE_FIELDS: readonly WageField[] = ["baseSalary", "dailyWage", "hourlyWage", "agreedHoursPerWeek"];
+
+/** 各計薪方式一定要看到的欄位（出勤天數制的本薪／時薪是加班與請假扣款的基準）。 */
+const MAIN_FIELDS: Record<SalaryMethod, readonly WageField[]> = {
+  monthly: ["baseSalary"],
+  by_attendance_days: ["dailyWage", "hourlyWage", "baseSalary"],
+  hourly: ["hourlyWage", "agreedHoursPerWeek"],
+};
+
+const positive = (v: string): boolean => (num(v) ?? 0) > 0;
+
+/**
+ * 薪資表單的欄位擺放（2026-12-27）：main＝直接顯示；advanced＝收在「進階」。
+ * 這個計薪方式用不到、但裡面有值的欄位一律列在 advanced（不清掉、看得到）；沒值的不出現。
+ * `loaded`＝剛讀進來的表單：原本有值的欄位，編輯到一半清空時不會突然消失。
+ */
+export function salaryFieldLayout(form: SalaryFormState, loaded?: SalaryFormState | null): { main: SalaryField[]; advanced: SalaryField[] } {
+  const main = MAIN_FIELDS[form.method];
+  const extra = WAGE_FIELDS.filter(
+    (f) =>
+      !main.includes(f) &&
+      ((form.method === "monthly" && f === "hourlyWage") || positive(form[f]) || (loaded ? positive(loaded[f]) : false)),
+  );
+  return { main: [...main], advanced: [...extra, "laborGrade", "healthGrade", "pensionWage", "pensionNewSystem"] };
+}
+
+/** 「進階」裡有幾項已填（> 0 就自動展開）。投保薪資填 0＝不在本公司投保，也算已填。 */
+export function advancedFilledCount(form: SalaryFormState): number {
+  return salaryFieldLayout(form).advanced.filter((f) => {
+    if (f === "pensionNewSystem") return !form.pensionNewSystem;
+    if (f === "laborGrade" || f === "healthGrade" || f === "pensionWage") return form[f].trim() !== "";
+    return positive(form[f]);
+  }).length;
 }

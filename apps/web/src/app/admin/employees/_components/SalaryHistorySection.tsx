@@ -7,7 +7,7 @@
  *   • 投保調整紀錄可刪除（軟刪）；調薪紀錄的修改／刪除在「費用與給付 → 稅務」的調薪紀錄
  * 只給 HR（員工內頁 canManage；API requireHrAdmin）。
  */
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, ConfirmDialog, ErrorText } from "@/components/admin-ui";
 import {
@@ -21,6 +21,8 @@ import {
   fmtDateTime,
   getSalaryHistory,
   pairText,
+  prevInsuredAt,
+  prevSalaryAt,
   todayDateKey,
   type SalaryHistory,
 } from "@/lib/salary-history";
@@ -34,6 +36,9 @@ const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 const EMPTY_SALARY = { effectiveDate: "", prevSalary: "", newSalary: "", reason: "" };
 const EMPTY_INSURED = { effectiveOn: "", labor: "", health: "", pension: "", prevLabor: "", prevHealth: "", prevPension: "", note: "" };
 
+type PrevInsuredKey = "prevLabor" | "prevHealth" | "prevPension";
+const NONE_EDITED: ReadonlySet<PrevInsuredKey> = new Set();
+
 export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: string; reloadKey: number }) {
   const [history, setHistory] = useState<SalaryHistory | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -41,6 +46,9 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
   const [showInsuredForm, setShowInsuredForm] = useState(false);
   const [salaryForm, setSalaryForm] = useState(EMPTY_SALARY);
   const [insuredForm, setInsuredForm] = useState(EMPTY_INSURED);
+  // 自己改過的「調整前」不再被自動帶入覆蓋（換生效日時也一樣）。
+  const [prevSalaryEdited, setPrevSalaryEdited] = useState(false);
+  const [prevInsuredEdited, setPrevInsuredEdited] = useState<ReadonlySet<PrevInsuredKey>>(NONE_EDITED);
   const [salaryError, setSalaryError] = useState<string | null>(null);
   const [insuredError, setInsuredError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,15 +70,25 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
     void load();
   }, [load, reloadKey]);
 
+  const salaryRows = useMemo(() => history?.salaryAdjustments ?? [], [history]);
+  const insuredRows = useMemo(() => history?.insuredChanges ?? [], [history]);
+  const prevSalary = prevSalaryEdited ? salaryForm.prevSalary : prevSalaryAt(salaryRows, salaryForm.effectiveDate);
+  const prevInsured = useMemo(() => {
+    const auto = prevInsuredAt(insuredRows, insuredForm.effectiveOn);
+    const pick = (k: PrevInsuredKey) => (prevInsuredEdited.has(k) ? insuredForm[k] : auto[k]);
+    return { prevLabor: pick("prevLabor"), prevHealth: pick("prevHealth"), prevPension: pick("prevPension") };
+  }, [insuredRows, insuredForm, prevInsuredEdited]);
+
   async function onAddSalary(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    const built = buildSalaryBackfill(salaryForm);
+    const built = buildSalaryBackfill({ ...salaryForm, prevSalary });
     if (!built.ok) return setSalaryError(built.error);
     setBusy(true);
     try {
       await addSalaryAdjustment(employeeId, built.body);
       setSalaryForm({ ...EMPTY_SALARY, effectiveDate: todayDateKey() });
+      setPrevSalaryEdited(false);
       setSalaryError(null);
       await load();
     } catch (err) {
@@ -83,12 +101,20 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
   async function onAddInsured(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    const built = buildInsuredBackfill(insuredForm);
+    // 調整後沒填的那項不送自動帶入的調整前（免得變成「改成空白」的紀錄）。
+    const used = (prevKey: PrevInsuredKey, next: string) => (next.trim() === "" && !prevInsuredEdited.has(prevKey) ? "" : prevInsured[prevKey]);
+    const built = buildInsuredBackfill({
+      ...insuredForm,
+      prevLabor: used("prevLabor", insuredForm.labor),
+      prevHealth: used("prevHealth", insuredForm.health),
+      prevPension: used("prevPension", insuredForm.pension),
+    });
     if (!built.ok) return setInsuredError(built.error);
     setBusy(true);
     try {
       await addInsuredChange(employeeId, built.body);
       setInsuredForm({ ...EMPTY_INSURED, effectiveOn: todayDateKey() });
+      setPrevInsuredEdited(NONE_EDITED);
       setInsuredError(null);
       await load();
     } catch (err) {
@@ -112,8 +138,6 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
     }
   }
 
-  const salaryRows = history?.salaryAdjustments ?? [];
-  const insuredRows = history?.insuredChanges ?? [];
   const insuredAvailable = history?.available.insured !== false;
 
   return (
@@ -146,8 +170,8 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
                 <input type="date" className={inputCls} value={salaryForm.effectiveDate} onChange={(e) => setSalaryForm({ ...salaryForm, effectiveDate: e.target.value })} />
               </div>
               <div>
-                <label className={labelCls}>原本薪（選填）</label>
-                <MoneyInput className={inputCls} value={salaryForm.prevSalary} onValueChange={(v) => setSalaryForm({ ...salaryForm, prevSalary: v })} />
+                <label className={labelCls}>原本薪（自動帶上一筆，可改）</label>
+                <MoneyInput className={inputCls} value={prevSalary} onValueChange={(v) => { setPrevSalaryEdited(true); setSalaryForm({ ...salaryForm, prevSalary: v }); }} />
               </div>
               <div>
                 <label className={labelCls}>新本薪</label>
@@ -187,7 +211,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
         {/* 勞健保調整歷程 */}
         <SectionRow
           title="勞健保調整歷程"
-          tip="存「員工薪資保險資料」時投保有變會自動記一筆；補登只寫歷史紀錄，不會改目前的投保級距。調整後金額至少填一項，調整前可留空。"
+          tip="存「員工薪資保險資料」時投保有變會自動記一筆；補登只寫歷史紀錄，不會改目前的投保級距。調整後金額至少填一項；調整前自動帶上一筆，可改。"
           summary={insuredAvailable ? countText(insuredRows.length) : "資料表尚未套用（migration 0088），暫時無法記錄"}
           actions={
             insuredAvailable && (
@@ -220,7 +244,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
                 <div key={nextKey} className="grid grid-cols-2 gap-2 sm:col-span-4 sm:grid-cols-4">
                   <div>
                     <label className={labelCls}>{label}（調整前）</label>
-                    <MoneyInput className={inputCls} value={insuredForm[prevKey]} onValueChange={(v) => setInsuredForm({ ...insuredForm, [prevKey]: v })} />
+                    <MoneyInput className={inputCls} value={prevInsured[prevKey]} onValueChange={(v) => { setPrevInsuredEdited((s) => new Set(s).add(prevKey)); setInsuredForm({ ...insuredForm, [prevKey]: v }); }} />
                   </div>
                   <div>
                     <label className={labelCls}>{label}（調整後）</label>

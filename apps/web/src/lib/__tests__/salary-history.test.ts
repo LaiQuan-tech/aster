@@ -5,6 +5,8 @@ import {
   diffText,
   fmtAmount,
   pairText,
+  prevInsuredAt,
+  prevSalaryAt,
   salaryFormChanges,
   todayDateKey,
 } from "../salary-history";
@@ -75,5 +77,29 @@ describe("補登表單驗證", () => {
         note: "投保薪資調整",
       },
     });
+  });
+});
+
+describe("補登時自動帶調整前（2026-12-27）", () => {
+  const adj = (effectiveDate: string, newSalary: number, createdAt = "2026-01-01T00:00:00Z") => ({
+    id: `${effectiveDate}-${createdAt}`, effectiveDate, prevSalary: null, newSalary, diff: null, reason: null, createdByName: null, createdAt,
+  });
+  it("原本薪＝生效日之前最近一筆的新本薪；同日取後登錄的；沒有就空白", () => {
+    const rows = [adj("2026-06-01", 36000), adj("2025-01-01", 33000), adj("2025-01-01", 34000, "2026-02-01T00:00:00Z")];
+    expect(prevSalaryAt(rows, "2026-12-01")).toBe("36000");
+    expect(prevSalaryAt(rows, "2026-01-01")).toBe("34000");
+    expect(prevSalaryAt(rows, "2024-01-01")).toBe("");
+    expect(prevSalaryAt(rows, "")).toBe("");
+    expect(prevSalaryAt([], "2026-01-01")).toBe("");
+  });
+  it("投保三項各自往前找；那次沒記錄的項目跳過；改回自動（調整後空白）＝空白", () => {
+    const none = { prev: null, next: null };
+    const base = { note: null, createdByName: null, createdAt: "2026-01-01T00:00:00Z" };
+    const rows = [
+      { ...base, id: "2", effectiveOn: "2026-03-01", labor: { prev: 33300, next: 36300 }, health: none, pension: { prev: 33300, next: null } },
+      { ...base, id: "1", effectiveOn: "2025-03-01", labor: { prev: null, next: 33300 }, health: { prev: null, next: 33300 }, pension: { prev: null, next: 33300 } },
+    ];
+    expect(prevInsuredAt(rows, "2026-12-01")).toEqual({ prevLabor: "36300", prevHealth: "33300", prevPension: "" });
+    expect(prevInsuredAt(rows, "2025-12-01")).toEqual({ prevLabor: "33300", prevHealth: "33300", prevPension: "33300" });
   });
 });

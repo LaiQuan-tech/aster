@@ -5,9 +5,9 @@
  * 計薪方式、本薪／日薪／時薪、勞健保投保級距、勞退自提率與月提繳工資、固定津貼、健保眷屬、所得稅扶養親屬。
  * 只給 HR／平台管理員（員工內頁的 canManage）；API 端守門不變。
  */
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
-import { BottomSheet, Button, Card, ErrorText, PrimaryButton } from "@/components/admin-ui";
+import { BottomSheet, Button, Card, ConfirmDialog, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import {
   getSalaryStructure,
   putSalaryStructure,
@@ -31,7 +31,7 @@ import { dangerLinkCls, Disclosure, formBoxCls, LinkButton, ListRow } from "./pa
 import { taxDependentsHeadline } from "@/lib/payroll-panel-text";
 import { apiErrorMessage } from "@/lib/api-client";
 import { salaryFormError, wageFieldsChanged, type WageFormValues } from "@/lib/salary-completeness";
-import { buildSalaryPutBody, salaryFormFromStructure } from "@/lib/salary-form";
+import { advancedFilledCount, buildSalaryPutBody, salaryFieldLayout, salaryFormFromStructure, type SalaryField, type SalaryFormState } from "@/lib/salary-form";
 import { hasValue } from "@/lib/visible-columns";
 
 const inputCls =
@@ -89,9 +89,8 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [baseSalary, setBaseSalary] = useState("");
   const [dailyWage, setDailyWage] = useState("");
   const [hourlyWage, setHourlyWage] = useState("");
-  // 工讀生時薪制(C5)的約定每週工時／工天數；純參考用途，不影響薪資試算。
+  // 約定每週工時：時薪制用它算每日應到時數（週工時 ÷ 5）與自動投保基數，兼職的法定假別額度也按它的比例算。
   const [agreedHoursPerWeek, setAgreedHoursPerWeek] = useState("");
-  const [agreedDaysPerWeek, setAgreedDaysPerWeek] = useState("");
   const [laborGrade, setLaborGrade] = useState("");
   const [healthGrade, setHealthGrade] = useState("");
   // 畫面用「%」(0–6)，API 用比例 (0–0.06)
@@ -114,6 +113,15 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [changeNote, setChangeNote] = useState("");
   const [changeError, setChangeError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** 剛讀進來的整份表單：決定哪些「這個計薪方式用不到」的欄位因為有值仍要顯示。 */
+  const [loadedForm, setLoadedForm] = useState<SalaryFormState | null>(null);
+  // 「進階」：讀進來有已填的值、或切換計薪方式後有值被移進來 → 自動展開；只會自動開、不會自動收。
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedId = useId();
+  /** 等著確認刪除的扶養親屬。 */
+  const [taxToDelete, setTaxToDelete] = useState<TaxDependent | null>(null);
+  const [taxDeleting, setTaxDeleting] = useState(false);
+  const [taxListError, setTaxListError] = useState<string | null>(null);
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
   // 投保薪資留空時，API 回目前依法定級距會用的投保薪資。
   const [insuredHint, setInsuredHint] = useState<string | null>(null);
@@ -151,12 +159,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       const { salary } = await getSalaryStructure(id);
       // 2026-11-17：一律先轉成表單字串（PostgREST numeric 可能回數字，直接放進 state 會讓存檔比對 .trim() 丟錯、按了沒反應）。
       const f = salaryFormFromStructure(salary);
+      setLoadedForm(f);
+      setAdvancedOpen(advancedFilledCount(f) > 0);
       setMethod(f.method);
       setBaseSalary(f.baseSalary);
       setDailyWage(f.dailyWage);
       setHourlyWage(f.hourlyWage);
       setAgreedHoursPerWeek(f.agreedHoursPerWeek);
-      setAgreedDaysPerWeek(f.agreedDaysPerWeek);
       setLaborGrade(f.laborGrade);
       setHealthGrade(f.healthGrade);
       setPensionPct(f.pensionPct);
@@ -166,12 +175,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setLoadedWage({ method: f.method, baseSalary: f.baseSalary, dailyWage: f.dailyWage, hourlyWage: f.hourlyWage });
       setLoadedValues({ baseSalary: f.baseSalary, laborGrade: f.laborGrade, healthGrade: f.healthGrade, pensionWage: f.pensionWage });
     } catch {
+      setLoadedForm(null);
+      setAdvancedOpen(false);
       setMethod("monthly");
       setBaseSalary("");
       setDailyWage("");
       setHourlyWage("");
       setAgreedHoursPerWeek("");
-      setAgreedDaysPerWeek("");
       setLaborGrade("");
       setHealthGrade("");
       setPensionPct("");
@@ -216,6 +226,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     const wageCheck = pensionWageInputCheck(pensionWage, allowanceSummary?.pension?.levels);
     if (wageCheck.error) {
       setSalaryMsg(wageCheck.error);
+      setAdvancedOpen(true);
       return;
     }
     // 本薪或投保三項有變 → 先問生效日（預設今天）與原因，確認後才存（存檔時 API 寫一筆調薪／投保調整紀錄）。
@@ -248,19 +259,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       const res = await putSalaryStructure(
         empId,
         buildSalaryPutBody(
-          {
-            method,
-            baseSalary,
-            dailyWage,
-            hourlyWage,
-            agreedHoursPerWeek,
-            agreedDaysPerWeek,
-            laborGrade,
-            healthGrade,
-            pensionPct,
-            pensionWage,
-            pensionNewSystem,
-          },
+          form,
           { wage: loadedWage, pension: loadedPension, insured: { labor: loadedValues.laborGrade, health: loadedValues.healthGrade } },
           change,
         ),
@@ -364,6 +363,122 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     void loadEmployee(empId);
   }, [empId, loadEmployee]);
 
+  const form: SalaryFormState = {
+    method,
+    baseSalary,
+    dailyWage,
+    hourlyWage,
+    agreedHoursPerWeek,
+    laborGrade,
+    healthGrade,
+    pensionPct,
+    pensionWage,
+    pensionNewSystem,
+  };
+  const layout = salaryFieldLayout(form, loadedForm);
+  const advancedFilled = advancedFilledCount(form);
+
+  function onChangeMethod(next: SalaryFormState["method"]) {
+    setMethod(next);
+    // 換計薪方式不清任何欄位；用不到但有值的欄位移到「進階」並展開，讓人看得到。
+    if (advancedFilledCount({ ...form, method: next }) > 0) setAdvancedOpen(true);
+  }
+
+  async function onConfirmDeleteTax() {
+    if (!taxToDelete) return;
+    setTaxDeleting(true);
+    try {
+      await deleteTaxDependent(taxToDelete.id);
+      await loadEmployee(empId);
+    } catch (err) {
+      setTaxListError(dependentErrorMessage(err, "刪除扶養親屬"));
+    } finally {
+      setTaxDeleting(false);
+      setTaxToDelete(null);
+    }
+  }
+
+  const unused = "（目前計薪方式用不到，保留原值）";
+  const salaryField: Record<SalaryField, () => ReactNode> = {
+    baseSalary: () => (
+      <div>
+        <label className={labelCls}>
+          本薪（月）{method === "by_attendance_days" ? "（時薪留空時的加班費基準）" : method === "hourly" ? unused : ""}
+        </label>
+        <MoneyInput className={inputCls} value={baseSalary} onValueChange={(v) => setBaseSalary(v)} />
+      </div>
+    ),
+    dailyWage: () => (
+      <div>
+        <label className={labelCls}>日薪{method === "by_attendance_days" ? "" : unused}</label>
+        <MoneyInput allowDecimal className={inputCls} value={dailyWage} onValueChange={(v) => setDailyWage(v)} />
+      </div>
+    ),
+    hourlyWage: () => (
+      <div>
+        <label className={labelCls}>{method === "hourly" ? "時薪（本俸＋加班費基準）" : "時薪（加班費基準；0／留空＝依本薪自動換算）"}</label>
+        <MoneyInput allowDecimal className={inputCls} value={hourlyWage} onValueChange={(v) => setHourlyWage(v)} />
+      </div>
+    ),
+    agreedHoursPerWeek: () => (
+      <div>
+        <label className={labelCls}>約定每週工時（小時）</label>
+        <input
+          type="number"
+          min={0}
+          step="any"
+          className={inputCls}
+          value={agreedHoursPerWeek}
+          onChange={(e) => setAgreedHoursPerWeek(e.target.value)}
+        />
+      </div>
+    ),
+    laborGrade: () => (
+      <InsuredSalaryField
+        id="labor-insured"
+        label="勞保投保薪資（留空＝依法定級距自動算）"
+        value={laborGrade}
+        auto={allowanceSummary?.pension?.autoLaborInsured}
+        onChange={setLaborGrade}
+      />
+    ),
+    healthGrade: () => (
+      <>
+        <InsuredSalaryField
+          id="health-insured"
+          label="健保投保金額（留空＝依法定級距自動算）"
+          value={healthGrade}
+          auto={allowanceSummary?.pension?.autoHealthInsured}
+          onChange={setHealthGrade}
+        />
+        <InsuredLeaveHint />
+      </>
+    ),
+    pensionWage: () => (
+      <div>
+        <label className={labelCls}>勞退月提繳工資（留空＝依分級表自動算）</label>
+        <MoneyInput
+          className={inputCls}
+          value={pensionWage}
+          disabled={!pensionNewSystem}
+          placeholder={allowanceSummary?.pension?.autoWage != null ? `自動：${allowanceSummary.pension.autoWage}` : ""}
+          onValueChange={(v) => setPensionWage(v)}
+          data-testid="pension-wage"
+        />
+      </div>
+    ),
+    pensionNewSystem: () => (
+      <label className="flex items-center gap-2 self-end pb-2 text-sm text-gray-600">
+        <input type="checkbox" checked={pensionNewSystem} onChange={(e) => setPensionNewSystem(e.target.checked)} data-testid="pension-new-system" />
+        適用勞退新制（取消＝雇主提撥與自提都為 0）
+      </label>
+    ),
+  };
+  const pensionHint = pensionWageHintText(
+    allowanceSummary?.pension ? { ...allowanceSummary.pension, newSystem: pensionNewSystem } : null,
+    pensionWage,
+  );
+
   const taxStatusLabel = (status: TaxDependent["support_status"]) => (status === "claimed" ? "扶養中" : status);
 
   return (
@@ -377,93 +492,41 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
               <select
                 className={inputCls}
                 value={method}
-                onChange={(e) => setMethod(e.target.value as "monthly" | "by_attendance_days" | "hourly")}
+                onChange={(e) => onChangeMethod(e.target.value as SalaryFormState["method"])}
               >
                 <option value="monthly">月薪</option>
                 <option value="by_attendance_days">按出勤天數</option>
                 <option value="hourly">時薪制</option>
               </select>
             </div>
-            <div>
-              <label className={labelCls}>本薪（月）</label>
-              <MoneyInput className={inputCls} value={baseSalary} onValueChange={(v) => setBaseSalary(v)} />
-            </div>
-            <div>
-              <label className={labelCls}>日薪</label>
-              <MoneyInput allowDecimal className={inputCls} value={dailyWage} onValueChange={(v) => setDailyWage(v)} />
-            </div>
-            <div>
-              <label className={labelCls}>{method === "hourly" ? "時薪（本俸＋加班費基準）" : "時薪（加班費基準；0／留空＝依本薪自動換算）"}</label>
-              <MoneyInput allowDecimal className={inputCls} value={hourlyWage} onValueChange={(v) => setHourlyWage(v)} />
-            </div>
-            {method === "hourly" && (
-              <>
-                <div>
-                  <label className={labelCls}>約定每週工時（小時）</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    className={inputCls}
-                    value={agreedHoursPerWeek}
-                    onChange={(e) => setAgreedHoursPerWeek(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>約定每週工天數</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    className={inputCls}
-                    value={agreedDaysPerWeek}
-                    onChange={(e) => setAgreedDaysPerWeek(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-            <InsuredSalaryField
-              id="labor-insured"
-              label="勞保投保薪資（留空＝依法定級距自動算）"
-              value={laborGrade}
-              auto={allowanceSummary?.pension?.autoLaborInsured}
-              onChange={setLaborGrade}
-            />
-            <InsuredSalaryField
-              id="health-insured"
-              label="健保投保金額（留空＝依法定級距自動算）"
-              value={healthGrade}
-              auto={allowanceSummary?.pension?.autoHealthInsured}
-              onChange={setHealthGrade}
-            />
-            <InsuredLeaveHint />
+            {layout.main.map((f) => (
+              <Fragment key={f}>{salaryField[f]()}</Fragment>
+            ))}
             <div>
               <label className={labelCls}>勞退自提率（%，0–6）</label>
               <input type="number" min={0} max={6} step={0.5} className={inputCls} value={pensionPct} onChange={(e) => setPensionPct(e.target.value)} />
             </div>
-            <div>
-              <label className={labelCls}>勞退月提繳工資（留空＝依分級表自動算）</label>
-              <MoneyInput
-                className={inputCls}
-                value={pensionWage}
-                disabled={!pensionNewSystem}
-                placeholder={allowanceSummary?.pension?.autoWage != null ? `自動：${allowanceSummary.pension.autoWage}` : ""}
-                onValueChange={(v) => setPensionWage(v)}
-                data-testid="pension-wage"
-              />
-            </div>
-            <label className="flex items-center gap-2 self-end pb-2 text-sm text-gray-600">
-              <input type="checkbox" checked={pensionNewSystem} onChange={(e) => setPensionNewSystem(e.target.checked)} data-testid="pension-new-system" />
-              適用勞退新制（取消＝雇主提撥與自提都為 0）
-            </label>
           </div>
-          {(() => {
-            const hint = pensionWageHintText(
-              allowanceSummary?.pension ? { ...allowanceSummary.pension, newSystem: pensionNewSystem } : null,
-              pensionWage,
-            );
-            return hint ? <p className="text-xs text-gray-500">{hint} 雇主提撥與勞工自提都以此為基數。</p> : null;
-          })()}
+          <div data-testid="salary-advanced">
+            <button
+              type="button"
+              className="text-sm text-gray-700 hover:underline"
+              aria-expanded={advancedOpen}
+              aria-controls={advancedId}
+              onClick={() => setAdvancedOpen((v) => !v)}
+            >
+              進階：勞健保投保薪資、勞退月提繳（{advancedFilled > 0 ? `已填 ${advancedFilled} 項` : "都留空，系統自動計算"}）
+              <span aria-hidden="true"> {advancedOpen ? "▾" : "▸"}</span>
+            </button>
+            <div id={advancedId} hidden={!advancedOpen}>
+              <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {layout.advanced.map((f) => (
+                  <Fragment key={f}>{salaryField[f]()}</Fragment>
+                ))}
+              </div>
+              {pensionHint && <p className="mt-2 text-xs text-gray-500">{pensionHint} 雇主提撥與勞工自提都以此為基數。</p>}
+            </div>
+          </div>
           {(() => {
             const w = pensionWageInputCheck(pensionWage, allowanceSummary?.pension?.levels);
             const text = w.error ?? w.warning;
@@ -616,7 +679,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
             </div>
           </NhiDependentsCountField>
 
-          {/* 所得稅扶養親屬：收合成一行，新增在展開後。 */}
+          {/* 所得稅扶養親屬：收合成一行，新增在展開後。只存查：薪資扣繳不讀這份名單。 */}
           <section className="py-3" data-testid="tax-dependents">
             <Disclosure
               key={`tax-${empId}`}
@@ -649,15 +712,26 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
                       main={d.name}
                       meta={[d.relationship, d.id_number ?? "無證號", d.birth_year != null ? `出生年 ${d.birth_year}` : null, taxStatusLabel(d.support_status)].filter(hasValue).join("｜")}
                       actions={
-                        <button type="button" onClick={() => deleteTaxDependent(d.id).then(() => loadEmployee(empId))} className={dangerLinkCls}>
-                          停用扶養
+                        <button type="button" onClick={() => { setTaxListError(null); setTaxToDelete(d); }} className={dangerLinkCls}>
+                          刪除
                         </button>
                       }
                     />
                   ))}
                 </ul>
               )}
+              {taxListError && <ErrorText>{taxListError}</ErrorText>}
             </Disclosure>
+            <ConfirmDialog
+              open={taxToDelete !== null}
+              title="刪除這位扶養親屬？"
+              message={`${taxToDelete?.name ?? ""}的資料會直接刪除、無法復原。只是存查資料，不影響扣繳。`}
+              confirmLabel="刪除"
+              danger
+              busy={taxDeleting}
+              onConfirm={() => void onConfirmDeleteTax()}
+              onCancel={() => setTaxToDelete(null)}
+            />
           </section>
         </div>
       </>
