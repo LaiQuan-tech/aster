@@ -1,6 +1,16 @@
 /** 2026-11-17 業主回報「儲存薪資資料」按了沒反應：用那組實際值回歸。假資料。 */
 import { describe, expect, it } from "vitest";
-import { advancedFilledCount, buildSalaryPutBody, salaryFieldLayout, salaryFormFromStructure, type SalaryMethod } from "../salary-form";
+import {
+  advancedFilledCount,
+  buildSalaryPutBody,
+  insuredBasisNote,
+  isSalaryNotSet,
+  residualHourlyWageNote,
+  residualHoursNote,
+  salaryFieldLayout,
+  salaryFormFromStructure,
+  type SalaryMethod,
+} from "../salary-form";
 import { salaryFormChanges } from "../salary-history";
 import { salaryFormError, wageFieldsChanged } from "../salary-completeness";
 
@@ -179,5 +189,40 @@ describe("salaryFieldLayout／advancedFilledCount", () => {
   it("原本有值的欄位編輯到一半清空 → 不會消失", () => {
     const loaded = salaryFormFromStructure(structures.hourly);
     expect(salaryFieldLayout({ ...loaded, baseSalary: "" }, loaded).advanced).toContain("baseSalary");
+  });
+});
+
+describe("算不出投保薪資與殘留欄位的提示", () => {
+  const form = (o: Parameters<typeof salaryFormFromStructure>[0]) => salaryFormFromStructure(o);
+
+  it("出勤天數制本薪空白、投保留空 → 明講勞健保會是 0；補本薪或兩項都自己填（含 0＝不投保）→ 不提示", () => {
+    const base = { method: "by_attendance_days", daily_wage: 2000, hourly_wage: 250 };
+    expect(insuredBasisNote(form(base))).toContain("算不出投保薪資，勞健保會是 0");
+    expect(insuredBasisNote(form({ ...base, labor_insured_salary: 30300 }))).toContain("，健保會是 0");
+    expect(insuredBasisNote(form({ ...base, base_salary: 42000 }))).toBeNull();
+    expect(insuredBasisNote(form({ ...base, labor_insured_salary: 0, health_insured_salary: 30300 }))).toBeNull();
+  });
+
+  it("月薪制看本薪；時薪制要時薪與約定每週工時都有", () => {
+    expect(insuredBasisNote(form({ method: "monthly", hourly_wage: 250 }))).toContain("本薪（月）沒填");
+    expect(insuredBasisNote(form({ method: "monthly", base_salary: 42000 }))).toBeNull();
+    expect(insuredBasisNote(form({ method: "hourly", hourly_wage: 250, base_salary: 42000 }))).toContain("約定每週工時");
+    expect(insuredBasisNote(form({ method: "hourly", hourly_wage: 250, agreed_hours_per_week: 20 }))).toBeNull();
+  });
+
+  it("非時薪制殘留約定每週工時、月薪制殘留時薪 → 說明仍有作用", () => {
+    expect(residualHoursNote(form({ method: "monthly", agreed_hours_per_week: 20 }))).toContain("20/40");
+    expect(residualHoursNote(form({ method: "by_attendance_days", agreed_hours_per_week: 40 }))).toContain("全職請清空");
+    expect(residualHoursNote(form({ method: "hourly", agreed_hours_per_week: 20 }))).toBeNull();
+    expect(residualHoursNote(form({ method: "monthly" }))).toBeNull();
+    expect(residualHourlyWageNote(form({ method: "monthly", hourly_wage: 250 }))).toContain("加班費");
+    expect(residualHourlyWageNote(form({ method: "monthly", hourly_wage: 0 }))).toBeNull();
+    expect(residualHourlyWageNote(form({ method: "hourly", hourly_wage: 250 }))).toBeNull();
+  });
+
+  it("讀取失敗：只有 404 當成還沒設定", () => {
+    const err = (status?: number) => Object.assign(new Error("x"), { status });
+    expect(isSalaryNotSet(err(404))).toBe(true);
+    for (const e of [err(500), err(403), err(), new TypeError("Failed to fetch"), null]) expect(isSalaryNotSet(e)).toBe(false);
   });
 });

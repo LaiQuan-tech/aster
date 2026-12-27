@@ -31,7 +31,18 @@ import { dangerLinkCls, Disclosure, formBoxCls, LinkButton, ListRow } from "./pa
 import { taxDependentsHeadline } from "@/lib/payroll-panel-text";
 import { apiErrorMessage } from "@/lib/api-client";
 import { salaryFormError, wageFieldsChanged, type WageFormValues } from "@/lib/salary-completeness";
-import { advancedFilledCount, buildSalaryPutBody, salaryFieldLayout, salaryFormFromStructure, type SalaryField, type SalaryFormState } from "@/lib/salary-form";
+import {
+  advancedFilledCount,
+  buildSalaryPutBody,
+  insuredBasisNote,
+  isSalaryNotSet,
+  residualHourlyWageNote,
+  residualHoursNote,
+  salaryFieldLayout,
+  salaryFormFromStructure,
+  type SalaryField,
+  type SalaryFormState,
+} from "@/lib/salary-form";
 import { hasValue } from "@/lib/visible-columns";
 
 const inputCls =
@@ -103,6 +114,9 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [allowanceSummary, setAllowanceSummary] = useState<FixedAllowanceSummary | null>(null);
   const [allowanceReloadKey, setAllowanceReloadKey] = useState(0);
   const [salaryMsg, setSalaryMsg] = useState<string | null>(null);
+  /** 薪資結構讀好了沒。只有 ready 才能存：讀取失敗不能當成「還沒設定」，否則會用空白蓋掉原本的薪資。 */
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
   // 2026-11-10 調薪／投保調整歷程：讀進來的本薪與投保三項（存檔前比對，有變就先問生效日與原因）。
   const [loadedValues, setLoadedValues] = useState<SalaryFormValues>({ baseSalary: "", laborGrade: "", healthGrade: "", pensionWage: "" });
   /** 載入時的計薪方式＋三個薪資欄位；null＝還沒有薪資結構（新建）。沒改就不送這四欄、不檢查完整度。 */
@@ -153,8 +167,9 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     setInsuredHint(null);
     setNhiDeps([]);
     setTaxDeps([]);
+    setLoadState("loading");
+    setLoadError(null);
     if (!id) return;
-    // Structure may 404 for a new employee — treat as blank.
     try {
       const { salary } = await getSalaryStructure(id);
       // 2026-11-17：一律先轉成表單字串（PostgREST numeric 可能回數字，直接放進 state 會讓存檔比對 .trim() 丟錯、按了沒反應）。
@@ -174,7 +189,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setLoadedPension({ wage: f.pensionWage, newSystem: f.pensionNewSystem });
       setLoadedWage({ method: f.method, baseSalary: f.baseSalary, dailyWage: f.dailyWage, hourlyWage: f.hourlyWage });
       setLoadedValues({ baseSalary: f.baseSalary, laborGrade: f.laborGrade, healthGrade: f.healthGrade, pensionWage: f.pensionWage });
-    } catch {
+      setLoadState("ready");
+    } catch (err) {
+      // 只有 404＝確定還沒設定過薪資 → 空白表單；其他錯誤一律當成「沒讀到」。
+      const noData = isSalaryNotSet(err);
+      setLoadState(noData ? "ready" : "error");
+      setLoadError(noData ? null : apiErrorMessage(err, "請稍後再試"));
+      setChangePrompt(null);
       setLoadedForm(null);
       setAdvancedOpen(false);
       setMethod("monthly");
@@ -202,7 +223,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
 
   async function onSaveSalary(e: FormEvent) {
     e.preventDefault();
-    if (!empId || saving) return;
+    if (!empId || saving || loadState !== "ready") return;
     setSalaryMsg(null);
     setInsuredHint(null);
     try {
@@ -252,7 +273,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   }
 
   async function saveSalary(change?: { effectiveDate: string; reason: string | null; note: string | null }): Promise<boolean> {
-    if (!empId) return false;
+    if (!empId || loadState !== "ready") return false;
     setSaving(true);
     try {
       // 投保薪資：空白＝自動（每月依法定級距算）、0＝不在本公司投保、有值＝申報值。
@@ -377,6 +398,11 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   };
   const layout = salaryFieldLayout(form, loadedForm);
   const advancedFilled = advancedFilledCount(form);
+  const basisNote = insuredBasisNote(form);
+  // 還沒設定過薪資的空白月薪表單不先跳警告（本薪沒填本來就不能存）。
+  const showBasisNote = basisNote !== null && (loadedForm !== null || method !== "monthly");
+  const hoursNote = residualHoursNote(form);
+  const hourlyNote = residualHourlyWageNote(form);
 
   function onChangeMethod(next: SalaryFormState["method"]) {
     setMethod(next);
@@ -403,7 +429,9 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     baseSalary: () => (
       <div>
         <label className={labelCls}>
-          本薪（月）{method === "by_attendance_days" ? "（時薪留空時的加班費基準）" : method === "hourly" ? unused : ""}
+          {method === "by_attendance_days"
+            ? "本薪（月；勞健保自動投保的基數，也是時薪留空時的加班費基準）"
+            : `本薪（月）${method === "hourly" ? unused : ""}`}
         </label>
         <MoneyInput className={inputCls} value={baseSalary} onValueChange={(v) => setBaseSalary(v)} />
       </div>
@@ -418,6 +446,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       <div>
         <label className={labelCls}>{method === "hourly" ? "時薪（本俸＋加班費基準）" : "時薪（加班費基準；0／留空＝依本薪自動換算）"}</label>
         <MoneyInput allowDecimal className={inputCls} value={hourlyWage} onValueChange={(v) => setHourlyWage(v)} />
+        {hourlyNote && <p className="mt-1 text-xs text-amber-700" data-testid="residual-hourly-wage">{hourlyNote}</p>}
       </div>
     ),
     agreedHoursPerWeek: () => (
@@ -431,6 +460,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
           value={agreedHoursPerWeek}
           onChange={(e) => setAgreedHoursPerWeek(e.target.value)}
         />
+        {hoursNote && <p className="mt-1 text-xs text-amber-700" data-testid="residual-hours">{hoursNote}</p>}
       </div>
     ),
     laborGrade: () => (
@@ -485,7 +515,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     <Card>
       <h2 className="mb-4 text-sm font-medium text-gray-500">員工薪資保險資料</h2>
       <>
-        <form onSubmit={onSaveSalary} className="space-y-3">
+        {loadState === "error" && (
+          <div className="space-y-2" data-testid="salary-load-error">
+            <ErrorText>讀不到這位員工的薪資資料，不代表還沒設定；為避免蓋掉原本的資料，先不開放編輯。（{loadError}）</ErrorText>
+            <Button type="button" onClick={() => void loadEmployee(empId)}>重試</Button>
+          </div>
+        )}
+        <form onSubmit={onSaveSalary} className="space-y-3" hidden={loadState === "error"}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className={labelCls}>計薪方式</label>
@@ -515,7 +551,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
               aria-controls={advancedId}
               onClick={() => setAdvancedOpen((v) => !v)}
             >
-              進階：勞健保投保薪資、勞退月提繳（{advancedFilled > 0 ? `已填 ${advancedFilled} 項` : "都留空，系統自動計算"}）
+              進階：勞健保投保薪資、勞退月提繳（{advancedFilled > 0 ? `已填 ${advancedFilled} 項` : showBasisNote ? "都留空，但目前算不出投保薪資" : "都留空，系統自動計算"}）
               <span aria-hidden="true"> {advancedOpen ? "▾" : "▸"}</span>
             </button>
             <div id={advancedId} hidden={!advancedOpen}>
@@ -527,6 +563,11 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
               {pensionHint && <p className="mt-2 text-xs text-gray-500">{pensionHint} 雇主提撥與勞工自提都以此為基數。</p>}
             </div>
           </div>
+          {showBasisNote && (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="insured-basis-note">
+              {basisNote}
+            </p>
+          )}
           {(() => {
             const w = pensionWageInputCheck(pensionWage, allowanceSummary?.pension?.levels);
             const text = w.error ?? w.warning;
@@ -542,7 +583,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton type="submit" disabled={saving}>{saving ? "儲存中…" : "儲存薪資資料"}</PrimaryButton>
+            <PrimaryButton type="submit" disabled={saving || loadState !== "ready"}>{saving ? "儲存中…" : loadState === "loading" ? "讀取中…" : "儲存薪資資料"}</PrimaryButton>
             {salaryMsg && (
               <span
                 role={salaryMsg.startsWith("已儲存") ? "status" : "alert"}

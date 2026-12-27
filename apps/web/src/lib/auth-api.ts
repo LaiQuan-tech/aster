@@ -96,10 +96,10 @@ export interface BulkInviteResult {
  * CSV 批次建帳號＋寄邀請信。表頭 `name,email,empNo,deptName,employmentType,hireDate,role`
  * （只有 name／email 必填；BOM／CRLF／引號逗號都能吃）。
  */
-export function bulkInviteEmployees(csv: string, dryRun?: boolean) {
+export function bulkInviteEmployees(csv: string, opts: { dryRun?: boolean; singleCreate?: boolean } = {}) {
   return apiFetch<BulkInviteResult>("/employees/bulk-invite", {
     method: "POST",
-    body: JSON.stringify({ csv, dryRun }),
+    body: JSON.stringify({ csv, ...opts }),
   });
 }
 

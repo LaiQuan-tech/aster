@@ -34,7 +34,7 @@ import {
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
 import { employeeDetailHref } from "@/lib/employee-edit";
-import { convertedEmployee, draftFromOffer, offerToEmployeeHref } from "@/lib/offer-to-employee";
+import { convertedEmployee, draftFromOffer, isLikelyConverted, offerToEmployeeHref } from "@/lib/offer-to-employee";
 import { hasValue, joinPresent } from "@/lib/visible-columns";
 const REQ_STATUS_LABEL: Record<JobRequisition["status"], string> = {
   draft: "草稿",
@@ -329,17 +329,24 @@ export default function RecruitmentPage() {
     await load();
   }
 
-  /** 已接受的錄用單：還沒建員工 →「轉為員工」（到員工頁預填，人資確認才建立）；已建立 → 連到那位員工。 */
+  /** 已接受的錄用單：還沒建員工 →「轉為員工」（到員工頁預填，人資確認才建立）；Email 相同＝已建立 → 連到那位員工。 */
   function convertLink(offer: Offer) {
     const candidate = cands.find((item) => item.id === offer.candidate_id);
     if (!candidate) return null;
-    const existing = convertedEmployee(draftFromOffer(offer, candidate, null), employees);
+    const draft = draftFromOffer(offer, candidate, null);
+    const existing = convertedEmployee(draft, employees);
+    const likely = existing ? undefined : employees.find((e) => isLikelyConverted(draft, e));
     return existing ? (
       <Link href={employeeDetailHref(existing.id)} className="text-sm text-gray-500 hover:underline">已是員工</Link>
     ) : (
-      <Link href={offerToEmployeeHref(offer.id)} className="text-sm font-medium hover:underline" style={{ color: "var(--brand)" }}>
-        轉為員工
-      </Link>
+      <>
+        <Link href={offerToEmployeeHref(offer.id)} className="text-sm font-medium hover:underline" style={{ color: "var(--brand)" }}>
+          轉為員工
+        </Link>
+        {likely && (
+          <Link href={employeeDetailHref(likely.id)} className="text-sm text-amber-700 hover:underline">可能已建立，請確認</Link>
+        )}
+      </>
     );
   }
 

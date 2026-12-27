@@ -42,12 +42,12 @@ describe("mydata-fields", () => {
 
   it("性別由證號帶出；已存的值與自己改的不覆蓋", () => {
     const blank = mydataValuesFrom(null);
-    const a = withMydataChange(blank, blank, "idNumber", "A100000000");
+    const a = withMydataChange(blank, blank, "idNumber", "A100000001");
     expect(a.gender).toBe("男");
-    expect(withMydataChange(a, blank, "idNumber", "A200000000").gender).toBe("女");
+    expect(withMydataChange(a, blank, "idNumber", "A200000003").gender).toBe("女");
     const own = withMydataChange(a, blank, "gender", "其他");
-    expect(withMydataChange(own, blank, "idNumber", "A200000000").gender).toBe("其他");
+    expect(withMydataChange(own, blank, "idNumber", "A200000003").gender).toBe("其他");
     const saved = mydataValuesFrom(profile({ gender: "女" }));
-    expect(withMydataChange(saved, saved, "idNumber", "A100000000").gender).toBe("女");
+    expect(withMydataChange(saved, saved, "idNumber", "A100000001").gender).toBe("女");
   });
 });

@@ -172,3 +172,34 @@ export function advancedFilledCount(form: SalaryFormState): number {
     return positive(form[f]);
   }).length;
 }
+
+/**
+ * 投保薪資留空＝自動，但基數（時薪制＝時薪×約定每週工時，其他＝本薪）沒填就算不出來，計薪時投保薪資是 0。
+ * 規則同 packages/rules 的 insuredBaseFor。算得出來、或兩項都自己填了＝null。只提示，不擋存檔。
+ */
+export function insuredBasisNote(form: SalaryFormState): string | null {
+  const blank = [...(form.laborGrade.trim() === "" ? ["勞"] : []), ...(form.healthGrade.trim() === "" ? ["健"] : [])];
+  if (blank.length === 0) return null;
+  const hourly = form.method === "hourly";
+  if (hourly ? positive(form.hourlyWage) && positive(form.agreedHoursPerWeek) : positive(form.baseSalary)) return null;
+  const missing = hourly ? "時薪與約定每週工時" : "本薪（月）";
+  return `${missing}沒填，算不出投保薪資，${blank.join("")}保會是 0。請補上${missing}，或在「進階」自己填投保薪資。`;
+}
+
+/** 非時薪制卻留著「約定每週工時」：假別額度照樣會看它（packages/rules 的 partTimeFactor，未滿 40 小時按比例）。 */
+export function residualHoursNote(form: SalaryFormState): string | null {
+  if (form.method === "hourly" || !positive(form.agreedHoursPerWeek)) return null;
+  return (num(form.agreedHoursPerWeek) ?? 0) < 40
+    ? `假別額度仍會按 ${form.agreedHoursPerWeek.trim()}/40 小時的比例折算；全職請清空。`
+    : "未滿 40 小時才會按比例折算假別額度；全職請清空。";
+}
+
+/** 月薪制卻留著時薪：加班費與請假扣款會用這個時薪，不是由本薪換算。 */
+export function residualHourlyWageNote(form: SalaryFormState): string | null {
+  return form.method === "monthly" && positive(form.hourlyWage) ? "加班費與請假扣款會用這個時薪計算，不是由本薪換算；沒有另訂時薪請清空。" : null;
+}
+
+/** GET /salary/:id 失敗時：只有 404＝確定還沒設定過薪資（可用空白表單）；其他錯誤（斷線、500、權限）都是「沒讀到」。 */
+export function isSalaryNotSet(err: unknown): boolean {
+  return (err as { status?: unknown } | null | undefined)?.status === 404;
+}

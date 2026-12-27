@@ -45,7 +45,7 @@ import {
   type EditableEmployee,
   type EmployeeForm,
 } from "@/lib/employee-edit";
-import { BANKS, genderFromIdNumber, statusDateNote, withBankAutofill } from "@/lib/employee-autofill";
+import { bankMismatchNote, BANKS, genderFromIdNumber, statusDateNote, withBankAutofill } from "@/lib/employee-autofill";
 import { todayTaipei } from "@/lib/employee-status";
 import { describeEmployeeError } from "@/lib/employee-errors";
 import { personalChanges, personalFormFrom, type PersonalForm, type PersonalKey } from "@/lib/employee-personal";
@@ -85,6 +85,8 @@ const EmployeeLeavePanel = dynamic(
 );
 
 const JOB_HISTORY_FAILED = "但職務經歷「調部門」沒有記錄成功，請到 My Data 的「職務經歷」手動新增一筆。";
+
+const JOB_HISTORY_EXISTS = "職務經歷已有生效日相近的「調部門」紀錄，這次沒有另外新增；要另外記請到 My Data 的「職務經歷」新增";
 
 const UNSAVED_PROMPT = "這位員工的資料還沒儲存，確定要離開嗎？";
 
@@ -444,10 +446,12 @@ export default function EmployeeDetailPage() {
     setSaving(true);
     setSaveError(null);
     let historyFailed = false;
+    let historyExists = false;
     try {
       if (Object.keys(patch).length > 0) {
         const res = await updateEmployee(employee.id, deptChanged ? { ...patch, deptEffectiveDate: deptDate } : patch);
         historyFailed = res.jobHistory === "failed";
+        historyExists = res.jobHistory === "exists";
       }
     } catch (err) {
       setSaveError(describeEmployeeError(err, "更新失敗"));
@@ -469,11 +473,11 @@ export default function EmployeeDetailPage() {
       setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
     }
     if (personalError) {
-      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : ""}`);
+      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`);
     } else if (historyFailed) {
       setSaveError(`員工資料已儲存。${JOB_HISTORY_FAILED}`);
     } else {
-      toast.show("已儲存", "success");
+      toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : "已儲存", "success");
     }
     setSaving(false);
   }
@@ -502,6 +506,7 @@ export default function EmployeeDetailPage() {
 
   const readOnly = !canManage;
   const statusNote = statusDateNote(form);
+  const bankNote = bankMismatchNote(personal.bankCode, personal.bankName);
   const locked = readOnly || saving;
   const target = { id: employee.id, role: employee.role };
   const roleLocked = roleChangeLockedFor(viewer, target, policy);
@@ -620,7 +625,7 @@ export default function EmployeeDetailPage() {
               </select>
             </Row>
             {form.deptId !== (employee.dept_id ?? "") && (
-              <Row label="調部門生效日" htmlFor="emp-dept-date" hint="存檔會自動記一筆「調部門」職務經歷，不用再另外新增。">
+              <Row label="調部門生效日" htmlFor="emp-dept-date" hint="存檔會自動記一筆「調部門」職務經歷；近期已有生效日相近的同一筆就不重複記。">
                 <input id="emp-dept-date" type="date" className={inputCls} value={deptDate} onChange={(e) => setDeptDate(e.target.value)} />
               </Row>
             )}
@@ -780,6 +785,7 @@ export default function EmployeeDetailPage() {
                 onChange={(e) => setPersonalField("bankName", e.target.value)}
                 autoComplete="off"
               />
+              {bankNote && <p className="mt-1 text-xs text-amber-700" role="status" data-testid="bank-mismatch">{bankNote}</p>}
             </Row>
             <Row label="帳號" htmlFor="emp-bank-account">
               <input

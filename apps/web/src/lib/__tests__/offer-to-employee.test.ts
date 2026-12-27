@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, JobRequisition, Offer } from "../admin-api";
-import { convertedEmployee, draftFromOffer, employmentTypeFromRequisition, offerToEmployeeHref, sameNameEmployees } from "../offer-to-employee";
+import { convertedEmployee, draftFromOffer, employmentTypeFromRequisition, isLikelyConverted, offerToEmployeeHref, sameNameEmployees } from "../offer-to-employee";
 
 /** 全部是假值。 */
 const offer = { id: "o-1", candidate_id: "c-1", salary: "42000", start_date: "2026-08-01", status: "accepted", note: null } as Offer;
@@ -26,12 +26,16 @@ describe("offer-to-employee", () => {
     expect(employmentTypeFromRequisition("unknown")).toBe("regular");
   });
 
-  it("已轉過：Email 相同（不分大小寫）或姓名＋到職日相同", () => {
+  it("已轉過：只認 Email 相同（不分大小寫）；姓名＋到職日相同、Email 不同只警告", () => {
     const d = draftFromOffer(offer, candidate, requisition);
     expect(convertedEmployee(d, [emp("e1", "別人", "new@example.test", null)])?.id).toBe("e1");
-    expect(convertedEmployee(d, [emp("e2", "測試人選", "other@example.test", "2026-08-01")])?.id).toBe("e2");
+    const e2 = emp("e2", "測試人選", "other@example.test", "2026-08-01");
+    expect(convertedEmployee(d, [e2])).toBeNull();
+    expect(isLikelyConverted(d, e2)).toBe(true);
+    expect(isLikelyConverted(d, emp("e3", "測試人選", null, "2020-01-01"))).toBe(false);
+    expect(isLikelyConverted({ name: "", hireDate: "" }, emp("e5", "", null, null))).toBe(false);
     expect(convertedEmployee(d, [emp("e3", "測試人選", null, "2020-01-01"), emp("e4", "別人", null, "2026-08-01")])).toBeNull();
-    expect(convertedEmployee({ name: "", email: "", hireDate: "" }, [emp("e5", "", null, null)])).toBeNull();
+    expect(convertedEmployee({ email: "" }, [emp("e5", "", null, null)])).toBeNull();
   });
 
   it("只有同名 → 列出來提醒", () => {

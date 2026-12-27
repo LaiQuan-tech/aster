@@ -34,13 +34,26 @@ export function suggestEmpNo(empNos: ReadonlyArray<string | null | undefined>): 
   return best ? `${best.prefix}${String(best.max + 1).padStart(best.width, "0")}` : "";
 }
 
+/** 英文字母對應的兩位數＝索引＋10（內政部編碼順序）。 */
+const ID_LETTERS = "ABCDEFGHJKLMNPQRSTUVXYWZIO";
+const letterCode = (ch: string) => ID_LETTERS.indexOf(ch) + 10;
+
+/** 身分證／居留證檢查碼（10 碼、已轉大寫）。舊式居留證第 2 碼的英文取對應數字的個位數。 */
+function idChecksumOk(id: string): boolean {
+  const first = letterCode(id[0] as string);
+  const second = id[1] as string;
+  const digits = [/\d/.test(second) ? Number(second) : letterCode(second) % 10, ...[...id.slice(2)].map(Number)];
+  const sum = digits.reduce((acc, d, i) => acc + d * (i < 8 ? 8 - i : 1), Math.floor(first / 10) + (first % 10) * 9);
+  return sum % 10 === 0;
+}
+
 /**
  * 證號 → 性別。本國身分證與新式居留證：英文 1 碼＋9 碼數字，第 2 碼 1／8＝男、2／9＝女；
- * 舊式居留證：英文 2 碼＋8 碼數字，第 2 碼 A／C＝男、B／D＝女。其他（護照、格式不對）＝null，不猜。
+ * 舊式居留證：英文 2 碼＋8 碼數字，第 2 碼 A／C＝男、B／D＝女。其他（護照、格式不對、檢查碼不符＝可能打錯）＝null，不猜。
  */
 export function genderFromIdNumber(idNumber: string | null | undefined): "男" | "女" | null {
   const id = (idNumber ?? "").trim().toUpperCase();
-  if (!/^[A-Z](\d{9}|[A-D]\d{8})$/.test(id)) return null;
+  if (!/^[A-Z](\d{9}|[A-D]\d{8})$/.test(id) || !idChecksumOk(id)) return null;
   const second = id[1] as string;
   if ("18AC".includes(second)) return "男";
   if ("29BD".includes(second)) return "女";
@@ -95,6 +108,65 @@ export function bankNameOf(code: string): string | null {
   return BANKS.find(([k]) => k === c.slice(0, 3))?.[1] ?? null;
 }
 
+/** 常見簡稱；沒列的用正式名稱去掉「商業銀行」等字尾比對。 */
+const BANK_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "004": ["台灣銀行", "台銀"],
+  "005": ["土地銀行", "土銀"],
+  "006": ["合庫"],
+  "007": ["一銀"],
+  "008": ["華銀"],
+  "009": ["彰銀"],
+  "012": ["富邦", "北富銀"],
+  "013": ["國泰"],
+  "050": ["台灣企銀", "台企銀"],
+  "103": ["新光"],
+  "700": ["郵局"],
+  "805": ["遠銀"],
+  "822": ["中信"],
+  "824": ["LINEBANK"],
+};
+
+/** 行名比對用：全形轉半形、去空白與「股份有限公司」，臺＝台、滙＝匯，不分大小寫。 */
+function normBank(name: string): string {
+  return name.normalize("NFKC").replace(/\s+/g, "").replace(/股份有限公司/g, "").replace(/臺/g, "台").replace(/滙/g, "匯").toUpperCase();
+}
+
+/** 一家銀行可認得的寫法（正規化後）：正式名稱、去字尾的簡稱、常見別名。 */
+function bankKeys(code: string, name: string): string[] {
+  const full = normBank(name);
+  const core = full.replace(/\(.*?\)/g, "").replace(/(國際商業|商業儲蓄|商業)?銀行$/, "");
+  return [full, ...(code === "004" ? [] : [core]), ...(BANK_ALIASES[code] ?? [])];
+}
+
+/** 行名就是這個代碼的銀行（只有銀行名、沒有分行等其他字）；臺／台、簡稱視為相同。 */
+function isBankName(code: string, name: string): boolean {
+  const bank = BANKS.find(([k]) => k === code.trim().slice(0, 3));
+  if (!bank || bankNameOf(code) === null) return false;
+  const n = normBank(name);
+  return bankKeys(bank[0], bank[1]).some((k) => n === k || n === `${k}銀行` || n === `${k}商業銀行`);
+}
+
+/** 從行名認出是哪一家（可含分行名）：最先出現的，同位置取較長的寫法；認不出＝null。 */
+function bankCodeOfName(name: string): string | null {
+  const n = normBank(name);
+  let best: { code: string; at: number; len: number } | null = null;
+  for (const [code, full] of BANKS) {
+    for (const key of bankKeys(code, full)) {
+      const at = n.indexOf(key);
+      if (at < 0) continue;
+      if (!best || at < best.at || (at === best.at && key.length > best.len)) best = { code, at, len: key.length };
+    }
+  }
+  return best?.code ?? null;
+}
+
+/** 銀行代碼與行名對不起來時的提醒（只提示，不擋存檔）；代碼不認得、行名空白或相符＝null。 */
+export function bankMismatchNote(code: string, name: string): string | null {
+  const expected = bankNameOf(code);
+  if (expected === null || name.trim() === "" || bankCodeOfName(name) === code.trim().slice(0, 3)) return null;
+  return `代碼 ${code.trim()} 是「${expected}」，跟填的銀行名稱不同，請確認。`;
+}
+
 export interface BankFields {
   bankCode: string;
   bankName: string;
@@ -104,7 +176,7 @@ export interface BankFields {
 
 /**
  * 改「銀行代碼」或「帳號」後的整組欄位：
- *   • 銀行名稱空白、或還是上一個代碼帶出來的 → 換成新代碼的名稱；自己打的名稱不動。
+ *   • 銀行名稱空白、或就是上一個代碼那家銀行（臺／台、簡稱視為相同）→ 換成新代碼的名稱；另外打的（例如含分行）不動。
  *   • 戶名空白 → 帶員工姓名；自己填的不動。
  *   • 代碼與帳號都清空 → 自動帶的名稱與戶名（＝員工姓名且原本沒填）一起清掉，不留半套資料。
  */
@@ -115,7 +187,7 @@ export function withBankAutofill(
   savedHolder: string,
 ): BankFields {
   const next: BankFields = { ...current, ...change };
-  const wasAuto = current.bankName.trim() !== "" && current.bankName === bankNameOf(current.bankCode);
+  const wasAuto = isBankName(current.bankCode, current.bankName);
   if (change.bankCode !== undefined && change.bankCode.trim() !== current.bankCode.trim() && (current.bankName.trim() === "" || wasAuto)) {
     next.bankName = bankNameOf(change.bankCode) ?? "";
   }

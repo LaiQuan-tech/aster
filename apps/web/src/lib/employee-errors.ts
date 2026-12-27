@@ -25,3 +25,9 @@ export function describeEmployeeError(err: unknown, fallback: string): string {
   if (translated && translated !== probe) return translated;
   return raw || fallback;
 }
+
+/** 單筆邀請被略過的原因（bulk-invite 的 row.error，格式「代碼: 中文說明」）→ 給人看的中文。 */
+export function describeInviteRowError(rowError: string, fallback: string): string {
+  const m = /^(emp_no_taken|emp_no_already_bound|ambiguous_emp_no|ambiguous_name):\s*(.+)$/.exec(rowError);
+  return m?.[2] ?? describeEmployeeError(new Error(rowError), fallback);
+}

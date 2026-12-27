@@ -43,7 +43,7 @@ import {
 } from "@/lib/auth-api";
 import { employeeActionsFor } from "@/lib/employee-actions";
 import { employeeDetailHref } from "@/lib/employee-edit";
-import { describeEmployeeError } from "@/lib/employee-errors";
+import { describeEmployeeError, describeInviteRowError } from "@/lib/employee-errors";
 import {
   approveProfileChange,
   listProfileChangeRequests,
@@ -89,7 +89,7 @@ import { Disclosure, LinkButton } from "./_components/payroll-ui";
 import { suggestEmpNo } from "@/lib/employee-autofill";
 import { formatMoney } from "@/lib/money";
 import { mydataSaveBody, mydataValuesFrom, visibleMydataFields, withMydataChange, type MyDataValues } from "@/lib/mydata-fields";
-import { convertedEmployee, draftFromOffer, sameNameEmployees } from "@/lib/offer-to-employee";
+import { convertedEmployee, draftFromOffer, isLikelyConverted, sameNameEmployees } from "@/lib/offer-to-employee";
 import { hasValue } from "@/lib/visible-columns";
 
 const ROLES: { value: string; label: string }[] = [
@@ -553,7 +553,7 @@ export default function EmployeesPage() {
 
   const suggestedEmpNo = useMemo(() => suggestEmpNo(rows.map((row) => row.emp_no)), [rows]);
   const empNoValue = empNoEdited ? empNo : suggestedEmpNo;
-  const offerDuplicate = fromOffer ? convertedEmployee({ name, email, hireDate }, rows) : null;
+  const offerDuplicate = fromOffer ? convertedEmployee({ email }, rows) : null;
   const offerSameName = fromOffer && !offerDuplicate ? sameNameEmployees(name, rows) : [];
 
   async function openProfile(employeeId: string) {
@@ -610,10 +610,11 @@ export default function EmployeesPage() {
             hireDate: hireDate || undefined,
             role,
           }),
+          { singleCreate: true },
         );
         const row = res.rows[0];
         if (!row || row.action === "skipped") {
-          setFormError(row?.error ? describeError(new Error(row.error), "邀請失敗") : "邀請失敗");
+          setFormError(row?.error ? describeInviteRowError(row.error, "邀請失敗") : "邀請失敗");
           return;
         }
         actions.showLinkResult(name.trim(), {
@@ -842,7 +843,9 @@ export default function EmployeesPage() {
                 )}
                 {offerSameName.length > 0 && (
                   <p className="mt-1 text-amber-800">
-                    名冊裡已有同名員工，請先確認不是同一位：
+                    {offerSameName.some((e) => isLikelyConverted({ name, hireDate }, e))
+                      ? "名冊裡已有姓名與到職日都相同的員工（Email 不同），很可能已經建立過，請先確認："
+                      : "名冊裡已有同名員工，請先確認不是同一位："}
                     {offerSameName.map((e) => (
                       <Link key={e.id} href={employeeDetailHref(e.id)} className="mr-2 font-medium underline">{e.name}{e.emp_no ? `（${e.emp_no}）` : ""}</Link>
                     ))}
@@ -1247,6 +1250,9 @@ export default function EmployeesPage() {
                         onChange={(event) => setProfileValues((values) => withMydataChange(values, profileLoaded, field.key, event.target.value))}
                       />
                       {field.key === "gender" && !profileLoaded.gender && <p className="mt-1 text-xs text-gray-400">填證件號碼會自動帶出，可改</p>}
+                      {field.key === "nationality" && !(profileValues.nationality ?? "").trim() && (
+                        <p className="mt-1 text-xs text-gray-400">外籍請先填國籍才會出現第 2、3 組證件</p>
+                      )}
                     </div>
                   ))}
                   {profileTab === "contact" && (
@@ -1381,7 +1387,7 @@ export default function EmployeesPage() {
                     <p className="mb-2 text-xs text-gray-500">
                       這裡只記經歷，不會改員工目前的單位。直接到
                       <Link href={employeeDetailHref(profileEmpId)} className="mx-1 underline">員工資料</Link>
-                      改單位，系統會自動記這筆經歷，不用填兩次。
+                      改單位，系統會自動記這筆經歷（近期已有生效日相近的同一筆就不重複記），不用填兩次。
                     </p>
                   )}
                   {deptMismatch?.employeeId === profileEmpId && (
