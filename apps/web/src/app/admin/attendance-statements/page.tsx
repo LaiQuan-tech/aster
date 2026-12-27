@@ -332,7 +332,12 @@ export default function AttendanceStatementsPage() {
           <label className="flex items-center gap-1.5 pb-2 text-sm text-gray-600">
             <input type="checkbox" checked={onlyAnomaly} onChange={(e) => setOnlyAnomaly(e.target.checked)} />
             只看異常
-            {stats.hasError > 0 && <span className="font-medium text-red-700">（{stats.hasError} 張需處理）</span>}
+            {stats.anyAnomaly > 0 && (
+              <span>
+                （{stats.anyAnomaly} 張
+                {stats.hasError > 0 && <span className="font-medium text-red-700">，其中 {stats.hasError} 張需處理</span>}）
+              </span>
+            )}
           </label>
           <div className="flex flex-wrap gap-2 sm:ml-auto">
             <button

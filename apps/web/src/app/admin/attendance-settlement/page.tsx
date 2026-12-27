@@ -141,7 +141,11 @@ export default function AttendanceSettlementPage() {
     });
   }, [dataType, dayType, rows, settlementStatus, settlementStatusFilter]);
 
-  const anomalyCount = useMemo(() => filteredRows.filter((row) => hasRealAnomaly(row.anomaly)).length, [filteredRows]);
+  // 「只看異常 N 筆」＝點下去會看到的筆數：不套目前的資料類型（點了就會換成「異常」），其餘篩選照套。
+  const anomalyCount = useMemo(() => {
+    if (settlementStatusFilter !== "all" && settlementStatusFilter !== settlementStatus) return 0;
+    return rows.filter((row) => (!dayType || row.day_type === dayType) && hasRealAnomaly(row.anomaly)).length;
+  }, [dayType, rows, settlementStatus, settlementStatusFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -323,7 +327,7 @@ export default function AttendanceSettlementPage() {
               {transferredAt ? ` ${transferredAt}` : ""}
             </span>
           )}
-          {anomalyCount > 0 && dataType !== "anomaly" && (
+          {!loading && anomalyCount > 0 && dataType !== "anomaly" && (
             <button type="button" onClick={() => setDataType("anomaly")} className="text-sm font-medium text-orange-700 underline">
               只看異常 {anomalyCount} 筆
             </button>

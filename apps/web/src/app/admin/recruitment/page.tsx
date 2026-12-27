@@ -143,6 +143,7 @@ export default function RecruitmentPage() {
     return reqs.filter((req) => !reqFilterStatus || req.status === reqFilterStatus);
   }, [reqFilterStatus, reqs]);
 
+  const draftOfferCount = offers.filter((offer) => offer.status === "draft").length;
   const pendingReqCount = reqs.filter((req) => req.status === "pending_approval").length;
 
   const filteredCandidates = useMemo(() => {
@@ -633,7 +634,10 @@ export default function RecruitmentPage() {
       </CollapsibleCard>
 
       <Card>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">錄用申請單 / 錄用通知單查詢</h2>
+        <h2 className="mb-4 text-sm font-medium text-gray-500">
+          錄用申請單 / 錄用通知單查詢
+          {draftOfferCount > 0 && <span className="ml-2 text-orange-700">待審 {draftOfferCount} 件</span>}
+        </h2>
         {offers.length === 0 ? (
           <Empty>尚無錄用單</Empty>
         ) : (

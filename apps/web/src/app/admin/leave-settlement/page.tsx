@@ -48,8 +48,6 @@ const STATUS_FILTER_OPTIONS: { value: SettlementStatusFilter; label: string; cou
   { value: "all", label: "全部", count: (s) => s.totalCount },
 ];
 
-const emptySummary: SettlementSummary = { totalCount: 0, settledCount: 0, unsettledCount: 0, hoursByLeaveType: [] };
-
 function fmtDateRange(start: string, end: string): string {
   return start === end ? start : `${start} ~ ${end}`;
 }
@@ -64,7 +62,8 @@ export default function LeaveSettlementPage() {
   const [statusFilter, setStatusFilter] = useState<SettlementStatusFilter>("unsettled");
   const [departments, setDepartments] = useState<Department[]>([]);
 
-  const [summary, setSummary] = useState<SettlementSummary>(emptySummary);
+  // null＝還沒讀到或讀取失敗：下拉只顯示文字，不可顯示成 0。
+  const [summary, setSummary] = useState<SettlementSummary | null>(null);
   // 1 天 ＝ 幾小時（規則參數 payroll.dailyRegularHours，API 隨清單回；缺席用 8）：只用在顯示，hours 仍是小時。
   const [hoursPerDay, setHoursPerDay] = useState<number | undefined>(undefined);
   const [items, setItems] = useState<SettlementItem[]>([]);
@@ -90,6 +89,7 @@ export default function LeaveSettlementPage() {
       setSelected({});
       setError(null);
     } catch (err) {
+      setSummary(null);
       setError(friendlySettlementError(err, "載入失敗"));
     } finally {
       setLoading(false);
@@ -239,7 +239,7 @@ export default function LeaveSettlementPage() {
             >
               {STATUS_FILTER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}（{opt.count(summary)}）
+                  {summary && !loading ? `${opt.label}（${opt.count(summary)}）` : opt.label}
                 </option>
               ))}
             </select>
