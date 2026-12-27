@@ -16,6 +16,7 @@ import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { DAY_TYPE_LABEL, dayTypeLabel } from "@/lib/overtime-approval";
 const monthNow = currentMonthTaipei();
 
 type DataType = "all" | "worked" | "late" | "overtime" | "night" | "anomaly";
@@ -110,7 +111,6 @@ export default function AttendanceSettlementPage() {
   const [payrollMonth, setPayrollMonth] = useState(monthNow);
   const [from, setFrom] = useState(defaultRange.start);
   const [to, setTo] = useState(defaultRange.end);
-  const [cutoffDate, setCutoffDate] = useState(defaultRange.end);
   const [dataType, setDataType] = useState<DataType>("all");
   const [settlementStatus, setSettlementStatus] = useState<SettlementStatus>("unsettled");
   const [settlementStatusFilter, setSettlementStatusFilter] = useState<SettlementStatusFilter>("all");
@@ -169,14 +169,16 @@ export default function AttendanceSettlementPage() {
     void load();
   }, [load]);
 
-  function applySettings() {
-    const range = monthRange(payrollMonth);
-    const nextTo = cutoffDate || range.end;
+  /** 選月份就帶出整月起迄（仍可再改）；換了範圍，畫面上的結算狀態要重來。 */
+  function onMonthChange(month: string) {
+    if (!month) return;
+    const range = monthRange(month);
+    setPayrollMonth(month);
     setFrom(range.start);
-    setTo(nextTo);
+    setTo(range.end);
     setSettlementStatus("unsettled");
     setTransferredAt(null);
-    setMessage(`已套用設定：${payrollMonth}，截止日 ${nextTo}`);
+    setMessage(null);
   }
 
   async function onSettle(event: FormEvent) {
@@ -231,11 +233,11 @@ export default function AttendanceSettlementPage() {
     <>
       <Card>
         <form onSubmit={onSettle} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-8">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
             <div>
               <label className={labelCls}>薪資年月</label>
               <div className="flex gap-2">
-                <input type="month" className={inputCls} value={payrollMonth} onChange={(event) => setPayrollMonth(event.target.value)} />
+                <input type="month" className={inputCls} value={payrollMonth} onChange={(event) => onMonthChange(event.target.value)} />
               </div>
             </div>
             <div className="lg:col-span-2">
@@ -248,10 +250,6 @@ export default function AttendanceSettlementPage() {
                 emptyLabel="全部人員"
                 ariaLabel="工號 / 姓名"
               />
-            </div>
-            <div>
-              <label className={labelCls}>截止日</label>
-              <input type="date" className={inputCls} value={cutoffDate} onChange={(event) => setCutoffDate(event.target.value)} />
             </div>
             <div>
               <label className={labelCls}>結算日期（起）</label>
@@ -287,13 +285,15 @@ export default function AttendanceSettlementPage() {
             </div>
             <div>
               <label className={labelCls}>日別</label>
-              <input className={inputCls} value={dayType} onChange={(event) => setDayType(event.target.value)} placeholder="例：workday" />
+              <select className={inputCls} value={dayType} onChange={(event) => setDayType(event.target.value)}>
+                <option value="">全部</option>
+                {Object.entries(DAY_TYPE_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={applySettings} className="rounded-md border px-4 py-2 text-sm">
-              設定
-            </button>
             <PrimaryButton type="submit">執行結算</PrimaryButton>
             <button type="button" onClick={() => void load()} className="rounded-md border px-4 py-2 text-sm">
               搜尋
@@ -363,7 +363,7 @@ export default function AttendanceSettlementPage() {
                     <td className="py-2 pr-4">{minutes(row.late_minutes)}</td>
                     <td className="py-2 pr-4">{minutes(row.overtime_minutes)}</td>
                     <td className="py-2 pr-4">{minutes(row.night_minutes)}</td>
-                    <td className="py-2 pr-4">{row.day_type ?? "—"}</td>
+                    <td className="py-2 pr-4">{dayTypeLabel(row.day_type)}</td>
                     <td className="py-2">{hasRealAnomaly(row.anomaly) ? "有" : "—"}</td>
                   </tr>
                 ))}
