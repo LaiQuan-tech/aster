@@ -58,7 +58,7 @@ export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
 export const ACCOUNTANT_DEFAULT_SCOPE: AccountantNavScope = {
   sections: ["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"],
   tabs: {
-    finance: ["projects", "disbursements", "directory"],
+    finance: ["overview", "projects", "disbursements", "directory"],
     attendanceApprovals: ["statements"],
     peoplePayroll: ["employees", "expenses"],
     settings: ["optionLists"],

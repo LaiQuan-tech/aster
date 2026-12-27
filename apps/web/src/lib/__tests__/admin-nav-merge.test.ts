@@ -109,7 +109,8 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
       for (const modules of MODULES) {
         const before = beforeTabs(saved, modules);
         const roleNav = navOf(saved);
-        expect(visible(roleNav, modules)).toEqual(before.map((t) => t.href).sort());
+        // 2026-12-27 新增「老闆總覽」/admin/finance（會計預設可見）：凍結對照只排除這一頁，其餘仍須完全相同。
+        expect(visible(roleNav, modules).filter((h) => h !== "/admin/finance")).toEqual(before.map((t) => t.href).sort());
         // 直開只看 pathname：工作日誌與打卡紀錄同一頁，跟著打卡紀錄走（合併前就是這樣）。
         for (const { href } of ALL_BEFORE.filter((t) => t.key !== "worklog")) {
           const allowedBefore = href === "/admin/settings/ai-access" || before.some((t) => t.href === href);
@@ -181,5 +182,6 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
 it("HR／平台管理員：合併前的每一頁都還在，也沒有多", () => {
   const now = ADMIN_SECTIONS.flatMap((s) => tabsForSection(s.key, ALL_ON, { roleNav: null }).map((t) => t.href));
   const others = ["announce", "system"].flatMap((key) => tabsForSection(key as "announce" | "system", ALL_ON).map((t) => t.href));
-  expect([...now].sort()).toEqual([...ALL_BEFORE.map((t) => t.href), ...others].sort());
+  // 2026-12-27 新增老闆總覽一頁，明示列入；其餘不得多頁。
+  expect([...now].sort()).toEqual([...ALL_BEFORE.map((t) => t.href), ...others, "/admin/finance"].sort());
 });

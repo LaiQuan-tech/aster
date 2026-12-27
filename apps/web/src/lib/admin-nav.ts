@@ -159,7 +159,7 @@ export interface ResolvedAdminRoute {
  */
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "老闆數字與需要處理的事項" },
-  { key: "finance", label: "專案與財務", icon: "finance", href: "/admin/projects", desc: "專案、請款放款、獎金與名冊" },
+  { key: "finance", label: "專案與財務", icon: "finance", href: "/admin/finance", desc: "老闆總覽、專案、請款放款、獎金與名冊" },
   { key: "attendanceApprovals", label: "出勤與簽核", icon: "attendanceApprovals", href: "/admin/approvals", desc: "簽假單、打卡與出勤統計、假別餘額" },
   { key: "peoplePayroll", label: "人事與薪資", icon: "peoplePayroll", href: "/admin/employees", desc: "員工資料、每月發薪、報銷與部門" },
   { key: "announce", label: "公告與資訊", icon: "announce", href: "/admin/announcements", desc: "公告與公司資訊頁" },
@@ -176,6 +176,15 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
 export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> = {
   home: [],
   finance: [
+    {
+      // 2026-12-27 業主：「讓老闆一進來就可以知道，哪個專案的進度，以及有哪些錢要去
+      // 請款，哪些錢要付給廠商，跟公司團隊人員」＋會計申請、老闆在這裡確認放款。
+      key: "overview",
+      label: "老闆總覽",
+      href: "/admin/finance",
+      title: "老闆總覽",
+      desc: "專案進度、待請款、待付廠商與團隊，一頁看清；待審核放款在這裡核准或退回",
+    },
     {
       key: "projects",
       label: "專案",

@@ -1,0 +1,283 @@
+"use client";
+
+/**
+ * 老闆總覽（2026-12-27 業主）：一進「專案與財務」就看到每個專案進度、哪些錢要
+ * 請款、哪些錢要付廠商與團隊；核心是待審核放款——會計在專案明細/請款與放款
+ * 建單送簽，這裡老闆一鍵核准或退回（同一組簽核端點，申請人不能簽自己的單）。
+ * 數字彙總在 lib/finance-overview.ts，全部接既有 API。
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
+import { formatMoney3 as fmt } from "@/lib/money";
+import { buildFinanceOverview } from "@/lib/finance-overview";
+import { getReceivables, RECEIVABLE_STATE_LABELS, type ReceivableRow } from "@/lib/projects-ext-api";
+import { listProjects, statusLabel, type Project } from "@/lib/projects-api";
+import {
+  approveDisbursement,
+  getPayables,
+  getPendingDisbursementApprovals,
+  humanizeDisbursementError,
+  listDisbursements,
+  rejectDisbursement,
+  type Disbursement,
+  type Payable,
+  type PendingDisbursementApproval,
+} from "@/lib/disbursements-api";
+import { listBonusRuns, runGrandAmount, type BonusRun } from "@/lib/bonus-api";
+
+const SHOW = 8;
+
+function Tile({ label, amount, sub, href, tone }: { label: string; amount: string; sub: string; href: string; tone?: "red" | "amber" | "green" }) {
+  const color = tone === "red" ? "text-red-700" : tone === "amber" ? "text-amber-700" : tone === "green" ? "text-emerald-700" : "text-gray-900";
+  return (
+    <Link href={href} className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 hover:border-gray-300">
+      <div className="text-xs text-gray-500">{label}</div>
+      <div className={`text-lg font-bold leading-tight ${color}`}>{amount}</div>
+      <div className="text-xs text-gray-400">{sub}</div>
+    </Link>
+  );
+}
+
+function SectionTitle({ children, count, href, linkLabel }: { children: string; count: number; href: string; linkLabel: string }) {
+  return (
+    <div className="mb-2 flex items-center gap-2">
+      <h2 className="text-sm font-semibold text-gray-800">{children}</h2>
+      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">{count}</span>
+      <span className="grow" />
+      <Link href={href} className="text-xs hover:underline" style={{ color: "var(--brand)" }}>{linkLabel} →</Link>
+    </div>
+  );
+}
+
+export default function FinanceOverviewPage() {
+  const [receivables, setReceivables] = useState<ReceivableRow[]>([]);
+  const [payables, setPayables] = useState<Payable[]>([]);
+  const [acceptanceTracked, setAcceptanceTracked] = useState(false);
+  const [pending, setPending] = useState<PendingDisbursementApproval[]>([]);
+  const [approved, setApproved] = useState<Disbursement[]>([]);
+  const [bonusRuns, setBonusRuns] = useState<BonusRun[] | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [comment, setComment] = useState<Record<string, string>>({});
+  const [showAllProjects, setShowAllProjects] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [recv, pay, pend, appr, proj] = await Promise.all([
+        getReceivables("all"),
+        getPayables(),
+        getPendingDisbursementApprovals({ scope: "all" }).catch(() => getPendingDisbursementApprovals()),
+        listDisbursements({ status: "approved" }),
+        listProjects(),
+      ]);
+      setReceivables(recv.receivables);
+      setPayables(pay.payables);
+      setAcceptanceTracked(!!pay.acceptanceTracked);
+      setPending(pend.disbursements);
+      setApproved(appr.disbursements);
+      setProjects(proj.projects ?? []);
+      // 獎金批次只有 HR/老闆看得到；會計 403 → 整塊不顯示，不算錯誤。
+      setBonusRuns(await listBonusRuns().then((r) => r.runs).catch(() => null));
+      setError(null);
+    } catch (e) {
+      setError(humanizeDisbursementError(e, "載入失敗"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const ov = useMemo(
+    () => buildFinanceOverview({ receivables, payables, pendingApprovals: pending, approvedDisbursements: approved, bonusRuns, projects, acceptanceTracked }),
+    [receivables, payables, pending, approved, bonusRuns, projects, acceptanceTracked],
+  );
+  const t = ov.totals;
+  const teamRuns = (bonusRuns ?? []).filter((r) => r.status === "pending_approval" || r.status === "approved");
+  const vendorTop = useMemo(() => [...payables].sort((a, b) => b.netAmount - a.netAmount), [payables]);
+
+  async function decide(row: PendingDisbursementApproval, ok: boolean) {
+    const reason = (comment[row.id] ?? "").trim();
+    if (!ok && !reason) { setError("退回必須填原因，會計才知道要改什麼。"); return; }
+    if (ok && !window.confirm(`核准放款 ${fmt(row.amount)} 給「${row.payeeName}」？`)) return;
+    setBusyId(row.id); setError(null); setMsg(null);
+    try {
+      if (ok) {
+        const res = await approveDisbursement(row.id, reason || undefined);
+        setMsg(res.status === "approved" ? `${row.disbursementNo} 已核准，可以放款了。` : `${row.disbursementNo} 已送往第 ${res.currentStep} 關。`);
+      } else {
+        await rejectDisbursement(row.id, reason);
+        setMsg(`${row.disbursementNo} 已退回，會計會收到通知。`);
+      }
+      setComment((c) => ({ ...c, [row.id]: "" }));
+      await load();
+    } catch (e) {
+      setError(humanizeDisbursementError(e, ok ? "核准失敗" : "退回失敗"));
+    } finally { setBusyId(null); }
+  }
+
+  if (loading) return <Card><Empty>載入中…</Empty></Card>;
+
+  return (
+    <div className="space-y-4">
+      <ErrorText>{error}</ErrorText>
+      {msg && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{msg}</p>}
+
+      {/* 總額一眼看清 */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        <Tile label="待請款（還沒跟客戶請）" amount={fmt(t.unbilledAmount)} sub={`${t.unbilledCount} 期`} href="/admin/disbursements?view=receivables" tone={t.unbilledCount ? "amber" : undefined} />
+        <Tile label="已請款未收" amount={fmt(t.unreceivedAmount)} sub={t.overdueCount ? `${t.unreceivedCount} 期・逾期 ${t.overdueCount} 期 ${fmt(t.overdueAmount)}` : `${t.unreceivedCount} 期`} href="/admin/disbursements?view=receivables" tone={t.overdueCount ? "red" : undefined} />
+        <Tile label="待審核放款" amount={fmt(t.pendingApprovalAmount)} sub={`${t.pendingApprovalCount} 張${t.pendingMineCount ? `・輪到我 ${t.pendingMineCount} 張` : ""}`} href="/admin/disbursements/approvals" tone={t.pendingMineCount ? "amber" : undefined} />
+        <Tile label="已核准・可放款" amount={fmt(t.readyToPayAmount)} sub={`${t.readyToPayCount} 張`} href="/admin/disbursements" tone={t.readyToPayCount ? "green" : undefined} />
+        <Tile label="待付廠商" amount={fmt(t.payableAmount)} sub={`${t.payableCount} 期${t.payableUnacceptedCount ? `・未驗收 ${t.payableUnacceptedCount} 期` : ""}`} href="/admin/disbursements?view=payables" />
+        {t.teamPendingAmount != null && (
+          <Tile label="待付團隊獎金" amount={fmt(t.teamPendingAmount)} sub={`${t.teamPendingCount} 批`} href="/admin/bonus-sheet" />
+        )}
+      </div>
+
+      {/* 核心：待審核放款 */}
+      <Card>
+        <SectionTitle count={pending.length} href="/admin/disbursements/approvals" linkLabel="簽核清單">待審核放款（會計申請、老闆確認）</SectionTitle>
+        {pending.length === 0 ? <Empty>目前沒有待審核的放款申請</Empty> : (
+          <div className="divide-y">
+            {pending.map((d) => (
+              <div key={d.id} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-base font-bold text-gray-900">{fmt(d.amount)}</span>
+                  <span className="font-medium text-gray-800">{d.payeeName}</span>
+                  {d.allocationLabel && <span className="text-sm text-gray-500">{d.allocationLabel}</span>}
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${d.mine ? "bg-amber-50 text-amber-700" : "bg-gray-100 text-gray-500"}`}>
+                    {d.mine ? "輪到我審核" : `卡在第 ${d.currentStepOrder}/${d.totalSteps} 關${d.candidateNames.length ? `：${d.candidateNames.join("、")}` : ""}`}
+                  </span>
+                  <span className="grow" />
+                  <Link href={`/admin/disbursements/${d.id}`} className="text-xs hover:underline" style={{ color: "var(--brand)" }}>明細</Link>
+                </div>
+                <div className="mt-0.5 text-sm text-gray-500">
+                  {[d.purpose, d.note, `申請：${d.submittedByName ?? d.createdByName ?? "—"}`].filter(Boolean).join("・")}
+                </div>
+                {d.mine && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      className="min-w-[12rem] grow rounded border border-gray-300 px-2 py-1.5 text-sm"
+                      value={comment[d.id] ?? ""}
+                      onChange={(e) => setComment((c) => ({ ...c, [d.id]: e.target.value }))}
+                      placeholder="備註（核准選填、退回必填原因）"
+                      maxLength={250}
+                    />
+                    <PrimaryButton onClick={() => void decide(d, true)} disabled={busyId === d.id}>
+                      {busyId === d.id ? "處理中…" : "核准放款"}
+                    </PrimaryButton>
+                    <button type="button" onClick={() => void decide(d, false)} disabled={busyId === d.id}
+                      className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50">
+                      退回
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* 專案進度卡 */}
+      <Card>
+        <SectionTitle count={ov.projects.length} href="/admin/projects" linkLabel="專案列表">專案進度</SectionTitle>
+        {ov.projects.length === 0 ? <Empty>目前沒有專案</Empty> : (
+          <>
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {(showAllProjects ? ov.projects : ov.projects.slice(0, SHOW + 4)).map((p) => (
+                <Link key={p.projectId} href={`/admin/projects/${p.projectId}`} className="rounded-xl border border-gray-200 px-3 py-2.5 hover:border-gray-300">
+                  <div className="flex items-baseline gap-2">
+                    <span className="min-w-0 truncate font-medium text-gray-900">{p.name}</span>
+                    <span className="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">{statusLabel(p.status)}</span>
+                    {p.overdueCount > 0 && <span className="shrink-0 rounded-full bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">逾期 {p.overdueCount} 期</span>}
+                  </div>
+                  {p.receiptPct != null && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100">
+                      <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, p.receiptPct)}%` }} />
+                    </div>
+                  )}
+                  <div className="mt-1.5 text-xs leading-5 text-gray-500">
+                    收款 {p.receiptPct != null ? `${p.receiptPct}%` : "—"}（已收 {fmt(p.receivedTotal)}／應收 {fmt(p.receivableTotal)}）
+                    {p.unreceivedTotal > 0 && <>・未收 <b className="text-gray-800">{fmt(p.unreceivedTotal)}</b></>}
+                    {p.unbilledCount > 0 && <>・待請款 {p.unbilledCount} 期</>}
+                    {p.nextDueOn && <>・最近到期 {p.nextDueOn}</>}
+                    {p.payableCount > 0 && <><br />待付廠商 <b className="text-gray-800">{fmt(p.payableAmount)}</b>（{p.payableCount} 期）</>}
+                  </div>
+                </Link>
+              ))}
+            </div>
+            {ov.projects.length > SHOW + 4 && (
+              <button type="button" onClick={() => setShowAllProjects((v) => !v)} className="mt-2 text-xs hover:underline" style={{ color: "var(--brand)" }}>
+                {showAllProjects ? "收合" : `還有 ${ov.projects.length - (SHOW + 4)} 個專案，全部顯示`}
+              </button>
+            )}
+          </>
+        )}
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {/* 待請款＋未收 */}
+        <Card>
+          <SectionTitle count={ov.toBill.length + ov.toCollect.length} href="/admin/disbursements?view=receivables" linkLabel="應收催收">要跟客戶收的錢</SectionTitle>
+          {ov.toBill.length + ov.toCollect.length === 0 ? <Empty>沒有待請款或未收的期別</Empty> : (
+            <ul className="divide-y text-sm">
+              {[...ov.toCollect, ...ov.toBill].slice(0, SHOW).map((r) => (
+                <li key={r.billingId}>
+                  <Link href={`/admin/projects/${r.projectId}`} className="flex items-baseline gap-2 py-2 hover:underline">
+                    <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${r.state === "overdue" ? "bg-red-50 text-red-700" : r.state === "unbilled" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>
+                      {RECEIVABLE_STATE_LABELS[r.state]}{r.state === "overdue" && r.overdueDays ? ` ${r.overdueDays} 天` : ""}
+                    </span>
+                    <span className="min-w-0 grow truncate text-gray-700">{r.projectName} 第{r.installmentNo}期{r.clientName ? `・${r.clientName}` : ""}</span>
+                    {r.plannedOn && <span className="shrink-0 text-xs text-gray-400">{r.plannedOn}</span>}
+                    <b className={r.state === "overdue" ? "shrink-0 text-red-700" : "shrink-0 text-gray-900"}>{fmt(r.unreceived ?? r.amount)}</b>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {ov.toBill.length + ov.toCollect.length > SHOW && (
+            <p className="mt-1 text-xs text-gray-400">共 {ov.toBill.length + ov.toCollect.length} 期，上方顯示最急的 {SHOW} 期；全部在「應收催收」。</p>
+          )}
+        </Card>
+
+        {/* 待付廠商＋團隊 */}
+        <Card>
+          <SectionTitle count={payables.length + teamRuns.length} href="/admin/disbursements?view=payables" linkLabel="應付建單">要付出去的錢</SectionTitle>
+          {payables.length + teamRuns.length === 0 ? <Empty>目前沒有待付的廠商期款或團隊獎金</Empty> : (
+            <ul className="divide-y text-sm">
+              {teamRuns.map((r) => (
+                <li key={r.id}>
+                  <Link href="/admin/bonus-sheet" className="flex items-baseline gap-2 py-2 hover:underline">
+                    <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">團隊獎金</span>
+                    <span className="min-w-0 grow truncate text-gray-700">{r.label}（{r.totals.employeeCount} 人）{r.status === "pending_approval" ? "・待老闆核准" : "・已核准待發"}</span>
+                    <b className="shrink-0 text-gray-900">{fmt(runGrandAmount(r.totals))}</b>
+                  </Link>
+                </li>
+              ))}
+              {vendorTop.slice(0, SHOW).map((p) => (
+                <li key={p.subcontractPaymentId}>
+                  <Link href={`/admin/projects/${p.projectId}`} className="flex items-baseline gap-2 py-2 hover:underline">
+                    <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${acceptanceTracked && !p.acceptedOn ? "bg-orange-50 text-orange-700" : "bg-gray-100 text-gray-600"}`}>
+                      {acceptanceTracked && !p.acceptedOn ? "未驗收" : "廠商"}
+                    </span>
+                    <span className="min-w-0 grow truncate text-gray-700">{p.vendorName ?? "未指定廠商"}・{p.projectName} 第{p.installmentNo}期</span>
+                    <b className="shrink-0 text-gray-900">{fmt(p.netAmount)}</b>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {payables.length > SHOW && (
+            <p className="mt-1 text-xs text-gray-400">廠商共 {payables.length} 期，上方顯示金額最大的 {SHOW} 期；全部在「應付建單」。</p>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
