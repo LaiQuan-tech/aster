@@ -39,7 +39,7 @@ function LawTrackingContent() {
       {view === "payroll" && <PayrollLogicView />}
       {view === "updates" && (
         <>
-          {/* 公司設定檢查只放在這個入口；「設定 → 法規更新」頁不變。 */}
+          {/* 公司設定檢查的一行摘要，對照表在「設定 → 規則參數」；「設定 → 法規更新」頁不變。 */}
           <SettingCheckView />
           <LawWatchPanel readOnly />
         </>
