@@ -81,21 +81,6 @@ export function LeaveOverviewPanel({
 
   return (
     <Card>
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl bg-slate-50 p-4">
-          <p className="text-xs text-slate-500" title="只算 HR 實際給的額度，不含事假、婚假等法定額度">總給假（不含法定額度）</p>
-          <p className="mt-1 text-2xl font-semibold text-slate-900">{formatLeaveDuration(data?.totals.total ?? 0, perDay)}</p>
-        </div>
-        <div className="rounded-xl bg-red-50 p-4">
-          <p className="text-xs text-red-600">已使用</p>
-          <p className="mt-1 text-2xl font-semibold text-red-700">{formatLeaveDuration(data?.totals.used ?? 0, perDay)}</p>
-        </div>
-        <div className="rounded-xl bg-green-50 p-4">
-          <p className="text-xs text-green-600" title="只算 HR 實際給的額度，不含事假、婚假等法定額度">剩餘（不含法定額度）</p>
-          <p className="mt-1 text-2xl font-semibold text-green-700">{formatLeaveRemaining(data?.totals.remaining ?? 0, perDay)}</p>
-        </div>
-      </div>
-
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-medium text-gray-700">
