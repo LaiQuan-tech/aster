@@ -3,8 +3,8 @@
  *
  * 租戶設定 `features.formParameters.editableFields` 存的是**區塊 key**
  * （basic／contact／bank／education／certification／workHistory），不是欄位名——
- * key 的清單要與後台設定頁 `apps/web/src/app/admin/module-settings/page.tsx`
- * 的 `FIELD_OPTIONS` 一致（新增區塊兩邊一起改；2026-10 新增 bank）。本檔把區塊攤成
+ * key 的清單要與後台設定頁 `apps/web/src/lib/form-parameters.ts`
+ * 的 `EDITABLE_SECTION_OPTIONS` 一致（新增區塊兩邊一起改；2026-10 新增 bank）。本檔把區塊攤成
  * `employee_profiles` 的欄位清單，供 `PUT /employees/:empId/profile` 判斷
  * 「員工自己可不可以改這一欄」。
  *
@@ -22,7 +22,7 @@
  */
 import { readTenantFeatures } from "../lib/tenant-features.js"
 
-/** 設定頁 FIELD_OPTIONS 的 value（順序一致）。 */
+/** 設定頁 EDITABLE_SECTION_OPTIONS 的 value（順序一致）。 */
 export const PROFILE_SECTIONS = [
   "basic",
   "contact",

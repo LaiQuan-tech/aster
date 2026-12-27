@@ -59,6 +59,15 @@ export function toggleSection(
   return sectionEditable(section, requiresApproval, editableFields) ? current.filter((s) => s.trim() !== section) : [...current, section];
 }
 
+/**
+ * 切換「需要送審」要寫入的修改。關掉送審時一律先收回「匯款帳號」：送審期間列在清單裡只代表「可送審修改」，
+ * 不送審時同一個鍵卻代表員工可直接改薪轉帳號，所以要由人資看著畫面再親自點亮。
+ */
+export function reviewToggleEdits(on: boolean, editableFields: readonly string[] | undefined): { myDataRequiresApproval: boolean; editableFields?: string[] } {
+  if (on || !editableFields?.some((f) => f.trim() === "bank")) return { myDataRequiresApproval: on };
+  return { myDataRequiresApproval: on, editableFields: editableFields.filter((f) => f.trim() !== "bank") };
+}
+
 /** 只把改過的鍵疊到目前存的值上；附件上限不合法 → 丟出說明。 */
 export function mergeFormParameters(
   stored: FormParametersValue,

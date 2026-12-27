@@ -51,6 +51,7 @@ import {
   EDITABLE_SECTION_OPTIONS,
   formParametersOf,
   mergeFormParameters,
+  reviewToggleEdits,
   sectionEditable,
   sectionLocked,
   toggleSection,
@@ -1376,7 +1377,7 @@ export default function ModuleSettingsPage() {
               <input
                 type="checkbox"
                 checked={requiresApproval}
-                onChange={(event) => setFormEdits((prev) => ({ ...prev, myDataRequiresApproval: event.target.checked }))}
+                onChange={(event) => setFormEdits((prev) => ({ ...prev, ...reviewToggleEdits(event.target.checked, editableFields) }))}
               />
               員工修改個人資料需送審
             </label>

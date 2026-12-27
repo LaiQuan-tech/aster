@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EDITABLE_SECTION_OPTIONS, formParametersOf, mergeFormParameters, sectionEditable, sectionLocked, toggleSection } from "../form-parameters";
+import { EDITABLE_SECTION_OPTIONS, formParametersOf, mergeFormParameters, reviewToggleEdits, sectionEditable, sectionLocked, toggleSection } from "../form-parameters";
 
 const ALL = ["basic", "contact", "bank", "education"];
 const shown = (approval: boolean, list?: string[]) => ALL.filter((s) => sectionEditable(s, approval, list));
@@ -39,5 +39,21 @@ describe("沒作用的選項不列", () => {
     const visible = EDITABLE_SECTION_OPTIONS.map((o) => o.value);
     expect(visible).toEqual(["basic", "contact", "bank"]);
     expect(toggleSection("contact", true, ["basic", "contact", "education", "workHistory"], visible)).toEqual(["basic", "education", "workHistory"]);
+  });
+});
+
+describe("關掉送審時收回匯款帳號", () => {
+  it("送審期間點別的區塊把 bank 帶進清單，關掉送審後員工不能直接改薪轉帳號", () => {
+    const visible = EDITABLE_SECTION_OPTIONS.map((o) => o.value);
+    const list = toggleSection("basic", true, undefined, visible);
+    expect(list).toContain("bank");
+    const edits = reviewToggleEdits(false, list);
+    expect(sectionEditable("bank", false, edits.editableFields)).toBe(false);
+    expect(edits.editableFields).toEqual(["contact"]);
+  });
+  it("沒有 bank 或打開送審時不動清單", () => {
+    expect(reviewToggleEdits(false, ["basic"])).toEqual({ myDataRequiresApproval: false });
+    expect(reviewToggleEdits(false, undefined)).toEqual({ myDataRequiresApproval: false });
+    expect(reviewToggleEdits(true, ["bank"])).toEqual({ myDataRequiresApproval: true });
   });
 });

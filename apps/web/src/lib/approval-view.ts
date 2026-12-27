@@ -447,9 +447,12 @@ export function csvMatrix(
   return [[...CSV_HEADER], ...body];
 }
 
+/** 員工自填的文字若以 = + - @ 等開頭，Excel 會當公式執行 → 前面補 `'`；純數字（含負數）不補，才能加總。 */
+const csvSafe = (cell: string) => (/^[=+\-@\t\r]/.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? `'${cell}` : cell);
+
 /** 矩陣 → CSV 文字：每格雙引號包起（內部 `"` 變 `""`）、逗號分隔、`\n` 換列，開頭帶 BOM 讓 Excel 認 UTF-8。 */
 export function csvText(matrix: readonly (readonly string[])[]): string {
-  const lines = matrix.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","));
+  const lines = matrix.map((row) => row.map((cell) => `"${csvSafe(cell).replaceAll('"', '""')}"`).join(","));
   return `\uFEFF${lines.join("\n")}`;
 }
 

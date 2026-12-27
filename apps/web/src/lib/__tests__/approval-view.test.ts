@@ -499,6 +499,11 @@ describe("csvMatrix／csvText", () => {
     expect(cells[11]).toBe("簽核中");
   });
 
+  it("csvText：員工自填文字開頭是 = + - @ 時不可被 Excel 當公式；數字照舊", () => {
+    const text = csvText([["=HYPERLINK(1)", "+1", "@SUM(A1)", "-x", "-5", "3.5", "正常"]]);
+    expect(text).toBe(`\uFEFF"'=HYPERLINK(1)","'+1","'@SUM(A1)","'-x","-5","3.5","正常"`);
+  });
+
   it("csvText：BOM 開頭、每格雙引號、內部引號加倍、換列用 \\n；檔名 approvals-YYYY-MM-DD.csv", () => {
     const text = csvText([
       ["a", "b"],
