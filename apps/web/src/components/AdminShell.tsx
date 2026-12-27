@@ -71,7 +71,7 @@ import { CompanyScopeBadge, CompanySwitcher } from "@/components/CompanySwitcher
 import { isCompanyScopedPath, startCompanyScope, useCompanyScope, waitsForCompanyScope } from "@/lib/company-scope";
 
 /** 後台使用說明書（靜態站，aster-admin-guide 專案）。 */
-const ADMIN_GUIDE_URL = "https://aster-admin-guide.vercel.app"
+const ADMIN_GUIDE_URL = "https://aster-guide-sigma.vercel.app"
 
 const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
