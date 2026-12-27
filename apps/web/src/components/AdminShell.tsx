@@ -764,7 +764,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
             )}
           </header>
 
-          <div className={`w-full px-4 py-4 md:py-5 lg:px-6 ${resolved.narrow ? "max-w-4xl" : ""}`}>
+          <div className={`w-full px-4 py-4 md:py-5 lg:px-6 ${resolved.narrow ? "mx-auto max-w-4xl" : ""}`}>
             {!pathAllowed ? (
               <main className="py-12 text-center" aria-labelledby="admin-off-limits-title">
                 <h1 id="admin-off-limits-title" className="text-xl font-bold text-gray-900">

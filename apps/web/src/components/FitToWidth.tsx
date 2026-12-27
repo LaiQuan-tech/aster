@@ -160,7 +160,9 @@ export function FitToWidth({
     <div className={className}>
       <FitModeBar mode={mode} onChange={setMode} result={result} className="mb-2" />
       <div ref={outerRef} className="overflow-x-auto pb-2">
-        <div ref={innerRef} className="fit-zoom-inner" style={{ width: "max-content", zoom: result.zoom === 1 ? undefined : result.zoom }}>
+        {/* minWidth 100%：內容比容器窄時也要填滿容器（子表 w-full 才撐得開），右側不留空白；
+            內容較寬時 max-content 勝出，照舊縮放／捲動。 */}
+        <div ref={innerRef} className="fit-zoom-inner" style={{ width: "max-content", minWidth: "100%", zoom: result.zoom === 1 ? undefined : result.zoom }}>
           {children}
         </div>
       </div>

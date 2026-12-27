@@ -41,9 +41,10 @@ import {
 import {
   MASKED,
   SHOW_HIDDEN_STORAGE_KEY,
-  excelWidthToPx,
   isTextSelected,
   frozenRegisterColumnCount,
+  registerColumnWidthsPx,
+  registerFrozenLeftPx,
   registerRowCells,
   visibleRegisterColumns,
 } from "@/lib/project-register";
@@ -74,6 +75,26 @@ export default function AdminProjectsPage() {
       // 讀不到就用預設（隱藏）。
     }
   }, []);
+  // 總表外框的實際寬度：容器比欄寬加總寬時把多餘寬度分給各欄填滿（lib/project-register.ts
+  // 的 registerColumnWidthsPx），右側不留空白。0＝還沒量到，先用欄寬加總畫，量到再撐開。
+  const [tableBox, setTableBox] = useState<HTMLDivElement | null>(null);
+  const [tableBoxWidth, setTableBoxWidth] = useState(0);
+  useEffect(() => {
+    if (!tableBox) return;
+    const measure = () => {
+      // clientWidth 不含邊框與直向捲軸，正好是表格能用的寬；量不到（測試環境）就維持原值。
+      const w = Math.floor(tableBox.clientWidth);
+      if (Number.isFinite(w) && w > 0) setTableBoxWidth((prev) => (prev === w ? prev : w));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(tableBox);
+    // 表格也一起觀察：資料列增減讓直向捲軸出現／消失時，外框尺寸沒變、可用寬卻差一個捲軸寬，
+    // 只看外框量不到；表格高度變了就重量（寬度沒變時 measure 不會觸發重畫，不會迴圈）。
+    if (tableBox.firstElementChild) observer.observe(tableBox.firstElementChild);
+    return () => observer.disconnect();
+  }, [tableBox]);
   // 專案申請單整張可收放（業主 2026-10-07）：預設收起，點標題列展開、再點一下收起。
   // 收起只是 hidden，不卸載，填到一半的內容會保留。
   const [formOpen, setFormOpen] = useState(false);
@@ -251,13 +272,15 @@ export default function AdminProjectsPage() {
   }
 
   const columns = visibleRegisterColumns(registerDisciplines, showHiddenColumns);
-  // 凍結欄（原檔 A:E，畫面已移除項次＝專案單號…工程名稱）的 left 位移：前面各欄寬的累加。
+  // 每欄實際寬：最小寬＝原檔欄寬換算，容器更寬時多餘寬度分給工程名稱／備註／客戶等欄填滿容器；
+  // 容器較窄維持最小寬、橫向捲動。凍結欄（專案單號…工程名稱）的 left 位移用同一組寬度累加，
+  // 跟實際欄寬同源，撐開後也不會錯位。
+  const columnWidths = registerColumnWidthsPx(columns, tableBoxWidth);
+  const registerTableWidth = columnWidths.reduce((sum, w) => sum + w, 0);
   const frozenCount = frozenRegisterColumnCount(columns);
-  const frozenLeft = columns.slice(0, frozenCount).reduce<number[]>((acc, c, i) => {
-    acc.push(i === 0 ? 0 : acc[i - 1] + excelWidthToPx(columns[i - 1].width));
-    return acc;
-  }, []);
-  const registerTableWidth = columns.reduce((sum, c) => sum + excelWidthToPx(c.width), 0);
+  const frozenLeft = registerFrozenLeftPx(columnWidths, frozenCount);
+  // 表格比容器寬才真的要往右捲（還沒量到容器寬時先照舊提示，量到夠寬就收起）。
+  const registerOverflows = registerTableWidth > tableBoxWidth;
 
   function toggleHiddenColumns(next: boolean) {
     setShowHiddenColumns(next);
@@ -468,7 +491,7 @@ export default function AdminProjectsPage() {
                   })).filter((e) => e.value > 0)
             }
           >
-            <span className="text-gray-400">欄位往右捲還有更多 →</span>
+            {registerOverflows ? <span className="text-gray-400">欄位往右捲還有更多 →</span> : null}
           </ListCount>
         )}
         {/* 上面的申請單卡只有財務看得到：其他人的錯誤顯示在這裡。 */}
@@ -482,15 +505,16 @@ export default function AdminProjectsPage() {
         ) : (
           /* 欄位＝「專案申請單總表」Excel（A:P＋科別）；凍結 A:E 與表頭，同原檔凍結窗格 F5。
              縱向也在這個框裡捲，表頭才黏得住（overflow-x 會讓 sticky top 失效於整頁捲動）。 */
-          <div className="max-h-[75vh] overflow-auto rounded-lg border border-gray-300 bg-white">
+          <div ref={setTableBox} className="max-h-[75vh] overflow-auto rounded-lg border border-gray-300 bg-white">
             <table
               aria-label="所有專案"
-              // table-fixed＋總寬＝各欄寬加總：凍結欄的 left 位移才會跟實際欄寬對得上。
+              // table-fixed＋總寬恆等於各欄實際寬加總（容器寬時已把多餘寬度分進各欄）：
+              // 瀏覽器沒有多餘寬度可自行攤，凍結欄的 left 位移才會跟實際欄寬對得上。
               className="table-fixed border-separate border-spacing-0 text-[13px] leading-[1.4] text-gray-900"
               style={{ width: registerTableWidth }}
             >
               <colgroup>
-                {columns.map((c) => <col key={c.header} style={{ width: excelWidthToPx(c.width) }} />)}
+                {columns.map((c, i) => <col key={c.header} style={{ width: columnWidths[i] }} />)}
               </colgroup>
               <thead>
                 <tr>
