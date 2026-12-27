@@ -6,6 +6,7 @@ import { Button, Card, Empty, ErrorText, inputCls, labelCls } from "@/components
 import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { ListCount, ListCountFooter } from "@/components/ListCount";
 import { fmtCount, type HomePeriod, type Load } from "@/lib/boss-dashboard";
 import { appliedFilters } from "@/lib/filter-panel";
 import { fmtMoney, MONTH_OPTIONS, yearOptions } from "@/lib/group-overview";
@@ -216,6 +217,9 @@ export function CashflowView({
             </p>
           ) : null}
 
+          <div className="mt-3">
+            <ListCount total={rows.length} shown={shown.length} />
+          </div>
           {rows.length === 0 ? (
             <div className="mt-6">
               <Empty>{hasCashflowFilter(filters) ? "沒有符合條件的款項" : `${periodText}沒有款項`}</Empty>
@@ -307,6 +311,7 @@ export function CashflowView({
                   </Button>
                 </div>
               ) : null}
+              <ListCountFooter total={rows.length} shown={shown.length} />
             </>
           )}
         </div>

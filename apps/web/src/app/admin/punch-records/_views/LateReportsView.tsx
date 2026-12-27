@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import { fmtDateWithWeekday, fmtHm } from "@/lib/ess-format";
 import { getLateReports, type LateDecisionFilter, type LateReport } from "@/lib/late-reports-api";
@@ -148,7 +149,7 @@ export function LateReportsView({ staff }: { staff: ReadonlySet<string> | null }
         ) : rows.length === 0 ? (
           <Empty>這個條件下沒有遲到說明</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -183,7 +184,7 @@ export function LateReportsView({ staff }: { staff: ReadonlySet<string> | null }
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

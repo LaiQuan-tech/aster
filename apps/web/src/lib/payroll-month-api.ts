@@ -75,8 +75,8 @@ export type RosterFilter = "all" | "blocked" | "ready" | "reminders";
 
 export const ROSTER_FILTER_LABEL: Record<RosterFilter, string> = {
   all: "全部",
-  blocked: "未就緒",
-  ready: "已就緒",
+  blocked: "待處理",
+  ready: "已完成",
   reminders: "有提醒",
 };
 
@@ -90,6 +90,12 @@ export function filterRoster(rows: readonly PeriodEmployeeRow[], filter: RosterF
     if (!kw) return true;
     return `${r.empNo ?? ""} ${r.employeeName}`.toLowerCase().includes(kw);
   });
+}
+
+/** 管理員先看要處理的人：未就緒 → 有提醒 → 已就緒；同組維持原順序（穩定排序）。 */
+export function sortRosterForAdmin(rows: readonly PeriodEmployeeRow[]): PeriodEmployeeRow[] {
+  const rank = (r: PeriodEmployeeRow) => (!r.ready ? 0 : r.reminders.length > 0 || r.salaryGap ? 1 : 2);
+  return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
 export function rosterCounts(rows: readonly PeriodEmployeeRow[]): Record<RosterFilter, number> {

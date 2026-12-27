@@ -71,7 +71,8 @@ const expectedOr = (needle: string) => SEARCH_COLS.map((col) => `${col}.ilike.%$
 /** 退回舊欄位集（0076 沒套）時的 or()：少了 sub_category。 */
 const expectedOrLegacy = (needle: string) => SEARCH_COLS.filter((col) => col !== "sub_category").map((col) => `${col}.ilike.%${needle}%`).join(",")
 
-const vendorChains = () => sb.chains.filter((chain) => chain.table === "vendors")
+// 2026-12-27 多筆窗口合併會多打一段 select("id, contacts")，不是搜尋查詢，排除。
+const vendorChains = () => sb.chains.filter((chain) => chain.table === "vendors" && !chain.calls.some((c) => c.method === "select" && ["id, contacts", "contacts", "sort_order"].includes(c.args[0] as string)))
 const argsOf = (chain: { calls: Array<{ method: string; args: unknown[] }> }, method: string) =>
   chain.calls.filter((call) => call.method === method).map((call) => call.args)
 

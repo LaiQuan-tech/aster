@@ -24,7 +24,7 @@ import { Button, Card, ErrorText, Input, Segmented } from "@/components/admin-ui
 import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import { finalizePayslip, getEmployees, getPayslips, runPayroll, type Employee } from "@/lib/admin-api";
 import { sendPayslip, sendPayslipsBatch } from "@/lib/cash-payouts-api";
-import { companyStaffIds, useCompanyScope } from "@/lib/company-scope";
+import { companyStaffIds, useCompanyScope, setCompanyScope } from "@/lib/company-scope";
 import { CompanyHiddenNote, WholeGroupNote } from "@/components/CompanySwitcher";
 import { getMeCached } from "@/lib/ess-state";
 import { payrollGateText } from "@/lib/payroll-gate";
@@ -33,16 +33,15 @@ import {
   filterRoster,
   getPeriodEmployees,
   getRunCheck,
-  lateCell,
   lockBlockersOf,
   payslipCell,
-  requestsCell,
   rosterCounts,
   rosterLabel,
-  settlementCell,
+  sortRosterForAdmin,
   sheetCell,
   stepViews,
   type Cell,
+  type PeriodEmployeeRow,
   type PeriodEmployeesResponse,
   type RosterFilter,
   type RunCheck,
@@ -95,6 +94,40 @@ function CellView({ cell }: { cell: Cell }) {
     <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${TONE_CLASS[cell.tone]}`}>
       <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASS[cell.tone]}`} aria-hidden />
       {cell.text}
+    </span>
+  );
+}
+
+
+type Badge = { text: string; tone: "bad" | "warn" | "ok" };
+const BADGE_CLASS: Record<Badge["tone"], string> = {
+  bad: "bg-red-50 text-red-700 ring-red-200",
+  warn: "bg-amber-50 text-amber-700 ring-amber-200",
+  ok: "bg-green-50 text-green-700 ring-green-200",
+};
+
+/** 員工列狀態徽章：只列要處理的事，明細點開面板看。 */
+function rowBadges(r: PeriodEmployeeRow): Badge[] {
+  const out: Badge[] = [];
+  if (r.salaryGap) out.push({ text: "沒薪資設定", tone: "bad" });
+  if (r.sheet && !r.sheet.ready) out.push({ text: `月表${sheetCell(r).text}`, tone: "bad" });
+  if (r.unsettledLeaves > 0) out.push({ text: `假單 ${r.unsettledLeaves} 未核銷`, tone: "bad" });
+  if (r.submittedExpenses.count > 0) out.push({ text: `報銷 ${r.submittedExpenses.count} 未月結`, tone: "bad" });
+  if (r.payslip.stale.length > 0) out.push({ text: "薪資單需重算", tone: "bad" });
+  if (r.pendingRequests.total > 0) out.push({ text: `待簽 ${r.pendingRequests.total}`, tone: "warn" });
+  if (r.undecidedLateReports > 0) out.push({ text: `遲到 ${r.undecidedLateReports} 未決定`, tone: "warn" });
+  if (out.length === 0) out.push({ text: r.ready ? "✓ 已完成" : "待處理", tone: r.ready ? "ok" : "warn" });
+  return out;
+}
+
+function Badges({ row }: { row: PeriodEmployeeRow }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {rowBadges(row).map((b) => (
+        <span key={b.text} className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${BADGE_CLASS[b.tone]}`}>
+          {b.text}
+        </span>
+      ))}
     </span>
   );
 }
@@ -218,8 +251,9 @@ export default function PayrollMonthPage() {
     const assigned = new Set(employees.filter((e) => e.company_id).map((e) => e.id));
     return rows.filter((r) => !assigned.has(r.employeeId)).length;
   }, [employees, rows]);
-  const visible = useMemo(() => filterRoster(companyRows, filter, deferredKeyword), [companyRows, filter, deferredKeyword]);
+  const visible = useMemo(() => sortRosterForAdmin(filterRoster(companyRows, filter, deferredKeyword)), [companyRows, filter, deferredKeyword]);
   const counts = useMemo(() => rosterCounts(companyRows), [companyRows]);
+  const groupCounts = useMemo(() => rosterCounts(rows), [rows]);
   const steps = useMemo(() => stepViews(rows, data?.status ?? null), [rows, data]);
   const blockers = useMemo(() => (data ? lockBlockersOf(rows) : null), [data, rows]);
   const groupTotals = useMemo(() => payslipTotalsOf(payslips), [payslips]);
@@ -349,6 +383,43 @@ export default function PayrollMonthPage() {
     }
   }
 
+
+  /* ------------------------------------------------------ 待處理總覽 --- */
+  const attentionTotal = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const salaryGapCount = rows.filter((r) => r.salaryGap).length;
+  const unsentCount = payslips.filter((x) => x.status === "finalized" && !x.sent_at).length;
+  const hardGroups = groups.filter((g) => g.key !== "review");
+  const hardTotal = hardGroups.reduce((sum, g) => sum + g.items.length, 0);
+
+  function scrollToId(id: string) {
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  function showBlocked() {
+    setFilter("blocked");
+    scrollToId("payroll-roster-card");
+  }
+
+  /** 卡住的人在別家公司時，先切回全集團才看得到。 */
+  function showBlockedInGroup() {
+    if (counts.blocked < groupCounts.blocked) setCompanyScope(null);
+    showBlocked();
+  }
+
+  /** 下一步：依目前狀態只給一個主要動作，管理員不用自己判斷先做哪件。 */
+  const nextStep: { label: string; hint: string; run: () => void; disabled?: boolean } = locked
+    ? { label: "已鎖定", hint: `${period} 已完成發薪`, run: () => scrollToId("payroll-lock-card") }
+    : hardTotal > 0
+      ? { label: `先處理 ${hardTotal} 項異常`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: () => scrollToId("payroll-attention-card") }
+      : payslips.length === 0
+        ? { label: "執行薪資", hint: "還沒有薪資單", run: () => void runAll(), disabled: busy || !urlReady }
+        : groupTotals.draft > 0
+          ? { label: `核對後全部定案（${groupTotals.draft}）`, hint: "草稿定案後才能寄送與鎖定", run: () => void finalizeAll(), disabled: busy }
+          : groupCounts.blocked > 0
+            ? { label: `處理 ${groupCounts.blocked} 位待處理員工`, hint: "全部完成才能鎖定", run: showBlockedInGroup }
+            : unsentCount > 0
+              ? { label: `寄送薪資條（${unsentCount}）`, hint: "已定案、尚未寄出", run: () => void sendBatch(), disabled: busy }
+              : { label: "完成發薪並鎖定", hint: "全部就緒", run: () => scrollToId("payroll-lock-card") };
+
   const finalizeOne = useCallback(async (id: string) => {
     setBusy(true);
     try {
@@ -383,6 +454,7 @@ export default function PayrollMonthPage() {
       {error && <ErrorText>{error}</ErrorText>}
 
       <Card>
+        {/* 頂列：月份＋鎖定狀態＋下一步（主要動作只給一個）＋其他動作 */}
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-xs font-medium text-gray-500">
             發薪月份
@@ -400,26 +472,40 @@ export default function PayrollMonthPage() {
               data-testid="payroll-period"
             />
           </label>
-          <Button onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
-            執行薪資（全部）
-          </Button>
-          <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
-            全部定案（{groupTotals.draft}）
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => void sendBatch()}
-            disabled={busy || groupTotals.finalized === 0}
-            title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
+          <span
+            className={`mb-1 rounded-full px-2.5 py-1 text-xs font-semibold ${locked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}
+            data-testid="payroll-lock-badge"
           >
-            批次寄送 Email（{groupTotals.finalized}）
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
-          >
-            匯出工資清冊 CSV
-          </Button>
+            {locked ? "🔒 已鎖定" : "未鎖定"}
+          </span>
+          <div className="mb-0.5 min-w-0">
+            <Button onClick={nextStep.run} disabled={nextStep.disabled} data-testid="payroll-next-step">
+              下一步：{nextStep.label}
+            </Button>
+            <p className="mt-1 max-w-md truncate text-xs text-gray-400" title={nextStep.hint}>{nextStep.hint}</p>
+          </div>
+          <div className="mb-0.5 flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
+              執行薪資（全部）
+            </Button>
+            <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
+              全部定案（{groupTotals.draft}）
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => void sendBatch()}
+              disabled={busy || groupTotals.finalized === 0}
+              title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
+            >
+              批次寄送 Email（{groupTotals.finalized}）
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
+            >
+              匯出 CSV
+            </Button>
+          </div>
         </div>
         <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
         {runMsg && (
@@ -428,52 +514,100 @@ export default function PayrollMonthPage() {
           </p>
         )}
         {sendMsg && <p className="mt-2 break-words text-sm text-gray-600">{sendMsg}</p>}
-        {locked && <p className="mt-2 text-sm text-green-700">{period} 已完成發薪並鎖定；要改請由老闆或老闆指定的人在下方重新開放。</p>}
 
-        <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="payroll-steps">
+        {/* 待處理總覽：數字一眼看清，點數字直達處理處（一步） */}
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="payroll-overview">
+          {[
+            {
+              label: "待處理員工",
+              value: counts.blocked,
+              sub: `共 ${companyRows.length} 人 · 已完成 ${counts.ready}`,
+              alert: counts.blocked > 0,
+              onClick: showBlocked,
+            },
+            {
+              label: "異常提醒",
+              value: attentionTotal,
+              sub: hardTotal > 0 ? `須處理 ${hardTotal} 項` : attentionTotal > 0 ? "僅提醒" : "無異常",
+              alert: hardTotal > 0,
+              onClick: () => scrollToId("payroll-attention-card"),
+            },
+            {
+              label: "沒薪資設定",
+              value: salaryGapCount,
+              sub: salaryGapCount > 0 ? "點此查看名單" : "全員已設定",
+              alert: salaryGapCount > 0,
+              onClick: () => scrollToId("payroll-attention-card"),
+            },
+            {
+              label: "薪資單",
+              value: totals.draft,
+              sub: `草稿待定案 · 已定案 ${totals.finalized} · 未寄 ${companySlips.filter((x) => x.status === "finalized" && !x.sent_at).length}`,
+              alert: totals.draft > 0,
+              onClick: () => scrollToId("payroll-roster-card"),
+            },
+            {
+              label: "鎖定",
+              value: locked ? "已鎖定" : (blockers?.length ?? 0),
+              sub: locked ? "本月已完成" : (blockers?.length ?? 0) > 0 ? "人卡住，不能鎖" : "可以鎖定",
+              alert: !locked && (blockers?.length ?? 0) > 0,
+              onClick: () => scrollToId("payroll-lock-card"),
+            },
+          ].map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={t.onClick}
+              className={`rounded-xl border p-3 text-left transition hover:shadow-sm ${t.alert ? "border-red-200 bg-red-50/60" : "border-gray-100 bg-slate-50"}`}
+            >
+              <p className="text-xs font-medium text-gray-500">{t.label}</p>
+              <p className={`mt-0.5 text-2xl font-bold tabular-nums ${t.alert ? "text-red-700" : "text-gray-900"}`}>{loading && !data ? "…" : t.value}</p>
+              <p className="mt-0.5 truncate text-xs text-gray-400" title={t.sub}>{t.sub}</p>
+            </button>
+          ))}
+        </div>
+
+        {/* 步驟進度：一行小徽章，不佔版面 */}
+        <ol className="mt-3 flex flex-wrap gap-1.5" data-testid="payroll-steps">
           {steps.map((s) => (
             <li
               key={s.key}
-              className={`min-w-0 rounded-xl border px-3 py-2 ${s.done ? "border-green-200 bg-green-50/60" : "border-gray-200 bg-white"}`}
+              className={`rounded-full px-2.5 py-1 text-xs tabular-nums ${s.done ? "bg-green-50 font-medium text-green-700" : "bg-gray-50 text-gray-500"}`}
             >
-              <p className={`text-xs font-medium ${s.done ? "text-green-700" : "text-gray-500"}`}>
-                {"①②③④⑤"[s.no - 1]} {s.label}
-              </p>
-              <p className={`mt-0.5 text-sm font-semibold tabular-nums ${s.done ? "text-green-800" : "text-gray-900"}`}>{loading && !data ? "…" : s.progress}</p>
+              {"①②③④⑤"[s.no - 1]} {s.label} {loading && !data ? "…" : s.progress}
             </li>
           ))}
         </ol>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
-          <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">應發合計</p>
-            <p className="mt-1 text-lg font-semibold text-slate-900">{money(totals.gross)}</p>
-          </div>
-          <div className="rounded-xl bg-rose-50 p-3">
-            <p className="text-xs text-rose-600">應扣合計</p>
-            <p className="mt-1 text-lg font-semibold text-rose-700">{money(totals.deductions)}</p>
-          </div>
-          <div className="rounded-xl bg-emerald-50 p-3">
-            <p className="text-xs text-emerald-600">實發合計</p>
-            <p className="mt-1 text-lg font-semibold text-emerald-700">{money(totals.net)}</p>
-          </div>
-          <div className="rounded-xl bg-violet-50 p-3" title="公司負擔，不從員工實發扣除">
-            <p className="text-xs text-violet-700">雇主勞退提撥合計</p>
-            <p className="mt-1 text-lg font-semibold text-violet-800">{money(totals.employerPension)}</p>
-          </div>
-          <div className="col-span-2 rounded-xl bg-slate-100 p-3 md:col-span-1" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）">
-            <p className="text-xs text-slate-600">人事成本合計</p>
-            <p className="mt-1 text-lg font-semibold text-slate-900">{money(Math.round(totals.laborCost * 100) / 100)}</p>
-          </div>
+        {/* 金額合計：一行，實發最醒目 */}
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t border-gray-100 pt-3 text-sm" data-testid="payroll-totals">
+          <span>
+            <span className="text-xs text-gray-400">實發合計 </span>
+            <span className="text-lg font-bold tabular-nums text-emerald-700">{money(totals.net)}</span>
+          </span>
+          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應發 </span>{money(totals.gross)}</span>
+          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應扣 </span>{money(totals.deductions)}</span>
+          <span className="tabular-nums text-gray-500" title="公司負擔，不從員工實發扣除"><span className="text-xs text-gray-400">雇主勞退 </span>{money(totals.employerPension)}</span>
+          <span className="tabular-nums text-gray-500" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）"><span className="text-xs text-gray-400">人事成本 </span>{money(Math.round(totals.laborCost * 100) / 100)}</span>
         </div>
       </Card>
 
       {!(error && data?.period !== period) && (
+        <div id="payroll-attention-card" className="scroll-mt-4">
         <PayrollAttentionCard groups={groups} notes={notes} loading={!current} errors={attentionErrors} nameOf={empName} onPick={pickFromAttention} />
+        </div>
       )}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <div id="payroll-roster-card" className="min-w-0 scroll-mt-4">
         <Card>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-gray-900">員工</h2>
+            <span className="text-xs tabular-nums text-gray-400">
+              共 {companyRows.length} 人{counts.blocked > 0 ? ` · 待處理 ${counts.blocked}` : " · 全部完成"}
+            </span>
+            <span className="text-xs text-gray-300">待處理排前面，點人看明細</span>
+          </div>
           <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="搜尋工號或姓名" className="sm:w-56" aria-label="搜尋員工" />
             <Segmented
@@ -484,6 +618,7 @@ export default function PayrollMonthPage() {
               onChange={setFilter}
               options={(Object.keys(ROSTER_FILTER_LABEL) as RosterFilter[]).map((k) => ({ value: k, label: `${ROSTER_FILTER_LABEL[k]} ${counts[k]}` }))}
             />
+            <span role="status" className="text-xs tabular-nums text-gray-400">顯示 {visible.length} 人</span>
           </div>
 
           <CompanyHiddenNote className="mb-3">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
@@ -504,15 +639,9 @@ export default function PayrollMonthPage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate font-medium text-gray-900">{rosterLabel(r)}</span>
-                        <span className={`shrink-0 text-xs font-medium ${r.ready ? "text-green-700" : "text-red-700"}`}>{r.ready ? "✓ 已就緒" : "● 未就緒"}</span>
+                        <span className="shrink-0 text-xs tabular-nums"><CellView cell={payslipCell(r)} /></span>
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                        <span>月表 <CellView cell={sheetCell(r)} /></span>
-                        <span>薪資單 <CellView cell={payslipCell(r)} /></span>
-                        {r.pendingRequests.total > 0 && <span>待簽 <CellView cell={requestsCell(r)} /></span>}
-                        {r.undecidedLateReports > 0 && <span>遲到 <CellView cell={lateCell(r)} /></span>}
-                        {(r.unsettledLeaves > 0 || r.submittedExpenses.count > 0) && <CellView cell={settlementCell(r)} />}
-                      </div>
+                      <div className="mt-1.5"><Badges row={r} /></div>
                     </button>
                   </li>
                 ))}
@@ -523,11 +652,8 @@ export default function PayrollMonthPage() {
                   <thead>
                     <tr className="border-b border-gray-200 text-xs text-gray-500">
                       <th className="py-2 pr-3">員工</th>
-                      <th className="py-2 pr-3">待簽申請</th>
-                      <th className="py-2 pr-3">出勤月表</th>
-                      <th className="py-2 pr-3">遲到說明</th>
-                      <th className="py-2 pr-3">核銷／報銷</th>
-                      <th className="py-2">薪資單（實發）</th>
+                      <th className="py-2 pr-3">狀態</th>
+                      <th className="py-2 text-right">薪資單（實發）</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -538,19 +664,13 @@ export default function PayrollMonthPage() {
                         className={`cursor-pointer border-b border-gray-50 hover:bg-gray-50 ${selectedId === r.employeeId ? "bg-gray-50" : ""}`}
                         data-testid={`payroll-roster-row-${r.employeeId}`}
                       >
-                        <td className="py-2 pr-3">
-                          <button type="button" className="flex items-center gap-2 text-left font-medium text-gray-900 hover:underline">
-                            <span className={r.ready ? "text-green-600" : "text-red-600"} aria-label={r.ready ? "已就緒" : "未就緒"}>
-                              {r.ready ? "✓" : "●"}
-                            </span>
-                            <span className="whitespace-nowrap">{rosterLabel(r)}</span>
+                        <td className="py-2.5 pr-3">
+                          <button type="button" className="whitespace-nowrap text-left font-medium text-gray-900 hover:underline">
+                            {rosterLabel(r)}
                           </button>
                         </td>
-                        <td className="py-2 pr-3"><CellView cell={requestsCell(r)} /></td>
-                        <td className="py-2 pr-3"><CellView cell={sheetCell(r)} /></td>
-                        <td className="py-2 pr-3"><CellView cell={lateCell(r)} /></td>
-                        <td className="py-2 pr-3"><CellView cell={settlementCell(r)} /></td>
-                        <td className="py-2"><CellView cell={payslipCell(r)} /></td>
+                        <td className="py-2.5 pr-3"><Badges row={r} /></td>
+                        <td className="py-2.5 text-right tabular-nums"><CellView cell={payslipCell(r)} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -559,6 +679,7 @@ export default function PayrollMonthPage() {
             </>
           )}
         </Card>
+        </div>
 
         <div id="payroll-employee-panel" className="min-w-0 scroll-mt-4 lg:sticky lg:top-4 lg:self-start">
           <Card>
@@ -584,7 +705,9 @@ export default function PayrollMonthPage() {
 
       {/* 月結與發薪鎖定：全部就緒才能鎖；卡住的人點名字跳過去。重新開放與權限照舊；最近 12 個月收合。 */}
       <WholeGroupNote>完成發薪並鎖定會處理全集團所有人，不只目前這家公司。</WholeGroupNote>
+      <div id="payroll-lock-card" className="scroll-mt-4">
       <PeriodLockCard key={lockKey} period={period} blockers={blockers} onPickEmployee={pick} onChanged={afterChange} />
+      </div>
 
       {/* 前期更正：#payroll-adjustments 是重新開放對話框裡「前往前期更正」的錨點。 */}
       <PayrollAdjustmentsCard employees={employees} refreshKey={refreshKey} focus={adjFocus} />

@@ -6,6 +6,7 @@
  * 狀態與資料抓取在 _group-overview-section.tsx；金額格式、圖表座標等純邏輯在 lib/group-overview.ts（有單元測試）。
  */
 import { Fragment, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { Card, Empty, Pill } from "@/components/admin-ui";
 import type {
@@ -120,7 +121,7 @@ export function StatCards({
 function QualityList({ title, rows, showEffective }: { title: string; rows: GroupQualityRow[]; showEffective: boolean }) {
   if (rows.length === 0) return null;
   return (
-    <div className="mt-2 overflow-x-auto">
+    <StickyTableScroll className="mt-2">
       <p className="mb-1 text-xs font-medium text-amber-900">{title}（金額前 {rows.length} 筆）</p>
       <table className="w-full whitespace-nowrap text-xs">
         <thead>
@@ -149,7 +150,7 @@ function QualityList({ title, rows, showEffective }: { title: string; rows: Grou
           ))}
         </tbody>
       </table>
-    </div>
+    </StickyTableScroll>
   );
 }
 
@@ -166,7 +167,7 @@ export function DataQualityNotice({ quality, year }: { quality: GroupDataQuality
         ))}
       </ul>
       <details className="mt-2">
-        <summary className="cursor-pointer text-xs text-amber-800 hover:text-amber-950">看是哪幾筆</summary>
+        <summary className="cursor-pointer text-xs text-amber-800 hover:text-amber-950">看是哪幾筆（沒有入帳日 {quality.undatedReceived.sample.length} 筆、實收高於應收 {quality.receivedOverEffective.sample.length} 筆）</summary>
         <QualityList title="沒有入帳日" rows={quality.undatedReceived.sample} showEffective={false} />
         <QualityList title="實收高於應收（未稅）" rows={quality.receivedOverEffective.sample} showEffective />
       </details>
@@ -304,8 +305,8 @@ export function CompanyTable({
   const showUnassigned = (group.unassignedHeadcount ?? 0) > 0 || (group.unassignedPayrollCost ?? 0) !== 0;
   const payrollTitle = payroll?.hasData === false ? NO_PAYROLL_TEXT : undefined;
   return (
-    <Card title="各公司" action={<span className="text-xs text-gray-400">點一列看收入（專案）與支出（廠商）</span>}>
-      <div className="overflow-x-auto">
+    <Card title={`各公司（${companies.length} 家）`} action={<span className="text-xs text-gray-400">點一列看收入（專案）與支出（廠商）</span>}>
+      <StickyTableScroll>
         <table className="w-full text-sm">
           <caption className="sr-only">
             各公司入帳收入、已開票（參考）、放款支出、專案毛利、扣人事成本後、毛利率、在職人數與人事成本；每家公司的數字含關係企業往來；{PAYROLL_BASIS_NOTE}
@@ -417,7 +418,7 @@ export function CompanyTable({
             </tr>
           </tfoot>
         </table>
-      </div>
+      </StickyTableScroll>
     </Card>
   );
 }
@@ -576,7 +577,7 @@ export function TrendCard({
 
       <details className="mt-3">
         <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-900">逐月數字（表格）</summary>
-        <div className="mt-2 overflow-x-auto">
+        <StickyTableScroll className="mt-2">
           <table className="w-full whitespace-nowrap text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-gray-500">
@@ -608,7 +609,7 @@ export function TrendCard({
               </tr>
             </tfoot>
           </table>
-        </div>
+        </StickyTableScroll>
       </details>
     </Card>
   );

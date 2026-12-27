@@ -164,6 +164,7 @@ export function useOnCompanyChange(callback: (companyId: string | null) => void)
 
 /** 會依公司切換篩選的頁（只有列表頁本身，內頁不算）。頁首在這些頁標出目前是哪家公司；其他頁不標，免得誤會有篩選。 */
 const SCOPED_PATHS = new Set([
+  "/admin/finance",
   "/admin/projects",
   "/admin/cashflow",
   "/admin/disbursements",

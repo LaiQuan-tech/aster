@@ -11,6 +11,8 @@ import {
   assertCanAssignRole,
   assertCanChangeRole,
   assertCanManageCredentials,
+  assertNotLastAdmin,
+  wouldRemoveLastAdmin,
   bossChanged,
   canAssignRole,
   canChangeBoss,
@@ -256,5 +258,33 @@ describe("canChangeRoleOf／assertCanChangeRole — 變更受保護帳號的角�
     await expect(assertCanChangeRole(TENANT_ID, hr, { id: HR, role: "hr_admin" }, "employee")).resolves.toBeUndefined()
     await expect(assertCanChangeRole(TENANT_ID, null, { id: EMP, role: "employee" }, "manager")).resolves.toBeUndefined()
     await expect(assertCanChangeRole(TENANT_ID, null, { id: HR2, role: "hr_admin" }, "employee")).rejects.toBeInstanceOf(PrivilegeError)
+  })
+})
+
+describe("最後一位管理員防呆", () => {
+  it("wouldRemoveLastAdmin：唯一在職管理員降級/停用才擋；還有別人、非管理員、已停用不擋", () => {
+    expect(wouldRemoveLastAdmin({ targetRole: "hr_admin", activeAdminCount: 1, newRole: "employee" })).toBe(true)
+    expect(wouldRemoveLastAdmin({ targetRole: "platform_admin", activeAdminCount: 1, newStatus: "inactive" })).toBe(true)
+    expect(wouldRemoveLastAdmin({ targetRole: "hr_admin", activeAdminCount: 2, newRole: "employee" })).toBe(false)
+    expect(wouldRemoveLastAdmin({ targetRole: "hr_admin", activeAdminCount: 1, newRole: "platform_admin" })).toBe(false)
+    expect(wouldRemoveLastAdmin({ targetRole: "accountant", activeAdminCount: 1, newRole: "employee" })).toBe(false)
+    expect(wouldRemoveLastAdmin({ targetRole: "hr_admin", targetStatus: "inactive", activeAdminCount: 1, newRole: "employee" })).toBe(false)
+  })
+
+  it("assertNotLastAdmin：查租戶在職管理員數，唯一一位降級丟 409 last_admin", async () => {
+    fake.reset()
+    fake.db.employees = [
+      { id: HR, tenant_id: TENANT_ID, role: "hr_admin", status: "active" },
+      { id: EMP, tenant_id: TENANT_ID, role: "employee", status: "active" },
+      { id: HR2, tenant_id: TENANT_ID, role: "hr_admin", status: "inactive" },
+    ]
+    const err = await assertNotLastAdmin(TENANT_ID, { id: HR, role: "hr_admin", status: "active" }, { newRole: "employee" }).catch((e) => e)
+    expect(isPrivilegeError(err)).toBe(true)
+    expect(err.httpStatus).toBe(409)
+    expect(err.toBody().error).toBe("last_admin")
+    fake.db.employees.push({ id: PA, tenant_id: TENANT_ID, role: "platform_admin", status: "active" })
+    await expect(
+      assertNotLastAdmin(TENANT_ID, { id: HR, role: "hr_admin", status: "active" }, { newRole: "employee" }),
+    ).resolves.toBeUndefined()
   })
 })

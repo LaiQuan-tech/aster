@@ -221,7 +221,7 @@ export function EmployeeMonthPanel({
         <div className="min-w-0">
           <p className="truncate text-base font-semibold text-gray-900">{rosterLabel(row)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            {row.ready ? <Pill tone="green">已就緒</Pill> : <Pill tone="red">未就緒</Pill>}
+            {row.ready ? <Pill tone="green">已完成</Pill> : <Pill tone="red">待處理</Pill>}
             {!row.employedInPeriod && <Pill tone="gray">本月非在職</Pill>}
             {row.blockers.map((k) => (
               <Pill key={k} tone="red">

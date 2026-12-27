@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   sortClientsByRegion,
-  CLIENT_EXCEL_COLUMNS, VENDOR_EXCEL_COLUMNS, VENDOR_ROSTER_KIND_LABELS,
+  CLIENT_EXCEL_COLUMNS, VENDOR_EXCEL_COLUMNS, VENDOR_LIST_COLUMNS, VENDOR_ROSTER_KIND_LABELS,
   clientCellText, countVendorsByKind, filterVendorsByKind, parseSeqInput, vendorCategoryLabel, vendorCellText, vendorRosterKind,
 } from "../roster-columns";
 import { NEW_ROSTER_ID, clientFormFrom, clientFormToInput, emptyClientForm, emptyVendorForm, rosterDetailHref, rosterFormDirty, vendorFormFrom, vendorFormToInput } from "../roster-forms";
@@ -13,7 +13,7 @@ import type { Vendor } from "../company-api";
  * 表頭清單直接寫死在這裡當規格：Excel 改版時這個測試會提醒要一起改。
  * ⚠️ 資料都是明顯的假值（repo 是公開的）。
  */
-const EXCEL_VENDOR_HEADERS = ["簡稱", "序", "類別", "細目", "編號", "公司名稱", "TEL", "FAX", "承辦窗口", "Mobil", "E-mail", "公司地址", "統編", "付款方式", "備註", "網址"];
+const EXCEL_VENDOR_HEADERS = ["簡稱", "類別", "細目", "編號", "公司名稱", "TEL", "FAX", "承辦窗口", "Mobil", "E-mail", "公司地址", "統編", "付款方式", "備註", "網址"];
 const EXCEL_CLIENT_HEADERS = ["區域", "簡稱", "編號", "公司名稱", "TEL", "FAX", "承辦窗口", "Mobil", "e-mail", "公司地址", "統編", "收款方式", "備註"];
 
 const vendor = (over: Partial<Vendor> = {}): Vendor => ({
@@ -33,8 +33,12 @@ const client = (over: Partial<Client> = {}): Client => ({
 });
 
 describe("列表欄位對齊 Excel", () => {
-  it("廠商：16 欄，順序與欄名＝供應商資料／技師資料／送審相關單位的表頭", () => {
+  it("廠商：15 欄（2026-12-27 業主拿掉「序」顯示，改拖曳排序），順序與欄名＝供應商資料／技師資料／送審相關單位的表頭", () => {
     expect(VENDOR_EXCEL_COLUMNS.map((c) => c.header)).toEqual(EXCEL_VENDOR_HEADERS);
+  });
+
+  it("廠商列表只留簡要欄（2026-12-27 業主：明細進內頁看）", () => {
+    expect(VENDOR_LIST_COLUMNS.map((c) => c.header)).toEqual(["簡稱", "類別", "細目", "公司名稱", "承辦窗口"]);
   });
 
   it("客戶：14 欄，順序與欄名＝客戶資料的表頭", () => {
@@ -45,7 +49,7 @@ describe("列表欄位對齊 Excel", () => {
     const v = vendor();
     const cells = Object.fromEntries(VENDOR_EXCEL_COLUMNS.map((c) => [c.header, vendorCellText(v, c.key)]));
     expect(cells).toEqual({
-      簡稱: "測試甲", 序: "3", 類別: "空調", 細目: "測試技師細目", 編號: "X01", 公司名稱: "測試廠商甲有限公司",
+      簡稱: "測試甲", 類別: "空調", 細目: "測試技師細目", 編號: "X01", 公司名稱: "測試廠商甲有限公司",
       TEL: "(00)0000-0000", FAX: "(00)0000-0001", 承辦窗口: "測試窗口_甲 / 測試窗口_乙", Mobil: "測試 0900-000-000",
       "E-mail": "a@example.test", 公司地址: "測試市測試路 1 號", 統編: "00000000", 付款方式: "月結", 備註: "測試備註", 網址: "https://example.test",
     });

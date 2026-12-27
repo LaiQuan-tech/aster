@@ -16,7 +16,7 @@ export default function JobsPage() {
 
   return (
     <div className="space-y-4">
-      <Card>
+      <Card title={`內部職缺（${jobs.length} 個）`}>
         {error && <InlineError className="mb-3">{error}</InlineError>}
         <ul className="divide-y divide-gray-100">
           {jobs.map((j) => (

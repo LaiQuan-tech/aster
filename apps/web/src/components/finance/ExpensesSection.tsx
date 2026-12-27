@@ -8,6 +8,7 @@
  * 期別由合併頁頂部的月份選擇決定。逐筆退件在合併頁的明細面板。
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import {
   Card,
@@ -364,7 +365,7 @@ function ClaimList({
       {claims.length === 0 ? (
         <Empty>本期沒有單據。</Empty>
       ) : (
-        <div className="overflow-x-auto">
+        <StickyTableScroll>
           <table className="w-full min-w-[760px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -494,7 +495,7 @@ function ClaimList({
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTableScroll>
       )}
     </Card>
   );
@@ -577,7 +578,7 @@ function CategoryManager({
         {categories.length === 0 ? (
           <Empty>尚未建立任何類別。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -622,7 +623,7 @@ function CategoryManager({
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

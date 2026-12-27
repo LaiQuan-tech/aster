@@ -3,6 +3,7 @@
 /** 三節獎金區塊（原 /admin/festival-bonuses 整頁，2026-11-09 併入「費用與給付」；功能不變）。 */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { apiDownload } from "@/lib/api-client";
@@ -235,7 +236,7 @@ export function FestivalSection({
             {year} {FESTIVAL_LABEL[festival]} 還沒有資料——填好上面的基準金額後按「產生」。
           </Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -263,7 +264,7 @@ export function FestivalSection({
                 </tr>
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

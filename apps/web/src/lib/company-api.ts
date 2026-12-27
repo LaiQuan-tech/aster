@@ -55,6 +55,8 @@ export function putMailbox(
 /* ------------------------------------------------------------- 廠商名冊 -- */
 /** 名冊類別＝Excel「客供商基本資料」的工作表（0076）。 */
 export type VendorRosterKind = "supplier" | "engineer" | "review_unit"
+/** 一筆承辦窗口（2026-12-27 一筆一筆新增）。 */
+export interface VendorContact { name: string | null; title: string | null; mobile: string | null }
 export interface Vendor {
   id: string
   name: string
@@ -66,6 +68,8 @@ export interface Vendor {
   rosterKind?: VendorRosterKind
   /** Excel「序」（0076）。 */
   seq?: number | null
+  /** 拖曳排序（0200）；null＝未排過。選填：舊回應沒有這個鍵。 */
+  sortOrder?: number | null
   /** Excel「類別」。 */
   category: string | null
   /** Excel「細目」（0076）。 */
@@ -74,6 +78,10 @@ export interface Vendor {
   code?: string | null
   /** Excel「承辦窗口」（原格整段文字，可能含多位窗口）。 */
   contactName: string | null
+  /** 多筆承辦窗口（0201）；舊回應沒有就當只有 contactName 一筆。 */
+  contacts?: VendorContact[]
+  /** contacts 欄位已套遷移（可存多筆）；false 時存多筆 API 回 409。 */
+  contactsReady?: boolean
   title: string | null
   phone: string | null
   /** Excel「FAX」（0076）。 */
@@ -101,7 +109,7 @@ export interface Vendor {
   createdAt: string
   updatedAt: string
 }
-export type VendorInput = Partial<Omit<Vendor, "id" | "taxIdValid" | "hasCard" | "createdAt" | "updatedAt">> & {
+export type VendorInput = Partial<Omit<Vendor, "id" | "taxIdValid" | "hasCard" | "createdAt" | "updatedAt" | "sortOrder" | "contacts" | "contactsReady">> & {
   name: string
   cardStoragePath?: string | null
 }
@@ -175,6 +183,14 @@ export function decideVendorBankChange(id: string, action: "approve" | "reject" 
     `/vendor-bank-changes/${id}/${action}`,
     { method: "POST", body: JSON.stringify(note ? { note } : {}) },
   )
+}
+/** 拖曳排序（2026-12-27）：送全體順序 ids，API 依位置寫 sort_order。 */
+export function reorderVendors(ids: string[]) {
+  return apiFetch<{ ok: boolean; count: number }>("/vendors/reorder", { method: "POST", body: JSON.stringify({ ids }) })
+}
+/** 整份承辦窗口清單寫入（第一筆同步回舊欄位）。 */
+export function saveVendorContacts(id: string, contacts: VendorContact[]) {
+  return apiFetch<{ ok: boolean; contacts: VendorContact[] }>(`/vendors/${id}/contacts`, { method: "PUT", body: JSON.stringify({ contacts }) })
 }
 export function deleteVendor(id: string) {
   return apiFetch<{ id: string }>(`/vendors/${id}`, { method: "DELETE" })

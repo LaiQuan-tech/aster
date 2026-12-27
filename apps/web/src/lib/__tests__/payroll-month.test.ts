@@ -4,6 +4,7 @@ import {
   lockBlockersOf,
   payslipCell,
   rosterCounts,
+  sortRosterForAdmin,
   settlementCell,
   sheetCell,
   stepViews,
@@ -48,6 +49,9 @@ describe("月結發薪：篩選與計數", () => {
     expect(filterRoster(rows, "all", "e3").map((r) => r.employeeId)).toEqual(["3"]);
     expect(filterRoster(rows, "all", "員工4").map((r) => r.employeeId)).toEqual(["4"]);
     expect(rosterCounts(rows)).toEqual({ all: 4, blocked: 1, ready: 3, reminders: 1 });
+  });
+  it("待處理排前面：未就緒 → 有提醒 → 已就緒，同組維持原順序", () => {
+    expect(sortRosterForAdmin(rows).map((r) => r.employeeId)).toEqual(["2", "3", "1", "4"]);
   });
 });
 

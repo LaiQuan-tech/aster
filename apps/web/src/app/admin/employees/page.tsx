@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, labelCls, useToast } from "@/components/admin-ui";
@@ -784,7 +785,7 @@ export default function EmployeesPage() {
           寄出 <span className="font-medium">{bulkResult.sent}</span>、略過 <span className="font-medium">{bulkResult.skipped}</span>
           {bulkResult.dryRun && <span className="ml-2 text-amber-700">（未寄信：請逐列複製連結轉交）</span>}
         </p>
-        <div className="overflow-x-auto">
+        <StickyTableScroll>
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -824,7 +825,7 @@ export default function EmployeesPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTableScroll>
       </div>
     );
   }
@@ -938,7 +939,7 @@ export default function EmployeesPage() {
 
       <Card>
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-gray-500">員工列表</h2>
+          <h2 className="text-sm font-medium text-gray-500">員工列表（目前顯示 {visibleRows.length} 人／共 {rows.length} 人，已離職 {terminatedCount} 人）</h2>
           {/* 批次建立帳號改成「下載 Excel 範本 → 填完上傳」的面板（原本是一張貼 CSV 的卡片）；
               「只建帳號、不寄信」放在面板的確認步驟，對應 API 的 options.dryRunInvite。 */}
           {canManage && (

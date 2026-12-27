@@ -514,7 +514,7 @@ export default function EssExpensesPage() {
       </Card>
 
       {advances.length > 0 && (
-        <Card title="我的預支">
+        <Card title={`我的預支（${advances.length} 筆）`}>
           <p className="mb-4 text-xs text-gray-500">
             已撥款但尚未核銷的金額，請憑單據報銷後由公司沖抵，多退少補。新增單據時，在「這筆是哪次預支的花費？」
             選對應那一次。
@@ -580,7 +580,7 @@ export default function EssExpensesPage() {
         ) : (
           <>
             <p className="mb-3 text-sm text-gray-600">
-              本期合計 <strong>{money(total)}</strong> 元
+              本期共 {claims.length} 筆，合計 <strong>{money(total)}</strong> 元
             </p>
             <ul className="space-y-2">
               {claims.map((c) => (

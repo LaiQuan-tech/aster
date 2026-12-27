@@ -11,6 +11,7 @@
  * 也只放行 HR（canAdjust）。離職員工唯讀。資料與 /admin/leave-balances 完全同源（同一組 API／表）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { Button, Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
 import { getLeaveTypes, getRequests, type LeaveRequest, type LeaveType } from "@/lib/admin-api";
@@ -224,7 +225,7 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
           <Empty>這個租戶還沒有設定任何假別</Empty>
         </div>
       ) : (
-        <div className="mt-4 -mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+        <StickyTableScroll className="mt-4 -mx-4 px-4 md:mx-0 md:px-0">
           <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -366,7 +367,7 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
               })}
             </tbody>
           </table>
-        </div>
+        </StickyTableScroll>
       )}
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

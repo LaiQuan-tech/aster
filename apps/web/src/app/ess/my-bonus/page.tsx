@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as money } from "@/lib/money";
 import Link from "next/link";
 import { Card, InlineError } from "@/components/ess-ui";
@@ -38,7 +39,7 @@ export default function MyBonusPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <p className="mb-4 text-sm text-gray-500">各專案分給你的獎金（僅你自己與主管可見）。</p>
+        <p className="mb-4 text-sm text-gray-500">各專案分給你的獎金（僅你自己與主管可見），共 {shares.length} 筆。</p>
         {error && <InlineError className="mb-3">{error}</InlineError>}
 
         {shares.length === 0 ? (
@@ -64,7 +65,7 @@ export default function MyBonusPage() {
                 ? "預估應得＝依專案目前毛利 × 獎金比例 × 你的趴數，累計算到今天的金額，會隨入帳與成本變動；實際以每季發放為準。"
                 : "預估應得＝專案累計含稅入帳 × 獎金比例 × 你的趴數，累計算到今天的金額，會隨入帳變動；實際以每季發放為準。"}
             </p>
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead>
                   <tr className="border-b text-xs text-gray-500">
@@ -98,12 +99,12 @@ export default function MyBonusPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           </>
         )}
       </Card>
 
-      <Card title="已發放紀錄">
+      <Card title={`已發放紀錄${history ? `（${history.rows.length} 筆）` : ""}`}>
         <p className="mb-4 text-sm text-gray-500">每季依專案入帳進度拆算、已實際發放給你的獎金（各季獨立快照，不會回頭改）。</p>
         {historyError && <InlineError className="mb-3">{historyError}</InlineError>}
         {!history ? (
@@ -116,7 +117,7 @@ export default function MyBonusPage() {
               <p className="text-xs text-gray-400">歷年已發放合計</p>
               <p className="text-2xl font-bold text-gray-900">{money(history.total)} 元</p>
             </div>
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b text-xs text-gray-500">
@@ -152,7 +153,7 @@ export default function MyBonusPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           </>
         )}
       </Card>

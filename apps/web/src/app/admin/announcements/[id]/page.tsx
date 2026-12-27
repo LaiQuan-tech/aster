@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { useParams } from "next/navigation";
 import { Button,
   Card,
@@ -134,7 +135,7 @@ export default function AnnouncementDetailPage() {
         {versions.length === 0 ? (
           <Empty>尚無版本紀錄。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -191,7 +192,7 @@ export default function AnnouncementDetailPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

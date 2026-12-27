@@ -163,6 +163,23 @@ const scanBody = z.object({
   dataBase64: z.string().min(1),
 })
 
+export interface VendorContact { name: string | null; title: string | null; mobile: string | null }
+/** contacts jsonb → 正規化陣列；不是陣列回 null（欄位未套/未回填，呼叫端用舊欄位合成）。 */
+export function parseVendorContacts(raw: unknown): VendorContact[] | null {
+  if (!Array.isArray(raw)) return null
+  const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
+  return raw
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+    .map((c) => ({ name: s(c.name), title: s(c.title), mobile: s(c.mobile) }))
+    .filter((c) => c.name || c.title || c.mobile)
+}
+/** 舊欄位合成第一筆窗口（0201 未套或未回填時顯示用）。 */
+export function legacyVendorContacts(r: Record<string, unknown>): VendorContact[] {
+  const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const c = { name: s(r.contact_name), title: s(r.title), mobile: s(r.mobile) }
+  return c.name || c.title || c.mobile ? [c] : []
+}
+
 function serialize(r: Record<string, unknown>) {
   return {
     id: r.id,
@@ -171,11 +188,17 @@ function serialize(r: Record<string, unknown>) {
     isAffiliate: r.is_affiliate === true,
     rosterKind: (VENDOR_ROSTER_KINDS as readonly string[]).includes(r.roster_kind as string) ? r.roster_kind : "supplier",
     seq: typeof r.seq === "number" ? r.seq : null,
+    /** 拖曳排序（0200）；列表另外合併，單筆回應沒有就 null。 */
+    sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
     category: r.category ?? null,
     subCategory: r.sub_category ?? null,
     code: r.code ?? null,
     contactName: r.contact_name ?? null,
     title: r.title ?? null,
+    /** 多筆承辦窗口（0201）；列表另外合併 contacts 欄，沒合併到就用舊欄位合成一筆。 */
+    contacts: parseVendorContacts(r.contacts) ?? legacyVendorContacts(r),
+    /** contacts 欄位已套遷移才 true（列表合併時設定）；false 時存多筆會 409。 */
+    contactsReady: false,
     phone: r.phone ?? null,
     fax: r.fax ?? null,
     mobile: r.mobile ?? null,
@@ -247,6 +270,60 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
     const self = userId ? await resolveSelf(tenantId, userId) : null
     const canSeeBank = isFinanceRole(self?.role)
     const vendors: Array<ReturnType<typeof serialize> & { bankVerified?: boolean; bankChangePending?: boolean }> = (data ?? []).map((r) => serialize(r as unknown as Record<string, unknown>))
+    // 2026-12-27 業主：名冊上下拖曳排序（sort_order，0200）。欄位已套才合併並重排：
+    // 有 sort_order 的依值在前、未排過（null）依名稱在後（查詢本來就依名稱，穩定排序保留）。
+    // 未套遷移時列表照常依名稱，sortOrder 一律 null。
+    if (!q && vendors.length > 0 && (await columnsExist("vendors", "sort_order").catch(() => false))) {
+      const orders = await selectAllPages<{ id: string; sort_order: number | null }>(
+        (from, to) => supabaseAdmin.from("vendors").select("id, sort_order").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
+        "vendors (sort_order)",
+      ).catch(() => null)
+      if (orders) {
+        const map = new Map(orders.map((o) => [o.id, o.sort_order]))
+        for (const v of vendors) v.sortOrder = map.get(v.id as string) ?? null
+        vendors.sort((a, b) => {
+          if (a.sortOrder == null && b.sortOrder == null) return 0
+          if (a.sortOrder == null) return 1
+          if (b.sortOrder == null) return -1
+          return a.sortOrder - b.sortOrder
+        })
+      }
+    }
+    // 2026-12-27 多筆承辦窗口（contacts，0201）：欄位已套才合併並標 contactsReady；
+    // 搜尋時另外比對全部窗口（舊欄位只有第一筆，第二筆之後靠這裡撈回來）。
+    if (await columnsExist("vendors", "contacts").catch(() => false)) {
+      const allContacts = await selectAllPages<{ id: string; contacts: unknown }>(
+        (from, to) => supabaseAdmin.from("vendors").select("id, contacts").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
+        "vendors (contacts)",
+      ).catch(() => null)
+      if (allContacts) {
+        const map = new Map(allContacts.map((c) => [c.id, parseVendorContacts(c.contacts)]))
+        for (const v of vendors) {
+          v.contactsReady = true
+          const cs = map.get(v.id as string)
+          if (cs) v.contacts = cs
+        }
+        if (q) {
+          const needle = q.toLowerCase()
+          const have = new Set(vendors.map((v) => v.id as string))
+          const extraIds = allContacts
+            .filter((c) => !have.has(c.id) && JSON.stringify(c.contacts ?? "").toLowerCase().includes(needle))
+            .map((c) => c.id)
+          if (extraIds.length > 0) {
+            const { data: extraData } = await withVendorCols((cols) =>
+              supabaseAdmin.from("vendors").select(cols).eq("tenant_id", tenantId).is("deleted_at", null).in("id", extraIds).order("name", { ascending: true }),
+            )
+            for (const r of extraData ?? []) {
+              const v = serialize(r as unknown as Record<string, unknown>)
+              v.contactsReady = true
+              const cs = map.get(v.id as string)
+              if (cs) v.contacts = cs
+              vendors.push(v)
+            }
+          }
+        }
+      }
+    }
     // 2026-11-17：帳戶是否經第二人確認（0104）；放款建單畫面據此提示「帳戶尚待確認，無法送審」。查不到不擋列表。
     // 只有帶 ?bankVerified=1 才查（放款建單畫面用），一般名冊列表不多打一次查詢。
     if (req.query.bankVerified === "1" && vendors.length > 0 && (await columnsExist("vendors", "bank_verified_at").catch(() => false))) {
@@ -264,6 +341,85 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
       if (pending) for (const v of vendors) v.bankChangePending = pending.has(String(v.id).toLowerCase())
     }
     res.status(200).json({ vendors: canSeeBank ? vendors : vendors.map(maskVendorBank) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ── POST /vendors/reorder ──────────────────────────────────────────────
+/**
+ * 2026-12-27 業主：名冊上下拖曳排序。前端送「目前全體順序」的 ids，依位置寫 sort_order＝(i+1)*10。
+ * 權限比照廠商修改（requireFinance）。只更新本租戶、未刪除者；ids 有不屬於本租戶的整批回 400
+ * （不默默忽略，免得前端以為排好了）。0200 未套回 409 migration_required。
+ */
+const reorderBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) })
+vendorsRouter.post("/vendors/reorder", requireAuth, requireTenant, requireFinance, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = reorderBody.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+    return
+  }
+  const ids = [...new Set(parsed.data.ids)]
+  try {
+    if (!(await columnsExist("vendors", "sort_order").catch(() => false))) {
+      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["sort_order"], message: "拖曳排序欄位尚未套用資料庫更新（migration 0200）。" })
+      return
+    }
+    const { data: owned, error: ownError } = await supabaseAdmin
+      .from("vendors").select("id").eq("tenant_id", tenantId).is("deleted_at", null).in("id", ids)
+    if (ownError) { next(new Error(`POST /vendors/reorder: ${ownError.message}`)); return }
+    if ((owned ?? []).length !== ids.length) {
+      res.status(400).json({ error: "vendor_not_in_tenant", message: "排序清單裡有不屬於本公司的廠商，未更新。" })
+      return
+    }
+    for (let i = 0; i < ids.length; i++) {
+      const { error } = await supabaseAdmin
+        .from("vendors").update({ sort_order: (i + 1) * 10 }).eq("tenant_id", tenantId).eq("id", ids[i])
+      if (error) { next(new Error(`POST /vendors/reorder: ${error.message}`)); return }
+    }
+    res.status(200).json({ ok: true, count: ids.length })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ── PUT /vendors/:id/contacts ──────────────────────────────────────────
+/**
+ * 2026-12-27 業主：承辦窗口一筆一筆新增。整份窗口清單寫入 contacts，
+ * 第一筆同步回 contact_name/title/mobile（搜尋與舊畫面相容）。權限比照廠商修改。
+ * 0201 未套回 409 migration_required（不默默只存第一筆丟掉其餘）。
+ */
+const contactsBody = z.object({
+  contacts: z.array(z.object({
+    name: z.string().trim().max(300).nullable().optional(),
+    title: z.string().trim().max(60).nullable().optional(),
+    mobile: z.string().trim().max(200).nullable().optional(),
+  })).max(20),
+})
+vendorsRouter.put("/vendors/:id/contacts", requireAuth, requireTenant, requireFinance, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  const id = req.params.id as string
+  const parsed = contactsBody.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+    return
+  }
+  const contacts = parseVendorContacts(parsed.data.contacts) ?? []
+  try {
+    if (!(await columnsExist("vendors", "contacts").catch(() => false))) {
+      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["contacts"], message: "多筆承辦窗口尚未套用資料庫更新（migration 0201），目前只能編輯第一筆窗口。" })
+      return
+    }
+    const first = contacts[0]
+    const { data, error } = await supabaseAdmin
+      .from("vendors")
+      .update({ contacts, contact_name: first?.name ?? null, title: first?.title ?? null, mobile: first?.mobile ?? null })
+      .eq("tenant_id", tenantId).eq("id", id).is("deleted_at", null)
+      .select("id")
+    if (error) { next(new Error(`PUT /vendors/${id}/contacts: ${error.message}`)); return }
+    if (!data || data.length === 0) { res.status(404).json({ error: "vendor_not_found" }); return }
+    res.status(200).json({ ok: true, contacts })
   } catch (err) {
     next(err)
   }

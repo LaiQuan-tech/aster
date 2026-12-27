@@ -7,6 +7,7 @@
  * 三區：已撥款未核銷（逾期標示）、已核准待撥款、已核銷。核准步驟在申請簽核，不在此頁。
  */
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import {
   Card,
   ErrorText,
@@ -165,7 +166,7 @@ export function AdvancesSection({
         {outstanding.length === 0 ? (
           <Empty>沒有未核銷的預支。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -217,7 +218,7 @@ export function AdvancesSection({
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -265,7 +266,7 @@ export function AdvancesSection({
         {settled.length === 0 ? (
           <Empty>尚無已核銷的預支。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -311,7 +312,7 @@ export function AdvancesSection({
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

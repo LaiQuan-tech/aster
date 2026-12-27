@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import { BottomSheet, Button, Pill, Segmented, Textarea, useToast, type PillTone } from "@/components/ess-ui";
 import { companyStaffIds, useCompanyScope } from "@/lib/company-scope";
@@ -196,8 +197,8 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
       ) : (
         <>
           {stats.length > 0 && (
-            <Card title="缺寫統計">
-              <div className="overflow-x-auto">
+            <Card title={`缺寫統計（${stats.length} 人）`}>
+              <StickyTableScroll>
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -218,14 +219,14 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScroll>
             </Card>
           )}
-          <Card title="日誌">
+          <Card title={`日誌（共 ${listed.length} 筆）`}>
             {listed.length === 0 ? (
               <Empty>這個區間沒有需要寫日誌的紀錄</Empty>
             ) : (
-              <div className="overflow-x-auto">
+              <StickyTableScroll>
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -277,7 +278,7 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScroll>
             )}
           </Card>
         </>
@@ -378,7 +379,7 @@ function PlansPanel({ staff, departments }: { staff: Staff; departments: Departm
         ) : listed.length === 0 ? (
           <Empty>這一週沒有需要交計畫的人</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -429,7 +430,7 @@ function PlansPanel({ staff, departments }: { staff: Staff; departments: Departm
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>
@@ -551,6 +552,9 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
         </div>
       </Card>
       <Card>
+        {!loading && !error && (
+          <p role="status" className="mb-3 text-sm text-gray-600">目前檢視共 <strong className="text-gray-900">{items.length}</strong> 筆面談紀錄，往下捲可看全部</p>
+        )}
         {error ? (
           <LoadError error={error} />
         ) : loading ? (
@@ -558,7 +562,7 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
         ) : items.length === 0 ? (
           <Empty>沒有面談紀錄</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -593,7 +597,7 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
       <InterviewSheet

@@ -436,9 +436,10 @@ describe("ADMIN_SECTIONS", () => {
 });
 
 describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
-  it("finance 5 個分頁 key 順序固定（請款與放款合一；款項往來只給平台管理員；獎金季發放併入獎金分潤，key 沿用 bonus；集團總覽 2026-10-27 移到首頁）", () => {
+  it("finance 6 個分頁 key 順序固定（2026-12-27 老闆總覽置頂；（請款與放款合一；款項往來只給平台管理員；獎金季發放併入獎金分潤，key 沿用 bonus；集團總覽 2026-10-27 移到首頁）", () => {
     expect(ADMIN_TABS.finance.find((t) => t.key === "disbursements")).toMatchObject({ label: "請款與放款", href: "/admin/disbursements" });
     expect(ADMIN_TABS.finance.map((t) => t.key)).toEqual([
+      "overview",
       "projects",
       "disbursements",
       "cashflow",
@@ -554,7 +555,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     expect(NAV.sections).toEqual(["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"]);
     const finance = tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key);
     expect(finance).not.toContain("bonus");
-    expect(finance).toEqual(["projects", "disbursements", "directory"]);
+    expect(finance).toEqual(["overview", "projects", "disbursements", "directory"]);
     const payroll = tabsForSection("peoplePayroll", null, { roleNav: NAV }).map((t) => t.key);
     expect(payroll).toEqual(["employees", "expenses"]);
     expect(payroll).not.toContain("payroll");
@@ -582,7 +583,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     expect(acc.map((s) => s.key)).toEqual(["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"]);
     expect(acc.map((s) => s.href)).toEqual([
       "/admin",
-      "/admin/projects",
+      "/admin/finance",
       "/admin/attendance-statements",
       "/admin/employees",
       "/admin/option-lists",
@@ -606,7 +607,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     expect(tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key)).not.toContain("bonus");
     const custom = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"] } } });
     const customFinance = tabsForSection("finance", null, { roleNav: custom }).map((t) => t.key);
-    expect(customFinance).toEqual(["projects", "disbursements", "bonus", "directory"]);
+    expect(customFinance).toEqual(["overview", "projects", "disbursements", "bonus", "directory"]);
     // 舊設定殘留的 bonusSheet／groupOverview（已不存在的分頁）明列進白名單也不會冒出來
     const listed = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"], tabs: { finance: ["projects", "bonusSheet", "groupOverview"] } } } });
     expect(tabsForSection("finance", null, { roleNav: listed }).map((t) => t.key)).toEqual(["projects"]);

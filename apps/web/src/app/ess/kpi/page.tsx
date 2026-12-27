@@ -53,7 +53,7 @@ export default function KpiPage() {
     <div className="space-y-4">
       {error && <InlineError>{error}</InlineError>}
 
-      <Card title="我要評的">
+      <Card title={`我要評的（${toReview.length} 筆）`}>
         <p className="mb-4 text-sm text-gray-500">每一項都填分數後送出；送出後由 HR 定案。定案前還可以修改分數。</p>
         {toReview.length === 0 ? (
           <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">目前沒有指派給你的考核</p>
@@ -82,7 +82,7 @@ export default function KpiPage() {
         )}
       </Card>
 
-      <Card title="我的考核結果">
+      <Card title={`我的考核結果（${mine.length} 筆）`}>
         <p className="mb-4 text-sm text-gray-500">只顯示 HR 已定案的考核。</p>
         {mine.length === 0 ? (
           <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無定案的考核</p>

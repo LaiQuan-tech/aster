@@ -295,10 +295,13 @@ export function PeriodLockCard({ period, blockers = null, onPickEmployee, onChan
           重新整理
         </button>
       </div>
-      <p className="mb-3 text-xs leading-relaxed text-gray-500">
-        每個月一個月結開關：HR 按「完成 YYYY-MM 發薪並鎖定」後，該月的打卡、申請單、出勤月表、假單核銷、報銷、預支扣回、
-        薪資作業與遲到說明決定都不能再改。只有老闆、老闆指定的人或平台管理員可以重新開放。
-      </p>
+      <details className="mb-3">
+        <summary className="cursor-pointer select-none text-xs text-gray-400">鎖定後會發生什麼事？</summary>
+        <p className="mt-1 text-xs leading-relaxed text-gray-500">
+          鎖定後該月的打卡、申請單、出勤月表、假單核銷、報銷、預支扣回、薪資作業與遲到說明決定都不能再改。
+          只有老闆、老闆指定的人或平台管理員可以重新開放。
+        </p>
+      </details>
 
       {notice && (
         <p role="status" className="mb-3 text-sm text-green-700" data-testid="period-lock-notice">
@@ -359,9 +362,9 @@ export function PeriodLockCard({ period, blockers = null, onPickEmployee, onChan
               </div>
               {actions.showClose && blockers && blockers.length > 0 && (
                 <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-800" data-testid="period-lock-blockers">
-                  <p className="mb-1 font-medium">還有 {blockers.length} 位沒就緒，全部就緒才能鎖定：</p>
+                  <p className="mb-1 font-medium">還有 {blockers.length} 位待處理，全部完成才能鎖定：</p>
                   <ul className="space-y-0.5">
-                    {blockers.slice(0, 30).map((b) => (
+                    {blockers.slice(0, 5).map((b) => (
                       <li key={b.employeeId}>
                         {onPickEmployee ? (
                           <button type="button" onClick={() => onPickEmployee(b.employeeId)} className="font-medium underline">
@@ -373,7 +376,7 @@ export function PeriodLockCard({ period, blockers = null, onPickEmployee, onChan
                         ：{b.items.join("、")}
                       </li>
                     ))}
-                    {blockers.length > 30 && <li>還有 {blockers.length - 30} 位（用上方「未就緒」篩選查看）</li>}
+                    {blockers.length > 5 && <li>還有 {blockers.length - 5} 位（用上方「待處理」篩選查看）</li>}
                   </ul>
                 </div>
               )}

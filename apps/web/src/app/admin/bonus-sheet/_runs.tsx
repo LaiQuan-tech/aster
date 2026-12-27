@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -170,7 +171,7 @@ export function BonusRunsSection({
               />
             </div>
             <div>
-              <div className="overflow-x-auto">
+              <StickyTableScroll>
                 <p className="mb-1 text-xs font-medium text-gray-500">各員工累計{cmp?.latest && cmp.previous ? `（含 ${cmp.latest.label} vs ${cmp.previous.label}）` : ""}</p>
                 <table className="w-full whitespace-nowrap text-sm">
                   <thead>
@@ -200,7 +201,7 @@ export function BonusRunsSection({
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScroll>
             </div>
           </div>
         )}
@@ -210,7 +211,7 @@ export function BonusRunsSection({
       <Card>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-gray-800">發放批次</h2>
+            <h2 className="text-base font-semibold text-gray-800">發放批次（{runs.length} 批）</h2>
             <p className="text-xs text-gray-500">點期別或「批次明細」進去送審、核准／退回、撤回、標記發放與匯出 Excel{onShowInSheet ? "；「在總表看」把下方公司格式切到這一批" : ""}。</p>
           </div>
           <PrimaryButton onClick={() => openCreate()}>＋ 新增季批次</PrimaryButton>
@@ -220,7 +221,7 @@ export function BonusRunsSection({
         ) : runs.length === 0 ? (
           <Empty>還沒有任何批次。按「＋ 新增季批次」試算本季應發。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full whitespace-nowrap text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -289,7 +290,7 @@ export function BonusRunsSection({
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

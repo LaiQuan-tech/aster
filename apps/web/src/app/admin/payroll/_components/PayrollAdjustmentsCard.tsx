@@ -14,6 +14,7 @@
  * 純函式（表單驗證、歸屬、合計、錯誤訊息）與 API 呼叫在 lib/payroll-adjustments-api.ts（有單元測試）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, Card, InlineError, Input, Pill, Select, Skeleton, useToast } from "@/components/admin-ui";
@@ -260,10 +261,15 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
   return (
     <div id="payroll-adjustments" className="scroll-mt-4" data-testid="payroll-adjustments-card">
       <Card title="薪資加減項（前期更正）">
-        <p className="-mt-1 mb-3 text-sm text-gray-500">
-          已匯款的月份不改原薪資單，改在下個月薪資補發或扣回。選薪資月份，對員工加一行有說明的補發或扣回：薪資單（後台列印、員工端、
-          Email）會逐項列出並標「更正 YYYY-MM」。<span className="font-medium text-gray-700">新增或修改後要重新執行薪資作業才會反映。</span>
-        </p>
+        <details className="-mt-1 mb-3">
+          <summary className="cursor-pointer select-none text-xs text-gray-400">
+            用途說明 · <span className="font-medium text-gray-600">新增或修改後要重新執行薪資才會反映</span>
+          </summary>
+          <p className="mt-1 text-sm text-gray-500">
+            已匯款的月份不改原薪資單，改在下個月薪資補發或扣回。選薪資月份，對員工加一行有說明的補發或扣回：
+            薪資單（後台列印、員工端、Email）會逐項列出並標「更正 YYYY-MM」。
+          </p>
+        </details>
 
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <label className="block w-44 text-xs font-medium text-gray-500">
@@ -359,7 +365,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                       {list.length === 0 ? (
                         <p className="text-sm text-gray-400">這位員工在 {period} 還沒有加減項。</p>
                       ) : (
-                        <div className="overflow-x-auto">
+                        <StickyTableScroll>
                           <table className="w-full text-left text-sm">
                             <thead>
                               <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -410,7 +416,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                               </tr>
                             </tfoot>
                           </table>
-                        </div>
+                        </StickyTableScroll>
                       )}
 
                       {locked ? null : (

@@ -7,10 +7,12 @@ import { Card, Empty, ErrorText, Pill, inputCls, useToast } from "@/components/a
 import { buttonClass } from "@/components/ess-ui";
 import { useRosterRoles } from "@/components/roster-detail";
 import { buildRemittanceText, copyText } from "@/lib/remittance";
-import { listVendors, deleteVendor, type Vendor, type VendorRosterKind } from "@/lib/company-api";
+import { listVendors, deleteVendor, reorderVendors, type Vendor, type VendorRosterKind } from "@/lib/company-api";
+import { apiErrorMessage } from "@/lib/api-client";
+import { mergeShownOrder, moveShown } from "@/lib/vendor-order";
 import { humanizeVendorDeleteError } from "@/lib/vendor-name-binding";
 import {
-  VENDOR_EXCEL_COLUMNS, VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS,
+  VENDOR_LIST_COLUMNS, VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS,
   countVendorsByKind, filterVendorsByKind, vendorCellText, vendorRosterKind,
 } from "@/lib/roster-columns";
 import { columnHasData } from "@/lib/visible-columns";
@@ -54,6 +56,11 @@ export default function VendorsPage() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<VendorRosterKind | "all">("all");
   const [error, setError] = useState<string | null>(null);
+  // 拖曳排序（2026-12-27 業主：序不顯示、上下拖曳）：armId＝把手按下待拖的列，dragId＝拖曳中，
+  // dropHint＝插入位置指示（目標列＋插前/後）。
+  const [armId, setArmId] = useState<string | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<{ id: string; before: boolean } | null>(null);
   // 新增／修改：會計與 HR（API requireFinance）；刪除：HR。取不到角色就當不能。
   const { isHr: canDelete, isAdmin: canEdit } = useRosterRoles();
   /** 收款帳戶（複製帳號）只給會計與 HR——與新增／修改同一組角色（API 對其他人回 null）。 */
@@ -89,11 +96,28 @@ export default function VendorsPage() {
     try { await deleteVendor(v.id); await load(); } catch (err) { setError(err instanceof Error ? humanizeVendorDeleteError(err.message) : "刪除失敗"); }
   }
 
+  /** 拖曳排序：有編輯權限且沒在搜尋才可拖（搜尋結果是子集，拖了順序語意不清）。類別頁籤可拖，未顯示者位置不變。 */
+  const canDrag = canEdit && q.trim() === "";
+  async function commitDrop(targetId: string, before: boolean) {
+    if (!dragId || dragId === targetId) return;
+    const prev = vendors;
+    const next = mergeShownOrder(vendors, moveShown(shown, dragId, targetId, before));
+    if (next.every((v, i) => v.id === prev[i]?.id)) return;
+    setVendors(next);
+    try {
+      await reorderVendors(next.map((v) => v.id));
+      toast.show("順序已儲存", "success");
+    } catch (err) {
+      setVendors(prev);
+      setError(apiErrorMessage(err, "排序儲存失敗，已還原"));
+    }
+  }
+
   const counts = useMemo(() => countVendorsByKind(vendors), [vendors]);
   const shown = useMemo(() => filterVendorsByKind(vendors, kind), [vendors, kind]);
   /** 有資料才顯示（2026-12 業主）：簡稱（凍結欄）與公司名稱一定顯示，其餘選填欄這批廠商都沒填就隱藏（Excel 匯出欄位不變）。 */
   const columns = useMemo(
-    () => VENDOR_EXCEL_COLUMNS.filter((col, i) => i === 0 || col.key === "name" || columnHasData(shown, (v) => vendorCellText(v, col.key))),
+    () => VENDOR_LIST_COLUMNS.filter((col, i) => i === 0 || col.key === "name" || columnHasData(shown, (v) => vendorCellText(v, col.key))),
     [shown],
   );
 
@@ -132,6 +156,9 @@ export default function VendorsPage() {
             </>
           )}
           <span className="text-sm text-gray-500">{shown.length} 家{kind !== "all" ? `（共 ${vendors.length} 家）` : ""}</span>
+          {canEdit && (canDrag
+            ? <span className="text-xs text-gray-400">按住左邊 ⠿ 上下拖曳可調整順序</span>
+            : <span className="text-xs text-gray-400">搜尋中不能拖曳排序，清空搜尋後可拖</span>)}
         </div>
         {shown.length === 0 ? (
           <Empty>{q || kind !== "all" ? "沒有符合的廠商" : canEdit ? "尚無廠商。拍張名片或手動新增。" : "尚無廠商。"}</Empty>
@@ -150,12 +177,40 @@ export default function VendorsPage() {
                 {shown.map((v) => {
                   const href = rosterDetailHref("vendors", v.id);
                   return (
-                    <tr key={v.id} className={ROSTER_BODY_ROW}>
+                    <tr
+                      key={v.id}
+                      className={`${ROSTER_BODY_ROW} ${dragId === v.id ? "opacity-40" : ""} ${dropHint?.id === v.id ? (dropHint.before ? "shadow-[inset_0_2px_0_0_var(--brand)]" : "shadow-[inset_0_-2px_0_0_var(--brand)]") : ""}`}
+                      draggable={canDrag && armId === v.id}
+                      onDragStart={(e) => { setDragId(v.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", v.id); }}
+                      onDragEnd={() => { setDragId(null); setArmId(null); setDropHint(null); }}
+                      onDragOver={(e) => {
+                        if (!canDrag || !dragId || dragId === v.id) return;
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setDropHint({ id: v.id, before: e.clientY < rect.top + rect.height / 2 });
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const hint = dropHint;
+                        setDropHint(null);
+                        if (hint) void commitDrop(hint.id, hint.before);
+                      }}
+                    >
                       {columns.map((col, i) => {
                         const value = vendorCellText(v, col.key);
                         if (i === 0) {
                           return (
                             <th key={col.key} scope="row" className={`${ROSTER_TD_FROZEN} ${FIRST_COL} py-2 pr-3 text-left font-medium text-gray-900`}>
+                              {canDrag && (
+                                <span
+                                  role="button"
+                                  aria-label={`拖曳調整「${v.name}」順序`}
+                                  title="按住上下拖曳調整順序"
+                                  className="mr-1.5 cursor-grab select-none text-gray-300 hover:text-gray-500 active:cursor-grabbing"
+                                  onMouseDown={() => setArmId(v.id)}
+                                  onMouseUp={() => { if (!dragId) setArmId(null); }}
+                                >⠿</span>
+                              )}
                               <Link href={href} className="hover:text-[var(--brand)] hover:underline">
                                 {value || <span className="font-normal text-gray-400" title="未填簡稱，顯示公司名稱">{v.name}</span>}
                               </Link>
@@ -175,6 +230,17 @@ export default function VendorsPage() {
                               {kind === "all" && vendorRosterKind(v) !== "supplier" && (
                                 <Pill tone="gray" className="ml-1.5 align-middle">{VENDOR_ROSTER_KIND_LABELS[vendorRosterKind(v)]}</Pill>
                               )}
+                            </td>
+                          );
+                        }
+                        if (col.key === "contactName") {
+                          const cs = v.contacts ?? [];
+                          const first = cs[0];
+                          const label = first ? [first.name, first.title ? `（${first.title}）` : ""].join("") : value;
+                          return (
+                            <td key={col.key} className={`${ROSTER_TD_HOVER} whitespace-nowrap py-2 pr-3 text-gray-600`}>
+                              {label}
+                              {cs.length > 1 && <span className="ml-1 text-xs text-gray-400">共 {cs.length} 位</span>}
                             </td>
                           );
                         }

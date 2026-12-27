@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, PrimaryButton, ErrorText, Empty, Segmented, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { useSearchParams } from "next/navigation";
@@ -345,13 +346,13 @@ function LeaveBalancesContent() {
 
       {activeTab === "special" && (
         <Card>
-          <h2 className="mb-4 text-sm font-medium text-gray-500">特殊假確認</h2>
+          <h2 className="mb-4 text-sm font-medium text-gray-500">特殊假確認（{specialRequests.length} 筆）</h2>
           {loading ? (
             <Empty>載入中…</Empty>
           ) : specialRequests.length === 0 ? (
             <Empty>查無特殊假申請</Empty>
           ) : (
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -381,21 +382,21 @@ function LeaveBalancesContent() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )}
         </Card>
       )}
 
       {activeTab === "query" && (
         <Card>
-          <h2 className="mb-1 text-sm font-medium text-gray-500">餘額明細（一個餘額桶一列）</h2>
+          <h2 className="mb-1 text-sm font-medium text-gray-500">餘額明細（一個餘額桶一列，共 {balances.length} 列）</h2>
           <p className="mb-4 text-xs text-gray-400">要看每個人各假別剩多少，請用「剩餘總覽」；要手動增減時數，請在總覽點員工進內頁。</p>
           {loading ? (
             <Empty>載入中…</Empty>
           ) : balances.length === 0 ? (
             <Empty>查無資料</Empty>
           ) : (
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -436,7 +437,7 @@ function LeaveBalancesContent() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )}
         </Card>
       )}
@@ -566,7 +567,7 @@ function LeaveBalancesContent() {
                   新增 {grantShown.granted.length}、搬遷 {grantShown.migrated.length}、跳過 {grantShown.skipped.length}
                   {grantShown.basis === "calendar" && "（規則目前是曆年制，不會自動發放）"}
                 </p>
-                <div className="mt-3 overflow-x-auto">
+                <StickyTableScroll className="mt-3">
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -610,7 +611,7 @@ function LeaveBalancesContent() {
                       )}
                     </tbody>
                   </table>
-                </div>
+                </StickyTableScroll>
               </div>
             )}
           </Card>

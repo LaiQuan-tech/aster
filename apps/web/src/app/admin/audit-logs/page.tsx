@@ -273,6 +273,10 @@ export default function AuditLogsPage() {
       </Card>
 
       <Card>
+        <p role="status" className="mb-3 text-sm text-gray-600">
+          已載入 <strong className="text-gray-900">{logs.length}</strong> 筆
+          {cursor ? <span className="text-amber-700">，還有更多（捲到底按「載入更多」）</span> : logs.length > 0 ? "，已全部載入" : ""}
+        </p>
         <ErrorText>{error}</ErrorText>
         {!loading && !error && logs.length === 0 && <Empty>沒有符合條件的稽核紀錄。</Empty>}
         {logs.length > 0 && (

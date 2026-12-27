@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { apiDownload } from "@/lib/api-client";
 import { fmtHm, localDateKey, TAIPEI_TZ, todayKey } from "@/lib/ess-format";
@@ -225,7 +226,7 @@ export default function ReportsPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <h2 className="font-medium text-gray-800">出勤報表</h2>
+            <h2 className="font-medium text-gray-800">出勤報表{attendance && attendance.rows.length > 8 ? `（顯示前 8 人／共 ${attendance.rows.length} 人，完整資料下載 CSV）` : ""}</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download(attendanceCsvPath(), `出勤報表_${from}_${to}.csv`, "attendance")} disabled={downloading === "attendance"}>
               {downloading === "attendance" ? "下載中…" : "CSV"}
             </button>
@@ -236,7 +237,7 @@ export default function ReportsPage() {
             <StatCard label="工時" value={minutesToHours(attendanceTotals.workedMinutes)} />
             <StatCard label="加班" value={minutesToHours(attendanceTotals.overtimeMinutes)} hint={`遲到 ${attendanceTotals.lateMinutes} 分`} />
           </div>
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-left text-xs text-gray-500">
                 <tr>
@@ -260,7 +261,7 @@ export default function ReportsPage() {
               </tbody>
             </table>
             {attendance?.rows.length === 0 && <Empty>此區間沒有出勤資料。</Empty>}
-          </div>
+          </StickyTableScroll>
         </Card>
 
         <Card>
@@ -270,7 +271,7 @@ export default function ReportsPage() {
               {downloading === "leave" ? "下載中…" : "CSV"}
             </button>
           </div>
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-left text-xs text-gray-500">
                 <tr>
@@ -292,12 +293,12 @@ export default function ReportsPage() {
               </tbody>
             </table>
             {leave?.rows.length === 0 && <Empty>此區間沒有表單資料。</Empty>}
-          </div>
+          </StickyTableScroll>
         </Card>
 
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <h2 className="font-medium text-gray-800">薪資報表</h2>
+            <h2 className="font-medium text-gray-800">薪資報表{payroll && payroll.rows.length > 8 ? `（顯示前 8 人／共 ${payroll.rows.length} 人，完整資料下載 CSV）` : ""}</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download(`/reports/payroll?period=${period}&format=csv`, `薪資報表_${period}.csv`, "payroll")} disabled={downloading === "payroll"}>
               {downloading === "payroll" ? "下載中…" : "CSV"}
             </button>
@@ -306,7 +307,7 @@ export default function ReportsPage() {
             <StatCard label="薪資人數" value={`${payrollTotals.employees}`} />
             <StatCard label="應發總額" value={money(payrollTotals.gross)} />
           </div>
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-left text-xs text-gray-500">
                 <tr>
@@ -328,7 +329,7 @@ export default function ReportsPage() {
               </tbody>
             </table>
             {payroll?.rows.length === 0 && <Empty>此薪資年月沒有薪資資料。</Empty>}
-          </div>
+          </StickyTableScroll>
         </Card>
 
         <Card>
@@ -357,8 +358,8 @@ export default function ReportsPage() {
 
       <Card>
         <h2 className="font-medium text-gray-800">表單明細預覽</h2>
-        <p className="mt-1 text-sm text-gray-500">顯示目前區間前 10 筆申請紀錄，完整資料請下載 CSV 或到表單紀錄管理查詢。</p>
-        <div className="mt-4 overflow-x-auto">
+        <p className="mt-1 text-sm text-gray-500">顯示目前區間前 10 筆申請紀錄（共 {leave?.details.length ?? 0} 筆），完整資料請下載 CSV 或到表單紀錄管理查詢。</p>
+        <StickyTableScroll className="mt-4">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs text-gray-500">
               <tr>
@@ -382,7 +383,7 @@ export default function ReportsPage() {
             </tbody>
           </table>
           {leave?.details.length === 0 && <Empty>此區間沒有表單明細。</Empty>}
-        </div>
+        </StickyTableScroll>
       </Card>
     </>
   );

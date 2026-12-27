@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { diffConfigs, type RuleConfigVersionFull } from "@/lib/rule-config-api";
 
 /**
@@ -47,7 +48,7 @@ export function RuleConfigDiff({ base, target }: { base: RuleConfigVersionFull; 
         <p className="text-sm text-gray-500">兩版內容完全相同（{diff.sameCount} 個設定項）。</p>
       ) : (
         <>
-          <div className="overflow-x-auto rounded-lg border border-gray-100">
+          <StickyTableScroll className="rounded-lg border border-gray-100">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-100 text-xs text-gray-500">
@@ -74,7 +75,7 @@ export function RuleConfigDiff({ base, target }: { base: RuleConfigVersionFull; 
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
           <p className="mt-2 text-xs text-gray-400">
             共 {diff.rows.length} 項差異，其餘 {diff.sameCount} 項相同。
           </p>

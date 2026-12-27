@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { STATUTORY_LEAVES, statutoryLeaveDef } from "@hr/rules";
 import { ErrorText } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -112,7 +113,7 @@ export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) 
                 </ul>
               </div>
             )}
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="min-w-full text-left text-xs">
                 <thead className="text-gray-500">
                   <tr>
@@ -137,7 +138,7 @@ export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) 
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
             {upcoming.length > 0 && (
               <div>
                 <p className="font-medium">即將生效（到日期自動套用）</p>

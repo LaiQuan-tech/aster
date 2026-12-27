@@ -668,6 +668,15 @@ function ApprovalsView() {
       </Card>
 
       <Card>
+        {/* 筆數一眼可見（2026-12-27 業主：不往下拉會沒發現還有資料）：列表上方先講總筆數與待處理數，底部再標已全部顯示。 */}
+        {!showSkeleton && (
+          <p role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
+            <span>目前檢視共 <strong className="text-gray-900">{visible.length}</strong> 筆</span>
+            <span>待你簽核 <strong className={counts.pending_mine > 0 ? "text-red-600" : "text-gray-900"}>{counts.pending_mine}</strong> 筆</span>
+            <span>簽核中（別人）<strong className="text-gray-900">{counts.in_progress}</strong> 筆</span>
+            {visible.length > 0 && <span className="text-gray-400">往下捲可看全部 {visible.length} 筆</span>}
+          </p>
+        )}
         {highlight === "missing" && (
           <p role="status" className="mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
             {APPROVAL_HIGHLIGHT_MISSING}
@@ -956,6 +965,9 @@ function ApprovalsView() {
               </tbody>
             </table>
           </StickyTableScroll>
+        )}
+        {!showSkeleton && visible.length > 0 && (
+          <p className="mt-3 text-center text-xs text-gray-400">— 共 {visible.length} 筆，已全部顯示 —</p>
         )}
       </Card>
 

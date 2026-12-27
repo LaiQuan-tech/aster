@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
 import type { ApiError } from "@/lib/api-client";
 import {
@@ -154,12 +155,18 @@ export default function CompaniesPage() {
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
 
       <Card>
+        {!loading && (
+          <p role="status" className="mb-3 text-sm text-gray-600">
+            共 <strong className="text-gray-900">{rows.length}</strong> 家公司主體・停用 {rows.filter((r) => r.isActive === false).length} 家
+            <span className="ml-2 text-gray-400">往下捲可看全部</span>
+          </p>
+        )}
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
           <Empty>尚無主體，請新增一列。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -245,7 +252,7 @@ export default function CompaniesPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
           <button type="button" className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50" onClick={addRow}>

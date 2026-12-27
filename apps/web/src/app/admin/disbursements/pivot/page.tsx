@@ -126,7 +126,13 @@ export default function DisbursementPivotPage() {
         ) : !pivot || pivot.rows.length === 0 ? (
           <Empty>這個年度沒有資料</Empty>
         ) : (
-          // 12 個月＋合計等 18 欄：數字不換行、名稱換行；仍比畫面寬時「符合寬度」縮放（components/FitToWidth.tsx）。
+          <>
+          <p role="status" className="mb-3 text-sm text-gray-600">
+            共 <strong className="text-gray-900">{pivot.rows.length}</strong> {groupLabel}・共{" "}
+            <strong className="text-gray-900">{pivot.totals.count}</strong> 筆・有發票 {pivot.totals.invoicedCount ?? 0} 筆
+            <span className="ml-2 text-gray-400">往下捲可看全部，欄位往右捲還有更多 →</span>
+          </p>
+          {/* 12 個月＋合計等 18 欄：數字不換行、名稱換行；仍比畫面寬時「符合寬度」縮放（components/FitToWidth.tsx）。 */}
           <FitToWidth baseFontPx={13}>
             <table className="w-full text-[13px]">
               <thead>
@@ -186,6 +192,8 @@ export default function DisbursementPivotPage() {
               </tfoot>
             </table>
           </FitToWidth>
+          <p className="mt-3 text-center text-xs text-gray-400">— 共 {pivot.rows.length} {groupLabel}，已全部顯示 —</p>
+          </>
         )}
       </Card>
     </>

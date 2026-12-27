@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, InlineError } from "@/components/ess-ui";
 import { getMeCached } from "@/lib/ess-state";
 import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
@@ -390,7 +391,7 @@ export default function MyDataPage() {
       ) : (
         <Card>
           {/* 六分頁 */}
-          <nav className="-mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-gray-100 px-1 pb-2 sm:flex-wrap sm:overflow-visible">
+          <nav className="-mx-1 mb-5 flex flex-wrap gap-1 border-b border-gray-100 px-1 pb-2">
             {TABS.map((t) => (
               <button
                 key={t}
@@ -666,7 +667,7 @@ export default function MyDataPage() {
           )}
 
           {tab === "職務經歷" && (
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -696,7 +697,7 @@ export default function MyDataPage() {
                   )}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )}
         </Card>
       )}

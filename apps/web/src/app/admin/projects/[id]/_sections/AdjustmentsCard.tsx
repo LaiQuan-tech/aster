@@ -1,6 +1,7 @@
 "use client";
 
 import { Empty } from "@/components/admin-ui";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import type { ShareAdjustment } from "@/lib/projects-api";
 import { fmtMoney } from "./shared";
@@ -48,9 +49,9 @@ export function AdjustmentsCard({ adjustments }: AdjustmentsCardProps) {
                 <div><span className="font-semibold text-gray-800">{head.reason ?? "舊版單筆調整"}</span><span className="ml-2 text-gray-500">{new Date(head.createdAt).toLocaleString("zh-TW")}</span></div>
                 <span className="text-gray-500">操作者：{head.changedByName ?? "—"}{head.changeSetId ? ` · ${items.length} 項變更` : " · 舊版紀錄"}</span>
               </div>
-              <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-gray-500"><th className="px-3 py-2">對象</th><th className="px-3 py-2">項目</th><th className="px-3 py-2">調整前</th><th className="px-3 py-2">調整後</th></tr></thead><tbody>
+              <StickyTableScroll><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-gray-500"><th className="px-3 py-2">對象</th><th className="px-3 py-2">項目</th><th className="px-3 py-2">調整前</th><th className="px-3 py-2">調整後</th></tr></thead><tbody>
                 {items.map((item) => <tr key={item.id} className="border-b last:border-0"><td className="px-3 py-2 text-gray-700">{item.name ?? (item.employeeId ? item.employeeId : "專案")}</td><td className="px-3 py-2 text-gray-600">{fieldLabel(item.field)}</td><td className="px-3 py-2 text-gray-500">{adjustmentValueText(item.field, item.oldValue)}</td><td className="px-3 py-2 font-medium text-gray-800">{adjustmentValueText(item.field, item.newValue)}</td></tr>)}
-              </tbody></table></div>
+              </tbody></table></StickyTableScroll>
             </section>;
           })}
         </div>

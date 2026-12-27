@@ -3,6 +3,7 @@
 /** 報表與申報區塊（原 /admin/payroll-tax 整頁，2026-11-09 併入「費用與給付」；功能不變，全部 requireHrAdmin）。 */
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
@@ -176,7 +177,7 @@ export function TaxSection() {
         {adjustments.length === 0 ? (
           <Empty>尚無調薪紀錄</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -197,7 +198,7 @@ export function TaxSection() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -242,7 +243,7 @@ export function TaxSection() {
         {nei.length === 0 ? (
           <Empty>尚無資料</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -271,7 +272,7 @@ export function TaxSection() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

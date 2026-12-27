@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { ErrorText } from "@/components/admin-ui";
 import { AttendanceSheetTable } from "@/components/AttendanceSheetTable";
 import { friendlyError, type SheetView } from "@/lib/attendance-sheets-api";
@@ -63,7 +64,7 @@ export function SheetSnapshots({ sheetId, reloadKey }: { sheetId: string; reload
           <ErrorText>{error}</ErrorText>
         </div>
       )}
-      <div className="mt-2 overflow-x-auto">
+      <StickyTableScroll className="mt-2">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -100,7 +101,7 @@ export function SheetSnapshots({ sheetId, reloadKey }: { sheetId: string; reload
             ))}
           </tbody>
         </table>
-      </div>
+      </StickyTableScroll>
       {openSnapshot?.snapshot ? (
         <div className="mt-3 border-t border-gray-100 pt-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -115,7 +116,7 @@ export function SheetSnapshots({ sheetId, reloadKey }: { sheetId: string; reload
               關閉
             </button>
           </div>
-          <div className="overflow-x-auto">
+          <div>
             {/* 快照本體就是當時的 SheetView（後端 SheetSnapshot extends SheetView）。 */}
             <AttendanceSheetTable sheet={openSnapshot.snapshot as SheetView} editable={false} showMoney preferenceScope="admin" showColumnNotes />
           </div>

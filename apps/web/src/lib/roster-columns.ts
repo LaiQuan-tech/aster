@@ -31,10 +31,10 @@ export interface RosterColumn<K extends string> {
   multiline?: boolean;
 }
 
-/** Excel「供應商資料」「技師資料」「送審相關單位」的 16 欄（A:P）。 */
+/** Excel「供應商資料」「技師資料」「送審相關單位」的欄位（原 16 欄 A:P，2026-12-27 起不顯示「序」）。 */
 export const VENDOR_EXCEL_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> = [
+  // 2026-12-27 業主：拿掉「序」顯示，順序改用拖曳（sort_order，見 vendors page）；資料欄位 seq 保留、表單照常可填。
   { header: "簡稱", key: "shortName" },
-  { header: "序", key: "seq" },
   { header: "類別", key: "category" },
   { header: "細目", key: "subCategory" },
   { header: "編號", key: "code" },
@@ -49,6 +49,18 @@ export const VENDOR_EXCEL_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> 
   { header: "付款方式", key: "paymentTerms" },
   { header: "備註", key: "note", multiline: true },
   { header: "網址", key: "website" },
+];
+
+/**
+ * 廠商列表只留簡要欄（2026-12-27 業主：列表一眼掃完，明細點進公司內頁看）。
+ * 編號／TEL／FAX／Mobil／E-mail／公司地址／統編／付款方式／備註／網址只在內頁顯示。
+ */
+export const VENDOR_LIST_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> = [
+  { header: "簡稱", key: "shortName" },
+  { header: "類別", key: "category" },
+  { header: "細目", key: "subCategory" },
+  { header: "公司名稱", key: "name" },
+  { header: "承辦窗口", key: "contactName", multiline: true },
 ];
 
 /** Excel「客戶資料」的欄位（原 14 欄 A:N，2026-10-27 起不顯示「序」、區域移到第一欄）。「公司地址」存在 invoiceAddress、「Mobil」存在 contactPhone、「收款方式」存在 paymentMethod。 */

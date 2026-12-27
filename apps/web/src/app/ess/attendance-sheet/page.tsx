@@ -185,6 +185,11 @@ export default function AttendanceSheetPage() {
     <div className="space-y-4">
       {/* 已核准／鎖定（或薪資單已定案）的月份：上方放跟後台同一份的出勤統計表，可下載 PDF／Excel。 */}
       <MyAttendanceStatementCard period={period} />
+      {reviewable.length > 0 && (
+        <p role="status" className="rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          你有 <strong>{reviewable.length}</strong> 張出勤月表待審核，在本頁最下方「待我審核」。
+        </p>
+      )}
       <Card>
         <div className="no-print mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <p className="text-sm text-gray-500">
@@ -252,7 +257,7 @@ export default function AttendanceSheetPage() {
       </Card>
 
       {reviewable.length > 0 && (
-        <Card title="待我審核" className="no-print">
+        <Card title={`待我審核（${reviewable.length} 張）`} className="no-print">
           <div className="space-y-2">
             {reviewable.map((row) => (
               <Link

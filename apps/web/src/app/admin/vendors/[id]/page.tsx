@@ -15,6 +15,7 @@
  */
 import { vendorBankStatus } from "@/lib/payee-account";
 import { VendorBankAccounts } from "@/components/VendorBankAccounts";
+import { VendorContacts } from "@/components/VendorContacts";
 import { VendorBankChangeReviews } from "@/components/VendorBankChangeReviews";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -196,7 +197,7 @@ export default function VendorDetailPage() {
     setSaving(true);
     setSaveError(null);
     try {
-      const body: VendorInput = { ...parsed.input, ...(cardPath ? { cardStoragePath: cardPath, source: "card_ocr" as const } : {}) };
+      const body: VendorInput = { ...parsed.input, ...(isNew ? {} : { contactName: undefined, title: undefined, mobile: undefined }), ...(cardPath ? { cardStoragePath: cardPath, source: "card_ocr" as const } : {}) };
       // 互動重送：名稱與名冊廠商相近（第八輪 vendor_name_similar）→ 問「確為不同公司」說明帶 confirmDistinctReason；
       // 改收款帳戶而廠商仍有未付期款（沒有開單）→ 問變更原因帶 changeReason（寫稽核）。名稱相同（vendor_name_duplicate）仍硬擋。
       const extra: { changeReason?: string; confirmDistinctReason?: string } = {};
@@ -417,11 +418,15 @@ export default function VendorDetailPage() {
             {F("name", "公司名稱 *", { maxLength: 120, wide: true })}
             {F("phone", "TEL", { multiline: true, maxLength: 200 })}
             {F("fax", "FAX", { multiline: true, maxLength: 200 })}
-            <div className="space-y-2">
-              {F("contactName", "承辦窗口", { multiline: true, maxLength: 300 })}
-              {F("title", "承辦窗口職稱", { ph: "列表會顯示在姓名後面", maxLength: 60 })}
-            </div>
-            {F("mobile", "Mobil", { multiline: true, maxLength: 200 })}
+            {isNew && (
+              <>
+                <div className="space-y-2">
+                  {F("contactName", "承辦窗口（第一筆）", { multiline: true, maxLength: 300 })}
+                  {F("title", "承辦窗口職稱", { ph: "列表會顯示在姓名後面", maxLength: 60 })}
+                </div>
+                {F("mobile", "Mobil", { multiline: true, maxLength: 200 })}
+              </>
+            )}
             {F("email", "E-mail", { multiline: true, maxLength: 500 })}
             {F("address", "公司地址", { maxLength: 300 })}
             {F("taxId", "統編", { ph: "8 碼" })}
@@ -429,6 +434,17 @@ export default function VendorDetailPage() {
             {F("website", "網址", { maxLength: 200 })}
             {F("note", "備註", { multiline: true, maxLength: 2000, wide: true })}
           </RosterSection>
+
+          {!isNew && vendor && (
+            <VendorContacts
+              key={vendor.id + JSON.stringify(vendor.contacts ?? [])}
+              vendorId={vendor.id}
+              initial={vendor.contacts ?? []}
+              ready={vendor.contactsReady === true}
+              canEdit={canEdit}
+              onSaved={() => void fetchVendor()}
+            />
+          )}
 
           <RosterSection title="其他" hint="Excel 沒有的欄位。" disabled={locked}>
             {canSeeBank && (

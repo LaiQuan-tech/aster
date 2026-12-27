@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, boolean, integer, timestamp, index } from "drizzle-orm/pg-core"
+import { pgTable, uuid, text, boolean, integer, timestamp, index, jsonb } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 
 /**
@@ -26,6 +26,8 @@ export const vendors = pgTable(
     rosterKind: text("roster_kind").notNull().default("supplier"),
     /** Excel「序」。 */
     seq: integer("seq"),
+    /** 列表拖曳排序（0200；2026-12-27 業主：序不顯示、上下拖曳）。空＝未排過，排在有值者之後依名稱。 */
+    sortOrder: integer("sort_order"),
     /** Excel「類別」（自由文字）。 */
     category: text("category"),
     /** Excel「細目」。 */
@@ -33,6 +35,9 @@ export const vendors = pgTable(
     /** Excel「編號」。 */
     code: text("code"),
     contactName: text("contact_name"),
+    /** 多筆承辦窗口（0201；2026-12-27 業主一筆一筆新增）：[{name,title,mobile}]。
+     * contact_name/title/mobile 保留＝第一筆的同步值（搜尋與舊畫面相容）。 */
+    contacts: jsonb("contacts"),
     title: text("title"),
     phone: text("phone"),
     /** Excel「FAX」（0076）。 */

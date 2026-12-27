@@ -208,7 +208,7 @@ export default function AnnouncementsPage() {
 
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-gray-500">公告列表</h2>
+          <h2 className="text-sm font-medium text-gray-500">公告列表（共 {rows.length} 則，需簽收 {rows.filter((a) => a.requires_signature).length} 則）</h2>
           {yearOptions.length > 1 && (
             <Segmented
               aria-label="年度"

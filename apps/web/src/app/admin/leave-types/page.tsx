@@ -390,7 +390,7 @@ export default function LeaveTypesPage() {
       </CollapsibleCard>
 
       <Card>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">假別列表</h2>
+        <h2 className="mb-4 text-sm font-medium text-gray-500">假別列表（共 {types.length} 種，必附憑證 {types.filter((t) => t.requiresAttachment).length} 種）</h2>
         {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
         {loading ? (
           <Empty>載入中…</Empty>
