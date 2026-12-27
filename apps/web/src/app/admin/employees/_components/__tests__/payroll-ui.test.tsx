@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Disclosure, InfoTip, ListRow, SectionRow } from "../payroll-ui";
 import { NhiDependentsCountField } from "../NhiDependentsCountField";
-import { InsuredLeaveHint } from "../EmployeePayrollPanel";
+import { EmployeePayrollPanel, InsuredLeaveHint } from "../EmployeePayrollPanel";
 
 describe("payroll-ui", () => {
   it("SectionRow：一行標題＋摘要＋動作，沒有 children 就不畫表格／「無」列", () => {
@@ -55,5 +55,14 @@ describe("payroll-ui", () => {
     expect(html).toMatch(/hidden=""[^>]*><form/);
     expect(html.toLowerCase()).toContain("novalidate");
     expect(html).toContain("明細 2 筆");
+  });
+  it("薪資表單：沒有約定每週工天數；空白的月薪表單不露出日薪，投保與勞退收在進階", () => {
+    const html = renderToStaticMarkup(<EmployeePayrollPanel employeeId="00000000-0000-4000-8000-000000000001" />);
+    expect(html).not.toContain("約定每週工天數");
+    expect(html).not.toContain(">日薪");
+    expect(html).toContain("本薪（月）");
+    expect(html).toMatch(/aria-expanded="false"[^>]*>進階：勞健保投保薪資、勞退月提繳（都留空，系統自動計算）/);
+    expect(html).toContain("僅存查，不影響扣繳");
+    expect(html).not.toContain("停用扶養");
   });
 });

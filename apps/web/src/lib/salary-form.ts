@@ -3,6 +3,7 @@
  *   • salaryFormFromStructure：API 讀進來的薪資結構 → 表單字串。PostgREST 的 numeric 可能回數字，
  *     先前直接放進 state，存檔比對時對數字呼叫 .trim() 丟 TypeError，畫面沒有任何訊息就停住。
  *   • buildSalaryPutBody：表單 → PUT /salary/:id 的 body（純函式，測試用同一份）。
+ *   • 約定每週工天數沒有任何計算會用，2026-12-27 起不在畫面、也不送（API 沒收到就不動資料庫既有值）。
  *   • 月薪制時薪 0／空白＝不另設，加班費與請假扣款依本薪自動換算（API 與引擎都不擋）。
  */
 import { wageFieldsChanged, type WageFormValues } from "./salary-completeness";
@@ -23,7 +24,6 @@ export interface SalaryStructureLike {
   daily_wage?: unknown;
   hourly_wage?: unknown;
   agreed_hours_per_week?: unknown;
-  agreed_days_per_week?: unknown;
   labor_insured_salary?: unknown;
   health_insured_salary?: unknown;
   pension_voluntary_rate?: unknown;
@@ -39,7 +39,6 @@ export interface SalaryFormState {
   dailyWage: string;
   hourlyWage: string;
   agreedHoursPerWeek: string;
-  agreedDaysPerWeek: string;
   laborGrade: string;
   healthGrade: string;
   /** 勞退自提率（%）。 */
@@ -59,7 +58,6 @@ export function salaryFormFromStructure(s: SalaryStructureLike): SalaryFormState
     dailyWage: formStr(s.daily_wage),
     hourlyWage: formStr(s.hourly_wage),
     agreedHoursPerWeek: formStr(s.agreed_hours_per_week),
-    agreedDaysPerWeek: formStr(s.agreed_days_per_week),
     laborGrade: formStr(s.labor_insured_salary),
     healthGrade: formStr(s.health_insured_salary),
     pensionPct: rateNum !== null && Number.isFinite(rateNum) ? String(Math.round(rateNum * 10000) / 100) : "",
@@ -74,7 +72,6 @@ export interface SalaryPutBody {
   dailyWage?: number | null;
   hourlyWage?: number;
   agreedHoursPerWeek: number | null;
-  agreedDaysPerWeek: number | null;
   laborInsuredSalary?: number | null;
   healthInsuredSalary?: number | null;
   pensionVoluntaryRate: number | null;
@@ -120,7 +117,6 @@ export function buildSalaryPutBody(
         }
       : {}),
     agreedHoursPerWeek: num(form.agreedHoursPerWeek),
-    agreedDaysPerWeek: num(form.agreedDaysPerWeek),
     ...(labor !== num(loaded.insured.labor) ? { laborInsuredSalary: labor } : {}),
     ...(health !== num(loaded.insured.health) ? { healthInsuredSalary: health } : {}),
     pensionVoluntaryRate: pct === null ? null : pct / 100,
@@ -128,4 +124,82 @@ export function buildSalaryPutBody(
     ...(form.pensionNewSystem !== loaded.pension.newSystem ? { pensionNewSystem: form.pensionNewSystem } : {}),
     ...(change ? { change } : {}),
   };
+}
+
+/** 表單上會依計薪方式決定擺哪裡的欄位。 */
+export type SalaryField =
+  | "baseSalary"
+  | "dailyWage"
+  | "hourlyWage"
+  | "agreedHoursPerWeek"
+  | "laborGrade"
+  | "healthGrade"
+  | "pensionWage"
+  | "pensionNewSystem";
+
+type WageField = "baseSalary" | "dailyWage" | "hourlyWage" | "agreedHoursPerWeek";
+const WAGE_FIELDS: readonly WageField[] = ["baseSalary", "dailyWage", "hourlyWage", "agreedHoursPerWeek"];
+
+/** 各計薪方式一定要看到的欄位（出勤天數制的本薪／時薪是加班與請假扣款的基準）。 */
+const MAIN_FIELDS: Record<SalaryMethod, readonly WageField[]> = {
+  monthly: ["baseSalary"],
+  by_attendance_days: ["dailyWage", "hourlyWage", "baseSalary"],
+  hourly: ["hourlyWage", "agreedHoursPerWeek"],
+};
+
+const positive = (v: string): boolean => (num(v) ?? 0) > 0;
+
+/**
+ * 薪資表單的欄位擺放（2026-12-27）：main＝直接顯示；advanced＝收在「進階」。
+ * 這個計薪方式用不到、但裡面有值的欄位一律列在 advanced（不清掉、看得到）；沒值的不出現。
+ * `loaded`＝剛讀進來的表單：原本有值的欄位，編輯到一半清空時不會突然消失。
+ */
+export function salaryFieldLayout(form: SalaryFormState, loaded?: SalaryFormState | null): { main: SalaryField[]; advanced: SalaryField[] } {
+  const main = MAIN_FIELDS[form.method];
+  const extra = WAGE_FIELDS.filter(
+    (f) =>
+      !main.includes(f) &&
+      ((form.method === "monthly" && f === "hourlyWage") || positive(form[f]) || (loaded ? positive(loaded[f]) : false)),
+  );
+  return { main: [...main], advanced: [...extra, "laborGrade", "healthGrade", "pensionWage", "pensionNewSystem"] };
+}
+
+/** 「進階」裡有幾項已填（> 0 就自動展開）。投保薪資填 0＝不在本公司投保，也算已填。 */
+export function advancedFilledCount(form: SalaryFormState): number {
+  return salaryFieldLayout(form).advanced.filter((f) => {
+    if (f === "pensionNewSystem") return !form.pensionNewSystem;
+    if (f === "laborGrade" || f === "healthGrade" || f === "pensionWage") return form[f].trim() !== "";
+    return positive(form[f]);
+  }).length;
+}
+
+/**
+ * 投保薪資留空＝自動，但基數（時薪制＝時薪×約定每週工時，其他＝本薪）沒填就算不出來，計薪時投保薪資是 0。
+ * 規則同 packages/rules 的 insuredBaseFor。算得出來、或兩項都自己填了＝null。只提示，不擋存檔。
+ */
+export function insuredBasisNote(form: SalaryFormState): string | null {
+  const blank = [...(form.laborGrade.trim() === "" ? ["勞"] : []), ...(form.healthGrade.trim() === "" ? ["健"] : [])];
+  if (blank.length === 0) return null;
+  const hourly = form.method === "hourly";
+  if (hourly ? positive(form.hourlyWage) && positive(form.agreedHoursPerWeek) : positive(form.baseSalary)) return null;
+  const missing = hourly ? "時薪與約定每週工時" : "本薪（月）";
+  return `${missing}沒填，算不出投保薪資，${blank.join("")}保會是 0。請補上${missing}，或在「進階」自己填投保薪資。`;
+}
+
+/** 非時薪制卻留著「約定每週工時」：假別額度照樣會看它（packages/rules 的 partTimeFactor，未滿 40 小時按比例）。 */
+export function residualHoursNote(form: SalaryFormState): string | null {
+  if (form.method === "hourly" || !positive(form.agreedHoursPerWeek)) return null;
+  return (num(form.agreedHoursPerWeek) ?? 0) < 40
+    ? `假別額度仍會按 ${form.agreedHoursPerWeek.trim()}/40 小時的比例折算；全職請清空。`
+    : "未滿 40 小時才會按比例折算假別額度；全職請清空。";
+}
+
+/** 月薪制卻留著時薪：加班費與請假扣款會用這個時薪，不是由本薪換算。 */
+export function residualHourlyWageNote(form: SalaryFormState): string | null {
+  return form.method === "monthly" && positive(form.hourlyWage) ? "加班費與請假扣款會用這個時薪計算，不是由本薪換算；沒有另訂時薪請清空。" : null;
+}
+
+/** GET /salary/:id 失敗時：只有 404＝確定還沒設定過薪資（可用空白表單）；其他錯誤（斷線、500、權限）都是「沒讀到」。 */
+export function isSalaryNotSet(err: unknown): boolean {
+  return (err as { status?: unknown } | null | undefined)?.status === 404;
 }

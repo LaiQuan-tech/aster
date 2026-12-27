@@ -21,6 +21,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, Pill, inputCls, useToast } from "@/components/admin-ui";
 import {
   getDepartments,
+  getEmployeeProfile,
   getEmployeesWithProfile,
   getShifts,
   saveEmployeeProfile,
@@ -44,6 +45,8 @@ import {
   type EditableEmployee,
   type EmployeeForm,
 } from "@/lib/employee-edit";
+import { bankMismatchNote, BANKS, genderFromIdNumber, statusDateNote, withBankAutofill } from "@/lib/employee-autofill";
+import { todayTaipei } from "@/lib/employee-status";
 import { describeEmployeeError } from "@/lib/employee-errors";
 import { personalChanges, personalFormFrom, type PersonalForm, type PersonalKey } from "@/lib/employee-personal";
 import { EMPLOYMENT_TYPES, EMPLOYMENT_TYPE_LABELS } from "@/lib/ess-tabs";
@@ -80,6 +83,10 @@ const EmployeeLeavePanel = dynamic(
   () => import("../_components/EmployeeLeavePanel").then((m) => m.EmployeeLeavePanel),
   { loading: panelLoading },
 );
+
+const JOB_HISTORY_FAILED = "但職務經歷「調部門」沒有記錄成功，請到 My Data 的「職務經歷」手動新增一筆。";
+
+const JOB_HISTORY_EXISTS = "職務經歷已有生效日相近的「調部門」紀錄，這次沒有另外新增；要另外記請到 My Data 的「職務經歷」新增";
 
 const UNSAVED_PROMPT = "這位員工的資料還沒儲存，確定要離開嗎？";
 
@@ -255,6 +262,8 @@ export default function EmployeeDetailPage() {
 
   const [form, setForm] = useState<EmployeeForm | null>(null);
   const [personal, setPersonal] = useState<PersonalForm>(() => personalFormFrom({}));
+  /** 改單位時一併記的「調部門」經歷生效日。 */
+  const [deptDate, setDeptDate] = useState(() => todayTaipei());
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -272,6 +281,7 @@ export default function EmployeeDetailPage() {
       setNotFound(row === null);
       if (row) {
         setForm(employeeFormFrom(row));
+        setDeptDate(todayTaipei());
         if (resetPersonal) setPersonal(personalFormFrom(row));
       }
     },
@@ -379,6 +389,24 @@ export default function EmployeeDetailPage() {
     setForm((current) => (current ? { ...current, [key]: value } : current));
   const setPersonalField = (key: PersonalKey, value: string) => setPersonal((current) => ({ ...current, [key]: value }));
 
+  const setBankField = (key: "bankCode" | "bankAccount", value: string) =>
+    setPersonal((current) => ({
+      ...current,
+      ...withBankAutofill(current, { [key]: value }, form?.name ?? "", employee?.accountHolder ?? ""),
+    }));
+
+  /** 證號帶得出性別、而性別還沒填過 → 一起存；讀不到現有性別就不帶（不冒覆蓋的險）。 */
+  async function genderToFill(employeeId: string, idNumber: string | null | undefined): Promise<string | null> {
+    const gender = genderFromIdNumber(idNumber);
+    if (!gender) return null;
+    try {
+      const { profile } = await getEmployeeProfile(employeeId);
+      return profile?.gender?.trim() ? null : gender;
+    } catch {
+      return null;
+    }
+  }
+
   async function copyEmail(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -393,6 +421,7 @@ export default function EmployeeDetailPage() {
     if (dirty && !window.confirm("放棄這次的修改？")) return;
     setForm(employeeFormFrom(employee));
     setPersonal(personalFormFrom(employee));
+    setDeptDate(todayTaipei());
     setSaveError(null);
   }
 
@@ -409,10 +438,21 @@ export default function EmployeeDetailPage() {
       toast.show("沒有需要儲存的變更", "info");
       return;
     }
+    const deptChanged = patch.deptId !== undefined;
+    if (deptChanged && !deptDate) {
+      setSaveError("請填調部門生效日");
+      return;
+    }
     setSaving(true);
     setSaveError(null);
+    let historyFailed = false;
+    let historyExists = false;
     try {
-      if (Object.keys(patch).length > 0) await updateEmployee(employee.id, patch);
+      if (Object.keys(patch).length > 0) {
+        const res = await updateEmployee(employee.id, deptChanged ? { ...patch, deptEffectiveDate: deptDate } : patch);
+        historyFailed = res.jobHistory === "failed";
+        historyExists = res.jobHistory === "exists";
+      }
     } catch (err) {
       setSaveError(describeEmployeeError(err, "更新失敗"));
       setSaving(false);
@@ -421,7 +461,8 @@ export default function EmployeeDetailPage() {
     let personalError: string | null = null;
     if (Object.keys(personalPatch).length > 0) {
       try {
-        await saveEmployeeProfile(employee.id, personalPatch);
+        const gender = await genderToFill(employee.id, personalPatch.idNumber);
+        await saveEmployeeProfile(employee.id, gender ? { ...personalPatch, gender } : personalPatch);
       } catch (err) {
         personalError = err instanceof Error ? err.message : "更新失敗";
       }
@@ -432,9 +473,11 @@ export default function EmployeeDetailPage() {
       setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
     }
     if (personalError) {
-      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}`);
+      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`);
+    } else if (historyFailed) {
+      setSaveError(`員工資料已儲存。${JOB_HISTORY_FAILED}`);
     } else {
-      toast.show("已儲存", "success");
+      toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : "已儲存", "success");
     }
     setSaving(false);
   }
@@ -462,6 +505,8 @@ export default function EmployeeDetailPage() {
   }
 
   const readOnly = !canManage;
+  const statusNote = statusDateNote(form);
+  const bankNote = bankMismatchNote(personal.bankCode, personal.bankName);
   const locked = readOnly || saving;
   const target = { id: employee.id, role: employee.role };
   const roleLocked = roleChangeLockedFor(viewer, target, policy);
@@ -579,6 +624,11 @@ export default function EmployeeDetailPage() {
                 ))}
               </select>
             </Row>
+            {form.deptId !== (employee.dept_id ?? "") && (
+              <Row label="調部門生效日" htmlFor="emp-dept-date" hint="存檔會自動記一筆「調部門」職務經歷；近期已有生效日相近的同一筆就不重複記。">
+                <input id="emp-dept-date" type="date" className={inputCls} value={deptDate} onChange={(e) => setDeptDate(e.target.value)} />
+              </Row>
+            )}
             <Row label="身分類別" htmlFor="emp-type">
               <select id="emp-type" className={inputCls} value={form.employmentType} onChange={(e) => set("employmentType", e.target.value)}>
                 {EMPLOYMENT_TYPES.map((value) => (
@@ -635,6 +685,11 @@ export default function EmployeeDetailPage() {
                 <option value="inactive">停用</option>
               </select>
             </Row>
+            {statusNote && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:col-span-2" role="status" data-testid="status-date-note">
+                {statusNote}
+              </p>
+            )}
           </Section>
 
           <div className="space-y-4 md:space-y-6">
@@ -681,7 +736,7 @@ export default function EmployeeDetailPage() {
                   onChange={(e) => setPersonalField("birthday", e.target.value)}
                 />
               </Row>
-              <Row label="身分證字號" htmlFor="emp-idno" hint="自動轉大寫；不驗格式（外籍居留證格式不同）。">
+              <Row label="身分證字號" htmlFor="emp-idno" hint="自動轉大寫；性別沒填過的話會一起帶出。不驗格式（外籍居留證格式不同）。">
                 <input
                   id="emp-idno"
                   className={inputCls}
@@ -705,12 +760,20 @@ export default function EmployeeDetailPage() {
           </div>
 
           <Section title="薪轉帳戶" disabled={locked}>
-            <Row label="銀行代碼" htmlFor="emp-bank-code">
+            <Row label="銀行代碼" htmlFor="emp-bank-code" hint="打代碼或從清單選，會自動帶出銀行名稱。">
+              <datalist id="emp-bank-codes">
+                {BANKS.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </datalist>
               <input
                 id="emp-bank-code"
+                list="emp-bank-codes"
                 className={inputCls}
                 value={personal.bankCode}
-                onChange={(e) => setPersonalField("bankCode", e.target.value)}
+                onChange={(e) => setBankField("bankCode", e.target.value)}
                 autoComplete="off"
               />
             </Row>
@@ -722,17 +785,18 @@ export default function EmployeeDetailPage() {
                 onChange={(e) => setPersonalField("bankName", e.target.value)}
                 autoComplete="off"
               />
+              {bankNote && <p className="mt-1 text-xs text-amber-700" role="status" data-testid="bank-mismatch">{bankNote}</p>}
             </Row>
             <Row label="帳號" htmlFor="emp-bank-account">
               <input
                 id="emp-bank-account"
                 className={`${inputCls} tabular-nums`}
                 value={personal.bankAccount}
-                onChange={(e) => setPersonalField("bankAccount", e.target.value)}
+                onChange={(e) => setBankField("bankAccount", e.target.value)}
                 autoComplete="off"
               />
             </Row>
-            <Row label="戶名" htmlFor="emp-bank-holder">
+            <Row label="戶名" htmlFor="emp-bank-holder" hint="自動帶員工姓名，不同可改。">
               <input
                 id="emp-bank-holder"
                 className={inputCls}

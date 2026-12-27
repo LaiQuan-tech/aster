@@ -8,7 +8,7 @@
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, ErrorText } from "@/components/admin-ui";
-import { nhiHeadline } from "@/lib/payroll-panel-text";
+import { nhiHeadline, nhiMismatchNote } from "@/lib/payroll-panel-text";
 import { formBoxCls, LinkButton, SectionRow } from "./payroll-ui";
 import {
   getNhiDependentsCount,
@@ -98,6 +98,7 @@ export function NhiDependentsCountField({
   }
 
   const unavailable = data != null && !data.available;
+  const mismatch = nhiMismatchNote(data);
 
   return (
     <SectionRow
@@ -113,7 +114,9 @@ export function NhiDependentsCountField({
       }
     >
       {data?.override != null && (
-        <p className="text-xs text-amber-700">目前以直接輸入的人數計費，明細僅供參考。</p>
+        <p className={`text-xs ${mismatch ? "text-amber-700" : "text-gray-500"}`} data-testid="nhi-mismatch">
+          {mismatch ?? "目前以直接輸入的人數計費，明細僅供參考。"}
+        </p>
       )}
       {unavailable && <p className="text-xs text-amber-700">資料庫尚未支援直接輸入人數，目前依明細計算。</p>}
       <div id={formId} hidden={!editing}>

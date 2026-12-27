@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js"
 import { createHash } from "node:crypto"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { companyInsertPatch, defaultCompanyIdForNewEmployee } from "./employee-company.js"
+import { normalizeEmpNo } from "./emp-no.js"
+import { recordHire } from "./job-history-auto.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import { parseCsv } from "../lib/csv.js"
 import { logger } from "../lib/logger.js"
@@ -451,6 +453,9 @@ export interface BulkInviteSummary {
   rows: BulkRowResult[]
 }
 
+const squashName = (v: string) => v.replace(/\s+/g, "").toLowerCase()
+const sameName = (a: string, b: string) => squashName(a) === squashName(b)
+
 interface EmployeeLite {
   id: string
   name: string
@@ -503,6 +508,11 @@ export async function bulkInviteFromCsv(opts: {
   tenantId: string
   csv: string
   dryRun?: boolean
+  /**
+   * 後台「新增員工」單筆邀請（2026-12-27）：填的是新人的工號，命中既有員工時姓名也要相同才綁定，
+   * 不同人就擋下，避免把新人的帳號綁到別人身上；比對不分大小寫。批次匯入不帶，仍以工號為準。
+   */
+  singleCreate?: boolean
   actorEmpId?: string | null
   context: string
 }): Promise<BulkInviteSummary> {
@@ -605,8 +615,14 @@ export async function bulkInviteFromCsv(opts: {
       // ── 找既有列：工號 → 唯一同名 → 新建 ──
       let target: EmployeeLite | null = null
       if (empNo) {
-        const hits = employees.filter((e) => e.emp_no === empNo)
-        const free = hits.filter((e) => !e.user_id)
+        const hits = opts.singleCreate
+          ? employees.filter((e) => normalizeEmpNo(e.emp_no) === normalizeEmpNo(empNo))
+          : employees.filter((e) => e.emp_no === empNo)
+        const free = hits.filter((e) => !e.user_id && (!opts.singleCreate || sameName(e.name, name)))
+        if (opts.singleCreate && free.length === 0 && hits.length > 0) {
+          skip(line, name, email, `emp_no_taken: 工號 ${empNo} 已經有人使用，請換一個`)
+          continue
+        }
         if (free.length === 1) target = free[0]
         else if (free.length > 1) {
           skip(line, name, email, `ambiguous_emp_no: 工號 ${empNo} 有 ${free.length} 列未綁帳號`)
@@ -617,10 +633,10 @@ export async function bulkInviteFromCsv(opts: {
         }
       }
       if (!target) {
-        const sameName = employees.filter((e) => e.name === name && !e.user_id && e.status === "active")
-        if (sameName.length === 1) target = sameName[0]
-        else if (sameName.length > 1) {
-          skip(line, name, email, `ambiguous_name: 有 ${sameName.length} 位同名且未綁帳號的員工，請補工號`)
+        const namesakes = employees.filter((e) => e.name === name && !e.user_id && e.status === "active")
+        if (namesakes.length === 1) target = namesakes[0]
+        else if (namesakes.length > 1) {
+          skip(line, name, email, `ambiguous_name: 有 ${namesakes.length} 位同名且未綁帳號的員工，請補工號`)
           continue
         }
       }
@@ -697,6 +713,7 @@ export async function bulkInviteFromCsv(opts: {
             actorEmpId: opts.actorEmpId ?? null,
             context: opts.context,
           })
+          await recordHire(tenantId, employeeId, { hireDate: raw.hireDate, deptId })
           action = "created"
         }
       } catch (err) {

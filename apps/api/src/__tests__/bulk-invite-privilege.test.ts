@@ -292,3 +292,33 @@ describe("sendEmployeeAccountLink — 受保護帳號、未綁登入帳號時一
     expect(fallback).toMatchObject({ code: "no_email" })
   })
 })
+
+describe("單筆新增（singleCreate）：工號命中既有員工時姓名也要相同", () => {
+  const single = (csv: string) =>
+    bulkInviteFromCsv({ tenantId: TENANT_ID, csv, dryRun: true, singleCreate: true, actorEmpId: HR, context: "test" })
+
+  it("命中未綁帳號的別人 → 擋下、不建帳號、不綁定；不分大小寫", async () => {
+    for (const no of ["E100", "e100"]) {
+      const res = await single(csvOf(`測試新人,new@example.test,${no},employee`))
+      expect(res).toMatchObject({ created: 0, bound: 0, skipped: 1 })
+      expect(res.rows[0]?.error).toMatch(/^emp_no_taken: /)
+    }
+    expect(adminAuth.generateLink).not.toHaveBeenCalled()
+    expect(rowOf(FREE_EMP).user_id).toBeNull()
+  })
+
+  it("工號已有帳號（大小寫不同也算）→ 擋下", async () => {
+    expect((await single(csvOf("測試新人,new@example.test,h001,employee"))).rows[0]?.error).toMatch(/^emp_no_taken: /)
+  })
+
+  it("工號與姓名都相同 → 照舊綁定；沒撞號 → 新建", async () => {
+    expect(await single(csvOf("待開通員工,free@example.test,e100,employee"))).toMatchObject({ bound: 1, skipped: 0 })
+    expect(rowOf(FREE_EMP).user_id).not.toBeNull()
+    expect(await single(csvOf("測試新人,new@example.test,E101,employee"))).toMatchObject({ created: 1 })
+  })
+
+  it("批次匯入（不帶 singleCreate）維持以工號為準：姓名不同仍綁定", async () => {
+    expect(await bulk(csvOf("測試別名,free@example.test,E100,employee"), HR)).toMatchObject({ bound: 1, skipped: 0 })
+    expect(rowOf(FREE_EMP).user_id).not.toBeNull()
+  })
+})
