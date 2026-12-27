@@ -115,6 +115,15 @@ export function parseHm(value: string | null | undefined): number | null {
   return h * 60 + min;
 }
 
+/** 班別時段有沒有碰到晚上 10 點～早上 6 點（班別頁「夜班」標籤；下班不晚於上班＝跨日）。 */
+export function isNightHours(startTime: string, endTime: string): boolean {
+  const start = parseHm(startTime);
+  let end = parseHm(endTime);
+  if (start == null || end == null) return false;
+  if (end <= start) end += 1440;
+  return start < 360 || end > 1320;
+}
+
 /** 分鐘數 → `HH:mm`（超過 24 小時取餘數；跨日的凌晨時間顯示成 01:30）。 */
 export function fmtMinutes(minutes: number): string {
   const m = ((Math.round(minutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
