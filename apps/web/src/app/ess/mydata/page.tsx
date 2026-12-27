@@ -23,13 +23,13 @@ import {
   type ProfileAggregate,
   type SaveProfileBody,
 } from "@/lib/ess-api";
-import { profileSaveBody, type ProfileField } from "@/lib/profile-form";
+import { profileSaveBody, isValidTaiwanId, TAIWAN_COUNTIES, type ProfileField } from "@/lib/profile-form";
 import { accountErrorMessage, changeMyPassword } from "@/lib/auth-api";
 import { listProfileChangeRequests, type ProfileChangeRequest } from "@/lib/people-extras-api";
 import { MyNhiDependentsCard } from "./MyNhiDependentsCard";
 
 const input =
-  "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
+  "w-full rounded-md border border-gray-300 px-3 py-2.5 text-base focus:border-gray-400 focus:outline-none sm:text-sm";
 const label = "mb-1 block text-xs font-medium text-gray-500";
 
 // My Data 六分頁.
@@ -41,9 +41,9 @@ type Tab = (typeof TABS)[number];
 const BASIC_FIELDS: ProfileField[] = [
   { key: "englishName", label: "英文姓名" },
   { key: "nationality", label: "國籍" },
-  { key: "gender", label: "性別" },
-  { key: "idType", label: "證件類型" },
-  { key: "idNumber", label: "證件號碼" },
+  { key: "gender", label: "性別", options: ["男", "女", "其他"] },
+  { key: "idType", label: "證件類型", options: ["身分證", "護照", "居留證", "健保卡", "其他"] },
+  { key: "idNumber", label: "證件號碼", kind: "id", hint: "身分證字號會即時檢查格式" },
   { key: "idExpiry", label: "證件到期日", type: "date" },
   { key: "idType2", label: "證件類型2" },
   { key: "idNumber2", label: "證件號碼2" },
@@ -53,22 +53,22 @@ const BASIC_FIELDS: ProfileField[] = [
   { key: "idExpiry3", label: "證件到期日3", type: "date" },
   { key: "entryDate", label: "入境時間", type: "date" },
   { key: "birthday", label: "生日", type: "date" },
-  { key: "maritalStatus", label: "婚姻狀態" },
+  { key: "maritalStatus", label: "婚姻狀態", options: ["未婚", "已婚", "離婚", "喪偶", "其他"] },
 ];
 
 // 通訊資料 fields.
 const CONTACT_FIELDS: ProfileField[] = [
-  { key: "phone", label: "電話(手機)" },
-  { key: "phoneMobile2", label: "電話(手機2)" },
-  { key: "phoneLandline", label: "電話(市話)" },
-  { key: "registeredAddress", label: "戶籍地址" },
-  { key: "address", label: "聯絡地址" },
-  { key: "companyEmail", label: "公司信箱" },
-  { key: "personalEmail", label: "私人信箱" },
+  { key: "phone", label: "電話(手機)", kind: "tel", required: true, autoComplete: "tel" },
+  { key: "phoneMobile2", label: "電話(手機2)", kind: "tel", autoComplete: "tel" },
+  { key: "phoneLandline", label: "電話(市話)", kind: "tel", autoComplete: "tel" },
+  { key: "registeredAddress", label: "戶籍地址", kind: "address", autoComplete: "street-address" },
+  { key: "address", label: "聯絡地址", kind: "address", autoComplete: "street-address" },
+  { key: "companyEmail", label: "公司信箱", kind: "email", autoComplete: "email" },
+  { key: "personalEmail", label: "私人信箱", kind: "email", autoComplete: "email" },
   { key: "lineUserId", label: "LINE User ID", readOnly: true },
-  { key: "emergencyContact", label: "緊急聯絡人" },
-  { key: "emergencyRelationship", label: "緊急聯絡人關係" },
-  { key: "emergencyPhone", label: "緊急聯絡人電話" },
+  { key: "emergencyContact", label: "緊急聯絡人", required: true, autoComplete: "name" },
+  { key: "emergencyRelationship", label: "緊急聯絡人關係", options: ["配偶", "父母", "子女", "兄弟姊妹", "朋友", "其他"] },
+  { key: "emergencyPhone", label: "緊急聯絡人電話", kind: "tel", required: true, autoComplete: "tel" },
 ];
 
 // GET returns snake_case; map camelCase form key -> snake_case profile key.
@@ -160,26 +160,79 @@ function ProfileFieldsForm({
     }
   }
 
+  const editable = fields.filter((f) => !f.readOnly);
+  const filled = editable.filter((f) => (values[f.key as string] ?? "").trim()).length;
+  const fieldError = (f: ProfileField): string | null => {
+    const v = (values[f.key as string] ?? "").trim();
+    if (f.required && !v) return "必填";
+    if (!v) return null;
+    if (f.kind === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "信箱格式不對";
+    if (f.kind === "tel" && v.replace(/\D/g, "").length < 8) return "電話號碼太短";
+    if (f.kind === "id" && /^[A-Za-z][12]\d{8}$/.test(v) && !isValidTaiwanId(v)) return "身分證字號檢查碼不對，請再確認";
+    return null;
+  };
+  const errors = editable.map(fieldError).filter(Boolean).length;
+
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {fields.map((f) => (
-          <div key={f.key as string}>
-            <label className={label}>{f.label}</label>
-            <input
-              className={input}
-              type={f.type ?? "text"}
-              value={values[f.key as string] ?? ""}
-              readOnly={f.readOnly}
-              onChange={f.readOnly ? undefined : (e) => setValues((p) => ({ ...p, [f.key as string]: e.target.value }))}
-            />
-            {f.key === "lineUserId" && <p className="mt-1 text-xs text-gray-500">由「更多」頁的 LINE 綁定自動帶入，不能自行填寫。</p>}
-          </div>
-        ))}
+      <div className="flex items-center gap-3 text-sm text-gray-600">
+        <span className="tabular-nums">已填 {filled}／{editable.length} 欄</span>
+        <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-valuenow={filled} aria-valuemax={editable.length}>
+          <div className="h-full rounded-full bg-green-500 transition-all" style={{ width: `${editable.length ? (filled / editable.length) * 100 : 0}%` }} />
+        </div>
+        {errors > 0 && <span className="text-red-600">{errors} 欄要修正</span>}
       </div>
-      <div className="flex items-center gap-3">
-        <Button type="submit">儲存</Button>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {fields.map((f) => {
+          const err = fieldError(f);
+          const value = values[f.key as string] ?? "";
+          const set = (v: string) => setValues((p) => ({ ...p, [f.key as string]: v }));
+          return (
+            <div key={f.key as string} className={f.kind === "address" ? "sm:col-span-2 lg:col-span-3" : undefined}>
+              <label className={label}>{f.label}{f.required && <span className="text-red-500"> *</span>}{f.readOnly && <span className="ml-1 text-gray-400">（唯讀）</span>}</label>
+              {f.options ? (
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={f.label}>
+                  {f.options.map((opt) => (
+                    <button key={opt} type="button" disabled={f.readOnly} onClick={() => set(value === opt ? "" : opt)}
+                      className={`rounded-full border px-3 py-2 text-sm ${value === opt ? "border-blue-600 bg-blue-50 font-medium text-blue-800" : "border-gray-300 text-gray-700"}`}>
+                      {opt}
+                    </button>
+                  ))}
+                  {value && !f.options.includes(value) && <span className="self-center text-sm text-gray-500">目前：{value}</span>}
+                </div>
+              ) : f.kind === "address" ? (
+                <div className="flex gap-2">
+                  <select className={`${input} w-32 shrink-0`} aria-label={`${f.label}縣市`}
+                    value={TAIWAN_COUNTIES.find((c) => value.startsWith(c)) ?? ""}
+                    onChange={(e) => set(e.target.value + value.replace(new RegExp(`^(${TAIWAN_COUNTIES.join("|")})`), ""))}>
+                    <option value="">縣市</option>
+                    {TAIWAN_COUNTIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <input className={input} value={value} readOnly={f.readOnly} autoComplete={f.autoComplete}
+                    placeholder="區／路／號" onChange={(e) => set(e.target.value)} />
+                </div>
+              ) : (
+                <input
+                  className={`${input} ${err ? "border-red-400" : ""} ${f.readOnly ? "bg-gray-50 text-gray-500" : ""}`}
+                  type={f.type ?? (f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : "text")}
+                  inputMode={f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : undefined}
+                  autoComplete={f.autoComplete}
+                  value={value}
+                  readOnly={f.readOnly}
+                  onChange={f.readOnly ? undefined : (e) => set(e.target.value)}
+                />
+              )}
+              {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+              {!err && f.hint && <p className="mt-1 text-xs text-gray-400">{f.hint}</p>}
+              {f.key === "lineUserId" && <p className="mt-1 text-xs text-gray-500">由「更多」頁的 LINE 綁定自動帶入，不能自行填寫。</p>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="sticky bottom-16 z-10 flex items-center gap-3 rounded-xl bg-white/95 p-2 shadow-sm ring-1 ring-gray-100 lg:static lg:shadow-none lg:ring-0">
+        <Button type="submit" disabled={errors > 0}>儲存</Button>
         {msg && <span className="text-sm text-green-600">{msg}</span>}
+        {errors > 0 && <span className="text-sm text-red-600">先修正紅字欄位</span>}
       </div>
     </form>
   );
@@ -392,12 +445,12 @@ export default function MyDataPage() {
       ) : (
         <Card>
           {/* 六分頁 */}
-          <nav className="-mx-1 mb-5 flex flex-wrap gap-1 border-b border-gray-100 px-1 pb-2">
+          <nav className="-mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-gray-100 px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="我的資料分頁">
             {TABS.map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium sm:rounded-md sm:px-3 sm:py-1.5 ${tab === t ? "text-white" : "text-gray-600 hover:bg-gray-100"}`}
+                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium sm:rounded-md sm:px-3 sm:py-1.5 ${tab === t ? "text-white" : "text-gray-600 hover:bg-gray-100"}`}
                 style={tab === t ? { backgroundColor: "var(--brand)" } : undefined}
               >
                 {t}
@@ -407,7 +460,7 @@ export default function MyDataPage() {
 
           {tab === "基本資料" && empId && (
             <>
-              <div className="mb-4 flex flex-wrap items-center gap-4 rounded-xl bg-gray-50 p-4">
+              <div className="mb-4 flex items-start gap-4 rounded-xl bg-gray-50 p-4">
                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl bg-white text-lg font-semibold text-gray-500 ring-1 ring-gray-200">
                   {data.profile?.photo_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -416,17 +469,12 @@ export default function MyDataPage() {
                     data.basic.name.slice(0, 1)
                   )}
                 </div>
-                <dl className="grid flex-1 grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-                  <dt className="text-gray-500">姓名</dt>
-                  <dd className="font-medium">
-                    {data.basic.name}
-                    <p className="text-xs font-normal text-gray-500">要改姓名請洽人資</p>
-                  </dd>
-                  <dt className="text-gray-500">員工編號</dt>
-                  <dd>{data.basic.emp_no ?? "—"}</dd>
-                  <dt className="text-gray-500">照片</dt>
-                  <dd>{data.profile?.photo_file_name ?? "尚未上傳"}</dd>
-                </dl>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-lg font-semibold text-gray-900">{data.basic.name}</p>
+                  <p className="mt-0.5 text-xs text-gray-500">姓名由人資維護，要改姓名請洽人資</p>
+                  <p className="mt-1 text-sm text-gray-600">員工編號 {data.basic.emp_no ?? "—"}</p>
+                  <p className="truncate text-sm text-gray-600">照片 {data.profile?.photo_file_name ?? "尚未上傳"}</p>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <label className="cursor-pointer rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700">
                     上傳照片

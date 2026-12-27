@@ -586,3 +586,9 @@ body {
     animation: none;
   }
 }
+
+/* ESS 手機（2026-12-27）：輸入框字級至少 16px 防 iOS 聚焦自動縮放；內容不橫向溢出。 */
+@media (max-width: 640px) {
+  input, select, textarea { font-size: 16px; }
+  body { overflow-x: hidden; }
+}
