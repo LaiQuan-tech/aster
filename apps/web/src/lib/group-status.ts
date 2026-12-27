@@ -1,11 +1,12 @@
 /**
- * 平台管理員首頁「集團狀況」與「款項往來」（/admin/cashflow）的讀取與純函式。
+ * 平台管理員的首頁、集團總覽與「款項往來」（/admin/cashflow）的讀取與純函式。
  * 口徑見 apps/api/src/services/group-status.ts、cashflow.ts 檔頭；兩支都是唯讀、只給在職 platform_admin。
  * 有 vitest（lib/__tests__/group-status.test.ts）。
  */
 import { apiFetch } from "./api-client";
 import { DISBURSEMENT_STATUS_LABELS } from "./disbursements-api";
 import { RECEIVABLE_STATE_LABELS } from "./projects-ext-api";
+import type { OverviewDay, PunchOverview } from "./punch-overview";
 
 export type CashflowStatus = "received" | "unbilled" | "billed" | "invoiced" | "overdue" | "draft" | "pending_approval" | "approved" | "paid";
 
@@ -59,6 +60,24 @@ export interface AttendanceStatus {
   holidayWork: number;
 }
 
+const DAY_OFF_LABEL: Partial<Record<OverviewDay["dayType"], string>> = { rest_day: "休息日", regular_leave: "例假", fixed_holiday: "國定假日" };
+
+/** 打卡紀錄當日總覽 → 首頁的今天出缺勤；規則同 apps/api/src/services/group-status.ts attendanceStatus（HR 打不了 group-status）。 */
+export function attendanceOf(overview: Pick<PunchOverview, "employees" | "stats" | "today">): AttendanceStatus {
+  const types = overview.employees.flatMap((e) => e.days.filter((d) => d.date === overview.today).map((d) => d.dayType));
+  const s = overview.stats[overview.today];
+  return {
+    dayOff: types.length > 0 && types.every((t) => t !== "workday") ? (types.map((t) => DAY_OFF_LABEL[t]).find(Boolean) ?? "休假日") : null,
+    expected: s?.expected ?? 0,
+    arrived: s?.arrived ?? 0,
+    onLeave: s?.onLeave ?? 0,
+    late: s?.late ?? 0,
+    absent: s?.absent ?? 0,
+    notYet: s?.notYet ?? 0,
+    holidayWork: s?.holidayWork ?? 0,
+  };
+}
+
 export interface PeriodMoney {
   received: number;
   paidOut: number;
@@ -99,13 +118,15 @@ export interface Cashflow {
 
 const periodQuery = (year: number, month: number | null) => `?year=${year}${month === null ? "" : `&month=${month}`}`;
 
-/** `pending`：要不要一起查待匯出（與期間無關，拿到一次就不用再查）。 */
-export function getGroupMoney(year: number, month: number | null, pending: boolean): Promise<GroupMoney> {
-  return apiFetch<GroupMoney>(`/dashboard/group-money${periodQuery(year, month)}${pending ? "&pending=1" : ""}`);
+/** `pending`：要不要一起查待匯出（與期間無關，拿到一次就不用再查）。companyId 省略＝全集團。 */
+export function getGroupMoney(year: number, month: number | null, pending: boolean, companyId?: string): Promise<GroupMoney> {
+  return apiFetch<GroupMoney>(
+    `/dashboard/group-money${periodQuery(year, month)}${pending ? "&pending=1" : ""}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ""}`,
+  );
 }
 
-export function getGroupStatus(): Promise<GroupStatus> {
-  return apiFetch<GroupStatus>("/dashboard/group-status");
+export function getGroupStatus(companyId?: string): Promise<GroupStatus> {
+  return apiFetch<GroupStatus>(`/dashboard/group-status${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ""}`);
 }
 
 export function getCashflow(year: number, month: number | null): Promise<Cashflow> {

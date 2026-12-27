@@ -1,16 +1,13 @@
 /**
- * 後台首頁（app/admin/page.tsx）的純函式：數字格式、頂部 4 個大數字、「需要你處理」清單、下鑽連結、下游頁面讀網址篩選。
- * 全部無 React、無 IO，有 vitest（lib/__tests__/boss-dashboard.test.ts）。
+ * 後台首頁（app/admin/page.tsx，目前公司的總覽）與集團總覽（app/admin/group-overview）的純函式：數字格式、款項大數字、
+ * 「待處理事項」清單、下鑽連結、下游頁面讀網址篩選。全部無 React、無 IO，有 vitest（lib/__tests__/boss-dashboard.test.ts）。
  *
- * 首頁兩種版面（homeViewerOf）：
- *   • group（在職 platform_admin，2026-12-27 業主：「方便了解集團的各專案、人員狀況、發薪結果＆出缺勤，以及每筆款項」）：
- *     4 個錢的數字（已收款／已匯出／未收款／待匯出）→ 專案、出缺勤、最近發薪三張卡 → 最近款項＋「需要你處理」（app/admin/_group-home.tsx）。
- *     趨勢圖、公司表、口徑等在 /admin/group-overview；逐筆款項在 /admin/cashflow。
- *   • hr／finance：4 個大數字＋「需要你處理」清單。
- *       一般 HR：待簽核／本月出勤異常／未收款／在職人數；會計：本月放款支出／待簽核／未收款／本月出勤異常。
- * 「需要你處理」（todoItems）只列數量 > 0 的項目，一行一項。
- * 資料：GET /dashboard/boss-summary（全部角色）；group 版另有 GET /dashboard/group-money（跟著期間）與 /dashboard/group-status（與期間無關）。
- * 每格各自降級：讀不到就顯示「—」不擋其他格；boss-summary 404（API 舊版）時待簽核退回只算假單。
+ * 首頁（2026-12-27 業主：「一進來就是該公司的總覽表，要可以看到待處理的事項，照各權限顯示不同項目」）：
+ *   待處理事項（todoItems）在最上面，下面是公司總覽，依 homeViewerOf 分版：
+ *   • group（在職 platform_admin）：已收款／已匯出／未收款／待匯出、專案、人員與出缺勤、發薪、最近款項；
+ *   • hr：未收款、人員與今天出缺勤；   • finance（會計）：本月放款支出、未收款。
+ *   待簽核、出勤異常已經在待處理事項裡，不再另外放一格。
+ * 每塊各自降級：讀不到就說讀不到，不擋其他塊、不顯示成 0。
  */
 import { ADMIN_TABS, GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
 import type { BossSummary } from "./dashboard-api";
@@ -65,11 +62,11 @@ export type LinkOn = (href: string) => boolean;
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-/** 首頁「集團狀況」的錨點 id：舊連結 /admin#group-overview 仍落在這裡。 */
+/** 舊連結 /admin#group-overview 的錨點：集團總覽已是獨立頁，首頁看到就轉過去。 */
 export const GROUP_OVERVIEW_ANCHOR = "group-overview";
 
 export const bossLinks = {
-  /** 集團總覽明細頁，帶首頁選的期間（companyId＝直接展開那家公司）。 */
+  /** 集團總覽，帶首頁選的期間（companyId＝直接展開那家公司）。 */
   groupOverview: (p: { year: number; month: number | null; companyId?: string }) =>
     `${GROUP_OVERVIEW_PATH}?year=${p.year}${p.month === null ? "" : `&month=${p.month}`}${p.companyId ? `&company=${encodeURIComponent(p.companyId)}` : ""}`,
   /** 款項往來；status 是該頁的篩選鍵（lib/group-status.ts CashflowStatusFilter）。 */
@@ -87,7 +84,8 @@ export const bossLinks = {
   projects: "/admin/projects",
   lawWatch: "/admin/settings/law-watch",
   leaveApprovals: "/admin/approvals?status=pending",
-  disbursementApprovals: "/admin/disbursements/approvals?scope=all",
+  /** 這一頁預設列「輪到我簽」。 */
+  disbursementApprovals: "/admin/disbursements/approvals",
   disbursements: "/admin/disbursements",
   receivables: "/admin/disbursements?view=receivables",
   attendanceSheets: "/admin/attendance-statements",
@@ -107,7 +105,7 @@ export const bossLinks = {
 export type Tone = "normal" | "attention" | "danger";
 
 export interface HeadlineTile {
-  key: "received" | "paidOut" | "pendingOut" | "monthDisbursements" | "approvals" | "receivables" | "people" | "attendance";
+  key: "received" | "paidOut" | "pendingOut" | "monthDisbursements" | "receivables";
   label: string;
   loading: boolean;
   /** 讀不到（錯誤、舊 API、子查詢失敗）→「—」。 */
@@ -126,10 +124,9 @@ export interface HeadlineTile {
 
 /**
  * 首頁版本（2026-10-26 業主：老闆與一般 HR 分開；2026-10-27 起 group 只給平台管理員）：
- *   • group＝在職 platform_admin（/me.canSeeGroupOverview）：已收款／已匯出／未收款／待匯出＋專案、出缺勤、發薪、最近款項；
- *   • hr＝其他 HR（含不是 platform_admin 的老闆、被授權看集團財務的 HR）：待簽核／本月出勤異常／未收款／在職人數——
- *     不顯示收入，也不打集團的 API；
- *   • finance＝會計（維持現狀）：本月放款支出／待簽核／未收款／本月出勤異常。
+ *   • group＝在職 platform_admin（/me.canSeeGroupOverview）：4 格款項＋專案、出缺勤、發薪、最近款項；
+ *   • hr＝其他 HR（含不是 platform_admin 的老闆、被授權看集團財務的 HR）：不顯示收入，也不打集團的 API；
+ *   • finance＝會計。
  * 老闆專屬待辦不看版本，看 summary.bossTodo（後端 scope.isBoss＝老闆或 platform_admin 才給；todoItems）。
  */
 export type HomeViewer = "group" | "hr" | "finance";
@@ -173,7 +170,7 @@ export function readOverviewParams(search: string, thisYear: number): { year: nu
 type ScopeKey = keyof BossSummary["scope"];
 
 /**
- * 頂部大數字（最多 4 格，順序依版本固定，見 HomeViewer）。
+ * 款項大數字（最多 4 格，順序依版本固定，見 HomeViewer）。
  * 格子要不要畫：boss-summary 回來後看 scope（false＝這個角色沒權限 → 不畫）；還沒回來／失敗／舊 API → 看角色開不開得了那一頁。
  */
 export function headlineTiles(input: {
@@ -183,13 +180,11 @@ export function headlineTiles(input: {
   money?: Load<PeriodMoney>;
   /** 待匯出，與期間無關；同樣只有 group 版用。 */
   pendingOut?: Load<PendingOut>;
-  /** boss-summary 404 時退回的待簽假單數。 */
-  pendingLeave: Load<number>;
   linkOn: LinkOn;
   /** group 版目前選的期間（連到款項往來用）。 */
   period?: { year: number; month: number | null };
 }): HeadlineTile[] {
-  const { viewer, summary, pendingLeave, linkOn, period } = input;
+  const { viewer, summary, linkOn, period } = input;
   const s = summary.outdated || summary.error ? null : summary.data;
   const href = (path: string, gate = path) => (linkOn(gate) ? path : null);
   const visible = (key: ScopeKey, gate: string) => (s ? s.scope[key] !== false : linkOn(gate));
@@ -258,42 +253,6 @@ export function headlineTiles(input: {
     });
   };
 
-  // 待簽核（假單＋放款）
-  const approvals = (): HeadlineTile | null => {
-    if (summary.outdated) {
-      if (!linkOn(bossLinks.leaveApprovals)) return null;
-      const n = pendingLeave.error ? null : pendingLeave.data;
-      return tile({
-        key: "approvals",
-        label: "待簽核",
-        loading: pendingLeave.loading,
-        value: fmtCount(n),
-        sub: n == null ? null : `假單 ${fmtCount(n)}`,
-        href: bossLinks.leaveApprovals,
-        tone: needsAttention(n) ? "attention" : "normal",
-      });
-    }
-    const showLeave = visible("leaveApprovals", bossLinks.leaveApprovals);
-    const showDisb = visible("disbursementApprovals", bossLinks.disbursementApprovals);
-    if (!showLeave && !showDisb) return null;
-    const a = s?.approvals ?? null;
-    // 任一有權限的子項查詢失敗（null）→ 合計不可信，整格「—」；副標只列查得到的部分。
-    const partial = !!a && ((showLeave && a.leave === null) || (showDisb && a.disbursements === null));
-    const parts: string[] = [];
-    if (a && showLeave && a.leave !== null) parts.push(`假單 ${fmtCount(a.leave)}`);
-    if (a && showDisb && a.disbursements !== null) parts.push(`放款 ${fmtCount(a.disbursements)}`);
-    const total = partial ? null : a?.total;
-    return tile({
-      key: "approvals",
-      label: "待簽核",
-      loading: summary.loading,
-      value: fmtCount(total),
-      sub: parts.length > 0 ? parts.join("・") : null,
-      href: showLeave ? href(bossLinks.leaveApprovals) : href(bossLinks.disbursementApprovals),
-      tone: needsAttention(total) ? "attention" : "normal",
-    });
-  };
-
   const receivables = (): HeadlineTile | null => {
     if (!visible("receivables", bossLinks.receivables)) return null;
     const r = s?.receivables ?? null;
@@ -312,43 +271,15 @@ export function headlineTiles(input: {
     });
   };
 
-  const people = (): HeadlineTile | null => {
-    if (!visible("people", bossLinks.employees)) return null;
-    const p = s?.people ?? null;
-    return tile({
-      key: "people",
-      label: "在職人數",
-      loading: summary.loading,
-      value: fmtCount(p?.active),
-      sub: p ? `本月 +${fmtCount(p.hires)} / −${fmtCount(p.exits)}` : null,
-      href: href(bossLinks.employees),
-      tone: "normal",
-    });
-  };
-
-  const attendance = (): HeadlineTile | null => {
-    if (!visible("attendance", bossLinks.attendanceSheets)) return null;
-    const att = s?.attendance ?? null;
-    return tile({
-      key: "attendance",
-      label: "本月出勤異常",
-      loading: summary.loading,
-      value: fmtCount(att?.anomalies),
-      sub: att ? (att.sheetCount === 0 ? "本月月表尚未產生" : `${fmtCount(att.anomalySheets)} 張月表有異常`) : null,
-      href: s ? href(bossLinks.attendanceAnomalies(s.period), bossLinks.attendanceSheets) : null,
-      tone: needsAttention(att?.anomalies) ? "attention" : "normal",
-    });
-  };
-
   const layout: Record<HomeViewer, Array<() => HeadlineTile | null>> = {
     group: [received, paidOut, receivables, pendingOut],
-    hr: [approvals, attendance, receivables, people],
-    finance: [monthDisbursements, approvals, receivables, attendance],
+    hr: [receivables],
+    finance: [monthDisbursements, receivables],
   };
   return layout[viewer].map((build) => build()).filter((t): t is HeadlineTile => t !== null);
 }
 
-/* ------------------------------------------------------ 需要你處理 --- */
+/* ------------------------------------------------------ 待處理事項 --- */
 
 export interface TodoItem {
   key: "overdue" | "lawWatch" | "bonusRuns" | "lateReports" | "compliance" | "leave" | "disbursements" | "overCap" | "overtimeDrafts" | "anomalies";
@@ -364,77 +295,73 @@ export interface TodoItem {
   tone: "danger" | "attention" | "quiet";
 }
 
-/** 清單預設顯示幾行，其餘收在「查看全部」。 */
-export const TODO_LIMIT = 6;
+/** 輪到登入者自己簽的單。 */
+export interface MyApprovals {
+  /** 假單等申請單。 */
+  requests: Load<number>;
+  /** 放款單（GET /disbursements/pending-approvals，後端依關卡候選決定輪到誰）。 */
+  disbursements: Load<{ count: number; amount: number }>;
+  /** 員工端簽核頁開不開得了（後台那頁開不了時改連那裡）。 */
+  essOpen: boolean;
+}
 
 /**
- * 「需要你處理」：只列數量 > 0、且這個角色／模組開得了目標頁的項目，先急後緩
- * （逾期未收款 → 老闆專屬待辦 → 合規 → 簽核 → 加班 → 出勤異常 → 法規檢查提醒）。
- * `group`（只有 group 版帶）：多列「逾期未收款」與最後一行法規檢查提醒，假單那行補上「N 張等你簽」——全公司待簽（boss-summary）與
- * 輪到我簽（側欄紅點 ess-state.pendingApprovals）是兩個不同的數字，寫在一起才不會看起來對不上。
- * 老闆專屬待辦只看 summary.bossTodo（後端 scope.isBoss＝老闆或 platform_admin 才給）：獎金批次待核准、遲到說明待決定；
- * 後台那頁開不了時改連 ESS 簽核頁（老闆在那裡也能核准／決定），所以一定列得出來。
- * boss-summary 404（舊 API）時只剩假單（pendingLeave）。
+ * 「待處理事項」：只列數量 > 0、這個角色有權處理而且目標頁開得了的項目，先急後緩。
+ *   • 看得到什麼由 boss-summary 依角色裁切（沒權限的欄位是 null），再用 linkOn 過濾；
+ *   • 假單：HR 可處理全公司的，列總數並註明幾張輪到自己；其他角色只列輪到自己的，連到員工端簽核頁；
+ *   • 放款單：一律只列輪到自己簽的（別人的關卡 HR 也不能代簽）；
+ *   • 獎金批次、遲到說明只給老闆與平台管理員（summary.bossTodo）。
+ * boss-summary 404（舊 API）時假單退回 pendingLeave。
  */
-export function todoItems(input: {
-  summary: SummaryLoad;
-  pendingLeave: Load<number>;
-  linkOn: LinkOn;
-  group?: { myPendingApprovals: number };
-}): TodoItem[] {
-  const { summary, pendingLeave, linkOn, group } = input;
-  // 紅點還沒回來或讀取失敗都是 0 → 不寫，免得說成「0 張等你簽」。
-  const mine = group?.myPendingApprovals ?? 0;
-  const leaveDetail = mine > 0 ? { detail: `${fmtCount(mine)} 張等你簽` } : {};
+export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<number>; linkOn: LinkOn; mine: MyApprovals }): TodoItem[] {
+  const { summary, pendingLeave, linkOn, mine } = input;
+  const s = summary.outdated ? null : summary.data;
   const items: TodoItem[] = [];
-  /** gate＝null：目標頁不用再檢查（已選好開得了的頁）。 */
-  const push = (gate: string | null, n: number | null | undefined, item: Omit<TodoItem, "count"> & { unit: string }) => {
-    if (!needsAttention(n) || (gate !== null && !linkOn(gate))) return;
+  /** href＝null：這個角色開不了，不列。 */
+  const push = (href: string | null, n: number | null | undefined, item: Omit<TodoItem, "count" | "href"> & { unit: string }) => {
+    if (!needsAttention(n) || href === null) return;
     const { unit, ...rest } = item;
-    items.push({ ...rest, count: `${fmtCount(n)} ${unit}` });
+    items.push({ ...rest, href, count: `${fmtCount(n)} ${unit}` });
   };
+  const open = (path: string) => (linkOn(path) ? path : null);
+  const openOrEss = (path: string) => open(path) ?? (mine.essOpen ? bossLinks.essApprovals : null);
 
-  if (summary.outdated) {
-    push(bossLinks.leaveApprovals, pendingLeave.data, { key: "leave", text: "假單待簽核", ...leaveDetail, unit: "張", href: bossLinks.leaveApprovals, tone: "attention" });
-    return items;
-  }
-  const s = summary.data;
-  if (!s) return items;
-  const sheets = bossLinks.attendanceAnomalies(s.period);
-  const att = s.attendance;
-  const ot = s.overtime;
-  const boss = s.bossTodo ?? null;
+  push(open(bossLinks.receivables), s?.receivables?.overdueCount, { key: "overdue", text: "逾期未收款", unit: "筆", tone: "danger" });
+  const boss = s?.bossTodo;
+  push(open(bossLinks.bonusRuns) ?? bossLinks.essApprovals, boss?.bonusRunsPendingApproval, { key: "bonusRuns", text: "獎金批次待你核准", unit: "批", tone: "attention" });
+  push(open(bossLinks.lateReports) ?? bossLinks.essApprovals, boss?.lateReportsPending, { key: "lateReports", text: "遲到說明待你決定", unit: "筆", tone: "attention" });
 
-  if (group) {
-    push(bossLinks.receivables, s.receivables?.overdueCount, { key: "overdue", text: "逾期未收款", unit: "筆", href: bossLinks.receivables, tone: "danger" });
-  }
-  if (boss) {
-    const bonusHref = linkOn(bossLinks.bonusRuns) ? bossLinks.bonusRuns : bossLinks.essApprovals;
-    const lateHref = linkOn(bossLinks.lateReports) ? bossLinks.lateReports : bossLinks.essApprovals;
-    push(null, boss.bonusRunsPendingApproval, { key: "bonusRuns", text: "獎金批次待你核准", unit: "批", href: bonusHref, tone: "attention" });
-    push(null, boss.lateReportsPending, { key: "lateReports", text: "遲到說明待你決定", unit: "筆", href: lateHref, tone: "attention" });
-  }
+  const att = s?.attendance;
+  const sheets = s && linkOn(bossLinks.attendanceSheets) ? bossLinks.attendanceAnomalies(s.period) : null;
+  push(sheets, att?.compliance.total, { key: "compliance", text: "合規警示（七休一、工時等）", unit: "筆", tone: "danger" });
 
-  push(bossLinks.attendanceSheets, att?.compliance.total, { key: "compliance", text: "合規警示（七休一、工時等）", unit: "筆", href: sheets, tone: "danger" });
-  push(bossLinks.leaveApprovals, s.approvals.leave, { key: "leave", text: "假單待簽核", ...leaveDetail, unit: "張", href: bossLinks.leaveApprovals, tone: "attention" });
-  push(bossLinks.disbursementApprovals, s.approvals.disbursements, {
+  const companyLeave = summary.outdated ? pendingLeave.data : s?.approvals.leave;
+  const myRequests = mine.requests.data ?? 0;
+  if (needsAttention(companyLeave) && linkOn(bossLinks.leaveApprovals)) {
+    // 筆數還沒回來或讀不到都是 0 → 不寫，免得說成「0 張等你簽」。
+    const detail = myRequests > 0 ? { detail: `${fmtCount(myRequests)} 張等你簽` } : {};
+    push(bossLinks.leaveApprovals, companyLeave, { key: "leave", text: "假單待簽核", ...detail, unit: "張", tone: "attention" });
+  } else {
+    push(openOrEss(bossLinks.leaveApprovals), myRequests, { key: "leave", text: "假單待你簽核", unit: "張", tone: "attention" });
+  }
+  const disb = mine.disbursements.data;
+  push(openOrEss(bossLinks.disbursementApprovals), disb?.count, {
     key: "disbursements",
-    text: s.approvals.disbursementAmount ? `放款單待簽核・NT$ ${fmtWan(s.approvals.disbursementAmount)}` : "放款單待簽核",
+    text: `放款單待你簽核${disb?.amount ? `・NT$ ${fmtWan(disb.amount)}` : ""}`,
     unit: "張",
-    href: bossLinks.disbursementApprovals,
     tone: "attention",
   });
-  push(bossLinks.attendanceSheets, ot?.overCapPeople, { key: "overCap", text: "加班超過月上限", unit: "人", href: sheets, tone: "attention" });
-  push(bossLinks.overtimeDrafts, ot?.draftCount, {
+
+  const ot = s?.overtime;
+  push(sheets, ot?.overCapPeople, { key: "overCap", text: "加班超過月上限", unit: "人", tone: "attention" });
+  push(open(bossLinks.overtimeDrafts), ot?.draftCount, {
     key: "overtimeDrafts",
     text: `加班另計待發放${ot?.draftAmount ? `・NT$ ${fmtWan(ot.draftAmount)}` : ""}${ot?.draftMissingAmount ? `（${fmtCount(ot.draftMissingAmount)} 筆未填金額）` : ""}`,
     unit: "筆",
-    href: bossLinks.overtimeDrafts,
     tone: "attention",
   });
-  push(bossLinks.attendanceSheets, att?.anomalies, { key: "anomalies", text: "出勤異常", unit: "件", href: sheets, tone: "attention" });
-  // HR、會計版的法規提醒是頂部橫幅（page.tsx），不進清單。
-  if (group && s.lawWatchNotice && linkOn(bossLinks.lawWatch)) {
+  push(sheets, att?.anomalies, { key: "anomalies", text: "出勤異常", unit: "件", tone: "attention" });
+  if (s?.lawWatchNotice && linkOn(bossLinks.lawWatch)) {
     items.push({ key: "lawWatch", text: lawWatchText(s.lawWatchNotice), title: s.lawWatchNotice, count: "", href: bossLinks.lawWatch, tone: "quiet" });
   }
   return items;
@@ -451,20 +378,19 @@ export function lawWatchText(notice: string): string {
 }
 
 /**
- * 「需要你處理」的資料是否不完整：清單用到的欄位裡，有權限（scope true）卻是 null（子查詢失敗）的任何一個；
- * 舊 API（404）時看假單後備有沒有讀到。清單為空時據此顯示「部分資料讀不到」而不是綠色 ✓
- * （讀不到不代表沒事）。boss-summary 整支失敗另由畫面顯示「暫時讀不到」。
+ * 「待處理事項」是否有讀不到的部分：整支失敗，或有權限（scope true）的欄位卻是 null（子查詢失敗）。
+ * 讀不到不代表沒事，畫面據此說明，不可以顯示成「目前沒有要處理的事」。
  */
-export function todoDataIncomplete(input: { summary: SummaryLoad; pendingLeave: Load<number>; group?: boolean }): boolean {
-  const { summary, pendingLeave, group } = input;
+export function todoDataIncomplete(input: { summary: SummaryLoad; pendingLeave: Load<number>; mine: MyApprovals }): boolean {
+  const { summary, pendingLeave, mine } = input;
+  if (summary.error || mine.requests.error || mine.disbursements.error) return true;
   if (summary.outdated) return !!pendingLeave.error;
   const s = summary.data;
   if (!s) return false;
   const sc = s.scope;
   return (
-    (group === true && sc.receivables !== false && s.receivables == null) ||
+    (sc.receivables !== false && s.receivables == null) ||
     (sc.leaveApprovals && s.approvals.leave === null) ||
-    (sc.disbursementApprovals && s.approvals.disbursements === null) ||
     (sc.attendance && s.attendance === null) ||
     (sc.overtime && (s.overtime === null || s.overtime.overCapPeople === null || s.overtime.draftCount === null)) ||
     (sc.isBoss === true && (!s.bossTodo || s.bossTodo.bonusRunsPendingApproval === null || s.bossTodo.lateReportsPending === null))

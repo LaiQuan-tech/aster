@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Card, inputCls } from "@/components/admin-ui";
-import { bossLinks, fmtCount, fmtWan, GROUP_OVERVIEW_ANCHOR, type HeadlineTile, type HomePeriod, type Load, type TodoItem } from "@/lib/boss-dashboard";
+import { bossLinks, fmtCount, fmtWan, type HeadlineTile, type HomePeriod, type Load, type SummaryLoad } from "@/lib/boss-dashboard";
 import { fmtMoney, MONTH_OPTIONS, yearOptions } from "@/lib/group-overview";
 import {
   cashflowHref,
@@ -15,11 +15,11 @@ import {
   type CashflowRow,
   type GroupStatus,
 } from "@/lib/group-status";
-import { HeadlineGrid, Skeleton, TodoList } from "./_home-sections";
+import { HeadlineGrid, Skeleton } from "./_home-sections";
 
 /**
- * 平台管理員首頁「集團狀況」（2026-12-27 業主：「方便了解集團的各專案、人員狀況、發薪結果＆出缺勤狀況，以及每筆款項匯出＆收入的狀況」）。
- * 純顯示：資料由 page.tsx 讀好傳進來。每一塊各自標「讀不到」，不會用 0 代替；顏色只給逾期與需要處理的事。
+ * 公司總覽／集團總覽共用的區塊：款項、專案、人員與出缺勤、發薪、最近款項（2026-12-27 業主：「方便了解集團的各專案、人員狀況、發薪結果＆出缺勤狀況，以及每筆款項匯出＆收入的狀況」）。
+ * 純顯示：資料由 _home-data.ts 讀好傳進來。每一塊各自標「讀不到」，不會用 0 代替；顏色只給逾期與需要處理的事。
  */
 
 const LINK_CLS = "shrink-0 text-sm font-medium hover:underline";
@@ -55,7 +55,7 @@ type BlockProps<T> = { loading: boolean; data: T | null | undefined };
 
 function ProjectsCard({ loading, data, multiCompany }: BlockProps<NonNullable<GroupStatus["projects"]>> & { multiCompany: boolean }) {
   return (
-    <Section title={data ? `專案　進行中 ${fmtCount(data.active)} 案` : "專案"} action={{ href: bossLinks.projects, label: "全部專案" }}>
+    <Section title={data ? `專案　進行中 ${fmtCount(data.active)} 案` : "專案"} action={{ href: bossLinks.projects, label: "全部專案" }} className="lg:col-span-2 xl:col-span-1">
       {loading ? (
         <Loading rows={5} />
       ) : !data ? (
@@ -98,11 +98,11 @@ const DAY_CELLS: ReadonlyArray<{ key: "arrived" | "onLeave" | "late" | "absent";
   { key: "absent", label: "未打卡" },
 ];
 
-function PeopleCard({
-  people,
-  loading,
-  data,
-}: BlockProps<AttendanceStatus> & { people: Load<{ active: number; hires: number; exits: number }> }) {
+type People = Load<{ active: number; hires: number; exits: number }>;
+
+export const peopleOf = (summary: SummaryLoad): People => ({ loading: summary.loading, error: summary.error, data: summary.data?.people ?? null });
+
+export function PeopleCard({ people, loading, data }: BlockProps<AttendanceStatus> & { people: People }) {
   const p = people.data;
   return (
     <Section title="人員與今天出缺勤" action={{ href: bossLinks.punchToday(), label: "打卡紀錄" }}>
@@ -235,7 +235,7 @@ function RecentRow({ row, thisYear }: { row: CashflowRow; thisYear: string }) {
 
 function RecentCard({ loading, data, thisYear }: BlockProps<CashflowRow[]> & { thisYear: string }) {
   return (
-    <Section title="最近款項" action={{ href: bossLinks.cashflow(), label: "看全部款項" }} className="lg:col-span-2">
+    <Section title="最近款項" action={{ href: bossLinks.cashflow(), label: "看全部款項" }}>
       {loading ? (
         <Loading rows={6} />
       ) : !data ? (
@@ -256,77 +256,67 @@ function RecentCard({ loading, data, thisYear }: BlockProps<CashflowRow[]> & { t
   );
 }
 
-/* ------------------------------------------------------------- 整頁 --- */
+/* ------------------------------------------------------------- 整組 --- */
 
-export function GroupHome({
+/** 標題＋年度、月份；只影響已收款與已匯出（集團總覽頁另有各公司明細）。 */
+export function PeriodPicker({
+  title,
   period,
-  onPeriodChange,
+  onChange,
   thisYear,
-  status,
-  qualityIssues,
-  tiles,
-  people,
-  todo,
+  qualityIssues = 0,
 }: {
+  title: string;
   period: HomePeriod;
-  onPeriodChange: (p: HomePeriod) => void;
+  onChange: (p: HomePeriod) => void;
   thisYear: number;
-  status: Load<GroupStatus>;
   /** 選定期間裡待核對的資料筆數。 */
-  qualityIssues: number;
-  tiles: HeadlineTile[];
-  people: Load<{ active: number; hires: number; exits: number }>;
-  todo: { items: TodoItem[]; state: Pick<Load<unknown>, "loading" | "error">; incomplete: boolean };
+  qualityIssues?: number;
 }) {
+  const selectCls = `${inputCls} !w-auto`;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <h2 className="mr-auto text-base font-semibold text-gray-900">{title}</h2>
+      {qualityIssues > 0 ? <span className="text-xs text-amber-700 max-sm:order-last max-sm:w-full">{fmtCount(qualityIssues)} 筆資料待核對</span> : null}
+      <select aria-label="年度" className={selectCls} value={period.year} onChange={(e) => onChange({ ...period, year: Number(e.target.value) })}>
+        {yearOptions(thisYear).map((y) => (
+          <option key={y} value={y}>
+            {y} 年
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="月份"
+        className={selectCls}
+        value={period.month ?? ""}
+        onChange={(e) => onChange({ ...period, month: e.target.value ? Number(e.target.value) : null })}
+      >
+        {MONTH_OPTIONS.map((m) => (
+          <option key={m.label} value={m.value ?? ""}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function OverviewFigures({ tiles, status, people, thisYear }: { tiles: HeadlineTile[]; status: Load<GroupStatus>; people: People; thisYear: number }) {
   const g = status.data;
   const loading = status.loading;
   const busy = loading || people.loading || tiles.some((t) => t.loading || t.stale);
-  const selectCls = `${inputCls} !w-auto`;
   return (
-    <div id={GROUP_OVERVIEW_ANCHOR} className="scroll-mt-20 space-y-4">
+    <>
       <p role="status" className="sr-only">
-        {busy ? "集團狀況載入中" : ""}
+        {busy ? "總覽載入中" : ""}
       </p>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="mr-auto text-xl font-bold tracking-tight text-gray-900 md:text-2xl">集團狀況</h1>
-        <select aria-label="年度" className={selectCls} value={period.year} onChange={(e) => onPeriodChange({ ...period, year: Number(e.target.value) })}>
-          {yearOptions(thisYear).map((y) => (
-            <option key={y} value={y}>
-              {y} 年
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="月份"
-          className={selectCls}
-          value={period.month ?? ""}
-          onChange={(e) => onPeriodChange({ ...period, month: e.target.value ? Number(e.target.value) : null })}
-        >
-          {MONTH_OPTIONS.map((m) => (
-            <option key={m.label} value={m.value ?? ""}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        <Link href={bossLinks.groupOverview(period)} className={LINK_CLS} style={BRAND}>
-          看明細
-        </Link>
-        {qualityIssues > 0 ? <span className="text-xs text-amber-700">{fmtCount(qualityIssues)} 筆資料待核對</span> : null}
-      </div>
-
       <HeadlineGrid tiles={tiles} />
-
-      <div className="grid gap-3 md:gap-4 lg:grid-cols-3">
+      <div className="grid gap-3 md:gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <ProjectsCard loading={loading} data={g?.projects} multiCompany={g?.multiCompany ?? false} />
         <PeopleCard people={people} loading={loading} data={g?.attendance} />
         <PayrollCard loading={loading} data={g?.payroll} />
       </div>
-
-      <div className="grid items-start gap-3 md:gap-4 lg:grid-cols-3">
-        <RecentCard loading={loading} data={g?.recent} thisYear={g?.today.slice(0, 4) ?? String(thisYear)} />
-        {/* 手機單欄時先看待辦，再看款項。 */}
-        <TodoList {...todo} className="max-lg:order-first" />
-      </div>
-    </div>
+      <RecentCard loading={loading} data={g?.recent} thisYear={g?.today.slice(0, 4) ?? String(thisYear)} />
+    </>
   );
 }

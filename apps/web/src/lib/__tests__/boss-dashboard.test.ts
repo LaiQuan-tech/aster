@@ -17,6 +17,7 @@ import {
   todoDataIncomplete,
   todoItems,
   type Load,
+  type MyApprovals,
   type SummaryLoad,
 } from "../boss-dashboard";
 import { isAdminPathAllowed, roleNavOf } from "../admin-nav";
@@ -32,6 +33,8 @@ const done = <T,>(data: T): Load<T> => ({ loading: false, error: null, data });
 const loading = <T,>(): Load<T> => ({ loading: true, error: null, data: null });
 const failed = <T,>(): Load<T> => ({ loading: false, error: "boom", data: null });
 const NONE: Load<number> = { loading: false, error: null, data: null };
+const mineOf = (requests = 0, disbursements = 0, amount = 0, essOpen = true): MyApprovals => ({ requests: done(requests), disbursements: done({ count: disbursements, amount }), essOpen });
+const MINE = mineOf();
 
 function hrSummary(extra: Partial<BossSummary> = {}): BossSummary {
   return {
@@ -112,7 +115,7 @@ describe("格式", () => {
 
 describe("頂部大數字 headlineTiles", () => {
   const groupTiles = (summary: SummaryLoad, money: Load<PeriodMoney> = done(MONEY), pendingOut: Load<PendingOut> = done(PENDING)) =>
-    headlineTiles({ viewer: "group", summary, money, pendingOut, pendingLeave: NONE, linkOn: HR_LINK, period: { year: 2026, month: 10 } });
+    headlineTiles({ viewer: "group", summary, money, pendingOut, linkOn: HR_LINK, period: { year: 2026, month: 10 } });
 
   it("平台管理員：已收款／已匯出／未收款／待匯出，各自帶期間連到明細", () => {
     const tiles = groupTiles(s(hrSummary()));
@@ -167,156 +170,121 @@ describe("頂部大數字 headlineTiles", () => {
     expect(groupTiles(loading(), loading(), loading()).every((t) => t.loading)).toBe(true);
   });
 
-  it("會計：本月放款支出／待簽核（只有放款）／未收款／本月出勤異常；不見集團與人事", () => {
-    const tiles = headlineTiles({ viewer: "finance", summary: s(accSummary()), pendingLeave: NONE, linkOn: ACC_LINK });
-    expect(tiles.map((t) => t.key)).toEqual(["monthDisbursements", "approvals", "receivables", "attendance"]);
-    const [disb, appr, , att] = tiles;
-    expect(disb).toMatchObject({ label: "本月放款支出", value: "88 萬", sub: "6 筆已匯款", href: bossLinks.disbursements });
-    expect(appr).toMatchObject({ value: "3", sub: "放款 3", href: bossLinks.disbursementApprovals });
-    expect(att).toMatchObject({ label: "本月出勤異常", value: "27", sub: "9 張月表有異常", href: bossLinks.attendanceAnomalies("2026-10") });
-    expect(tiles.some((t) => t.key === "received" || t.key === "people")).toBe(false);
-  });
-
-  it("會計月表還沒產生 → 副標「本月月表尚未產生」；scope 關掉的格子不畫", () => {
-    const sum = accSummary({
-      attendance: { sheetCount: 0, anomalies: 0, anomalySheets: 0, compliance: { total: 0, sevenDayRule: 0, regularLeaveWork: 0, dailyOver12h: 0, monthlyOtOver46h: 0 } },
-    });
-    const tiles = headlineTiles({ viewer: "finance", summary: s(sum), pendingLeave: NONE, linkOn: ACC_LINK });
-    expect(tiles.find((t) => t.key === "attendance")?.sub).toBe("本月月表尚未產生");
+  it("會計：本月放款支出、未收款；scope 關掉的格子不畫", () => {
+    const tiles = headlineTiles({ viewer: "finance", summary: s(accSummary()), linkOn: ACC_LINK });
+    expect(tiles.map((t) => t.key)).toEqual(["monthDisbursements", "receivables"]);
+    expect(tiles[0]).toMatchObject({ label: "本月放款支出", value: "88 萬", sub: "6 筆已匯款", href: bossLinks.disbursements });
     const noRecv = accSummary({ scope: { ...accSummary().scope, receivables: false }, receivables: null });
-    expect(headlineTiles({ viewer: "finance", summary: s(noRecv), pendingLeave: NONE, linkOn: ACC_LINK }).map((t) => t.key)).not.toContain(
-      "receivables",
-    );
+    expect(headlineTiles({ viewer: "finance", summary: s(noRecv), linkOn: ACC_LINK }).map((t) => t.key)).toEqual(["monthDisbursements"]);
   });
 
-  it("一般 HR 載入中：格子先畫（骨架）；boss-summary 失敗：每格「—」", () => {
-    const l = headlineTiles({ viewer: "hr", summary: loading(), pendingLeave: loading(), linkOn: HR_LINK });
-    expect(l.map((t) => t.key)).toEqual(["approvals", "attendance", "receivables", "people"]);
-    expect(l.every((t) => t.loading)).toBe(true);
-    const e = headlineTiles({ viewer: "hr", summary: failed(), pendingLeave: NONE, linkOn: HR_LINK });
-    expect(e.map((t) => t.value)).toEqual(["—", "—", "—", "—"]);
-    const sub = headlineTiles({ viewer: "hr", summary: s(hrSummary({ receivables: null })), pendingLeave: NONE, linkOn: HR_LINK });
-    expect(sub.find((t) => t.key === "receivables")).toMatchObject({ value: "—", sub: null });
-    expect(sub.find((t) => t.key === "approvals")?.value).toBe("47");
-  });
-
-  it("待簽核：任一有權限的子項查詢失敗 → 整格「—」，副標只列查得到的部分", () => {
-    const partial = hrSummary({ approvals: { leave: null, disbursements: 3, disbursementAmount: 1, total: 3 } });
-    const tile = headlineTiles({ viewer: "hr", summary: s(partial), pendingLeave: NONE, linkOn: HR_LINK }).find(
-      (t) => t.key === "approvals",
-    );
-    expect(tile).toMatchObject({ value: "—", sub: "放款 3", tone: "normal" });
-    // 會計沒有假單權限 → 假單 null 不算失敗
-    const acc = headlineTiles({ viewer: "finance", summary: s(accSummary()), pendingLeave: NONE, linkOn: ACC_LINK }).find(
-      (t) => t.key === "approvals",
-    );
-    expect(acc?.value).toBe("3");
-    // 兩個都失敗 → 「—」、沒有副標
-    const both = hrSummary({ approvals: { leave: null, disbursements: null, disbursementAmount: null, total: null } });
-    expect(
-      headlineTiles({ viewer: "hr", summary: s(both), pendingLeave: NONE, linkOn: HR_LINK }).find((t) => t.key === "approvals"),
-    ).toMatchObject({ value: "—", sub: null });
-  });
-
-  it("舊 API（boss-summary 404）：待簽核退回只算假單；未收款／在職「—」", () => {
+  it("一般 HR：只有未收款（沒有收入、匯出）；載入中是骨架，讀不到是「—」", () => {
+    const hr = (summary: SummaryLoad) => headlineTiles({ viewer: "hr", summary, linkOn: HR_LINK });
+    expect(hr(s(hrSummary()))).toMatchObject([{ key: "receivables", value: "250 萬", sub: "逾期 4 筆" }]);
+    expect(hr(loading())).toMatchObject([{ key: "receivables", loading: true }]);
+    const { receivables: _r, ...scope } = hrSummary().scope;
     const outdated: SummaryLoad = { loading: false, error: null, data: null, outdated: true };
-    const tiles = headlineTiles({ viewer: "hr", summary: outdated, pendingLeave: done(12), linkOn: HR_LINK });
-    expect(tiles.find((t) => t.key === "approvals")).toMatchObject({ value: "12", sub: "假單 12", href: bossLinks.leaveApprovals });
-    expect(tiles.find((t) => t.key === "receivables")?.value).toBe("—");
-    expect(tiles.find((t) => t.key === "people")?.value).toBe("—");
-  });
-
-  it("上一版 API（scope 沒有 receivables 欄、也沒有 receivables 值）→ 未收款格照畫、顯示「—」", () => {
-    const { receivables: _r, monthDisbursements: _m, ...scope } = hrSummary().scope;
-    const old = hrSummary({ scope, receivables: undefined });
-    const tile = headlineTiles({ viewer: "hr", summary: s(old), pendingLeave: NONE, linkOn: HR_LINK }).find(
-      (t) => t.key === "receivables",
-    );
-    expect(tile?.value).toBe("—");
+    for (const bad of [failed<BossSummary>(), outdated, s(hrSummary({ receivables: null })), s(hrSummary({ scope, receivables: undefined }))]) {
+      expect(hr(bad)).toMatchObject([{ value: "—", sub: null }]);
+    }
   });
 });
 
-describe("需要你處理 todoItems", () => {
+describe("待處理事項 todoItems", () => {
   it("HR：只列 > 0 的項目、先急後緩，合規警示彙總成一行", () => {
-    const items = todoItems({ summary: s(hrSummary()), pendingLeave: NONE, linkOn: HR_LINK });
+    const items = todoItems({ summary: s(hrSummary()), pendingLeave: NONE, linkOn: HR_LINK, mine: mineOf(10, 2, 123_456) });
     expect(items.map((i) => [i.key, i.count])).toEqual([
+      ["overdue", "4 筆"],
       ["compliance", "3 筆"],
       ["leave", "44 張"],
-      ["disbursements", "3 張"],
+      ["disbursements", "2 張"],
       ["overCap", "1 人"],
       ["overtimeDrafts", "2 筆"],
       ["anomalies", "27 件"],
     ]);
-    expect(items[0]).toMatchObject({ tone: "danger", href: bossLinks.attendanceAnomalies("2026-10") });
+    expect(items[0]).toMatchObject({ text: "逾期未收款", tone: "danger", href: bossLinks.receivables });
+    expect(items[1]).toMatchObject({ tone: "danger", href: bossLinks.attendanceAnomalies("2026-10") });
+    expect(items[2]).toMatchObject({ text: "假單待簽核", detail: "10 張等你簽", href: bossLinks.leaveApprovals });
     expect(items.find((i) => i.key === "overtimeDrafts")).toMatchObject({ text: "加班另計待發放・NT$ 1.2 萬", href: bossLinks.overtimeDrafts });
-    expect(items.find((i) => i.key === "disbursements")?.text).toBe("放款單待簽核・NT$ 12.3 萬");
+    expect(items.find((i) => i.key === "disbursements")?.text).toBe("放款單待你簽核・NT$ 12.3 萬");
   });
 
-  it("全部為 0 → 空清單（畫面顯示「目前沒有待處理事項 ✓」）", () => {
+  it("全部為 0 → 空清單（畫面顯示「目前沒有要處理的事」）", () => {
     const zero = hrSummary({
       approvals: { leave: 0, disbursements: 0, disbursementAmount: 0, total: 0 },
       attendance: { sheetCount: 3, anomalies: 0, anomalySheets: 0, compliance: { total: 0, sevenDayRule: 0, regularLeaveWork: 0, dailyOver12h: 0, monthlyOtOver46h: 0 } },
       overtime: { overCapPeople: 0, draftCount: 0, draftAmount: 0, draftMissingAmount: 0, latestDraftPeriod: null },
+      receivables: { unreceivedTotal: 0, overdueCount: 0 },
     });
-    expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK })).toEqual([]);
+    expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE })).toEqual([]);
   });
 
-  it("會計：沒有假單／加班另計（scope 為 null）；開不了的頁不列", () => {
-    const items = todoItems({ summary: s(accSummary()), pendingLeave: NONE, linkOn: ACC_LINK });
-    expect(items.map((i) => i.key)).toEqual(["compliance", "disbursements", "anomalies"]);
-    expect(todoItems({ summary: s(accSummary()), pendingLeave: NONE, linkOn: () => false })).toEqual([]);
+  it("會計：沒有全公司假單、加班另計；只列輪到自己簽的假單（連員工端）與放款單；開不了的頁不列", () => {
+    const acc = (mine: MyApprovals, linkOn = ACC_LINK) => todoItems({ summary: s(accSummary()), pendingLeave: NONE, linkOn, mine });
+    expect(acc(MINE).map((i) => i.key)).toEqual(["overdue", "compliance", "anomalies"]);
+    const items = acc(mineOf(2, 1, 50_000));
+    expect(items.map((i) => i.key)).toEqual(["overdue", "compliance", "leave", "disbursements", "anomalies"]);
+    expect(items[2]).toMatchObject({ text: "假單待你簽核", count: "2 張", href: bossLinks.essApprovals });
+    expect(items[3]).toMatchObject({ text: "放款單待你簽核・NT$ 5 萬", count: "1 張", href: bossLinks.disbursementApprovals });
+    // 後台頁開不了 → 改連員工端簽核頁；員工端也沒開 → 不列
+    expect(acc(mineOf(2, 1), () => false).map((i) => i.href)).toEqual([bossLinks.essApprovals, bossLinks.essApprovals]);
+    expect(acc(mineOf(2, 1, 0, false), () => false)).toEqual([]);
+  });
+
+  it("別人關卡的放款單不列：全公司有 3 張待簽、輪到自己 0 張", () => {
+    expect(hrSummary().approvals.disbursements).toBe(3);
+    expect(todoItems({ summary: s(hrSummary()), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE }).some((i) => i.key === "disbursements")).toBe(false);
+  });
+
+  it("彙總讀不到時，輪到自己簽的照列，並標為不完整；自己那份讀不到也標", () => {
+    const list = todoItems({ summary: failed(), pendingLeave: NONE, linkOn: HR_LINK, mine: mineOf(2, 1) });
+    expect(list.map((i) => i.key)).toEqual(["leave", "disbursements"]);
+    expect(todoDataIncomplete({ summary: failed(), pendingLeave: NONE, mine: MINE })).toBe(true);
+    expect(todoDataIncomplete({ summary: s(hrSummary()), pendingLeave: NONE, mine: { ...MINE, disbursements: failed() } })).toBe(true);
+    expect(todoDataIncomplete({ summary: s(accSummary()), pendingLeave: NONE, mine: { ...MINE, requests: failed() } })).toBe(true);
   });
 
   it("加班另計有未填金額 → 一併註明；載入中／錯誤 → 空清單", () => {
     const sum = hrSummary({ overtime: { overCapPeople: 0, draftCount: 2, draftAmount: 0, draftMissingAmount: 2, latestDraftPeriod: "2026-09" } });
-    expect(todoItems({ summary: s(sum), pendingLeave: NONE, linkOn: HR_LINK }).find((i) => i.key === "overtimeDrafts")?.text).toBe("加班另計待發放（2 筆未填金額）");
-    expect(todoItems({ summary: loading(), pendingLeave: NONE, linkOn: HR_LINK })).toEqual([]);
-    expect(todoItems({ summary: failed(), pendingLeave: NONE, linkOn: HR_LINK })).toEqual([]);
+    expect(todoItems({ summary: s(sum), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE }).find((i) => i.key === "overtimeDrafts")?.text).toBe("加班另計待發放（2 筆未填金額）");
+    expect(todoItems({ summary: loading(), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE })).toEqual([]);
+    expect(todoItems({ summary: failed(), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE })).toEqual([]);
   });
 
   it("todoDataIncomplete：有權限的清單欄位為 null 才算不完整（清單空時改顯示「部分資料讀不到」）", () => {
-    expect(todoDataIncomplete({ summary: s(hrSummary()), pendingLeave: NONE })).toBe(false);
-    expect(todoDataIncomplete({ summary: s(hrSummary({ attendance: null })), pendingLeave: NONE })).toBe(true);
+    expect(todoDataIncomplete({ summary: s(hrSummary()), pendingLeave: NONE, mine: MINE })).toBe(false);
+    expect(todoDataIncomplete({ summary: s(hrSummary({ attendance: null })), pendingLeave: NONE, mine: MINE })).toBe(true);
     expect(
-      todoDataIncomplete({ summary: s(hrSummary({ overtime: { overCapPeople: 0, draftCount: null, draftAmount: null, draftMissingAmount: null, latestDraftPeriod: null } })), pendingLeave: NONE }),
+      todoDataIncomplete({ summary: s(hrSummary({ overtime: { overCapPeople: 0, draftCount: null, draftAmount: null, draftMissingAmount: null, latestDraftPeriod: null } })), pendingLeave: NONE, mine: MINE }),
     ).toBe(true);
-    expect(todoDataIncomplete({ summary: s(hrSummary({ approvals: { leave: 0, disbursements: null, disbursementAmount: null, total: 0 } })), pendingLeave: NONE })).toBe(true);
+    expect(todoDataIncomplete({ summary: s(hrSummary({ approvals: { leave: null, disbursements: 0, disbursementAmount: 0, total: 0 } })), pendingLeave: NONE, mine: MINE })).toBe(true);
     // 會計沒權限的欄位本來就是 null → 不算
-    expect(todoDataIncomplete({ summary: s(accSummary()), pendingLeave: NONE })).toBe(false);
-    // 與清單無關的欄位（未收款）失敗不影響清單
-    expect(todoDataIncomplete({ summary: s(hrSummary({ receivables: null })), pendingLeave: NONE })).toBe(false);
+    expect(todoDataIncomplete({ summary: s(accSummary()), pendingLeave: NONE, mine: MINE })).toBe(false);
+    // 逾期未收款讀不到
+    expect(todoDataIncomplete({ summary: s(hrSummary({ receivables: null })), pendingLeave: NONE, mine: MINE })).toBe(true);
     // 載入中、舊 API
-    expect(todoDataIncomplete({ summary: loading(), pendingLeave: NONE })).toBe(false);
+    expect(todoDataIncomplete({ summary: loading(), pendingLeave: NONE, mine: MINE })).toBe(false);
     const outdated: SummaryLoad = { loading: false, error: null, data: null, outdated: true };
-    expect(todoDataIncomplete({ summary: outdated, pendingLeave: failed() })).toBe(true);
-    expect(todoDataIncomplete({ summary: outdated, pendingLeave: done(0) })).toBe(false);
+    expect(todoDataIncomplete({ summary: outdated, pendingLeave: failed(), mine: MINE })).toBe(true);
+    expect(todoDataIncomplete({ summary: outdated, pendingLeave: done(0), mine: MINE })).toBe(false);
   });
 
   it("舊 API（404）→ 只剩假單", () => {
     const outdated: SummaryLoad = { loading: false, error: null, data: null, outdated: true };
-    expect(todoItems({ summary: outdated, pendingLeave: done(5), linkOn: HR_LINK }).map((i) => [i.key, i.count])).toEqual([["leave", "5 張"]]);
-    expect(todoItems({ summary: outdated, pendingLeave: done(0), linkOn: HR_LINK })).toEqual([]);
+    expect(todoItems({ summary: outdated, pendingLeave: done(5), linkOn: HR_LINK, mine: MINE }).map((i) => [i.key, i.count])).toEqual([["leave", "5 張"]]);
+    expect(todoItems({ summary: outdated, pendingLeave: done(0), linkOn: HR_LINK, mine: MINE })).toEqual([]);
   });
 });
 
 describe("平台管理員的待辦清單", () => {
-  const items = (summary: BossSummary, myPendingApprovals = 10) => todoItems({ summary: s(summary), pendingLeave: NONE, linkOn: HR_LINK, group: { myPendingApprovals } });
+  const items = (summary: BossSummary, myPendingApprovals = 10) => todoItems({ summary: s(summary), pendingLeave: NONE, linkOn: HR_LINK, mine: mineOf(myPendingApprovals) });
 
   it("逾期未收款排第一；全公司待簽與輪到我簽分開寫；0 張不寫", () => {
     const list = items(hrSummary());
     expect(list[0]).toMatchObject({ key: "overdue", text: "逾期未收款", count: "4 筆", href: bossLinks.receivables, tone: "danger" });
     expect(list.find((i) => i.key === "leave")).toMatchObject({ count: "44 張", detail: "10 張等你簽" });
     expect(items(hrSummary(), 0).find((i) => i.key === "leave")).not.toHaveProperty("detail");
-    // 其他版本不變：沒有逾期那列、沒有「等你簽」
-    const hr = todoItems({ summary: s(hrSummary()), pendingLeave: NONE, linkOn: HR_LINK });
-    expect(hr.some((i) => i.key === "overdue" || i.detail)).toBe(false);
     expect(items(hrSummary({ receivables: { unreceivedTotal: 9, overdueCount: 0 } })).some((i) => i.key === "overdue")).toBe(false);
-  });
-
-  it("未收款讀不到 → 平台管理員的清單標為不完整", () => {
-    const sum = s(hrSummary({ receivables: null }));
-    expect(todoDataIncomplete({ summary: sum, pendingLeave: NONE, group: true })).toBe(true);
-    expect(todoDataIncomplete({ summary: sum, pendingLeave: NONE })).toBe(false);
   });
 
   it("法規檢查提醒是最後一行、不標色、連到法規更新；停擺與關閉照實寫", () => {
@@ -330,8 +298,6 @@ describe("平台管理員的待辦清單", () => {
       tone: "quiet",
     });
     expect(items(hrSummary({ lawWatchNotice: null })).some((i) => i.key === "lawWatch")).toBe(false);
-    // HR、會計版是頂部橫幅，不進清單
-    expect(todoItems({ summary: s(hrSummary({ lawWatchNotice: notice })), pendingLeave: NONE, linkOn: HR_LINK }).some((i) => i.key === "lawWatch")).toBe(false);
     expect(lawWatchText("法規檢查已關閉，目前無法確認法規有沒有變動")).toBe("法規檢查已關閉");
     expect(lawWatchText("法規檢查已停擺 9 天")).toBe("法規檢查已停擺 9 天");
   });
@@ -377,72 +343,54 @@ describe("依身分分版（2026-10-26：老闆／一般 HR／會計／平台管
     expect(bossLinks.cashflow()).toBe("/admin/cashflow");
   });
 
-  it("老闆專屬：清單最前面是獎金批次待核准、遲到說明待決定", () => {
-    const items = todoItems({ summary: s(bossSum), pendingLeave: NONE, linkOn: HR_LINK });
+  it("老闆專屬：緊接在逾期未收款後面的是獎金批次待核准、遲到說明待決定", () => {
+    const items = todoItems({ summary: s(bossSum), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE });
     expect(items.map((i) => [i.key, i.count])).toEqual([
+      ["overdue", "4 筆"],
       ["bonusRuns", "2 批"],
       ["lateReports", "4 筆"],
       ["compliance", "3 筆"],
       ["leave", "44 張"],
-      ["disbursements", "3 張"],
       ["overCap", "1 人"],
       ["overtimeDrafts", "2 筆"],
       ["anomalies", "27 件"],
     ]);
-    expect(items[0]).toMatchObject({ text: "獎金批次待你核准", href: bossLinks.bonusRuns });
-    expect(items[1]).toMatchObject({ text: "遲到說明待你決定", href: bossLinks.lateReports });
-    expect(todoDataIncomplete({ summary: s(bossSum), pendingLeave: NONE })).toBe(false);
+    expect(items[1]).toMatchObject({ text: "獎金批次待你核准", href: bossLinks.bonusRuns });
+    expect(items[2]).toMatchObject({ text: "遲到說明待你決定", href: bossLinks.lateReports });
+    expect(todoDataIncomplete({ summary: s(bossSum), pendingLeave: NONE, mine: MINE })).toBe(false);
   });
 
   it("老闆專屬待辦：後台頁開不了 → 改連 ESS 簽核頁（照樣列出）；數量 0 不列", () => {
-    const items = todoItems({ summary: s(bossSum), pendingLeave: NONE, linkOn: () => false });
+    const items = todoItems({ summary: s(bossSum), pendingLeave: NONE, linkOn: () => false, mine: MINE });
     expect(items.map((i) => [i.key, i.href])).toEqual([
       ["bonusRuns", bossLinks.essApprovals],
       ["lateReports", bossLinks.essApprovals],
     ]);
     const zero = { ...bossSum, bossTodo: { bonusRunsPendingApproval: 0, lateReportsPending: 0 } };
-    expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK }).some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
+    expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE }).some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
   });
 
   it("老闆專屬待辦降級：某個數字 null → 那項不列、其他照列，清單標為不完整；bossTodo 整個 null 也算不完整", () => {
     const half = { ...bossSum, bossTodo: { bonusRunsPendingApproval: null, lateReportsPending: 4 } };
-    const items = todoItems({ summary: s(half), pendingLeave: NONE, linkOn: HR_LINK });
+    const items = todoItems({ summary: s(half), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE });
     expect(items.map((i) => i.key)).not.toContain("bonusRuns");
-    expect(items[0]?.key).toBe("lateReports");
-    expect(todoDataIncomplete({ summary: s(half), pendingLeave: NONE })).toBe(true);
-    expect(todoDataIncomplete({ summary: s({ ...bossSum, bossTodo: null }), pendingLeave: NONE })).toBe(true);
+    expect(items[1]?.key).toBe("lateReports");
+    expect(todoDataIncomplete({ summary: s(half), pendingLeave: NONE, mine: MINE })).toBe(true);
+    expect(todoDataIncomplete({ summary: s({ ...bossSum, bossTodo: null }), pendingLeave: NONE, mine: MINE })).toBe(true);
     // 不是老闆：bossTodo null 是正常的
-    expect(todoDataIncomplete({ summary: s(plainHrSum), pendingLeave: NONE })).toBe(false);
+    expect(todoDataIncomplete({ summary: s(plainHrSum), pendingLeave: NONE, mine: MINE })).toBe(false);
   });
 
-  it("一般 HR：待簽核／本月出勤異常／未收款／在職人數（+新進/−離職）；沒有收入、毛利率；清單沒有老闆專屬項", () => {
-    const tiles = headlineTiles({ viewer: "hr", summary: s(plainHrSum), pendingLeave: NONE, linkOn: HR_LINK });
-    expect(tiles.map((t) => t.key)).toEqual(["approvals", "attendance", "receivables", "people"]);
-    const [appr, att, recv, people] = tiles;
-    expect(appr).toMatchObject({ value: "47", sub: "假單 44・放款 3", href: bossLinks.leaveApprovals });
-    expect(att).toMatchObject({ label: "本月出勤異常", value: "27", sub: "9 張月表有異常", href: bossLinks.attendanceAnomalies("2026-10") });
-    expect(recv).toMatchObject({ value: "250 萬" });
-    expect(people).toMatchObject({ value: "38", sub: "本月 +2 / −1" });
-    expect(tiles.some((t) => t.label.includes("收入") || (t.sub ?? "").includes("毛利"))).toBe(false);
-    // 一般 HR 不打集團的 API
-    expect(tiles.every((t) => !t.loading)).toBe(true);
-    const items = todoItems({ summary: s(plainHrSum), pendingLeave: NONE, linkOn: HR_LINK });
-    expect(items.some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
-    expect(items[0]?.key).toBe("compliance");
-  });
-
-  it("會計：維持現狀（本月放款支出／待簽核／未收款／本月出勤異常），清單沒有老闆專屬項", () => {
-    const tiles = headlineTiles({ viewer: "finance", summary: s(accountantSum), pendingLeave: NONE, linkOn: ACC_LINK });
-    expect(tiles.map((t) => t.key)).toEqual(["monthDisbursements", "approvals", "receivables", "attendance"]);
-    expect(todoItems({ summary: s(accountantSum), pendingLeave: NONE, linkOn: ACC_LINK }).map((i) => i.key)).toEqual([
-      "compliance",
-      "disbursements",
-      "anomalies",
-    ]);
+  it("一般 HR、會計的清單沒有老闆專屬項", () => {
+    for (const [sum, linkOn] of [[plainHrSum, HR_LINK], [accountantSum, ACC_LINK]] as const) {
+      const keys = todoItems({ summary: s(sum), pendingLeave: NONE, linkOn, mine: MINE }).map((i) => i.key);
+      expect(keys).not.toContain("bonusRuns");
+      expect(keys).not.toContain("lateReports");
+    }
   });
 
   it("平台管理員但 bossTodo 沒給 → 沒有老闆專屬待辦", () => {
-    const items = todoItems({ summary: s(platformSum), pendingLeave: NONE, linkOn: PLATFORM_LINK });
+    const items = todoItems({ summary: s(platformSum), pendingLeave: NONE, linkOn: PLATFORM_LINK, mine: MINE });
     expect(items.some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
   });
 });
@@ -462,7 +410,7 @@ describe("下鑽連結與下游頁讀網址", () => {
     expect(bossLinks.attendanceAnomalies("2026-10")).toBe("/admin/attendance-statements?period=2026-10&anomaly=1");
     expect(bossLinks.overtimeDrafts).toBe("/admin/overtime-settlements?status=draft&all=1");
     expect(bossLinks.leaveApprovals).toBe("/admin/approvals?status=pending");
-    expect(bossLinks.disbursementApprovals).toBe("/admin/disbursements/approvals?scope=all");
+    expect(bossLinks.disbursementApprovals).toBe("/admin/disbursements/approvals");
   });
 
   it("readOverviewParams：不合法的年月當沒帶", () => {
