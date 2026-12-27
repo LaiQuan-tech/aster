@@ -176,6 +176,12 @@ export {
   OTHER_INCOME_MIN,
   NHI_MAX_DEPENDENTS,
   PENSION_VOLUNTARY_RATE_MAX,
+  WITHHOLDING_TABLE_VERSIONS,
+  withholdingTableFor,
+  salaryWithholdingByTable,
+  incomeTaxSettingsOf,
+  type WithholdingTableVersion,
+  type IncomeTaxMethod,
 } from "./tw-tax.js";
 export {
   PENSION_WAGE_LEVELS_2025,
@@ -270,4 +276,24 @@ export {
   type EmploymentLifecycleFields,
   type EmploymentState,
 } from "./employment-lifecycle.js";
+export { calendarLeaveYear, leaveYearFor, usesLeaveYear, type LeaveYear, type LeaveYearOf } from "./leave-year.js";
 export { MIN_DATE_YEAR, implausibleDateMessage, rocDateToAd } from "./roc-date.js";
+// 2026-12-27 角色權限單一來源（總務行政、會計／HR 範圍、權限總覽矩陣）
+export {
+  PERMISSION_ROLES,
+  PERMISSION_ROLE_LABELS,
+  PERMISSION_LEVELS,
+  PERMISSION_LEVEL_LABELS,
+  CAPABILITIES,
+  DEFAULT_PERMISSION_MATRIX,
+  isCapabilityKey,
+  permissionOverridesOf,
+  permissionLevel,
+  canPermission,
+  permissionMatrix,
+  withPermissionOverride,
+  type PermissionRole,
+  type PermissionLevel,
+  type CapabilityDef,
+  type CapabilityKey,
+} from "./permissions.js";

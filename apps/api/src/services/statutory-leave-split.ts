@@ -35,6 +35,7 @@ import {
   statutoryLeaveDef,
   statutoryLeaveKindOf,
   type StatutoryLeaveKind,
+  type LeaveYear,
 } from "@hr/rules"
 import { formatLeaveDuration } from "../lib/leave-duration.js"
 import { logger } from "../lib/logger.js"
@@ -46,6 +47,7 @@ import { diffDaysKey, localDateKey } from "../lib/tz.js"
 import { loadDailyRegularHours } from "./daily-regular-hours.js"
 import { bucketHasQuota, type LeaveBalanceInsufficient } from "./leave-balance-cap.js"
 import { spreadLeaveHours } from "./leave-hours-by-date.js"
+import { loadLeaveYear } from "./leave-year.js"
 import { resolveBalanceBucket } from "./ledger.js"
 import {
   leaveRequestsHaveStatutorySplit,
@@ -92,8 +94,8 @@ export interface StatutoryPlan {
   totalHours: number
   /** 超過法定額度、改以事假計；沒有 → null。 */
   split: { personalTypeId: string; personalName: string; entries: Array<{ date: string; hours: number }>; hours: number; capHours: number } | null
-  /** 事假（含家庭照顧假）該年合計超過 14 日的時數；沒有 → null。 */
-  personalOver: { year: string; hours: number; capHours: number } | null
+  /** 事假（含家庭照顧假）該年度合計超過 14 日的時數；year＝年度起迄。沒有 → null。 */
+  personalOver: { year: { start: string; end: string }; hours: number; capHours: number } | null
   /** 系統不能替人決定的事（請假期限已過、事件資料不全）：送單時告知、核准時要簽核人明確同意。 */
   notices: string[]
   /** 事件型假別：同一次事件已請的時數與額度（畫面的剩餘假用）。 */
@@ -165,10 +167,11 @@ export async function planStatutoryLeave(
     return null
   }
 
-  const [tz, dayHours, factor] = await Promise.all([
+  const [tz, dayHours, factor, yearOf] = await Promise.all([
     getTenantTimezone(t.tenantId),
     loadDailyRegularHours(t.tenantId),
     loadPartTimeFactor(t.tenantId, t.employeeId),
+    loadLeaveYear(t.tenantId, t.employeeId),
   ])
   const hpd = dayHours > 0 ? dayHours : 8
   const startKey = localDateKey(t.startAt, tz)
@@ -211,7 +214,7 @@ export async function planStatutoryLeave(
       else if (same === "unsure") unsureHours += [...hours.values()].reduce((x, y) => x + y, 0)
     }
     if (kind === "family_care") {
-      for (const year of yearsOf(mine)) add(used, `${year}-01-01`, await bookedExtra([t.leaveTypeId], year, (r) => (kindById.get(r.leave_type_id) === kind ? withinByDate(r) : null)))
+      for (const year of yearsOf(mine)) add(used, year.start, await bookedExtra([t.leaveTypeId], year, (r) => (kindById.get(r.leave_type_id) === kind ? withinByDate(r) : null)))
     }
     const capHours = statutoryCapHours(kind, startKey, hpd, factor)
     const usedHours = [...used.values()].reduce((x, y) => x + y, 0)
@@ -223,7 +226,7 @@ export async function planStatutoryLeave(
           : `近期另一張「${type.name}」填的預產期或分娩日與這張差超過一個月，無法判斷是不是同一次，超過的部分不會自動改成事假；請確認。`,
       )
     } else {
-      const over = overLimitHoursByDate({ kind, mine, used, hoursPerDay: hpd, factor })
+      const over = overLimitHoursByDate({ kind, mine, used, hoursPerDay: hpd, factor, yearOf })
       if (over.size > 0) {
         const entries = [...over].map(([date, hours]) => ({ date, hours }))
         split = {
@@ -272,16 +275,16 @@ export async function planStatutoryLeave(
 
   /**
    * 餘額桶的已請比已核准假單多的部分（HR 手動登記的已請、匯入的舊資料）。
-   * 假單依實際請假日分年；跨年的舊單當初整張記在起日那一年，所以起日年以整張計，不會把隔年那幾天又算成多出來的。
+   * 假單依實際請假日分年度；跨年度的舊單當初整張記在起日那一桶，所以起日年度以整張計，不會把下一年度那幾天又算成多出來的。
    */
-  async function bookedExtra(typeIds: string[], year: string, byDate: (r: HistoryRow) => Map<string, number> | null): Promise<number> {
+  async function bookedExtra(typeIds: string[], year: LeaveYear, byDate: (r: HistoryRow) => Map<string, number> | null): Promise<number> {
     let booked = 0
-    for (const id of typeIds) booked += (await resolveBalanceBucket(supabaseAdmin, t.tenantId, t.employeeId, id, `${year}-12-31`))?.used ?? 0
+    for (const id of typeIds) booked += (await resolveBalanceBucket(supabaseAdmin, t.tenantId, t.employeeId, id, year.end))?.used ?? 0
     let fromRequests = 0
     for (const r of history) {
       if (r.status !== "approved") continue
-      const wholeRequest = localDateKey(r.start_at, tz).startsWith(year)
-      for (const [d, h] of byDate(r) ?? []) if (wholeRequest || d.startsWith(year)) fromRequests += h
+      const wholeRequest = inYear(localDateKey(r.start_at, tz), year)
+      for (const [d, h] of byDate(r) ?? []) if (wholeRequest || inYear(d, year)) fromRequests += h
     }
     return Math.max(0, round2(booked - fromRequests))
   }
@@ -298,20 +301,24 @@ export async function planStatutoryLeave(
       const k = kindById.get(r.leave_type_id)
       return k === "personal" || k === "family_care" ? spreadLeaveHours(r, tz, hpd) : overByDate(r)
     }
-    for (const r of history) for (const [d, h] of personalByDate(r)) add(usedByYear, d.slice(0, 4), h)
+    for (const r of history) for (const [d, h] of personalByDate(r)) add(usedByYear, yearOf(d).start, h)
     const pool = types.filter((x) => x.kind === "personal" || x.kind === "family_care").map((x) => x.id)
     for (const year of yearsOf(toPersonal)) {
-      add(usedByYear, year, await bookedExtra(pool, year, personalByDate))
-      const adding = [...toPersonal].reduce((s, [d, h]) => s + (d.startsWith(year) ? h : 0), 0)
-      const cap = statutoryCapHours("personal", `${year}-12-31`, hpd, factor)
-      const over = round2(Math.min(adding, (usedByYear.get(year) ?? 0) + adding - cap))
+      add(usedByYear, year.start, await bookedExtra(pool, year, personalByDate))
+      const adding = [...toPersonal].reduce((s, [d, h]) => s + (inYear(d, year) ? h : 0), 0)
+      const cap = statutoryCapHours("personal", year.end, hpd, factor)
+      const over = round2(Math.min(adding, (usedByYear.get(year.start) ?? 0) + adding - cap))
       if (over > EPS) return { year, hours: over, capHours: cap }
     }
     return null
   }
+
+  function yearsOf(m: Map<string, number>): LeaveYear[] {
+    return [...new Map([...m.keys()].map((d) => [yearOf(d).start, yearOf(d)])).values()]
+  }
 }
 
-const yearsOf = (m: Map<string, number>) => [...new Set([...m.keys()].map((d) => d.slice(0, 4)))]
+const inYear = (d: string, y: LeaveYear) => y.start <= d && d <= y.end
 
 function add(m: Map<string, number>, k: string, h: number): void {
   if (h > 0) m.set(k, round2((m.get(k) ?? 0) + h))
@@ -330,7 +337,7 @@ async function loadHistory(
   startKey: string,
   endKey: string,
 ): Promise<HistoryRow[]> {
-  // 事件最長往前後各看一年；曆年型看整年 → 前一年 1/1 到隔年 12/31 都涵蓋得到。
+  // 事件最長往前後各看一年；年度型看整個假別年度（最長跨前後各一年）→ 前一年 1/1 到隔年 12/31 都涵蓋得到。
   const from = `${Number(startKey.slice(0, 4)) - 1}-01-01T00:00:00Z`
   const to = `${Number(endKey.slice(0, 4)) + 2}-01-02T00:00:00Z`
   const { data, error } = await fetchAllPages<HistoryRow>(
@@ -374,7 +381,7 @@ export function statutoryPlanMessage(plan: StatutoryPlan, hourly: number | null 
   }
   if (plan.personalOver) {
     lines.push(
-      `${plan.personalOver.year} 年事假（含家庭照顧假）合計會超過 ${dur(plan.personalOver.capHours)}，超出 ${dur(plan.personalOver.hours)}。建議改請特休；仍要請事假需主管明確同意。`,
+      `${plan.personalOver.year.start}～${plan.personalOver.year.end} 的事假（含家庭照顧假）合計會超過 ${dur(plan.personalOver.capHours)}，超出 ${dur(plan.personalOver.hours)}。建議改請特休；仍要請事假需主管明確同意。`,
     )
   }
   lines.push(...plan.notices)
@@ -467,10 +474,12 @@ export async function applyStatutorySplit(t: SplitTarget & { requestId: string }
 
   const record = recordOf(plan)
   try {
+    const yearOf = await loadLeaveYear(t.tenantId, t.employeeId)
     const byYear = new Map<string, { date: string; hours: number }>()
     for (const e of record.entries) {
-      const y = byYear.get(e.date.slice(0, 4))
-      byYear.set(e.date.slice(0, 4), { date: y?.date ?? e.date, hours: round2((y?.hours ?? 0) + e.hours) })
+      const key = yearOf(e.date).start
+      const y = byYear.get(key)
+      byYear.set(key, { date: y?.date ?? e.date, hours: round2((y?.hours ?? 0) + e.hours) })
     }
     for (const { date, hours } of byYear.values()) {
       const debit = await debitPersonal(t, record.toLeaveTypeId, date, hours)

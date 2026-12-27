@@ -3,6 +3,7 @@ import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { actorIsInactive } from "../lib/actor-status.js"
 import { resolveSelf, isHrRole, isFinanceRole, managedDeptIds, type SelfEmployee } from "../middleware/scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
+import { canPermission } from "@hr/rules"
 
 /**
  * 專案的三段權限（P3 專案申請單）：
@@ -127,7 +128,13 @@ export async function resolveProjectAccess(
   if (actorIsInactive(self)) return { finance: false, bonus: false }
   const leadField = project.lead_emp_id === self.id
   let finance = isFinanceRole(self.role) || leadField
-  let bonus = isHrRole(self.role) || leadField
+  // 2026-12-27 權限矩陣：分潤比例預設 HR／會計看不到（projects.profitShare），
+  // 該案負責人與老闆照舊；管理員可在權限總覽把 HR 調成可看。
+  let bonus = self.role === "platform_admin" || leadField
+  if (!bonus && self.role === "hr_admin") {
+    const { data } = await readTenantFeatures(tenantId)
+    bonus = canPermission(data?.features, self.role, "projects.profitShare", "view")
+  }
   if (finance && bonus) return { finance, bonus }
 
   // 分潤改版（2026-10-26）：老闆是唯一能改分潤的人，看不到就改不了——
@@ -160,7 +167,11 @@ export async function canSeeBonus(
   membershipRole?: string | null,
 ): Promise<boolean> {
   if (actorIsInactive(self)) return false
-  if (isHrRole(self.role) || project.lead_emp_id === self.id) return true
+  if (self.role === "platform_admin" || project.lead_emp_id === self.id) return true
+  if (self.role === "hr_admin") {
+    const { data } = await readTenantFeatures(tenantId)
+    if (canPermission(data?.features, self.role, "projects.profitShare", "view")) return true
+  }
   if (isBossOrPlatformAdmin(await loadProjectBossEmpId(tenantId), self)) return true
   if (project.dept_id) {
     const managed = await managedDeptIds(tenantId, self)

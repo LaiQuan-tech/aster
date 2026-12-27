@@ -1845,6 +1845,31 @@ export function ApplicationSheet({
           </label>
         </div>
 
+
+        {/* 填寫引導（2026-12-27）：分區順序＋必填進度，管理員一眼知道還缺什麼。列印不印。 */}
+        {editable && (() => {
+          const checks = [
+            { label: "基本：工程名稱", done: !!draft.name.trim() },
+            { label: "客戶：選客戶", done: !!draft.clientId },
+            { label: "合約：銷售金額", done: !!(draft.amountUntaxed ?? money?.amountUntaxed) },
+            { label: "金額／分潤：付款階段", done: Object.keys(draft.stageEdits).length > 0 || (money?.billedTotal ?? 0) > 0 },
+          ];
+          const doneCount = checks.filter((c) => c.done).length;
+          return (
+            <div className="no-print mb-2 rounded-lg bg-blue-50 px-3 py-2 text-sm print:hidden" data-testid="sheet-fill-guide">
+              <span className="font-medium text-blue-900">填寫順序：基本 → 客戶 → 合約金額 → 付款階段與分潤。</span>
+              <span className="ml-2 tabular-nums text-blue-800">必填進度 {doneCount}／{checks.length}</span>
+              <span className="mt-1 flex flex-wrap gap-1.5">
+                {checks.map((c) => (
+                  <span key={c.label} className={`rounded-full px-2 py-0.5 text-xs ${c.done ? "bg-green-100 text-green-800" : "bg-white text-gray-600 ring-1 ring-gray-200"}`}>
+                    {c.done ? "✓ " : "要填 "}{c.label}
+                  </span>
+                ))}
+              </span>
+              <span className="mt-1 block text-xs text-blue-700">金額欄右對齊、打數字即可（千分位自動顯示）；紅框是即時檢查沒過的欄位，改好才能儲存。</span>
+            </div>
+          );
+        })()}
         {/* 專案明細表：外框 gray-300、內框 1px gray-200（gap-px 露出底色當格線）。
             桌機格線最窄 920px（付款階段的日期輸入框才放得下）；介於 md 與 920px 之間改水平捲動，格子不互相覆蓋。列印照紙寬縮放。 */}
         <div className="md:overflow-x-auto print:overflow-visible">

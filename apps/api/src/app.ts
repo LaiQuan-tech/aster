@@ -3,6 +3,7 @@ import cors from "cors"
 import { logger } from "./lib/logger.js"
 import { adminTenantsRouter } from "./routes/admin-tenants.js"
 import { tenantRouter } from "./routes/tenant.js"
+import { permissionsRouter } from "./routes/permissions.js"
 import { employeesRouter } from "./routes/employees.js"
 import { employeeStatementsRouter } from "./routes/employee-statements.js"
 import { authAccountsRouter } from "./routes/auth-accounts.js"
@@ -29,6 +30,7 @@ import { calendarRouter } from "./routes/calendar.js"
 import { calendarImportRouter } from "./routes/calendar-import.js"
 import { payrollRouter } from "./routes/payroll.js"
 import { payrollPeriodsRouter } from "./routes/payroll-periods.js"
+import { payrollLiveRouter } from "./routes/payroll-live.js"
 import { payrollAdjustmentsRouter } from "./routes/payroll-adjustments.js"
 import { leaveBalancesRouter } from "./routes/leave-balances.js"
 import { leaveExpiryRouter } from "./routes/leave-expiry.js"
@@ -53,6 +55,7 @@ import { internalJobsRouter } from "./routes/internal-jobs.js"
 import { personalNotesRouter } from "./routes/personal-notes.js"
 import { preferencesRouter } from "./routes/preferences.js"
 import { projectsRouter } from "./routes/projects.js"
+import { projectTasksRouter } from "./routes/project-tasks.js"
 import { projectDocumentsRouter } from "./routes/project-documents.js"
 import { projectDuplicateRouter } from "./routes/project-duplicate.js"
 import { contractsRouter } from "./routes/contracts.js"
@@ -194,6 +197,7 @@ app.use(essTabGuard)
 // Feature routes.
 app.use(adminTenantsRouter)
 app.use(tenantRouter)
+app.use(permissionsRouter) // /permissions 權限總覽矩陣（2026-12-27）
 app.use(authAccountsRouter) // /employees/bulk-invite、/employees/:id/invite|send-reset、/auth/forgot-password、/me/password*
 app.use(employeesRouter)
 app.use(employeeStatementsRouter) // /employees/:id/statements、出勤統計表／薪資明細表 xlsx、/my/payslip-statement(s)
@@ -221,6 +225,7 @@ app.use(calendarRouter)
 app.use(calendarImportRouter) // /calendar/import/*、/calendar/readiness（國定假日年度匯入，services/holiday-import.ts）
 app.use(payrollRouter)
 app.use(payrollPeriodsRouter) // /payroll-periods*（發薪鎖定：完成本月發薪／重新開放；2026-10-11）
+app.use(payrollLiveRouter) // /payroll-periods/:period/live-pay（即時薪資：只算不存，HR 核對用；2026-12-27）
 app.use(payrollAdjustmentsRouter) // /payroll-adjustments*（薪資一次性加減項＝前期更正：下月補發或扣回；2026-10-11）
 app.use(leaveBalancesRouter)
 app.use(leaveExpiryRouter) // /leave-expiry*（特休到期與未休折現；2026-12-27）
@@ -247,6 +252,7 @@ app.use(projectsAnnualRouter) // /projects/annual、/projects/receivables 要在
 app.use(projectBoardRouter) // /projects/board、/projects/statuses* 同上，要在 /projects/:id 之前
 app.use(projectNotebookRouter) // /projects/:id/notebook、/projects/:id/notes（專案筆記本，sql/0207）
 app.use(projectBackupsRouter) // /project-backups*、/internal/project-backups/monthly（專案明細每月備份）
+app.use(projectTasksRouter)
 app.use(projectsRouter)
 app.use(projectDuplicateRouter) // /projects/:id/duplicate、/projects/:id/lineage（C2 複製專案）
 app.use(projectDocumentsRouter)

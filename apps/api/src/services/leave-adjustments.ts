@@ -26,8 +26,11 @@
  * 表未套用（PGRST205／42P01）→ 先探測，**在動餘額之前**就回 409 migration_required。
  */
 import { supabaseAdmin } from "../lib/supabase.js"
+import { statutoryLeaveKindOf, usesLeaveYear } from "@hr/rules"
 import { isMissingTableError } from "../lib/schema-compat.js"
 import { anniversaryPeriod, leaveBalancesHavePeriod } from "./annual-leave.js"
+import { leaveYearForType } from "./leave-year.js"
+import { leaveTypeColsWithKind } from "./menstrual-leave.js"
 
 export class LeaveAdjustmentError extends Error {
   constructor(
@@ -174,7 +177,7 @@ export async function adjustLeaveBalance(input: AdjustInput): Promise<AdjustResu
       .eq("tenant_id", input.tenantId)
       .eq("id", input.employeeId)
       .maybeSingle(),
-    supabaseAdmin.from("leave_types").select("id").eq("tenant_id", input.tenantId).eq("id", input.leaveTypeId).maybeSingle(),
+    supabaseAdmin.from("leave_types").select(await leaveTypeColsWithKind("id, code, name")).eq("tenant_id", input.tenantId).eq("id", input.leaveTypeId).maybeSingle(),
   ])
   if (empErr) throw new Error(`adjust: employee: ${empErr.message}`)
   if (typeErr) throw new Error(`adjust: leave_type: ${typeErr.message}`)
@@ -187,7 +190,7 @@ export async function adjustLeaveBalance(input: AdjustInput): Promise<AdjustResu
     : "id, employee_id, leave_type_id, entitled, deferred, used"
 
   let bucket: BucketRow | null = null
-  /** 要新開的桶的期間（null＝沒有任何桶 → 預設曆年）。 */
+  /** 要新開的桶的期間（null＝沒有任何桶 → 事假、病假類照假別年度，其他照曆年）。 */
   let newPeriod: { start: string; end: string } | null = null
   if (input.balanceId) {
     const { data, error } = await supabaseAdmin
@@ -219,7 +222,9 @@ export async function adjustLeaveBalance(input: AdjustInput): Promise<AdjustResu
     } else {
       bucket = pickBucketContaining(rows, input.today)
       if (!bucket && rows.length > 0) {
-        const period = inferNewPeriod(rows, (emp as { hire_date?: string | null }).hire_date ?? null, input.today)
+        const period = usesLeaveYear(statutoryLeaveKindOf(type as { code?: string | null; name?: string | null }))
+          ? (await leaveYearForType(input.tenantId, input.employeeId, input.leaveTypeId))(input.today)
+          : inferNewPeriod(rows, (emp as { hire_date?: string | null }).hire_date ?? null, input.today)
         if (!period) {
           throw new LeaveAdjustmentError(
             409,
@@ -269,9 +274,7 @@ export async function adjustLeaveBalance(input: AdjustInput): Promise<AdjustResu
   const nowIso = new Date().toISOString()
   if (!bucket) {
     // 該假別還沒有任何桶：只能「增加」（減少在上面已被 entitled_negative 擋掉）。
-    const calYear = Number(input.today.slice(0, 4))
-    const periodStart = newPeriod?.start ?? `${calYear}-01-01`
-    const periodEnd = newPeriod?.end ?? `${calYear}-12-31`
+    const { start: periodStart, end: periodEnd } = newPeriod ?? (await leaveYearForType(input.tenantId, input.employeeId, input.leaveTypeId))(input.today)
     const year = Number(periodStart.slice(0, 4))
     const row: Record<string, unknown> = {
       tenant_id: input.tenantId,
@@ -378,12 +381,14 @@ function assertDelta(delta: number): void {
 }
 
 /** 期間包含 `day` 的桶；多個時取起日最新者（與扣假 resolveBalanceBucket 同規則）。 */
-export function pickBucketContaining<T extends { period_start?: string | null; period_end?: string | null }>(
+export function pickBucketContaining<T extends { period_start?: string | null; period_end?: string | null; entitled?: unknown; deferred?: unknown }>(
   rows: T[],
   day: string,
 ): T | null {
   const active = rows.filter((r) => r.period_start && r.period_end && r.period_start <= day && day <= r.period_end)
-  return [...active].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1))[0] ?? null
+  const sorted = [...active].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1))
+  // 有額度的桶優先（同 ledger.resolveBalanceBucket）。
+  return sorted.find((r) => (Number(r.entitled ?? 0) || 0) + (Number(r.deferred ?? 0) || 0) > 0) ?? sorted[0] ?? null
 }
 
 /**

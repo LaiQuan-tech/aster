@@ -38,6 +38,7 @@ const ADMIN_REDIRECTS = [
   { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
   { source: "/admin/company-space", destination: "/admin" },
   { source: "/admin/option-lists", destination: "/admin/clients" },
+  { source: "/admin/settings/law-watch", destination: "/admin/law-tracking?view=updates" },
 ];
 
 const nextConfig: NextConfig = {

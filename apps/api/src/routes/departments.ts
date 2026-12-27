@@ -2,7 +2,8 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireFinance, requireHrAdmin } from "../middleware/role.js"
+import { requireHrAdmin } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { departmentsHaveManagerList } from "../lib/schema-compat.js"
 import { loadDepartments } from "../middleware/scope.js"
@@ -106,7 +107,7 @@ departmentsRouter.get(
   "/departments",
   requireAuth,
   requireTenant,
-  requireFinance,
+  requireCapability("hr.employees", "view"),
   async (_req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {

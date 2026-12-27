@@ -38,6 +38,7 @@ const UNASSIGNED = "__unassigned__";
 
 const ROLE_OPTIONS: { value: string; label: string; scope: string }[] = [
   { value: "accountant", label: "會計", scope: "可進後台：專案與財務、報銷、預支、出勤月表、人員基本資料（看不到薪資）" },
+  { value: "general_affairs", label: "總務行政", scope: "只進總務區：公務車、值日／總機、公告與公司資訊（看不到薪資／財務／人事明細）" },
   { value: "hr_admin", label: "HR 管理員", scope: "全後台：人事、薪資、設定都能管理" },
   { value: "platform_admin", label: "平台管理員（老闆）", scope: "全後台＋老闆權限（指派管理員、重新開放鎖定月份等）" },
 ];
@@ -432,7 +433,7 @@ export default function DepartmentsPage() {
     <div className="space-y-4">
       <Card>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold text-gray-900">組織圖</h2>
+          <h2 className="text-base font-semibold text-gray-900">公司組織表（組織圖）</h2>
           <span className="text-xs tabular-nums text-gray-400">
             {rows.length} 個部門 · 在職 {activeEmployees.length} 人 · 可用後台 {adminCount} 人
             {(peopleByDept.get(UNASSIGNED)?.length ?? 0) > 0 && ` · 未分部門 ${peopleByDept.get(UNASSIGNED)!.length} 人`}

@@ -125,6 +125,9 @@ describe.skipIf(!LIVE_DB)("F-RMS 招募 ATS — requisition → candidate → in
     expect(patch.status).toBe(200)
     const { data } = await supabaseAdmin.from("offers").select("status").eq("id", offerId).single()
     expect(data?.status).toBe("accepted")
+    // 招募不自動建檔（2026-12-27 業主決策）：offer 被接受也不新增員工，HR 手動建。
+    const { data: emps } = await supabaseAdmin.from("employees").select("id").eq("tenant_id", tenantId)
+    expect(emps).toHaveLength(2) // 只有管理員與 Emp One
   })
 
   it("a non-HR employee cannot manage requisitions/candidates → 403", async () => {

@@ -3,6 +3,7 @@ import { specialUnpaidLeaveCode } from "./special-leave-days.js"
 import { loadNhiDependentDetailCounts, loadNhiDependentsOverrides, resolveNhiDependents } from "./nhi-dependents-count.js"
 import {
   computePayslip,
+  incomeTaxSettingsOf,
   parseRuleConfig,
   withStatutoryInsurance,
   type AttendanceDay,
@@ -12,6 +13,7 @@ import {
   type PayrollAdjustment,
   type RuleConfig,
   type SalaryStructure,
+  resolveAnnualLeavePolicy,
 } from "@hr/rules"
 import { fetchAllPages } from "../lib/select-all-pages.js"
 import { early } from "../lib/parallel.js"
@@ -37,6 +39,7 @@ import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, t
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
 import { loadCustomLeaveQuotaByCode } from "./custom-leave.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
 
 /**
  * Payroll inputs — everything `computePayslip` needs besides the AttendanceDay[]
@@ -468,6 +471,8 @@ export interface PayrollInputs {
    * 只收有有效津貼的人；資料表未套用時為空 Map。
    */
   fixedAllowancesByEmployee?: Map<string, FixedAllowanceInput[]>
+  /** 所得稅代扣（2026-12-27：公司預設啟用查表、管理員可關；扶養人數＝income_tax_dependents 筆數）。 */
+  incomeTaxByEmployee?: Map<string, { enabled: boolean; method: "table" | "flat5"; dependents: number }>
 }
 
 /**
@@ -538,6 +543,18 @@ export async function loadPayrollInputs(
     adjustments: early(() => loadAdjustmentsByEmployee(tenantId, period, scopeIds)),
     features: early(() => loadEmployeeFeaturesMap(tenantId, scopeIds)),
     fixedAllowances: early(() => loadFixedAllowancesByEmployee(tenantId, period, scopeIds)),
+    incomeTaxDeps: early(async () => {
+      const { data, error } = await supabaseAdmin
+        .from("income_tax_dependents")
+        .select("employee_id")
+        .eq("tenant_id", tenantId)
+        .in("employee_id", scopeIds)
+      if (error) return new Map<string, number>() // 表未套用：扶養 0 人，不擋薪資
+      const counts = new Map<string, number>()
+      for (const r of data ?? []) counts.set(r.employee_id as string, (counts.get(r.employee_id as string) ?? 0) + 1)
+      return counts
+    }),
+    tenantFeatures: early(() => readTenantFeatures(tenantId)),
   })
   let scopeReads = employeeIds && employeeIds.length > 0 ? startScopeReads(employeeIds) : null
 
@@ -594,6 +611,7 @@ export async function loadPayrollInputs(
             companyRateByCode: deductRateByCode,
             hoursPerDay: rules.payroll.dailyRegularHours,
             agreedHoursPerWeek: Number(salaryByEmployee.get(id)?.agreed_hours_per_week ?? 0),
+            annualLeaveBasis: resolveAnnualLeavePolicy(rules).basis,
           }),
         ]),
       )
@@ -665,6 +683,11 @@ export async function loadPayrollInputs(
   const featuresByEmployee = await reads.features
   // --- 本期有效的員工固定津貼（2026-11-08）：每月自動帶入；生效期間判斷見 @hr/rules activeFixedAllowancesForPeriod。
   const fixedAllowancesByEmployee = await reads.fixedAllowances
+  const incomeTaxSettings = incomeTaxSettingsOf((await reads.tenantFeatures).data?.features)
+  const incomeTaxDepCounts = await reads.incomeTaxDeps
+  const incomeTaxByEmployee = new Map(
+    scopeIds.map((id) => [id, { ...incomeTaxSettings, dependents: incomeTaxDepCounts.get(id) ?? 0 }]),
+  )
   // --- 加退保日（到職日、離職日）：掛在薪資結構上，薪資執行、月表試算、報表、即時健保費都經 toSalaryStructure 帶進引擎。
   for (const [id, insuredPeriod] of await reads.insuredPeriods) {
     const row = salaryByEmployee.get(id)
@@ -674,6 +697,7 @@ export async function loadPayrollInputs(
   return {
     featuresByEmployee,
     fixedAllowancesByEmployee,
+    incomeTaxByEmployee,
     rules,
     ruleConfigVersion: version,
     salaryByEmployee,
@@ -754,6 +778,7 @@ export interface EmployeePayrollInputs {
   features: EmployeeFeatures | null
   /** 本期有效的固定津貼（試算與薪資執行用同一份）。 */
   fixedAllowances?: FixedAllowanceInput[]
+  incomeTax?: { enabled: boolean; method: "table" | "flat5"; dependents: number }
   /** 假別 code → 中文名稱（明細顯示用）。 */
   leaveNameByCode?: Map<string, string>
 }
@@ -784,6 +809,7 @@ export async function buildPayrollInputs(
     adjustments: batch.adjustmentsByEmployee.get(employeeId) ?? [],
     features: batch.featuresByEmployee?.get(employeeId) ?? null,
     fixedAllowances: batch.fixedAllowancesByEmployee?.get(employeeId) ?? [],
+    incomeTax: batch.incomeTaxByEmployee?.get(employeeId),
     leaveNameByCode: batch.leaveNameByCode,
   }
 }
@@ -820,6 +846,7 @@ export function computeFromInputs(
     computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
       fixedAllowances: inputs.fixedAllowances ?? [],
       period: inputs.period,
+      incomeTax: inputs.incomeTax,
     }),
     inputs.leaveNameByCode,
   )

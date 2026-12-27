@@ -3,7 +3,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireHrAdmin } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { requireVehiclesModule } from "../middleware/module.js"
 import { managerChainOfEmployee, resolveSelf as resolveScopeSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
@@ -325,7 +325,7 @@ function plateValid(plate: string): boolean {
 vehiclesRouter.post(
   "/vehicles",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId, self }) => {
     const parsed = createVehicleSchema.safeParse(req.body)
     if (!parsed.success) return bad(res, parsed.error)
@@ -361,7 +361,7 @@ vehiclesRouter.post(
 vehiclesRouter.patch(
   "/vehicles/:id",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId, self }) => {
     const id = idParam(req, res)
     if (!id) return
@@ -448,7 +448,7 @@ const maintenanceSchema = z.object({
 vehiclesRouter.post(
   "/vehicles/:id/maintenance",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId, self }) => {
     const id = idParam(req, res)
     if (!id) return
@@ -508,7 +508,7 @@ vehiclesRouter.post(
 vehiclesRouter.get(
   "/vehicles/:id/maintenance",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId }) => {
     const id = idParam(req, res)
     if (!id) return
@@ -1142,7 +1142,7 @@ const patchTripSchema = z.object({
 vehiclesRouter.patch(
   "/vehicle-trips/:id",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId, self }) => {
     const id = idParam(req, res)
     if (!id) return
@@ -1471,7 +1471,7 @@ const SETTINGS_FIELD_COL: Record<string, string> = {
 vehiclesRouter.put(
   "/vehicle-settings",
   ...base,
-  requireHrAdmin,
+  requireCapability("general.vehicles", "edit"),
   handle(async (req, res, { tenantId, self }) => {
     const parsed = settingsSchema.safeParse(req.body)
     if (!parsed.success) return bad(res, parsed.error)

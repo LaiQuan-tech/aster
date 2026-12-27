@@ -1,3 +1,4 @@
+import { calendarLeaveYear } from "@hr/rules"
 import type { Server } from "node:http"
 import express, { type NextFunction, type Request, type Response } from "express"
 import request from "supertest"
@@ -21,7 +22,8 @@ import {
   reverseMenstrualSickMerge,
   splitMenstrualHours,
   statutoryKindOf,
-  sumByPrefix,
+  sumByMonth,
+  sumByLeaveYear,
 } from "../services/menstrual-leave.js"
 import { loadLeaveBalanceDetails } from "../services/leave-balance-summary.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
@@ -190,7 +192,7 @@ describe("純函式", () => {
     expect(splitMenstrualHours(21, 3.75, 7.5)).toEqual({ withinThreeDays: 1.5, mergedIntoSick: 2.25 })
   })
 
-  it("hoursByDate／sumByPrefix：有 segments 逐日切月份；單日單整張算在起日（台北日期）", () => {
+  it("hoursByDate／sumByMonth：有 segments 逐日切月份；單日單整張算在起日（台北日期）", () => {
     const cross = hoursByDate(
       {
         hours: 8,
@@ -203,10 +205,10 @@ describe("純函式", () => {
       },
       "Asia/Taipei",
     )
-    expect(Object.fromEntries(sumByPrefix(cross, 7))).toEqual({ "2027-06": 4, "2027-07": 4 })
+    expect(Object.fromEntries(sumByMonth(cross))).toEqual({ "2027-06": 4, "2027-07": 4 })
     // UTC 6/30 17:00 ＝ 台北 7/1 01:00 → 算 7 月
     const single = hoursByDate({ hours: 4, start_at: "2027-06-30T17:00:00.000Z", end_at: "2027-06-30T21:00:00.000Z" }, "Asia/Taipei")
-    expect(Object.fromEntries(sumByPrefix(single, 7))).toEqual({ "2027-07": 4 })
+    expect(Object.fromEntries(sumByMonth(single))).toEqual({ "2027-07": 4 })
     // 跨年
     const crossYear = hoursByDate(
       {
@@ -220,7 +222,7 @@ describe("純函式", () => {
       },
       "Asia/Taipei",
     )
-    expect(Object.fromEntries(sumByPrefix(crossYear, 4))).toEqual({ "2027": 8, "2028": 8 })
+    expect(Object.fromEntries(sumByLeaveYear(crossYear, calendarLeaveYear))).toEqual({ "2027-01-01": 8, "2028-01-01": 8 })
   })
 
   it("evaluateMonthlyCap：剛好 1 日可以；超過 → 第一個超過的月份", () => {
@@ -313,7 +315,7 @@ describe("每月上限（送單／每關核准／最終核准）", () => {
   })
 })
 
-describe("全年超過 3 日併入病假", () => {
+describe("一年內超過 3 日併入病假", () => {
   it("病假不限額、沒有桶：第 4 日核准 → 建病假記帳桶 used=8，單上記 menstrual_sick_merge；生理假桶照常累加", async () => {
     fake.db.leave_requests = [existing("2027-01-05", 8, "approved"), existing("2027-02-05", 8, "approved"), existing("2027-03-05", 8, "approved")]
     const id = await file(mensOn("2027-04-06", 8))
@@ -503,12 +505,12 @@ describe("驗收修正（2026-11-17）", () => {
 
   it("mergedHoursByDate：依日期先後吃 3 日門檻，超過的部分記在實際那天；跨年各自算", () => {
     const out = mergedHoursByDate(
-      new Map([["2027", 20]]),
+      new Map([["2027-01-01", 20]]),
       new Map([["2027-06-30", 4], ["2027-07-01", 4], ["2028-01-03", 8]]),
       8,
     )
     expect(Object.fromEntries(out)).toEqual({ "2027-07-01": 4 })
-    const over = mergedHoursByDate(new Map([["2027", 24]]), new Map([["2027-06-30", 4], ["2027-07-01", 4]]), 8)
+    const over = mergedHoursByDate(new Map([["2027-01-01", 24]]), new Map([["2027-06-30", 4], ["2027-07-01", 4]]), 8)
     expect(Object.fromEntries(over)).toEqual({ "2027-06-30": 4, "2027-07-01": 4 })
   })
 
@@ -732,7 +734,7 @@ describe("複驗修正（2026-11-17）：部分沖回失敗後再核准／重試
 
   it("estimatePendingMergeFrom：有併入紀錄的簽核中單不再依日期預估，只算標 reversed 的（再核准會補回）", () => {
     const est = estimatePendingMergeFrom(
-      new Map([["2027", 24]]),
+      new Map([["2027-01-01", 24]]),
       [
         { byDate: new Map([["2027-04-06", 8]]), merge: [{ bucketId: P1, hours: 8 }] },
         { byDate: new Map([["2027-05-06", 8]]), merge: [{ bucketId: P1, hours: 4, reversed: true }, { bucketId: P2, hours: 4 }] },
@@ -874,7 +876,7 @@ describe("第三輪複驗修正（2026-11-17）", () => {
 
   it("#4 預估：有紀錄的簽核中單日數算進 3 日門檻底數（與本單預估同一規則）", () => {
     const est = estimatePendingMergeFrom(
-      new Map([["2027", 16]]),
+      new Map([["2027-01-01", 16]]),
       [
         { byDate: new Map([["2027-03-05", 8]]), merge: [{ bucketId: GONE, hours: 0.5 }] },
         { byDate: new Map([["2027-06-07", 8]]), merge: [] },

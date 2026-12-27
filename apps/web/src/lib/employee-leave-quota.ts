@@ -64,14 +64,14 @@ export function approxDays(hours: number, hoursPerDay?: number): number {
 /** 不限額假別的說明（依法另有規則者寫出規則；其他＝不限額）。 */
 export function unlimitedLabel(type: Pick<LeaveType, "code" | "name"> & { statutoryKind?: LeaveType["statutoryKind"] }): string {
   const kind = statutoryLeaveKindOf(type);
-  if (kind === "menstrual") return "依法：每月 1 日，全年超過 3 日併入病假";
-  if (kind === "sick") return "依法：未住院全年 30 日（未設額度不擋）";
+  if (kind === "menstrual") return "依法：每月 1 日，一年內超過 3 日併入病假";
+  if (kind === "sick") return "依法：未住院一年內 30 日（未設額度不擋）";
   // 2026-12-08 法定額度（lib/statutory-leave-cap.ts）：未設額度時簽核卡／假勤餘額以法定額度顯示剩餘，超過只提示不擋。
   switch (statutoryCapKindOf(type)) {
     case "personal":
-      return "依法：全年 14 日（含家庭照顧假），超過只提示不擋";
+      return "依法：一年內 14 日（含家庭照顧假），超過只提示不擋";
     case "family_care":
-      return "依法：全年 7 日、併入事假 14 日，可按小時，超過只提示不擋";
+      return "依法：一年內 7 日、併入事假 14 日，可按小時，超過只提示不擋";
     case "parental":
       return "依法：以日申請，2026 年上限 30 日、2027 起育兒假 60 日，超過只提示不擋";
     case "marriage":
@@ -124,7 +124,7 @@ function bucketLabel(b: LeaveBalance): string {
 
 /**
  * 預設要顯示的桶：期間包含參考日者（多個取起日最新，與扣假 resolveBalanceBucket 同規則）；
- * 沒有 → 起日最新的那一個；舊庫（沒有期間）→ 該年那一桶。
+ * 沒有 → 起日最新、有額度的那一個（只有記帳的舊年度不拿來改，回 null＝新年度尚未設定）；舊庫（沒有期間）→ 該年那一桶。
  */
 export function defaultQuotaBucket(buckets: readonly LeaveBalance[], refDate: string): LeaveBalance | null {
   if (buckets.length === 0) return null;
@@ -134,7 +134,10 @@ export function defaultQuotaBucket(buckets: readonly LeaveBalance[], refDate: st
     return buckets.find((b) => Number(b.year) === year) ?? buckets[0]!;
   }
   const sorted = [...withPeriod].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1));
-  return sorted.find((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string)) ?? sorted[0]!;
+  const hasQuota = (b: LeaveBalance) => num(b.entitled) + num(b.deferred) > 0;
+  const covering = sorted.filter((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string));
+  // 有額度的桶優先（同後端記帳）。
+  return covering.find(hasQuota) ?? covering[0] ?? sorted.find(hasQuota) ?? null;
 }
 
 /** 參考日：今天在所選年度內＝今天；過去年度＝12/31；未來年度＝1/1（同後端 referenceDate）。 */
@@ -221,7 +224,7 @@ export type QuotaSavePlan =
 /**
  * 儲存計畫（不送 API）：
  *   • 有桶 → POST /leave-balances/adjustments（balanceId、差額＝新額度−原額度，原因前加「設定額度為 N 小時（原 M）」）；
- *   • 沒桶 → PUT /leave-balances（該年 1/1～12/31 曆年桶，note＝「手動設定額度：原因」）。
+ *   • 沒桶 → PUT /leave-balances（事假、病假類＝這個人的年度，其他＝該年 1/1～12/31，由後端決定；note＝「手動設定額度：原因」）。
  * 只改本期給假（entitled）；遞延與已用不動。
  */
 export function planQuotaSave(

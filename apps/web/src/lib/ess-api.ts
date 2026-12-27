@@ -442,7 +442,9 @@ export function getLeaveBalances() {
 /** 本人生理假用量（GET /leave-balances/menstrual-usage；已核准＋簽核中，小時）。 */
 export interface MenstrualUsage {
   month: string;
-  year: string;
+  /** 年度起迄（到職日週年或曆年）。 */
+  yearStart: string;
+  yearEnd: string;
   monthUsedHours: number;
   yearUsedHours: number;
   monthCapHours: number;

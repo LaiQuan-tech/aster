@@ -49,15 +49,15 @@ export default function MyBonusPage() {
             <div className="mb-4 grid grid-cols-3 gap-2">
               <div className="rounded-xl bg-gray-50 p-3">
                 <p className="text-xs text-gray-400">預估應得合計</p>
-                <p className="text-xl font-bold text-gray-900">{money(total)}</p>
+                <p className="truncate text-lg font-bold tabular-nums text-gray-900 sm:text-xl">{money(total)}</p>
               </div>
               <div className="rounded-xl bg-gray-50 p-3">
                 <p className="text-xs text-gray-400">已發</p>
-                <p className="text-xl font-bold text-gray-900">{money(paidTotal)}</p>
+                <p className="truncate text-lg font-bold tabular-nums text-gray-900 sm:text-xl">{money(paidTotal)}</p>
               </div>
               <div className="rounded-xl bg-gray-50 p-3">
                 <p className="text-xs text-gray-400">待發</p>
-                <p className="text-xl font-bold text-gray-900">{money(pendingTotal)}</p>
+                <p className="truncate text-lg font-bold tabular-nums text-gray-900 sm:text-xl">{money(pendingTotal)}</p>
               </div>
             </div>
             <p className="mb-3 text-xs text-gray-400">

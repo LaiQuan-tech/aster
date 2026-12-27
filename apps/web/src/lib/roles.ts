@@ -10,7 +10,7 @@
  */
 export const HR_ROLES: readonly string[] = ["hr_admin", "platform_admin"]
 
-export const ADMIN_ROLES: readonly string[] = [...HR_ROLES, "accountant"]
+export const ADMIN_ROLES: readonly string[] = [...HR_ROLES, "accountant", "general_affairs"]
 
 export function isAdminRole(role: string | null | undefined): boolean {
   return !!role && ADMIN_ROLES.includes(role)
@@ -23,4 +23,9 @@ export function isHrRole(role: string | null | undefined): boolean {
 
 export function isAccountantRole(role: string | null | undefined): boolean {
   return role === "accountant"
+}
+
+/** 總務行政（2026-12-27）：只進總務區，守門在 API 權限矩陣（general.*）。 */
+export function isGeneralAffairsRole(role: string | null | undefined): boolean {
+  return role === "general_affairs"
 }

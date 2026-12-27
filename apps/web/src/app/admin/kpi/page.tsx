@@ -17,6 +17,9 @@ import {
   scoreKpiReview,
   submitKpiReview,
   finalizeKpiReview,
+  getKpiBonusSettings,
+  saveKpiBonusSettings,
+  type KpiBonusSettings,
   defaultKpiPeriod,
   REVIEW_STATUS_LABEL,
   type KpiTemplate,
@@ -315,7 +318,12 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
     if (!confirm(`定案 ${empName(r.employee_id)} 的 ${r.period} 考核？定案後分數不可再改。`)) return;
     setBusy(true);
     try {
-      await finalizeKpiReview(r.id);
+      const res = await finalizeKpiReview(r.id);
+      if (res.bonus) {
+        alert(res.bonus.adjustmentId && !res.bonus.skipped
+          ? `已定案。考核獎金 ${res.bonus.grade} 級（係數 ${res.bonus.coefficient}）${res.bonus.amount.toLocaleString("zh-TW")} 元，將進 ${res.bonus.period} 薪資（明細列「考核獎金」）。`
+          : `已定案。獎金：${res.bonus.skipped ?? "未產生"}`);
+      }
       await load();
     } catch (err) {
       onError(err instanceof Error ? err.message : "定案失敗");
@@ -373,6 +381,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
         )}
       </Card>
 
+      <KpiBonusSettingsCard />
       <CollapsibleCard title={`指派考核（${period || "—"}）`}>
         {activeTemplates.length === 0 ? (
           <Empty>沒有啟用中的範本，先到「範本」分頁建一份。</Empty>
@@ -463,5 +472,62 @@ function ReviewRowGroup({ r, open, template, empName, busy, onToggle, onFinalize
         </tr>
       )}
     </>
+  );
+}
+
+/** 考核獎金連動設定（2026-12-27）：定案依等級係數產生獎金進薪資，基準與係數可調。 */
+function KpiBonusSettingsCard() {
+  const [settings, setSettings] = useState<KpiBonusSettings | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { getKpiBonusSettings().then((r) => setSettings(r.settings)).catch(() => {}); }, []);
+  if (!settings) return null;
+  const setTier = (i: number, patch: Partial<KpiBonusSettings["tiers"][number]>) =>
+    setSettings({ ...settings, tiers: settings.tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
+  async function save() {
+    if (!settings) return;
+    setSaving(true); setMsg(null);
+    try {
+      const r = await saveKpiBonusSettings(settings);
+      setSettings(r.settings);
+      setMsg("已儲存，下次考核定案生效。");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "儲存失敗");
+    } finally { setSaving(false); }
+  }
+  return (
+    <CollapsibleCard title={`考核獎金連動（目前${settings.enabled ? "啟用" : "關閉"}・基準 ${settings.baseAmount.toLocaleString("zh-TW")} 元）`}>
+      <p className="mb-3 text-sm text-gray-600">考核定案後，依總分等級自動產生獎金進該期薪資（明細列「考核獎金」，可追溯到考核）。金額＝基準 × 係數。</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-5 w-5" checked={settings.enabled} onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })} />
+          啟用連動
+        </label>
+        <div>
+          <label className={labelCls}>基準金額（元）</label>
+          <input type="number" inputMode="numeric" min={0} className={`${inputCls} w-36 text-right tabular-nums`} value={settings.baseAmount}
+            onChange={(e) => setSettings({ ...settings, baseAmount: Number(e.target.value) || 0 })} />
+        </div>
+      </div>
+      <div className="mt-3 space-y-2">
+        {settings.tiers.map((t, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-gray-500">總分 ≥</span>
+            <input type="number" inputMode="numeric" className={`${inputCls} w-20 text-right tabular-nums`} value={t.minScore} aria-label="最低分數"
+              onChange={(e) => setTier(i, { minScore: Number(e.target.value) || 0 })} />
+            <span className="text-gray-500">等級</span>
+            <input className={`${inputCls} w-16 text-center`} value={t.grade} aria-label="等級" onChange={(e) => setTier(i, { grade: e.target.value })} />
+            <span className="text-gray-500">係數</span>
+            <input type="number" inputMode="decimal" step="0.1" min={0} className={`${inputCls} w-20 text-right tabular-nums`} value={t.coefficient} aria-label="係數"
+              onChange={(e) => setTier(i, { coefficient: Number(e.target.value) || 0 })} />
+            <span className="tabular-nums text-gray-600">＝ {(settings.baseAmount * t.coefficient).toLocaleString("zh-TW")} 元</span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <PrimaryButton type="button" disabled={saving} onClick={() => void save()}>儲存設定</PrimaryButton>
+        {msg && <span className="text-sm text-gray-600">{msg}</span>}
+      </div>
+    </CollapsibleCard>
   );
 }

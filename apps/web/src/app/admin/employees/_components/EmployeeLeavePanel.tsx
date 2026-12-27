@@ -310,7 +310,7 @@ export function EmployeeLeavePanel({
                         </select>
                       ) : (
                         <div className="mt-1 text-xs text-gray-400">
-                          {row.bucket ? `期間 ${row.periodStart} ～ ${row.periodEnd}` : `尚未設定（儲存後為 ${year} 年度 1/1～12/31）`}
+                          {row.bucket ? `期間 ${row.periodStart} ～ ${row.periodEnd}` : "尚未設定"}
                         </div>
                       )}
                       {hint && <p className="mt-1 max-w-xs text-xs text-emerald-700">{hint}</p>}

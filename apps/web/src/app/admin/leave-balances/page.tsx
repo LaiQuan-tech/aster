@@ -622,7 +622,7 @@ function LeaveBalancesContent() {
 
           <CollapsibleCard
             title="手動給假 / 調整"
-            hint="期間留白＝沿用曆年（上方「年度」的 1/1～12/31）；要調某一段週年期就填期間起日（迄日留白＝起日 + 1 年 − 1 天）。"
+            hint="期間留白＝上方「年度」的 1/1～12/31（事假、病假類照員工自己的年度）；要調某一段週年期就填期間起日（迄日留白＝起日 + 1 年 − 1 天）。"
             open={manualOpen}
             onOpenChange={setManualOpen}
           >

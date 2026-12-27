@@ -4,6 +4,7 @@ import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance, requireHrAdmin } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { early } from "../lib/parallel.js"
@@ -189,14 +190,17 @@ async function callerOf(req: Request, tenantId: string): Promise<PrivilegeCaller
  * 全部是個資或金融帳號，**只有**下面 GET handler 的財務層分支會讀、會回。
  * 這七欄是財務層共用的；HR／平台管理員另外多 HR_PROFILE_EXTRA_FIELDS 兩欄。
  */
+// 2026-12-27 會計最小權限：只給付款需要的匯款帳戶四欄，不給身分證／戶籍地／生日。
 const PROFILE_EXTRA_FIELDS = {
-  id_number: "idNumber",
-  registered_address: "registeredAddress",
-  birthday: "birthday",
   bank_code: "bankCode",
   bank_name: "bankName",
   bank_account: "bankAccount",
   account_holder: "accountHolder",
+} as const
+const HR_IDENTITY_FIELDS = {
+  id_number: "idNumber",
+  registered_address: "registeredAddress",
+  birthday: "birthday",
 } as const
 
 /**
@@ -211,10 +215,11 @@ const HR_PROFILE_EXTRA_FIELDS = {
 } as const
 
 /** HR／平台管理員的有效欄位對照：共用七欄＋第二、三證號。 */
-const HR_PROFILE_FIELDS = { ...PROFILE_EXTRA_FIELDS, ...HR_PROFILE_EXTRA_FIELDS }
+const HR_PROFILE_FIELDS = { ...HR_IDENTITY_FIELDS, ...PROFILE_EXTRA_FIELDS, ...HR_PROFILE_EXTRA_FIELDS }
 
 type ProfileExtraKey =
   | (typeof PROFILE_EXTRA_FIELDS)[keyof typeof PROFILE_EXTRA_FIELDS]
+  | (typeof HR_IDENTITY_FIELDS)[keyof typeof HR_IDENTITY_FIELDS]
   | (typeof HR_PROFILE_EXTRA_FIELDS)[keyof typeof HR_PROFILE_EXTRA_FIELDS]
 
 /** 欄名 → 回應鍵名。依呼叫者角色二選一：會計＝PROFILE_EXTRA_FIELDS，HR／平台管理員＝HR_PROFILE_FIELDS。 */
@@ -316,7 +321,7 @@ employeesRouter.get(
   "/employees",
   requireAuth,
   requireTenant,
-  requireFinance,
+  requireCapability("hr.employees", "view"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {

@@ -1,0 +1,101 @@
+import express, { type NextFunction, type Request, type Response } from "express"
+import request from "supertest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
+
+import { permissionsRouter } from "../routes/permissions.js"
+import { announcementsRouter } from "../routes/announcements.js"
+import { disbursementsRouter } from "../routes/disbursements.js"
+import { fake, TENANT_ID } from "./helpers/fake-supabase.js"
+
+/**
+ * 權限總覽（2026-12-27）：矩陣單一來源、總務行政角色、會計／HR 最小權限、防鎖死。
+ * 名稱與 id 都是明顯的假值。
+ */
+const app = express()
+app.use(express.json())
+app.use(permissionsRouter)
+app.use(announcementsRouter)
+app.use(disbursementsRouter)
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+})
+
+const TOK = { hr: "user-hr", ga: "user-ga", acc: "user-acc", boss: "user-boss" }
+const as = (t: string) => (req: request.Test) => req.set("Authorization", `Bearer ${t}`)
+const emp = (id: string, user: string, role: string) => ({
+  id, tenant_id: TENANT_ID, user_id: user, role, dept_id: null, status: "active", name: `測試${role}`,
+})
+
+beforeEach(() => {
+  fake.reset()
+  fake.db.employees = [
+    emp("bbbbbbbb-0000-4000-8000-000000000001", TOK.hr, "hr_admin"),
+    emp("bbbbbbbb-0000-4000-8000-000000000002", TOK.ga, "general_affairs"),
+    emp("bbbbbbbb-0000-4000-8000-000000000003", TOK.acc, "accountant"),
+    emp("bbbbbbbb-0000-4000-8000-000000000004", TOK.boss, "platform_admin"),
+  ]
+  fake.db.tenants = [{ id: TENANT_ID, features: {} }]
+  fake.db.audit_logs = []
+  fake.db.announcements = []
+  fake.db.disbursements = []
+})
+
+describe("GET /permissions", () => {
+  it("HR 看得到矩陣與各角色人數；總務／會計看不到", async () => {
+    const res = await as(TOK.hr)(request(app).get("/permissions"))
+    expect(res.status).toBe(200)
+    expect(res.body.canEdit).toBe(true)
+    expect(res.body.roles.find((r: { role: string }) => r.role === "general_affairs").activeCount).toBe(1)
+    const gaRow = res.body.matrix.find((r: { capability: string }) => r.capability === "general.vehicles")
+    expect(gaRow.cells.general_affairs.level).toBe("edit")
+    expect(gaRow.cells.platform_admin.locked).toBe(true)
+    expect((await as(TOK.ga)(request(app).get("/permissions"))).status).toBe(403)
+    expect((await as(TOK.acc)(request(app).get("/permissions"))).status).toBe(403)
+  })
+})
+
+describe("PUT /permissions/cell", () => {
+  it("改一格即時生效並留稽核；改回預設移除覆寫", async () => {
+    const res = await as(TOK.hr)(request(app).put("/permissions/cell")).send({
+      capability: "finance.disbursements", role: "hr_admin", level: "view",
+    })
+    expect(res.status).toBe(200)
+    expect(fake.db.tenants[0].features.permissionMatrix["finance.disbursements"].hr_admin).toBe("view")
+    expect(fake.db.audit_logs).toHaveLength(1)
+    await as(TOK.hr)(request(app).put("/permissions/cell")).send({
+      capability: "finance.disbursements", role: "hr_admin", level: "none",
+    })
+    expect(fake.db.tenants[0].features.permissionMatrix).toBeUndefined()
+  })
+  it("老闆列鎖定；HR 不能把自己鎖死；改權限不能外放給會計", async () => {
+    expect((await as(TOK.boss)(request(app).put("/permissions/cell")).send({
+      capability: "hr.payroll", role: "platform_admin", level: "none",
+    })).status).toBe(409)
+    expect((await as(TOK.hr)(request(app).put("/permissions/cell")).send({
+      capability: "admin.permissions", role: "hr_admin", level: "none",
+    })).body.error).toBe("cannot_lock_self")
+    expect((await as(TOK.boss)(request(app).put("/permissions/cell")).send({
+      capability: "admin.permissions", role: "accountant", level: "edit",
+    })).status).toBe(409)
+  })
+})
+
+describe("總務行政與會計／HR 範圍（API 層）", () => {
+  it("總務可發公告；會計不可", async () => {
+    const body = { title: "測試公告", body: "內容" }
+    const ga = await as(TOK.ga)(request(app).post("/announcements")).send(body)
+    expect(ga.status).not.toBe(403)
+    const acc = await as(TOK.acc)(request(app).post("/announcements")).send(body)
+    expect(acc.status).toBe(403)
+  })
+  it("HR 預設看不到放款明細；會計可以；矩陣放寬後 HR 可以", async () => {
+    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).toBe(403)
+    expect((await as(TOK.acc)(request(app).get("/disbursements"))).status).not.toBe(403)
+    await as(TOK.boss)(request(app).put("/permissions/cell")).send({
+      capability: "finance.disbursements", role: "hr_admin", level: "edit",
+    })
+    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).not.toBe(403)
+  })
+})

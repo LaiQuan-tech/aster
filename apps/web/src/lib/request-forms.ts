@@ -230,7 +230,7 @@ export const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   ot_overlaps_work_hours: "加班時段與正常上班時間重疊，加班只能申請正常上班時間以外的時段，請調整起訖時間",
   ot_request_overlap: "加班時段與你另一張加班單重疊，同一段時間只能申請一張加班單，請調整起訖時間或先撤回另一張",
   menstrual_monthly_cap: "生理假每月以 1 日為限",
-  menstrual_exceeds_sick_balance: "生理假全年超過 3 日的部分併入病假計算，病假剩餘不足",
+  menstrual_exceeds_sick_balance: "生理假一年內超過 3 日的部分併入病假計算，病假剩餘不足",
 };
 
 /** 從 apiFetch 的錯誤訊息（`[status] code`）取出錯誤碼；不是 Error → null。 */

@@ -525,7 +525,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   };
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
   const pathAllowed = isAdminPathAllowed({ pathname: searchParams?.toString() ? `${pathname}?${searchParams.toString()}` : pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview });
-  const roleLabel = me.role === "accountant" ? "會計" : "此角色";
+  const roleLabel = me.role === "accountant" ? "會計" : me.role === "general_affairs" ? "總務行政" : "此角色";
   // 直開被擋的整頁說明：HR 限定頁（獎金分潤）說「此頁僅限 HR／管理者」，其餘說「此頁未開放給{角色}」。
   const offLimits = offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });
   const isHome = resolved.title === "";

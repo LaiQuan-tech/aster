@@ -134,13 +134,25 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
     <div id="project-notebook" className="scroll-mt-20">
       <Card title={`專案筆記本（歷程 ${s.eventCount} 筆 · 記事 ${s.noteCount} 則）`}>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          {stats.map((stat) => (
-            <div key={stat.label} className="rounded-xl bg-slate-50 px-3 py-2">
-              <div className="text-xs text-gray-500">{stat.label}</div>
-              <div className="text-lg font-semibold tabular-nums text-gray-900">{fmtMoney(stat.value)}</div>
-              {stat.hint && <div className="text-[11px] text-gray-400">{stat.hint}</div>}
-            </div>
-          ))}
+          {stats.map((stat) => {
+            const pct = s.contractTotal > 0 && ["已請款", "已收款"].includes(stat.label)
+              ? Math.min(100, Math.round((stat.value / s.contractTotal) * 100)) : null;
+            return (
+              <div key={stat.label} className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs text-gray-500">{stat.label}</span>
+                  {pct !== null && <span className="text-[11px] tabular-nums text-gray-400">{pct}%</span>}
+                </div>
+                <div className="truncate text-right text-lg font-semibold tabular-nums text-gray-900">{fmtMoney(stat.value)}</div>
+                {pct !== null && (
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200">
+                    <div className={`h-full rounded-full ${stat.label === "已收款" ? "bg-green-500" : "bg-blue-500"}`} style={{ width: `${pct}%` }} />
+                  </div>
+                )}
+                {stat.hint && <div className="mt-0.5 text-[11px] text-gray-400">{stat.hint}</div>}
+              </div>
+            );
+          })}
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
@@ -161,8 +173,8 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
         ) : (
           <ol className="mt-3 space-y-0">
             {visible.map((e) => (
-              <li key={e.key} className="flex gap-3 border-b border-gray-50 py-2 last:border-0">
-                <div className="w-24 shrink-0 text-xs tabular-nums text-gray-500">{e.date || "—"}</div>
+              <li key={e.key} className="flex flex-wrap gap-x-3 gap-y-1 border-b border-gray-50 py-2 last:border-0 sm:flex-nowrap">
+                <div className="w-20 shrink-0 text-xs tabular-nums text-gray-500 sm:w-24">{e.date || "—"}</div>
                 <span className={`h-fit shrink-0 rounded-full px-2 py-0.5 text-[11px] ${KIND_CLASS[e.kind]}`}>
                   {KIND_LABEL[e.kind]}
                 </span>

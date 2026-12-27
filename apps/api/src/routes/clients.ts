@@ -24,11 +24,12 @@ export const clientsRouter = Router()
  * 2026-10-11：`is_affiliate`（關係企業，packages/db 0062，已套正式庫）同樣疊在這裡——
  * 集團總覽（services/group-overview.ts）的集團合計會剔除「客戶是關係企業的專案收入」。
  */
-const CLIENT_COLS_EXT = `${CLIENT_COLS}, category, short_name, is_affiliate`
+const CLIENT_COLS_EXT = `${CLIENT_COLS}, category, short_name, is_affiliate, is_active`
 type ClientRowExt = ClientRow & {
   category: string | null
   short_name: string | null
   is_affiliate: boolean | null
+  is_active?: boolean | null
   seq?: number | null
   region?: string | null
   code?: string | null
@@ -39,6 +40,7 @@ function serializeClientExt(r: ClientRowExt) {
     category: r.category ?? null,
     shortName: r.short_name ?? null,
     isAffiliate: r.is_affiliate === true,
+    isActive: r.is_active !== false,
     seq: typeof r.seq === "number" ? r.seq : null,
     region: r.region ?? null,
     code: r.code ?? null,
@@ -64,10 +66,10 @@ const MIGRATION_REQUIRED_CODE = "migration_required"
 async function withClientCols<T>(run: (cols: string, roster: boolean) => PromiseLike<DbResult<T>>): Promise<DbResult<T>> {
   const roster = !rosterKnownMissing()
   let r = await run(roster ? `${CLIENT_COLS_EXT}, ${ROSTER_COLS}` : CLIENT_COLS_EXT, roster)
-  if (r.error && roster && isMissingColumnError(r.error)) {
+  if (r.error && isMissingColumnError(r.error)) {
     rosterMissingAt = Date.now()
-    warnSchemaGapOnce("clients.seq/region/code(0076)", r.error)
-    r = await run(CLIENT_COLS_EXT, false)
+    warnSchemaGapOnce("clients.seq/region/code(0076)/is_active(0211)", r.error)
+    r = await run(CLIENT_COLS_EXT.replace(", is_active", ""), false)
   }
   return r
 }
@@ -128,6 +130,8 @@ const clientBody = z.object({
   category: z.string().trim().min(1).max(100).nullable().optional(),
   /** 關係企業（集團內姊妹公司）：集團總覽合計時剔除與它的往來。DB 欄位 NOT NULL，所以只收 boolean，不收 null。 */
   isAffiliate: z.boolean().optional(),
+  /** 停用（2026-12-27：有往來紀錄的客戶不刪、改停用；停用後新建專案下拉不列）。 */
+  isActive: z.boolean().optional(),
   taxId: z
     .string()
     .trim()
@@ -160,7 +164,7 @@ function toRow(b: Partial<z.infer<typeof clientBody>>, roster = true): Record<st
   const row: Record<string, unknown> = {}
   const map: Array<[keyof z.infer<typeof clientBody>, string]> = [
     ...ROSTER_FIELDS.filter(() => roster).map(([k, col]) => [k, col] as [keyof z.infer<typeof clientBody>, string]),
-    ["name", "name"], ["shortName", "short_name"], ["category", "category"], ["isAffiliate", "is_affiliate"], ["taxId", "tax_id"], ["phone", "phone"], ["fax", "fax"],
+    ["name", "name"], ["shortName", "short_name"], ["category", "category"], ["isAffiliate", "is_affiliate"], ["isActive", "is_active"], ["taxId", "tax_id"], ["phone", "phone"], ["fax", "fax"],
     ["invoiceAddress", "invoice_address"], ["contactName", "contact_name"], ["contactPhone", "contact_phone"],
     ["email", "email"], ["invoiceType", "invoice_type"], ["paymentMethod", "payment_method"],
     ["closingDay", "closing_day"], ["paymentDay", "payment_day"], ["note", "note"],
@@ -382,6 +386,28 @@ clientsRouter.delete("/clients/:id", requireAuth, requireTenant, requireHrAdmin,
   const tenantId = res.locals.tenantId as string
   const id = req.params.id as string
   try {
+    // 有往來紀錄的客戶擋刪除（2026-12-27 業主決策）：專案／合約／請款／收款任一筆存在就不可刪，提示改停用。
+    const countOf = async (table: string, build: (q: any) => any): Promise<number> => {
+      const { count, error } = await build(supabaseAdmin.from(table).select("id", { count: "exact", head: true }).eq("tenant_id", tenantId))
+      if (error) return 0 // 表未套用不擋刪除流程的其他部分
+      return count ?? 0
+    }
+    const { data: clientProjects } = await supabaseAdmin.from("projects").select("id").eq("tenant_id", tenantId).eq("client_id", id)
+    const projectIds = ((clientProjects ?? []) as Array<{ id: string }>).map((p) => p.id)
+    const [contracts, billings, receipts] = await Promise.all([
+      countOf("contracts", (q) => q.eq("client_id", id)),
+      projectIds.length ? countOf("project_billings", (q) => q.in("project_id", projectIds)) : Promise.resolve(0),
+      projectIds.length ? countOf("project_billings", (q) => q.in("project_id", projectIds).not("received_on", "is", null)) : Promise.resolve(0),
+    ])
+    const usage = { projects: projectIds.length, contracts, billings, receipts }
+    if (usage.projects + usage.contracts + usage.billings > 0) {
+      res.status(409).json({
+        error: "client_in_use",
+        usage,
+        message: `這位客戶有往來紀錄（專案 ${usage.projects} 筆、合約 ${usage.contracts} 筆、請款 ${usage.billings} 筆、收款 ${usage.receipts} 筆），不能刪除。請改用「停用」，往來紀錄會保留。`,
+      })
+      return
+    }
     const { data, error } = await supabaseAdmin
       .from("clients")
       .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })

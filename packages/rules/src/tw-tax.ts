@@ -156,3 +156,96 @@ export function nhiEmployeePremium(
   const perPerson = premiumShare(insuredSalary, rate, employeeShareRatio)
   return perPerson * (1 + billableDependents)
 }
+
+/* ------------------------------------------- 薪資所得扣繳稅額表（查表） ----- */
+
+/**
+ * 財政部「薪資所得扣繳稅額表」編表參數（2026-12-27 業主決策：所得稅代扣自動啟用，
+ * 管理員可手動關閉）。115 年度（2026）與 116 年度（2027，財政部 2026-12-09 公告）
+ * 金額相同：免稅額每人 101,000、標準扣除額（有配偶）272,000、薪資所得特別扣除額
+ * 227,000、課稅級距 610,000／1,380,000／2,770,000／5,190,000。
+ * 查表算法（與官方表逐格核對）：全月薪資先落到 500 元級距的下限（90,501～91,000
+ * 以 90,500 計），年薪＝下限×12，減免稅額（本人＋配偶及受扶養親屬人數）＋標準
+ * 扣除額＋薪資特別扣除額，乘稅率減累進差額，再除以 12、捨去到十位數；
+ * 算出 ≤2,000 元免扣（所以無扶養者 90,500 元以下為 0、90,501 起扣 2,020）。
+ * 年度不在表內（未來年度尚未公告）→ 用最新一版並標 version 供畫面顯示「要確認」。
+ */
+export interface WithholdingTableVersion {
+  /** 西元年（給付年度）。 */
+  year: number
+  /** 民國年度標籤，例「116年度」。 */
+  label: string
+  exemptionPerPerson: number
+  standardDeductionMarried: number
+  salarySpecialDeduction: number
+  /** [淨額上限, 稅率, 累進差額] */
+  brackets: ReadonlyArray<readonly [number, number, number]>
+  /** 無配偶及受扶養親屬者起扣標準（全月薪資達此金額才開始扣）。 */
+  thresholdNoDependents: number
+}
+
+const BRACKETS_115_116: WithholdingTableVersion["brackets"] = [
+  [610_000, 0.05, 0],
+  [1_380_000, 0.12, 42_700],
+  [2_770_000, 0.2, 153_100],
+  [5_190_000, 0.3, 400_900],
+  [Number.POSITIVE_INFINITY, 0.4, 1_126_900],
+]
+
+export const WITHHOLDING_TABLE_VERSIONS: readonly WithholdingTableVersion[] = [
+  {
+    year: 2026, label: "115年度", exemptionPerPerson: 101_000,
+    standardDeductionMarried: 272_000, salarySpecialDeduction: 227_000,
+    brackets: BRACKETS_115_116, thresholdNoDependents: 90_501,
+  },
+  {
+    year: 2027, label: "116年度", exemptionPerPerson: 101_000,
+    standardDeductionMarried: 272_000, salarySpecialDeduction: 227_000,
+    brackets: BRACKETS_115_116, thresholdNoDependents: 90_501,
+  },
+]
+
+export function withholdingTableFor(year: number): WithholdingTableVersion {
+  const exact = WITHHOLDING_TABLE_VERSIONS.find((v) => v.year === year)
+  if (exact) return exact
+  // 未來年度未公告／過去年度未內建：用最接近的一版（畫面要顯示版本讓人確認）。
+  return year < WITHHOLDING_TABLE_VERSIONS[0].year
+    ? WITHHOLDING_TABLE_VERSIONS[0]
+    : WITHHOLDING_TABLE_VERSIONS[WITHHOLDING_TABLE_VERSIONS.length - 1]
+}
+
+/**
+ * 查表扣繳：monthlySalary＝全月給付總額（薪資所得），dependents＝配偶及受扶養親屬人數
+ * （免稅額申報表上的人數，不含本人）。回每月應扣繳稅額（元）。
+ */
+export function salaryWithholdingByTable(monthlySalary: number, dependents: number, year: number): number {
+  if (!(monthlySalary > 0)) return 0
+  const table = withholdingTableFor(year)
+  const deps = Math.max(0, Math.floor(dependents) || 0)
+  const bracketFloor = Math.floor((Math.floor(monthlySalary) - 1) / 500) * 500
+  const annualNet =
+    bracketFloor * 12 -
+    table.exemptionPerPerson * (1 + deps) -
+    table.standardDeductionMarried -
+    table.salarySpecialDeduction
+  if (annualNet <= 0) return 0
+  const [, rate, deduction] = table.brackets.find(([cap]) => annualNet <= cap) ?? table.brackets[table.brackets.length - 1]
+  const monthly = Math.floor(((annualNet * rate - deduction) / 12) / 10) * 10
+  return monthly <= 2000 ? 0 : monthly
+}
+
+export type IncomeTaxMethod = "table" | "flat5"
+
+/**
+ * 公司所得稅代扣設定（tenants.features.payroll.incomeTax）：
+ * 預設啟用（業主決策「自動啟用」），管理員可關閉；method 預設查表
+ * （員工有填免稅額申報表的前提），flat5＝未填申報表的 5%（稅額 ≤2,000 免扣）。
+ */
+export function incomeTaxSettingsOf(features: unknown): { enabled: boolean; method: IncomeTaxMethod } {
+  const payroll = (features as { payroll?: { incomeTax?: { enabled?: unknown; method?: unknown } } } | null | undefined)?.payroll
+  const raw = payroll?.incomeTax
+  return {
+    enabled: raw?.enabled !== false,
+    method: raw?.method === "flat5" ? "flat5" : "table",
+  }
+}
