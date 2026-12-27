@@ -19,6 +19,9 @@ import {
   uploadExpenseReceipt,
   getMyTrips,
   getMyAdvances,
+  getMyWorklogProjects,
+  getVehicleMatch,
+  type VehicleMatchBooking,
   type MyExpenseCategory,
   type MyExpenseClaim,
   type MyTrip,
@@ -146,6 +149,11 @@ export default function EssExpensesPage() {
   // 這筆是哪次預支的花費（選填）：員工選了「先預支」的出差／零用金，回來報銷時在這裡選對應那一次，
   // 公司核銷預支時才算得到這筆（多退少補）；自行墊付的留空，走月報銷。
   const [advanceId, setAdvanceId] = useState("");
+  // 專案歸屬（支出明細「專案名稱」）＋公務車比對（油資/停車費自動帶出該日申請）。
+  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [projectId, setProjectId] = useState("");
+  const [vehicleBookings, setVehicleBookings] = useState<VehicleMatchBooking[] | null>(null);
+  const [vehicleBookingId, setVehicleBookingId] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -171,6 +179,32 @@ export default function EssExpensesPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    getMyWorklogProjects()
+      .then((r) => setProjects(r.projects.map((p) => ({ id: p.id, name: p.name }))))
+      .catch(() => setProjects([]));
+  }, []);
+
+  const isVehicle = /油資|停車|加油|過路費/.test(`${categories.find((c) => c.id === categoryId)?.name ?? ""} ${note}`);
+  useEffect(() => {
+    if (!isVehicle || !incurredOn) {
+      setVehicleBookings(null);
+      return;
+    }
+    let alive = true;
+    getVehicleMatch(incurredOn)
+      .then((r) => {
+        if (!alive) return;
+        setVehicleBookings(r.bookings);
+        // 只有一筆該日公務車申請 → 自動綁定（可改選/取消）。
+        if (r.bookings.length === 1) setVehicleBookingId(r.bookings[0].id);
+      })
+      .catch(() => alive && setVehicleBookings([]));
+    return () => {
+      alive = false;
+    };
+  }, [isVehicle, incurredOn]);
 
   // 讀 `?trip=`（只在掛載時讀一次；用 window 而不是 useSearchParams，免得整頁要包 Suspense）。
   useEffect(() => {
@@ -243,6 +277,8 @@ export default function EssExpensesPage() {
             // 類別要求出差單時必帶；沒要求時選了就帶（自行墊付的出差憑證靠它對回哪一趟）。
             tripRequestId: effectiveTripId || undefined,
             advanceId: effectiveAdvanceId || undefined,
+            projectId: projectId || undefined,
+            vehicleBookingId: isVehicle && vehicleBookingId ? vehicleBookingId : undefined,
           }),
         upload: (claim, file) => uploadExpenseReceipt(claim.id, file),
         rollback: (claim) => cancelExpense(claim.id, RECEIPT_AUTO_CANCEL_REASON),
@@ -439,6 +475,38 @@ export default function EssExpensesPage() {
               maxLength={250}
             />
           </Field>
+
+          {projects.length > 0 && (
+            <Field label="專案（選填）" htmlFor="project" hint="會列在出勤支出統計表的「專案名稱」欄。">
+              <SearchableSelect id="project" options={projects.map((p) => ({ id: p.id, label: p.name, searchText: p.name }))} value={projectId} onChange={setProjectId} placeholder="輸入專案名稱搜尋" emptyLabel="不歸屬專案" ariaLabel="專案" />
+            </Field>
+          )}
+
+          {isVehicle && (
+            <div className="rounded-xl bg-slate-50 px-3 py-2 text-sm">
+              {vehicleBookings === null ? (
+                <span className="text-gray-500">正在對照該日公務車申請…</span>
+              ) : vehicleBookings.length === 0 ? (
+                <span className="text-amber-800">該日查無公務車申請紀錄，送出後審核會標「待確認」（不擋送出）。</span>
+              ) : (
+                <Field label="對應公務車申請" htmlFor="vehicle-booking" hint="已自動帶出該日用車紀錄，確認後綁定供審核 double check。">
+                  <SearchableSelect
+                    id="vehicle-booking"
+                    options={vehicleBookings.map((b) => ({
+                      id: b.id,
+                      label: `${b.startDate} ${b.purpose ?? ""}${b.destination ? ` → ${b.destination}` : ""}${b.tripKm != null ? `（${b.tripKm} km）` : ""}`,
+                      searchText: `${b.purpose ?? ""} ${b.destination ?? ""}`,
+                    }))}
+                    value={vehicleBookingId}
+                    onChange={setVehicleBookingId}
+                    placeholder="選擇公務車申請"
+                    emptyLabel="不綁定"
+                    ariaLabel="對應公務車申請"
+                  />
+                </Field>
+              )}
+            </div>
+          )}
 
           <Field
             label="憑證（發票／收據／乘車明細）"

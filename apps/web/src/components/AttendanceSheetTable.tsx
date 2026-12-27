@@ -21,6 +21,7 @@ import {
 import { sheetDayRuleNotes } from "@/lib/sheet-day-notes";
 import {
   dayAnomalyText,
+  hourlyDayAmount,
   friendlyError,
   hourlyDayRemark,
   hourlyRateRows,
@@ -225,7 +226,7 @@ export function AttendanceSheetTable({
   const notes = showColumnNotes ? (sheet.totals.columnNotes ?? null) : null;
   const [overrideOpenFor, setOverrideOpenFor] = useState<string | null>(null);
   const tierLabels = otTierLabelsOf(sheet.totals);
-  // 2026-12-11 業主：時薪制員工改用時薪 Excel 欄位（1-8｜9-10｜凌晨加班｜11-12）；後台功能欄放最右邊。
+  // 2026-12-11 業主：時薪制員工改用時薪 Excel 欄位（1-8｜9-10｜11-12，2026-12-27 紙本 9 欄）；後台功能欄放最右邊。
   const hourly = sheet.hourlyLayout ?? null;
   const showTier3 = (sheet.totals.otTier3 ?? 0) > 0;
   const columnCount = hourly ? HOURLY_COLUMNS.length + 5 + (showTier3 ? 1 : 0) : 13;
@@ -319,6 +320,7 @@ export function AttendanceSheetTable({
               <DayRow
                 key={day.date}
                 hourly={hourly}
+                money={showMoney ? sheet.money : null}
                 showTier3={showTier3}
                 day={day}
                 hidden={hidden}
@@ -375,7 +377,7 @@ export function AttendanceSheetTable({
 }
 
 /** 時薪制版型的主欄（業主時薪 Excel 順序）；後台功能欄（請假、超過8小時、超額、外出、備註、異常）接在右邊。 */
-export const HOURLY_COLUMNS = ["日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註"] as const;
+export const HOURLY_COLUMNS = ["日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註"] as const;
 
 /** 時薪制版型表頭：三個時數欄名依規則（layout.labels），其餘照 HOURLY_COLUMNS。 */
 function HourlyHeader({
@@ -399,9 +401,6 @@ function HourlyHeader({
       <th className={th}>迄<ColumnNote text={notes?.lastOut} /></th>
       <th className={`${th} text-right`}>{l1}<ColumnNote text={notes?.hourlyWage} /></th>
       <th className={`${th} text-right`}>{l2}<ColumnNote text={notes?.otTier1} /></th>
-      <th className={`${th} text-right`} title={notes ? undefined : "00:00–06:00 的工時（只顯示，計價照既有規則）"}>
-        凌晨加班<ColumnNote text={notes ? "當天 00:00–06:00 之間的工時；跨午夜的班算在上班那天。只顯示時數，計價照既有規則（夜間加給、加班分段），不另加倍率。" : undefined} />
-      </th>
       <th className={`${th} text-right`}>{l3 === "—" ? "" : l3}<ColumnNote text={notes?.otTier2} /></th>
       <th className={`${th} text-right`}>金額</th>
       <th className={th}>備註<ColumnNote text={notes?.dinner} /></th>
@@ -433,10 +432,10 @@ function HourlyTotals({
   const totals: Array<[string, number]> = [
     [layout.labels[0], sum((d) => hourlySegmentsOf(layout, d)[0])],
     [layout.labels[1], sum((d) => hourlySegmentsOf(layout, d)[1])],
-    ["凌晨加班", sum((d) => layout.days[d.date]?.earlyMorningMinutes ?? 0)],
     ...(layout.labels[2] !== "—" ? [[layout.labels[2], sum((d) => hourlySegmentsOf(layout, d)[2])] as [string, number]] : []),
   ];
   const rates = hourlyRateRows(layout, m);
+  const segHours = totals.map(([, minutes]) => minutes / 60);
   return (
     <div className="grid gap-3 md:grid-cols-2" aria-label="時薪制總時數與費率">
       <div className="rounded-xl bg-slate-50 p-4">
@@ -461,6 +460,11 @@ function HourlyTotals({
                   {r.text ?? (showMoney && r.amount != null ? money(r.amount) : "—")}
                 </td>
                 <td className="text-xs text-slate-500">{r.text ? "" : `×${r.multiplier}`}</td>
+                <td className="pl-3 text-right tabular-nums text-slate-700">
+                  {showMoney && r.amount != null && segHours[rates.indexOf(r)] != null
+                    ? `小計 ${money(Math.round(segHours[rates.indexOf(r)] * r.amount))}`
+                    : ""}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -477,6 +481,7 @@ export function dayActualMinutesTitle(day: Pick<SheetDayView, "workedMinutes" | 
 
 function DayRow({
   hourly,
+  money,
   showTier3,
   day,
   hidden,
@@ -490,6 +495,7 @@ function DayRow({
 }: {
   /** 時薪制版型（有＝照時薪 Excel 欄位排）。 */
   hourly?: SheetHourlyLayout | null;
+  money?: SheetMoney | null;
   /** 時薪制版型：本月有第 3 段加班時才多一欄（功能欄區）。 */
   showTier3?: boolean;
   day: SheetDayView;
@@ -594,7 +600,7 @@ function DayRow({
         {extra}
       </td>
     );
-    // 欄位順序＝時薪 Excel：日期｜星期｜起｜迄｜1-8｜9-10｜凌晨加班｜11-12｜金額｜備註；之後是後台功能欄。
+    // 欄位順序＝時薪 Excel：日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註；之後是後台功能欄。
     return (
       <tr id={sheetDayRowId(day.date)} className={rowClass}>
         <td className="whitespace-nowrap py-2 pl-3 pr-2 tabular-nums">{day.date}</td>
@@ -604,12 +610,19 @@ function DayRow({
         {/* 每日實際分鐘（2026-12-11 C7）：資料保留實際工時，後台滑過「1-8」看得到，日後補差額用。 */}
         {hourCell(seg[0], undefined, dayActualMinutesTitle(day))}
         {hourCell(seg[1], overtimeExtras)}
-        {hourCell(fig?.earlyMorningMinutes ?? 0)}
         {hourCell(seg[2])}
-        <td className="py-2 pr-2 text-right text-gray-300">—</td>
-        {holidayRemark ? (
+        <td className="py-2 pr-2 text-right tabular-nums">
+          {(() => {
+            const amt = hourlyDayAmount(hourly, day, money ?? null);
+            return amt != null ? formatMoney(amt) : <span className="text-gray-300">—</span>;
+          })()}
+        </td>
+        {holidayRemark || (fig?.earlyMorningMinutes ?? 0) > 0 ? (
           <td className="py-2 pr-2">
-            <div className="mb-0.5 text-xs text-amber-700">{holidayRemark}</div>
+            {holidayRemark && <div className="mb-0.5 text-xs text-amber-700">{holidayRemark}</div>}
+            {(fig?.earlyMorningMinutes ?? 0) > 0 && (
+              <div className="mb-0.5 text-xs text-gray-500">凌晨加班 {Number(((fig?.earlyMorningMinutes ?? 0) / 60).toFixed(2))} 小時</div>
+            )}
             {contentCell.props.children}
           </td>
         ) : (

@@ -79,6 +79,21 @@ export default function AttendanceStatementsPage() {
   const [employeeId, setEmployeeId] = useState("");
   const [search, setSearch] = useState("");
   const [rosterOpen, setRosterOpen] = useState(true);
+  // 桌機清單收合（2026-12-27 業主：左邊員工表讓畫面很擠）：收起後內容全寬，偏好記在本機。
+  const [rosterCollapsed, setRosterCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setRosterCollapsed(window.localStorage.getItem("attendance-roster-collapsed") === "1");
+    } catch { /* ignore */ }
+  }, []);
+  const toggleRosterCollapsed = useCallback(() => {
+    setRosterCollapsed((v) => {
+      try {
+        window.localStorage.setItem("attendance-roster-collapsed", v ? "0" : "1");
+      } catch { /* ignore */ }
+      return !v;
+    });
+  }, []);
   // 掛載後才讀網址（免得 SSR 與掛載內容不一致），讀完才開始載入與寫回網址。
   const [queryReady, setQueryReady] = useState(false);
   const periodFromUrl = useRef(false);
@@ -173,10 +188,11 @@ export default function AttendanceStatementsPage() {
   // 當月還沒有月表（月初、或 demo 資料在別的月份）且網址沒指定月份、沒套篩選（狀態／部門／異常）、沒選員工：往前找最近有月表的月份（最多 12 個月）。
   const autoJumped = useRef(false);
   const probedSheets = useRef<{ period: string; items: SheetListItem[] } | null>(null);
+  const sheetsCountRef = useRef(0);
   const loadSheets = useCallback(async () => {
     sheetsSeq.current += 1;
     const seq = sheetsSeq.current;
-    setLoading(true);
+    if (sheetsCountRef.current === 0) setLoading(true);
     try {
       // 往前找月份時剛抓到的那一份：只用一次、只給那個月份用，之後的重抓一律重打。
       const probed = probedSheets.current;
@@ -200,6 +216,7 @@ export default function AttendanceStatementsPage() {
         }
       }
       autoJumped.current = true;
+      sheetsCountRef.current = res.sheets.length;
       setSheets(res.sheets);
       setError(null);
     } catch (err) {
@@ -423,7 +440,7 @@ export default function AttendanceStatementsPage() {
         <CompanyHiddenNote className="mt-2">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
 
         {/* 需要處理什麼：一進來先看這四個數字，下一步只給一顆按鈕。批次與總覽在這頁，逐筆審核在審核中心。 */}
-        {!loading && todo.people > 0 && (
+        {todo.people > 0 && (
           <>
             <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="需要處理什麼">
               <button type="button" onClick={() => { setStatus("manager_reviewed"); setOnlyAnomaly(false); }} className="rounded-xl bg-gray-50 p-3 text-left hover:bg-gray-100">
@@ -572,8 +589,8 @@ export default function AttendanceStatementsPage() {
 
       <BatchAnomalyCard period={period} refreshKey={barReload + statementReload} onChanged={onSheetChanged} onPickEmployee={(id) => selectEmployee(id, "anomalies-error")} />
 
-      <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <aside className="min-w-0 print:hidden">
+      <div className={`grid gap-4 ${rosterCollapsed ? "lg:grid-cols-[minmax(0,1fr)]" : "lg:grid-cols-[15rem_minmax(0,1fr)]"}`}>
+        <aside className={`min-w-0 print:hidden ${rosterCollapsed ? "lg:hidden" : ""}`}>
           <div className="rounded-2xl border border-gray-200 bg-white lg:sticky lg:top-4">
             <button
               type="button"
@@ -615,7 +632,12 @@ export default function AttendanceStatementsPage() {
                   aria-label="搜尋員工"
                   className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-gray-400 focus:outline-none"
                 />
-                <p className="mt-1 hidden px-1 text-xs text-gray-400 lg:block">共 {visibleRoster.length} 人</p>
+                <div className="mt-1 hidden items-center justify-between px-1 lg:flex">
+                  <p className="text-xs text-gray-400">共 {visibleRoster.length} 人</p>
+                  <button type="button" onClick={toggleRosterCollapsed} className="rounded px-1.5 py-0.5 text-xs text-gray-500 hover:bg-gray-100" aria-label="收合員工清單">
+                    收合 ◂
+                  </button>
+                </div>
               </div>
               <div className="max-h-[60vh] overflow-y-auto border-t border-gray-100 lg:max-h-[calc(100vh-12rem)]">
                 {loading && sheets.length === 0 ? (
@@ -636,6 +658,33 @@ export default function AttendanceStatementsPage() {
         </aside>
 
         <div className="min-w-0 space-y-4">
+          {employeeId && (
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {rosterCollapsed && (
+                <button type="button" onClick={toggleRosterCollapsed} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+                  ▸ 員工清單（{visibleRoster.length}）
+                </button>
+              )}
+              <span className="text-sm font-medium text-gray-900">
+                {selectedRow ? `${selectedRow.empNo ? `${selectedRow.empNo} · ` : ""}${selectedRow.name}` : ""}
+              </span>
+              {(() => {
+                const idx = visibleRoster.findIndex((r) => r.employeeId === employeeId);
+                const prev = idx > 0 ? visibleRoster[idx - 1] : null;
+                const next = idx >= 0 && idx < visibleRoster.length - 1 ? visibleRoster[idx + 1] : null;
+                return (
+                  <span className="ml-auto flex gap-1.5">
+                    <button type="button" disabled={!prev} onClick={() => prev && selectEmployee(prev.employeeId)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-40">
+                      ◂ 上一位{prev ? ` ${prev.name}` : ""}
+                    </button>
+                    <button type="button" disabled={!next} onClick={() => next && selectEmployee(next.employeeId)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-40">
+                      下一位{next ? ` ${next.name}` : ""} ▸
+                    </button>
+                  </span>
+                );
+              })()}
+            </div>
+          )}
           {employeeId ? (
             <>
               <SheetReviewBar

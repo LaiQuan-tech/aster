@@ -57,7 +57,7 @@ import { FAKE_EMPLOYEE_ID, fakeBreakdown, fakeSheetView, fakeStatementData } fro
 const cellAt = (grid: StatementGrid, row: number, col: number): GridCell | undefined =>
   grid.cells.find((c) => c.row === row && c.col === col)
 const findText = (grid: StatementGrid, text: string): GridCell | undefined => grid.cells.find((c) => c.text === text)
-// Excel 出勤統計表（A:J，2026-12-11 起所有員工同一版型）：依標籤找列，不寫死列號。
+// Excel 出勤統計表（A:I，2026-12-11 起所有員工同一版型）：依標籤找列，不寫死列號。
 const rowOf = (grid: StatementGrid, text: string): number => {
   const c = findText(grid, text)
   if (!c) throw new Error(`找不到「${text}」`)
@@ -655,7 +655,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     expect(cellAt(att, rowOf(att, "支出："), 1)?.value).toBe(1349)
     expect(att.cells.filter((c) => c.text === "（含待核銷 999）").length).toBe(1)
     // 薪資單實發（只含已核銷的報銷）＋待核銷
-    expect(cellAt(att, rowOf(att, "薪資+支出"), 9)?.value).toBe(net() + 999)
+    expect(cellAt(att, rowOf(att, "薪資+支出"), 8)?.value).toBe(net() + 999)
 
     // xlsx 同值（支出表待核銷註記、出勤頁支出合計）
     const xlsx = await request(app)
@@ -674,7 +674,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     expect(wb.worksheets[2].getCell(7 + 36, 3).value).toBe(1349)
     const spendRow = wsRowOf(wb.worksheets[0], "支出：")
     expect(wb.worksheets[0].getCell(spendRow, 2).value).toBe(1349)
-    expect(wb.worksheets[0].getCell(spendRow, 10).value).toBe(net() + 999)
+    expect(wb.worksheets[0].getCell(spendRow, 9).value).toBe(net() + 999)
 
     // 員工端已定案薪資單只列已核銷的
     const mine = await request(app).get("/my/payslip-statement?period=2026-06").use(as("target-user"))
@@ -688,7 +688,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     const att = res.body.attendance.grid as StatementGrid
     expect(sheet.cells.some((c) => String(c.text ?? "").includes("待核銷"))).toBe(false)
     expect(att.cells.some((c) => String(c.text ?? "").includes("待核銷"))).toBe(false)
-    expect(cellAt(att, rowOf(att, "薪資+支出"), 9)?.value).toBe(net())
+    expect(cellAt(att, rowOf(att, "薪資+支出"), 8)?.value).toBe(net())
   })
 
   it("會計：報銷金額與待核銷註記看得到（不遮）", async () => {
@@ -750,7 +750,7 @@ describe("後台出勤統計表：畫面與 xlsx 同源、開畫面即重算（2
     await wb.xlsx.load(xlsx.body as ArrayBuffer)
     const head = wsRowOf(wb.worksheets[0], "姓  名")
     expect(wb.worksheets[0].getCell(head + 1, 2).value).toBe("—") // 薪資列「薪資」
-    expect(wb.worksheets[0].getCell(head + 1, 10).value).toBe("—") // 實領
+    expect(wb.worksheets[0].getCell(head + 1, 9).value).toBe("—") // 實領
   })
 
   it("已核准（凍結）：refresh=1 也不重算，回 frozen", async () => {
@@ -929,7 +929,7 @@ describe("員工端 /my/payslip-statement(s)", () => {
 describe("員工端 /my/attendance-statement（2026-12-11）", () => {
   const moneyCells = (g: StatementGrid) => g.cells.filter((c) => c.money)
 
-  it("本人、月表已核准＋薪資單已定案 → 200，與後台同一份 A:J 格線、看得到自己的金額", async () => {
+  it("本人、月表已核准＋薪資單已定案 → 200，與後台同一份 A:I 格線、看得到自己的金額", async () => {
     const res = await request(app).get("/my/attendance-statement?period=2026-06").use(as("target-user"))
     expect(res.status).toBe(200)
     expect(res.body.employee.id).toBe(FAKE_EMPLOYEE_ID)

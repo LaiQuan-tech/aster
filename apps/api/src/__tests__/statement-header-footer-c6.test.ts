@@ -68,13 +68,13 @@ describe("備註、投保薪資列、製表", () => {
     expect(excelInsuredLine(null, "兼職")).toBe("勞健保加保部分工時")
     expect(excelInsuredLine(null, null)).toBeNull()
   })
-  it("表尾最後一行 I:J「製表：姓名」", () => {
+  it("表尾最後一行 H:I「製表：姓名」", () => {
     const d = { ...fakeStatementData(), period: "2026-11", rules }
     const grid = buildHourlyAttendanceStatementGrid(d)
     const last = Math.max(...grid.cells.map((c) => c.row))
-    const maker = grid.cells.find((c) => c.row === last && c.col === 8)
+    const maker = grid.cells.find((c) => c.row === last && c.col === 7)
     expect(maker?.value).toBe("製表：測試員工甲")
     expect(maker?.colSpan).toBe(2)
-    expect(grid.page?.printArea).toBe(`A1:J${last + 1}`)
+    expect(grid.page?.printArea).toBe(`A1:I${last + 1}`)
   })
 })

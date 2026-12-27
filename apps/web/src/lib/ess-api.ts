@@ -1173,6 +1173,10 @@ export function fileExpense(body: {
   tripRequestId?: string;
   /** 這筆費用用哪筆預支的錢付的；出差軌若已有預支，省略時由系統自動綁。 */
   advanceId?: string;
+  /** 專案歸屬（支出明細「專案名稱」）。 */
+  projectId?: string;
+  /** 對應的公務車申請（油資/停車費比對）。 */
+  vehicleBookingId?: string;
 }) {
   return apiFetch<{ id: string; period: string; nature: string }>("/expenses", {
     method: "POST",
@@ -1278,6 +1282,20 @@ export function saveMyWorklog(date: string, body: { content: string; items: Work
 }
 
 /** GET /my/worklog/projects：我參與／負責、進行中的專案（代號＋名稱）。 */
+/** GET /expenses/vehicle-match?date= — 該日公務車申請（油資/停車費自動帶入）。 */
+export interface VehicleMatchBooking {
+  id: string;
+  startDate: string;
+  endDate: string;
+  purpose: string | null;
+  destination: string | null;
+  status: string;
+  tripKm: number | null;
+}
+export function getVehicleMatch(date: string) {
+  return apiFetch<{ date: string; bookings: VehicleMatchBooking[] }>(`/expenses/vehicle-match?date=${encodeURIComponent(date)}`);
+}
+
 export function getMyWorklogProjects() {
   return apiFetch<{ projects: WorklogProject[] }>("/my/worklog/projects");
 }

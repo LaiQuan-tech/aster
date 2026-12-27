@@ -253,7 +253,7 @@ export function EmployeeStatementsPanel({
       {loading && !data && <Empty>載入中…</Empty>}
       {data && !summary && <Empty>只有 HR 可以查看薪資明細表。</Empty>}
       {summary && grid && (
-        <div className={loading ? "opacity-60" : undefined}>
+        <div>
           <StatementTable
             grid={grid}
             fitControl

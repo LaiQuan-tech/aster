@@ -340,6 +340,27 @@ export function hourlyRateRows(
   return out;
 }
 
+/**
+ * 每日「金額」（紙本出勤統計表欄位）：時薪制＝1-8×時薪＋9-10／11-12×各段單價；
+ * 月薪制 1-8 是本薪不逐日計價，只列加班段。非上班日（remark）與看不到金額 → null。
+ * 與列印格線（api hourly-attendance-statement）同一口徑。
+ */
+export function hourlyDayAmount(
+  layout: SheetHourlyLayout,
+  day: Pick<SheetDayView, "date" | "overtime">,
+  money: Pick<SheetMoney, "hourlyWage" | "overtimeHourlyBase"> | null,
+): number | null {
+  if (!money || layout.days[day.date]?.remark) return null;
+  const seg = hourlySegmentsOf(layout, day);
+  const otBase = money.overtimeHourlyBase ?? money.hourlyWage;
+  const salaried = layout.payMethod != null && layout.payMethod !== "hourly";
+  let amt = salaried ? 0 : (seg[0] / 60) * money.hourlyWage;
+  if (layout.multipliers[1] != null) amt += (seg[1] / 60) * otBase * layout.multipliers[1];
+  if (layout.multipliers[2] != null) amt += (seg[2] / 60) * otBase * layout.multipliers[2];
+  amt += ((layout.days[day.date]?.earlyDoubledMinutes ?? 0) / 60) * otBase * 2;
+  return amt > 0 ? Math.round(amt * 100) / 100 : null;
+}
+
 /** GET /attendance-sheets 清單端點的精簡列，不是完整 SheetView。 */
 export interface SheetListItem {
   id: string;

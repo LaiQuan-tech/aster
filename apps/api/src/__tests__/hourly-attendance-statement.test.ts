@@ -115,9 +115,9 @@ describe("時薪制出勤統計表版型", () => {
 
   it("payMethod='hourly' → 走時薪版；表頭與業主 Excel 同序", () => {
     expect(g).toEqual(buildHourlyAttendanceStatementGrid(d))
-    expect(rowText(g, 4)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註"])
+    expect(rowText(g, 4, 0, 8)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註"])
     expect(cell(g, 3, 0)?.text).toBe("115年11月  出勤統計表-測試員工甲")
-    expect(g.page?.printArea?.startsWith("A1:J")).toBe(true)
+    expect(g.page?.printArea?.startsWith("A1:I")).toBe(true)
     expect(g.hiddenColumns).toEqual([])
     // 只列有出勤的日子：11/6（週五、沒出勤）收起來，11/2 顯示
     expect(g.hiddenRows).toContain(5 + 5)
@@ -134,31 +134,32 @@ describe("時薪制出勤統計表版型", () => {
     expect(col(9, 4)).toBe(4)
     expect(col(10, 4)).toBe(8)
     expect(col(10, 5)).toBe(2)
-    expect(col(10, 7)).toBe(0.5)
+    expect(col(10, 6)).toBe(0.5)
     expect(cell(g, T, 3)?.text).toBe("總時數")
     expect(cell(g, T, 4)?.value).toBe(38.5)
     expect((cell(g, T, 4)?.value as number) * 60).toBe(payslip.hourlyRegularMinutes)
     expect(cell(g, T, 5)?.value).toBe(2.5)
-    expect(cell(g, T, 7)?.value).toBe(0.5)
+    expect(cell(g, T, 6)?.value).toBe(0.5)
     expect(payslip.base).toBe(38.5 * 200)
   })
 
-  it("「凌晨加班」＝00:00–06:00 的工時、跨午夜歸上班那天（只顯示）", () => {
-    expect(cell(g, 5 + 10, 6)?.value).toBe(1.5)
-    expect(cell(g, T, 6)?.value).toBe(1.5)
+  it("凌晨工時不另開欄（紙本 9 欄）：寫在當天備註「凌晨加班 1.5 小時」", () => {
+    expect(cell(g, 5 + 10, 8)?.text).toContain("凌晨加班 1.5 小時")
     expect(earlyMorningMinutes(tpe("2026-11-11", 5, 0), tpe("2026-11-11", 9, 0), "2026-11-11", "Asia/Taipei")).toBe(60)
     expect(earlyMorningMinutes(tpe("2026-11-11", 9, 0), tpe("2026-11-11", 18, 0), "2026-11-11", "Asia/Taipei")).toBe(0)
   })
 
   it("費率列「標題｜金額」：1-8小時 200、9-10小時 268（×1.34）、11-12小時 333.33（×1.666667）", () => {
-    expect([cell(g, T, 8)?.text, cell(g, T, 9)?.value]).toEqual(["1-8小時", 200])
-    expect([cell(g, T + 1, 8)?.text, cell(g, T + 1, 9)?.value]).toEqual(["9-10小時", 268])
-    expect([cell(g, T + 2, 8)?.text, cell(g, T + 2, 9)?.value]).toEqual(["11-12小時", 333.33])
-    expect(cell(g, T + 2, 9)?.text).toBe("333")
+    expect([cell(g, T, 7)?.text, cell(g, T, 8)?.value]).toEqual(["1-8小時（38.5 小時）", 200])
+    expect(cell(g, T, 8)?.text).toBe("單價 200，小計 7,700")
+    expect([cell(g, T + 1, 7)?.text, cell(g, T + 1, 8)?.value]).toEqual(["9-10小時（2.5 小時）", 268])
+    expect(cell(g, T + 1, 8)?.text).toBe("單價 268，小計 670")
+    expect([cell(g, T + 2, 7)?.text, cell(g, T + 2, 8)?.value]).toEqual(["11-12小時（0.5 小時）", 333.33])
+    expect(cell(g, T + 2, 8)?.text).toBe("單價 333，小計 167")
   })
 
-  it("薪資列：姓名｜薪資｜勞保｜健保｜加班｜請假｜獎金｜(空)｜加給｜實領；油資不出現", () => {
-    expect(rowText(g, T + 3)).toEqual(["姓  名", "薪  資", "勞保", "健保", "加班", "請假", "獎金", "", "加給", "實領"])
+  it("薪資列：姓名｜薪資｜勞保｜健保｜加班｜請假｜獎金｜加給｜實領（紙本 9 欄）；油資不出現", () => {
+    expect(rowText(g, T + 3, 0, 8)).toEqual(["姓  名", "薪  資", "勞保", "健保", "加班", "請假", "獎金", "加給", "實領"])
     expect(cell(g, T + 4, 1)?.value).toBe(payslip.base)
     expect(JSON.stringify(g)).not.toContain("油資")
     expect(hourlyStatementNote(d)).toContain("上班超過8小時且加班滿30分鐘才算加班")
@@ -166,7 +167,7 @@ describe("時薪制出勤統計表版型", () => {
 
   it("支出區：日期｜金額｜內容(單價含稅)｜專案名稱＋小計", () => {
     const E = g.cells.find((c) => c.text === "內容(單價含稅)")!.row
-    expect(rowText(g, E)).toEqual(["日期", "金額", "", "內容(單價含稅)", "", "", "", "", "", "專案名稱"])
+    expect(rowText(g, E, 0, 8)).toEqual(["日期", "金額", "", "內容(單價含稅)", "", "", "", "", "專案名稱"])
     const sub = g.cells.find((c) => c.text === "小計")!
     expect(cell(g, sub.row, 1)?.value).toBe(350)
     expect(g.cells.some((c) => c.text === "薪資+支出")).toBe(true)
@@ -175,21 +176,21 @@ describe("時薪制出勤統計表版型", () => {
   it("Excel 匯出：同一份格線寫得出 xlsx，表頭順序不變", async () => {
     const wb = await buildStatementWorkbook([g], "測試")
     const ws = wb.worksheets[0]
-    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((c) => String(ws.getRow(5).getCell(c).value ?? ""))).toEqual([
-      "日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註",
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => String(ws.getRow(5).getCell(c).value ?? ""))).toEqual([
+      "日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註",
     ])
   })
 
   it("月薪制也用同一 Excel 版型（2026-12-11 業主統一）；費率區第一列＝「本薪」，加班列照加班時薪基數", () => {
     const monthly = buildAttendanceStatementGrid(data("monthly").data)
     expect(rowText(monthly, 4)[4]).toBe("1-8")
-    expect(monthly.columns.length).toBe(10)
+    expect(monthly.columns.length).toBe(9)
     const T = rowOf(monthly, "總時數")
-    expect([cell(monthly, T, 8)?.text, cell(monthly, T, 9)?.text]).toEqual(["1-8小時", "本薪"])
+    expect([cell(monthly, T, 7)?.text, cell(monthly, T, 8)?.text]).toEqual(["1-8小時（38.5 小時）", "本薪"])
     // 沒有薪資制度（會計：看不到金額）→ 不顯示「本薪」，金額格遮罩，不洩漏制度
     const masked = maskMoney(buildAttendanceStatementGrid({ ...d, payMethod: null }))
-    expect(masked.columns.length).toBe(10)
-    expect(cell(masked, rowOf(masked, "總時數"), 9)?.text).toBe("—")
+    expect(masked.columns.length).toBe(9)
+    expect(cell(masked, rowOf(masked, "總時數"), 8)?.text).toBe("—")
   })
 })
 
@@ -231,8 +232,8 @@ describe("員工端／月表匯出：SheetView.hourlyLayout 同一份版型", ()
   it("沒有規則／薪資制度時，有 hourlyLayout 也走時薪版（員工端月表沒有金額）", () => {
     const base = fakeStatementData()
     const g = buildAttendanceStatementGrid({ ...base, period: "2026-11", attendance: { ...view, hourlyLayout: layout }, money: null, rules: null, payMethod: null })
-    expect(rowText(g, 4)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註"])
-    expect(cell(g, 5 + 36 - 5, 9)?.text).toBe("—")
+    expect(rowText(g, 4, 0, 8)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註"])
+    expect(cell(g, 5 + 36 - 5, 8)?.text).toBe("—")
     expect(JSON.stringify(g)).toContain("加班滿30分鐘才算加班")
   })
   it("月表 xlsx（後台／員工端下載）：時薪制員工輸出時薪 Excel 版型", async () => {
@@ -243,8 +244,8 @@ describe("員工端／月表匯出：SheetView.hourlyLayout 同一份版型", ()
       tz: "Asia/Taipei",
     })
     const ws = wb.worksheets[0]
-    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((c) => String(ws.getRow(5).getCell(c).value ?? ""))).toEqual([
-      "日期", "星期", "起", "迄", "1-8", "9-10", "凌晨加班", "11-12", "金額", "備註",
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => String(ws.getRow(5).getCell(c).value ?? ""))).toEqual([
+      "日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註",
     ])
     const monthly = await buildAttendanceWorkbook([{ ...view, employeeName: "測試員工甲" }], { companyName: "測試公司", address: "", phone: "", tz: "Asia/Taipei" })
     expect(monthly.worksheets[0].getRow(5).getCell(5).value).not.toBe("1-8")
@@ -296,17 +297,17 @@ describe("假日照法定（B）：非上班日時數不進三欄、備註寫日
       money: { ...base.money!, hourlyWage: 200, overtimeHourlyBase: undefined, salaryRaise: undefined },
     })
     const r7 = 5 + 6
-    expect([4, 5, 7].map((c) => cell(g, r7, c)?.value ?? null)).toEqual([null, null, null])
-    expect(cell(g, r7, 9)?.text).toContain("休息日出勤 9.5 小時")
-    expect(cell(g, 5 + 7, 9)?.text).toContain("國定假日出勤（加倍，至少一日） 4 小時")
-    expect(cell(g, 5 + 13, 9)?.text).toContain("超過12小時 1 小時")
+    expect([4, 5, 6].map((c) => cell(g, r7, c)?.value ?? null)).toEqual([null, null, null])
+    expect(cell(g, r7, 8)?.text).toContain("休息日出勤 9.5 小時")
+    expect(cell(g, 5 + 7, 8)?.text).toContain("國定假日出勤（加倍，至少一日） 4 小時")
+    expect(cell(g, 5 + 13, 8)?.text).toContain("超過12小時 1 小時")
     const T = rowOf(g, "總時數")
     expect(cell(g, T, 4)?.value).toBe(8)
     expect(cell(g, T, 5)?.value).toBe(0)
-    const rateLabels = [0, 1, 2, 3, 4, 5, 6].map((i) => cell(g, T + i, 8)?.text)
+    const rateLabels = [0, 1, 2, 3, 4, 5, 6].map((i) => cell(g, T + i, 7)?.text)
     expect(rateLabels).toContain("國定假日1-8小時")
     const hol = rateLabels.indexOf("國定假日1-8小時")
-    expect(cell(g, T + hol, 9)?.value).toBe(400)
+    expect(cell(g, T + hol, 8)?.value).toBe(400)
     // 費率列超過 3 列 → 薪資列往下推
     expect(rowOf(g, "姓  名")).toBeGreaterThan(T + 3)
   })
@@ -348,9 +349,9 @@ describe("月薪套用（A，excelCalcAppliesTo='all'）：1-8 只顯示、薪�
     })
     const T = rowOf(g, "總時數")
     expect(cell(g, T, 4)?.value).toBe(38.5)
-    expect([cell(g, T, 8)?.text, cell(g, T, 9)?.text]).toEqual(["1-8小時", "本薪"])
-    expect(cell(g, T + 1, 9)?.value).toBe(Math.round(otBase * 1.34 * 100) / 100)
-    expect(cell(g, T + 2, 9)?.value).toBe(Math.round(otBase * 1.666667 * 100) / 100)
+    expect([cell(g, T, 7)?.text, cell(g, T, 8)?.text]).toEqual(["1-8小時（38.5 小時）", "本薪"])
+    expect(cell(g, T + 1, 8)?.value).toBe(Math.round(otBase * 1.34 * 100) / 100)
+    expect(cell(g, T + 2, 8)?.value).toBe(Math.round(otBase * 1.666667 * 100) / 100)
     const H = rowOf(g, "姓  名")
     expect(cell(g, H + 1, 1)?.value).toBe(37000)
     expect(cell(g, H + 1, 4)?.value).toBe(p.overtimePay)

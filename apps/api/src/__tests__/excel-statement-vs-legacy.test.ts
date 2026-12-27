@@ -27,7 +27,7 @@ function fixture(): StatementData {
   return { ...base, rules: DEFAULT_RULE_CONFIG, payMethod: "monthly", attendance: { ...att, days }, calendar: { ...(base.calendar ?? {}), "2026-06-19": { dayType: "fixed_holiday", label: "端午節" } } }
 }
 
-describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
+describe("月薪 A:I 版 vs 舊 14 欄版（2026-06 fixture）", () => {
   const d = fixture()
   const neu = buildAttendanceStatementGrid(d)
   const old = buildLegacyAttendanceStatementGrid(d)
@@ -37,7 +37,7 @@ describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
     for (const day of d.attendance!.days.filter((x) => x.leaveMinutes > 0)) {
       const oldHours = cell(old, ROW(day.date), 7)?.value
       expect(oldHours).toBe(Math.round((day.leaveMinutes / 60) * 100) / 100)
-      expect(cell(neu, ROW(day.date), 9)?.text).toContain(`${day.leaveSummary}`)
+      expect(cell(neu, ROW(day.date), 8)?.text).toContain(`${day.leaveSummary}`)
     }
     expect(cell(neu, T + 2, 3)?.text).toBe("請假時數:")
     expect(cell(neu, T + 2, 4)?.value).toBe(cell(old, T, 7)?.value)
@@ -46,10 +46,10 @@ describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
 
   it("早退、外出、國定假日：舊版獨立欄位 → 新版備註", () => {
     expect(cell(old, ROW("2026-06-03"), 5)?.value).toBe(0.25)
-    expect(cell(neu, ROW("2026-06-03"), 9)?.text).toContain("早退 15 分")
+    expect(cell(neu, ROW("2026-06-03"), 8)?.text).toContain("早退 15 分")
     expect(cell(old, ROW("2026-06-04"), 13)?.text).toBe("銀行對帳")
-    expect(cell(neu, ROW("2026-06-04"), 9)?.text).toContain("外出：銀行對帳")
-    expect(cell(neu, ROW("2026-06-19"), 9)?.text ?? "").toContain("端午節")
+    expect(cell(neu, ROW("2026-06-04"), 8)?.text).toContain("外出：銀行對帳")
+    expect(cell(neu, ROW("2026-06-19"), 8)?.text ?? "").toContain("端午節")
     expect(excelDayRemark({ label: null, dayType: "fixed_holiday", day: null })).toBe("國定假日")
   })
 
@@ -59,20 +59,20 @@ describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
     const offT = (k: "tier1" | "tier2") => off.reduce((a, x) => a + x.overtime[k], 0) / 60
     expect(off.length).toBeGreaterThan(0)
     expect(cell(neu, T, 5)?.value).toBe((cell(old, T, 8)?.value as number) - offT("tier1"))
-    expect(cell(neu, T, 7)?.value).toBe((cell(old, T, 9)?.value as number) - offT("tier2"))
-    for (const x of off) expect(cell(neu, ROW(x.date), 9)?.text).toMatch(/(休息日|例假)出勤/)
+    expect(cell(neu, T, 6)?.value).toBe((cell(old, T, 9)?.value as number) - offT("tier2"))
+    for (const x of off) expect(cell(neu, ROW(x.date), 8)?.text).toMatch(/(休息日|例假)出勤/)
     expect(cell(old, T, 10)?.value).toBe(3)
-    expect(cell(neu, ROW("2026-06-05"), 9)?.text).toContain("超過8小時加班 3 小時")
+    expect(cell(neu, ROW("2026-06-05"), 8)?.text).toContain("超過8小時加班 3 小時")
     const H = rowOf(neu, "姓  名")
-    const rates = Array.from({ length: H - T }, (_, i) => cell(neu, T + i, 8)?.text)
+    const rates = Array.from({ length: H - T }, (_, i) => cell(neu, T + i, 7)?.text)
     expect(rates[3]).toBe("超過8小時加班（3 小時）")
     const otBase = d.money!.overtimeHourlyBase ?? d.money!.hourlyWage
-    expect(cell(neu, T + 3, 9)?.value).toBe(Math.round(otBase * 2.666667 * 100) / 100)
+    expect(cell(neu, T + 3, 8)?.value).toBe(Math.round(otBase * 2.666667 * 100) / 100)
     // B：當月有休息日／例假出勤 → 費率區再依日別加列；薪資列往下推，不跟費率列重疊
     expect(rates.some((x) => x?.startsWith("休息日"))).toBe(true)
     if (off.some((x) => x.dayType === "regular_leave")) expect(rates).toContain("例假（加發一日、補假）")
     expect(rates.every(Boolean)).toBe(true)
-    expect(cell(neu, H, 8)?.text).toBe("加給")
+    expect(cell(neu, H, 7)?.text).toBe("加給")
   })
 
   it("金額：本薪、加班、實領與舊版同值", () => {
@@ -80,7 +80,7 @@ describe("月薪 A:J 版 vs 舊 14 欄版（2026-06 fixture）", () => {
     const oldH = rowOf(old, "姓  名")
     expect(cell(neu, H + 1, 1)?.value).toBe(cell(old, oldH + 1, 1)?.value)
     expect(cell(neu, H + 1, 4)?.value).toBe(cell(old, oldH + 1, 4)?.value)
-    expect(cell(neu, H + 1, 9)?.value).toBe(netPay(d.money!))
+    expect(cell(neu, H + 1, 8)?.value).toBe(netPay(d.money!))
     expect(cell(old, oldH + 1, 13)?.value).toBe(netPay(d.money!))
   })
 })

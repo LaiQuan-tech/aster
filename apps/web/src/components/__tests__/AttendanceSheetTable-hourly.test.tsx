@@ -89,11 +89,11 @@ function headers(html: string): string[] {
 }
 
 describe("AttendanceSheetTable 時薪制版型", () => {
-  it("時薪制：主欄照 Excel 順序（日期｜星期｜起｜迄｜1-8｜9-10｜凌晨加班｜11-12｜金額｜備註），功能欄在右邊", () => {
+  it("時薪制：主欄照紙本順序（日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註），功能欄在右邊", () => {
     const html = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(true)} editable={false} showMoney />);
     const h = headers(html);
-    expect(h.slice(0, 10)).toEqual([...HOURLY_COLUMNS]);
-    expect(h.slice(10)).toEqual(["請假／假別", "超額(另計)", "外出／專案", "附註", "待確認"]);
+    expect(h.slice(0, 9)).toEqual([...HOURLY_COLUMNS]);
+    expect(h.slice(9)).toEqual(["請假／假別", "超額(另計)", "外出／專案", "附註", "待確認"]);
     expect(html).toContain("1-8小時");
     expect(html).toContain("9-10小時");
     expect(html).toContain("11-12小時");

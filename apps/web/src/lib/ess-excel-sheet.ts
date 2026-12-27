@@ -1,5 +1,5 @@
 import { fmtHm } from "@/lib/ess-format";
-import { hourlyDayRemark, hourlySegmentsOf, type SheetDayView, type SheetHourlyLayout } from "@/lib/attendance-sheets-api";
+import { hourlyDayAmount, hourlyDayRemark, hourlySegmentsOf, type SheetDayView, type SheetHourlyLayout, type SheetMoney } from "@/lib/attendance-sheets-api";
 import { reformatLeaveSummary } from "@/lib/leave-duration";
 
 /**
@@ -77,11 +77,12 @@ export interface EssExcelRow {
   weekday: string;
   start: string;
   end: string;
-  /** 1-8｜9-10｜凌晨加班｜11-12 的時數文字。 */
+  /** 1-8｜9-10｜11-12 的時數文字（紙本 9 欄；凌晨時數寫在備註）。 */
   regular: string;
   tier1: string;
-  early: string;
   tier2: string;
+  /** 每日金額（區間時數×單價；看不到金額＝空白）。 */
+  amount: string;
   /** 備註（日別＋假別＋員工備註）。 */
   remark: string;
   /** 備註裡系統產生的部分（日別＋假別，不含員工備註；編輯模式顯示在輸入框上方）。 */
@@ -117,13 +118,14 @@ export function essAutoRemark(day: SheetDayView, layout: SheetHourlyLayout | nul
   return parts.join("／");
 }
 
-export function essExcelRow(day: SheetDayView, layout: SheetHourlyLayout | null, tz = TZ): EssExcelRow {
+export function essExcelRow(day: SheetDayView, layout: SheetHourlyLayout | null, tz = TZ, money: SheetMoney | null = null): EssExcelRow {
   const ot = day.overtime;
   const seg: [number, number, number] = layout
     ? hourlySegmentsOf(layout, day)
     : [Math.max(0, day.workedMinutes - ot.effective), ot.tier1, ot.tier2];
   const early = layout?.days[day.date]?.earlyMorningMinutes ?? earlyMorningMinutesOf(day.firstIn, day.lastOut, day.date, tz);
-  const autoRemark = essAutoRemark(day, layout);
+  const earlyNote = early > 0 ? `凌晨加班 ${hoursText(early)} 小時` : "";
+  const autoRemark = [essAutoRemark(day, layout), earlyNote].filter(Boolean).join("／");
   const remark = [autoRemark, day.note ?? ""].filter(Boolean).join("；");
   return {
     date: day.date,
@@ -133,8 +135,11 @@ export function essExcelRow(day: SheetDayView, layout: SheetHourlyLayout | null,
     end: excelTime(day.lastOut, tz),
     regular: excelHours(seg[0]),
     tier1: excelHours(seg[1]),
-    early: excelHours(early),
     tier2: excelHours(seg[2]),
+    amount: (() => {
+      const amt = layout ? hourlyDayAmount(layout, day, money) : null;
+      return amt != null ? String(Math.round(amt)) : "";
+    })(),
     remark,
     autoRemark,
   };

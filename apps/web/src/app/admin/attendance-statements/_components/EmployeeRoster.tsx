@@ -39,7 +39,7 @@ export function EmployeeRoster({
               type="button"
               onClick={() => onSelect(row.employeeId)}
               aria-current={selected ? "true" : undefined}
-              className={`block w-full px-3 py-2 text-left ${selected ? "bg-gray-100" : "hover:bg-gray-50"}`}
+              className={`block w-full px-3 py-1.5 text-left ${selected ? "bg-gray-100" : "hover:bg-gray-50"}`}
               style={selected ? { boxShadow: "inset 3px 0 0 var(--brand)" } : undefined}
             >
               <div className="flex items-center justify-between gap-2">
@@ -60,8 +60,8 @@ export function EmployeeRoster({
                     加班 {(s.otTotalMinutes / 60).toFixed(1)}h{s.overtimeMonthlyAlert !== "none" && ` (${s.overtimeMonthlyAlert})`}
                   </span>
                   {(s.submittedAt || s.approvedAt) && (
-                    <span className="w-full text-gray-400">
-                      送出 {fmtShort(s.submittedAt)}・核准 {fmtShort(s.approvedAt)}
+                    <span className="text-gray-400" title={`送出 ${fmtShort(s.submittedAt)}・核准 ${fmtShort(s.approvedAt)}`}>
+                      {fmtShort(s.approvedAt ?? s.submittedAt)}
                     </span>
                   )}
                 </div>
@@ -70,7 +70,7 @@ export function EmployeeRoster({
             {s && (s.anomalyCount.error > 0 || s.anomalyCount.warn > 0) && (
               // 藥丸是獨立按鈕（不能包在列按鈕裡）：點了換到這位員工並展開、篩選異常清單。
               <div
-                className={`flex flex-wrap gap-1.5 px-3 pb-2 text-[11px] ${selected ? "bg-gray-100" : ""}`}
+                className={`flex flex-wrap gap-1.5 px-3 pb-1.5 text-[11px] ${selected ? "bg-gray-100" : ""}`}
                 style={selected ? { boxShadow: "inset 3px 0 0 var(--brand)" } : undefined}
               >
                 {anomalyPills(s.anomalyCount).map((p) => (

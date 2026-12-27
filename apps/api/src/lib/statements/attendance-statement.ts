@@ -228,7 +228,7 @@ export function statementRateRows(data: Pick<StatementData, "rules">): Statement
  * 不做（系統沒有來源）：跨檔累計（O–R 欄、各月育嬰假時數）、手寫說明（N37–N40、I43、列 46 加給歷程）、給付日期。
  */
 export function buildAttendanceStatementGrid(data: StatementData): StatementGrid {
-  // 2026-12-11 業主「時薪、月薪統一用時薪版」：所有員工、所有角色一律用 Excel 出勤統計表版型（A:J）；不依薪資制度切換。
+  // 2026-12-11 業主「時薪、月薪統一用時薪版」：所有員工、所有角色一律用 Excel 出勤統計表版型（A:I，2026-12-27 紙本 9 欄）；不依薪資制度切換。
   return buildHourlyAttendanceStatementGrid(data)
 }
 

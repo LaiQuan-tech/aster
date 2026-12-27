@@ -20,8 +20,8 @@ const HEADER_FILL = "#D6E3BC"
 const YELLOW = "#FFFF00"
 const RED = "#FF0000"
 
-/** 時薪 Excel 版欄寬（A–J，照業主「115-11 出勤統計表」；G 凌晨加班原檔隱藏，系統顯示）。 */
-export const HOURLY_ATTENDANCE_COLUMN_WIDTHS = [11.8, 8.1, 7.5, 8.4, 9, 9, 9, 10.2, 20.8, 23]
+/** 紙本版欄寬（A–I，照業主紙本出勤支出統計表：日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註）。 */
+export const HOURLY_ATTENDANCE_COLUMN_WIDTHS = [11.8, 8.1, 7.5, 8.4, 9, 9, 9, 12.5, 30]
 /** 逐日列最少列出的支出列數（原檔 3 列）。 */
 const MIN_EXPENSE_ROWS = 3
 
@@ -46,7 +46,7 @@ function sumFormat(n: number): "int" | "dec1" | "dec2" {
 }
 
 /**
- * A:J 版「備註」欄（2026-12-11 複驗）：舊 14 欄版有獨立欄位的資訊都併進來，不能遺失——
+ * A:I 版「備註」欄（2026-12-11 複驗）：舊 14 欄版有獨立欄位的資訊都併進來，不能遺失——
  * 假日名稱（沒有名稱的國定假日寫「國定假日」）、請假假別＋時數（「病假 1.5h」）、早退分鐘、外出地點、在家工作、
  * 例假／國定假日計價基準、當日內容。
  */
@@ -105,9 +105,9 @@ export function excelInsuredLine(
 }
 
 /**
- * 時薪制出勤統計表（業主 Excel「115-11 出勤統計表」工作表「11月出勤」，列印 A:J）。純函式。
+ * 時薪制出勤統計表（業主 Excel「115-11 出勤統計表」工作表「11月出勤」，列印 A:I）。純函式。
  *
- *   列 1–3 抬頭；列 4「115年11月 出勤統計表-姓名」（合併 A:J）；列 5 表頭「日期｜星期｜起｜迄｜1-8｜9-10｜凌晨加班｜11-12｜金額｜備註」；
+ *   列 1–3 抬頭；列 4「115年11月 出勤統計表-姓名」（合併 A:I）；列 5 表頭「日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註」（2026-12-27 紙本 9 欄，凌晨加班併入備註）；
  *   逐日 31 列（只顯示有出勤／請假的日子，其餘隱藏）；總時數列＋費率三列（「1-8小時｜200」「9-10小時｜268」「11-12小時｜時薪×第 2 段倍率」，
  *   時薪 × 規則倍率）；到職日／薪資月份／給付日期；薪資列（姓名｜薪資｜勞保｜健保｜加班｜請假｜獎金｜加給｜實領）；
  *   支出／薪資+支出；備註；支出明細（日期｜金額｜內容(單價含稅)｜專案名稱）＋小計。
@@ -119,7 +119,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   const money = data.money
   const name = data.employee.name
   const center = { align: "center" as const }
-  const LAST = 9
+  const LAST = 8
   const rules = data.rules ?? null
   // 月表帶了時薪制版型（hourlyLayout，與後台／員工端畫面同一份數字）就用它；否則依規則現算。
   // 沒帶（舊呼叫端）且有規則 → 同一支 hourlyLayoutOf 現算（假日不進三欄、備註寫日別；薪資制度只在看得到金額時帶）。
@@ -136,7 +136,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   letterheadRows(g, data, LAST)
   g.set(3, 0, { value: `${rocPeriodTitle(data.period)}  出勤統計表-${name}`, colSpan: LAST + 1, size: 14, ...center })
   for (let c = 0; c <= LAST; c += 1) g.border(3, c, { bottom: "thin" })
-  ;["日期", "星期", "起", "迄", labels[0], labels[1], "凌晨加班", labels[2] === "—" ? "" : labels[2], "金額", "備註"].forEach((label, c) =>
+  ;["日期", "星期", "起", "迄", labels[0], labels[1], labels[2] === "—" ? "" : labels[2], "金額", "備註"].forEach((label, c) =>
     g.set(4, c, { value: label, bold: true, fill: HEADER_FILL, ...center }),
   )
   g.thinGrid(4, 0, 4, LAST)
@@ -164,7 +164,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     const ot1 = hours2(seg ? seg[1] : day?.overtime?.tier1)
     const ot2 = hours2(seg ? seg[2] : day?.overtime?.tier2)
     // 第 3 段（超過 8 小時加班）不進三欄：寫在備註、費率區加列；非上班日整天寫在備註。
-    // 凌晨加班至少 2 倍（2026-12-11）：當天改 ×2 的分鐘已從 9-10／11-12／第 3 段移出（fig.tier3Minutes）、寫在凌晨欄。
+    // 凌晨加班至少 2 倍（2026-12-11）：當天改 ×2 的分鐘已從 9-10／11-12／第 3 段移出（fig.tier3Minutes）、寫在備註。
     const ot3 = fig?.remark ? 0 : hours2(fig?.tier3Minutes ?? day?.overtime?.tier3)
     const early = hours2(day ? (fig?.earlyMorningMinutes ?? day.earlyMorning?.worked ?? earlyMorningMinutes(day.firstIn, day.lastOut, info.date, data.tz)) : 0)
     sum.regular += regular
@@ -179,17 +179,34 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     const remark = fig?.remark ? `${fig.remark} ${hours2(hol)} 小時` : ""
     const over12Min = fig?.remark ? hol - 720 : seg ? seg[0] + seg[1] + seg[2] + (fig?.tier3Minutes ?? day?.overtime?.tier3 ?? 0) + (fig?.earlyDoubledMinutes ?? 0) - 720 : 0
     const over12 = over12Min > 0 ? `超過12小時 ${hours2(over12Min)} 小時` : ""
-    const content = [excelDayRemark(info, !!remark), remark, over12, ot3 ? `${tier3Label} ${ot3} 小時` : ""].filter(Boolean).join("／")
+    const earlyNote = early > 0 ? `凌晨加班 ${early} 小時` : ""
+    const content = [excelDayRemark(info, !!remark), remark, over12, earlyNote, ot3 ? `${tier3Label} ${ot3} 小時` : ""].filter(Boolean).join("／")
+    // 每日「金額」（2026-12-27 業主：欄位與紙本一模一樣、區間時數要有薪水統計）：
+    // 時薪制＝1-8×時薪＋9-10／11-12／超過8小時×各段單價＋凌晨×2 段；月薪制 1-8 是本薪不逐日計價，金額只列加班段。
+    // 非上班日（remark）時數不進三欄、金額空白（加發在薪資列「加班」，備註說明日別與時數）。看不到金額（money null）空白。
+    const dayAmount = (() => {
+      if (!data.money || fig?.remark) return null
+      const wage0 = data.money.hourlyWage
+      const otBase0 = data.money.overtimeHourlyBase ?? wage0
+      const [, mm1, mm2] = cols.multipliers
+      const m3 = rules ? otTierMultipliersFor(rules)[2] : null
+      const salariedDay = (layout?.payMethod ?? data.payMethod ?? null) !== "hourly"
+      let amt = salariedDay ? 0 : regular * wage0
+      if (mm1 != null) amt += ot1 * otBase0 * mm1
+      if (mm2 != null) amt += ot2 * otBase0 * mm2
+      if (m3 != null) amt += ot3 * otBase0 * m3
+      amt += hours2(fig?.earlyDoubledMinutes) * otBase0 * 2
+      return amt > 0 ? round2(amt) : null
+    })()
     g.set(r, 0, { value: info.date, format: "mdZh", ...center, ...fill })
     g.set(r, 1, { value: info.date, format: "weekdayZh", ...center, ...fill })
     g.set(r, 2, { value: localHm(day?.firstIn ?? null, data.tz), format: "hm", ...center, ...fill })
     g.set(r, 3, { value: localHm(day?.lastOut ?? null, data.tz), format: "hm", ...center, ...fill })
     g.set(r, 4, { value: regular || null, format: "general", ...center, ...fill })
     g.set(r, 5, { value: ot1 || null, format: "general", ...center, ...fill })
-    g.set(r, 6, { value: early || null, format: "general", ...center, ...fill })
-    g.set(r, 7, { value: ot2 || null, format: "general", ...center, ...fill })
-    g.set(r, 8, { value: null, ...center, ...fill })
-    g.set(r, 9, { value: content, ...center, ...fill })
+    g.set(r, 6, { value: ot2 || null, format: "general", ...center, ...fill })
+    g.set(r, 7, { value: dayAmount, format: "intSp", money: true, ...center, ...fill })
+    g.set(r, 8, { value: content, ...center, ...fill })
   })
   g.thinGrid(DAY_ROW_START, 0, DAY_ROW_START + DAY_ROWS - 1, LAST)
 
@@ -201,33 +218,53 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   // 總時數＋費率三列（標題｜金額）
   const T = DAY_ROW_START + DAY_ROWS
   g.set(T, 3, { value: "總時數", ...center })
-  ;[sum.regular, sum.ot1, sum.early, sum.ot2].forEach((n, i) => g.set(T, 4 + i, { value: round2(n), format: sumFormat(n), ...center }))
-  const rateRows: Array<{ label: string; amount: number | null; text?: string }> = []
+  ;[sum.regular, sum.ot1, sum.ot2].forEach((n, i) => g.set(T, 4 + i, { value: round2(n), format: sumFormat(n), ...center }))
+  const rateRows: Array<{ label: string; amount: number | null; text?: string; subtotal?: number | null }> = []
   // 費率區第一列：時薪制＝時薪；月薪制等＝「本薪」（1-8 只列時數、不計價，2026-12-11 業主）。
   // 薪資制度只在看得到金額時才有（layout.payMethod／data.payMethod）；沒有 → 照金額欄（會計遮罩，不洩漏制度）。
   const payMethod = layout?.payMethod ?? data.payMethod ?? null
   const salaried = money != null && payMethod != null && payMethod !== "hourly"
-  rateRows.push(salaried ? { label: `${labels[0]}小時`, amount: null, text: "本薪" } : { label: `${labels[0]}小時`, amount: wage })
+  rateRows.push(
+    salaried
+      ? { label: `${labels[0]}小時（${round2(sum.regular)} 小時）`, amount: null, text: "本薪" }
+      : { label: `${labels[0]}小時（${round2(sum.regular)} 小時）`, amount: wage, subtotal: wage != null ? sum.regular * wage : null },
+  )
   const [, m1, m2] = cols.multipliers
-  if (m1 != null) rateRows.push({ label: `${labels[1]}小時`, amount: otBase != null ? otBase * m1 : null })
-  if (m2 != null && labels[2] !== "—") rateRows.push({ label: `${labels[2]}小時`, amount: otBase != null ? otBase * m2 : null })
+  if (m1 != null)
+    rateRows.push({ label: `${labels[1]}小時（${round2(sum.ot1)} 小時）`, amount: otBase != null ? otBase * m1 : null, subtotal: otBase != null ? sum.ot1 * otBase * m1 : null })
+  if (m2 != null && labels[2] !== "—")
+    rateRows.push({ label: `${labels[2]}小時（${round2(sum.ot2)} 小時）`, amount: otBase != null ? otBase * m2 : null, subtotal: otBase != null ? sum.ot2 * otBase * m2 : null })
   // 第 3 段（超過 8 小時加班）當月有時數才加列（2026-12-11 複驗：舊版有、新版不能沒有對應費率）。
   if (sum.ot3 > 0) {
     const m3 = rules ? otTierMultipliersFor(rules)[2] : null
-    rateRows.push({ label: `${tier3Label}（${round2(sum.ot3)} 小時）`, amount: otBase != null && m3 != null ? otBase * m3 : null })
+    rateRows.push({ label: `${tier3Label}（${round2(sum.ot3)} 小時）`, amount: otBase != null && m3 != null ? otBase * m3 : null, subtotal: otBase != null && m3 != null ? sum.ot3 * otBase * m3 : null })
   }
   for (const x of layout?.extraRates ?? []) {
     const base = x.amountBase === "wage" ? wage : otBase
     rateRows.push({ label: x.label, amount: base != null ? base * x.multiplier * (x.perDayHours ?? 1) : null })
   }
   rateRows.forEach((row, i) => {
-    g.set(T + i, 8, { value: row.label, ...center })
+    g.set(T + i, 7, { value: row.label, ...center })
+    // 單價＋區間小計（時數×單價）：紙本只印單價，業主 2026-12-27 要求各區間薪水統計一併列出。
+    const fmt = (n: number) => Math.round(n).toLocaleString("en-US")
     g.set(
       T + i,
-      9,
+      8,
       row.text
         ? { value: row.text, ...center }
-        : moneyCell(row.amount != null ? Math.round(row.amount * 100) / 100 : null, { format: "num0", ...center }),
+        : money
+          ? {
+              value: row.amount != null ? Math.round(row.amount * 100) / 100 : null,
+              text:
+                row.amount != null
+                  ? row.subtotal != null
+                    ? `單價 ${fmt(row.amount)}，小計 ${fmt(row.subtotal)}`
+                    : fmt(row.amount)
+                  : undefined,
+              money: true,
+              ...center,
+            }
+          : moneyCell(null, { ...center }),
     )
   })
 
@@ -252,8 +289,8 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
       ["加班", 4],
       ["請假", 5],
       ["獎金", 6],
-      ["加給", 8],
-      ["實領", 9],
+      ["加給", 7],
+      ["實領", 8],
     ] as Array<[string, number]>
   ).forEach(([label, c]) => g.set(H, c, { value: label, ...center }))
   g.set(H + 1, 0, { value: name, ...center })
@@ -268,14 +305,15 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   // 給薪假（2026-12-15）：時薪制給薪假工資＋特休日出勤補足（引擎 hourlyLeavePay；已在應發），以前被併進「加給」。月薪／日薪沒有＝空白。
   // 只有本期有給薪假工資才出這一格（月薪／日薪與沒有給薪假的時薪制版面與以前完全相同）。
   const leavePay = money?.hourlyLeavePay ?? 0
+  // 紙本 9 欄：獎金與給薪假共用一格（有給薪假時表頭改「給薪假」，全勤獎金併入加給、附註說明），
+  // 加給＝應發 − 本薪 − 加班 − 該格金額，本薪＋加班＋獎金/給薪假＋加給−勞健保−請假−其他＝實領。
   if (leavePay) {
-    g.set(H, 7, { value: "給薪假", ...center })
-    g.set(H + 1, 7, moneyCell(leavePay, { format: "intSp", ...center }))
+    g.set(H, 6, { value: "給薪假", ...center })
+    g.set(H + 1, 6, moneyCell(leavePay, { format: "intSp", ...center }))
   }
-  // 加給＝應發 − 本薪 − 加班 − 獎金 − 給薪假（夜間加給＋定額補貼＋課稅補發＋固定津貼），
-  // 本薪＋加班＋獎金＋給薪假＋加給−勞健保−請假−其他＝實領。
-  g.set(H + 1, 8, moneyCell(money ? round2(allowanceTotal(money) - money.attendanceBonus - leavePay) || null : null, { format: "intSp", ...center }))
-  g.set(H + 1, 9, moneyCell(money ? netPay(money) : null, { format: "intSp", bold: true, color: RED, ...center }))
+  const bonusCell = leavePay || (bonus ?? 0)
+  g.set(H + 1, 7, moneyCell(money ? round2(allowanceTotal(money) - bonusCell) || null : null, { format: "intSp", ...center }))
+  g.set(H + 1, 8, moneyCell(money ? netPay(money) : null, { format: "intSp", bold: true, color: RED, ...center }))
   g.thinGrid(H, 0, H + 1, LAST)
 
   // 附註列：調薪差額、其他扣款、「1-8」合計與薪資單計薪工時不一致、投保薪資
@@ -315,14 +353,14 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   })
   if (data.expenses && expensePending > 0)
     g.set(S, 2, { value: `（含待核銷 ${expensePending.toLocaleString("en-US")}）`, colSpan: 5, align: "left", color: RED, size: 10 })
-  g.set(S, 8, { value: "薪資+支出", ...center })
+  g.set(S, 7, { value: "薪資+支出", ...center })
   const salaryPlus =
     money?.source === "payslip"
       ? money.netWithExpenses + (data.expenses ? expensePending : 0)
       : money && data.expenses
         ? netPay(money) + expenseTotal
         : null
-  g.set(S, 9, {
+  g.set(S, 8, {
     ...moneyCell(salaryPlus, { format: "intSp", bold: true, color: RED, ...center, fill: YELLOW }),
     ...(salaryPlus == null ? { value: null, text: MISSING_TEXT } : {}),
   })
@@ -337,8 +375,8 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   const E = S + 3
   g.set(E, 0, { value: "日期", ...center })
   g.set(E, 1, { value: "金額", colSpan: 2, ...center })
-  g.set(E, 3, { value: "內容(單價含稅)", colSpan: 6, ...center })
-  g.set(E, 9, { value: "專案名稱", ...center })
+  g.set(E, 3, { value: "內容(單價含稅)", colSpan: 5, ...center })
+  g.set(E, 8, { value: "專案名稱", ...center })
   const items = data.expenses ?? []
   const rows = Math.max(MIN_EXPENSE_ROWS, items.length)
   for (let i = 0; i < rows; i += 1) {
@@ -346,8 +384,8 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
     const r = E + 1 + i
     g.set(r, 0, { value: e ? e.date : null, format: "md", ...center })
     g.set(r, 1, { value: e ? e.amount : null, format: "intSp", colSpan: 2, ...center })
-    g.set(r, 3, { value: e ? `${e.description}${e.pending ? "（待核銷）" : ""}` : "", colSpan: 6, align: "left" })
-    g.set(r, 9, { value: e?.project ?? "", ...center })
+    g.set(r, 3, { value: e ? `${e.description}${e.pending ? "（待核銷）" : ""}` : "", colSpan: 5, align: "left" })
+    g.set(r, 8, { value: e?.project ?? "", ...center })
   }
   const SUB = E + 1 + rows
   g.set(SUB, 0, { value: "小計", ...center })
@@ -360,9 +398,9 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
   })
   g.thinGrid(E, 0, SUB, LAST)
 
-  // 表尾最後一行（2026-12-11 業主 Excel）：I:J「製表：姓名」。
+  // 表尾最後一行：H:I「製表：姓名」。
   const MAKER = SUB + 1
-  g.set(MAKER, 8, { value: `製表：${name}`, colSpan: 2, align: "left" })
+  g.set(MAKER, 7, { value: `製表：${name}`, colSpan: 2, align: "left" })
 
   const rowCount = MAKER + 1
   const rowHeights = Array.from({ length: rowCount }, (_, i) => (i >= DAY_ROW_START && i < T ? 21 : 22.35))
@@ -381,7 +419,7 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
       printTitleRows: [1, 4],
       fit: "none",
       margins: { left: 0.51, right: 0.31, top: 0.35, bottom: 0.35 },
-      printArea: `A1:J${rowCount}`,
+      printArea: `A1:I${rowCount}`,
     },
   }
 }

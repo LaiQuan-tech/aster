@@ -109,11 +109,11 @@ describe("出勤統計表（hourly-attendance-statement，員工端／xlsx）", 
   it("時薪制：表尾薪資列有「給薪假」3,200，薪資＋加班＋獎金＋給薪假＋加給＝gross（不再併進加給）", () => {
     const g = build(hourlySlip, hourlyRules)
     const H = at(g, "給薪假")!.row
-    expect(at(g, "給薪假")!.col).toBe(7)
+    expect(at(g, "給薪假")!.col).toBe(6)
     const v = (c: number) => Number(cell(g, H + 1, c)?.value ?? 0)
-    expect(v(7)).toBe(3200)
-    expect(v(8)).toBe(0) // 加給：沒有夜間加給／補貼
-    expect(r2(v(1) + v(4) + v(6) + v(7) + v(8))).toBe(hourlySlip.gross)
+    expect(v(6)).toBe(3200)
+    expect(v(7)).toBe(0) // 加給：沒有夜間加給／補貼
+    expect(r2(v(1) + v(4) + v(6) + v(7))).toBe(hourlySlip.gross)
   })
 
   it("F：有特休日出勤補足 → 表尾附註「給薪假其中特休日出勤補足 1,600 元」；月薪制沒有", () => {
@@ -126,10 +126,9 @@ describe("出勤統計表（hourly-attendance-statement，員工端／xlsx）", 
     const g = build(monthlySlip, monthlyRules)
     expect(at(g, "給薪假")).toBeUndefined()
     const H = at(g, "加給")!.row
-    expect(cell(g, H, 7)?.value ?? null).toBeNull()
-    expect(cell(g, H + 1, 7)?.value ?? null).toBeNull()
+    expect(cell(g, H, 6)?.value).toBe("獎金")
     const v = (c: number) => Number(cell(g, H + 1, c)?.value ?? 0)
-    expect(r2(v(1) + v(4) + v(6) + v(7) + v(8))).toBe(monthlySlip.gross)
+    expect(r2(v(1) + v(4) + v(6) + v(7))).toBe(monthlySlip.gross)
   })
 })
 

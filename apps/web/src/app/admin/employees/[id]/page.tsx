@@ -889,7 +889,7 @@ export default function EmployeeDetailPage() {
                 <Toggle
                   id="emp-early-morning-double"
                   label="凌晨加班至少 2 倍"
-                  hint="平日加班落在凌晨 00:00–06:00 的那段（從下班往前推的加班時數）至少以 2 倍計：逐日比較「×2」與「原加班倍率＋夜間加給」取高者，開了不會比沒開少領。開關後要重新結算該月出勤才會生效。出勤統計表把這段移到「凌晨加班」欄、費率區另列「凌晨 ×2」。"
+                  hint="平日加班落在凌晨 00:00–06:00 的那段（從下班往前推的加班時數）至少以 2 倍計：逐日比較「×2」與「原加班倍率＋夜間加給」取高者，開了不會比沒開少領。開關後要重新結算該月出勤才會生效。出勤統計表在備註標「凌晨加班 X 小時」、費率區另列「凌晨 ×2」。"
                   checked={form.earlyMorningDouble}
                   onChange={(checked) => set("earlyMorningDouble", checked)}
                 />

@@ -38,6 +38,10 @@ export const claimSchema = z.object({
    * → 400 `trip_not_approved`。
    */
   tripRequestId: z.string().uuid().optional(),
+  /** 專案歸屬（紙本支出明細「專案名稱」；2026-12-27）。有帶就驗同租戶專案存在。 */
+  projectId: z.string().uuid().optional(),
+  /** 對應的公務車申請（油資/停車費 double check；2026-12-27）。有帶就驗為本人的預約。 */
+  vehicleBookingId: z.string().uuid().optional(),
   /**
    * 這筆費用用哪一筆預支的錢付的（模組三第 2、3 條的沖抵連結；員工在 ESS 報銷頁選
    * 「這筆是哪次預支的花費？」）。**有帶就驗**：須為本人、同租戶、尚未核銷
@@ -205,6 +209,29 @@ export async function createExpenseClaim(
     period = open
   }
 
+  // 專案／公務車綁定驗證（有帶才驗；無對應公務車不擋送出，審核清單標待確認）。
+  if (input.projectId) {
+    const { data: proj, error: projErr } = await supabaseAdmin
+      .from("projects")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("id", input.projectId)
+      .maybeSingle()
+    if (projErr) throw new Error(`${context} (project): ${projErr.message}`)
+    if (!proj) return { ok: false, status: 400, body: { error: "invalid_project" } }
+  }
+  if (input.vehicleBookingId) {
+    const { data: booking, error: bookingErr } = await supabaseAdmin
+      .from("vehicle_bookings")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("id", input.vehicleBookingId)
+      .eq("employee_id", employeeId)
+      .maybeSingle()
+    if (bookingErr) throw new Error(`${context} (vehicle booking): ${bookingErr.message}`)
+    if (!booking) return { ok: false, status: 400, body: { error: "invalid_vehicle_booking" } }
+  }
+
   const { data, error } = await supabaseAdmin
     .from("expense_claims")
     .insert({
@@ -219,6 +246,8 @@ export async function createExpenseClaim(
       status: "submitted",
       trip_request_id: input.tripRequestId ?? null,
       advance_id: advanceId,
+      ...(input.projectId ? { project_id: input.projectId } : {}),
+      ...(input.vehicleBookingId ? { vehicle_booking_id: input.vehicleBookingId } : {}),
     })
     .select("id, period, nature, advance_id")
     .single()

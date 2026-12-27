@@ -48,15 +48,15 @@ describe("員工端 Excel 欄位（2026-12-11）", () => {
       end: "18:40",
       regular: "8.33",
       tier1: "0.5",
-      early: "",
       tier2: "",
+      amount: "",
       remark: "加班趕圖",
       autoRemark: "",
     });
     expect(JSON.stringify(r)).not.toMatch(/late|beyondCap|anomal/);
   });
 
-  it("有版型：三欄與凌晨照版型；跨午夜的凌晨分鐘現算同口徑", () => {
+  it("有版型：三欄照版型、凌晨併入備註；跨午夜的凌晨分鐘現算同口徑", () => {
     const layout = {
       labels: ["1-8", "9-10", "11-12"],
       multipliers: [1, 1.34, 1.67],

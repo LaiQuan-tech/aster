@@ -14,6 +14,45 @@ import { assertPeriodOpen } from "../services/period-lock.js"
 import { claimSchema, createExpenseClaim, periodIsSettled } from "../services/expense-claims.js"
 import { withAttachmentCounts } from "../services/expense-attachment-counts.js"
 import { withClaimLinks, type ClaimLinkRow } from "../services/expense-claim-links.js"
+import { isVehicleExpense, matchVehicleExpense, type VehicleBookingLite } from "../services/expense-vehicle-match.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { localDateKey } from "../lib/tz.js"
+
+/** 公務車預約 → 比對用輕量列（日期轉租戶當地）。 */
+async function loadVehicleBookings(tenantId: string, employeeIds: string[]): Promise<VehicleBookingLite[]> {
+  if (employeeIds.length === 0) return []
+  const tz = await getTenantTimezone(tenantId)
+  const { data, error } = await supabaseAdmin
+    .from("vehicle_bookings")
+    .select("id, employee_id, start_at, end_at, purpose, destination, status")
+    .eq("tenant_id", tenantId)
+    .in("employee_id", employeeIds)
+  if (error) return []
+  const bookings = (data ?? []).map((b) => ({
+    id: b.id as string,
+    employeeId: b.employee_id as string,
+    startDate: localDateKey(b.start_at as string, tz),
+    endDate: localDateKey(b.end_at as string, tz),
+    purpose: (b.purpose as string | null) ?? null,
+    destination: (b.destination as string | null) ?? null,
+    status: b.status as string,
+    tripKm: null as number | null,
+  }))
+  if (bookings.length > 0) {
+    const { data: trips } = await supabaseAdmin
+      .from("vehicle_trips")
+      .select("booking_id, start_odometer, end_odometer")
+      .eq("tenant_id", tenantId)
+      .in("booking_id", bookings.map((b) => b.id))
+    const kmByBooking = new Map<string, number>()
+    for (const t of trips ?? []) {
+      const km = Number(t.end_odometer ?? NaN) - Number(t.start_odometer ?? NaN)
+      if (Number.isFinite(km) && km >= 0) kmByBooking.set(t.booking_id as string, km)
+    }
+    for (const b of bookings) b.tripKm = kmByBooking.get(b.id) ?? null
+  }
+  return bookings
+}
 
 export const expensesRouter = Router()
 
@@ -181,6 +220,38 @@ expensesRouter.put(
 )
 
 // ── 單筆填報 ─────────────────────────────────────────────────────────
+
+/**
+ * GET /expenses/vehicle-match?date=YYYY-MM-DD — 手機填油資/停車費時自動帶出該日公務車申請
+ * （日期、目的、目的地、里程），員工一鍵綁定；無紀錄回空清單（不擋送出，審核標待確認）。
+ */
+expensesRouter.get(
+  "/expenses/vehicle-match",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const date = typeof req.query.date === "string" ? req.query.date : ""
+    if (!dateRe.test(date)) {
+      res.status(400).json({ error: "invalid_date" })
+      return
+    }
+    try {
+      const self = await resolveSelf(tenantId, req.auth?.userId)
+      if (!self) {
+        res.status(403).json({ error: "not_an_employee" })
+        return
+      }
+      const bookings = await loadVehicleBookings(tenantId, [self.id])
+      const matches = bookings.filter(
+        (b) => b.status !== "cancelled" && b.status !== "rejected" && date >= b.startDate && date <= b.endDate,
+      )
+      res.status(200).json({ date, bookings: matches })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
 
 /**
  * POST /expenses — 同仁填報一筆日常支出（無事前審核，送出即 submitted）。
@@ -577,12 +648,16 @@ expensesRouter.get(
       return
     }
     try {
-      const { data: claims, error } = await supabaseAdmin
-        .from("expense_claims")
-        .select("id, employee_id, category_id, nature, amount, incurred_on, status, advance_id, trip_request_id")
-        .eq("tenant_id", tenantId)
-        .eq("period", period)
-        .eq("status", "submitted")
+      const claimsQuery = (cols: string) =>
+        supabaseAdmin.from("expense_claims").select(cols as "*").eq("tenant_id", tenantId).eq("period", period).eq("status", "submitted")
+      let { data: claims, error } = await claimsQuery(
+        "id, employee_id, category_id, nature, amount, incurred_on, status, advance_id, trip_request_id, note, project_id, vehicle_booking_id",
+      )
+      // migration 0212 未套用 → 降級舊欄位（專案/公務車比對自動略過綁定資訊）。
+      if (error && /project_id|vehicle_booking_id/.test(error.message))
+        ({ data: claims, error } = await claimsQuery(
+          "id, employee_id, category_id, nature, amount, incurred_on, status, advance_id, trip_request_id, note",
+        ))
       if (error) {
         next(new Error(`GET review (claims): ${error.message}`))
         return
@@ -596,7 +671,7 @@ expensesRouter.get(
           allowanceTotal: 0,
           advanceBoundCount: 0,
           advanceBoundTotal: 0,
-          issues: { missingReceipt: [], overCap: [], attendanceMismatch: [], tripNotApproved: [] },
+          issues: { missingReceipt: [], overCap: [], attendanceMismatch: [], tripNotApproved: [], vehicleMismatch: [] },
         })
         return
       }
@@ -713,6 +788,46 @@ expensesRouter.get(
         rows as unknown as Array<{ nature: string; amount: string | number; advance_id: string | null }>,
       )
 
+      // 5) 油資/停車費 × 公務車申請比對（2026-12-27）：無對應紀錄、金額異常、專案未確認 → 待確認清單。
+      const vehicleRows = rows.filter((r) =>
+        isVehicleExpense(catById.get(r.category_id as string)?.name as string | undefined, r.note as string | null),
+      )
+      const vehicleMismatch: Array<Record<string, unknown>> = []
+      if (vehicleRows.length > 0) {
+        const bookings = await loadVehicleBookings(tenantId, [...new Set(vehicleRows.map((r) => r.employee_id as string))])
+        const projIds = [...new Set(vehicleRows.map((r) => r.project_id as string | null).filter((v): v is string => !!v))]
+        const projName = new Map<string, string>()
+        if (projIds.length > 0) {
+          const { data: projs } = await supabaseAdmin.from("projects").select("id, name").eq("tenant_id", tenantId).in("id", projIds)
+          for (const pr of projs ?? []) projName.set(pr.id as string, pr.name as string)
+        }
+        for (const r of vehicleRows) {
+          const m = matchVehicleExpense(
+            {
+              employeeId: r.employee_id as string,
+              incurredOn: r.incurred_on as string,
+              amount: Number(r.amount),
+              categoryName: catById.get(r.category_id as string)?.name as string | undefined,
+              note: r.note as string | null,
+              projectName: r.project_id ? (projName.get(r.project_id as string) ?? null) : null,
+              vehicleBookingId: (r.vehicle_booking_id as string | null) ?? null,
+            },
+            bookings,
+          )
+          if (m.status !== "matched" && m.status !== "not_vehicle")
+            vehicleMismatch.push({
+              claimId: r.id,
+              employeeId: r.employee_id,
+              incurredOn: r.incurred_on,
+              amount: Number(r.amount),
+              status: m.status,
+              bookingId: m.booking?.id ?? null,
+              tripKm: m.booking?.tripKm ?? null,
+              hints: m.hints,
+            })
+        }
+      }
+
       res.status(200).json({
         period,
         claimCount: rows.length,
@@ -720,7 +835,7 @@ expensesRouter.get(
         allowanceTotal,
         advanceBoundCount,
         advanceBoundTotal,
-        issues: { missingReceipt, overCap, attendanceMismatch, tripNotApproved },
+        issues: { missingReceipt, overCap, attendanceMismatch, tripNotApproved, vehicleMismatch },
       })
     } catch (err) {
       next(err)
