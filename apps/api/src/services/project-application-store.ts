@@ -293,6 +293,11 @@ export function serializeSubcontract(row: SubcontractRow, payments: PaymentRow[]
     discipline: row.discipline,
     vendorId: row.vendor_id,
     vendorName: row.vendor_name ?? vendor?.name ?? null,
+    /**
+     * 名冊現名：廠商改過名且還有期款沒付清時才有值，只給畫面加註。vendorName 維持存檔的名稱——
+     * 前端整列原樣送回，換成現名會讓「沒改也存檔」把當時的名稱寫掉。
+     */
+    vendorCurrentName: vendorRenamed(row) && !(payments.length > 0 && payments.every((p) => p.paid_on)) ? currentVendorName(row) : null,
     contact: row.contact,
     item: row.item,
     amount,

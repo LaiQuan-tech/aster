@@ -274,6 +274,7 @@ export function SubcontractsCard({
                     <td className="py-1.5 pr-2 text-gray-700">
                       {/* 單位、項目、金額只讀：改在上方申請單「發包單位」。 */}
                       {row.vendorName || <span className="text-gray-300">（未填單位）</span>}
+                      {row.vendorCurrentName && <span className="block text-xs text-gray-500">現名：{row.vendorCurrentName}</span>}
                       {row.item && <span className="block text-xs text-gray-400">{row.item}</span>}
                     </td>
                     <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(row.amount)}</td>

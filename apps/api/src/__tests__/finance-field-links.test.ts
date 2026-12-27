@@ -9,7 +9,7 @@ vi.mock("../lib/tenant-tz.js", () => ({ getTenantTimezone: async () => "Asia/Tai
 
 import { resolveLetterhead } from "../lib/letterhead.js"
 import { buildPayables, serializeAllocation, type AllocationRow } from "../services/disbursements.js"
-import { buildReceivables, currentVendorName, loadP3Settings, loadSettledSubcontractIds, type SubcontractRow } from "../services/project-application-store.js"
+import { buildReceivables, currentVendorName, loadP3Settings, loadSettledSubcontractIds, serializeSubcontract, type PaymentRow, type SubcontractRow } from "../services/project-application-store.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 const C1 = "cccccccc-0000-4000-8000-000000000001"
@@ -58,6 +58,17 @@ describe("應付清單帶付款公司需要的資料", () => {
   })
 })
 
+describe("應付清單超過 1000 案", () => {
+  it("專案分頁讀完，排在第 1000 案之後的應付也算進去", async () => {
+    const template = fake.db.projects![0]!
+    const filler = Array.from({ length: 1200 }, (_, i) => ({ ...template, id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}` }))
+    fake.db.projects = [...filler, template]
+    fake.limits.maxRows = 1000
+    const r = await buildPayables(TENANT_ID, {})
+    expect(r.summary).toEqual({ count: 2, grossTotal: 1000, withheldTotal: 0, netTotal: 1000 })
+  })
+})
+
 describe("廠商改名", () => {
   const sub = (over: Partial<SubcontractRow> = {}) => ({ id: S1, vendor_id: V1, vendor_name: "測試舊名行", vendors: { name: "測試新名行" }, ...over }) as unknown as SubcontractRow
 
@@ -67,6 +78,13 @@ describe("廠商改名", () => {
     expect(currentVendorName(sub({ vendor_id: null }))).toBe("測試舊名行")
     expect(currentVendorName(sub({ vendors: null }))).toBe("測試舊名行")
     expect(currentVendorName(null)).toBeNull()
+  })
+
+  it("專案頁副委託：vendorName 一律是存檔的名稱（原樣存檔不變）；未付清才加註現名", () => {
+    const pay = (paid_on: string | null) => payment("p", S1, 1, { paid_on }) as unknown as PaymentRow
+    expect(serializeSubcontract(sub(), [pay(null)])).toMatchObject({ vendorName: "測試舊名行", vendorCurrentName: "測試新名行" })
+    expect(serializeSubcontract(sub(), [pay("2026-02-01")])).toMatchObject({ vendorName: "測試舊名行", vendorCurrentName: null })
+    expect(serializeSubcontract(sub({ vendor_name: "測試新名行" }), [pay(null)]).vendorCurrentName).toBeNull()
   })
 
   it("放款單分攤：未付款顯示現名、已付款保留當時的名稱", () => {

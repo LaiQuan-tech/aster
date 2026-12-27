@@ -1291,11 +1291,12 @@ type PayableScope = {
  * 自然不會出現；每列帶 archived 讓前端打灰標。
  */
 async function loadPayableScope(tenantId: string, opts: { vendorId?: string; projectId?: string }): Promise<PayableScope> {
-  let pq = supabaseAdmin.from("projects").select(`${PROJECT_LITE_COLS}, company_id`).eq("tenant_id", tenantId).is("deleted_at", null)
-  if (opts.projectId) pq = pq.eq("id", opts.projectId)
-  const { data: projData, error: projErr } = await pq
-  if (projErr) throw new Error(`payables (projects): ${projErr.message}`)
-  const projects = (projData ?? []) as unknown as ProjectLite[]
+  // 超過 1000 案時單次查詢會被靜默截斷、應付少算 → 分頁讀完。
+  const projects = await selectAllPages<ProjectLite>((from, to) => {
+    let pq = supabaseAdmin.from("projects").select(`${PROJECT_LITE_COLS}, company_id`).eq("tenant_id", tenantId).is("deleted_at", null)
+    if (opts.projectId) pq = pq.eq("id", opts.projectId)
+    return pq.order("id").range(from, to)
+  }, "payables (projects)")
   if (projects.length === 0) return { projects, subcontracts: [], payments: [] }
   let subcontracts = await batch<SubcontractRow>(
     "project_subcontracts",
