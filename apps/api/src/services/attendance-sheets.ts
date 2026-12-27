@@ -572,7 +572,7 @@ const EMPTY_FACTS: AnomalyDayFacts = {
   manualPunch: false,
 }
 
-function fmtHm(minutes: number): string {
+export function fmtHm(minutes: number): string {
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
   return h > 0 ? (m > 0 ? `${h} 小時 ${m} 分` : `${h} 小時`) : `${m} 分`

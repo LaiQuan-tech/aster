@@ -714,7 +714,7 @@ payrollRouter.get(
       const { data: emp, error: empErr } = await supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
       if (empErr) throw new Error(`GET /payslips/${req.params.id}/finalize-check (employee): ${empErr.message}`)
       const review = data.status === "finalized" ? null : await reviewDraft(tenantId, employeeId, data.period as string, data.breakdown)
-      const blocked = review && finalizeGateConflict(data.period as string, await loadRunGates(tenantId, data.period as string, review.gateScope))
+      const blocked = review && finalizeGateConflict(data.period as string, await loadRunGates(tenantId, data.period as string, review.gateScope), review.unsettledBeyondCap)
       res.json({
         period: data.period,
         status: data.status,
@@ -738,7 +738,8 @@ payrollRouter.get(
  * 404. Tenant-scoped via res.locals.tenantId. 該月已發薪鎖定 → 409 period_closed。
  * 一次性加減項（前期更正）有異動而草稿沒重新執行薪資作業 → 409 adjustments_stale（見 routes/payroll-adjustments.ts）。
  * 執行薪資會略過的人（未說明的異常、超額另計但月表未核准）→ 409 anomalies_unacknowledged／beyond_cap_sheet_not_approved，
- * 與 POST /payroll/run 同一支 loadRunGates；所有定案（單筆、全部定案、AI 連接）都走這個端點。
+ * 與 POST /payroll/run 同一支 loadRunGates；月表未核准、草稿含加班上限外的加班費（規則「超額另行給付」）也回後者並附 beyondCapMinutes，
+ * 因為之後核准月表會再產生一次另計。所有定案（單筆、全部定案、AI 連接）都走這個端點。
  * 草稿算完之後規則、薪資、投保、津貼、公司負擔、到離職日任一有變（或草稿沒有輸入摘要）→ 409 payslip_outdated（一定要重跑薪資）。
  * 金額和月表核准時不同 → 409 `{ error: "approved_amount_changed", message, differences: [ApprovedAmountDiff] }`；
  * 看過後把那一筆差異原樣放進 `{ confirmApprovedDiff }` 再送才定案；金額又變了就再回 409（services/payslip-finalize-checks.ts）。
@@ -832,7 +833,7 @@ payrollRouter.post(
         const period = existing.period as string
         const review = await reviewDraft(tenantId, existing.employee_id, period, existing.breakdown)
         // 執行薪資會略過的人，留著的舊草稿也不能定案（查詢失敗會丟錯，不放行）。
-        const blocked = finalizeGateConflict(period, await loadRunGates(tenantId, period, review.gateScope))
+        const blocked = finalizeGateConflict(period, await loadRunGates(tenantId, period, review.gateScope), review.unsettledBeyondCap)
         if (blocked) {
           res.status(409).json(blocked)
           return
@@ -912,7 +913,7 @@ payrollRouter.post(
           else if (stableStringify(updated.breakdown) !== stableStringify(existing.breakdown)) stale = "payslip_outdated"
           else {
             const review = await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)
-            blocked = finalizeGateConflict(updated.period as string, await loadRunGates(tenantId, updated.period as string, review.gateScope))
+            blocked = finalizeGateConflict(updated.period as string, await loadRunGates(tenantId, updated.period as string, review.gateScope), review.unsettledBeyondCap)
             if (!blocked && review.outdated) stale = "payslip_outdated"
           }
         } catch (checkErr) {

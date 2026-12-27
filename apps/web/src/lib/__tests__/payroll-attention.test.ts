@@ -113,6 +113,16 @@ describe("清單", () => {
     expect(of("uninsured").map((i) => i.employeeId)).toEqual(["ins"]);
   });
 
+  it("加班超過上限、月表還沒核准：獨立一組，不和「不會算薪資」「月表還沒核准」混在一起", () => {
+    const groups = attentionGroups(
+      input({ rows: [row("cap", { sheet: { id: "s", status: "submitted", ready: false } })], check: check({ finalizeBlocked: [{ employeeId: "cap", beyondCapMinutes: 250 }] }) }),
+    );
+    expect(groups.map((g) => g.key)).toEqual(["beyondCap"]);
+    expect(groups[0]!.items[0]).toMatchObject({ employeeId: "cap", href: "/admin/attendance-statements?employee=cap&period=2026-12#approve" });
+    expect(groups[0]!.items[0]!.text).toContain("超過每月上限 4 小時 10 分");
+    expect(groups[0]!.items[0]!.text).toContain("請先核准月表、重跑薪資再定案");
+  });
+
   it("已鎖定的月份只留「需要看一眼」", () => {
     const groups = attentionGroups(input({ locked: true, rows: [row("gap", { salaryGap: { kind: "none", label: "x" } })], payslips: [slip("a", -1)] }));
     expect(groups.map((g) => g.key)).toEqual(["review"]);
@@ -172,6 +182,12 @@ describe("全部定案", () => {
       ].join("\n"),
     );
     expect(plan.text).not.toContain("也會一起定案");
+  });
+
+  it("加班超過上限、月表還沒核准的人也排除並寫明原因", () => {
+    const plan = finalizeAllPlan("2026-12", [draft("a"), draft("b")], check({ finalizeBlocked: [{ employeeId: "a", beyondCapMinutes: 240 }] }), name);
+    expect(plan.ids).toEqual(["p-b"]);
+    expect(plan.excluded).toEqual([{ employeeId: "a", reason: expect.stringContaining("請先核准月表、重跑薪資再定案") }]);
   });
 
   it("沒有人有問題：只有一句確認", () => {

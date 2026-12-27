@@ -9,6 +9,7 @@
 import type { runPayroll } from "./admin-api";
 import { previousPeriod } from "./payroll-adjustments-api";
 import { autoInsuredRowText } from "./payroll-insurance";
+import { hoursMinutesText } from "./law-setting-check";
 import type { PeriodEmployeeRow, PeriodEmployeesResponse, RunBlockReason, RunCheck } from "./payroll-month-api";
 import { salarySettingsHref } from "./salary-completeness";
 import { sheetFocusHref } from "./sheet-focus";
@@ -26,7 +27,7 @@ export interface AttentionItem {
 }
 
 export interface AttentionGroup {
-  key: "salary" | "skipped" | "rerun" | "unapproved" | "uninsured" | "review";
+  key: "salary" | "skipped" | "rerun" | "beyondCap" | "unapproved" | "uninsured" | "review";
   title: string;
   hint: string;
   items: AttentionItem[];
@@ -146,6 +147,19 @@ export function skippedItems(check: RunCheck): AttentionItem[] {
   });
 }
 
+const beyondCapText = (minutes: number) =>
+  `加班超過每月上限 ${hoursMinutesText(minutes)}，月表還沒核准；現在定案，之後核准月表會重複給付。請先核准月表、重跑薪資再定案`;
+
+/** 草稿照算、但月表核准前不能定案的人。 */
+export function beyondCapItems(check: RunCheck): AttentionItem[] {
+  return (check.finalizeBlocked ?? []).map((b) => ({
+    employeeId: b.employeeId,
+    text: beyondCapText(b.beyondCapMinutes),
+    href: sheetFocusHref(b.employeeId, check.period, "approve"),
+    action: "看月表",
+  }));
+}
+
 export function rerunItems(check: RunCheck): AttentionItem[] {
   return check.outdatedDrafts.map((d) => ({ employeeId: d.employeeId, text: d.reason, href: null, action: "去重算" }));
 }
@@ -210,7 +224,8 @@ export function attentionGroups(i: AttentionInput): AttentionGroup[] {
         { key: "skipped", title: "不會算薪資的人", hint: "執行薪資時會略過他們，其他人照算。處理完再執行一次就會補上。", items: i.check ? skippedItems(i.check) : [] },
         { key: "salary", title: "在職但沒有薪資設定", hint: "薪資算不出來或會是 0。不用發薪的人可以不理會。", items: salaryGapItems(i.rows) },
         { key: "rerun", title: "草稿要重算", hint: "算完之後資料又改過，重算後才能定案。", items: i.check ? rerunItems(i.check) : [] },
-        { key: "unapproved", title: "月表還沒核准就先算了", hint: "核准月表後請再執行一次薪資。", items: unapprovedItems(i.rows, i.period, new Set(i.check?.blocked.map((b) => b.employeeId))) },
+        { key: "beyondCap", title: "先核准月表才能定案", hint: "超過加班上限的部分會在核准月表時另外給付，草稿先算進去了。", items: i.check ? beyondCapItems(i.check) : [] },
+        { key: "unapproved", title: "月表還沒核准就先算了", hint: "核准月表後請再執行一次薪資。", items: unapprovedItems(i.rows, i.period, new Set([...(i.check?.blocked ?? []), ...(i.check?.finalizeBlocked ?? [])].map((b) => b.employeeId))) },
         { key: "uninsured", title: "沒算到勞健保", hint: "確認是不是真的不用扣。", items: uninsuredItems(i.payslips) },
         review,
       ];
@@ -290,6 +305,7 @@ export function finalizeAllPlan(
   const reasons = new Map<string, string[]>();
   const add = (id: string, reason: string) => reasons.set(id, [...(reasons.get(id) ?? []), reason]);
   for (const b of check?.blocked ?? []) add(b.employeeId, blockText(b));
+  for (const b of check?.finalizeBlocked ?? []) add(b.employeeId, beyondCapText(b.beyondCapMinutes));
   for (const d of check?.outdatedDrafts ?? []) add(d.employeeId, `草稿要重算：${d.reason}`);
 
   const ids = drafts.filter((p) => !reasons.has(p.employee_id)).map((p) => p.id);
