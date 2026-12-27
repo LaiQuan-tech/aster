@@ -632,21 +632,6 @@ export default function AttendanceStatementsPage() {
               <span className="text-sm font-medium text-gray-900">
                 {selectedRow ? `${selectedRow.empNo ? `${selectedRow.empNo} · ` : ""}${selectedRow.name}` : ""}
               </span>
-              {(() => {
-                const idx = visibleRoster.findIndex((r) => r.employeeId === employeeId);
-                const prev = idx > 0 ? visibleRoster[idx - 1] : null;
-                const next = idx >= 0 && idx < visibleRoster.length - 1 ? visibleRoster[idx + 1] : null;
-                return (
-                  <span className="ml-auto flex gap-1.5">
-                    <button type="button" disabled={!prev} onClick={() => prev && selectEmployee(prev.employeeId)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-40">
-                      ◂ 上一位{prev ? ` ${prev.name}` : ""}
-                    </button>
-                    <button type="button" disabled={!next} onClick={() => next && selectEmployee(next.employeeId)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-40">
-                      下一位{next ? ` ${next.name}` : ""} ▸
-                    </button>
-                  </span>
-                );
-              })()}
             </div>
           )}
           {employeeId ? (
