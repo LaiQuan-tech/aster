@@ -41,7 +41,7 @@ vi.mock("@/lib/nhi-dependents-count", async (original) => {
 });
 
 import { installMiniDom, mount, propsOf } from "@/test-utils/mini-dom";
-import { NhiDependentsCard } from "../NhiDependentsCard";
+import { NhiDependentsCard, type NhiCardControl } from "../NhiDependentsCard";
 
 installMiniDom();
 type View = Awaited<ReturnType<typeof mount>>;
@@ -102,6 +102,25 @@ describe("NhiDependentsCard", () => {
     expect(h.calls).toEqual([["update", "d0", { insured: false }]]);
     expect(view.text()).toContain("已停保（不扣）");
     expect(view.text()).toContain("592 元（只有本人）");
+  });
+
+  it("用「只填人數」時新增：說清楚扣款沒有改變；填到一半會回報給頁面、可由底部儲存送出", async () => {
+    h.override = 1;
+    const pending: boolean[] = [];
+    const control: { current: NhiCardControl | null } = { current: null };
+    const view = await mount(<NhiDependentsCard employeeId="e" perPerson={592} control={control} onPendingChange={(p) => pending.push(p)} />);
+    await flush();
+    await click(view, "＋ 新增眷屬");
+    expect(pending.at(-1)).toBe(false);
+    await type(view, 0, "測試眷屬");
+    expect(pending.at(-1)).toBe(true);
+    let result: string | null = "x";
+    await act(async () => void (result = await control.current!.submit()));
+    await flush();
+    expect(result).toBeNull();
+    expect(h.calls).toHaveLength(1);
+    expect(view.text()).toContain("扣款沒有改變");
+    expect(pending.at(-1)).toBe(false);
   });
 
   it("只填人數時標明名單不影響扣款，一鍵改回名單", async () => {

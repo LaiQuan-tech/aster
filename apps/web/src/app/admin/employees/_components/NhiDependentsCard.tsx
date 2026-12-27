@@ -28,14 +28,28 @@ const inputCls = "w-full rounded-md border border-gray-300 bg-white px-3 py-2 te
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 const RERUN_NOTE = "之後算薪資會照新的人數扣；已經算好的月份要重新計算才會更新。";
 
+/** 頁面底部「儲存」「取消」也管得到填到一半的眷屬。 */
+export interface NhiCardControl {
+  submit: () => Promise<string | null>;
+  reset: () => void;
+}
+
 export function NhiDependentsCard({
   employeeId,
   perPerson,
   employerPays = false,
+  premiumNote,
+  control,
+  onPendingChange,
 }: {
   employeeId: string;
-  /** 本人每月健保自付額；0＝不在本公司投保；null＝還算不出來。 */
-  perPerson: number | null;
+  /** 本人每月健保自付額；0＝不在本公司投保；null＝沒有投保基數；undefined＝投保資料還沒讀到。 */
+  perPerson: number | null | undefined;
+  /** 接在自付額後面的提醒（例：本薪改了還沒存）。 */
+  premiumNote?: string | null;
+  control?: { current: NhiCardControl | null };
+  /** 有填到一半、還沒送出的內容。 */
+  onPendingChange?: (pending: boolean) => void;
   /** 勞健保自付額由公司負擔。 */
   employerPays?: boolean;
 }) {
@@ -74,8 +88,8 @@ export function NhiDependentsCard({
   }, [load]);
 
   /** 做一件會改人數的事：成功後重讀名單與人數，失敗就把原因寫出來（填到一半的內容保留）。 */
-  async function run(work: () => Promise<string>, failed: (err: unknown) => string): Promise<boolean> {
-    if (busy) return false;
+  async function run(work: () => Promise<string>, failed: (err: unknown) => string): Promise<string | null> {
+    if (busy) return "眷屬資料正在儲存，請稍候";
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -83,33 +97,44 @@ export function NhiDependentsCard({
       const done = await work();
       await load();
       setMessage(done);
-      return true;
+      return null;
     } catch (err) {
-      setError(failed(err));
-      return false;
+      const text = failed(err);
+      setError(text);
+      return text;
     } finally {
       setBusy(false);
     }
   }
 
-  async function onAdd(event: FormEvent) {
-    event.preventDefault();
+  /** 改名單後的說明：用「只填人數」時名單不影響扣款，不能說已經生效。 */
+  const effectNote = () =>
+    count?.override != null ? `目前用「只填人數」（${count.override} 位）計算，扣款沒有改變；要照名單扣，請按「改用名單計算」。` : RERUN_NOTE;
+
+  async function addOne(): Promise<string | null> {
     const built = buildNhiDependentBody(employeeId, { name, relationship, idNumber, insured: true });
     if (!built.ok) {
       setError(built.error);
-      return;
+      return built.error;
     }
-    const ok = await run(
+    const failed = await run(
       async () => {
         await addNhiDependent(built.body);
-        return `已加入${built.body.name}。${RERUN_NOTE}`;
+        return `已加入${built.body.name}。${effectNote()}`;
       },
       (err) => dependentErrorMessage(err, "新增眷屬"),
     );
-    if (!ok) return;
+    if (failed) return failed;
+    clearForm();
+    return null;
+  }
+
+  function clearForm() {
     setName("");
     setRelationship("");
     setIdNumber("");
+    setCountInput("");
+    setError(null);
     setMode(null);
   }
 
@@ -123,21 +148,39 @@ export function NhiDependentsCard({
       (err) => nhiCountErrorMessage(err, "儲存"),
     );
 
-  async function onSaveCount(event: FormEvent) {
-    event.preventDefault();
+  async function saveTypedCount(): Promise<string | null> {
     const parsed = parseNhiCountInput(countInput);
     if (!parsed.ok || parsed.value === null) {
-      setError(parsed.ok ? "請填人數；沒有眷屬請填 0" : parsed.error);
-      return;
+      const text = parsed.ok ? "請填人數；沒有眷屬請填 0" : parsed.error;
+      setError(text);
+      return text;
     }
-    if (await saveCount(parsed.value)) setMode(null);
+    const failed = await saveCount(parsed.value);
+    if (failed === null) clearForm();
+    return failed;
   }
+
+  const onSubmit = (work: () => Promise<string | null>) => (event: FormEvent) => {
+    event.preventDefault();
+    void work();
+  };
+  const savedCount = count?.override != null ? String(count.override) : "";
+  const pending =
+    (mode === "add" && [name, relationship, idNumber].some((v) => v.trim() !== "")) || (mode === "count" && countInput.trim() !== savedCount);
+  useEffect(() => void onPendingChange?.(pending), [pending, onPendingChange]);
+  useEffect(() => {
+    if (!control) return;
+    control.current = { submit: mode === "add" ? addOne : saveTypedCount, reset: clearForm };
+    return () => {
+      control.current = null;
+    };
+  });
 
   const toggleInsured = (d: NhiDependent) =>
     run(
       async () => {
         await updateNhiDependent(d.id, { insured: !d.insured });
-        return `${d.name}${d.insured ? "已停保，不再扣健保費" : "已恢復加保"}。${RERUN_NOTE}`;
+        return `${d.name}${d.insured ? "已停保" : "已恢復加保"}。${effectNote()}`;
       },
       (err) => dependentErrorMessage(err, "修改"),
     );
@@ -148,7 +191,7 @@ export function NhiDependentsCard({
     await run(
       async () => {
         await deleteNhiDependent(target.id);
-        return `已刪除${target.name}。${RERUN_NOTE}`;
+        return `已刪除${target.name}。${effectNote()}`;
       },
       (err) => dependentErrorMessage(err, "刪除"),
     );
@@ -159,7 +202,8 @@ export function NhiDependentsCard({
     setError(null);
     setMessage(null);
     if (next === "count") setCountInput(count?.override != null ? String(count.override) : "");
-    setMode((current) => (current === next ? null : next));
+    if (mode === next) return clearForm();
+    setMode(next);
   }
 
   const ready = list !== null && count !== null;
@@ -186,12 +230,13 @@ export function NhiDependentsCard({
       )}
       {ready && (
         <p className="mt-1 text-sm text-gray-700" data-testid="nhi-premium">
-          {nhiPremiumText(perPerson, count.effective, employerPays)}
+          {perPerson === undefined ? "還沒讀到投保資料，暫時算不出每月健保自付額。" : nhiPremiumText(perPerson, count.effective, employerPays)}
+          {premiumNote && <span className="ml-1 text-xs text-amber-700">{premiumNote}</span>}
         </p>
       )}
 
       {mode === "add" && (
-        <form id={`${ids}-add`} onSubmit={onAdd} onChange={() => setError(null)} className={formBoxCls}>
+        <form id={`${ids}-add`} onSubmit={onSubmit(addOne)} onChange={() => setError(null)} className={formBoxCls}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor={`${ids}-name`} className={labelCls}>姓名</label>
@@ -249,7 +294,7 @@ export function NhiDependentsCard({
             {mode === "count" ? "取消" : byCount ? "修改人數" : "沒有眷屬資料？先只填人數"}
           </button>
           {mode === "count" && (
-            <form id={`${ids}-count`} onSubmit={onSaveCount} noValidate className={formBoxCls}>
+            <form id={`${ids}-count`} onSubmit={onSubmit(saveTypedCount)} noValidate className={formBoxCls}>
               <label htmlFor={`${ids}-n`} className={labelCls}>加保的眷屬有幾位（不含員工本人）</label>
               <div className="flex items-center gap-2">
                 <input

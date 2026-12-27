@@ -146,6 +146,7 @@ export function EmployeeLeavePanel({
         let allowNegative = false;
         if (after < 0) {
           if (!window.confirm(`${row.leaveType.name}已用 ${formatLeaveDuration(row.used, perDay)}，額度改成 ${formatLeaveDuration(plan.newEntitled, perDay)} 後剩餘會變成負數（超用）。仍要儲存嗎？`)) {
+            setRowErrors((prev) => ({ ...prev, [row.leaveType.id]: "已取消，這個假別還沒儲存" }));
             return false;
           }
           allowNegative = true;
@@ -192,7 +193,7 @@ export function EmployeeLeavePanel({
     setMessage(null);
   }
   const dirty = editable && dirtyRows.length > 0;
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useEffect(() => void onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   useEffect(() => {
     if (!control) return;
     control.current = { submit: () => save(dirtyRows), reset: discard };

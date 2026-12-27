@@ -349,6 +349,12 @@ export default function EmployeeDetailPage() {
     [employee, form, personal],
   );
   const dirty = profileDirty || salaryDirty || leaveDirty;
+  // 手動改回原值、或補存成功後，舊的錯誤就不用再掛著（存檔途中變乾淨不算，那時的訊息要留）。
+  const savingRef = useRef(false);
+  savingRef.current = saving;
+  useEffect(() => {
+    if (!dirty && !savingRef.current) setSaveError(null);
+  }, [dirty]);
 
   // 未儲存就離開：關分頁／重新整理走 beforeunload；站內連結（側欄、返回鍵）在 capture 階段攔下來先問。
   useEffect(() => {
@@ -456,50 +462,44 @@ export default function EmployeeDetailPage() {
     if (leaveDirty) leaveControl.current?.reset();
   }
 
-  /** 底部那顆「儲存」：依序存員工資料、休假、薪資（本薪或投保有變會再問生效日，所以排最後）。 */
+  /**
+   * 底部那顆「儲存」：依序存員工資料、休假、薪資與眷屬（本薪或投保有變會再問生效日，所以排最後）。
+   * 三區各存各的：一區沒存成不擋其他區，錯誤合在一起寫。
+   */
   async function save() {
     if (saving) return;
-    if (profileDirty || !dirty) {
-      if (!(await saveProfile())) return;
-    }
-    if (!leaveDirty && !salaryDirty) return;
     setSaving(true);
     setSaveError(null);
     const errors: string[] = [];
+    if (profileDirty || !dirty) errors.push((await saveProfile()) ?? "");
     if (leaveDirty) {
       const failed = (await leaveControl.current?.submit()) ?? null;
       if (failed) errors.push(failed);
       else toast.show("休假額度已儲存", "success");
     }
-    if (salaryDirty) {
-      const failed = (await salaryControl.current?.submit()) ?? null;
-      if (failed) errors.push(`薪資沒有存成：${failed}`);
-    }
-    if (errors.length > 0) setSaveError(errors.join("；"));
+    if (salaryDirty) errors.push((await salaryControl.current?.submit()) ?? "");
+    const message = errors.filter(Boolean).join("；");
+    if (message) setSaveError(message);
     setSaving(false);
   }
 
-  /** 回傳有沒有全部存成。 */
-  async function saveProfile(): Promise<boolean> {
-    if (!employee || !form || !canManage) return false;
+  /** 回傳要顯示的錯誤；都存成回 null。 */
+  async function saveProfile(): Promise<string | null> {
+    if (!employee || !form || !canManage) return null;
     const invalid = validateEmployeeForm(form);
     if (invalid) {
-      setSaveError(invalid);
-      return false;
+      return invalid;
     }
     const patch = employeePatch(employee, form);
     const personalPatch = personalChanges(employee, personal);
     if (Object.keys(patch).length === 0 && Object.keys(personalPatch).length === 0) {
       toast.show("沒有需要儲存的變更", "info");
-      return true;
+      return null;
     }
     const deptChanged = patch.deptId !== undefined;
     if (deptChanged && !deptDate) {
-      setSaveError("請填調部門生效日");
-      return false;
+      return "請填調部門生效日";
     }
-    setSaving(true);
-    setSaveError(null);
     let historyFailed = false;
     let historyExists = false;
     try {
@@ -509,9 +509,7 @@ export default function EmployeeDetailPage() {
         historyExists = res.jobHistory === "exists";
       }
     } catch (err) {
-      setSaveError(describeEmployeeError(err, "更新失敗"));
-      setSaving(false);
-      return false;
+      return `員工資料沒有存成：${describeEmployeeError(err, "更新失敗")}`;
     }
     let personalError: string | null = null;
     if (Object.keys(personalPatch).length > 0) {
@@ -522,20 +520,19 @@ export default function EmployeeDetailPage() {
         personalError = err instanceof Error ? err.message : "更新失敗";
       }
     }
+    let reloadError: string | null = null;
     try {
       await fetchEmployee(personalError === null);
     } catch (err) {
-      setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
+      reloadError = err instanceof Error ? `員工資料已儲存，但重新載入失敗：${err.message}` : "員工資料已儲存，但重新載入失敗";
     }
     if (personalError) {
-      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`);
-    } else if (historyFailed) {
-      setSaveError(`員工資料已儲存。${JOB_HISTORY_FAILED}`);
-    } else {
-      toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : salaryDirty || leaveDirty ? "員工資料已儲存" : "已儲存", "success");
+      return `員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`;
     }
-    setSaving(false);
-    return !personalError && !historyFailed;
+    if (historyFailed) return `員工資料已儲存。${JOB_HISTORY_FAILED}`;
+    if (reloadError) return reloadError;
+    toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : salaryDirty || leaveDirty ? "員工資料已儲存" : "已儲存", "success");
+    return null;
   }
 
   if (loading && !employee) return <Empty>載入中…</Empty>;

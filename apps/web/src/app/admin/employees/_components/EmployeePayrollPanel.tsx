@@ -5,7 +5,7 @@
  * 計薪方式、本薪／日薪／時薪、勞健保投保級距、勞退自提率與月提繳工資、固定津貼、健保眷屬、所得稅扶養親屬。
  * 只給 HR／平台管理員（員工內頁的 canManage）；API 端守門不變。
  */
-import { Fragment, useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import { BottomSheet, Button, Card, ConfirmDialog, ErrorText } from "@/components/admin-ui";
 import {
@@ -22,7 +22,7 @@ import { FixedAllowancesCard } from "../../payroll/_components/FixedAllowancesCa
 import { salaryFormChanges, todayDateKey, type SalaryFormValues } from "@/lib/salary-history";
 import { SalaryHistorySection } from "./SalaryHistorySection";
 import { SalaryRaiseSection } from "./SalaryRaiseSection";
-import { NhiDependentsCard } from "./NhiDependentsCard";
+import { NhiDependentsCard, type NhiCardControl } from "./NhiDependentsCard";
 import { nhiPerPerson } from "@/lib/nhi-dependents-count";
 import { dangerLinkCls, Disclosure, formBoxCls, LinkButton, ListRow } from "./payroll-ui";
 import { taxDependentsHeadline } from "@/lib/payroll-panel-text";
@@ -186,6 +186,8 @@ export function EmployeePayrollPanel({
   const [taxSubmitting, setTaxSubmitting] = useState(false);
   const [taxError, setTaxError] = useState<string | null>(null);
   const taxPanelId = useId();
+  const nhiControl = useRef<NhiCardControl | null>(null);
+  const [nhiPending, setNhiPending] = useState(false);
 
   /** 扶養親屬只重讀自己：重讀整份薪資會蓋掉上面還沒儲存的修改。 */
   const loadTaxDeps = useCallback(async (id: string) => {
@@ -253,11 +255,13 @@ export function EmployeePayrollPanel({
   /** 底部「儲存」按下來走這裡；回傳要顯示的錯誤。 */
   async function submitFromPage(): Promise<string | null> {
     if (!empId || saving) return null;
-    if (loadState !== "ready") return "薪資資料還沒讀到，請稍後再試";
     setSalaryMsg(null);
     setInsuredHint(null);
     try {
-      return await submitSalaryForm();
+      // 填到一半的眷屬一起存；眷屬沒存成不擋薪資，錯誤一起回報。
+      const nhiFailed = nhiPending ? ((await nhiControl.current?.submit()) ?? null) : null;
+      const failed = formDirty ? await submitSalaryForm() : null;
+      return [nhiFailed && `眷屬沒有存成：${nhiFailed}`, failed && `薪資沒有存成：${failed}`].filter(Boolean).join("；") || null;
     } catch (err) {
       const msg = `儲存失敗：${err instanceof Error ? err.message : String(err)}`;
       setSalaryMsg(msg);
@@ -396,11 +400,18 @@ export function EmployeePayrollPanel({
     pensionWage,
     pensionNewSystem,
   };
-  const dirty = loadState === "ready" && !sameForm(form, savedForm);
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  const formDirty = loadState === "ready" && !sameForm(form, savedForm);
+  const dirty = formDirty || nhiPending;
+  useEffect(() => void onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   useEffect(() => {
     if (!control) return;
-    control.current = { submit: submitFromPage, reset: () => void loadEmployee(empId) };
+    control.current = {
+      submit: submitFromPage,
+      reset: () => {
+        nhiControl.current?.reset();
+        if (formDirty) void loadEmployee(empId);
+      },
+    };
     return () => {
       control.current = null;
     };
@@ -652,7 +663,18 @@ export function EmployeePayrollPanel({
           <NhiDependentsCard
             key={`nhi-${empId}`}
             employeeId={empId}
-            perPerson={nhiPerPerson(healthGrade, allowanceSummary?.pension?.autoHealthInsured, todayDateKey().slice(0, 7))}
+            perPerson={
+              loadState !== "ready" || (healthGrade.trim() === "" && !allowanceSummary)
+                ? undefined
+                : nhiPerPerson(healthGrade, allowanceSummary?.pension?.autoHealthInsured, todayDateKey().slice(0, 7))
+            }
+            premiumNote={
+              healthGrade.trim() === "" && (baseSalary !== savedForm.baseSalary || hourlyWage !== savedForm.hourlyWage || method !== savedForm.method)
+                ? "薪資改了還沒儲存，存檔後會更新。"
+                : null
+            }
+            control={nhiControl}
+            onPendingChange={setNhiPending}
             employerPays={employerPays}
           />
 
