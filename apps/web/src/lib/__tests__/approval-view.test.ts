@@ -395,7 +395,7 @@ describe("applyClientFilters（單位＋關鍵字，client 端）", () => {
 /* ----------------------------------------------------------------- CSV --- */
 
 describe("csvMatrix／csvText", () => {
-  it("既有 13 欄順序不動，2026-12-27 補的 6 欄接在最後；每列格數與表頭相同、全是字串", () => {
+  it("既有 13 欄順序不動，2026-12-27 補的 7 欄接在最後；每列格數與表頭相同、全是字串", () => {
     expect(CSV_HEADER).toEqual([
       "申請日期",
       "單位",
@@ -416,6 +416,7 @@ describe("csvMatrix／csvText", () => {
       "預估花費",
       "預支",
       "遲到原因",
+      "備註",
     ]);
     const matrix = csvMatrix(ALL_ROWS, LOOKUP, CTX);
     expect(matrix).toHaveLength(ALL_ROWS.length + 1);
@@ -463,7 +464,7 @@ describe("csvMatrix／csvText", () => {
       "第 1 關",
       "待簽核",
       "", // 補卡不是請假，「時數(天時)」留空
-      ...Array(6).fill(""),
+      ...Array(7).fill(""),
     ]);
     expect(fallback.slice(1, 4)).toEqual(["管理部", "B001 · 老闆", "加班"]);
     expect(fallback[7]).toBe("台中廠 / 加班費");
@@ -472,12 +473,22 @@ describe("csvMatrix／csvText", () => {
     expect(`${localDateKey("2026-09-18T01:00:00+00:00", "Asia/Taipei")} ${fmtHm("2026-09-18T01:00:00+00:00", "Asia/Taipei")}`).toBe("2026-09-18 09:00");
     expect(approved[9]).toBe("—");
 
-    const extra = (r: Partial<LeaveRequest> & Pick<LeaveRequest, "kind">) => csvMatrix([request(r)], LOOKUP, CTX)[1]!.slice(13);
+    const extra = (r: Partial<LeaveRequest> & Pick<LeaveRequest, "kind">) => csvMatrix([request(r)], LOOKUP, CTX)[1]!.slice(13, 19);
     expect(extra({ kind: "leave", leave_type_name: "病假" })).toEqual(["病假", "", "", "", "", ""]);
     expect(extra({ kind: "business_trip", trip_type: "business_trip", trip_scope: "overseas", estimated_cost: "12000.00", advance_requested: 5000 })).toEqual(["", "出差", "海外", "12000", "5000", ""]);
     expect(extra({ kind: "business_trip", trip_type: "outing", trip_scope: "local", advance_requested: 0 })).toEqual(["", "公出", "", "", "", ""]);
     expect(extra({ kind: "fix_punch", segments: [{ date: "2026-10-12", startTime: "10:30", endTime: "10:30", type: "in", lateReason: "捷運故障" }] })).toEqual(["", "", "", "", "", "捷運故障"]);
     expect(csvMatrix([request({ kind: "ot", payout: "comp_time" })], LOOKUP, CTX)[1]![7]).toBe("補休");
+
+    // 事由（原因欄）＋備註（最後一欄）：都有填兩欄都出、相同只出一次、只填備註照舊在原因欄
+    const notes = (r: Partial<LeaveRequest>) => {
+      const cells = csvMatrix([request({ kind: "leave", ...r })], LOOKUP, CTX)[1]!;
+      return [cells[8], cells[CSV_HEADER.indexOf("備註")]];
+    };
+    expect(CSV_HEADER.at(-1)).toBe("備註");
+    expect(notes({ reason: "回診", remark: "已交接" })).toEqual(["回診", "已交接"]);
+    expect(notes({ reason: "回診", remark: " 回診 " })).toEqual(["回診", ""]);
+    expect(notes({ reason: "", remark: "已交接" })).toEqual(["已交接", ""]);
 
     const noHours = request({ hours: null, remark: "只有備註", employee_id: "nobody", current_approver_emp_id: BOSS });
     const [, cells] = csvMatrix([noHours], LOOKUP, CTX);
@@ -797,6 +808,14 @@ describe("後台簽核列：公出／出差與簽核意見", () => {
     expect(type({ trip_type: "business_trip", trip_scope: "domestic_intercity" })).toEqual(["類型：出差（跨縣市）"]);
     expect(type({ trip_type: "business_trip", trip_scope: null })).toEqual(["類型：出差"]);
     expect(type({ trip_type: null })).toEqual([]);
+  });
+  it("事由與備註都有填 → 兩行都列；內容相同只列一次；公務車一樣", () => {
+    const lines = (r: Partial<LeaveRequest>) => contentLines(request({ kind: "leave", ...r })).filter((l) => /回診|交接/.test(l));
+    expect(lines({ reason: "回診", remark: "已交接" })).toEqual(["回診", "備註：已交接"]);
+    expect(lines({ reason: "回診", remark: "回診 " })).toEqual(["回診"]);
+    expect(lines({ reason: " ", remark: "已交接" })).toEqual(["已交接"]);
+    expect(lines({ kind: "vehicle_booking", reason: "回診", remark: "已交接" })).toEqual(["用途：回診", "備註：已交接"]);
+    expect(lines({ kind: "vehicle_booking", reason: "回診", remark: "回診" })).toEqual(["用途：回診"]);
   });
   it("各關意見與駁回理由都列、理由只出現一次；都沒填或舊 API 沒帶 → 不列", () => {
     expect(decisionLines(request({ kind: "leave", status: "rejected", decision_comment: "人手不足", steps: [step(1, "approved", "請交接"), step(2, "rejected", "人手不足")] }))).toEqual([

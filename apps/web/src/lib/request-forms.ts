@@ -866,6 +866,19 @@ export function describeBody(body: CreateRequestBody, opts: { shift?: ShiftLike;
   );
 }
 
+/** 申請單的事由與備註（去頭尾空白，沒填＝null）；兩者內容相同時只留事由，畫面與匯出才不會重複。 */
+export function requestNotes(r: { reason?: string | null; remark?: string | null }): { reason: string | null; remark: string | null } {
+  const reason = r.reason?.trim() || null;
+  const remark = r.remark?.trim() || null;
+  return { reason, remark: remark === reason ? null : remark };
+}
+
+/** 「我的申請」每列的「事由：…」「備註：…」（公務車的事由叫用途，與簽核畫面一致）；沒填的不列。 */
+export function requestNoteLines(r: Pick<LeaveRequest, "kind"> & { reason?: string | null; remark?: string | null }): string[] {
+  const { reason, remark } = requestNotes(r);
+  return [reason && `${r.kind === "vehicle_booking" ? "用途" : "事由"}：${reason}`, remark && `備註：${remark}`].filter((x): x is string => !!x);
+}
+
 /** 清單每列第 1 行的標題：種類（請假加假別名；公出／出差依 trip_type）。 */
 export function requestTitle(r: Pick<LeaveRequest, "kind" | "leave_type_name" | "trip_type">): string {
   if (r.kind === "leave") {

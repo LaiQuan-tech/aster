@@ -57,6 +57,19 @@ describe("員工端簽核頁", () => {
     await m.unmount();
   });
 
+  it("事由與備註都有填：兩行都顯示；內容相同只顯示事由", async () => {
+    const row = (id: string, remark: string) => ({
+      id, kind: "leave", status: "pending", employee_name: "測試員工", start_at: "2026-12-01T00:00:00Z", end_at: "2026-12-01T09:00:00Z", created_at: "2026-11-30T00:00:00Z", current_step: 1, total_steps: 1, reason: "回診", remark,
+    });
+    h.list.mockResolvedValue({ requests: [row("a", "已交接"), row("b", " 回診 ")] });
+    const m = await mount(<Page />);
+    const labels = (t: string) => m.all((n) => n.nodeName === "DT" && n.textContent === t);
+    expect(m.text()).toContain("備註已交接");
+    expect(labels("事由")).toHaveLength(2);
+    expect(labels("備註")).toHaveLength(1);
+    await m.unmount();
+  });
+
   it("不能覆核帳戶變更的人：完全不打那支 API", async () => {
     h.me = {};
     h.list.mockResolvedValue({ requests: [] });

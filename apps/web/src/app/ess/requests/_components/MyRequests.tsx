@@ -2,7 +2,7 @@
 
 /**
  * 「我的申請」清單（`GET /requests?scope=mine`）：每列三行（種類＋假別名｜狀態 Pill、期間摘要、
- * 等誰簽／駁回理由／核准時間）＋各關簽核意見（有意見才多一塊，見 `approvalComments`）＋附件數＋「缺憑證」＋「上傳憑證」＋
+ * 等誰簽／駁回理由／核准時間）＋事由與備註（有填才顯示）＋各關簽核意見（有意見才多一塊，見 `approvalComments`）＋附件數＋「缺憑證」＋「上傳憑證」＋
  * pending「撤回」（ConfirmDialog）。
  * 頂部 chips 全部｜待簽核｜已核准｜已駁回（前端過濾）；預設 30 筆＋「顯示更多」；`?id=` 高亮並捲到。
  * API 新欄位（leave_type_name／current_approver_name／attachment_count…）缺席時各行優雅退化。
@@ -25,6 +25,7 @@ import {
   describeRequest,
   needsAttachment,
   canAddAttachment,
+  requestNoteLines,
   requestTitle,
 } from "@/lib/request-forms";
 import { pickedFileError } from "@/lib/upload-prep";
@@ -301,6 +302,11 @@ function RequestRow({
         <Pill tone={STATUS_TONE[r.status] ?? "gray"}>{STATUS_LABEL[r.status] ?? r.status}</Pill>
       </div>
       <p className="mt-0.5 text-sm text-gray-600">{describeRequest(r, { shift: defaultShift, hoursPerDay })}</p>
+      {requestNoteLines(r).map((text) => (
+        <p key={text} className="mt-0.5 whitespace-pre-wrap break-words text-sm text-gray-600">
+          {text}
+        </p>
+      ))}
       <StatutoryInfoText row={r} className="mt-0.5 text-xs" />
       {/* M1：送單時就標記的月加班上限旗標（只標不擋；超額部分由公司另行給付） */}
       {r.beyond_cap === true && (
