@@ -504,6 +504,7 @@ export default function DisbursementDetailPage() {
                 <div><p className="text-xs text-gray-500">方式</p><p className="font-medium text-gray-800">{DISBURSEMENT_METHOD_LABELS[d.method]}</p></div>
                 {/* 有資料才顯示（lib/visible-columns）：付款公司／收據抬頭／收據編號／用途沒填就整格不畫 */}
                 {hasValue(d.payingCompanyName) && <div><p className="text-xs text-gray-500">付款公司</p><p className="font-medium text-gray-800">{d.payingCompanyName}</p></div>}
+                {hasValue(d.payingBankAccount) && <div><p className="text-xs text-gray-500">匯出帳戶</p><p className="break-all font-medium text-gray-800">{d.payingBankAccount}</p></div>}
                 <div><p className="text-xs text-gray-500">收款方</p><p className="font-medium text-gray-800">{d.payeeName}</p></div>
                 <div><p className="text-xs text-gray-500">收款銀行／帳號</p><p className="font-medium text-gray-800">{[d.payeeBankName, d.payeeBankAccount].filter(Boolean).join(" / ") || "—"}</p></div>
                 <div><p className="text-xs text-gray-500">收款銀行代碼</p><p className="font-medium text-gray-800">{d.payeeBankCode ?? "—"}</p></div>

@@ -1307,6 +1307,8 @@ export interface ReceivableRow {
   installmentNo: number
   kind: BillingKind
   milestone: string | null
+  /** 預計收款日（付款階段的「預計日」）；只供顯示。舊版 API 沒回＝缺席。 */
+  plannedOn?: string | null
   percentage: number | null
   amount: number | null
   billedOn: string | null

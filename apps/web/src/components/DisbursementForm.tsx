@@ -10,6 +10,9 @@ import {
   bankAccountOptionLabel, bankAccountsBlockMessage, bankAccountsState, defaultBankAccountId, listVendorBankAccounts, nonPrimaryAccountNotice, selectableBankAccounts, vendorWithBankAccount, type BankAccountsLoad,
 } from "@/lib/vendor-bank-accounts";
 import { companyOptions } from "@/lib/company-options";
+import {
+  PAYING_COMPANY_SOURCE_TEXT, allocationTotals, amountsFollowAllocations, suggestPayingCompany, withAllocations, withInvoiceNo,
+} from "@/lib/disbursement-autofill";
 import type { Company } from "@/lib/projects-ext-api";
 import {
   DISBURSEMENT_METHOD_LABELS,
@@ -259,6 +262,10 @@ export default function DisbursementForm({
   onCancel?: () => void;
 }) {
   const [state, setState] = useState(() => initFromDisbursement(initial));
+  /** 實付／代扣／毛額被人改過（或載入時就跟分攤對不上）→ 之後改分攤不再自動加總。 */
+  const [amountsManual, setAmountsManual] = useState(() => !amountsFollowAllocations(state));
+  /** 付款公司被人選過，或是編輯既有單 → 加期款時不再自動換。 */
+  const [companyManual, setCompanyManual] = useState(!!initial?.id);
   const [pickProjectId, setPickProjectId] = useState("");
   const [pickPaymentId, setPickPaymentId] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -310,12 +317,15 @@ export default function DisbursementForm({
   }, [accountsVendorId, accountsRetry]);
 
   function handleAmountChange(v: string) {
+    setAmountsManual(true);
     setState((s) => ({ ...s, amount: v, grossAmount: String(toNum(v) + toNum(s.withheldAmount)) }));
   }
   function handleWithheldChange(v: string) {
+    setAmountsManual(true);
     setState((s) => ({ ...s, withheldAmount: v, grossAmount: String(toNum(s.amount) + toNum(v)) }));
   }
   function handleGrossChange(v: string) {
+    setAmountsManual(true);
     setState((s) => ({ ...s, grossAmount: v, amount: String(toNum(v) - toNum(s.withheldAmount)) }));
   }
 
@@ -352,19 +362,23 @@ export default function DisbursementForm({
     }));
   }
 
+  function setAllocations(change: (rows: AllocRowDraft[]) => AllocRowDraft[]) {
+    setState((s) => withAllocations(s, change(s.allocations), amountsManual));
+  }
   function patchRow(key: string, patch: Partial<AllocRowDraft>) {
-    setState((s) => ({ ...s, allocations: s.allocations.map((r) => (r.key === key ? { ...r, ...patch } : r)) }));
+    setAllocations((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
   function removeRow(key: string) {
-    setState((s) => ({ ...s, allocations: s.allocations.filter((r) => r.key !== key) }));
+    setAllocations((rows) => rows.filter((r) => r.key !== key));
   }
   function addManualRow() {
-    setState((s) => ({ ...s, allocations: [...s.allocations, emptyAllocRow()] }));
+    setAllocations((rows) => [...rows, emptyAllocRow()]);
   }
   function addPickedPayable() {
     const p = availablePayablesForProject.find((x) => x.subcontractPaymentId === pickPaymentId);
     if (!p) return;
-    setState((s) => ({ ...s, allocations: [...s.allocations, allocRowFromPayable(p)] }));
+    setAllocations((rows) => [...rows, allocRowFromPayable(p)]);
+    if (!companyManual) set("payingCompanyId", suggestPayingCompany([...allocatedPayables, p], companies).companyId);
     setPickPaymentId("");
   }
 
@@ -378,6 +392,11 @@ export default function DisbursementForm({
   const availablePayablesForProject = payables.filter(
     (p) => p.projectId === pickProjectId && !state.allocations.some((a) => a.subcontractPaymentId === p.subcontractPaymentId),
   );
+
+  /** 單上已分攤的應付期款（帶入付款公司用；編輯頁沒有應付清單＝空）。 */
+  const allocatedPayables = payables.filter((p) => state.allocations.some((a) => a.subcontractPaymentId === p.subcontractPaymentId));
+  const companySuggestion = !companyManual && allocatedPayables.length > 0 ? suggestPayingCompany(allocatedPayables, companies) : null;
+  const companyHint = companySuggestion && companySuggestion.companyId === state.payingCompanyId ? PAYING_COMPANY_SOURCE_TEXT[companySuggestion.source] : "";
 
   const allocSum = state.allocations.reduce((sum, r) => sum + toNum(r.amount), 0);
   const allocWithheldSum = state.allocations.reduce((sum, r) => sum + toNum(r.withheldAmount), 0);
@@ -534,7 +553,7 @@ export default function DisbursementForm({
         </div>
         <div>
           <label className={labelCls}>發票號碼</label>
-          <input className={inputCls} value={state.invoiceNo} onChange={(e) => set("invoiceNo", e.target.value)} placeholder="例：AB12345678" />
+          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value))} placeholder="例：AB12345678" />
         </div>
         <div>
           <label className={labelCls}>用途</label>
@@ -606,10 +625,11 @@ export default function DisbursementForm({
             <input className={inputCls} value={state.payeeName} onChange={(e) => set("payeeName", e.target.value)} placeholder="例：中華郵政、印刷廠…" />
           </div>
         )}
+        {/* 「其他」的收款戶名就是上面的收款方名稱（同一個值），不再重複一格。 */}
+        {state.payeeKind === "vendor" && (
         <div>
           <label className={labelCls}>收款戶名</label>
-          {state.payeeKind === "vendor" ? (
-            payeeNameChoices.length > 1 ? (
+          {payeeNameChoices.length > 1 ? (
               <select className={inputCls} value={state.payeeName} onChange={(e) => set("payeeName", e.target.value)}>
                 {!payeeNameChoices.includes(state.payeeName.trim()) && <option value={state.payeeName}>{state.payeeName}</option>}
                 {payeeNameChoices.map((n) => (
@@ -618,14 +638,10 @@ export default function DisbursementForm({
               </select>
             ) : (
               <input className={`${inputCls} bg-gray-50`} value={state.payeeName} readOnly placeholder="選了廠商會自動帶入名冊名稱" />
-            )
-          ) : (
-            <input className={inputCls} value={state.payeeName} onChange={(e) => set("payeeName", e.target.value)} />
-          )}
-          {state.payeeKind === "vendor" && (
-            <p className="mt-1 text-xs text-gray-400">登錄廠商的戶名與收款帳戶一律照名冊；帳戶變更請先到廠商名冊更新（需財務權限），要付給其他對象請改選「其他」。</p>
-          )}
+            )}
+          <p className="mt-1 text-xs text-gray-400">登錄廠商的戶名與收款帳戶一律照名冊；帳戶變更請先到廠商名冊更新（需財務權限），要付給其他對象請改選「其他」。</p>
         </div>
+        )}
         {accountsState === "loading" && <p role="status" className="text-xs text-gray-500 sm:col-span-2">{accountsBlock}</p>}
         {accountsState === "error" && (
           <p role="alert" className="text-xs text-red-600 sm:col-span-2">
@@ -693,12 +709,13 @@ export default function DisbursementForm({
 
         <div>
           <label className={labelCls}>付款公司 *</label>
-          <select className={inputCls} value={state.payingCompanyId} onChange={(e) => set("payingCompanyId", e.target.value)}>
+          <select className={inputCls} value={state.payingCompanyId} aria-label="付款公司" onChange={(e) => { setCompanyManual(true); set("payingCompanyId", e.target.value); }}>
             <option value="">選擇付款公司…</option>
             {companyOptions(companies, state.payingCompanyId, { markDefault: true }).map((o) => (
               <option key={o.id} value={o.id}>{o.label}</option>
             ))}
           </select>
+          {companyHint && <p className={`mt-1 text-xs ${state.payingCompanyId ? "text-gray-400" : "text-amber-700"}`}>{companyHint}</p>}
         </div>
         <div>
           <label className={labelCls}>方式</label>
@@ -743,7 +760,21 @@ export default function DisbursementForm({
         <div>
           <label className={labelCls}>毛額</label>
           <MoneyInput className={`${inputCls} text-right`} value={state.grossAmount} onValueChange={(v) => handleGrossChange(v)} />
-          <p className="mt-1 text-xs text-gray-400">毛額＝實付＋代扣；改毛額時實付＝毛額－代扣。</p>
+          <p className="mt-1 text-xs text-gray-400">
+            {state.allocations.length > 0 && !amountsManual
+              ? "三格依下方分攤自動加總，也可以直接改。"
+              : "毛額＝實付＋代扣；改毛額時實付＝毛額－代扣。"}
+          </p>
+          {state.allocations.length > 0 && amountsManual && !amountsFollowAllocations(state) && (
+            <button
+              type="button"
+              className="mt-1 text-xs hover:underline"
+              style={{ color: "var(--brand)" }}
+              onClick={() => { setAmountsManual(false); setState((s) => ({ ...s, ...allocationTotals(s.allocations) })); }}
+            >
+              改用分攤加總
+            </button>
+          )}
         </div>
 
         <div>
@@ -767,7 +798,7 @@ export default function DisbursementForm({
         </div>
         <div>
           <label className={labelCls}>發票號碼</label>
-          <input className={inputCls} value={state.invoiceNo} onChange={(e) => set("invoiceNo", e.target.value)} placeholder="例：AB12345678" />
+          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value))} placeholder="例：AB12345678" />
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>用途</label>

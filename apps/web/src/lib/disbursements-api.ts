@@ -262,6 +262,8 @@ export interface Payable {
   /** 可用來預填建單表單的預設值。 */
   payingCompanyId?: string | null
   receiptIssuerCompanyId?: string | null
+  /** 專案承接公司；期款沒填放款公司時用它帶入。舊版 API 沒回＝缺席。 */
+  projectCompanyId?: string | null
   /** 收款進度%的分子／分母，可做 tooltip。 */
   projectReceivedTotal?: number
   projectAmountUntaxed?: number | null

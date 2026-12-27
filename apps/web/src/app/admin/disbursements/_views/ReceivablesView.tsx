@@ -62,6 +62,7 @@ export default function ReceivablesView({ q }: { q: string }) {
   );
   /** 有資料才顯示（lib/visible-columns）：這批期別都沒填階段 → 「階段」欄整欄隱藏。 */
   const showMilestone = useMemo(() => columnHasData(rows, (r) => r.milestone), [rows]);
+  const showPlanned = useMemo(() => columnHasData(rows, (r) => r.plannedOn), [rows]);
   const shownUnreceived = rows.reduce((s, r) => s + (r.unreceived ?? 0), 0);
   const shownOverdue = rows.filter((r) => r.state === "overdue").length;
 
@@ -132,6 +133,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                   {showMilestone && <th className="py-2 pr-2">階段</th>}
                   <th className="py-2 pr-2 text-right">%</th>
                   <th className="whitespace-nowrap py-2 pr-2 text-right">金額</th>
+                  {showPlanned && <th className="whitespace-nowrap py-2 pr-2" title="專案付款階段填的「預計日」，只供參考，不影響逾期">預計收款日</th>}
                   <th className="whitespace-nowrap py-2 pr-2">請款日</th>
                   <th className="whitespace-nowrap py-2 pr-2">開票日／發票</th>
                   <th className="whitespace-nowrap py-2 pr-2">入帳日</th>
@@ -169,6 +171,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                     {showMilestone && <td className="min-w-[4.5rem] py-1.5 pr-2 text-gray-600">{r.milestone ?? ""}</td>}
                     <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-gray-600">{r.percentage ?? "—"}</td>
                     <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-gray-700">{fmtMoney(r.amount)}</td>
+                    {showPlanned && <td className="whitespace-nowrap py-1.5 pr-2 tabular-nums text-gray-500">{r.plannedOn ?? ""}</td>}
                     <td className="whitespace-nowrap py-1.5 pr-2 tabular-nums text-gray-500">{r.billedOn ?? "—"}</td>
                     <td className="whitespace-nowrap py-1.5 pr-2 tabular-nums text-gray-500">
                       <div>{r.invoicedOn ?? "—"}</div>
