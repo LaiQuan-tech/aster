@@ -90,7 +90,6 @@ import {
   resolveApproverId,
   rowActionsFor,
   rowsForView,
-  statsOf,
   statusParamFor,
   viewOptions,
   type ApprovalBucket,
@@ -279,7 +278,6 @@ function ApprovalsView() {
     () => pendingCounts(applyClientFilters(pendingRows, filters, lookup), ctx),
     [ctx, filters, lookup, pendingRows],
   );
-  const stats = useMemo(() => statsOf(visible), [visible]);
   /** 有資料才顯示（2026-12 業主）：整批都沒單位／都沒附件 → 整欄隱藏；附件數由列表 API 批次帶回。 */
   const show = useMemo(
     () =>
@@ -568,29 +566,6 @@ function ApprovalsView() {
           {view === "all" && "全部表單（含已取消）；匯出 CSV 會帶目前篩選結果。"}
         </p>
       </div>
-
-      {view === "all" && (
-        <Card>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs text-slate-500">表單總數</p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900">{stats.total}</p>
-            </div>
-            <div className="rounded-xl bg-amber-50 p-4">
-              <p className="text-xs text-amber-700">待處理（含簽核中）</p>
-              <p className="mt-1 text-2xl font-semibold text-amber-800">{stats.pending}</p>
-            </div>
-            <div className="rounded-xl bg-green-50 p-4">
-              <p className="text-xs text-green-700">已核准</p>
-              <p className="mt-1 text-2xl font-semibold text-green-800">{stats.approved}</p>
-            </div>
-            <div className="rounded-xl bg-red-50 p-4">
-              <p className="text-xs text-red-700">已駁回</p>
-              <p className="mt-1 text-2xl font-semibold text-red-800">{stats.rejected}</p>
-            </div>
-          </div>
-        </Card>
-      )}
 
       <Card>
         <CollapsibleFilters

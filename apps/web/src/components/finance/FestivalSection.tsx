@@ -74,13 +74,12 @@ export function FestivalSection({
   }, [load, refreshKey]);
 
   const totals = useMemo(() => {
-    const t = { suggested: 0, final: 0, draft: 0, paid: 0, prorated: 0 };
+    const t = { suggested: 0, final: 0, draft: 0, paid: 0 };
     for (const r of rows) {
       t.suggested += r.suggested_amount ?? 0;
       t.final += r.final_amount ?? r.suggested_amount ?? 0;
       if (r.status === "paid") t.paid += 1;
       else t.draft += 1;
-      if (r.prorate_months !== null && r.prorate_months < 12) t.prorated += 1;
     }
     return t;
   }, [rows]);
@@ -229,13 +228,6 @@ export function FestivalSection({
       </Card>
 
       <Card>
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="建議合計" value={money(totals.suggested)} tone="slate" />
-          <Stat label="實發合計" value={money(totals.final)} tone="emerald" />
-          <Stat label="草稿 / 全部" value={`${totals.draft} / ${rows.length}`} tone="amber" />
-          <Stat label="折算（未滿一年）" value={`${totals.prorated} 人`} tone="orange" />
-        </div>
-
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
@@ -291,21 +283,6 @@ export function FestivalSection({
         </div>
       </Card>
     </>
-  );
-}
-
-function Stat({ label, value, tone }: { label: string; value: string; tone: "slate" | "emerald" | "amber" | "orange" }) {
-  const cls = {
-    slate: ["bg-slate-50", "text-slate-500", "text-slate-900"],
-    emerald: ["bg-emerald-50", "text-emerald-600", "text-emerald-700"],
-    amber: ["bg-amber-50", "text-amber-700", "text-amber-800"],
-    orange: ["bg-orange-50", "text-orange-600", "text-orange-700"],
-  }[tone];
-  return (
-    <div className={`rounded-xl p-4 ${cls[0]}`}>
-      <p className={`text-xs ${cls[1]}`}>{label}</p>
-      <p className={`mt-1 text-xl font-semibold ${cls[2]}`}>{value}</p>
-    </div>
   );
 }
 

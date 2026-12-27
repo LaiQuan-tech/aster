@@ -389,7 +389,7 @@ export default function PayrollMonthPage() {
           ))}
         </ol>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
           <div className="rounded-xl bg-slate-50 p-3">
             <p className="text-xs text-slate-500">應發合計</p>
             <p className="mt-1 text-lg font-semibold text-slate-900">{money(totals.gross)}</p>
@@ -406,15 +406,9 @@ export default function PayrollMonthPage() {
             <p className="text-xs text-violet-700">雇主勞退提撥合計</p>
             <p className="mt-1 text-lg font-semibold text-violet-800">{money(totals.employerPension)}</p>
           </div>
-          <div className="rounded-xl bg-slate-100 p-3" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）">
+          <div className="col-span-2 rounded-xl bg-slate-100 p-3 md:col-span-1" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）">
             <p className="text-xs text-slate-600">人事成本合計</p>
             <p className="mt-1 text-lg font-semibold text-slate-900">{money(Math.round(totals.laborCost * 100) / 100)}</p>
-          </div>
-          <div className="rounded-xl bg-amber-50 p-3">
-            <p className="text-xs text-amber-700">草稿 / 全部</p>
-            <p className="mt-1 text-lg font-semibold text-amber-800">
-              {totals.draft} / {payslips.length}
-            </p>
           </div>
         </div>
       </Card>

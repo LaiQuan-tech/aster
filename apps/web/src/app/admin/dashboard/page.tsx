@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import {
   getHeadcount,
@@ -18,28 +18,26 @@ const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 const STORAGE_KEY = "hr.admin.dashboard.widgets.v1";
 const PREFERENCE_KEY = "admin.dashboard.widgets.v1";
 
-type WidgetId = "summary" | "trend" | "movement" | "filters";
+type WidgetId = "summary" | "trend" | "movement";
 type DashboardWidget = { id: WidgetId; visible: boolean };
 
 const WIDGET_META: Record<WidgetId, { title: string; desc: string }> = {
   summary: { title: "關鍵指標", desc: "期初、新進、離職與期末在職" },
   trend: { title: "在職趨勢", desc: "依月份顯示期末在職長條圖" },
   movement: { title: "月度異動明細", desc: "每月期初/新進/離職/期末表格" },
-  filters: { title: "目前篩選條件", desc: "快速檢視 Dashboard 查詢條件" },
 };
 
 const DEFAULT_WIDGETS: DashboardWidget[] = [
   { id: "summary", visible: true },
   { id: "trend", visible: true },
   { id: "movement", visible: true },
-  { id: "filters", visible: true },
 ];
 
 function normalizeWidgets(value: unknown): DashboardWidget[] {
   try {
     const parsed = value as DashboardWidget[];
     if (!Array.isArray(parsed)) return DEFAULT_WIDGETS;
-    const validIds = new Set<WidgetId>(["summary", "trend", "movement", "filters"]);
+    const validIds = new Set<WidgetId>(["summary", "trend", "movement"]);
     const normalized = parsed.filter(
       (item): item is DashboardWidget =>
         !!item && validIds.has(item.id) && typeof item.visible === "boolean",
@@ -146,13 +144,7 @@ export default function DashboardPage() {
   }, [load]);
 
   const max = Math.max(1, ...series.map((month) => Math.max(month.closing, month.opening)));
-  const deptName = depts.find((dept) => dept.id === deptId)?.name ?? "全部";
   const visibleWidgets = widgets.filter((widget) => widget.visible);
-  const activeFilterCount = [deptId, empType, jobGroup].filter(Boolean).length;
-  const closingDelta = useMemo(() => {
-    if (series.length < 2) return 0;
-    return series[series.length - 1].closing - series[0].opening;
-  }, [series]);
 
   function toggleWidget(id: WidgetId) {
     persistWidgets(widgets.map((item) => (item.id === id ? { ...item, visible: !item.visible } : item)));
@@ -175,15 +167,7 @@ export default function DashboardPage() {
     if (id === "summary") {
       return (
         <Card key={id}>
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-gray-900">關鍵指標</h2>
-              <p className="mt-1 text-sm text-gray-500">常用人力指標。</p>
-            </div>
-            <span className={`rounded-full px-3 py-1 text-xs font-medium ${closingDelta >= 0 ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
-              期末變化 {closingDelta >= 0 ? "+" : ""}{closingDelta}
-            </span>
-          </div>
+          <h2 className="mb-4 text-base font-semibold text-gray-900">關鍵指標</h2>
           {totals ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
@@ -208,8 +192,7 @@ export default function DashboardPage() {
     if (id === "trend") {
       return (
         <Card key={id}>
-          <h2 className="mb-1 text-base font-semibold text-gray-900">在職趨勢</h2>
-          <p className="mb-4 text-sm text-gray-500">期末在職依月份呈現，保留新進/離職提示。</p>
+          <h2 className="mb-4 text-base font-semibold text-gray-900">在職趨勢</h2>
           {series.length === 0 ? (
             <Empty>無資料</Empty>
           ) : (
@@ -234,61 +217,37 @@ export default function DashboardPage() {
       );
     }
 
-    if (id === "movement") {
-      return (
-        <Card key={id}>
-          <h2 className="mb-1 text-base font-semibold text-gray-900">月度異動明細</h2>
-          <p className="mb-4 text-sm text-gray-500">期初、新進、離職、期末四欄。</p>
-          {series.length === 0 ? (
-            <Empty>無資料</Empty>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 text-xs text-gray-500">
-                    <th className="py-2 pr-4">月份</th>
-                    <th className="py-2 pr-4">期初</th>
-                    <th className="py-2 pr-4">新進</th>
-                    <th className="py-2 pr-4">離職</th>
-                    <th className="py-2">期末</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {series.map((month) => (
-                    <tr key={month.month} className="border-b border-gray-50">
-                      <td className="py-2 pr-4 font-medium text-gray-800">{month.month}</td>
-                      <td className="py-2 pr-4">{month.opening}</td>
-                      <td className="py-2 pr-4 text-green-700">+{month.hires}</td>
-                      <td className="py-2 pr-4 text-red-700">−{month.exits}</td>
-                      <td className="py-2 font-medium">{month.closing}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      );
-    }
-
     return (
       <Card key={id}>
-        <h2 className="mb-1 text-base font-semibold text-gray-900">目前篩選條件</h2>
-        <p className="mb-4 text-sm text-gray-500">個人化儀表板會保留 widget 排版；查詢條件仍由上方控制。</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {[
-            ["月份區間", `${from} → ${to}`],
-            ["單位", deptName],
-            ["身分類別", empType || "全部"],
-            ["職務群組", jobGroup || "全部"],
-            ["啟用篩選", `${activeFilterCount} 個`],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-lg bg-slate-50 p-3">
-              <p className="text-xs text-slate-500">{label}</p>
-              <p className="mt-1 font-medium text-slate-900">{value}</p>
-            </div>
-          ))}
-        </div>
+        <h2 className="mb-4 text-base font-semibold text-gray-900">月度異動明細</h2>
+        {series.length === 0 ? (
+          <Empty>無資料</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-xs text-gray-500">
+                  <th className="py-2 pr-4">月份</th>
+                  <th className="py-2 pr-4">期初</th>
+                  <th className="py-2 pr-4">新進</th>
+                  <th className="py-2 pr-4">離職</th>
+                  <th className="py-2">期末</th>
+                </tr>
+              </thead>
+              <tbody>
+                {series.map((month) => (
+                  <tr key={month.month} className="border-b border-gray-50">
+                    <td className="py-2 pr-4 font-medium text-gray-800">{month.month}</td>
+                    <td className="py-2 pr-4">{month.opening}</td>
+                    <td className="py-2 pr-4 text-green-700">+{month.hires}</td>
+                    <td className="py-2 pr-4 text-red-700">−{month.exits}</td>
+                    <td className="py-2 font-medium">{month.closing}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
     );
   }
@@ -297,10 +256,7 @@ export default function DashboardPage() {
     <>
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-gray-900">查詢條件</h2>
-            <p className="mt-1 text-sm text-gray-500">期初、新進、離職、期末可依單位、身分類別與職務群組分析。</p>
-          </div>
+          <h2 className="text-base font-semibold text-gray-900">查詢條件</h2>
           <button
             type="button"
             onClick={() => setCustomizing((value) => !value)}

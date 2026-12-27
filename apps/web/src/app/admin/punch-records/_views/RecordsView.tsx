@@ -169,18 +169,6 @@ export function RecordsView({
     [records, deptName],
   );
 
-  const sourceSummary = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const record of records) totals.set(record.source ?? "unknown", (totals.get(record.source ?? "unknown") ?? 0) + 1);
-    return totals;
-  }, [records]);
-
-  const typeSummary = useMemo(() => {
-    const totals = new Map<PunchRecord["type"], number>();
-    for (const record of records) totals.set(record.type, (totals.get(record.type) ?? 0) + 1);
-    return totals;
-  }, [records]);
-
   async function onManual(e: FormEvent) {
     e.preventDefault();
     setMMsg(null);
@@ -307,10 +295,7 @@ export function RecordsView({
 
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-gray-900">打卡紀錄</h2>
-            <p className="mt-1 text-sm text-gray-500">資料類型、日期、單位、工號姓名、地點與打卡方式皆可查詢。</p>
-          </div>
+          <h2 className="text-base font-semibold text-gray-900">打卡紀錄</h2>
           <div className="flex flex-wrap items-center gap-2">
             {/* 批次補登改成「下載 Excel 範本 → 填完上傳」的面板，不再在頁面放大貼文字框。 */}
             <BatchImportButton kind="punches" label="批次補登" onDone={load} />
@@ -323,34 +308,6 @@ export function RecordsView({
               匯出 CSV
             </button>
             <div className="text-sm text-gray-500">共 {records.length} 筆</div>
-          </div>
-        </div>
-
-        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl bg-gray-50 p-3">
-            <p className="text-xs text-gray-500">上班/下班</p>
-            <p className="mt-1 text-lg font-semibold text-gray-900">
-              {(typeSummary.get("in") ?? 0) + (typeSummary.get("out") ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-xl bg-gray-50 p-3">
-            <p className="text-xs text-gray-500">休息/外出</p>
-            <p className="mt-1 text-lg font-semibold text-gray-900">
-              {(typeSummary.get("break_in") ?? 0) +
-                (typeSummary.get("break_out") ?? 0) +
-                (typeSummary.get("outing_in") ?? 0) +
-                (typeSummary.get("outing_out") ?? 0)}
-            </p>
-          </div>
-          <div className="rounded-xl bg-gray-50 p-3">
-            <p className="text-xs text-gray-500">補登</p>
-            <p className="mt-1 text-lg font-semibold text-gray-900">{sourceSummary.get("manual") ?? 0}</p>
-          </div>
-          <div className="rounded-xl bg-gray-50 p-3">
-            <p className="text-xs text-gray-500">有定位</p>
-            <p className="mt-1 text-lg font-semibold text-gray-900">
-              {records.filter((record) => record.lat != null && record.lng != null).length}
-            </p>
           </div>
         </div>
 

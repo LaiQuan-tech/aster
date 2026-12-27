@@ -143,6 +143,8 @@ export default function RecruitmentPage() {
     return reqs.filter((req) => !reqFilterStatus || req.status === reqFilterStatus);
   }, [reqFilterStatus, reqs]);
 
+  const pendingReqCount = reqs.filter((req) => req.status === "pending_approval").length;
+
   const filteredCandidates = useMemo(() => {
     return cands.filter((candidate) => !candidateFilterStatus || candidate.status === candidateFilterStatus);
   }, [candidateFilterStatus, cands]);
@@ -328,29 +330,6 @@ export default function RecruitmentPage() {
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
       {message && <p className="rounded-lg bg-green-50 px-4 py-2 text-sm text-green-700">{message}</p>}
 
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-medium text-gray-500">招募報表中心</h2>
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {[
-                { label: "職缺", value: reqs.length },
-                { label: "開放中", value: reqs.filter((item) => item.status === "open").length },
-                { label: "人才", value: cands.length },
-                { label: "面試", value: interviews.length },
-                { label: "待審", value: reqs.filter((item) => item.status === "pending_approval").length + offers.filter((item) => item.status === "draft").length },
-              ].map((item) => (
-                <div key={item.label} className="rounded-xl bg-gray-50 px-4 py-3">
-                  <p className="text-xs text-gray-500">{item.label}</p>
-                  <p className="mt-1 text-2xl font-bold text-gray-900">{item.value}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-          <PrimaryButton onClick={() => downloadRecruitmentReport(reqs, cands, interviews, offers)}>下載報表</PrimaryButton>
-        </div>
-      </Card>
-
       <CollapsibleCard title="新增職缺需求單">
         <form onSubmit={onCreateReq} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-6">
@@ -400,6 +379,10 @@ export default function RecruitmentPage() {
       </CollapsibleCard>
 
       <Card>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-medium text-gray-500">職缺列表 / 公告管理</h2>
+          <PrimaryButton onClick={() => downloadRecruitmentReport(reqs, cands, interviews, offers)}>下載報表</PrimaryButton>
+        </div>
         <div className="mb-4 flex flex-wrap items-end gap-3">
           <div>
             <label className={labelCls}>職缺狀態</label>
@@ -408,8 +391,12 @@ export default function RecruitmentPage() {
               {Object.entries(REQ_STATUS_LABEL).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
             </select>
           </div>
+          {pendingReqCount > 0 && reqFilterStatus !== "pending_approval" && (
+            <button type="button" onClick={() => setReqFilterStatus("pending_approval")} className="py-2 text-sm font-medium text-amber-700 underline">
+              待審核 {pendingReqCount} 件
+            </button>
+          )}
         </div>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">職缺列表 / 公告管理</h2>
         {loading ? (
           <Empty>載入中…</Empty>
         ) : filteredReqs.length === 0 ? (

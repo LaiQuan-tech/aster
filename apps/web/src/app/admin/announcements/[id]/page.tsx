@@ -218,6 +218,14 @@ export default function AnnouncementDetailPage() {
                     {" "}／ 在職 <span className="font-semibold text-gray-900">{activeCount}</span> 人
                   </>
                 )}
+                {consentRate && (
+                  <span className="ml-3">
+                    同意率（僅計同意變更）{" "}
+                    <span className="font-semibold text-gray-900">
+                      {consentRate.signed} / {consentRate.total}
+                    </span>
+                  </span>
+                )}
               </p>
               {selected.requires_signature && (
                 <button
@@ -232,31 +240,9 @@ export default function AnnouncementDetailPage() {
               )}
             </div>
 
-            <div className="mb-4 grid gap-4 md:grid-cols-3">
-              <div className="rounded-lg border border-gray-200 p-4">
-                <div className="text-xs text-gray-500">已簽</div>
-                <div className="mt-1 text-2xl font-semibold">{signed.length}</div>
-              </div>
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-                <div className="text-xs text-amber-800">尚未簽（在職）</div>
-                <div className="mt-1 text-2xl font-semibold text-amber-900">
-                  {pending.length}
-                </div>
-                <p className="mt-2 text-xs text-amber-800">
-                  一張紙本傳閱單傳完，沒人知道少了誰。這裡知道。離職同仁不列入。
-                </p>
-              </div>
-              <div className="rounded-lg border border-gray-200 p-4">
-                <div className="text-xs text-gray-500">同意率（僅計同意變更）</div>
-                <div className="mt-1 text-2xl font-semibold">
-                  {consentRate ? `${consentRate.signed} / ${consentRate.total}` : "—"}
-                </div>
-              </div>
-            </div>
-
             <div className="grid gap-6 md:grid-cols-2">
               <section>
-                <h3 className="mb-2 text-sm font-medium text-amber-900">尚未簽署</h3>
+                <h3 className="mb-2 text-sm font-medium text-amber-900">尚未簽署（{pending.length}）</h3>
                 {pending.length === 0 ? (
                   <Empty>全員皆已簽署。</Empty>
                 ) : (

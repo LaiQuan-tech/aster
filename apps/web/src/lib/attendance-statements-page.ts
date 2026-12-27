@@ -137,7 +137,6 @@ export function filterRoster(
 export interface StatusStats {
   total: number;
   byStatus: Record<SheetStatus, number>;
-  pendingApproval: number;
   hasError: number;
 }
 
@@ -152,7 +151,7 @@ export function statusStats(sheets: readonly SheetListItem[], dept: string): Sta
     byStatus[s.status] = (byStatus[s.status] ?? 0) + 1;
     if (s.anomalyCount.error > 0) hasError += 1;
   }
-  return { total, byStatus, pendingApproval: byStatus.manager_reviewed, hasError };
+  return { total, byStatus, hasError };
 }
 
 /** 依月表狀態可用的簽核動作（與原 /admin/attendance-sheets/[id] 相同；後端仍會再擋）。 */

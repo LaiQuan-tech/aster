@@ -141,19 +141,7 @@ export default function AttendanceSettlementPage() {
     });
   }, [dataType, dayType, rows, settlementStatus, settlementStatusFilter]);
 
-  const summary = useMemo(() => {
-    return filteredRows.reduce(
-      (total, row) => {
-        total.worked += row.worked_minutes;
-        total.late += row.late_minutes;
-        total.overtime += row.overtime_minutes;
-        total.night += row.night_minutes;
-        if (hasRealAnomaly(row.anomaly)) total.anomaly += 1;
-        return total;
-      },
-      { worked: 0, late: 0, overtime: 0, night: 0, anomaly: 0 },
-    );
-  }, [filteredRows]);
+  const anomalyCount = useMemo(() => filteredRows.filter((row) => hasRealAnomaly(row.anomaly)).length, [filteredRows]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -321,49 +309,26 @@ export default function AttendanceSettlementPage() {
               下載
             </button>
           </div>
-          <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">
-            設定摘要：薪資年月 {payrollMonth} / 資料類型 {dataTypeLabels[dataType]} / 結算狀態{" "}
-            {settlementStatusLabels[settlementStatus]} / 截止日 {to}
-            {transferredAt ? ` / 全數拋轉 ${transferredAt}` : ""}
-          </div>
           {message && <p className="text-sm text-green-600">{message}</p>}
           {error && <ErrorText>{error}</ErrorText>}
         </form>
       </Card>
 
       <Card>
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
-          <div className="rounded-xl bg-emerald-50 p-4">
-            <p className="text-xs text-emerald-600">結算狀態</p>
-            <p className="mt-1 text-xl font-semibold text-emerald-700">{settlementStatusLabels[settlementStatus]}</p>
-          </div>
-          <div className="rounded-xl bg-amber-50 p-4">
-            <p className="text-xs text-amber-600">結算筆數</p>
-            <p className="mt-1 text-xl font-semibold text-amber-700">{filteredRows.length}</p>
-          </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <p className="text-xs text-slate-500">工作時數</p>
-            <p className="mt-1 text-xl font-semibold text-slate-900">{minutes(summary.worked)}</p>
-          </div>
-          <div className="rounded-xl bg-red-50 p-4">
-            <p className="text-xs text-red-600">遲到</p>
-            <p className="mt-1 text-xl font-semibold text-red-700">{minutes(summary.late)}</p>
-          </div>
-          <div className="rounded-xl bg-blue-50 p-4">
-            <p className="text-xs text-blue-600">加班</p>
-            <p className="mt-1 text-xl font-semibold text-blue-700">{minutes(summary.overtime)}</p>
-          </div>
-          <div className="rounded-xl bg-indigo-50 p-4">
-            <p className="text-xs text-indigo-600">夜間</p>
-            <p className="mt-1 text-xl font-semibold text-indigo-700">{minutes(summary.night)}</p>
-          </div>
-          <div className="rounded-xl bg-orange-50 p-4">
-            <p className="text-xs text-orange-600">異常</p>
-            <p className="mt-1 text-xl font-semibold text-orange-700">{summary.anomaly}</p>
-          </div>
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="text-sm font-medium text-gray-500">結算結果</h2>
+          {settlementStatus !== "unsettled" && (
+            <span className="text-sm text-emerald-700">
+              {settlementStatusLabels[settlementStatus]}
+              {transferredAt ? ` ${transferredAt}` : ""}
+            </span>
+          )}
+          {anomalyCount > 0 && dataType !== "anomaly" && (
+            <button type="button" onClick={() => setDataType("anomaly")} className="text-sm font-medium text-orange-700 underline">
+              只看異常 {anomalyCount} 筆
+            </button>
+          )}
         </div>
-
-        <h2 className="mb-4 text-sm font-medium text-gray-500">結算結果</h2>
         {loading ? (
           <Empty>載入中…</Empty>
         ) : filteredRows.length === 0 ? (

@@ -113,7 +113,7 @@ describe("員工清單", () => {
 });
 
 describe("狀態磚與動作", () => {
-  it("計數只吃部門篩選；待核准＝經理已審；有 error 的張數", () => {
+  it("計數只吃部門篩選；有 error 的張數", () => {
     const list = [
       sheet("a", { status: "manager_reviewed", anomalyCount: { error: 1, warn: 0, info: 0 } }),
       sheet("b", { status: "locked" }),
@@ -123,9 +123,9 @@ describe("狀態磚與動作", () => {
     expect(all.total).toBe(3);
     expect(all.byStatus.locked).toBe(2);
     expect(all.byStatus.draft).toBe(0);
-    expect(all.pendingApproval).toBe(1);
+    expect(all.byStatus.manager_reviewed).toBe(1);
     expect(all.hasError).toBe(1);
-    expect(statusStats(list, "d2")).toMatchObject({ total: 1, pendingApproval: 0, hasError: 0 });
+    expect(statusStats(list, "d2")).toMatchObject({ total: 1, hasError: 0 });
   });
 
   it("依狀態可用的動作與原詳細頁相同", () => {
