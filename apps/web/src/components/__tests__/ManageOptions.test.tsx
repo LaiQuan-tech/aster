@@ -32,7 +32,7 @@ import { ManageOptionsButton, ManageOptionsSheet } from "@/components/ManageOpti
 installMiniDom();
 type View = Awaited<ReturnType<typeof mount>>;
 const click = async (view: View, name: string) => {
-  const button = view.all((n) => n.nodeName === "BUTTON").find((b) => String(b.textContent) === name || propsOf(b)["aria-label"] === name)!;
+  const button = view.all((n) => n.nodeName === "BUTTON").find((b) => b.textContent === name || (propsOf(b)["aria-label"] as unknown) === name)!;
   await act(async () => (propsOf(button).onClick as () => void)());
   await act(async () => {});
 };
