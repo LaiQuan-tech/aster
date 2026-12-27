@@ -39,13 +39,14 @@ import {
 import {
   approveDisbursement,
   getPendingDisbursementApprovals,
+  handlerSignText,
   humanizeDisbursementError,
   rejectDisbursement,
   DISBURSEMENT_STEP_KIND_LABELS,
   type PendingDisbursementApproval,
   payeeSimilarWarningText,
 } from "@/lib/disbursements-api";
-import { requestAmountsOf } from "@/lib/approval-view";
+import { advanceBelowThresholdText, requestAmountsOf } from "@/lib/approval-view";
 import { fmtMoney, relativeTime } from "@/lib/ess-format";
 import { describePeriodClosed } from "@/lib/period-closed";
 import { overtimeCapErrorText } from "@/lib/overtime-approval";
@@ -770,7 +771,18 @@ export default function ApprovalsPage() {
                     {amounts.advance !== null && (
                       <>
                         <dt className="text-gray-400">預支</dt>
-                        <dd>{fmtMoney(amounts.advance)}</dd>
+                        <dd>
+                          {fmtMoney(amounts.advance)}
+                          {advanceBelowThresholdText(row) && (
+                            <span className="block font-medium text-amber-700">{advanceBelowThresholdText(row)}</span>
+                          )}
+                        </dd>
+                      </>
+                    )}
+                    {row.company_paid_ticket && (
+                      <>
+                        <dt className="text-gray-400">代刷車票</dt>
+                        <dd className="break-words">{row.company_paid_ticket}</dd>
                       </>
                     )}
                     {remark && (
@@ -913,8 +925,8 @@ export default function ApprovalsPage() {
                           <dd className="break-words">{d.allocationLabel}</dd>
                         </>
                       )}
-                      <dt className="text-gray-400">建單</dt>
-                      <dd>{d.createdByName ?? "—"}</dd>
+                      <dt className="text-gray-400">{d.handlerSignedAt ? "承辦" : "建單"}</dt>
+                      <dd>{handlerSignText(d) ?? d.createdByName ?? "—"}</dd>
                     </dl>
                     {/* 2026-11-17：收款戶名／銀行／帳號末 4 碼＋帳戶來源＋名冊近期變更警示。 */}
                     <PayeeAccountInfo d={d} className="mt-2" />

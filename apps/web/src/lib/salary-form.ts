@@ -29,6 +29,9 @@ export interface SalaryStructureLike {
   pension_voluntary_rate?: unknown;
   pension_wage?: unknown;
   pension_new_system?: boolean | null;
+  labor_premium_override?: unknown;
+  health_premium_override?: unknown;
+  premium_override_reason?: string | null;
 }
 
 export type SalaryMethod = "monthly" | "by_attendance_days" | "hourly";
@@ -45,6 +48,10 @@ export interface SalaryFormState {
   pensionPct: string;
   pensionWage: string;
   pensionNewSystem: boolean;
+  /** 手填每月自付額（空白＝系統計算；0＝不扣）；有手填一定要寫原因。 */
+  laborPremium?: string;
+  healthPremium?: string;
+  premiumReason?: string;
 }
 
 export function salaryFormFromStructure(s: SalaryStructureLike): SalaryFormState {
@@ -63,7 +70,27 @@ export function salaryFormFromStructure(s: SalaryStructureLike): SalaryFormState
     pensionPct: rateNum !== null && Number.isFinite(rateNum) ? String(Math.round(rateNum * 10000) / 100) : "",
     pensionWage: s.pension_wage != null && Number.isFinite(pw) && pw > 0 ? String(pw) : "",
     pensionNewSystem: s.pension_new_system !== false,
+    laborPremium: formStr(s.labor_premium_override),
+    healthPremium: formStr(s.health_premium_override),
+    premiumReason: s.premium_override_reason ?? "",
   };
+}
+
+export interface PremiumFormValues {
+  labor: string;
+  health: string;
+  reason: string;
+}
+
+/** 手填勞健保自付額的檢查：只收 0 以上整數、有填就要寫原因。沒問題＝null。 */
+export function premiumOverrideError(v: PremiumFormValues): string | null {
+  for (const [name, raw] of [["勞保", v.labor], ["健保", v.health]] as const) {
+    if (raw.trim() === "") continue;
+    const n = Number(raw.trim());
+    if (!Number.isInteger(n) || n < 0) return `手填${name}自付額請填 0 以上的整數，不手填就留空`;
+  }
+  if ((v.labor.trim() !== "" || v.health.trim() !== "") && v.reason.trim() === "") return "手填勞健保金額時，請寫原因";
+  return null;
 }
 
 export interface SalaryPutBody {
@@ -77,6 +104,7 @@ export interface SalaryPutBody {
   pensionVoluntaryRate: number | null;
   pensionWage?: number | null;
   pensionNewSystem?: boolean;
+  premiumOverride?: { labor: number | null; health: number | null; reason: string | null };
   change?: { effectiveDate: string; reason: string | null; note: string | null };
 }
 
@@ -93,7 +121,7 @@ const num = (v: string): number | null => {
  */
 export function buildSalaryPutBody(
   form: SalaryFormState,
-  loaded: { wage: WageFormValues | null; pension: { wage: string; newSystem: boolean }; insured: { labor: string; health: string } },
+  loaded: { wage: WageFormValues | null; pension: { wage: string; newSystem: boolean }; insured: { labor: string; health: string }; premium?: PremiumFormValues },
   change?: { effectiveDate: string; reason: string | null; note: string | null },
 ): SalaryPutBody {
   const wageChanged = wageFieldsChanged(loaded.wage, {
@@ -107,6 +135,12 @@ export function buildSalaryPutBody(
   const pct = num(form.pensionPct);
   const pensionWage = form.pensionWage.trim();
   const pensionWageNum = num(pensionWage);
+  const premium = { labor: num(form.laborPremium ?? ""), health: num(form.healthPremium ?? ""), reason: (form.premiumReason ?? "").trim() };
+  const before = loaded.premium ?? { labor: "", health: "", reason: "" };
+  // 沒改就不送：migration 0221 未套用的環境存其他欄位才不會被擋。兩格都清空時原因一併清掉。
+  const cleared = premium.labor === null && premium.health === null;
+  const premiumChanged =
+    premium.labor !== num(before.labor) || premium.health !== num(before.health) || (!cleared && premium.reason !== before.reason.trim());
   return {
     ...(wageChanged
       ? {
@@ -122,6 +156,7 @@ export function buildSalaryPutBody(
     pensionVoluntaryRate: pct === null ? null : pct / 100,
     ...(pensionWage !== loaded.pension.wage ? { pensionWage: pensionWageNum === null ? null : Math.round(pensionWageNum) } : {}),
     ...(form.pensionNewSystem !== loaded.pension.newSystem ? { pensionNewSystem: form.pensionNewSystem } : {}),
+    ...(premiumChanged ? { premiumOverride: { labor: premium.labor, health: premium.health, reason: cleared ? null : premium.reason } } : {}),
     ...(change ? { change } : {}),
   };
 }
@@ -166,7 +201,8 @@ export function salaryFieldLayout(form: SalaryFormState, loaded?: SalaryFormStat
 
 /** 「進階」裡有幾項已填（> 0 就自動展開）。投保薪資填 0＝不在本公司投保，也算已填。 */
 export function advancedFilledCount(form: SalaryFormState): number {
-  return salaryFieldLayout(form).advanced.filter((f) => {
+  const premiums = [form.laborPremium, form.healthPremium].filter((v) => (v ?? "").trim() !== "").length;
+  return premiums + salaryFieldLayout(form).advanced.filter((f) => {
     if (f === "pensionNewSystem") return !form.pensionNewSystem;
     if (f === "laborGrade" || f === "healthGrade" || f === "pensionWage") return form[f].trim() !== "";
     return positive(form[f]);

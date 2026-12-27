@@ -59,11 +59,30 @@ describe("⚠️ 尾差——這條規則真正的內容", () => {
     expect(r.effectiveTotal).toBe(3_000_000)
   })
 
-  it("百分比合計不到 100% 也照樣補平——合計%由 UI 標示，不在這裡擋", () => {
+  it("百分比合計不到 100%：差額不塞進最後一期，記在 unallocatedResidue 給畫面警示（I-14）", () => {
     const r = computeInstallments([row(1, 50), row(2, 30)], 1_000_000)
     expect(r.percentageTotal).toBe(80)
-    expect(r.effectiveTotal).toBe(1_000_000)
-    expect(r.rows[1].residueApplied).toBe(200_000)
+    expect(r.effectiveTotal).toBe(800_000)
+    expect(r.rows[1]).toMatchObject({ residueApplied: 0, effectiveAmount: 300_000 })
+    expect(r.unallocatedResidue).toBe(200_000)
+  })
+
+  it("百分比合計超過 100%：最後一期不會被扣，差額是負的", () => {
+    const r = computeInstallments([row(1, 60), row(2, 50)], 1_000_000)
+    expect(r.rows.map((x) => x.effectiveAmount)).toEqual([600_000, 500_000])
+    expect(r.unallocatedResidue).toBe(-100_000)
+  })
+
+  it("33.33%×3 這種四捨五入的誤差（0.1% 以內）仍由末期吸收", () => {
+    const r = computeInstallments([row(1, 33.33), row(2, 33.33), row(3, 33.33)], 100_000)
+    expect(r.effectiveTotal).toBe(100_000)
+    expect(r.unallocatedResidue).toBe(0)
+  })
+
+  it("有一期整格空白（沒 %、沒指定金額）：剩下的都算那一期，不算差額", () => {
+    const r = computeInstallments([row(1, 30), row(2, null)], 100_000)
+    expect(r.rows[1].effectiveAmount).toBe(70_000)
+    expect(r.unallocatedResidue).toBe(0)
   })
 })
 

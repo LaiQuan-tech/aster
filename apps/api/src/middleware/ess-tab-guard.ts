@@ -88,6 +88,8 @@ const ROUTE_TABS: readonly RouteTabRule[] = [
   { path: "/expense-categories", tab: "expenses" },
   { path: "/expense-settlements", tab: "expenses" },
   { path: "/advances", tab: "expenses" },
+  // 承辦建放款草稿並簽收（2026-12-27 I-13）：員工端「費用報銷」底下的「代廠商請款」。
+  { path: "/my/disbursement-drafts", tab: "expenses" },
   // 「我的分潤」讀的是分潤資料，不是專案知識庫。
   // 員工自助健保眷屬（ESS「我的資料」）：只動自己的明細，結算逐月連動。
   { path: "/my/nhi-dependents", tab: "mydata" },

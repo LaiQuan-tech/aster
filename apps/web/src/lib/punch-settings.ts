@@ -1,4 +1,4 @@
-/** 打卡宣導／未打卡提醒設定的純函式（2026-12-24）。預設值與 API 相同：宣導預設開、未打卡提醒預設關。 */
+/** 打卡宣導／未打卡提醒設定的純函式（2026-12-24）。預設值與 API 相同：宣導與未打卡提醒都預設開（下班 18:00、推 LINE）。 */
 export interface PunchSettingsForm {
   noticeEnabled: boolean;
   noticeTitle: string;
@@ -45,12 +45,12 @@ export function punchSettingsFrom(features: unknown): PunchSettingsForm {
     noticeEnabled: notice.enabled !== false,
     noticeTitle: str(notice.title),
     noticeBody: str(notice.body),
-    remindersEnabled: reminders.enabled === true,
+    remindersEnabled: reminders.enabled === undefined || reminders.enabled === true,
     ...inReminderFrom(reminders),
-    outTime: str(reminders.outTime) || "20:00",
+    outTime: str(reminders.outTime) || "18:00",
     excludeEmpIds: strings(reminders.excludeEmpIds),
     remindByEmail: strings(reminders.channels).includes("email"),
-    remindByLine: strings(reminders.channels).includes("line"),
+    remindByLine: reminders.channels === undefined || strings(reminders.channels).includes("line"),
   };
 }
 

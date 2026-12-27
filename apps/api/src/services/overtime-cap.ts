@@ -151,3 +151,15 @@ export async function approvedOtMinutesInPeriod(
   const r = await otMinutesInPeriod(tenantId, employeeId, period, { statuses: ["approved"], excludeRequestId: opts.excludeRequestId })
   return r.approvedMinutes
 }
+
+/**
+ * 加班單真正由員工寫的事由（2026-12-27 I-12）：員工端表單會自動接「給付方式：加班費」「休息扣除：30 分鐘」（以「｜」分段），
+ * 那不是原因。拿掉這些自動段落後剩下的字；沒寫＝空字串。
+ */
+export function overtimeFreeReason(reason: string | null | undefined): string {
+  return (reason ?? "")
+    .split("｜")
+    .map((s) => s.trim())
+    .filter((s) => s && !/^(給付方式|休息扣除)：/.test(s))
+    .join("｜")
+}

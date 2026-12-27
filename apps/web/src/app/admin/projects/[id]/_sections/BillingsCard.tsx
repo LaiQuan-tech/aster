@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import { useInvoicedAck } from "@/components/InvoicedAckDialog";
+import { percentGapWarning } from "@/lib/billing-gap";
 import { billingScheduleVersion } from "@/lib/billing-version";
 import { estimatedStageAmount } from "@/lib/project-application-stage-amounts";
 import { Button, Card, PrimaryButton, ErrorText, inputCls } from "@/components/admin-ui";
@@ -235,6 +236,11 @@ export function BillingsCard({
     }
   }
 
+  // 百分比合計 ≠ 100%（或指定金額湊不齊）：直接警示差多少，不塞進最後一期（I-14）。
+  const gapWarning = schedule && draft.length > 0
+    ? percentGapWarning(schedule.summary.percentageTotal, schedule.summary.unallocatedResidue, (n) => n.toLocaleString())
+    : null;
+
   return (
     <Card>
       <div className="mb-3 flex flex-wrap items-center gap-3">
@@ -397,6 +403,11 @@ export function BillingsCard({
                     <tr className="border-b bg-gray-50/60 text-xs last:border-0">
                       <td colSpan={4} className="py-1.5 pl-8 pr-2">
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                          {saved.depositStatus === "partial" && (
+                            <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">
+                              部分入帳，還差 {fmtMoney((saved.effectiveAmount ?? 0) - (saved.receivedAmount ?? 0))}
+                            </span>
+                          )}
                           {/* 開票 */}
                           {/* 已開票＝號碼或日期任一有值（2026-11-18：有號無日期的舊資料也撤銷得了）；
                               未請款也可以先標記開票（先開票再請款在工程業會發生，後端只提醒不擋）。 */}
@@ -488,17 +499,9 @@ export function BillingsCard({
         </table>
       </StickyTableScroll>
 
-      {schedule && schedule.summary.percentageTotal !== 100 && draft.length > 0 && (
-        <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          百分比合計為 {schedule.summary.percentageTotal}%，不是 100%。
-          金額仍會補平到合約總額（差額落在最後一個未請款的期別），但期程本身可能還沒設定完。
-        </p>
-      )}
-      {schedule && schedule.summary.unallocatedResidue !== 0 && (
-        <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
-          有 {fmtMoney(schedule.summary.unallocatedResidue)} 元無法分配——
-          所有期別都已請款或已人工指定金額，沒有期別可以吸收差額。
-          請在上方申請單「付款階段」新增一期，或調整人工指定的金額。
+      {gapWarning && (
+        <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+          {gapWarning}請到上方申請單「付款階段」調整百分比、新增一期，或調整人工指定的金額。
         </p>
       )}
 
@@ -509,7 +512,7 @@ export function BillingsCard({
           </PrimaryButton>
         )}
         <span className="text-xs text-gray-400">
-          期別、項目說明、百分比與新增一期請在上方申請單「付款階段」修改。金額一律由系統算：末期自動吸收四捨五入的尾差，合計必然等於合約金額。
+          期別、項目說明、百分比與新增一期請在上方申請單「付款階段」修改。金額由系統算；百分比合計 100% 時，末期自動吸收四捨五入的尾差。
         </span>
       </div>
       <ErrorText>{error}</ErrorText>

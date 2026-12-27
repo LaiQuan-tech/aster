@@ -865,7 +865,7 @@ export default function EmployeeDetailPage() {
             <Toggle
               id="emp-wfh"
               label="允許在家上班打卡"
-              hint="員工端打卡卡片會出現「在家上班」勾選框。"
+              hint="預設開放：員工打卡時自己勾「在家上班」。關掉後這位員工就不能勾。"
               checked={form.wfhPunch}
               onChange={(checked) => set("wfhPunch", checked)}
             />

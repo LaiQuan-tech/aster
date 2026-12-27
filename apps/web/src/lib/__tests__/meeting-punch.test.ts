@@ -90,10 +90,10 @@ it("月表當天說明", () => {
 });
 
 it("打卡提醒設定", () => {
-  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: false, startTime: "09:00", intervalMinutes: "5", count: "3", outTime: "20:00" });
-  expect(punchSettingsFrom({ punchReminders: { inTimes: ["10:05"] } }).remindersEnabled).toBe(false);
+  expect(punchSettingsFrom(null)).toMatchObject({ noticeEnabled: true, remindersEnabled: true, remindByLine: true, startTime: "09:00", intervalMinutes: "5", count: "3", outTime: "18:00" });
+  expect(punchSettingsFrom({ punchReminders: { enabled: false } }).remindersEnabled).toBe(false);
   expect(punchSettingsFrom({ punchReminders: { enabled: true } }).remindersEnabled).toBe(true);
-  expect(punchSettingsFrom({ punchReminders: { enabled: true } })).toMatchObject({ remindByEmail: false, remindByLine: false });
+  expect(punchSettingsFrom({ punchReminders: { enabled: true, channels: [] } })).toMatchObject({ remindByEmail: false, remindByLine: false });
   expect(punchSettingsFrom({ punchReminders: { channels: ["line"] } })).toMatchObject({ remindByEmail: false, remindByLine: true });
   // 舊格式時間清單：開著的照原時間換算；沒開過又是舊預設 → 新預設；有新欄位就看新欄位。
   const legacy = { inTimes: ["11:00", "10:05"] };

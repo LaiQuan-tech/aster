@@ -9,6 +9,7 @@
  */
 import { DISBURSEMENT_STATUS_LABELS as SHARED_STATUS_LABELS } from "../../../../packages/rules/src/disbursement-status"
 import { apiFetch, apiDownload } from "./api-client"
+import { localDateKey } from "./ess-format"
 
 export { buildRemittanceText, copyText, formatBankLine, type RemittanceInfo } from "./remittance"
 
@@ -115,6 +116,9 @@ export interface Disbursement {
   voidReason: string | null
   paidByEmpId: string | null
   createdByEmpId?: string | null
+  /** 承辦簽收（I-13）：員工端建單時確認已收到貨／服務的人與時間；會計建的單沒有。 */
+  handlerName?: string | null
+  handlerSignedAt?: string | null
   createdAt: string
   updatedAt?: string
   /* ── M4 簽核（欄位尚未套用時後端一律回 null／0）── */
@@ -601,6 +605,13 @@ export const DISBURSEMENT_METHOD_LABELS: Record<DisbursementMethod, string> = {
   transfer: "轉帳",
   check: "支票",
   cash: "現金",
+}
+
+/** 「王小明（12/27 簽收）」；沒有承辦簽收 → null。 */
+export function handlerSignText(d: Pick<Disbursement, "handlerName" | "handlerSignedAt">): string | null {
+  if (!d.handlerSignedAt) return null
+  const [, month, day] = localDateKey(d.handlerSignedAt).split("-").map(Number)
+  return `${d.handlerName ?? "承辦"}（${month}/${day} 簽收）`
 }
 
 // ⚠️ 順序有意義：humanizeDisbursementError 用 msg.includes(code) 逐一比對，

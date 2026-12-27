@@ -24,7 +24,7 @@ const input =
   "min-h-11 w-full rounded-md border border-gray-300 px-3 py-2 text-base focus:border-gray-400 focus:outline-none";
 const label = "mb-1 block text-xs font-medium text-gray-500";
 
-const emptyDraft = { name: "", relationship: "", idNumber: "", enrolledFrom: "", enrolledTo: "" };
+const emptyDraft = { name: "", relationship: "", idNumber: "", enrolledFrom: "", enrolledTo: "", note: "" };
 
 export function MyNhiDependentsCard() {
   const [view, setView] = useState<MyNhiDependentsView | null>(null);
@@ -35,6 +35,8 @@ export function MyNhiDependentsCard() {
   const [busy, setBusy] = useState(false);
   const [retireId, setRetireId] = useState<string | null>(null);
   const [retireDate, setRetireDate] = useState("");
+  const [noteId, setNoteId] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState("");
 
   useEffect(() => {
     getMyNhiDependents()
@@ -87,6 +89,18 @@ export function MyNhiDependentsCard() {
     }
   }
 
+  async function onSaveNote(id: string) {
+    setBusy(true);
+    try {
+      applyResult(await patchMyNhiDependent(id, { note: noteText.trim() || null }), "已儲存備註");
+      setNoteId(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, "儲存備註失敗"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onDelete(id: string, name: string) {
     if (!window.confirm(`確定刪除眷屬「${name}」？刪除後薪資結算不再計入這一口；只是退保的話，建議改用「退保」保留紀錄。`)) return;
     setBusy(true);
@@ -128,6 +142,19 @@ export function MyNhiDependentsCard() {
                     <span className="ml-2 text-xs text-gray-400">{myNhiEnrollmentLabel(d)}</span>
                   </span>
                   <span className="flex gap-2">
+                    {view.noteAvailable && (
+                      <button
+                        type="button"
+                        className="min-h-11 px-2 text-sm font-medium text-gray-600"
+                        aria-expanded={noteId === d.id}
+                        onClick={() => {
+                          setNoteId(noteId === d.id ? null : d.id);
+                          setNoteText(d.note ?? "");
+                        }}
+                      >
+                        備註
+                      </button>
+                    )}
                     {!d.enrolled_to && (
                       <button
                         type="button"
@@ -151,6 +178,26 @@ export function MyNhiDependentsCard() {
                     </button>
                   </span>
                 </div>
+                {d.note && noteId !== d.id && <p className="mt-1 whitespace-pre-wrap break-words text-gray-600">備註：{d.note}</p>}
+                {noteId === d.id && (
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="flex-1">
+                      <label className={label} htmlFor={`note-${d.id}`}>
+                        備註
+                      </label>
+                      <input
+                        id={`note-${d.id}`}
+                        className={input}
+                        maxLength={200}
+                        value={noteText}
+                        onChange={(e) => setNoteText(e.target.value)}
+                      />
+                    </div>
+                    <Button loading={busy} onClick={() => void onSaveNote(d.id)}>
+                      儲存備註
+                    </Button>
+                  </div>
+                )}
                 {retireId === d.id && (
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
                     <div className="flex-1">
@@ -236,6 +283,21 @@ export function MyNhiDependentsCard() {
                   />
                 </div>
               </div>
+              {view.noteAvailable && (
+                <div>
+                  <label className={label} htmlFor="nhi-note">
+                    備註（選填）
+                  </label>
+                  <input
+                    id="nhi-note"
+                    className={input}
+                    maxLength={200}
+                    placeholder="例如：領有身心障礙證明、已在別家公司加保"
+                    value={draft.note}
+                    onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                  />
+                </div>
+              )}
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Button type="submit" loading={busy} block>
                   新增眷屬

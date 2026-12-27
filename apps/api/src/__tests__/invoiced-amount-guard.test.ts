@@ -250,10 +250,10 @@ describe("整批改期程", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200)
   })
 
-  it("改百分比讓已開票第 2 期吸收尾差：帶 ack 才放行", async () => {
+  it("改百分比讓已開票第 2 期金額變動：帶 ack 才放行", async () => {
     invoiceB2()
     const res = await request(app).put(`/projects/${PROJECT}/billings`).set("Authorization", `Bearer ${T.accountant}`)
-      .send({ installments: [item(billing(B1), { percentage: 40 }), item(billing(B2))], ...ackOf([{ billingId: B2, after: 120000 }]) })
+      .send({ installments: [item(billing(B1), { percentage: 40 }), item(billing(B2), { percentage: 60 })], ...ackOf([{ billingId: B2, after: 120000 }]) })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(billing(B2).note).toContain("已開票期別金額由 100,000 變 120,000：業主同意折讓")
   })

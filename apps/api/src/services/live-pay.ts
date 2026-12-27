@@ -1,4 +1,5 @@
-import { computePayslip, type AttendanceDay, type PayrollMethod, type PayslipBreakdown } from "@hr/rules"
+import { type AttendanceDay, type PayrollMethod, type PayslipBreakdown } from "@hr/rules"
+import { computePayslip } from "./premium-override.js"
 import { monthRangeKeys } from "../lib/tz.js"
 import { logger } from "../lib/logger.js"
 import { supabaseAdmin } from "../lib/supabase.js"

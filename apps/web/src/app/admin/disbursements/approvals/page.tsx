@@ -14,6 +14,7 @@ import { stepCandidatesLine } from "@/lib/approval-view";
 import {
   approveDisbursement,
   getPendingDisbursementApprovals,
+  handlerSignText,
   humanizeDisbursementError,
   rejectDisbursement,
   DISBURSEMENT_STEP_KIND_LABELS,
@@ -201,6 +202,7 @@ export default function DisbursementApprovalsPage() {
                     <dt className="text-xs text-gray-400">建單／送簽</dt>
                     <dd>
                       {d.createdByName ?? "—"} · {fmtWhen(d.submittedAt)}
+                      {handlerSignText(d) && <span className="block text-xs text-green-700">承辦簽收：{handlerSignText(d)}</span>}
                     </dd>
                   </div>
                 </dl>

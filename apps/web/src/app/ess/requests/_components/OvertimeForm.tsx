@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * 加班：日期 ＋ 起訖時間 ＋ 給付（加班費｜補休）＋ 事由（選填）。2026-10-12 業主決定拿掉「休息扣除」欄位，
+ * 加班：日期 ＋ 起訖時間 ＋ 給付（加班費｜補休）＋ 事由（選填；本月累計會超過月上限時必填）。2026-10-12 業主決定拿掉「休息扣除」欄位，
  * 時數＝起訖差（結束不晚於開始視為跨日）。body：`hours`、`payout`、reason 後綴「給付方式：X」。
  */
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Field, Input, Segmented } from "@/components/ess-ui";
 import { fmtHours } from "@/lib/ess-format";
-import { PAYOUT_LABEL, buildCreateBody, describeBody, isBuildError, overtimeHours } from "@/lib/request-forms";
+import { getMyOvertimeCap, overtimeReasonRequired, type OvertimeCap } from "@/lib/overtime-api";
+import { PAYOUT_LABEL, REQUEST_ERROR_MESSAGES, buildCreateBody, describeBody, isBuildError, overtimeHours } from "@/lib/request-forms";
 import { AttachmentField, ReasonField, SubmitBar, SummaryLine, validateFiles, type FormCommonProps } from "./form-shared";
 
 type Payout = "pay" | "comp_time";
@@ -31,6 +32,21 @@ export function OvertimeForm({ initialDate, submitting, submitError, onSubmit }:
   const [localError, setLocalError] = useState<string | null>(null);
 
   const hours = overtimeHours(startTime, endTime, 0);
+  // 月加班累計：這張送出後會超過上限（預設 40 小時）→ 事由改必填（不擋單、不鎖打卡）。抓不到就由 API 把關。
+  const period = date.slice(0, 7);
+  const [cap, setCap] = useState<OvertimeCap | null>(null);
+  useEffect(() => {
+    if (!/^\d{4}-\d{2}$/.test(period)) return;
+    let active = true;
+    getMyOvertimeCap(period).then(
+      (data) => active && setCap(data),
+      () => active && setCap(null),
+    );
+    return () => {
+      active = false;
+    };
+  }, [period]);
+  const reasonRequired = overtimeReasonRequired(cap, hours);
   const clear = () => setLocalError(null);
 
   async function handleSubmit(event: FormEvent) {
@@ -38,6 +54,7 @@ export function OvertimeForm({ initialDate, submitting, submitError, onSubmit }:
     setLocalError(null);
     const fileError = validateFiles(files);
     if (fileError) return setLocalError(fileError);
+    if (reasonRequired && !reason.trim()) return setLocalError(REQUEST_ERROR_MESSAGES.overtime_cap_reason_required);
     const body = buildCreateBody("ot", {
       date,
       startTime,
@@ -121,7 +138,17 @@ export function OvertimeForm({ initialDate, submitting, submitError, onSubmit }:
         )}
       </div>
 
-      <ReasonField value={reason} onChange={setReason} placeholder="選填，例如：趕結案、支援活動" />
+      <ReasonField
+        value={reason}
+        onChange={(next) => {
+          setReason(next);
+          clear();
+        }}
+        required={reasonRequired}
+        label={reasonRequired && cap ? `超過 ${fmtHours(cap.capMinutes / 60)} 的原因` : "事由"}
+        placeholder={reasonRequired ? "必填，例如：趕送審、支援工地" : "選填，例如：趕結案、支援活動"}
+        hint={reasonRequired ? "仍可送出與打卡，只需要說明原因" : undefined}
+      />
 
       <AttachmentField
         files={files}

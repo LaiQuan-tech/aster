@@ -11,8 +11,10 @@
  * 用途：申請單存檔前，分潤合計要跟「後端會算出的金額」比，不能跟畫面上的金額比——畫面金額與 % 合計不等於
  * 合約總額時，差額會被加到最後一期，前後端不一致就會「期別存了、分潤卻被後端擋掉」。
  *
- * ⚠️ vitest 沒設 `@/` 別名：本檔不 import 任何模組。
+ * ⚠️ vitest 沒設 `@/` 別名：只用相對路徑 import。
  */
+
+import { percentGap } from "./billing-gap";
 
 export interface PredictScheduleRow {
   installmentNo: number;
@@ -49,7 +51,8 @@ export function predictScheduleAmounts(rows: readonly PredictScheduleRow[], cont
         preliminary += c;
       }
     }
-    const residue = round(total - preliminary);
+    // 百分比合計不是 100% 的差額不補（同後端 percentGap）。
+    const residue = round(total - preliminary) - (installments.length > 0 ? percentGap(installments, total) : 0);
     if (residue !== 0) {
       for (let i = installments.length - 1; i >= 0; i--) {
         const r = installments[i];

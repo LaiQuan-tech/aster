@@ -12,7 +12,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { insertSalaryAdjustments, type SalaryAdjustmentInput } from "../services/imports/writers.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { writeAuditLog } from "../services/audit.js"
-import { isMissingColumnError } from "../lib/schema-compat.js"
+import { columnsExist, isMissingColumnError } from "../lib/schema-compat.js"
 import {
   NHI_DEPENDENTS_OVERRIDE_MAX,
   NHI_DEPENDENTS_OVERRIDE_MIN,
@@ -148,6 +148,7 @@ const nhiDependentCreate = z.object({
   insured: z.boolean().optional(),
   enrolledFrom: nhiDate,
   enrolledTo: nhiDate,
+  note: z.string().trim().max(200).nullish(),
 })
 const nhiDependentUpdate = z.object({
   name: z.string().trim().min(1).optional(),
@@ -156,6 +157,7 @@ const nhiDependentUpdate = z.object({
   insured: z.boolean().optional(),
   enrolledFrom: nhiDate,
   enrolledTo: nhiDate,
+  note: z.string().trim().max(200).nullish(),
 })
 const nhiDependentSelfCreate = nhiDependentCreate.omit({ employeeId: true })
 
@@ -168,11 +170,18 @@ type NhiDependentRow = Record<string, unknown> & {
 }
 
 const NHI_DEP_BASE_COLS = "id, tenant_id, employee_id, name, relationship, id_number, insured, created_at"
-const nhiDepCols = (withDates: boolean) =>
-  withDates ? `${NHI_DEP_BASE_COLS}, enrolled_from, enrolled_to` : NHI_DEP_BASE_COLS
+/** 眷屬備註欄（migration 0221）。 */
+const nhiDependentsHaveNote = () => columnsExist("nhi_dependents", "note")
+const nhiDepCols = async (withDates: boolean) =>
+  [NHI_DEP_BASE_COLS, withDates ? "enrolled_from, enrolled_to" : null, (await nhiDependentsHaveNote()) ? "note" : null].filter(Boolean).join(", ")
+const NHI_NOTE_UNAVAILABLE = {
+  status: 503,
+  body: { error: "nhi_note_unavailable", message: "眷屬備註欄位尚未套用（migration 0221），請先套用後再填備註" },
+}
 const withNullDates = (row: NhiDependentRow): NhiDependentRow => ({
   enrolled_from: null,
   enrolled_to: null,
+  note: null,
   ...row,
 })
 
@@ -204,7 +213,7 @@ async function nhiDependentView(tenantId: string, employeeId: string) {
   ])
   const { data } = await supabaseAdmin
     .from("nhi_dependents")
-    .select(nhiDepCols(withDates))
+    .select(await nhiDepCols(withDates))
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
     .order("created_at", { ascending: false })
@@ -221,6 +230,7 @@ async function nhiDependentView(tenantId: string, employeeId: string) {
     effective,
     billable: Math.min(effective, 3),
     enrollmentDatesAvailable: withDates,
+    noteAvailable: await nhiDependentsHaveNote(),
     impacts,
   }
 }
@@ -241,6 +251,8 @@ async function createNhiDependent(
       body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
     }
   }
+  const withNote = await nhiDependentsHaveNote()
+  if (d.note && !withNote) return NHI_NOTE_UNAVAILABLE
   const row: Record<string, unknown> = {
     tenant_id: tenantId,
     employee_id: employeeId,
@@ -248,6 +260,7 @@ async function createNhiDependent(
     relationship: d.relationship ?? null,
     id_number: d.idNumber ?? null,
     insured: d.insured ?? true,
+    ...(withNote ? { note: d.note || null } : {}),
   }
   if (withDates) {
     row.enrolled_from = d.enrolledFrom ?? null
@@ -274,7 +287,8 @@ async function patchNhiDependent(
       body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
     }
   }
-  let beforeQ = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
+  if (d.note !== undefined && !(await nhiDependentsHaveNote())) return NHI_NOTE_UNAVAILABLE
+  let beforeQ = supabaseAdmin.from("nhi_dependents").select(await nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
   if (employeeId) beforeQ = beforeQ.eq("employee_id", employeeId)
   const { data: before, error: beforeErr } = await beforeQ.maybeSingle()
   if (beforeErr) throw new Error(`PATCH nhi-dependents (read): ${beforeErr.message}`)
@@ -291,6 +305,7 @@ async function patchNhiDependent(
   if (d.insured !== undefined) patch.insured = d.insured
   if (withDates && d.enrolledFrom !== undefined) patch.enrolled_from = d.enrolledFrom
   if (withDates && d.enrolledTo !== undefined) patch.enrolled_to = d.enrolledTo
+  if (d.note !== undefined) patch.note = d.note || null
   if (Object.keys(patch).length === 0) return { status: 400, body: { error: "no_fields_to_update" } }
   const { data, error } = await supabaseAdmin
     .from("nhi_dependents")
@@ -313,7 +328,7 @@ async function deleteNhiDependent(
   context: string,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const withDates = await nhiDependentsHaveEnrollmentDates()
-  let beforeQ = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
+  let beforeQ = supabaseAdmin.from("nhi_dependents").select(await nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
   if (employeeId) beforeQ = beforeQ.eq("employee_id", employeeId)
   const { data: before, error: beforeErr } = await beforeQ.maybeSingle()
   if (beforeErr) throw new Error(`DELETE nhi-dependents (read): ${beforeErr.message}`)
@@ -337,13 +352,13 @@ payrollTaxRouter.get("/nhi-dependents", requireAuth, requireTenant, requireHrAdm
   const tenantId = res.locals.tenantId as string
   try {
     const withDates = await nhiDependentsHaveEnrollmentDates()
-    let q = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId)
+    let q = supabaseAdmin.from("nhi_dependents").select(await nhiDepCols(withDates)).eq("tenant_id", tenantId)
     const employeeId = req.query.employeeId
     if (typeof employeeId === "string" && employeeId.length > 0) q = q.eq("employee_id", employeeId)
     const { data, error } = await q.order("created_at", { ascending: false })
     if (error) return next(new Error(`GET /nhi-dependents: ${error.message}`))
     const rows = ((data ?? []) as unknown as unknown as NhiDependentRow[]).map(withNullDates)
-    res.status(200).json({ "nhi-dependents": rows, enrollmentDatesAvailable: withDates })
+    res.status(200).json({ "nhi-dependents": rows, enrollmentDatesAvailable: withDates, noteAvailable: await nhiDependentsHaveNote() })
   } catch (err) {
     next(err)
   }

@@ -17,7 +17,7 @@ export * from "./punch-reminder-settings.js"
  * 上班：第一次時間＋間隔＋次數（預設 09:00 起每 5 分鐘、共 3 次），到當下還沒打卡的人才發，打了卡就停。
  *   有排班／個人預設班別、而且比設定時間晚上班的人，從他的上班時間起算；沒班別（彈性、公司預設）的人一律用設定時間——
  *   總覽在彈性上班的「最晚上班時間」之前給的是「尚未上班」，所以上班提醒把「尚未上班」也當成還沒打卡。
- * 下班：20:00 一次（後台可調）。
+ * 下班：18:00 一次（後台可調）；班別較晚下班的人從他的下班時間起算。
  *
  * 誰要提醒沿用後台「打卡總覽」的當日狀態（services/punch-overview.ts）：工作日、在職、沒有請假（含半天）／出差／公出／
  *   在家上班單、不是假日或颱風假；兼職不排班者是「未排班」，不會出現。上班提醒另外略過今天已送出、還在簽核中的
@@ -29,7 +29,7 @@ export * from "./punch-reminder-settings.js"
  * 站內通知一人一天只留一則（第一次建立）；之後每一次只另外推 LINE／Email，結果寫回同一則的 payload.delivery。
  * 這裡自己投遞、不放進 pending 佇列：不會被其他待送通知擠到下一輪，兩個觸發同時跑也不會重複寄。
  *
- * 預設關閉：管理員在「模組設定」打開（features.punchReminders.enabled === true）才會發，沒設定過的租戶一則都不發。
+ * 預設開啟（2026-12-27）：沒設定過的租戶也會發；管理員可在「模組設定」關掉（enabled:false）。
  */
 
 /** 這天的狀態要不要提醒（只看狀態，不看時間到了沒）。純函式。 */
@@ -79,13 +79,19 @@ async function pendingToday(tenantId: string, date: DateKey, tz: string): Promis
   return out
 }
 
-/** 有沒有任何人可能輪到上班提醒：先用設定時間與公司所有班別的上班時間粗篩，免得每 5 分鐘都算一次全公司出勤。 */
-async function anyoneDue(tenantId: string, settings: PunchReminderSettings, minutes: number): Promise<boolean> {
-  if (dueInAttempt(settings, null, minutes) !== null) return true
-  if (minutes < minutesOf(settings.startTime)) return false
-  const { data, error } = await supabaseAdmin.from("shifts").select("start_time").eq("tenant_id", tenantId)
+/** 有沒有任何人可能輪到上班／下班提醒：先用設定時間與公司所有班別粗篩，免得每 5 分鐘都算一次全公司出勤。 */
+async function anyoneDue(tenantId: string, settings: PunchReminderSettings, minutes: number): Promise<{ in: boolean; out: boolean }> {
+  const due = { in: dueInAttempt(settings, null, minutes) !== null, out: outDue(settings, minutes) }
+  const maybeIn = !due.in && minutes >= minutesOf(settings.startTime)
+  const maybeOut = !due.out && minutes >= minutesOf(settings.outTime)
+  if (!maybeIn && !maybeOut) return due
+  const { data, error } = await supabaseAdmin.from("shifts").select("start_time, end_time").eq("tenant_id", tenantId)
   if (error) throw new Error(`punch-reminders (shifts): ${error.message}`)
-  return ((data ?? []) as Array<{ start_time: string }>).some((s) => dueInAttempt(settings, s.start_time.slice(0, 5), minutes) !== null)
+  const shifts = (data ?? []) as Array<{ start_time: string; end_time?: string | null }>
+  return {
+    in: due.in || (maybeIn && shifts.some((s) => dueInAttempt(settings, s.start_time.slice(0, 5), minutes) !== null)),
+    out: due.out || (maybeOut && shifts.some((s) => !!s.end_time && outDue(settings, minutes, s.end_time.slice(0, 5)))),
+  }
 }
 
 const IN_TITLE = "今天還沒有上班打卡"
@@ -176,8 +182,7 @@ export async function runPunchReminders(tenantId: string, opts: { now?: Date; dr
   const settings = resolvePunchReminders(data?.features)
   if (!settings.enabled) return { date, slots: [], sent: 0 }
   // 沒到點就到此為止：每 5 分鐘觸發一次，絕大多數不必算出勤。
-  const checkOut = outDue(settings, minutesOfDay)
-  const checkIn = await anyoneDue(tenantId, settings, minutesOfDay)
+  const { in: checkIn, out: checkOut } = await anyoneDue(tenantId, settings, minutesOfDay)
   if (!checkIn && !checkOut) return { date, slots: [], sent: 0 }
 
   const [overview, pending, active] = await Promise.all([
@@ -205,7 +210,7 @@ export async function runPunchReminders(tenantId: string, opts: { now?: Date; dr
     if (attempt && !pending.has(`${e.id}|in`) && needsReminder(day, "in", nowHm)) {
       add({ slot: `in${attempt}`, type: "in", lineText: inLineText(attempt, settings.offsets.length, hh) }, e.id)
     }
-    if (checkOut && !pending.has(`${e.id}|out`) && needsReminder(day, "out", nowHm)) add({ slot: "out1", type: "out" }, e.id)
+    if (checkOut && outDue(settings, minutesOfDay, day.shift.crossesMidnight ? null : day.shift.end) && !pending.has(`${e.id}|out`) && needsReminder(day, "out", nowHm)) add({ slot: "out1", type: "out" }, e.id)
   }
 
   const { startIso } = dayWindowUtc(date, tz)

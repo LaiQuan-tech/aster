@@ -61,7 +61,7 @@ const punchSchema = z.object({
   // 2026-10-11 遲到理由：當天第一張上班卡遲到時必填（trim 後 1–500 字，見下方 POST /punch）。
   // 沒遲到時帶了也不理會。
   lateReason: z.string().max(5000).optional(),
-  // 2026-10-13 在家上班打卡：只有 employees.features.wfhPunch 開通的員工能帶 true（否則 400
+  // 在家上班打卡：2026-12-27 起預設開放自主申報，employees.features.wfhPunch 被後台明確關掉的員工才不能帶 true（400
   // wfh_punch_not_enabled）；寫進 punch_records.wfh，月表該日標「在家工作」，工時照打卡算。
   wfh: z.boolean().optional(),
   // 2026-10-17 晚餐勾選：打「下班卡」時勾的「今天有用公司晚餐」（ESS 只在當天有延長工時才顯示勾選框，預設不勾）。

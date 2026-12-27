@@ -240,7 +240,7 @@ function noticeBody(d: DisbursementRow, step: number, totalSteps: number, stepKi
   const stepText = totalSteps > 1 ? `（第 ${step} 關，共 ${totalSteps} 關）` : ""
   const kindText =
     stepKind === "accountant"
-      ? "本關為會計覆核，任一位會計簽核即可。"
+      ? "本關為會計覆核，任一位列名的會計（或代理的 HR）簽核即可。"
       : stepKind === BOSS_STEP_KIND
         ? "本關為老闆簽核，任一位平台管理員（老闆）簽核即可。"
         : ""
@@ -425,6 +425,10 @@ export async function submitDisbursement(
   const excludeEmpIds = uniq([actor.empId, ...(current.edited_by_emp_ids ?? [])]).filter((v) => v !== chainOwner)
   const chain = pickDisbursementChain({ ...candidates, excludeEmpIds })
   if (!chain.ok) {
+    if (chain.error === "no_accounting_reviewer") {
+      const message = "會計關沒有人可以覆核（唯一的會計就是建單人或送簽人，也沒有其他在職 HR 可代理）；請改由承辦建單，或先設定另一位會計／HR"
+      throw new DisbursementError(409, chain.error, { message, hint: message })
+    }
     throw new DisbursementError(409, chain.error, {
       hint: "找不到可以簽核這張單的人（需要非建單人／送簽人、在職的老闆、平台管理員或 HR），請聯絡管理員設定簽核人。",
     })

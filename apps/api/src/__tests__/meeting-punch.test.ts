@@ -314,9 +314,9 @@ describe("7. 未打卡提醒", () => {
     remind()
   })
 
-  it("預設關閉：沒設定過、只存了別的欄位、明確關閉 → 一則都不發", async () => {
+  it("明確關閉、或開關是壞值 → 一則都不發", async () => {
     setNow("2026-10-12", "10:05")
-    for (const features of [{}, { punchReminders: {} }, { punchReminders: { inTimes: ["10:05"], outTime: "20:00" } }, { punchReminders: { enabled: "true" } }, { punchReminders: { enabled: false } }]) {
+    for (const features of [{ punchReminders: { enabled: "true" } }, { punchReminders: { enabled: false } }]) {
       rows("tenants")[0]!.features = features
       const res = await cron("Bearer fake-cron")
       expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -373,7 +373,22 @@ describe("7. 未打卡提醒", () => {
     expect((await cron("Bearer fake-cron")).body.sent).toBe(0)
   })
 
-  it("下班 20:00：上班中沒打下班卡的提醒，已打的不提醒", async () => {
+  it("沒設定過 → 預設開啟，下班 18:00 提醒（I-15）", async () => {
+    rows("tenants")[0]!.features = {}
+    for (const id of [EMP, MGR, HR]) punch(id, "in", "2026-10-12", "09:00")
+    punch(MGR, "out", "2026-10-12", "17:50")
+    punch(HR, "out", "2026-10-12", "17:55")
+    setNow("2026-10-12", "17:58")
+    expect((await cron("Bearer fake-cron")).body.sent).toBe(0)
+    setNow("2026-10-12", "18:03")
+    const res = await cron("Bearer fake-cron")
+    expect(res.body.sent, JSON.stringify(res.body)).toBe(1)
+    expect(reminded()).toEqual([EMP])
+    expect(rows("notifications")[0]!.payload).toMatchObject({ punchType: "out" })
+  })
+
+  it("後台把下班提醒改成 20:00：上班中沒打下班卡的提醒，已打的不提醒", async () => {
+    remind({ outTime: "20:00" })
     for (const id of [EMP, MGR, HR]) punch(id, "in", "2026-10-12", "09:00")
     punch(MGR, "out", "2026-10-12", "18:00")
     punch(HR, "out", "2026-10-12", "18:05")
@@ -395,8 +410,9 @@ describe("7. 未打卡提醒", () => {
     expect(rows("punch_reminder_log")).toHaveLength(0)
   })
 
-  it("預設只發站內（環境變數預設通道也不套）；勾了 Email／LINE 才另外發", async () => {
+  it("通道都沒勾 → 只發站內（環境變數預設通道也不套）；勾了 Email／LINE 才另外發", async () => {
     process.env.NOTIFICATION_DEFAULT_CHANNELS = "email,line"
+    remind({ channels: [] })
     setNow("2026-10-12", "10:05")
     await cron("Bearer fake-cron")
     const inApp = rows("notifications")[0]!
@@ -425,7 +441,11 @@ describe("7. 未打卡提醒", () => {
     expect(dueInAttempt(on, null, 10 * 60 + 19)).toBe(1)
     expect(dueInAttempt(on, null, 10 * 60 + 20)).toBeNull()
     expect(dueInAttempt(on, null, 11 * 60)).toBe(2)
-    expect([outDue(on, 20 * 60 + 44), outDue(on, 20 * 60 + 45), outDue(DEFAULT_PUNCH_REMINDERS, 20 * 60)]).toEqual([true, false, false])
+    expect(DEFAULT_PUNCH_REMINDERS).toMatchObject({ enabled: true, outTime: "18:00", channels: ["line"] })
+    expect([18 * 60 - 1, 18 * 60, 18 * 60 + 44, 18 * 60 + 45].map((m) => outDue(on, m))).toEqual([false, true, true, false])
+    // 班別 18:30 下班的人：六點不吵、六點半才提醒；班別 17:00 下班的人照 18:00。
+    expect([outDue(on, 18 * 60, "18:30"), outDue(on, 18 * 60 + 30, "18:30"), outDue(on, 18 * 60, "17:00")]).toEqual([false, true, true])
+    expect(outDue(resolvePunchReminders({ punchReminders: { enabled: false } }), 18 * 60)).toBe(false)
     const ok = { punchReminders: { inTimes: ["10:05"], outTime: "20:00" }, punchNotice: { enabled: true, title: "", body: "x" } }
     expect(tenantSettingsSchema.safeParse({ features: ok }).success).toBe(true)
     expect(tenantSettingsSchema.safeParse({ features: { punchReminders: { inTimes: ["9:5"] } } }).success).toBe(false)

@@ -152,6 +152,7 @@ function ExpenseDetail({ item, sources, onDone }: { item: QueueItem; sources: De
 
   const hints = [
     ...(sources.review?.issues.attendanceMismatch ?? []).filter((r) => r.claimId === claim.id).map((r) => r.hint),
+    ...(sources.review?.issues.companyPaidTicket ?? []).filter((r) => r.claimId === claim.id).map((r) => `這趟公司已代刷車票（${r.ticket}），請確認這筆不是同一張票`),
     ...(sources.review?.issues.tripNotApproved ?? []).filter((r) => r.claimId === claim.id).map((r) => r.hint),
   ];
 

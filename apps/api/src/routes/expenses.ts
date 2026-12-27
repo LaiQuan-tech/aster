@@ -8,6 +8,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
 import { writeAuditLog } from "../services/audit.js"
 import { catalogCode } from "../services/catalog-code.js"
+import { columnsExist } from "../lib/schema-compat.js"
 import { tripNotApprovedHint } from "../services/expense-binding.js"
 import { summariseClaimsForSettlement } from "../services/payroll-claims.js"
 import { assertPeriodOpen } from "../services/period-lock.js"
@@ -671,7 +672,7 @@ expensesRouter.get(
           allowanceTotal: 0,
           advanceBoundCount: 0,
           advanceBoundTotal: 0,
-          issues: { missingReceipt: [], overCap: [], attendanceMismatch: [], tripNotApproved: [], vehicleMismatch: [] },
+          issues: { missingReceipt: [], overCap: [], attendanceMismatch: [], tripNotApproved: [], companyPaidTicket: [], vehicleMismatch: [] },
         })
         return
       }
@@ -755,21 +756,27 @@ expensesRouter.get(
         new Set(rows.map((r) => r.trip_request_id as string | null).filter((v): v is string => !!v)),
       )
       const tripNotApproved: Array<Record<string, unknown>> = []
+      // 這趟的車票公司已代刷（migration 0223 的註記）→ 提醒核銷的人看一下是不是同一張票又報了一次。
+      const companyPaidTicket: Array<Record<string, unknown>> = []
       if (tripIds.length > 0) {
         const { data: trips, error: tripErr } = await supabaseAdmin
           .from("leave_requests")
-          .select("id, status, deleted_at")
+          .select((await columnsExist("leave_requests", "company_paid_ticket")) ? "id, status, deleted_at, company_paid_ticket" : "id, status, deleted_at")
           .eq("tenant_id", tenantId)
           .in("id", tripIds)
         if (tripErr) {
           next(new Error(`GET review (trips): ${tripErr.message}`))
           return
         }
-        const tripById = new Map((trips ?? []).map((t) => [t.id as string, t]))
+        const tripById = new Map(
+          ((trips ?? []) as unknown as Array<{ id: string; status: string; deleted_at?: string | null; company_paid_ticket?: string | null }>).map((t) => [t.id, t]),
+        )
         for (const r of rows) {
           const tripId = r.trip_request_id as string | null
           if (!tripId) continue
-          const hint = tripNotApprovedHint(tripById.get(tripId) as { status: string; deleted_at?: string | null } | undefined)
+          const ticket = tripById.get(tripId)?.company_paid_ticket
+          if (ticket) companyPaidTicket.push({ claimId: r.id, employeeId: r.employee_id, incurredOn: r.incurred_on, amount: Number(r.amount), tripRequestId: tripId, ticket })
+          const hint = tripNotApprovedHint(tripById.get(tripId))
           if (!hint) continue
           tripNotApproved.push({
             claimId: r.id,
@@ -835,7 +842,7 @@ expensesRouter.get(
         allowanceTotal,
         advanceBoundCount,
         advanceBoundTotal,
-        issues: { missingReceipt, overCap, attendanceMismatch, tripNotApproved, vehicleMismatch },
+        issues: { missingReceipt, overCap, attendanceMismatch, tripNotApproved, companyPaidTicket, vehicleMismatch },
       })
     } catch (err) {
       next(err)

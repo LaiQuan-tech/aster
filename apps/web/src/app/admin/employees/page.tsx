@@ -1119,14 +1119,14 @@ export default function EmployeesPage() {
                             {employee.name}
                           </Link>
                           <p className="text-xs text-gray-500">工號 {employee.emp_no ?? "—"}</p>
-                          {(employee.default_shift_id || employee.features?.wfhPunch || employee.features?.noNightPremium) && (
+                          {(employee.default_shift_id || employee.features?.wfhPunch === false || employee.features?.noNightPremium) && (
                             <p className="text-xs text-gray-500">
                               {employee.default_shift_id
                                 ? `班別 ${shiftNameMap.get(employee.default_shift_id)?.name ?? "（已刪除）"}`
                                 : ""}
-                              {employee.default_shift_id && employee.features?.wfhPunch ? "・" : ""}
-                              {employee.features?.wfhPunch ? "可在家打卡" : ""}
-                              {(employee.default_shift_id || employee.features?.wfhPunch) && employee.features?.noNightPremium ? "・" : ""}
+                              {employee.default_shift_id && employee.features?.wfhPunch === false ? "・" : ""}
+                              {employee.features?.wfhPunch === false ? "不可在家打卡" : ""}
+                              {(employee.default_shift_id || employee.features?.wfhPunch === false) && employee.features?.noNightPremium ? "・" : ""}
                               {employee.features?.noNightPremium ? "不計夜間加給" : ""}
                             </p>
                           )}

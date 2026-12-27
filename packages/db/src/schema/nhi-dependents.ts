@@ -19,5 +19,7 @@ export const nhiDependents = pgTable("nhi_dependents", {
   enrolledFrom: date("enrolled_from"),
   /** 退保日（sql/0210，當日仍在保）；null＝仍在保。退保當月免計，月底最後一日退保當月照計。 */
   enrolledTo: date("enrolled_to"),
+  /** 備註（migration 0221）；不影響計費。 */
+  note: text("note"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 })

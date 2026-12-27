@@ -1306,7 +1306,25 @@ function pendingOf(snapshot: Record<string, unknown> | null): SerializedRunBilli
 
 export type CreateRunInput = { label: string; asOf: string; note?: string | null }
 
+/**
+ * 已發放過的期別不能重跑（I-14，0914 會議：每季快照不得覆蓋）。**連已軟刪的也算**：錢發過就是發過，
+ * 要更正走沖銷（reverseRun），不是刪掉重開。
+ */
+async function assertLabelNeverPaid(tenantId: string, label: string, exceptId?: string): Promise<void> {
+  const { data, error } = await supabaseAdmin
+    .from("bonus_runs")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("label", label)
+    .eq("status", "paid")
+  if (error) throw new Error(`bonus-run assertLabelNeverPaid: ${error.message}`)
+  if ((data ?? []).some((r) => r.id !== exceptId)) {
+    throw new BonusRunError(409, "label_already_paid", { label, message: `「${label}」已經發放過，不能重跑；要更正請先沖銷已發放的批次，再用新的批次名稱補發` })
+  }
+}
+
 export async function createRun(tenantId: string, actor: Actor, input: CreateRunInput): Promise<RunDetail> {
+  await assertLabelNeverPaid(tenantId, input.label)
   const preview = await previewRun(tenantId, input.asOf, null, input.label)
   const { data: run, error } = await supabaseAdmin
     .from("bonus_runs")
@@ -1400,6 +1418,7 @@ export async function updateRun(
 
   const asOf = input.asOf ?? current.as_of
   const label = input.label ?? current.label
+  if (label !== current.label) await assertLabelNeverPaid(tenantId, label, id)
   // 2026-11-19：每期款獎金依「批次所屬季」帶入，標籤改到別季也要重算（同季改名不重算，行為同改前）。
   const quarterChanged =
     input.label !== undefined && input.label !== current.label &&
@@ -2060,13 +2079,16 @@ export async function deleteRun(tenantId: string, actor: Actor, id: string, reas
   if (!current) return false
   assertTransition(current.status, "delete")
   const deletedAt = new Date().toISOString()
-  const { error } = await supabaseAdmin
+  const { data: deleted, error } = await supabaseAdmin
     .from("bonus_runs")
     .update({ deleted_at: deletedAt, deleted_by_emp_id: actor.empId, delete_reason: reason })
     .eq("tenant_id", tenantId)
     .eq("id", id)
     .eq("status", "draft")
+    .select("id")
   if (error) throw new Error(`bonus-run deleteRun: ${error.message}`)
+  // 讀到之後剛好被發放或送審：沒有刪，不能回成功。
+  if (!deleted || deleted.length === 0) throw new BonusRunError(409, "not_draft", { message: "這一批剛被送審或發放，不能刪除，請重新整理" })
   await writeAuditLog({
     tenantId,
     tableName: "bonus_runs",

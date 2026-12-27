@@ -184,7 +184,7 @@ export function PunchReminderSettings() {
           </label>
           <p className="text-xs text-gray-500">
             會收到的人：上班日到了時間還沒打卡的在職員工，打了卡就停。請假（含半天）、出差、公出、在家上班、假日、颱風假、已送補卡單、兼職沒排班的人不會收到。
-            預設關閉，勾選並儲存後才開始發；要先排除的人請在下方「不提醒的員工」勾好再打開。
+            預設開啟，下班 18:00 提醒；不想收到的人（例如老闆）請在下方「不提醒的員工」勾選。LINE 還沒接好時只發站內通知。
           </p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700">
             <span>站內通知一天一則，另外每次也發：</span>

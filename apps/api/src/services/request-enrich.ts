@@ -409,8 +409,31 @@ export async function enrichRequestRows<T extends EnrichableRow>(
       logger.warn({ err, tenantId }, "enrich requests: boss-step signer check failed — boss_step_hr_fallback left false")
     }
   }
-  await attachVehicleBookings(tenantId, merged as unknown as Array<Record<string, unknown>>)
+  await Promise.all([
+    attachVehicleBookings(tenantId, merged as unknown as Array<Record<string, unknown>>),
+    attachAdvanceNotes(tenantId, merged as unknown as Array<Record<string, unknown>>),
+  ])
   return merged
+}
+
+/** 沒設定報銷門檻時的預設（同 routes/expenses.ts GET /expense-settings）。 */
+export const DEFAULT_ADVANCE_THRESHOLD = 5000
+
+/**
+ * 預支金額低於建議門檻 → 列上帶 `advance_below_threshold`＝門檻金額，簽核畫面標示（I-14；送單畫面早就寫「會在簽核時標示」）。
+ * 只是提示，不擋簽核。讀不到設定就不標。
+ */
+export async function attachAdvanceNotes(tenantId: string, rows: Array<Record<string, unknown>>): Promise<void> {
+  const withAdvance = rows.filter((r) => (r.kind === "business_trip" || r.kind === "petty_cash") && Number(r.advance_requested) > 0)
+  if (withAdvance.length === 0) return
+  try {
+    const { data, error } = await supabaseAdmin.from("expense_settings").select("advance_threshold").eq("tenant_id", tenantId).maybeSingle()
+    if (error) throw new Error(error.message)
+    const threshold = data ? Number(data.advance_threshold) : DEFAULT_ADVANCE_THRESHOLD
+    for (const r of withAdvance) if (Number(r.advance_requested) < threshold) r.advance_below_threshold = threshold
+  } catch (err) {
+    logger.warn({ err, tenantId }, "enrich requests: advance threshold lookup failed — not flagged")
+  }
 }
 
 /** 公務車預約（2026-11-05）：GET /requests 列上的補充欄位（snake_case，沿用本端點慣例）。 */

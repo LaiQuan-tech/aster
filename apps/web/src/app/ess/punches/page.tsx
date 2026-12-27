@@ -315,9 +315,12 @@ export default function PunchesPage() {
           </div>
         </div>
         <InlineError className="mt-2">{rangeError}</InlineError>
-        <p className="mt-2 text-xs text-gray-400">
-          預設只列需要留意的日子（缺卡、上班日沒打卡、國定假日、已核准的整天請假／公出／在家工作／出差、休息日有打卡、今天），打開「顯示全部日期」可看每一天。上班日依公司行事曆（補班日照列），沒有打卡也會列出；國定假日一律列出並標示「國定假日」，休息日只列有紀錄的日子。國定假日、已核准整天請假、公出、在家工作或出差的日子會直接標示（有填事由會一併顯示），不必補卡。時間為本地時間。
-        </p>
+        <details className="mt-1 text-xs text-gray-500">
+          <summary className="flex min-h-11 cursor-pointer items-center">只列需要留意的日子，怎麼算的？</summary>
+          <p>
+            預設只列需要留意的日子（缺卡、上班日沒打卡、國定假日、已核准的整天請假／公出／在家工作／出差、休息日有打卡、今天），打開「顯示全部日期」可看每一天。上班日依公司行事曆（補班日照列），沒有打卡也會列出；國定假日一律列出並標示「國定假日」，休息日只列有紀錄的日子。國定假日、已核准整天請假、公出、在家工作或出差的日子會直接標示（有填事由會一併顯示），不必補卡。時間為本地時間。
+          </p>
+        </details>
       </Card>
 
       <Card

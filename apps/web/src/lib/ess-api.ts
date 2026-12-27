@@ -39,6 +39,9 @@ export interface Me {
    * null／undefined＝全部可見。過濾邏輯在 lib/ess-tabs.ts。
    */
   essTabs?: string[] | null;
+  /** 所屬公司（migration 0072；沒設定或舊 API＝null）。 */
+  companyId?: string | null;
+  companyName?: string | null;
   /** 是否為任一部門主管（後端可選欄位；沒有時前端改用「待我簽核」筆數判斷）。 */
   isManager?: boolean;
   mustChangePassword?: boolean;
@@ -384,6 +387,8 @@ export interface CreateRequestBody {
   estimatedCost?: number;
   /** 申請預支金額。核准後由系統開出一筆預支，HR 撥款後才拿得到錢。 */
   advanceRequested?: number;
+  /** 公司代刷車票註記（例「高鐵台北－左營」）。 */
+  companyPaidTicket?: string;
 }
 
 /* ------------------------------------------------ punches / balances / 班別 */
@@ -732,6 +737,10 @@ export function cancelRequest(id: string) {
  * 假別／附件數／關卡進度（非 HR 拿不到 GET /employees，名稱只能由這裡來）。
  */
 export interface PendingApproval extends LeaveRequest {
+  /** 預支低於建議門檻時＝門檻金額（I-14）。 */
+  advance_below_threshold?: number | null;
+  /** 公司代刷車票註記（I-14）。 */
+  company_paid_ticket?: string | null;
   /** 簽核中的請假列：剩餘假摘要（API 批次附加；簽核人／HR 才有）。 */
   leaveBalance?: import("./leave-balance-summary").LeaveBalanceSummary | null;
   /** 簽核中的請假列：申請人各假別今年已請／剩餘（API 批次附加；本單假別 current=true）。 */
@@ -1223,6 +1232,8 @@ export interface MyTrip {
   kind?: string;
   trip_type?: "outing" | "business_trip" | null;
   reason?: string | null;
+  /** 公司代刷車票註記；migration 0223 未套用＝缺席。 */
+  company_paid_ticket?: string | null;
 }
 
 export interface MyAdvance {

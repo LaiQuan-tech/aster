@@ -101,6 +101,7 @@ import { assertRequestOpen, closedPeriodsOfRequest, isRealDateKey } from "../ser
 import {
   approvedOtMinutesInPeriod,
   beyondCapCheck,
+  overtimeFreeReason,
   capMinutesFor,
   otMinutesInPeriod,
   requestMinutesOf,
@@ -189,6 +190,8 @@ const createSchema = z.object({
    * 出差、公出、零用金共用（kind='business_trip'／'petty_cash'）。
    */
   advanceRequested: z.number().nonnegative().optional(),
+  /** 公司代刷車票註記（例「高鐵台北－左營」）：只給簽核人與核銷看，避免同一張票再報銷（migration 0223）。 */
+  companyPaidTicket: z.string().trim().max(200).optional(),
   remark: z.string().trim().max(250).optional(),
   /** 請假事件日期（結婚登記、往生、預產／分娩）：同一天的婚／喪／產檢／陪產假算同一次額度（migration 0150）。 */
   statutoryEventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDateKey, "statutoryEventDate must be a real calendar day").optional(),
@@ -282,8 +285,19 @@ function leaveRequestsHaveBeyondCap(): Promise<boolean> {
  * （schema-compat 探測，「沒有」只快取 60 秒，遷移套完不必重啟 API）。
  */
 async function requestCols(): Promise<string> {
-  const base = (await leaveRequestsHaveBeyondCap()) ? REQUEST_COLS_WITH_BEYOND_CAP : REQUEST_COLS
-  return (await leaveRequestsHaveStatutorySplit()) ? `${base}, statutory_event_date, statutory_split` : base
+  const [beyondCap, split, ticket] = await Promise.all([leaveRequestsHaveBeyondCap(), leaveRequestsHaveStatutorySplit(), leaveRequestsHaveTicket()])
+  return [
+    beyondCap ? REQUEST_COLS_WITH_BEYOND_CAP : REQUEST_COLS,
+    split ? "statutory_event_date, statutory_split" : null,
+    ticket ? "company_paid_ticket" : null,
+  ]
+    .filter(Boolean)
+    .join(", ")
+}
+
+/** 公司代刷車票註記欄（migration 0223）。 */
+function leaveRequestsHaveTicket(): Promise<boolean> {
+  return columnsExist("leave_requests", "company_paid_ticket")
 }
 
 /**
@@ -1019,6 +1033,17 @@ requestsRouter.post(
           logger.warn({ err: capErr, tenantId, employeeId: self.id }, "POST /requests: beyond-cap check failed")
           beyondCap = null
         }
+        // 超過月上限（預設 40 小時）一定要寫原因（2026-12-27 I-12，0807 會議）：只要求填寫，不擋單也不鎖打卡。
+        // 上限算不出來（上面的 catch）就不要求，不讓一張加班單送不出去。
+        if (beyondCap?.beyondCap && !overtimeFreeReason(reason)) {
+          res.status(400).json({
+            error: "overtime_cap_reason_required",
+            message: `本月加班累計會超過 ${Math.round((beyondCap.capMinutes / 60) * 10) / 10} 小時，請填寫超過的原因`,
+            capMinutes: beyondCap.capMinutes,
+            beyondCapMinutes: beyondCap.beyondCapMinutes,
+          })
+          return
+        }
       }
       const hasBeyondCapCols = await leaveRequestsHaveBeyondCap()
 
@@ -1185,6 +1210,9 @@ requestsRouter.post(
             kind === "business_trip" || kind === "petty_cash"
               ? (advanceRequested ?? null)
               : null,
+          ...(kind === "business_trip" && parsed.data.companyPaidTicket && (await leaveRequestsHaveTicket())
+            ? { company_paid_ticket: parsed.data.companyPaidTicket }
+            : {}),
           remark: remark ?? null,
           segments: segments ?? null,
           ...(kind === "leave" && (await leaveRequestsHaveStatutorySplit())

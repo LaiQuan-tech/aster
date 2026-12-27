@@ -8,13 +8,13 @@ const row = (installmentNo: number, over: Partial<PredictScheduleRow> = {}): Pre
 })
 
 describe("predictScheduleAmounts（照後端尾差規則）", () => {
-  it("% 合計不足 100：差額加到最後一個未請款、未人工指定的一般期別", () => {
+  it("% 合計不足 100：差額不塞進最後一期（I-14）", () => {
     const m = predictScheduleAmounts([row(1, { percentage: 10 }), row(2, { percentage: 50 })], 200000)
     expect(m.get(1)).toBe(20000)
-    expect(m.get(2)).toBe(180000)
+    expect(m.get(2)).toBe(100000)
   })
 
-  it("最後一期是人工指定／已請款：尾差改落在前面那一期", () => {
+  it("有人工指定／已請款的期別、合計湊不齊：各期照自己的金額，差額不補", () => {
     const m = predictScheduleAmounts(
       [row(1, { percentage: 30 }), row(2, { percentage: 30 }), row(3, { overrideAmount: 10000 }), row(4, { billed: true, billedAmount: 5000 })],
       100000,
@@ -22,7 +22,7 @@ describe("predictScheduleAmounts（照後端尾差規則）", () => {
     expect(m.get(3)).toBe(10000)
     expect(m.get(4)).toBe(5000)
     expect(m.get(1)).toBe(30000)
-    expect(m.get(2)).toBe(30000 + (100000 - 30000 - 30000 - 10000 - 5000))
+    expect(m.get(2)).toBe(30000)
   })
 
   it("四捨五入尾差：8,888,888 分 5 期各 20% → 合計剛好等於合約", () => {

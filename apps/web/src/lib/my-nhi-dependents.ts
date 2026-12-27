@@ -20,6 +20,8 @@ export interface MyNhiDependent {
   insured: boolean;
   enrolled_from: string | null;
   enrolled_to: string | null;
+  /** 備註（migration 0221；未套用＝缺席）。 */
+  note?: string | null;
   created_at: string;
 }
 
@@ -36,6 +38,8 @@ export interface MyNhiDependentsView {
   /** 實際計費口數（上限 3）。 */
   billable: number;
   enrollmentDatesAvailable: boolean;
+  /** 備註欄可不可以存；舊版 API 沒回＝不顯示。 */
+  noteAvailable?: boolean;
   impacts: NhiPeriodImpact[];
 }
 
@@ -45,6 +49,7 @@ export interface MyNhiDependentDraft {
   idNumber: string;
   enrolledFrom: string;
   enrolledTo: string;
+  note?: string;
 }
 
 /** 表單 → API body；姓名必填、退保日不可早於加保日。 */
@@ -65,6 +70,7 @@ export function buildMyNhiDependentBody(
       insured: true,
       enrolledFrom: draft.enrolledFrom || undefined,
       enrolledTo: draft.enrolledTo || undefined,
+      ...(draft.note?.trim() ? { note: draft.note.trim() } : {}),
     },
   };
 }

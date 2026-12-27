@@ -31,7 +31,10 @@ import {
 } from "@/lib/pending-fix-punch";
 import { describePeriodClosed } from "@/lib/period-closed";
 import {
+  DIRECT_OUT_CONFIRM,
+  MISSING_IN_HINT,
   needsAnnouncementHint,
+  needsMissingInFix,
   longCarryOverOutHours,
   needsReInConfirm,
   precheckPunch,
@@ -298,7 +301,7 @@ const PUNCH_ERROR_MESSAGES: Record<string, string> = {
   not_an_employee: "此帳號尚未對應到員工資料，無法打卡",
   unauthorized: "登入已逾期，請重新登入",
   invalid_body: "送出的內容格式不正確",
-  wfh_punch_not_enabled: "你尚未開通「在家上班」打卡，請取消勾選或洽管理員",
+  wfh_punch_not_enabled: "公司已關閉你的「在家上班」打卡，請取消勾選或洽管理員",
 };
 
 /**
@@ -402,7 +405,7 @@ function PunchCard({
    */
   onPunch: (force: PunchType | null) => void;
   onRetryLoad: () => void;
-  /** 2026-10-13：本人有開通在家上班打卡（/me features.wfhPunch）才顯示勾選框。 */
+  /** 可自主申報在家上班（/me features.wfhPunch；預設開放，後台可對個人關閉）才顯示勾選框。 */
   wfhEnabled: boolean;
   wfh: boolean;
   /** 今天已有在家上班的打卡 → 狀態列加「（在家）」。 */
@@ -448,12 +451,12 @@ function PunchCard({
             size="lg"
             block
             variant={a.variant}
-            className={a.key === "carry_in" ? undefined : "py-4"}
+            className={a.key === "carry_in" || a.key === "direct_out" ? undefined : "py-4"}
             disabled={a.disabled}
             loading={a.key === "next" && punching}
             onClick={() => onPunch(a.force)}
           >
-            {a.key === "carry_in" ? a.label : <span className="text-2xl font-bold">{a.label}</span>}
+            {a.key === "carry_in" || a.key === "direct_out" ? a.label : <span className="text-2xl font-bold">{a.label}</span>}
           </Button>
         ))}
       </div>
@@ -484,6 +487,14 @@ function PunchCard({
       <p className="mt-3 min-h-5 text-center text-sm text-gray-500" aria-live="polite">
         {status}
       </p>
+      {!loading && !loadError && needsMissingInFix(summary) && (
+        <Link
+          href={forgotPunchInHref(todayKey())}
+          className="mt-3 flex min-h-12 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-900"
+        >
+          {MISSING_IN_HINT} →
+        </Link>
+      )}
       {!loadError && notice && (
         <p role="status" className="mt-2 text-center text-sm font-medium text-amber-700">
           {notice}
@@ -764,7 +775,7 @@ export default function EssHome() {
   }, []);
   const lateCancelBanner = showLateCancelBanner(lateCancelledDay, todayKey(), summary);
 
-  // 在家上班打卡（2026-10-13）：只有 /me features.wfhPunch 開通的員工看得到勾選框；勾選狀態記住「今天」。
+  // 在家上班打卡：2026-12-27 起預設開放自主申報，/me features.wfhPunch 為 true 就顯示勾選框（後台可對個人關閉）；勾選狀態記住「今天」。
   const [wfhEnabled, setWfhEnabled] = useState(() => wfhPunchEnabled(peekMeCached()));
   const [wfh, setWfh] = useState(false);
   useEffect(() => {
@@ -1091,6 +1102,9 @@ export default function EssHome() {
     if (punching || locked || loading) return;
     if (unknownState && !force) return; // 狀態不明只能從兩顆按鈕自己選
     const forceIn = force === "in" && !unknownState;
+    // 早上忘了打上班卡：直接打下班卡（2026-12-27 I-12），上班卡事後補、不等簽核。
+    const forceOut = force === "out" && !unknownState;
+    if (forceOut && !window.confirm(DIRECT_OUT_CONFIRM)) return;
     // 一律送明確 type，伺服器不猜：由按下當時畫面上的紀錄推出，送出前先跟最新紀錄比對（precheckPunch）
     const screen = records;
     // 剛下班（10 分鐘內）又按「再次上班打卡」：先確認，避免以為沒打到又多一張上班卡（2026-10-15）。
@@ -1166,7 +1180,7 @@ export default function EssHome() {
         abortStalePunch(check);
         return;
       }
-      const type = forceIn ? "in" : check.type;
+      const type = forceIn ? "in" : forceOut ? "out" : check.type;
       if (abortForPendingFixPunch(type, screen, latest, freshPending)) return;
       // 用最新紀錄的摘要再確認一次（畫面可能是舊的、或狀態不明時根本沒問過）：剛下班 10 分鐘內又上班、跨日超過
       // 12 小時才下班。「改打上班卡」出口（forceIn）本來就是員工自己確認過的，不再問。

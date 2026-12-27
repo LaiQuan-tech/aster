@@ -53,19 +53,19 @@ beforeEach(() => {
 })
 
 describe("POST /punch — 在家上班 wfh", () => {
-  it("沒開通卻帶 wfh=true → 400 wfh_punch_not_enabled，不寫打卡", async () => {
-    seed({})
+  it("人資關掉（wfhPunch: false）卻帶 wfh=true → 400 wfh_punch_not_enabled，不寫打卡", async () => {
+    seed({ wfhPunch: false })
     const res = await as(EMP_TOKEN)(request(app).post("/punch")).send({ type: "out", wfh: true })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("wfh_punch_not_enabled")
     expect(punchInserts()).toHaveLength(0)
   })
 
-  it("features 不是物件（壞資料）也當沒開通", async () => {
-    seed({ wfhPunch: "yes" })
+  it("沒設定過 → 預設開放自主申報，201 且記 wfh: true（I-12）", async () => {
+    seed({})
     const res = await as(EMP_TOKEN)(request(app).post("/punch")).send({ type: "out", wfh: true })
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe("wfh_punch_not_enabled")
+    expect(res.status).toBe(201)
+    expect(punchInserts()[0]?.payload).toMatchObject({ employee_id: EMP_ID, type: "out", wfh: true })
   })
 
   it("開通後帶 wfh=true → 201，寫入 wfh: true、回應 wfh: true", async () => {
@@ -104,10 +104,10 @@ describe("GET /me — features／defaultShift", () => {
     expect(res.body.defaultShift).toEqual({ id: SHIFT_ID, name: "午晚班", start: "14:30", end: "22:30" })
   })
 
-  it("沒設定 → wfhPunch false、defaultShift null", async () => {
+  it("沒設定 → wfhPunch 預設 true、defaultShift null", async () => {
     seed({})
     const res = await as(EMP_TOKEN)(request(app).get("/me"))
-    expect(res.body.features).toEqual({ wfhPunch: false, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
+    expect(res.body.features).toEqual({ wfhPunch: true, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
     expect(res.body.defaultShift).toBeNull()
   })
 })

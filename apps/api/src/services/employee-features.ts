@@ -5,7 +5,7 @@ import { employeesHavePersonalSettings } from "./employee-shifts.js"
 /**
  * 員工個人功能開關（employees.features jsonb，migration 0068；2026-10-13）。
  * 目前有：
- *   wfhPunch        允許「在家上班」打卡——員工端打卡卡片出現勾選框，勾了該筆打卡記 punch_records.wfh=true。
+ *   wfhPunch        允許「在家上班」打卡（2026-12-27 起**預設開放**、員工自己勾＝自主申報；後台明確關掉存 false 才不能用）——員工端打卡卡片出現勾選框，勾了該筆打卡記 punch_records.wfh=true。
  *   noNightPremium  不計夜間加給（2026-10-13 業主決定，個人開關、不改租戶規則）：結算時 night_minutes 寫 0、
  *                   薪資引擎（薪資執行／月表試算）對這位員工夜間分鐘歸 0、夜間倍率 0（見 applyNightPolicy）。
  *   regularLeaveWeekday  個人例假日（一例一休的「例」，0＝週日…6＝週六；null＝依公司 tenants.features.attendance）。
@@ -62,7 +62,8 @@ export function asWeekday(v: unknown): number | null {
 export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
   const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   return {
-    wfhPunch: obj.wfhPunch === true,
+    // 2026-12-27（I-12）：預設開放自主申報，只有後台明確存 false 才關。
+    wfhPunch: obj.wfhPunch !== false,
     noNightPremium: obj.noNightPremium === true,
     regularLeaveWeekday: asWeekday(obj.regularLeaveWeekday),
     restDayWeekday: asWeekday(obj.restDayWeekday),
@@ -78,7 +79,8 @@ export function normalizeEmployeeFeatures(raw: unknown): EmployeeFeatures {
 
 /** 員工有沒有任何一個非預設的個人設定（loadEmployeeFeaturesMap 只收這些人）。純函式。 */
 export function hasAnyEmployeeFeature(f: EmployeeFeatures): boolean {
-  return f.wfhPunch || f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.employmentInsuranceExempt === true || f.earlyMorningDouble === true || f.overtimeMinimumMinutes != null
+  // wfhPunch 只管打卡時能不能勾「在家上班」，與結算／薪資無關，且預設就是開的 → 不列入。
+  return f.noNightPremium || f.regularLeaveWeekday != null || f.restDayWeekday != null || f.employerPaysInsurance === true || f.employmentInsuranceExempt === true || f.earlyMorningDouble === true || f.overtimeMinimumMinutes != null
 }
 
 /** 個人加班最低門檻：0–480 的整數分鐘；其他（null、字串、小數、負數）→ null（照公司規則）。純函式。 */
@@ -347,9 +349,9 @@ export function checkWfhPunch(requested: boolean | undefined, features: Employee
   return features.wfhPunch ? { ok: true } : { ok: false, error: "wfh_punch_not_enabled" }
 }
 
-/** 讀某員工的個人功能開關；0068 未套 → 全關。 */
+/** 讀某員工的個人功能開關；0068 未套 → 全關（含在家打卡：punch_records 還沒有 wfh 欄位，寫不進去）。 */
 export async function loadEmployeeFeatures(tenantId: string, employeeId: string): Promise<EmployeeFeatures> {
-  if (!(await employeesHavePersonalSettings())) return normalizeEmployeeFeatures(null)
+  if (!(await employeesHavePersonalSettings())) return { ...normalizeEmployeeFeatures(null), wfhPunch: false }
   const { data, error } = await supabaseAdmin
     .from("employees")
     .select("features")

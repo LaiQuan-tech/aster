@@ -267,6 +267,22 @@ export function ExpensesSection({
               </section>
             )}
 
+            {(review.issues.companyPaidTicket?.length ?? 0) > 0 && (
+              <section>
+                <h3 className="text-sm font-medium text-gray-800">
+                  公司已代刷車票，請確認沒有重複報（{review.issues.companyPaidTicket?.length}）
+                </h3>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {review.issues.companyPaidTicket?.map((r) => (
+                    <li key={r.claimId} className="rounded border border-amber-200 bg-amber-50 px-3 py-2">
+                      {r.incurredOn} · {empName(r.employeeId)} · {money(r.amount)} 元
+                      <span className="ml-2 text-xs text-amber-800">代刷：{r.ticket}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {(review.issues.tripNotApproved?.length ?? 0) > 0 && (
               <section>
                 <h3 className="text-sm font-medium text-gray-800">

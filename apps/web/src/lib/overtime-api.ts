@@ -29,6 +29,15 @@ export interface OvertimeCap {
   alertHours: number[];
 }
 
+/**
+ * 這張加班單送出後會不會超過月上限（與 API POST /requests 同一口徑：已核准＋待簽＋本張 > 上限）。
+ * 超過就要填原因（2026-12-27 I-12）；拿不到累計或沒有上限 → false，由 API 把關。
+ */
+export function overtimeReasonRequired(cap: OvertimeCap | null, hours: number | null): boolean {
+  if (!cap || cap.capMinutes <= 0 || !hours || hours <= 0) return false;
+  return cap.approvedRequestMinutes + (cap.pendingRequestMinutes ?? 0) + Math.round(hours * 60) > cap.capMinutes;
+}
+
 /** ESS 首頁「本月加班累計」卡。period 省略 = 當月。 */
 export function getMyOvertimeCap(period?: string) {
   const qs = period ? `?period=${encodeURIComponent(period)}` : "";

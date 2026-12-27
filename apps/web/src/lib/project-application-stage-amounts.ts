@@ -7,11 +7,12 @@
  * 後端算出的金額就等於使用者輸入的金額，不必走人工指定、也不用理由。
  * 例外：
  * - 沒有合約總額（只有報價單、還沒勾合約書）→ 後端不試算，金額只能走人工指定（沿用理由規則）。
- * - 各期金額合計 ≠ 合約總額 → 後端會把差額加到最後一期（畫面提示）。
+ * - 各期金額合計 ≠ 合約總額 → 只有四捨五入的尾差會進最後一期，其餘差額不補、畫面警示。
  *
  * 草稿語意：stageEdits[key].amount＝使用者輸入的金額；stageEdits[key].percentage＝使用者在 % 格輸入的值
  * （此時 amount 會同步換算好；之後改金額會清掉 percentage，讓 % 回到由金額算出）。
  */
+import { PERCENT_ROUNDING_TOLERANCE } from "./billing-gap";
 import type { ApplicationStageRow, StageEdit } from "./project-application-sheet";
 import type { BillingExt } from "./projects-ext-api";
 
@@ -140,6 +141,7 @@ export function stageScheduleSummary(
 ): StageScheduleSummary {
   let amountTotal = 0;
   let absorber: { key: string; no: number; from: number } | null = null;
+  let hasBlank = false;
   for (const r of rows) {
     if (r.kind !== "installment") continue;
     const e = stageEdits[keyOf(r)];
@@ -151,13 +153,16 @@ export function stageScheduleSummary(
     // 後端：沒填 % 的期別算 0 元，也一樣可以吸收尾差。
     // 補版面的空白列（沒內容）存檔時不會建立，不算。
     const willExist = r.exists || a !== null || (e?.milestone ?? r.milestone ?? "").trim() !== "";
+    if (willExist && a === null) hasBlank = true;
     if (willExist && !fixedAfterSave(r)) absorber = { key: keyOf(r), no: r.no, from: rounded };
   }
   const pctTotal = total !== null && total > 0 ? Math.round((amountTotal / total) * 10000) / 100 : 0;
   if (total === null) return { amountTotal, pctTotal, diff: null, residue: null, absorbed: null };
   const residue = Math.round(total - amountTotal);
   if (residue === 0) return { amountTotal, pctTotal, diff: 0, residue: 0, absorbed: null };
-  if (!absorber) return { amountTotal, pctTotal, diff: residue, residue, absorbed: null };
+  // 差額超過四捨五入的範圍（合約的 0.1%）不補到最後一期，照實回報（同後端 percentGap）；有整期空白＝剩下的都算那期。
+  const isGap = !hasBlank && Math.abs(residue) > Math.abs(total) * (PERCENT_ROUNDING_TOLERANCE / 100);
+  if (!absorber || isGap) return { amountTotal, pctTotal, diff: residue, residue, absorbed: null };
   return { amountTotal, pctTotal, diff: 0, residue, absorbed: { ...absorber, to: absorber.from + residue } };
 }
 

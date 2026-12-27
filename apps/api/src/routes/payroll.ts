@@ -3,12 +3,12 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "../services/employee-features.js"
 import { z } from "zod"
 import {
-  computePayslip,
   insurableFixedAllowanceTotal,
   resolvePayrollGates,
   statutoryTwWarnings,
   undecidedLateWarning,
 } from "@hr/rules"
+import { computePayslip } from "../services/premium-override.js"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"

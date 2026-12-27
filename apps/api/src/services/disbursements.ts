@@ -129,11 +129,17 @@ export function disbursementsHaveEditors(): Promise<boolean> {
 export function disbursementsHaveApproval(): Promise<boolean> {
   return columnsExist("disbursements", "current_step, approval_round, submitted_at, submitted_by_emp_id, approved_at")
 }
+/** 承辦簽收（migration 0220，2026-12-27 I-13）：誰、什麼時候確認收到貨／服務並核對金額。姓名是當時快照。 */
+export const HANDLER_COLS = "handler_emp_id, handler_name, handler_signed_at"
+export function disbursementsHaveHandler(): Promise<boolean> {
+  return columnsExist("disbursements", HANDLER_COLS)
+}
 /** 讀 disbursements 時要帶的欄位（已套用簽核欄位就一起帶回來）。 */
 export async function disbursementCols(): Promise<string> {
   const split = (await disbursementsHaveSplitAccount()) ? ", payee_bank_account_number, payee_account_holder" : ""
   const account = (await disbursementsHaveVendorBankAccount()) ? ", vendor_bank_account_id, vendor_bank_account_label" : ""
-  const extra = split + account
+  const handler = (await disbursementsHaveHandler()) ? `, ${HANDLER_COLS}` : ""
+  const extra = split + account + handler
   if (!(await disbursementsHaveApproval())) return DISBURSEMENT_COLS + extra
   return ((await disbursementsHaveEditors()) ? DISBURSEMENT_COLS_APPROVAL_EDITORS : DISBURSEMENT_COLS_APPROVAL) + extra
 }
@@ -217,6 +223,10 @@ export type DisbursementRow = {
   approved_at?: string | null
   /** 曾編輯過這張單（PATCH）的人（migration 0080；未套用時沒有）。算「自己的單」，不能簽也不能改派。 */
   edited_by_emp_ids?: string[] | null
+  /** 0220 承辦簽收；欄位未套用時沒有。 */
+  handler_emp_id?: string | null
+  handler_name?: string | null
+  handler_signed_at?: string | null
 }
 
 export type AllocationRow = {
@@ -654,6 +664,9 @@ export type SerializedDisbursement = {
   submittedAt: string | null
   submittedByEmpId: string | null
   approvedAt: string | null
+  /** 承辦簽收（0220）：承辦在員工端建單時確認收到貨／服務；沒有＝會計自己建的單或舊單。 */
+  handlerName?: string | null
+  handlerSignedAt?: string | null
   allocations: SerializedAllocation[]
   allocationLabel: string
   attachments?: SerializedAttachment[]
@@ -795,6 +808,7 @@ export function serializeDisbursement(
     submittedAt: d.submitted_at ?? null,
     submittedByEmpId: d.submitted_by_emp_id ?? null,
     approvedAt: d.approved_at ?? null,
+    ...(d.handler_signed_at ? { handlerName: d.handler_name ?? null, handlerSignedAt: d.handler_signed_at } : {}),
     allocations: allocs,
     allocationLabel: allocationLabel(allocs),
   }

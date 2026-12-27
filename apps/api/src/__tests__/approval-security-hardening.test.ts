@@ -523,11 +523,14 @@ describe("M2 放款草稿編輯人算「自己的單」＋update 條件寫入", 
     expect(await decide(HR2_ID, "hr_admin")).toMatchObject({ status: "pending_approval", currentStep: 2 })
   })
 
-  it("編輯人是會計 → 送簽時會計關排除他（只剩他就略過），不讓單卡在自己", async () => {
+  it("編輯人是唯一的會計 → 會計關不略過，改由 HR 代覆核（I-13），不讓單卡在自己", async () => {
     fake.db.disbursements = [draft(STAFF_ID)]
     await updateDisbursement(TENANT_ID, { empId: ACC_ID, role: "accountant" }, DISB, { purpose: "改用途" })
     const out = await submitDisbursement(TENANT_ID, { empId: STAFF_ID, role: "employee" }, DISB)
-    expect(out?.steps.map((s) => s.kind)).toEqual(["manager", "fallback"])
+    expect(out?.steps.map((s) => s.kind)).toEqual(["manager", "accountant", "fallback"])
+    const review = out?.steps.find((s) => s.kind === "accountant")
+    expect(review?.candidateEmpIds.length).toBeGreaterThan(0)
+    expect(review?.candidateEmpIds).not.toContain(ACC_ID)
   })
 
   it("TOCTOU：同一份草稿兩人同時改 → 只有一人成功，另一人 409 conflict", async () => {
