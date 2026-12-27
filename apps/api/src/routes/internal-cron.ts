@@ -8,8 +8,7 @@ import { runVehicleReminders } from "../services/vehicle-reminders.js"
 import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
 import { isWorklogModuleEnabled, isWorklogNotificationsEnabled } from "@hr/rules"
 import { worklogTablesExist } from "../lib/schema-compat.js"
-import { tablesExist } from "../lib/schema-compat.js"
-import { runPunchReminders } from "../services/punch-reminders.js"
+import { runPunchRemindersForAll } from "../services/punch-reminders.js"
 import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult } from "../services/worklog-jobs.js"
 
 /**
@@ -20,7 +19,7 @@ import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult 
  *   POST /internal/vehicles/reminders        body {date?, dryRun?}   worker 每日 08:00 台北（公務車到期提醒，2026-11-05）
  *   POST /internal/worklog/weekly-reminder   body {date?, dryRun?}   worker 每週二 12:00 台北（本週工作計畫未交提醒，2026-12-07）
  *   POST /internal/worklog/overdue-scan      body {date?, dryRun?}   worker 每日 07:30 台北（日誌連續缺寫 > 2 日建面談紀錄，2026-12-07）
- *   POST /internal/attendance/punch-reminders body {dryRun?}        worker 每 5 分鐘（未打卡提醒，到點才發，2026-12-24）
+ *   POST /internal/attendance/punch-reminders body {dryRun?}        worker 每 5 分鐘（未打卡提醒，到點才發，2026-12-24；deliver-pending 開頭也會跑，重疊只發一次）
  *   GET  /internal/cron/punch-reminders      同上，給 Vercel Cron（Authorization: Bearer CRON_SECRET；一樣要 ENABLE_INTERNAL_JOBS=true）
  *
  * 兩支都是「迴圈所有 `tenants.status='active'` 租戶、逐租戶 try/catch、一個租戶失敗
@@ -343,27 +342,6 @@ worklogJobHandler("/internal/worklog/overdue-scan", runWorklogOverdueScan)
 
 const punchReminderSchema = z.object({ dryRun: z.boolean().optional() })
 
-/** 所有 active 租戶跑一輪；一個租戶失敗不影響其他。到點判斷與去重在 services/punch-reminders.ts，可重入。 */
-async function punchRemindersForAll(dryRun: boolean) {
-  if (!(await tablesExist("punch_reminder_log"))) return { skipped: "punch_reminders_not_migrated" as const }
-  const results: Array<{ tenantId: string; ok: boolean; slots?: string[]; sent?: number; error?: string }> = []
-  for (const tenantId of await activeTenantIds("punch-reminders")) {
-    try {
-      const r = await runPunchReminders(tenantId, { dryRun })
-      results.push({ tenantId, ok: true, slots: r.slots, sent: r.sent })
-    } catch (err) {
-      results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : "punch_reminders_failed" })
-    }
-  }
-  return {
-    dryRun,
-    tenants: results.length,
-    sent: results.reduce((sum, r) => sum + (r.sent ?? 0), 0),
-    failed: results.filter((r) => !r.ok).length,
-    results,
-  }
-}
-
 internalCronRouter.post("/internal/attendance/punch-reminders", async (req: Request, res: Response, next: NextFunction) => {
   if (!requireInternalToken(req, res)) return
   if (!requireInternalJobsEnabled(res)) return
@@ -373,7 +351,7 @@ internalCronRouter.post("/internal/attendance/punch-reminders", async (req: Requ
     return
   }
   try {
-    res.status(200).json(await punchRemindersForAll(parsed.data.dryRun === true))
+    res.status(200).json(await runPunchRemindersForAll({ dryRun: parsed.data.dryRun === true }))
   } catch (err) {
     next(err)
   }
@@ -399,7 +377,7 @@ internalCronRouter.get("/internal/cron/punch-reminders", async (req: Request, re
   if (!requireInternalJobsEnabled(res)) return
   try {
     res.setHeader("cache-control", "no-store")
-    res.status(200).json(await punchRemindersForAll(false))
+    res.status(200).json(await runPunchRemindersForAll())
   } catch (err) {
     next(err)
   }

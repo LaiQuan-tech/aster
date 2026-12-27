@@ -677,14 +677,23 @@ export interface LineBindingStatus {
   available: boolean;
   bound: boolean;
   addFriendUrl: string | null;
+  /** 公司有開 LINE 打卡提醒、而且會發給本人（未綁定時首頁提示用）；未開放時沒有這個欄位。 */
+  remind?: boolean;
 }
 
 export function getLineBinding() {
   return apiFetch<LineBindingStatus>("/me/line-binding");
 }
 
+export interface LineBindCode {
+  code: string;
+  expiresAt: string;
+  /** 開 LINE 並預填綁定碼的連結；查不到官方帳號 ID → null（改手動傳）。 */
+  openUrl?: string | null;
+}
+
 export function createLineBindCode() {
-  return apiFetch<{ code: string; expiresAt: string }>("/me/line-binding/code", { method: "POST", body: "{}" });
+  return apiFetch<LineBindCode>("/me/line-binding/code", { method: "POST", body: "{}" });
 }
 
 export function removeLineBinding() {

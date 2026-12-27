@@ -68,6 +68,7 @@ import { dinnerBodyFor, showDinnerCheckbox, type DinnerPrompt } from "@/lib/dinn
 import { BottomSheet, Button, Card, Icon, InlineError, Textarea, buttonClass, useToast } from "@/components/ess-ui";
 import { OvertimeCapCard } from "./_components/OvertimeCapCard";
 import { DutyTodayCard } from "./_components/DutyTodayCard";
+import { LineBindHint } from "./_components/LineBindHint";
 import { WorklogStatusCard } from "./_components/WorklogStatusCard";
 import { PunchNoticeSheet } from "./_components/PunchNoticeSheet";
 import { WorklogPromptSheet } from "./_components/WorklogPromptSheet";
@@ -1349,6 +1350,7 @@ export default function EssHome() {
         onDismissOvertimeNotice={() => setOvertimeNotice(null)}
       />
       <TodayTimes summary={summary} loading={loading} />
+      <LineBindHint />
       <OvertimeCapCard />
       <WorklogStatusCard refreshKey={worklogRefresh} />
       <DutyTodayCard />

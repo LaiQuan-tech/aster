@@ -1382,6 +1382,23 @@ export function getPunchNoticeAcks() {
   return apiFetch<{ currentVersion?: string; acks: PunchNoticeAck[] }>("/punch/notice/acks");
 }
 
+/** GET /punch-reminders/line-status：未打卡提醒的 LINE 狀態（只有統計與公開的帳號 ID，沒有金鑰）。 */
+export interface LineReminderStatus {
+  account: "notify" | "files" | "none";
+  /** 現在能不能綁定與推播（files 要先打開提醒並勾 LINE、儲存）。 */
+  active: boolean;
+  accountId: string | null;
+  boundCount: number;
+  optedOutCount: number;
+  unbound: Array<{ id: string; name: string }>;
+  quota: { used: number; limit: number | null } | null;
+  failures: Record<string, number>;
+}
+
+export function getLineReminderStatus() {
+  return apiFetch<LineReminderStatus>("/punch-reminders/line-status");
+}
+
 /* --------------------------------------------------- payroll (薪資作業) --- */
 
 export interface SalaryStructure {

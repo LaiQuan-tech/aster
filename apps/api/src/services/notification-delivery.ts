@@ -1,11 +1,12 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { sendMail } from "../lib/resend.js"
 import { webUrl } from "./auth-invite.js"
+import { lineNotifyConfigFor } from "./line-binding.js"
 import { absoluteAppUrl, notificationLinkOrFallback, notificationNeedsAction } from "@hr/rules"
 
 type DeliveryChannel = "email" | "line"
 
-interface NotificationRow {
+export interface NotificationRow {
   id: string
   tenant_id: string
   employee_id: string
@@ -50,8 +51,30 @@ export interface DeliveryResult {
   id: string
   channels: DeliveryChannel[]
   sent: DeliveryChannel[]
-  failed: Array<{ channel: DeliveryChannel; error: string }>
+  failed: Array<{ channel: DeliveryChannel; error: string; reason?: LineFailReason }>
   skipped?: string
+}
+
+/** LINE 推播失敗的原因（寫進 payload.delivery.line.reason，後台統計用）。 */
+export type LineFailReason = "quota_exceeded" | "rate_limited" | "auth_failed" | "blocked" | "error"
+
+export class LineSendError extends Error {
+  constructor(message: string, readonly reason: LineFailReason) {
+    super(message)
+    this.name = "LineSendError"
+  }
+  /** 再送別人也一樣會失敗（額度用完、限流、金鑰失效）→ 這一輪這個帳號不再打 LINE。 */
+  get stopsRound(): boolean {
+    return this.reason === "quota_exceeded" || this.reason === "rate_limited" || this.reason === "auth_failed"
+  }
+}
+
+function lineFailReason(status: number, text: string): LineFailReason {
+  if (status === 429) return /monthly limit/i.test(text) ? "quota_exceeded" : "rate_limited"
+  if (status === 401 || status === 403) return "auth_failed"
+  // 收件人不存在、沒加好友或封鎖（封鎖的人通常仍回 200，靠 webhook 的 unfollow 事件解除綁定）。
+  if (status === 400 && /failed to send|not found|'to'/i.test(text)) return "blocked"
+  return "error"
 }
 
 export interface DeliverySummary {
@@ -156,6 +179,13 @@ export function composeNotificationMessage(row: MessageRow, baseUrl: string = we
   ].join("")
   // LINE 單則上限 5000 字：截內文，網址一定保留在最後。
   const tail = `\n\n${linkLabel}：${url}`
+  // 打卡提醒的 LINE 訊息另有短版（payload.lineText）；openExternalBrowser＝用手機瀏覽器開，已登入的人不必在 LINE 裡重登。
+  const short = row.type === "punch_reminder" && typeof row.payload?.lineText === "string" ? row.payload.lineText : null
+  if (short) {
+    const punchUrl = new URL(url)
+    punchUrl.searchParams.set("openExternalBrowser", "1")
+    return { url, text, html, lineText: `${short}\n打卡：${punchUrl.toString()}` }
+  }
   const lineText = head.length + tail.length > 5000 ? `${head.slice(0, 5000 - tail.length - 1)}…${tail}` : `${head}${tail}`
   return { url, text, html, lineText }
 }
@@ -173,8 +203,7 @@ export async function sendNotificationEmail(to: string, row: MessageRow): Promis
   await sendMail({ to, subject: row.title, text, html })
 }
 
-export async function sendNotificationLine(to: string, row: MessageRow): Promise<void> {
-  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN
+export async function sendNotificationLine(to: string, row: MessageRow, token = process.env.LINE_CHANNEL_ACCESS_TOKEN): Promise<void> {
   if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN missing")
 
   const response = await fetch("https://api.line.me/v2/bot/message/push", {
@@ -187,10 +216,11 @@ export async function sendNotificationLine(to: string, row: MessageRow): Promise
       to,
       messages: [{ type: "text", text: composeNotificationMessage(row).lineText }],
     }),
+    signal: AbortSignal.timeout(8_000),
   })
   if (!response.ok) {
     const text = await response.text()
-    throw new Error(`LINE ${response.status}: ${text.slice(0, 300)}`)
+    throw new LineSendError(`LINE ${response.status}: ${text.slice(0, 300)}`, lineFailReason(response.status, text))
   }
 }
 
@@ -256,6 +286,7 @@ async function updateDeliveryState(
   result: DeliveryResult,
   optedOut: DeliveryChannel[] = [],
   notBound: DeliveryChannel[] = [],
+  notBoundReason = "not_bound",
 ) {
   const now = new Date().toISOString()
   const delivery = {
@@ -265,13 +296,13 @@ async function updateDeliveryState(
     delivery[channel] = { status: "sent", at: now }
   }
   for (const item of result.failed) {
-    delivery[item.channel] = { status: "failed", at: now, error: item.error }
+    delivery[item.channel] = { status: "failed", at: now, error: item.error, ...(item.reason ? { reason: item.reason } : {}) }
   }
   for (const channel of optedOut) {
     delivery[channel] = { status: "skipped", at: now, reason: "opt_out" }
   }
   for (const channel of notBound) {
-    delivery[channel] = { status: "skipped", at: now, reason: "not_bound" }
+    delivery[channel] = { status: "skipped", at: now, reason: notBoundReason }
   }
   const payload = { ...(row.payload ?? {}), delivery }
 
@@ -293,7 +324,7 @@ async function updateDeliveryState(
 
 export async function deliverPendingNotifications(
   limit = 50,
-  options: { tenantId?: string } = {},
+  options: { tenantId?: string; deadline?: number } = {},
 ): Promise<DeliverySummary> {
   const cappedLimit = Math.min(Math.max(limit, 1), 200)
   let query = supabaseAdmin
@@ -316,10 +347,30 @@ export async function deliverPendingNotifications(
       await updateDeliveryState(row, { id: row.id, channels: [], sent: [], failed: [] })
     }
   }
+  const results = await deliverRows(rows, { deadline: options.deadline })
+
+  return {
+    scanned: data?.length ?? 0,
+    delivered: results.filter((item) => item.sent.length > 0).length,
+    failed: results.filter((item) => item.failed.length > 0).length,
+    skipped: (data?.length ?? 0) - rows.length + results.filter((item) => item.skipped).length,
+    results,
+  }
+}
+
+/**
+ * 投遞一批通知（佇列與打卡提醒共用）。
+ *   • LINE 回額度用完／限流／金鑰失效 → 這一批同一租戶的 LINE 不再打，其餘的人直接記同一個原因。
+ *   • deadline（毫秒時刻）過了就不再開始新的一則；沒處理的列不動、也不在回傳結果裡（佇列的列留在 pending，下一輪再送）。
+ *   • 失敗的列標成 failed 離開佇列，不會自動重試。
+ */
+export async function deliverRows(rows: NotificationRow[], options: { deadline?: number; concurrency?: number } = {}): Promise<DeliveryResult[]> {
   const { employees, profiles, prefs } = await resolveRecipients(rows)
   const results: DeliveryResult[] = []
+  const accounts = new Map<string, ReturnType<typeof lineNotifyConfigFor>>()
+  const lineStopped = new Map<string, LineSendError>()
 
-  for (const row of rows) {
+  const deliverOne = async (row: NotificationRow): Promise<void> => {
     const pending = deliveryChannels(row).filter((channel) => !alreadyDelivered(row, channel))
     // M13：收件人明示關掉的通道直接不送，並在 payload 記 'skipped' 免得每輪重掃。
     const channels = allowedChannels(pending, prefs.get(row.employee_id))
@@ -330,12 +381,13 @@ export async function deliverPendingNotifications(
       // 先前已送過的列也要寫回狀態離開佇列（原本只寫 opted_out，already_delivered 會每輪重掃）。
       await updateDeliveryState(row, result, optedOut)
       results.push(result)
-      continue
+      return
     }
 
     const employee = employees.get(row.employee_id)
     const profile = profiles.get(row.employee_id)
     const notBound: DeliveryChannel[] = []
+    let notBoundReason = "not_bound"
     for (const channel of channels) {
       try {
         if (channel === "email") {
@@ -352,26 +404,43 @@ export async function deliverPendingNotifications(
             notBound.push(channel)
             continue
           }
-          await sendNotificationLine(to, row)
+          let account = accounts.get(row.tenant_id)
+          if (!account) accounts.set(row.tenant_id, (account = lineNotifyConfigFor(row.tenant_id)))
+          const config = await account
+          const isReminder = row.type === "punch_reminder"
+          // 借用收檔帳號只發打卡提醒；其他通知不從那裡送。提醒沒有帳號可用也只是略過。
+          if ((config?.account === "files" && !isReminder) || (!config && isReminder && !process.env.LINE_CHANNEL_ACCESS_TOKEN)) {
+            notBound.push(channel)
+            notBoundReason = "line_not_enabled"
+            continue
+          }
+          const stopped = lineStopped.get(row.tenant_id)
+          if (stopped) throw stopped
+          await sendNotificationLine(to, row, config?.accessToken)
         }
         result.sent.push(channel)
       } catch (err) {
+        const line = err instanceof LineSendError ? err : null
+        if (line?.stopsRound) lineStopped.set(row.tenant_id, line)
         result.failed.push({
           channel,
           error: err instanceof Error ? err.message : "delivery_failed",
+          ...(line ? { reason: line.reason } : channel === "line" ? { reason: "error" as const } : {}),
         })
       }
     }
-    if (notBound.length > 0 && result.sent.length === 0 && result.failed.length === 0) result.skipped = "not_bound"
-    await updateDeliveryState(row, result, optedOut, notBound)
+    if (notBound.length > 0 && result.sent.length === 0 && result.failed.length === 0) result.skipped = notBoundReason
+    await updateDeliveryState(row, result, optedOut, notBound, notBoundReason)
     results.push(result)
   }
 
-  return {
-    scanned: data?.length ?? 0,
-    delivered: results.filter((item) => item.sent.length > 0).length,
-    failed: results.filter((item) => item.failed.length > 0).length,
-    skipped: (data?.length ?? 0) - rows.length + results.filter((item) => item.skipped).length,
-    results,
+  const queue = [...rows]
+  const worker = async () => {
+    for (let row = queue.shift(); row; row = queue.shift()) {
+      if (options.deadline !== undefined && Date.now() >= options.deadline) return
+      await deliverOne(row)
+    }
   }
+  await Promise.all(Array.from({ length: options.concurrency ?? 1 }, worker))
+  return results
 }

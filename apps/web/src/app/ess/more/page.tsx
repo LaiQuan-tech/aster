@@ -135,7 +135,11 @@ function NotifyChannelCard() {
           })}
         </ul>
       )}
-      {line && prefs !== null && <LineBindingBlock status={line} onChange={setLine} />}
+      {line && prefs !== null && (
+        <div id="line" className="scroll-mt-20">
+          <LineBindingBlock status={line} onChange={setLine} />
+        </div>
+      )}
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
       <p className="mt-3 text-xs text-gray-400">站內通知不受這裡影響，一律會收到。</p>
     </Card>
