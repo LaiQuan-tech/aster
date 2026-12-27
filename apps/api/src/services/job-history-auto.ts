@@ -13,8 +13,12 @@ export const TRANSFER_ACTION = "調部門"
 /** recorded＝寫了一筆；exists＝已經有同一筆（不重複寫）；skipped＝沒有到職日，不寫；failed＝沒寫成。 */
 export type JobHistoryOutcome = "recorded" | "exists" | "skipped" | "failed"
 
-/** 先在經歷手動加「調部門」、再回頭改單位：這段時間內視為同一次異動，不再自動多寫一筆。 */
-const MANUAL_ENTRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+/** 先在經歷手動加「調部門」、再回頭改單位：這段時間內加的、生效日又相近，才視為同一次異動，不再自動多寫一筆。 */
+const DAY_MS = 24 * 60 * 60 * 1000
+const MANUAL_ENTRY_WINDOW_MS = 7 * DAY_MS
+const NEAR_EFFECTIVE_DAYS = 31
+
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY_MS
 
 async function deptNameOf(tenantId: string, deptId: string | null): Promise<string | null> {
   if (!deptId) return null
@@ -86,9 +90,9 @@ export async function recordDeptChange(
     if (error) throw new Error(`employee_job_history: ${error.message}`)
     const last = (data ?? [])[0] as { dept_id: string | null; effective_date: string; created_at: string } | undefined
     if (last && (last.dept_id ?? null) === change.deptId) {
-      const sameDay = String(last.effective_date).slice(0, 10) === change.effectiveDate
+      const apart = daysApart(String(last.effective_date).slice(0, 10), change.effectiveDate)
       const recent = now.getTime() - new Date(last.created_at).getTime() < MANUAL_ENTRY_WINDOW_MS
-      if (sameDay || recent) return "exists"
+      if (apart === 0 || (recent && apart <= NEAR_EFFECTIVE_DAYS)) return "exists"
     }
     await insertEntry(tenantId, employeeId, TRANSFER_ACTION, change.effectiveDate, change.deptId)
     return "recorded"

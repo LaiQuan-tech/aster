@@ -114,14 +114,24 @@ describe("PATCH /employees/:id 改單位 → 自動記「調部門」", () => {
     expect(history()).toHaveLength(0)
   })
 
-  it("先在經歷手動加了調部門、再改單位 → 不多寫一筆；很久以前調過同一單位則照記", async () => {
+  it("先在經歷手動加了調部門、再改單位 → 生效日相近不多寫一筆；很久以前調過同一單位則照記", async () => {
     const manual = { id: "h1", tenant_id: TENANT_ID, employee_id: EMP, action: "調部門", dept_id: DEPT_B, dept_name: "測試乙部", effective_date: "2026-02-01" }
     fake.db.employee_job_history = [{ ...manual, created_at: new Date().toISOString() }]
-    expect((await patch({ deptId: DEPT_B })).body.jobHistory).toBe("exists")
+    expect((await patch({ deptId: DEPT_B, deptEffectiveDate: "2026-03-04" })).body.jobHistory).toBe("exists") // 差 31 天
     expect(history()).toHaveLength(1)
 
     fake.db.employee_job_history = [{ ...manual, created_at: "2020-02-01T00:00:00Z", effective_date: "2020-02-01" }]
     expect(await recordDeptChange(TENANT_ID, EMP, { deptId: DEPT_B, effectiveDate: "2026-02-01" })).toBe("recorded")
+  })
+
+  it("剛手動補記舊的調部門（生效日差超過 31 天）→ 這次異動仍要記；同一天的一律不重複", async () => {
+    const manual = { id: "h1", tenant_id: TENANT_ID, employee_id: EMP, action: "調部門", dept_id: DEPT_B, dept_name: "測試乙部", effective_date: "2026-02-01" }
+    fake.db.employee_job_history = [{ ...manual, created_at: new Date().toISOString() }]
+    expect((await patch({ deptId: DEPT_B, deptEffectiveDate: "2026-03-05" })).body.jobHistory).toBe("recorded")
+    expect(history()).toHaveLength(2)
+
+    fake.db.employee_job_history = [{ ...manual, created_at: "2020-02-01T00:00:00Z" }]
+    expect(await recordDeptChange(TENANT_ID, EMP, { deptId: DEPT_B, effectiveDate: "2026-02-01" })).toBe("exists")
   })
 
   it("只送生效日 → 400；日期不存在 → 400；一般員工 → 403，都不寫", async () => {
@@ -160,6 +170,30 @@ describe("建立員工 → 自動一筆「新進」", () => {
     expect(adminAuth.createUser).not.toHaveBeenCalled()
     fake.db.employees!.push({ ...emp("bbbbbbbb-0000-4000-8000-000000000009", null, "employee", { emp_no: "A002" }), tenant_id: OTHER_TENANT_ID })
     expect((await create(body)).status).toBe(201)
+  })
+
+  it("工號比對不分大小寫、去前後空白（含資料庫既有值帶空白）", async () => {
+    expect((await create({ ...body, empNo: " a001 " })).body.error).toBe("emp_no_taken")
+    fake.db.employees!.push(emp("bbbbbbbb-0000-4000-8000-000000000006", null, "employee", { emp_no: " B_07 " }))
+    expect((await create({ ...body, empNo: "b_07" })).body.error).toBe("emp_no_taken")
+    expect((await create({ ...body, empNo: "bx07" })).status).toBe(201)
+  })
+
+  it("PATCH 改工號：撞號 → 409 不存；沒真的改（含只改大小寫）或清空 → 既有重複資料照樣能存", async () => {
+    const other = "bbbbbbbb-0000-4000-8000-000000000007"
+    fake.db.employees!.push(emp(other, null, "employee", { emp_no: "B007" }))
+    const dup = await patch({ empNo: "b007", name: "測試改名" })
+    expect(dup.status).toBe(409)
+    expect(dup.body.error).toBe("emp_no_taken")
+    expect(fake.writes.filter((w) => w.table === "employees")).toHaveLength(0)
+
+    const me = () => fake.db.employees!.find((e) => e.id === EMP)!
+    me().emp_no = "B007" // 既有重複
+    expect((await patch({ empNo: "B007", name: "測試改名" })).status).toBe(200)
+    expect((await patch({ empNo: "b007" })).status).toBe(200)
+    expect((await patch({ empNo: null })).status).toBe(200)
+    expect((await patch({ empNo: "B008" })).status).toBe(200)
+    expect(me().emp_no).toBe("B008")
   })
 
   it("批次邀請：新建的列記一筆新進；綁定既有列不補", async () => {

@@ -33,6 +33,7 @@ import { loadProjectBossEmpId } from "../services/project-scope.js"
 import { employeesHaveCompany } from "../lib/schema-compat.js"
 import { checkProjectCompany, loadTenantCompanies } from "../services/project-company.js"
 import { recordDeptChange, recordHire, type JobHistoryOutcome } from "../services/job-history-auto.js"
+import { empNoTakenBody, isEmpNoTaken, normalizeEmpNo } from "../services/emp-no.js"
 import { companyInsertPatch, defaultCompanyIdForNewEmployee } from "../services/employee-company.js"
 
 export const employeesRouter = Router()
@@ -428,21 +429,9 @@ employeesRouter.post(
         companyId = await defaultCompanyIdForNewEmployee(tenantId)
       }
       // 工號重複先擋（資料庫沒有唯一索引；與批次邀請的 emp_no_already_bound 同樣意思），一樣在建帳號之前。
-      if (empNo) {
-        const { data: taken, error: takenErr } = await supabaseAdmin
-          .from("employees")
-          .select("id, name")
-          .eq("tenant_id", tenantId)
-          .eq("emp_no", empNo)
-          .limit(1)
-        if (takenErr) {
-          next(new Error(`POST /employees (emp_no): ${takenErr.message}`))
-          return
-        }
-        if ((taken ?? []).length > 0) {
-          res.status(409).json({ error: "emp_no_taken", message: `工號 ${empNo} 已經有人使用` })
-          return
-        }
+      if (empNo && (await isEmpNoTaken(tenantId, empNo))) {
+        res.status(409).json(empNoTakenBody(empNo))
+        return
       }
       if (isPlatformAdminEmail(email)) {
         res.status(409).json({ error: "email_in_other_tenant" })
@@ -738,6 +727,24 @@ employeesRouter.patch(
           assertCanAssignRole(caller, parsed.data.role)
         }
         await assertCanChangeRole(tenantId, caller, { id: String(id), role: target.role as string }, parsed.data.role)
+      }
+      // 工號真的有變才查重複：既有的重複資料只改別的欄位（或只改大小寫）照樣能存。
+      if (parsed.data.empNo) {
+        const { data: cur, error: curErr } = await supabaseAdmin
+          .from("employees")
+          .select("emp_no")
+          .eq("tenant_id", tenantId)
+          .eq("id", id)
+          .maybeSingle()
+        if (curErr) {
+          next(new Error(`PATCH /employees/${id} (emp_no): ${curErr.message}`))
+          return
+        }
+        const changed = cur && normalizeEmpNo(cur.emp_no as string | null) !== normalizeEmpNo(parsed.data.empNo)
+        if (changed && (await isEmpNoTaken(tenantId, parsed.data.empNo, String(id)))) {
+          res.status(409).json(empNoTakenBody(parsed.data.empNo))
+          return
+        }
       }
       // 單位有沒有真的變：改之前先記下原本的單位（讀不到不擋存檔，改完回 failed 讓畫面提示補記）。
       let deptBefore: { deptId: string | null } | "unknown" | null = null

@@ -49,6 +49,8 @@ const sendSchema = z.object({
 const bulkSchema = z.object({
   csv: z.string().min(1, "csv is required"),
   dryRun: z.boolean().optional(),
+  /** 後台「新增員工」單筆表單：工號命中既有員工但姓名不同就擋下，不綁定。 */
+  singleCreate: z.boolean().optional(),
 })
 
 const forgotSchema = z.object({ email: z.string().trim().email() })
@@ -138,6 +140,7 @@ authAccountsRouter.post(
         tenantId,
         csv: parsed.data.csv,
         dryRun: parsed.data.dryRun,
+        singleCreate: parsed.data.singleCreate,
         actorEmpId: await actorEmpId(tenantId, req.auth?.userId),
         context: "POST /employees/bulk-invite",
       })
