@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
-import { EXAMPLE_BASE_SALARY, buildPayrollLogic, ruleVersionText } from "@/lib/law-tracking";
-import { todayDateKey } from "@/lib/salary-history";
+import { todayTaipei } from "@/lib/employee-status";
+import { EXAMPLE_BASE_SALARY, buildPayrollLogic, periodText, ruleVersionText } from "@/lib/law-tracking";
 import { StatutoryInsuranceCard } from "../../module-settings/StatutoryInsuranceCard";
 import { StandardSectionCard } from "../_components";
 import { useLawTrackingData } from "./useLawTrackingData";
@@ -11,7 +11,7 @@ import { useLawTrackingData } from "./useLawTrackingData";
 /** 算薪邏輯：現行規則（GET /rule-config）＋法定數值（@hr/rules）。級距表重用「規則參數」頁的 StatutoryInsuranceCard。 */
 export function PayrollLogicView() {
   const { data, error } = useLawTrackingData(false);
-  const period = todayDateKey().slice(0, 7);
+  const period = todayTaipei().slice(0, 7);
   const sections = useMemo(() => (data ? buildPayrollLogic({ rules: data.rules, period }) : null), [data, period]);
 
   if (error) return <ErrorText>{error}</ErrorText>;
@@ -26,7 +26,8 @@ export function PayrollLogicView() {
     <>
       <Card title="怎麼看這一頁">
         <div className="space-y-2 text-sm leading-6 text-gray-700">
-          <p>這裡說明系統這個月（{period}）算薪水用的規則。數字直接讀自目前生效的公司規則與系統內建的法定數值，不是另外寫的說明文字。</p>
+          <p className="font-medium text-gray-900">以下是 {periodText(period)}適用的規則。計算其他月份的薪資時，用的是該月份當時生效的規則與法定數值，可能和這裡不同。</p>
+          <p>數字直接讀自目前生效的公司規則與系統內建的法定數值，不是另外寫的說明文字。</p>
           <p>
             <span className="font-medium text-gray-900">目前生效：</span>
             {ruleVersionText(data.version)}

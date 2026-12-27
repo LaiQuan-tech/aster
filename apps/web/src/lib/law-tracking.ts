@@ -18,6 +18,7 @@ import {
   STATUTORY_OVERTIME_MONTHLY_CAP_HOURS,
   STATUTORY_OVERTIME_RULES,
   applyOvertimePipeline,
+  computePayslip,
   bereavementDaysOfName,
   employeePremiums,
   favorableDeductRate,
@@ -40,6 +41,10 @@ import {
   resolveOvertimeRounding,
   resolveOvertimeRule,
   resolveFixedHolidayPay,
+  resolveFlexWindow,
+  resolveHolidayPricing,
+  resolveHourlyDailyRounding,
+  resolveOffDayBreak,
   resolvePensionEmployerRate,
   resolvePensionWageLevels,
   resolveRegularLeavePay,
@@ -51,6 +56,7 @@ import {
   statutoryTwFor,
   type AnnualLeaveIncrement,
   type AnnualLeaveTier,
+  type AttendanceDay,
   type OvertimeWhen,
   type RuleConfig,
   type StatutoryLeaveDef,
@@ -100,6 +106,8 @@ export interface StandardSection {
 export const EXAMPLE_BASE_SALARY = 36000;
 
 const money = (n: number) => Math.round(n).toLocaleString("zh-TW");
+/** 引擎算出的金額（保留到小數 2 位，不另外取整）。 */
+const amount = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 const pct = (rate: number) => `${Math.round(rate * 1_000_000) / 10_000}%`;
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const num = (n: number) => String(Math.round(n * 1_000_000) / 1_000_000);
@@ -162,6 +170,8 @@ export interface LeaveStandard {
   law: string | null;
   /** 還沒生效（例如 2027-01-01 才開始的假別）→ 生效日。 */
   startsOn: string | null;
+  /** 公司把對應的假別停用了（系統不會自動建回來）→ 目前無法申請。 */
+  disabled: boolean;
   /** 額度一句話，例如「一年 30 日」。 */
   quota: string;
   /** 規則說明（法規來源檔的文字）。 */
@@ -194,7 +204,9 @@ const OVER_LIMIT_TEXT: Record<StatutoryLeaveDef["overLimit"], string | null> = {
   none: null,
 };
 
-function quotaText(v: StatutoryLeaveVersion): string {
+function quotaText(v: StatutoryLeaveVersion, kind?: string): string {
+  // 流產假（未滿 3 個月）：日數依妊娠週數不同，資料裡的 days 是最多的那一級。
+  if (kind === "miscarriage_short" && v.days !== null) return `每次最多 ${v.days} 日（依妊娠週數）`;
   if (v.days === null) return v.period === "seniority" ? "依年資" : "依實際需要";
   if (v.period === "year") return `一年 ${v.days} 日`;
   if (v.period === "child") return `每名子女 ${v.days} 日`;
@@ -255,7 +267,7 @@ function payLine(def: StatutoryLeaveDef, type: CompanyLeaveType, today: string):
 
 /**
  * 記假標準：先列法定假別（每一種對應到公司哪個假別、給薪用哪一邊），再列公司自訂假別。
- * today＝'YYYY-MM-DD'（選法規版本用）。停用的公司假別不列。
+ * today＝'YYYY-MM-DD'（選法規版本用）。leaveTypes 請連停用的一起給：法定假別被公司停用要標示「無法申請」；停用的自訂假別不列。
  */
 export function buildLeaveStandards(input: { leaveTypes: readonly CompanyLeaveType[]; rules: RuleConfig; today: string }): {
   statutory: LeaveStandard[];
@@ -265,23 +277,33 @@ export function buildLeaveStandards(input: { leaveTypes: readonly CompanyLeaveTy
   const active = input.leaveTypes.filter((t) => !t.disabledAt);
   const kindOf = (t: CompanyLeaveType) => statutoryLeaveKindOf({ code: t.code, name: t.name, statutoryKind: t.statutoryKind ?? null });
   // 公司只有一個泛用「喪假」→ 8／6／3 日三種都由它處理。
-  const genericBereavement = active.filter((t) => kindOf(t) === "bereavement_8" && bereavementDaysOfName(normLeaveName(t.name)) === null);
+  const isGeneric = (t: CompanyLeaveType) => kindOf(t) === "bereavement_8" && bereavementDaysOfName(normLeaveName(t.name)) === null;
 
   const statutory = STATUTORY_LEAVES.map((def): LeaveStandard => {
     const available = statutoryLeaveAvailable(def.kind, today);
     const v = statutoryLeaveVersion(def.kind, today);
-    const matched = active.filter((t) => kindOf(t) === def.kind);
-    const types = matched.length > 0 ? matched : isBereavementKind(def.kind) ? genericBereavement : [];
+    const direct = input.leaveTypes.filter((t) => kindOf(t) === def.kind);
+    const all = direct.length > 0 ? direct : isBereavementKind(def.kind) ? input.leaveTypes.filter(isGeneric) : [];
+    const types = all.filter((t) => !t.disabledAt);
+    // 對應的公司假別全部停用：系統把停用的也當成「已存在」、不會自動建回來，所以員工請不到。
+    const disabled = all.length > 0 && types.length === 0;
     const statutoryRate = statutoryDeductRate(def.kind, today);
     const facts: { label: string; text: string }[] = [
-      { label: "可請多少", text: `${quotaText(v)}${v.includesHolidays ? "（連續計算，中間的假日也算進去）" : ""}` },
+      { label: "可請多少", text: `${quotaText(v, def.kind)}${v.includesHolidays ? "（連續計算，中間的假日也算進去）" : ""}` },
       { label: "最小單位", text: v.unit },
     ];
     if (v.eligibility) facts.push({ label: "資格與期限", text: v.eligibility });
     if (v.deductRateUnderSixMonths !== undefined && v.deductRateUnderSixMonths !== v.deductRate) {
       facts.push({ label: "到職未滿 6 個月", text: payText(v.deductRateUnderSixMonths) });
     }
-    facts.push({ label: "證明文件", text: def.requiresAttachment ? `需要附：${def.proof ?? "相關證明"}` : "不需要" });
+    // 實際擋核准的是公司假別主檔的「須附證明」設定（API 核准時檢查）；法規只是允許雇主要求。
+    for (const t of types) {
+      facts.push({
+        label: "證明文件（系統實際要求）",
+        text: `${t.requiresAttachment ? "要有附件才能核准" : "不用附件也能核准"}（公司假別「${t.name}」的設定）`,
+      });
+    }
+    facts.push({ label: "證明文件（法規）", text: def.requiresAttachment ? `法規允許雇主要求：${def.proof ?? "相關證明"}` : "法規沒有要求附證明" });
     const over = OVER_LIMIT_TEXT[def.overLimit];
     if (over) facts.push({ label: "超過額度", text: over });
     facts.push({ label: "全勤獎金", text: def.attendanceBonus });
@@ -290,7 +312,8 @@ export function buildLeaveStandards(input: { leaveTypes: readonly CompanyLeaveTy
       name: def.name,
       law: def.law,
       startsOn: available ? null : (def.availableFrom ?? v.from),
-      quota: quotaText(v),
+      disabled,
+      quota: quotaText(v, def.kind),
       rule: v.rule,
       facts,
       pay: types.map((t) => payLine(def, t, today)),
@@ -310,9 +333,10 @@ export function buildLeaveStandards(input: { leaveTypes: readonly CompanyLeaveTy
         name: t.name,
         law: null,
         startsOn: null,
+        disabled: false,
         quota: "公司自訂",
         rule: "公司自己訂的假別，法規沒有規定日數與給薪，系統照公司設定處理；可請的時數看「假別餘額」分頁。",
-        facts: [{ label: "證明文件", text: t.requiresAttachment ? "需要附證明" : "不需要" }],
+        facts: [{ label: "證明文件（系統實際要求）", text: t.requiresAttachment ? "要有附件才能核准" : "不用附件也能核准" }],
         pay: [{ companyName: t.name, company: payText(rate), statutory: "法規沒有規定", applied: payText(rate), source: "company", note: "照公司設定" }],
         statutoryPay: null,
         upcoming: [],
@@ -363,13 +387,65 @@ const ROUNDING_MODE_TEXT = { floor: "無條件捨去", nearest: "四捨五入", 
 
 function overtimeMinuteExamples(rules: RuleConfig): string[] {
   const meal = resolveOvertimeMealBreak(rules);
-  const flags = meal?.mode === "opt_in" ? { dinnerTaken: true } : undefined;
   const samples = [...new Set([20, 50, 100, (meal?.afterMinutes ?? 180) + 20])];
+  if (meal?.mode !== "opt_in") {
+    return samples.map((raw) => `平日多做 ${raw} 分鐘 → 算 ${applyOvertimePipeline(raw, rules, "workday")} 分鐘加班`);
+  }
+  // 勾選制：有勾、沒勾都列。
   return samples.map((raw) => {
-    const counted = applyOvertimePipeline(raw, rules, "workday", undefined, flags);
-    const dinner = flags ? "（有勾用餐）" : "";
-    return `平日多做 ${raw} 分鐘${dinner} → 算 ${counted} 分鐘加班`;
+    const off = applyOvertimePipeline(raw, rules, "workday");
+    const on = applyOvertimePipeline(raw, rules, "workday", undefined, { dinnerTaken: true });
+    return `平日多做 ${raw} 分鐘 → 沒勾用餐算 ${off} 分鐘、有勾用餐算 ${on} 分鐘加班`;
   });
+}
+
+const DAY_TYPE_OF: Record<OvertimeWhen, AttendanceDay["dayType"]> = {
+  weekday_ot: "workday",
+  rest_day: "rest_day",
+  fixed_holiday: "fixed_holiday",
+  regular_leave: "regular_leave",
+};
+
+/**
+ * 舉例用的加班費：組一天的出勤（加班分鐘跑同一條加班管線），直接丟進計薪引擎 computePayslip 取 overtimePay。
+ * 所以取整、保底、固定時薪、例假與休息日取高、國定假日與平日取高……全部和實際薪資單同一套。
+ * hours＝平日是「正常工時以外多做的時數」，其他日別是「當天計入的出勤時數」。月薪制、本薪 baseSalary、沒有津貼。
+ * 算不出來（規則不完整）→ null，畫面不列舉例。
+ */
+export function overtimePayExample(rules: RuleConfig, when: OvertimeWhen, hours: number, baseSalary = EXAMPLE_BASE_SALARY): number | null {
+  try {
+    const dayType = DAY_TYPE_OF[when];
+    const raw = Math.round(hours * 60);
+    const overtimeMinutes = applyOvertimePipeline(raw, rules, dayType);
+    const regular = Math.round(rules.payroll.dailyRegularHours * 60);
+    const day: AttendanceDay = {
+      date: "2026-01-05",
+      workedMinutes: dayType === "workday" ? regular + raw : raw,
+      lateMinutes: 0,
+      overtimeMinutes,
+      nightMinutes: 0,
+      dayType,
+    };
+    return computePayslip([day], { method: "monthly", baseSalary }, rules).overtimePay;
+  } catch {
+    return null;
+  }
+}
+
+/** 全勤的遲到級距 → 「5 分鐘以內不扣」「6～15 分鐘扣 500 元」「超過 15 分鐘扣 2,000 元」（與引擎同樣由前往後取第一個符合的級距）。 */
+export function attendanceTiersText(tiers: RuleConfig["attendance_bonus"]["tiers"]): string[] {
+  const parts: string[] = [];
+  let prev: number | null = null;
+  for (const tier of tiers) {
+    const what = tier.deduct > 0 ? `扣 ${money(tier.deduct)} 元` : "不扣";
+    if (tier.lateMinutesUpTo === null) {
+      parts.push(prev === null ? `不論遲到幾分鐘都${what}` : `超過 ${prev} 分鐘${what}`);
+      break;
+    }
+    parts.push(prev === null ? `${tier.lateMinutesUpTo} 分鐘以內${what}` : `${prev + 1}～${tier.lateMinutesUpTo} 分鐘${what}`);
+    prev = tier.lateMinutesUpTo;
+  }
+  return parts;
 }
 
 function overtimeSection(rules: RuleConfig): StandardSection {
@@ -412,7 +488,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
     text: !meal
       ? "不扣用餐時間。"
       : meal.mode === "opt_in"
-        ? `員工在加班當天勾選「有用公司晚餐」才扣 ${meal.deductMinutes} 分鐘${meal.afterMinutes > 0 ? `（且加班超過 ${meal.afterMinutes} 分鐘）` : ""}；沒勾不扣。`
+        ? `員工在加班當天勾選「有用公司晚餐」才扣 ${meal.deductMinutes} 分鐘${meal.afterMinutes > 0 ? `（且加班超過 ${meal.afterMinutes} 分鐘）` : ""}；沒勾不扣。休息日與假日出勤，在正常工時（${num(regularHours)} 小時）以內有勾也不扣${meal.afterMinutes > 0 ? `，超過正常工時 ${meal.afterMinutes} 分鐘以上才扣` : "，超過正常工時才扣"}。`
         : `當天加班超過 ${meal.afterMinutes} 分鐘，先扣 ${meal.deductMinutes} 分鐘用餐時間，再取整。休息日與假日出勤是「超過正常工時的部分」超過 ${meal.afterMinutes} 分鐘才扣。`,
   });
 
@@ -425,6 +501,9 @@ function overtimeSection(rules: RuleConfig): StandardSection {
     examples: typeof flat === "number" && flat > 0 ? [] : [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、沒有津貼 → ${money(EXAMPLE_BASE_SALARY)} ÷ ${num(divisor)} = 每小時 ${num(hourly)} 元`],
   });
 
+  const isFlat = typeof flat === "number" && flat > 0;
+  const regularLeaveMax = resolveRegularLeavePay(rules) === "max_rest_day";
+  const fixedHolidayMax = resolveFixedHolidayPay(rules) === "max_weekday";
   for (const s of SCENARIOS) {
     const rule = resolveOvertimeRule(rules, s.when);
     const legal = STATUTORY_OVERTIME_RULES.find((r) => r.when === s.when);
@@ -432,30 +511,44 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       rows.push({ label: s.label, text: "公司規則沒有設定這種情況，系統不計加班費。", ...(legal ? { statutory: overtimeTiersText(legal) } : {}), warn: "這種出勤目前不會算加班費，請確認。" });
       continue;
     }
-    const below = !rule.compTime && legal ? Array.from({ length: 12 }, (_, i) => i + 1).some((h) => overtimeRateAtHour(rule, h) < overtimeRateAtHour(legal, h) - 1e-6) : false;
+    const flatApplies = isFlat && !rule.compTime;
+    const below = !isFlat && !rule.compTime && legal ? Array.from({ length: 12 }, (_, i) => i + 1).some((h) => overtimeRateAtHour(rule, h) < overtimeRateAtHour(legal, h) - 1e-6) : false;
+    // 固定時薪蓋掉所有倍率（引擎 priceOvertimeDay）；保底時數與轉補休仍照規則。
+    const company = flatApplies
+      ? `每小時固定 ${money(flat ?? 0)} 元，不乘倍率${rule.minChargeHours && rule.minChargeHours > 0 ? `；當天只要有出勤，至少算 ${num(rule.minChargeHours)} 小時` : ""}`
+      : overtimeTiersText(rule);
+    const higher = rule.compTime
+      ? null
+      : s.when === "regular_leave" && regularLeaveMax
+        ? "例假規則與「休息日的算法」各算一次，取金額高的給"
+        : s.when === "fixed_holiday" && fixedHolidayMax
+          ? "國定假日規則與「平日倍率 × 整段工時」各算一次，取金額高的給"
+          : null;
+    const notes: string[] = [];
+    if (s.extra) notes.push("月薪已包含當天的工資，這裡是另外加發的部分。");
+    if (higher) notes.push(`${higher}，員工不會因此少領。`);
+    if (s.when === "fixed_holiday" && resolveHolidayPricing(rules) === "legal" && !rule.compTime) {
+      notes.push("時薪制員工：8 小時內照實際出勤時數 × 2 計算，不套「至少算 8 小時」；再和原本的算法（至少算 8 小時 × 公司設定倍率）比較，取金額高的給。");
+    }
+    if (s.when === "regular_leave") notes.push("依法例假日出勤要另外補假一天：系統只在月表標示「需補假 1 日」，不會自動加進補休餘額，要由人資另外安排。");
     const examples: string[] = [];
-    if (!rule.compTime && !(typeof flat === "number" && flat > 0)) {
-      const hours = s.when === "weekday_ot" ? 2 : 8;
-      let pay = 0;
-      for (let h = 1; h <= hours; h += 1) pay += hourly * overtimeRateAtHour(rule, h);
-      examples.push(`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、${s.when === "weekday_ot" ? "平日加班" : "當天出勤"} ${hours} 小時 → ${s.extra ? "另外加發" : "加班費"}約 ${money(pay)} 元`);
+    if (!rule.compTime) {
+      for (const hours of s.when === "weekday_ot" ? [2] : s.when === "regular_leave" ? [4, 8] : [8]) {
+        const pay = overtimePayExample(rules, s.when, hours);
+        if (pay === null) continue;
+        examples.push(`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、${s.when === "weekday_ot" ? "平日加班" : "當天出勤"} ${hours} 小時 → ${s.extra ? "另外加發" : "加班費"} ${amount(pay)} 元`);
+      }
     }
     rows.push({
       label: s.label,
-      text: `${overtimeTiersText(rule)}。${s.extra ? "月薪已包含當天的工資，這裡是另外加發的部分。" : ""}${s.when === "regular_leave" ? "例假日出勤另外要補休一天。" : ""}`,
-      company: overtimeTiersText(rule),
+      text: `${company}。${notes.join("")}`,
+      company,
       ...(legal ? { statutory: overtimeTiersText(legal) } : {}),
-      applied: "照公司設定（上面那一行）",
+      applied: higher ?? (flatApplies ? "照公司設定的固定時薪" : "照公司設定（上面那一行）"),
       ...(below ? { warn: "公司設定的倍率有低於法定的時段，請確認。" } : {}),
+      ...(flatApplies ? { warn: "固定時薪不乘倍率，是否不低於法定倍率換算的金額，請自行確認。" } : {}),
       examples,
     });
-  }
-
-  if (resolveRegularLeavePay(rules) === "max_rest_day") {
-    rows.push({ label: "例假日加發的保障", text: "例假日的加發金額，系統會再用「休息日的算法」算一次，兩個取高的給，員工不會因此少領。" });
-  }
-  if (resolveFixedHolidayPay(rules) === "max_weekday") {
-    rows.push({ label: "國定假日加發的保障", text: "國定假日的加發金額，系統會再用「平日倍率 × 整段工時」算一次，兩個取高的給。" });
   }
 
   rows.push({
@@ -466,7 +559,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
         : beyond === "pay_in_month"
           ? "超過的時數照樣付進當月薪資，上限只用來提醒。"
           : "超過只在月表標示提醒，薪資照算。"
-    }例假日出勤不計入這個上限。`,
+    }國定假日與特休日出勤，正常工時（${num(regularHours)} 小時）以內不計入、超過的部分才計入；例假日出勤不計入這個上限，但超過 ${num(regularHours)} 小時的部分仍會算進每月加班提醒。`,
     company: `每月 ${num(cap)} 小時`,
     statutory: `每月 ${STATUTORY_OVERTIME_MONTHLY_CAP_HOURS} 小時（勞基法第 32 條）`,
     applied: "照公司設定",
@@ -528,9 +621,7 @@ function leaveDeductionSection(rules: RuleConfig): StandardSection {
   const hours = rules.payroll.dailyRegularHours;
   const hourly = round4(EXAMPLE_BASE_SALARY / divisor);
   const bonus = rules.attendance_bonus;
-  const tiers = bonus.tiers
-    .filter((t) => t.deduct > 0)
-    .map((t) => (t.lateMinutesUpTo === null ? `其餘扣 ${money(t.deduct)} 元` : `當月遲到累計 ${t.lateMinutesUpTo} 分鐘以內扣 ${money(t.deduct)} 元`));
+  const tiers = attendanceTiersText(bonus.tiers);
   return {
     key: "leave",
     title: "請假怎麼扣薪",
@@ -557,7 +648,7 @@ function leaveDeductionSection(rules: RuleConfig): StandardSection {
       },
       {
         label: "全勤獎金",
-        text: `規則設定的全勤獎金基準是 ${money(bonus.base)} 元${tiers.length > 0 ? `；${tiers.join("、")}` : ""}。全勤獎金只看遲到，不因請假而扣。`,
+        text: `規則設定的全勤獎金基準是 ${money(bonus.base)} 元。依當月遲到累計分鐘扣：${tiers.join("；")}。老闆核定「不影響全勤」的遲到不計入累計。全勤獎金只看遲到，不因請假而扣。`,
       },
       {
         label: "遲到、早退",
@@ -574,7 +665,7 @@ function insuranceSection(rules: RuleConfig, period: string): StandardSection {
   const employerRate = resolvePensionEmployerRate(rules);
   const pensionRow: StandardRow = {
     label: "勞工退休金（公司提撥）",
-    text: `公司每月另外提撥「月提繳工資 × ${pct(employerRate)}」到員工的勞退專戶，不從員工薪水扣。月提繳工資留空時，依本薪 + 計入投保的固定津貼對勞退分級表往上取級距。員工自願提繳的部分才會從薪水扣。`,
+    text: `公司每月另外提撥「月提繳工資 × ${pct(employerRate)}」到員工的勞退專戶，不從員工薪水扣。月中到職或離職按提繳天數折算（每月以 30 天計）。月提繳工資留空時，依本薪 + 計入投保的固定津貼對勞退分級表往上取級距。員工自願提繳的部分才會從薪水扣。`,
     company: pct(employerRate),
     statutory: `至少 ${pct(PENSION_EMPLOYER_RATE_MIN)}（勞工退休金條例第 14 條）`,
     applied: employerRate > PENSION_EMPLOYER_RATE_MIN ? "照公司設定（高於法定）" : "與法定相同",
@@ -601,7 +692,7 @@ function insuranceSection(rules: RuleConfig, period: string): StandardSection {
     rows: [
       {
         label: "投保薪資怎麼決定",
-        text: "員工薪資資料的投保薪資留空 → 系統用「本薪 + 計入投保的固定津貼」對分級表，取不低於這個金額的最小一級；有填 → 照填的申報值；填 0 → 不在本公司投保、不扣。",
+        text: "員工薪資資料的投保薪資留空 → 系統用「本薪 + 計入投保的固定津貼」對分級表，取不低於這個金額的最小一級；有填 → 以申報值為準，但會對齊到當期的分級表（不在表上的金額往上取一級；月薪達最低工資的員工不會低於第 1 級），不會因為實際薪資比較高而自動調高；填 0 → 不在本公司投保、不扣。",
         examples: [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元 → 勞保投保薪資 ${money(insured.labor)} 元、健保投保金額 ${money(insured.health)} 元`],
       },
       {
@@ -632,14 +723,67 @@ function insuranceSection(rules: RuleConfig, period: string): StandardSection {
   };
 }
 
-/** 算薪邏輯：加班、日薪時薪換算、請假扣薪、保險。period＝'YYYY-MM'（選法定版本用）。 */
+/** 本頁沒有逐條說明的規則：列出名稱與目前的設定值。 */
+function notCoveredSection(rules: RuleConfig, period: string): StandardSection {
+  const monthStart = `${period}-01`;
+  const offDay = resolveOffDayBreak(rules, monthStart);
+  const offDaySource = rules.attendance?.offDayBreak === undefined ? "系統預設" : "公司設定";
+  const offDayFuture = offDay ? null : resolveOffDayBreak(rules, "9999-12-31");
+  const flex = resolveFlexWindow(rules, monthStart);
+  const hourlyRounding = resolveHourlyDailyRounding(rules);
+  const offDayRule = (r: NonNullable<typeof offDay>) => `休息日、例假日、國定假日出勤，每連續工作滿 ${num(r.everyMinutes / 60)} 小時後，超過的部分自動扣最多 ${r.breakMinutes} 分鐘休息`;
+  return {
+    key: "not-covered",
+    title: "本頁未涵蓋的規則",
+    intro: "下面這些也會影響工時或薪資，本頁只列出目前的設定，沒有逐條舉例。",
+    rows: [
+      {
+        label: "假日出勤的休息時間",
+        text: offDay
+          ? `${offDayRule(offDay)}（${offDaySource}，${offDay.effectiveFrom} 起）。上面假日出勤的舉例，時數指的是扣完休息後計入的時數。`
+          : offDayFuture
+            ? `這個月還不扣。${offDayFuture.effectiveFrom} 起：${offDayRule(offDayFuture)}（${offDaySource}）。`
+            : "目前關閉，不自動扣。",
+      },
+      {
+        label: "彈性上班",
+        text: flex
+          ? `沒有排班的上班日：${flex.startFrom} 以前的打卡不算工時，晚於 ${flex.startUntil} 到班才算遲到，要做滿 ${num(flex.workMinutes / 60)} 小時（午休另計）；遲到、早退依此判斷。`
+          : "這個月沒有啟用。",
+      },
+      {
+        label: "時薪制每日工時取整",
+        text: hourlyRounding
+          ? `時薪制員工每天的正常工時以 ${hourlyRounding.unitMinutes} 分鐘為單位${hourlyRounding.mode === "ceil" ? "無條件進位" : hourlyRounding.mode === "floor" ? "無條件捨去" : "四捨五入"}。`
+          : "沒有設定，時薪制照實際分鐘計算。",
+      },
+      {
+        label: "其他",
+        text: "薪資所得稅扣繳、二代健保補充保費、獎金與分潤、預支與代墊、前期更正的補發或扣回、轉補休的加班、特休未休折發工資、有排班時的午休與遲到判定。",
+      },
+    ],
+  };
+}
+
+/** 算薪邏輯：加班、日薪時薪換算、請假扣薪、保險、未涵蓋的規則。period＝'YYYY-MM'（選法定版本用）。 */
 export function buildPayrollLogic(input: { rules: RuleConfig; period: string }): StandardSection[] {
   const { rules, period } = input;
-  return [overtimeSection(rules), wageSection(rules), leaveDeductionSection(rules), insuranceSection(rules, period)];
+  return [overtimeSection(rules), wageSection(rules), leaveDeductionSection(rules), insuranceSection(rules, period), notCoveredSection(rules, period)];
+}
+
+/** 'YYYY-MM' → 「2026 年 12 月」。 */
+export function periodText(period: string): string {
+  const [y, m] = period.split("-");
+  return `${y} 年 ${Number(m)} 月`;
 }
 
 /** 「目前生效的規則版本」一句話。 */
 export function ruleVersionText(res: { version: number; effectiveFrom: string | null; isDefault: boolean }): string {
-  if (res.isDefault) return "公司還沒有存過自己的規則，目前用的是系統預設值。";
+  // isDefault 有兩種情況（API loadRuleConfig）：這個月沒有適用的版本（version 0），或選到的那一版內容讀不出來而退回預設。
+  if (res.isDefault) {
+    return res.version > 0
+      ? `公司規則第 ${res.version} 版的內容讀不出來，系統目前改用預設值計算。請盡快到「設定 → 規則參數」檢查並重新儲存。`
+      : "這個月沒有適用的公司規則（還沒存過，或生效日晚於本月），目前用的是系統預設值。";
+  }
   return `公司規則第 ${res.version} 版${res.effectiveFrom ? `，${res.effectiveFrom} 起生效` : ""}。`;
 }

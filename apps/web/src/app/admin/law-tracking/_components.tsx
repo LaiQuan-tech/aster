@@ -105,13 +105,19 @@ export function LeaveStandardItem({ item }: { item: LeaveStandard }) {
         <h3 className="text-sm font-semibold text-gray-900">{item.name}</h3>
         <Pill tone="gray">{item.quota}</Pill>
         {item.startsOn && <Pill tone="amber">{item.startsOn} 起才有</Pill>}
+        {item.disabled && <Pill tone="red">公司已停用，目前無法申請</Pill>}
       </div>
       {item.law && <p className="mt-0.5 text-xs text-gray-500">依據：{item.law}</p>}
       <p className="mt-1 break-words text-sm leading-6 text-gray-800">{item.rule}</p>
 
       {item.annual && <AnnualTable annual={item.annual} />}
 
-      {item.pay.length === 0
+      {item.disabled ? (
+        <>
+          {item.statutoryPay && <Compare statutory={item.statutoryPay} applied="公司已停用這個假別，員工目前無法申請" />}
+          <Warn>這是法律規定要給的假，但公司的假別設定裡已經停用，系統不會自動開回來。要恢復請到「設定 → 假別」重新啟用。</Warn>
+        </>
+      ) : item.pay.length === 0
         ? item.statutoryPay && <Compare statutory={item.statutoryPay} applied={`${item.statutoryPay}（公司沒有另外設定，照法定）`} />
         : item.pay.map((p) => (
             <div key={p.companyName}>

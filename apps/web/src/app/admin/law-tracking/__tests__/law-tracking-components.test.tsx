@@ -48,4 +48,16 @@ describe("法規追蹤元件", () => {
     expect(html).toContain("滿 6 個月");
     expect(html).toContain("公司沒有另外設定，照法定");
   });
+
+  it("法定假別被公司停用：標示無法申請，不出現「照法定」", () => {
+    const built = buildLeaveStandards({
+      rules,
+      today: "2026-12-27",
+      leaveTypes: [{ id: "t2", code: "menstrual", name: "生理假", paid: true, deduct_rate: "0.5", disabledAt: "2026-06-01T00:00:00Z" }],
+    });
+    const html = renderToStaticMarkup(<LeaveStandardList title="法定假別" items={built.statutory.filter((s) => s.key === "menstrual")} />);
+    expect(html).toContain("公司已停用，目前無法申請");
+    expect(html).toContain("公司已停用這個假別，員工目前無法申請");
+    expect(html).not.toContain("照法定");
+  });
 });
