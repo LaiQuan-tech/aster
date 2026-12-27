@@ -40,7 +40,6 @@ import { EmployeeRoster } from "./_components/EmployeeRoster";
 import { clearSheetFocusHash, requestSheetFocus, setSheetFocusHash, type SheetFocus } from "@/lib/sheet-focus";
 import { SheetReviewBar } from "./_components/SheetReviewBar";
 import { BatchAnomalyCard } from "./_components/BatchAnomalyCard";
-import { MonthCloseFlowBar } from "@/components/MonthCloseFlowBar";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 
 /**
@@ -429,40 +428,18 @@ export default function AttendanceStatementsPage() {
           </div>
         </div>
 
-        <div className="mt-3 print:hidden">
-          <MonthCloseFlowBar
-            period={period}
-            current={periodClose?.status === "closed" ? "lock" : todo.anomalyPeople > 0 ? "anomalies" : todo.notSubmitted + todo.waitingManager + todo.waitingApprove > 0 ? "approve" : todo.noSheet > 0 ? "sheets" : "salary"}
-            counts={{ anomalies: todo.anomalyPeople, approve: todo.notSubmitted + todo.waitingManager + todo.waitingApprove, sheets: todo.noSheet }}
-          />
-        </div>
         <WholeGroupNote className="mt-2 sm:text-right">「產生月表」會處理全集團所有人；匯出只有這家公司。</WholeGroupNote>
         <CompanyHiddenNote className="mt-2">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
 
         {/* 需要處理什麼：一進來先看這四個數字，下一步只給一顆按鈕。批次與總覽在這頁，逐筆審核在審核中心。 */}
         {todo.people > 0 && (
           <>
-            <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="需要處理什麼">
-              <button type="button" onClick={() => { setStatus("manager_reviewed"); setOnlyAnomaly(false); }} className="rounded-xl bg-gray-50 p-3 text-left hover:bg-gray-100">
-                <p className="text-xs text-gray-500">待核准</p>
-                <p className="mt-1 text-lg font-semibold text-gray-900">{todo.waitingApprove} 張</p>
-                <p className="text-xs text-gray-500">無異常 {todo.cleanReadyIds.length} 張可一鍵核准</p>
-              </button>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className="rounded-xl bg-gray-50 p-3 text-left hover:bg-gray-100">
-                <p className="text-xs text-gray-500">異常需處理</p>
-                <p className={`mt-1 text-lg font-semibold ${todo.anomalyPeople > 0 ? "text-red-700" : "text-gray-900"}`}>{todo.anomalyPeople} 人</p>
-                <p className="text-xs text-gray-500">逐筆看，點我只看待確認</p>
-              </button>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(true); }} className="rounded-xl bg-gray-50 p-3 text-left hover:bg-gray-100">
-                <p className="text-xs text-gray-500">未送出</p>
-                <p className="mt-1 text-lg font-semibold text-gray-900">{todo.notSubmitted + todo.noSheet} 人</p>
-                <p className="text-xs text-gray-500">{todo.noSheet > 0 ? `其中 ${todo.noSheet} 人還沒產生月表` : "等員工送出"}{todo.waitingManager > 0 ? `・待主管審 ${todo.waitingManager} 張` : ""}</p>
-              </button>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(false); }} className="rounded-xl bg-gray-50 p-3 text-left hover:bg-gray-100">
-                <p className="text-xs text-gray-500">已完成</p>
-                <p className="mt-1 text-lg font-semibold text-gray-900">{todo.done} / {todo.people} 人</p>
-                <p className="text-xs text-gray-500">已核准或已鎖定，點我看全部</p>
-              </button>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="需要處理什麼">
+              <span className="text-sm font-semibold text-gray-900">待處理</span>
+              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className={`rounded-full px-3 py-1.5 text-sm ${todo.anomalyPeople>0?"bg-red-50 font-semibold text-red-700":"bg-gray-100 text-gray-600"}`}>異常 {todo.anomalyPeople} 人</button>
+              <button type="button" onClick={() => { setStatus("manager_reviewed"); setOnlyAnomaly(false); }} className="rounded-full bg-gray-100 px-3 py-1.5 text-sm text-gray-700">待核准 {todo.waitingApprove} 張（無異常 {todo.cleanReadyIds.length}）</button>
+              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(true); }} className="rounded-full bg-gray-100 px-3 py-1.5 text-sm text-gray-700">未送出 {todo.notSubmitted + todo.noSheet} 人{todo.waitingManager>0?`・待主管 ${todo.waitingManager}`:""}</button>
+              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(false); }} className="rounded-full bg-green-50 px-3 py-1.5 text-sm text-green-700">已完成 {todo.done}／{todo.people} 人</button>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl border border-gray-100 px-3 py-2" data-testid="next-step">
               <span className="text-sm text-gray-700">

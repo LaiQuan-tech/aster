@@ -35,6 +35,7 @@ export function BatchAnomalyCard({
   const [acks, setAcks] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState(false); // 2026-12-28 版面整理：預設收合，只留一行摘要
 
   const keyOf = (code: string, sheetId: string, date: string) => `${code}|${sheetId}|${date}`;
 
@@ -123,7 +124,10 @@ export function BatchAnomalyCard({
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-red-700">
             {groups === null ? "…" : `${total} 項未填說明`}
           </span>
-          <span className="text-xs text-gray-400">展開明細勾選要處理的項目，填說明一次確認</span>
+          <span className="min-w-0 truncate text-xs text-gray-400">{(groups ?? []).map((g) => `${ANOMALY_CODE_LABEL[g.code] ?? g.message} ${g.count}`).join("・")}</span>
+          <button type="button" className="ml-auto shrink-0 rounded-md border border-gray-200 px-3 py-1 text-xs font-medium" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+            {open ? "收合" : "展開處理"}
+          </button>
         </div>
         {message && <p className="mt-2 text-sm text-green-700">{message}</p>}
         {error && (
@@ -131,7 +135,7 @@ export function BatchAnomalyCard({
             <ErrorText>{error}</ErrorText>
           </div>
         )}
-        <div className="mt-3 space-y-3">
+        {open && <div className="mt-3 space-y-3">
           {(groups ?? []).map((g) => {
             const checkedCount = g.items.filter((i) => checked.has(keyOf(g.code, i.sheetId, i.date))).length;
             const allChecked = g.items.length > 0 && checkedCount === g.items.length;
@@ -226,7 +230,7 @@ export function BatchAnomalyCard({
               </div>
             );
           })}
-        </div>
+        </div>}
       </div>
     </Card>
   );
