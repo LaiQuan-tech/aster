@@ -12,6 +12,8 @@
  *   - 沒帶 ?period 時的預設月份：上個月有月表且未鎖定 → 上個月，否則當月。
  *   - 員工清單（GET /payroll-periods/:period/employees；可搜尋、篩選 全部／未就緒／已就緒／有提醒）：
  *     待簽申請、出勤月表、遲到說明、核銷／報銷、薪資單（狀態＋實發）。點選 → 明細面板（_components/EmployeeMonthPanel）。
+ *   - 即時薪資（2026-12-27，_components/LivePay）：清單多一欄「即時薪資」＝系統現在算出來的實發（和正式結算同一支引擎，只算不存），
+ *     點人在明細面板下方看逐項金額、和薪資單並排對照；另外讀、不擋主畫面。
  *   - 底部：鎖定區（_components/PeriodLockCard：未全過時按鈕停用並列出卡在誰、哪一項；重新開放與權限照舊；最近 12 個月收合）、
  *     薪資加減項（前期更正，#payroll-adjustments）、工資清冊明細（原薪資單頁的全表，收合）。
  *   - 員工薪資保險資料（基本薪資、投保、勞退、固定津貼、健保眷屬、扶養親屬）搬到員工內頁的「薪資與勞健保」區
@@ -51,6 +53,7 @@ import {
 import { payrollPeriodErrorMessage } from "@/lib/payroll-periods-api";
 import { errorMessageOf } from "@/lib/period-closed";
 import { EmployeeMonthPanel } from "./_components/EmployeeMonthPanel";
+import { LivePayCellView, LivePayDetail, useLivePay } from "./_components/LivePay";
 import { PayrollAttentionCard } from "./_components/PayrollAttentionCard";
 import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSummaryText, type RunResult } from "@/lib/payroll-attention";
 import { previousPeriod } from "@/lib/payroll-adjustments-api";
@@ -219,6 +222,9 @@ export default function PayrollMonthPage() {
       if (seq === extraSeq.current) setExtra({ period, check, previous });
     });
   }, [period, urlReady, refreshKey]);
+
+  // 即時薪資（只算不存，人資核對用）：另外讀，不擋主畫面；任何動作之後跟著 refreshKey 重算。
+  const livePay = useLivePay(period, urlReady, refreshKey);
 
   /** 任何動作之後：重抓逐人列表、薪資單、鎖定卡、加減項卡。 */
   const afterChange = useCallback((): Promise<void> => {
@@ -644,6 +650,10 @@ export default function PayrollMonthPage() {
                         <span className="shrink-0 text-xs tabular-nums"><CellView cell={payslipCell(r)} /></span>
                       </div>
                       <div className="mt-1.5"><Badges row={r} /></div>
+                      <div className="mt-1.5 flex items-start justify-between gap-2 text-xs tabular-nums">
+                        <span className="text-gray-400">即時薪資</span>
+                        <LivePayCellView view={livePay} employeeId={r.employeeId} />
+                      </div>
                     </button>
                   </li>
                 ))}
@@ -655,6 +665,7 @@ export default function PayrollMonthPage() {
                     <tr className="border-b border-gray-200 text-xs text-gray-500">
                       <th className="py-2 pr-3">員工</th>
                       <th className="py-2 pr-3">狀態</th>
+                      <th className="py-2 pr-3 text-right" title="系統現在算出來的實發金額，只供核對，不會存檔">即時薪資</th>
                       <th className="py-2 text-right">薪資單（實發）</th>
                     </tr>
                   </thead>
@@ -672,6 +683,7 @@ export default function PayrollMonthPage() {
                           </button>
                         </td>
                         <td className="py-2.5 pr-3"><Badges row={r} /></td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums"><LivePayCellView view={livePay} employeeId={r.employeeId} /></td>
                         <td className="py-2.5 text-right tabular-nums"><CellView cell={payslipCell(r)} /></td>
                       </tr>
                     ))}
@@ -686,6 +698,7 @@ export default function PayrollMonthPage() {
         <div id="payroll-employee-panel" className="min-w-0 scroll-mt-4 lg:sticky lg:top-4 lg:self-start">
           <Card>
             {selected ? (
+              <>
               <EmployeeMonthPanel
                 key={`${selected.employeeId}-${period}`}
                 row={selected}
@@ -698,6 +711,8 @@ export default function PayrollMonthPage() {
                 onEditAdjustments={() => setAdjFocus((f) => ({ employeeId: selected.employeeId, period, nonce: (f?.nonce ?? 0) + 1 }))}
                 onClose={() => setSelectedId(null)}
               />
+              <LivePayDetail view={livePay} employeeId={selected.employeeId} />
+              </>
             ) : (
               <p className="py-6 text-center text-sm text-gray-400">點選左側員工，查看並處理這個月還沒就緒的項目</p>
             )}

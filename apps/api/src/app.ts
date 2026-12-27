@@ -29,6 +29,7 @@ import { calendarRouter } from "./routes/calendar.js"
 import { calendarImportRouter } from "./routes/calendar-import.js"
 import { payrollRouter } from "./routes/payroll.js"
 import { payrollPeriodsRouter } from "./routes/payroll-periods.js"
+import { payrollLiveRouter } from "./routes/payroll-live.js"
 import { payrollAdjustmentsRouter } from "./routes/payroll-adjustments.js"
 import { leaveBalancesRouter } from "./routes/leave-balances.js"
 import { leaveExpiryRouter } from "./routes/leave-expiry.js"
@@ -221,6 +222,7 @@ app.use(calendarRouter)
 app.use(calendarImportRouter) // /calendar/import/*、/calendar/readiness（國定假日年度匯入，services/holiday-import.ts）
 app.use(payrollRouter)
 app.use(payrollPeriodsRouter) // /payroll-periods*（發薪鎖定：完成本月發薪／重新開放；2026-10-11）
+app.use(payrollLiveRouter) // /payroll-periods/:period/live-pay（即時薪資：只算不存，HR 核對用；2026-12-27）
 app.use(payrollAdjustmentsRouter) // /payroll-adjustments*（薪資一次性加減項＝前期更正：下月補發或扣回；2026-10-11）
 app.use(leaveBalancesRouter)
 app.use(leaveExpiryRouter) // /leave-expiry*（特休到期與未休折現；2026-12-27）
