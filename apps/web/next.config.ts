@@ -45,12 +45,12 @@ const ADMIN_REDIRECTS = [
 ];
 
 const nextConfig: NextConfig = {
-  // 預覽部署（不同網域）用：API_PROXY_TARGET 設定時，把 /api-proxy/* 同網域轉發到正式 API，
-  // 繞過 API 的 CORS 白名單（只放行正式前台網域）。正式站未設此變數，不受影響。
+  // 預覽分支專用（勿合併 main）：/api-proxy/* 同網域轉發到正式 API，
+  // 繞過 API 的 CORS 白名單（只放行正式前台網域）。
   async rewrites() {
-    const target = process.env.API_PROXY_TARGET?.replace(/\/+$/, "");
-    if (!target) return [];
-    return [{ source: "/api-proxy/:path*", destination: `${target}/:path*` }];
+    return [
+      { source: "/api-proxy/:path*", destination: "https://aster-hr-api.vercel.app/:path*" },
+    ];
   },
   async redirects() {
     return ADMIN_REDIRECTS.map((redirect) => ({ ...redirect, permanent: false }));
