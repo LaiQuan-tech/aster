@@ -244,15 +244,14 @@ export default function BonusRunDetailPage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
         <Stat
           label={run.totals.billingAmount ? "本批實發合計" : "本季應發合計"}
           value={`${fmtMoney(runGrandAmount(run.totals))} 元`}
-          hint={run.totals.billingAmount ? `季獎金 ${fmtMoney(run.totals.amount)}＋每期款獎金 ${fmtMoney(run.totals.billingAmount)}` : undefined}
+          hint={`${run.totals.employeeCount} 人・${run.totals.projectCount} 案${run.totals.billingAmount ? `・季獎金 ${fmtMoney(run.totals.amount)}＋每期款獎金 ${fmtMoney(run.totals.billingAmount)}` : ""}`}
         />
-        <Stat label="人數／案數" value={`${run.totals.employeeCount} 人／${run.totals.projectCount} 案`} />
         <Stat label="累計應發／已發放" value={`${fmtMoney(run.totals.entitledCumulative)}／${fmtMoney(run.totals.paidBefore)}`} />
-        <Stat label="超發列" value={run.totals.overpaidCount > 0 ? `${run.totals.overpaidCount} 列（不自動追討）` : "無"} tone={run.totals.overpaidCount > 0 ? "down" : undefined} />
+        {run.totals.overpaidCount > 0 && <Stat label="超發列" value={`${run.totals.overpaidCount} 列（不自動追討）`} tone="down" />}
       </div>
 
       {isDraft && run.returnReason && (

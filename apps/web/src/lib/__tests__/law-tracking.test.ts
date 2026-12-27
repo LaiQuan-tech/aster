@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { STATUTORY_LEAVES, STATUTORY_OVERTIME_RULES, computePayslip, parseRuleConfig, resolveAttendanceDeduction, type AttendanceDay, type RuleConfig } from "@hr/rules";
 import {
   attendanceTiersText,
+  fullAttendanceBonus,
+  leaveDeductionExample,
   buildAnnualLeaveStandard,
   buildLeaveStandards,
   buildPayrollLogic,
@@ -394,5 +396,66 @@ describe("驗收修正的其他文字", () => {
     expect(row(c, "假日出勤的休息時間").text).toBe("目前關閉，不自動扣。");
     expect(row(c, "彈性上班").text).toBe("這個月沒有啟用。");
     expect(row(c, "時薪制每日工時取整").text).toBe("時薪制員工每天的正常工時以 30 分鐘為單位無條件捨去。");
+  });
+});
+
+describe("規則有設全勤獎金時的舉例（2026-12-27 複驗）", () => {
+  const TIERS = [{ lateMinutesUpTo: 5, deduct: 0 }, { lateMinutesUpTo: null, deduct: 2000 }];
+  const withBonus = (include: boolean) =>
+    rules((r) => {
+      r.attendance_bonus = { base: 2000, tiers: TIERS };
+      r.overtime.includeAttendanceBonus = include;
+    });
+
+  it("請假扣款由引擎實算：基準 2,000、當月沒遲到 → 時薪 158.3333、請 1 日扣 1,266.67", () => {
+    const r = withBonus(false);
+    expect(fullAttendanceBonus(r)).toBe(2000);
+    expect(leaveDeductionExample(r, 8, 1)).toBe(1266.67);
+    expect(leaveDeductionExample(r, 8, 0.5)).toBe(633.33);
+    const examples = row(section(buildPayrollLogic({ rules: r, period: "2026-12" }), "leave"), "計算方式").examples!;
+    expect(examples).toEqual([
+      "本薪 36,000 元、當月沒遲到領全勤獎金 2,000 元、請不給薪的假 1 日 → 時薪（36,000 + 2,000）÷ 240 = 158.3333 元；158.3333 × 8 × 1 = 扣 1,266.67 元",
+      "本薪 36,000 元、當月沒遲到領全勤獎金 2,000 元、請半薪的假 1 日 → 時薪（36,000 + 2,000）÷ 240 = 158.3333 元；158.3333 × 8 × 0.5 = 扣 633.33 元",
+    ]);
+  });
+
+  it("全勤計入加班時薪時：時薪基數與四種加班舉例用同一個時薪 158.3333，並註明含全勤獎金", () => {
+    const r = withBonus(true);
+    const ot = section(buildPayrollLogic({ rules: r, period: "2026-12" }), "overtime");
+    expect(row(ot, "加班的時薪基數").examples).toEqual(["本薪 36,000 元、沒有津貼、當月沒遲到領全勤獎金 2,000 元 →（36,000 + 2,000）÷ 240 = 每小時 158.3333 元"]);
+    const weekday = row(ot, "平日加班").examples!;
+    // 引擎：158.3333 × 1.334 × 2 = 422.43
+    expect(weekday).toEqual(["本薪 36,000 元、含全勤獎金 2,000 元（當月沒遲到）、時薪 158.3333 元、平日加班 2 小時 → 加班費 422.43 元"]);
+    const day: AttendanceDay = { date: "2026-01-05", workedMinutes: 600, lateMinutes: 0, overtimeMinutes: 120, nightMinutes: 0, dayType: "workday" };
+    expect(computePayslip([day], { method: "monthly", baseSalary: 36000 }, r).overtimePay).toBe(422.43);
+    for (const label of ["休息日出勤", "國定假日出勤", "例假日出勤"]) {
+      for (const example of row(ot, label).examples!) expect(example, label).toContain("含全勤獎金 2,000 元（當月沒遲到）、時薪 158.3333 元");
+    }
+  });
+
+  it("全勤不計入加班時薪（預設）：加班舉例維持只用本薪，不提全勤", () => {
+    const ot = section(buildPayrollLogic({ rules: withBonus(false), period: "2026-12" }), "overtime");
+    expect(row(ot, "加班的時薪基數").examples).toEqual(["本薪 36,000 元、沒有津貼 → 36,000 ÷ 240 = 每小時 150 元"]);
+    expect(JSON.stringify(row(ot, "平日加班").examples)).not.toContain("全勤");
+  });
+
+  it("基準 0：舉例維持原樣；全勤那一列整句改成「公司目前沒有在規則設定全勤獎金」，不說公司完全沒有全勤", () => {
+    const leave = section(buildPayrollLogic({ rules: rules(), period: "2026-12" }), "leave");
+    expect(row(leave, "計算方式").examples).toEqual([
+      "本薪 36,000 元、請不給薪的假 1 日 → 150 × 8 × 1 = 扣 1,200 元",
+      "本薪 36,000 元、請半薪的假 1 日 → 150 × 8 × 0.5 = 扣 600 元",
+    ]);
+    const text = row(leave, "全勤獎金").text;
+    expect(text.startsWith("公司目前沒有在規則設定全勤獎金。")).toBe(true);
+    expect(text).not.toContain("基準是 0 元");
+    expect(text).not.toContain("依當月遲到累計分鐘扣");
+    expect(text).toContain("個別員工薪資資料裡若另外有全勤名目的津貼");
+  });
+
+  it("級距最後一級不是「其餘」：補上「超過 N 分鐘不扣」，與引擎一致", () => {
+    const tiers = [{ lateMinutesUpTo: 5, deduct: 0 }, { lateMinutesUpTo: 15, deduct: 500 }];
+    expect(attendanceTiersText(tiers)).toEqual(["5 分鐘以內不扣", "6～15 分鐘扣 500 元", "超過 15 分鐘不扣"]);
+    expect(resolveAttendanceDeduction(16, tiers)).toBe(0);
+    expect(attendanceTiersText([])).toEqual(["不論遲到幾分鐘都不扣"]);
   });
 });

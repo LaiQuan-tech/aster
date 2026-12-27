@@ -129,18 +129,6 @@ function LeaveBalancesContent() {
   /** 有資料才顯示（2026-12 業主）：整批特殊假都沒填原因就隱藏「原因」欄，部分沒填留白。 */
   const showSpecialReason = columnHasData(specialRequests, (r) => r.reason);
 
-  const totals = useMemo(() => {
-    return balances.reduce(
-      (summary, balance) => {
-        summary.entitled += Number(balance.entitled);
-        summary.used += Number(balance.used);
-        summary.deferred += Number(balance.deferred);
-        return summary;
-      },
-      { entitled: 0, used: 0, deferred: 0 },
-    );
-  }, [balances]);
-
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -361,20 +349,6 @@ function LeaveBalancesContent() {
 
       {activeTab === "query" && (
         <Card>
-          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs text-slate-500">總給假</p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900">{formatLeaveDuration(totals.entitled + totals.deferred, hoursPerDay)}</p>
-            </div>
-            <div className="rounded-xl bg-red-50 p-4">
-              <p className="text-xs text-red-600">已使用</p>
-              <p className="mt-1 text-2xl font-semibold text-red-700">{formatLeaveDuration(totals.used, hoursPerDay)}</p>
-            </div>
-            <div className="rounded-xl bg-green-50 p-4">
-              <p className="text-xs text-green-600">剩餘</p>
-              <p className="mt-1 text-2xl font-semibold text-green-700">{formatLeaveRemaining(totals.entitled + totals.deferred - totals.used, hoursPerDay)}</p>
-            </div>
-          </div>
           <h2 className="mb-1 text-sm font-medium text-gray-500">餘額明細（一個餘額桶一列）</h2>
           <p className="mb-4 text-xs text-gray-400">要看每個人各假別剩多少，請用「剩餘總覽」；要手動增減時數，請在總覽點員工進內頁。</p>
           {loading ? (

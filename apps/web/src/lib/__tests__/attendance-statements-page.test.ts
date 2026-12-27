@@ -7,6 +7,7 @@ import {
   filterRoster,
   readStatementsQuery,
   sheetActions,
+  hasAnomaly,
   statusStats,
 } from "../attendance-statements-page";
 
@@ -113,7 +114,7 @@ describe("員工清單", () => {
 });
 
 describe("狀態磚與動作", () => {
-  it("計數只吃部門篩選；待核准＝經理已審；有 error 的張數", () => {
+  it("計數只吃部門篩選；有 error 的張數", () => {
     const list = [
       sheet("a", { status: "manager_reviewed", anomalyCount: { error: 1, warn: 0, info: 0 } }),
       sheet("b", { status: "locked" }),
@@ -123,9 +124,19 @@ describe("狀態磚與動作", () => {
     expect(all.total).toBe(3);
     expect(all.byStatus.locked).toBe(2);
     expect(all.byStatus.draft).toBe(0);
-    expect(all.pendingApproval).toBe(1);
+    expect(all.byStatus.manager_reviewed).toBe(1);
     expect(all.hasError).toBe(1);
-    expect(statusStats(list, "d2")).toMatchObject({ total: 1, pendingApproval: 0, hasError: 0 });
+    expect(statusStats(list, "d2")).toMatchObject({ total: 1, hasError: 0 });
+  });
+
+  it("只有 warn 的月表也算進「只看異常」張數，與勾選後的筆數同一條件", () => {
+    const list = [
+      sheet("a", { anomalyCount: { error: 1, warn: 0, info: 0 } }),
+      sheet("b", { anomalyCount: { error: 0, warn: 2, info: 0 } }),
+      sheet("c", { anomalyCount: { error: 0, warn: 0, info: 3 } }),
+    ];
+    expect(statusStats(list, "")).toMatchObject({ hasError: 1, anyAnomaly: 2 });
+    expect(list.filter(hasAnomaly)).toHaveLength(2);
   });
 
   it("依狀態可用的動作與原詳細頁相同", () => {

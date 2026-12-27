@@ -137,8 +137,9 @@ export function filterRoster(
 export interface StatusStats {
   total: number;
   byStatus: Record<SheetStatus, number>;
-  pendingApproval: number;
   hasError: number;
+  /** 有任何異常（error 或 warn）的張數，與「只看異常」同一條件（hasAnomaly）。 */
+  anyAnomaly: number;
 }
 
 /** 狀態磚：計數不受狀態篩選影響（點磚＝切篩選），只吃部門篩選後的月表。 */
@@ -146,13 +147,15 @@ export function statusStats(sheets: readonly SheetListItem[], dept: string): Sta
   const byStatus = Object.fromEntries(STATEMENT_STATUS_TILES.map((s) => [s, 0])) as Record<SheetStatus, number>;
   let total = 0;
   let hasError = 0;
+  let anyAnomaly = 0;
   for (const s of sheets) {
     if (dept && s.deptId !== dept) continue;
     total += 1;
     byStatus[s.status] = (byStatus[s.status] ?? 0) + 1;
     if (s.anomalyCount.error > 0) hasError += 1;
+    if (hasAnomaly(s)) anyAnomaly += 1;
   }
-  return { total, byStatus, pendingApproval: byStatus.manager_reviewed, hasError };
+  return { total, byStatus, hasError, anyAnomaly };
 }
 
 /** 依月表狀態可用的簽核動作（與原 /admin/attendance-sheets/[id] 相同；後端仍會再擋）。 */

@@ -150,8 +150,8 @@ export function BonusRunsSection({
           <Empty>{year ? `${year} 年` : "目前"}還沒有已發放的批次</Empty>
         ) : (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Stat label={year ? `${year} 年發放合計` : "全部年度發放合計"} value={`${fmtMoney(summary.yearTotal)} 元`} />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
+              {year && <Stat label={`${year} 年發放合計`} value={`${fmtMoney(summary.yearTotal)} 元`} />}
               <Stat label="歷年累計" value={`${fmtMoney(summary.allTimeTotal)} 元`} />
               <Stat label={cmp?.latest ? `最近一期 ${cmp.latest.label}` : "最近一期"} value={cmp?.latest ? `${fmtMoney(cmp.latest.amount)} 元` : "—"} />
               <Stat
@@ -326,15 +326,14 @@ export function BonusRunsSection({
 
             {preview && (
               <div className="mt-4 space-y-3">
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
                   <Stat
                     label={preview.totals.billingAmount ? "本批實發合計" : "本季應發合計"}
                     value={`${fmtMoney(runGrandAmount(preview.totals))} 元`}
-                    hint={preview.totals.billingAmount ? `季獎金 ${fmtMoney(preview.totals.amount)}＋每期款獎金 ${fmtMoney(preview.totals.billingAmount)}` : undefined}
+                    hint={`${preview.totals.employeeCount} 人・${preview.totals.projectCount} 案${preview.totals.billingAmount ? `・季獎金 ${fmtMoney(preview.totals.amount)}＋每期款獎金 ${fmtMoney(preview.totals.billingAmount)}` : ""}`}
                   />
-                  <Stat label="人數／案數" value={`${preview.totals.employeeCount} 人／${preview.totals.projectCount} 案`} />
                   <Stat label="累計應發／已發" value={`${fmtMoney(preview.totals.entitledCumulative)}／${fmtMoney(preview.totals.paidBefore)}`} />
-                  <Stat label="超發列" value={preview.totals.overpaidCount > 0 ? `${preview.totals.overpaidCount} 列` : "無"} tone={preview.totals.overpaidCount > 0 ? "down" : undefined} />
+                  {preview.totals.overpaidCount > 0 && <Stat label="超發列" value={`${preview.totals.overpaidCount} 列`} tone="down" />}
                 </div>
                 <WarningsList warnings={preview.snapshot.warnings ?? preview.totals.warnings} />
                 {/* 毛利表與獎金比例欄只給看得到集團財務的人（2026-10-26）；其他 HR 照常試算、建立、送審。 */}

@@ -17,8 +17,12 @@ import {
 import { todayKey } from "./ess-format";
 
 export interface StatutoryLeaveHint {
-  /** 一行說明：天數與給薪。 */
+  /** 一行說明：天數與給薪（開頭帶假別名稱）。 */
   text: string;
+  /** 同 text 但不帶假別名稱（清單已另列名稱時用）。 */
+  detail: string;
+  /** 喪假：這一種的親屬與日數，note＝三種共通的說明（清單合併成一項時用）。 */
+  bereavement?: { days: number; relations: string; note: string };
   /** 建議附的證明（需憑證的假別用在附件欄的提示）。 */
   proof?: string;
   /** 這個假別在請假日還沒生效 → 生效日。 */
@@ -38,10 +42,12 @@ type TypeLike = {
 const kindOf = (type: TypeLike | null | undefined) =>
   type ? statutoryLeaveKindOf({ ...type, statutory_kind: type.statutory_kind ?? type.statutoryKind }) : null;
 
+const bereavementRelations = (name: string) => name.replace(/^喪假（|）$/g, "");
+
 /** 喪假三項的親屬關係（選單旁說明用）。 */
 export const BEREAVEMENT_RELATIONS: ReadonlyArray<{ days: number; relations: string }> = STATUTORY_LEAVES.filter((d) =>
   d.kind.startsWith("bereavement_"),
-).map((d) => ({ days: d.versions[0]!.days!, relations: d.name.replace(/^喪假（|）$/g, "") }));
+).map((d) => ({ days: d.versions[0]!.days!, relations: bereavementRelations(d.name) }));
 
 export function isBereavementLeaveType(type: TypeLike | null | undefined): boolean {
   return kindOf(type)?.startsWith("bereavement_") ?? false;
@@ -85,9 +91,24 @@ export function statutoryLeaveHint(type: TypeLike | null | undefined, dateKey: s
   const def = statutoryLeaveDef(kind);
   const proof = def.proof ? { proof: def.proof } : {};
   if (!statutoryLeaveAvailable(kind, dateKey)) {
-    return { text: `${def.name}自 ${def.availableFrom} 起才能請，請改選其他假別或日期。`, notBefore: def.availableFrom, ...proof };
+    const detail = `自 ${def.availableFrom} 起才能請，請改選其他假別或日期。`;
+    return { text: `${def.name}${detail}`, detail, notBefore: def.availableFrom, ...proof };
   }
   const v = statutoryLeaveVersion(kind, dateKey);
-  const days = kind.startsWith("bereavement_") ? `可請 ${v.days} 日，可分次請` : v.rule.replace(/；?(，)?工資照給(?=[；，]|$)/g, "");
-  return { text: `${[`${def.name}：${days}`, `本公司${payText(type, kind, dateKey)}`, v.eligibility].filter(Boolean).join("；")}。`, ...proof };
+  const pay = `本公司${payText(type, kind, dateKey)}`;
+  const line = (...parts: Array<string | undefined>) => `${parts.filter(Boolean).join("；")}。`;
+  if (kind.startsWith("bereavement_")) {
+    const detail = line(`可請 ${v.days} 日，可分次請`, pay, v.eligibility);
+    const relations = bereavementRelations(def.name);
+    return {
+      text: `${def.name}：${detail}`,
+      detail,
+      bereavement: { days: v.days!, relations, note: line("可分次請", pay, v.eligibility) },
+      ...proof,
+    };
+  }
+  // 給薪另由 payText 寫（含未滿 6 個月減半），規則句裡的給薪字樣先拿掉，免得重複或剩半句。
+  const rule = v.rule.replace(/；到職滿 6 個月工資照給，未滿減半/g, "").replace(/；?(，)?工資照給(?=[；，]|$)/g, "");
+  const detail = line(rule, pay, v.eligibility);
+  return { text: `${def.name}：${detail}`, detail, ...proof };
 }

@@ -137,14 +137,12 @@ export function OvertimeSection({
   );
 
   const totals = useMemo(() => {
-    // 月表重開時作廢的草稿（0 分 0 元＋作廢註記）不是待發的錢：不計入未付款（分鐘、金額本來就是 0）。
-    const t = { minutes: 0, amount: 0, draft: 0, paid: 0, voided: 0 };
+    // 月表重開時作廢的草稿（0 分 0 元＋作廢註記）不是待發的錢：另外列筆數（分鐘、金額本來就是 0）。
+    const t = { minutes: 0, amount: 0, voided: 0 };
     for (const r of rows) {
       t.minutes += r.minutes ?? 0;
       t.amount += r.amount ?? 0;
-      if (r.status === "paid") t.paid += 1;
-      else if (isVoidedBeyondCapDraft(r)) t.voided += 1;
-      else t.draft += 1;
+      if (r.status !== "paid" && isVoidedBeyondCapDraft(r)) t.voided += 1;
     }
     return t;
   }, [rows]);
@@ -285,15 +283,13 @@ export function OvertimeSection({
           逐筆決定給付方式（現金／補休／併入薪資）與金額，付款後整列凍結、不能再改。
         </p>
 
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="mb-4 grid grid-cols-2 gap-3">
           <Stat label="超額時數合計" value={minutesLabel(totals.minutes)} tone="orange" />
           <Stat label="金額合計" value={money(totals.amount)} tone="emerald" />
-          <Stat label="未付款" value={`${totals.draft} 筆`} tone="amber" />
-          <Stat label="已付款" value={`${totals.paid} 筆`} tone="slate" />
         </div>
         {totals.voided > 0 ? (
           <p className="-mt-2 mb-4 text-xs text-gray-400">
-            另有 {totals.voided} 筆已作廢（月表重開，待重新核准後重算），不計入未付款。
+            另有 {totals.voided} 筆已作廢（月表重開，待重新核准後重算）。
           </p>
         ) : null}
 
@@ -400,11 +396,9 @@ export function OvertimeSection({
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone: "slate" | "emerald" | "amber" | "orange" }) {
+function Stat({ label, value, tone }: { label: string; value: string; tone: "emerald" | "orange" }) {
   const cls = {
-    slate: ["bg-slate-50", "text-slate-500", "text-slate-900"],
     emerald: ["bg-emerald-50", "text-emerald-600", "text-emerald-700"],
-    amber: ["bg-amber-50", "text-amber-700", "text-amber-800"],
     orange: ["bg-orange-50", "text-orange-600", "text-orange-700"],
   }[tone];
   return (

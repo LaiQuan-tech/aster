@@ -332,6 +332,12 @@ export default function AttendanceStatementsPage() {
           <label className="flex items-center gap-1.5 pb-2 text-sm text-gray-600">
             <input type="checkbox" checked={onlyAnomaly} onChange={(e) => setOnlyAnomaly(e.target.checked)} />
             只看異常
+            {stats.anyAnomaly > 0 && (
+              <span>
+                （{stats.anyAnomaly} 張
+                {stats.hasError > 0 && <span className="font-medium text-red-700">，其中 {stats.hasError} 張需處理</span>}）
+              </span>
+            )}
           </label>
           <div className="flex flex-wrap gap-2 sm:ml-auto">
             <button
@@ -387,8 +393,8 @@ export default function AttendanceStatementsPage() {
           </div>
         )}
 
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-9" role="group" aria-label="依狀態篩選">
-          <button type="button" onClick={() => setStatus("")} aria-pressed={status === ""} className={tileCls(status === "")} style={status === "" ? activeTileStyle : undefined}>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="依狀態篩選">
+          <button type="button" onClick={() => setStatus("")} aria-pressed={status === ""} className={`${tileCls(status === "")} col-span-2 lg:col-span-1`} style={status === "" ? activeTileStyle : undefined}>
             <p className="text-xs text-gray-500">總張數</p>
             <p className="mt-1 text-lg font-semibold text-gray-900">{stats.total}</p>
           </button>
@@ -405,14 +411,6 @@ export default function AttendanceStatementsPage() {
               <p className="mt-1 text-lg font-semibold text-gray-800">{stats.byStatus[s]}</p>
             </button>
           ))}
-          <div className="rounded-xl bg-blue-50 p-3">
-            <p className="text-xs text-blue-600">待核准</p>
-            <p className="mt-1 text-lg font-semibold text-blue-700">{stats.pendingApproval}</p>
-          </div>
-          <div className="rounded-xl bg-red-50 p-3">
-            <p className="text-xs text-red-600">有需處理異常</p>
-            <p className="mt-1 text-lg font-semibold text-red-700">{stats.hasError}</p>
-          </div>
         </div>
       </Card>
 

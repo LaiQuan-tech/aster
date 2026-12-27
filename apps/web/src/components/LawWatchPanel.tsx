@@ -236,7 +236,7 @@ function RunHistory({ version }: { version: number }) {
   );
 }
 
-function SourceRow({ source, builtinConnected }: { source: LawWatchSource; builtinConnected: boolean }) {
+function SourceRow({ source, builtinConnected, readOnly = false }: { source: LawWatchSource; builtinConnected: boolean; readOnly?: boolean }) {
   const status = sourceStatus(source);
   return (
     <li className="py-4 first:pt-0 last:pb-0">
@@ -272,7 +272,7 @@ function SourceRow({ source, builtinConnected }: { source: LawWatchSource; built
       )}
       {source.awaitedYear && (
         <p className="mt-2 text-sm text-amber-700">
-          {taipeiTime(source.lastSuccessAt)} 查詢時，官網還沒有 {source.awaitedYear - 1911} 年度的表。之後可能已經公布，請按「立即檢查」或到官網確認。
+          {taipeiTime(source.lastSuccessAt)} 查詢時，官網還沒有 {source.awaitedYear - 1911} 年度的表。之後可能已經公布，{readOnly ? "請到「設定 → 法規更新」重新檢查，或到官網確認。" : "請按「立即檢查」或到官網確認。"}
         </p>
       )}
       {source.effectiveNote && <p className="mt-2 text-sm text-amber-700">{source.effectiveNote}</p>}
@@ -331,7 +331,7 @@ export function LawWatchContent({
           <p className="font-medium text-gray-900">這裡只作提醒。系統不會自動更改費率、假別或計薪；內建數值須人工核對官方公告後，再由系統更新。</p>
           {view.cron.enabled && (
             <p>
-              系統每月 1 日早上自動檢查一次；失敗的來源隔天再試，最多試 3 天，仍失敗就等下個月。有變動，或連續 3 天檢查失敗，會通知 HR 與平台管理員。月中想知道最新狀況，平台管理員可按「立即檢查」。排程每天早上會看有沒有該查的來源，不一定會連到官網；實際查詢時間請看「查詢紀錄」。
+              系統每月 1 日早上自動檢查一次；失敗的來源隔天再試，最多試 3 天，仍失敗就等下個月。有變動，或連續 3 天檢查失敗，會通知 HR 與平台管理員。月中想知道最新狀況，{readOnly ? "平台管理員可到「設定 → 法規更新」重新檢查。" : "平台管理員可按「立即檢查」。"}排程每天早上會看有沒有該查的來源，不一定會連到官網；實際查詢時間請看「查詢紀錄」。
             </p>
           )}
           <p>法定數值全系統共用一份，所以「已處理」也是所有公司共用：平台管理員標記後，每家公司都會看到已處理。</p>
@@ -378,7 +378,7 @@ export function LawWatchContent({
       <Card title="監測來源">
         <ul className="divide-y divide-gray-100">
           {view.sources.map((s) => (
-            <SourceRow key={s.key} source={s} builtinConnected={view.builtin.connected} />
+            <SourceRow key={s.key} source={s} builtinConnected={view.builtin.connected} readOnly={readOnly} />
           ))}
         </ul>
       </Card>
