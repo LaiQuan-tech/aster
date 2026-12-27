@@ -330,24 +330,8 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "假別餘額",
           href: "/admin/leave-balances",
           title: "假別時數管理",
-          desc: "剩餘總覽（一人一列）、特休到期、餘額明細、年度給假；點員工進內頁可手動增減時數",
+          desc: "一層頁籤：剩餘總覽（法定額度自動帶入）、特休到期、請假表、年度給假、月底核銷、颱風停班、特殊假確認；點員工進內頁可手動增減時數",
           detail: { title: "員工假別明細" },
-        },
-        {
-          key: "settlement",
-          label: "月底核銷",
-          href: "/admin/leave-settlement",
-          title: "假單月底核銷",
-          desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
-        },
-        {
-          // 2026-11-17 業主新增「特殊假別」（颱風假等，有薪／無薪；API requireHrAdmin → hrOnly）。
-          key: "special",
-          label: "特殊假別",
-          href: "/admin/special-leave-days",
-          title: "特殊假別",
-          desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
-          hrOnly: true,
         },
       ],
     },
@@ -895,6 +879,9 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   // 2026-12-27 業主：「選項清單」頁移除，改在各表單欄位旁就地維護（components/ManageOptions.tsx）。
   { source: "/admin/option-lists", destination: "/admin/clients" },
   { source: "/admin/settings/law-watch", destination: "/admin/law-tracking?view=updates" },
+  // 2026-12-28 假別管理兩層頁籤合併成一層：月底核銷／特殊假別（颱風停班）併入假別時數管理頁籤。
+  { source: "/admin/leave-settlement", destination: "/admin/leave-balances?tab=settlement" },
+  { source: "/admin/special-leave-days", destination: "/admin/leave-balances?tab=typhoon" },
 ];
 
 /* ------------------------------------------------------------- 路由表 --- */

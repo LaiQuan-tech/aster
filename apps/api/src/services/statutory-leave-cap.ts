@@ -17,7 +17,10 @@ export {
   statutoryCapHours,
   statutoryCapKindOf,
   statutoryCapLabel,
+  statutoryLeaveKindOf,
+  statutoryLeaveVersion,
   type StatutoryCapKind,
+  type StatutoryLeaveKind,
 } from "@hr/rules"
 
 export const PARENTAL_LEAVE_WHOLE_DAYS = "parental_leave_whole_days"

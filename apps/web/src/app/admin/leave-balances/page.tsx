@@ -39,17 +39,22 @@ import {
 import { sheet } from "@/lib/sheet-styles";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
+import LeaveSettlementPage from "../leave-settlement/page";
+import SpecialLeaveDaysPage from "../special-leave-days/page";
 import { columnHasData } from "@/lib/visible-columns";
 import { batchGrantTargets, employedInPeriod, employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
 const yearNow = new Date().getFullYear();
 // 2026-10-27：預設改為「剩餘總覽」（一人一列、欄＝假別）；舊的一桶一列表格保留為「餘額明細」，避免功能消失。
+// 2026-12-28 業主：「這邊怎麼有好多重複的功能？」原本左邊選單一層（假別餘額／月底核銷／特殊假別）＋頁內一層，
+ // 合併成這一層：月底核銷、颱風停班（原特殊假別）併入；餘額明細與剩餘總覽重複，移除（點員工進內頁看明細）。
 const tabs = [
   { id: "overview", label: "剩餘總覽" },
   { id: "expiry", label: "特休到期" },
-  { id: "special", label: "特殊假" },
-  { id: "query", label: "餘額明細" },
   { id: "register", label: "請假表" },
   { id: "grant", label: "年度給假" },
+  { id: "settlement", label: "月底核銷" },
+  { id: "typhoon", label: "颱風停班" },
+  { id: "special", label: "特殊假確認" },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
@@ -292,7 +297,7 @@ function LeaveBalancesContent() {
         className="w-full md:w-auto"
       />
 
-      {activeTab === "expiry" ? <LeaveExpiryPanel /> : (
+      {activeTab === "expiry" ? <LeaveExpiryPanel /> : activeTab === "settlement" || activeTab === "typhoon" ? null : (
       <Card>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div>
@@ -384,61 +389,6 @@ function LeaveBalancesContent() {
                       <td className="py-2">{request.status}</td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </StickyTableScroll>
-          )}
-        </Card>
-      )}
-
-      {activeTab === "query" && (
-        <Card>
-          <h2 className="mb-1 text-sm font-medium text-gray-500">餘額明細（一個餘額桶一列，共 {balances.length} 列）</h2>
-          <p className="mb-4 text-xs text-gray-400">要看每個人各假別剩多少，請用「剩餘總覽」；要手動增減時數，請在總覽點員工進內頁。</p>
-          {loading ? (
-            <Empty>載入中…</Empty>
-          ) : balances.length === 0 ? (
-            <Empty>查無資料</Empty>
-          ) : (
-            <StickyTableScroll>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 text-xs text-gray-500">
-                    <th className="py-2 pr-4">姓名</th>
-                    <th className="py-2 pr-4">期間</th>
-                    <th className="py-2 pr-4">來源</th>
-                    <th className="py-2 pr-4">假別</th>
-                    <th className="py-2 pr-4">本期給假</th>
-                    <th className="py-2 pr-4">遞延</th>
-                    <th className="py-2 pr-4">已用</th>
-                    <th className="py-2">剩餘</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {balances.map((balance) => {
-                    const available = Number(balance.entitled) + Number(balance.deferred) - Number(balance.used);
-                    return (
-                      <tr key={balance.id} className="border-b border-gray-50">
-                        <td className="py-2 pr-4 font-medium text-gray-800">
-                          {names.employeeMap.get(balance.employee_id) ?? balance.employee_id.slice(0, 8)}
-                        </td>
-                        <td className="py-2 pr-4 whitespace-nowrap">{balancePeriodLabel(balance)}</td>
-                        <td className="py-2 pr-4">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-xs ${balanceSourceClass(balance.source)}`}
-                            title={balance.note ?? undefined}
-                          >
-                            {balanceSourceLabel(balance.source)}
-                          </span>
-                        </td>
-                        <td className="py-2 pr-4">{names.leaveTypeMap.get(balance.leave_type_id) ?? balance.leave_type_id.slice(0, 8)}</td>
-                        <td className="py-2 pr-4 whitespace-nowrap">{formatLeaveDuration(Number(balance.entitled), hoursPerDay)}</td>
-                        <td className="py-2 pr-4 whitespace-nowrap">{formatLeaveDuration(Number(balance.deferred), hoursPerDay)}</td>
-                        <td className="py-2 pr-4 whitespace-nowrap">{formatLeaveDuration(Number(balance.used), hoursPerDay)}</td>
-                        <td className="py-2 whitespace-nowrap">{formatLeaveRemaining(available, hoursPerDay)}</td>
-                      </tr>
-                    );
-                  })}
                 </tbody>
               </table>
             </StickyTableScroll>
@@ -680,6 +630,8 @@ function LeaveBalancesContent() {
           {!manualOpen && error ? <ErrorText>{error}</ErrorText> : null}
         </>
       )}
+      {activeTab === "settlement" && <LeaveSettlementPage />}
+      {activeTab === "typhoon" && <SpecialLeaveDaysPage />}
     </>
   );
 }

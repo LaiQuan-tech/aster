@@ -86,7 +86,7 @@ describe("核准區說明", () => {
 describe("異常項目落點與篩選", () => {
   it("monthAnomalyHref：待簽假單→簽核頁、未核銷→月底核銷、沒薪資結構→員工薪資分頁、其他無", () => {
     expect(monthAnomalyHref("pending_leave_in_period", "e1")).toBe("/admin/approvals");
-    expect(monthAnomalyHref("unsettled_leave_in_period", "e1")).toBe("/admin/leave-settlement");
+    expect(monthAnomalyHref("unsettled_leave_in_period", "e1")).toBe("/admin/leave-balances?tab=settlement");
     expect(monthAnomalyHref("no_salary_structure", "e1")).toBe("/admin/employees/e1?tab=salary");
     expect(monthAnomalyHref("no_salary_structure", null)).toBeNull();
     expect(monthAnomalyHref("consecutive_late", "e1")).toBeNull();

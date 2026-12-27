@@ -127,7 +127,8 @@ describe("resolveAdminPath：最長前綴", () => {
 
   it("值日／總機；2026-11-09 現金給付（三節獎金／加班超額另計）併入「費用與給付」", () => {
     expect(resolveAdminPath("/admin/duty-rosters")).toMatchObject({ section: "generalAffairs", tab: "duty", title: "值日生／總機輪播排班" });
-    expect(resolveAdminPath("/admin/special-leave-days")).toMatchObject({ section: "hr", tab: "leave", sub: "special", title: "特殊假別" });
+    // 2026-12-28 併入假別時數管理頁籤（颱風停班），舊網址走轉址。
+    expect(resolveAdminPath("/admin/leave-balances")).toMatchObject({ section: "hr", tab: "leave", sub: "balances" });
     expect(resolveAdminPath("/admin/expenses")).toMatchObject({ section: "finance", tab: "expenses", title: "費用與給付" });
     for (const path of ["/admin/expenses", "/admin/duty-rosters"]) {
       expect(resolveAdminPath(path).module, path).toBeUndefined();
@@ -224,7 +225,7 @@ describe("resolveAdminPath：最長前綴", () => {
 
   it("相似前綴不互相污染：payroll／leave-*／attendance-*", () => {
     expect(resolveAdminPath("/admin/payroll")).toMatchObject({ section: "hr", tab: "payroll", title: "月結發薪" });
-    expect(resolveAdminPath("/admin/leave-settlement")).toMatchObject({ section: "hr", tab: "leave", sub: "settlement" });
+    expect(resolveAdminPath("/admin/leave-balances")).toMatchObject({ section: "hr", tab: "leave", sub: "balances" }); // 月底核銷併入頁籤
     expect(resolveAdminPath("/admin/leave-types")).toMatchObject({ section: "admin", tab: "attendanceRules", sub: "leaveTypes" });
     expect(resolveAdminPath("/admin/leave-balances")).toMatchObject({ section: "hr", tab: "leave", sub: "balances" });
     // 員工假別內頁：歸在假別餘額底下、返回回總覽（2026-10-27）。
@@ -577,7 +578,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
         ...(tab.hrOnly ? [tab.key] : []),
         ...(tab.children ?? []).filter((child) => child.hrOnly).map((child) => child.key),
       ]);
-    expect(hrOnlyKeys).toEqual(["special", "lawTracking", "payroll", "cashflow", "unapprovedOvertime", "permissions"]);
+    expect(hrOnlyKeys).toEqual(["lawTracking", "payroll", "cashflow", "unapprovedOvertime", "permissions"]);
     expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
     expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
 
@@ -824,7 +825,7 @@ describe("ADMIN_ROUTES", () => {
 });
 
 describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
-  it("二十條轉址：company-space → admin、payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
+  it("二十二條轉址（含假別月底核銷／颱風停班併入頁籤）：company-space → admin、payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
     expect(ADMIN_REDIRECTS).toEqual([
       { source: "/admin/form-records", destination: "/admin/approvals?status=all" },
       { source: "/admin/org-chart", destination: "/admin/departments" },
@@ -847,6 +848,8 @@ describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
       { source: "/admin/company-space", destination: "/admin" },
       { source: "/admin/option-lists", destination: "/admin/clients" },
       { source: "/admin/settings/law-watch", destination: "/admin/law-tracking?view=updates" },
+      { source: "/admin/leave-settlement", destination: "/admin/leave-balances?tab=settlement" },
+      { source: "/admin/special-leave-days", destination: "/admin/leave-balances?tab=typhoon" },
     ]);
     // 轉址目標都解析得到自己的路由
     for (const redirect of ADMIN_REDIRECTS) {
@@ -995,9 +998,8 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
     expect(isAdminPathAllowed({ pathname: "/admin/expenses", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(true);
   });
 
-  it("目前的 hrOnly 頁是特殊假別、法規、月結發薪、款項往來、未核准加班（下面的路徑與提示測試會自動涵蓋）", () => {
+  it("目前的 hrOnly 頁是法規、月結發薪、款項往來、未核准加班（下面的路徑與提示測試會自動涵蓋）", () => {
     expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual([
-      "hr/special",
       "hr/lawTracking",
       "hr/payroll",
       "finance/cashflow",

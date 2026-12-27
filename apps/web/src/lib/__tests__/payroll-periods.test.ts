@@ -333,7 +333,7 @@ describe("檢查清單的顯示整理 checklistViews", () => {
   it("每一項的處理連結都指向既有的後台頁面", () => {
     expect(CHECKLIST_FIX_HREF).toEqual({
       sheets: "/admin/attendance-statements",
-      leave_settlement: "/admin/leave-settlement",
+      leave_settlement: "/admin/leave-balances?tab=settlement",
       expense_settlement: "/admin/expenses",
       payslips: "/admin/payroll",
     });

@@ -335,7 +335,7 @@ export function buildReviewQueue(src: ReviewSources): ReviewItem[] {
         ]),
         statusNote: `${period} 待核銷`,
         createdAt: row.startDate,
-        detailHref: "/admin/leave-settlement",
+        detailHref: "/admin/leave-balances?tab=settlement",
         canAct: true,
         actions: [{ id: "settle", label: "核銷", tone: "primary" }],
         notePlaceholder: null,

@@ -130,15 +130,20 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
         // 2026-12-27 新增「老闆總覽」/admin/finance 與審核中心（會計預設可見）：凍結對照只排除這幾頁，其餘仍須完全相同。
         // 遲到說明子分頁（?view=late）是打卡紀錄的既有檢視：有打卡紀錄就會列，不算多開一頁。
         const added = ["/admin/finance", "/admin/review", "/admin/punch-records?view=late", "/admin/projects/board"];
-        const expected = before.flatMap(leafHrefsOf);
+        // 2026-12-28 月底核銷／特殊假別併入假別時數管理頁籤：葉頁收斂為 /admin/leave-balances。
+        const expected = [...new Set(before.flatMap(leafHrefsOf).map((h) =>
+          h === "/admin/leave-settlement" || h === "/admin/special-leave-days" ? "/admin/leave-balances" : h,
+        ))];
         // 預設範圍新開審核中心，簽核紀錄（/admin/approvals）跟著進來；自訂設定沒有審核中心就不會多。
         if (saved === null) expected.push("/admin/approvals");
         expect(visible(roleNav, modules).filter((h) => !added.includes(h))).toEqual(expected.sort());
         // 直開只看 pathname：工作日誌與打卡紀錄同一頁，跟著打卡紀錄走（合併前就是這樣）。
-        for (const { href } of ALL_BEFORE.filter((t) => t.key !== "worklog")) {
+        for (const { href } of ALL_BEFORE.filter((t) => t.key !== "worklog" && t.href !== "/admin/leave-settlement" && t.href !== "/admin/special-leave-days")) {
           const allowedBefore =
             href === "/admin/settings/ai-access" ||
             before.some((t) => t.href === href) ||
+            // 2026-12-28 月底核銷併入假別頁籤：原本只有月底核銷，現在開假別頁（同一頁）
+            (href === "/admin/leave-balances" && before.some((t) => t.href === "/admin/leave-settlement")) ||
             // 預設範圍新開審核中心：簽核紀錄頁跟著開（自訂設定不變）
             (saved === null && href === "/admin/approvals");
           expect(isAdminPathAllowed({ pathname: href, roleNav, modules }), href).toBe(allowedBefore);
@@ -258,6 +263,6 @@ it("HR／平台管理員：合併前的每一頁都還在，也沒有多（新�
     "/admin/projects/board", // 專案看板（2026-12-27 新增）
     "/admin/departments?view=org", // 組織圖子分頁
     "/admin/permissions", // 權限設定
-  ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch"); // 法規更新併入法規追蹤
+  ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch" && href !== "/admin/leave-settlement" && href !== "/admin/special-leave-days"); // 法規更新併入法規追蹤；月底核銷／特殊假別併入假別頁籤
   expect([...now].sort()).toEqual(expected.sort());
 });

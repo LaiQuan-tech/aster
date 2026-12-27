@@ -39,6 +39,8 @@ const ADMIN_REDIRECTS = [
   { source: "/admin/company-space", destination: "/admin" },
   { source: "/admin/option-lists", destination: "/admin/clients" },
   { source: "/admin/settings/law-watch", destination: "/admin/law-tracking?view=updates" },
+  { source: "/admin/leave-settlement", destination: "/admin/leave-balances?tab=settlement" },
+  { source: "/admin/special-leave-days", destination: "/admin/leave-balances?tab=typhoon" },
 ];
 
 const nextConfig: NextConfig = {

@@ -116,7 +116,7 @@ export function monthAnomalyHref(code: string, employeeId: string | null): strin
     case "pending_leave_in_period":
       return "/admin/approvals";
     case "unsettled_leave_in_period":
-      return "/admin/leave-settlement";
+      return "/admin/leave-balances?tab=settlement";
     case "no_salary_structure":
       return employeeId ? `/admin/employees/${encodeURIComponent(employeeId)}?tab=salary` : null;
     default:

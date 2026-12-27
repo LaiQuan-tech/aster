@@ -45,7 +45,7 @@ export const ADMIN_SECTION_KEYS: readonly string[] = ["home", "review", "hr", "f
 export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; tabs: Readonly<Record<string, string>> }>> = {
   approvals: {
     section: "hr",
-    tabs: { approvals: "review/approvals", balances: "balances", settlement: "settlement" },
+    tabs: { approvals: "review/approvals", balances: "balances", settlement: "balances" }, // 2026-12-28 月底核銷併入假別頁籤
   },
   attendance: {
     section: "hr",
@@ -59,7 +59,7 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
       statements: "statements",
       worklog: "worklog",
       balances: "balances",
-      settlement: "settlement",
+      settlement: "balances",
       attendanceSettlement: "attendanceSettlement",
       duty: "generalAffairs/duty",
     },
@@ -150,7 +150,7 @@ export const ADMIN_TAB_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   employeeRecords: ["employees", "departments", "employeeMail"],
   punchRecords: ["punches", "late", "worklog"],
   attendanceStatements: ["statements", "attendanceSettlement"],
-  leave: ["balances", "settlement", "special"],
+  leave: ["balances"], // 2026-12-28 一層頁籤
   law: ["lawTracking", "lawWatch"],
   announceInfo: ["announcements", "companyInfo"],
   knowledge: ["docs", "ask"],
@@ -257,8 +257,10 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     }
     for (const key of keys) {
       const [targetSection, targetKey] =
-        section === "hr" && key === "approvals"
-          ? ["review", "approvals"]
+        section === "hr" && key === "settlement"
+          ? ["hr", "balances"] // 2026-12-28 月底核銷併入假別頁籤
+          : section === "hr" && key === "approvals"
+            ? ["review", "approvals"]
           : section === "hr" && key === "expenses"
             ? ["finance", "expenses"]
             : section === "finance" && (key === "projects" || key === "bonus")

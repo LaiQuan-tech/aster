@@ -21,6 +21,7 @@ import {
   loadBalancesForYear,
   loadOverviewRefs,
   applyStatutoryCaps,
+  ensureStatutoryCells,
   effectiveCell,
   referenceDate,
   sortLeaveTypes,
@@ -546,6 +547,7 @@ leaveBalancesRouter.get(
         if (typeIds.has(t.id)) cellsByType[t.id] = effectiveCell(balances.filter((b) => b.leave_type_id === t.id), refDate, today)
       }
       // 法定額度（事假／家庭照顧假／育嬰假／婚假，沒有 HR 額度時）：與總覽、簽核卡同一套（services/leave-overview.applyStatutoryCaps）。
+      ensureStatutoryCells(cellsByType, refs.leaveTypes)
       applyStatutoryCaps(cellsByType, refs.leaveTypes, refDate, dailyRegularHours)
       // 育嬰假非整日（已核准＋簽核中）筆數 → 卡片標「單位不合規（應以日計）」；讀不到只少一個標示。
       const flagged = (
@@ -559,7 +561,7 @@ leaveBalancesRouter.get(
           if (statutoryCapKindOf(t) === "parental" && cellsByType[t.id]) cellsByType[t.id]!.unitNonCompliantCount = flagged
         }
       }
-      const cards = sortLeaveTypes(refs.leaveTypes.filter((t) => typeIds.has(t.id))).map((t) => ({
+      const cards = sortLeaveTypes(refs.leaveTypes.filter((t) => typeIds.has(t.id) || cellsByType[t.id])).map((t) => ({
         leaveType: t,
         ...cellsByType[t.id]!,
       }))

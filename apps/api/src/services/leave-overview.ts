@@ -19,7 +19,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { diffDaysKey } from "../lib/tz.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
 import { isMissingColumnError } from "../lib/schema-compat.js"
-import { statutoryCapHours, statutoryCapKindOf, statutoryCapLabel, type StatutoryCapKind } from "./statutory-leave-cap.js"
+import { statutoryCapHours, statutoryCapKindOf, statutoryCapLabel, statutoryLeaveKindOf, statutoryLeaveVersion, type StatutoryCapKind, type StatutoryLeaveKind } from "./statutory-leave-cap.js"
 
 export const EXPIRING_DAYS = 30
 
@@ -72,7 +72,7 @@ export interface OverviewCell {
    * 法定額度（2026-12-08，services/statutory-leave-cap.ts）：事假／家庭照顧假／育嬰假／婚假沒有 HR 額度（total ≤ 0）時，
    * total 改為法定額度、remaining＝法定額度−已請（事假含家庭照顧假；家庭照顧假取自身 7 日與事假 14 日較緊者）。只提示不擋。
    */
-  statutory?: { kind: StatutoryCapKind; capHours: number; label: string; familyCareHours?: number }
+  statutory?: { kind: StatutoryLeaveKind; capHours: number; label: string; familyCareHours?: number }
   /** 育嬰假：該年非整日（以班別整天工時判斷）的假單筆數（已核准＋簽核中）；> 0 標「單位不合規（應以日計）」。 */
   unitNonCompliantCount?: number
 }
@@ -187,6 +187,27 @@ export function summarizeBuckets(buckets: OverviewBalanceRow[], today: string): 
   }
 }
 
+/** 自動帶入法定額度顯示的假別（2026-12-28 業主：「不是應該自動跳嗎」）：額度類＋病假／生理假。特休依年資走年度給假，不在此。 */
+export function statutoryAutoKindOf(type: OverviewLeaveType): "sick" | "menstrual" | null {
+  const k = statutoryLeaveKindOf(type)
+  return k === "sick" || k === "menstrual" ? k : null
+}
+
+export function isStatutoryAutoType(type: OverviewLeaveType): boolean {
+  return statutoryCapKindOf(type) != null || statutoryAutoKindOf(type) != null
+}
+
+/** 沒有餘額桶的法定假別自動補一格（已用 0），之後 applyStatutoryCaps 填法定額度；HR 之後給額度桶即以 HR 為準。 */
+export function ensureStatutoryCells(
+  cells: Record<string, OverviewCell>,
+  leaveTypes: OverviewLeaveType[],
+): void {
+  for (const t of leaveTypes) {
+    if (!isStatutoryAutoType(t) || cells[t.id]) continue
+    cells[t.id] = { total: 0, used: 0, remaining: 0, balanceIds: [], periodStart: null, periodEnd: null, expiring: null }
+  }
+}
+
 /**
  * 把某員的格子套上法定額度（就地修改；只動 total ≤ 0 的法定假別格子）。純函式。
  * 事假的 used 改為「事假＋家庭照顧假」合計（併入計算），familyCareHours 標出其中家庭照顧假的部分。
@@ -197,9 +218,9 @@ export function applyStatutoryCaps(
   refDate: string,
   hoursPerDay: number,
 ): void {
-  const kinds = new Map<string, StatutoryCapKind>()
+  const kinds = new Map<string, StatutoryLeaveKind>()
   for (const t of leaveTypes) {
-    const k = statutoryCapKindOf(t)
+    const k = statutoryCapKindOf(t) ?? statutoryAutoKindOf(t)
     if (k) kinds.set(t.id, k)
   }
   let poolUsed = 0
@@ -214,8 +235,16 @@ export function applyStatutoryCaps(
   for (const [id, kind] of kinds) {
     const c = cells[id]
     if (!c || c.total > 0.001) continue
-    const capHours = statutoryCapHours(kind, refDate, hoursPerDay)
-    const label = statutoryCapLabel(kind, refDate)
+    const capHours =
+      kind === "sick" || kind === "menstrual"
+        ? round2((statutoryLeaveVersion(kind, refDate).days ?? 0) * (hoursPerDay > 0 ? hoursPerDay : 8))
+        : statutoryCapHours(kind as StatutoryCapKind, refDate, hoursPerDay)
+    const label =
+      kind === "sick"
+        ? "法定病假一年 30 日（半薪；超過不給薪）"
+        : kind === "menstrual"
+          ? "法定生理假每月 1 日，全年 3 日內不併入病假"
+          : statutoryCapLabel(kind as StatutoryCapKind, refDate)
     if (kind === "personal") {
       c.total = poolCap
       c.used = round2(poolUsed)
@@ -289,7 +318,10 @@ export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
       totals.used += cell.used
       totals.remaining += cell.remaining
     }
-    if (input.hoursPerDay != null) applyStatutoryCaps(cells, input.leaveTypes, refDate, input.hoursPerDay)
+    if (input.hoursPerDay != null) {
+      ensureStatutoryCells(cells, input.leaveTypes)
+      applyStatutoryCaps(cells, input.leaveTypes, refDate, input.hoursPerDay)
+    }
     const flagged = input.parentalNonCompliant?.get(e.id) ?? 0
     if (flagged > 0) {
       for (const t of input.leaveTypes) {
@@ -311,7 +343,9 @@ export function buildLeaveOverview(input: BuildOverviewInput): LeaveOverview {
   // 欄：租戶實際有餘額桶的假別（篩選前的全體，篩選時欄位不跳動）。
   const typesWithBuckets = new Set(input.balances.map((b) => b.leave_type_id))
   for (const id of usedTypes) typesWithBuckets.add(id)
-  const columns = sortLeaveTypes(input.leaveTypes.filter((t) => typesWithBuckets.has(t.id)))
+  const columns = sortLeaveTypes(
+    input.leaveTypes.filter((t) => typesWithBuckets.has(t.id) || (input.hoursPerDay != null && isStatutoryAutoType(t))),
+  )
 
   return {
     year,

@@ -187,3 +187,29 @@ describe("applyStatutoryCaps（後台假別總覽）", () => {
     expect(cells["t-personal"]!.remaining).toBe(-8)
   })
 })
+
+describe("法定額度自動帶入（2026-12-28：沒有餘額桶也自動跳）", () => {
+  it("病假/事假/生理假/家庭照顧假無桶也自動顯示法定額度", () => {
+    const ov = buildLeaveOverview({
+      year: 2026,
+      today: "2026-11-01",
+      employees: [{ id: "e1", name: "甲", emp_no: "A001", dept_id: null, status: "active" }],
+      leaveTypes: [
+        { id: "sick", code: "sick", name: "病假" },
+        { id: "personal", code: "personal", name: "事假" },
+        { id: "menstrual", code: "menstrual", name: "生理假" },
+        { id: "family", code: "family_care", name: "家庭照顧假" },
+        { id: "annual", code: "annual", name: "特休" },
+      ],
+      balances: [],
+      hoursPerDay: 8,
+    })
+    const cells = ov.rows[0]!.cells
+    expect(cells.sick).toMatchObject({ total: 240, used: 0, remaining: 240 })
+    expect(cells.personal).toMatchObject({ total: 112, remaining: 112 })
+    expect(cells.menstrual).toMatchObject({ total: 24, remaining: 24 })
+    expect(cells.family).toMatchObject({ total: 56, remaining: 56 })
+    expect(cells.annual).toBeUndefined()
+    expect(ov.columns.map((c) => c.id)).toEqual(expect.arrayContaining(["sick", "personal", "menstrual", "family"]))
+  })
+})

@@ -88,7 +88,7 @@ export function LeaveOverviewPanel({
             {data ? <span className="ml-2 text-xs font-normal text-gray-400">{data.rows.length} 人</span> : null}
           </h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            每格大字＝剩餘，小字＝已用／總額（目前有效的期間）；1 天＝{perDay ?? 8} 小時。點姓名進內頁看明細{data?.canAdjust ? "；點格子直接設定該假別剩餘" : "與手動調整"}。
+            法定假別（病假／事假／生理假／家庭照顧假等）自動帶入法定額度，管理員可點格子調整；每格大字＝剩餘，小字＝已用／總額；1 天＝{perDay ?? 8} 小時。點姓名進內頁看明細{data?.canAdjust ? "；點格子直接設定該假別剩餘" : "與手動調整"}。
           </p>
         </div>
         <button
@@ -107,7 +107,7 @@ export function LeaveOverviewPanel({
       ) : !data || data.rows.length === 0 ? (
         <Empty>查無資料</Empty>
       ) : data.columns.length === 0 ? (
-        <Empty>這個年度還沒有任何假別餘額（可到「年度給假」發放，或進員工內頁手動增加）</Empty>
+        <Empty>查無假別資料</Empty>
       ) : (
         <div className="max-h-[70vh] overflow-auto rounded-lg border border-gray-200">
           <table className="min-w-full border-separate border-spacing-0 text-sm">

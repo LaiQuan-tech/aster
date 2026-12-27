@@ -367,7 +367,7 @@ export function EmployeeMonthPanel({
                     核銷這 {leaves.length} 張
                   </Button>
                 ) : (
-                  <Link href={`/admin/leave-settlement?period=${period}`} className="text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
+                  <Link href={`/admin/leave-balances?tab=settlement&period=${period}`} className="text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
                     到假單核銷頁處理 →
                   </Link>
                 )}
