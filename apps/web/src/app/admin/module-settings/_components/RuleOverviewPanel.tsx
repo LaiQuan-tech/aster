@@ -79,7 +79,7 @@ function Detail({ row }: { row: OverviewRow }) {
       {detail.company && <p><span className="text-gray-500">目前設定：</span>{detail.company}</p>}
       {detail.statutory && <p><span className="text-gray-500">法規：</span>{detail.statutory}</p>}
       {detail.law && <p className="text-xs text-gray-500">依據：{detail.law}</p>}
-      {row.engineer && <p className="text-xs text-gray-500">這一項畫面上不能改，需要調整請找工程人員處理。</p>}
+      
     </div>
   );
 }
@@ -184,9 +184,9 @@ export function RuleOverviewPanel({ s }: { s: RuleSettings }) {
           <thead role="rowgroup" className="hidden md:table-header-group">
             <tr role="row" className="border-b border-gray-200 text-xs text-gray-500">
               {["項目", "目前設定", "法規建議", "狀態"].map((h) => (
-                <th key={h} role="columnheader" scope="col" className="px-3 py-2.5 font-medium first:pl-5">{h}</th>
+                <th key={h} role="columnheader" scope="col" className="sticky top-0 z-10 bg-white px-3 py-2.5 font-medium shadow-[0_1px_0_#e5e7eb] first:pl-5">{h}</th>
               ))}
-              <th role="columnheader" scope="col" className="px-3 py-2.5 pr-5"><span className="sr-only">修改</span></th>
+              <th role="columnheader" scope="col" className="sticky top-0 z-10 bg-white px-3 py-2.5 pr-5 shadow-[0_1px_0_#e5e7eb]"><span className="sr-only">修改</span></th>
             </tr>
           </thead>
           {overview.groups.map((group) => (
@@ -247,7 +247,7 @@ export function RuleOverviewPanel({ s }: { s: RuleSettings }) {
                             {row.link.label}
                           </Link>
                         ) : (
-                          <span className="text-xs text-gray-500">{row.fixedBy ? "不用另外改" : "請工程人員改"}</span>
+                          <span className="text-xs text-gray-500">{row.fixedBy ? "不用另外改" : "—"}</span>
                         )}
                       </td>
                     </tr>

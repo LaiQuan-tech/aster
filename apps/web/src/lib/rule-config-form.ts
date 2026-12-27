@@ -45,7 +45,7 @@ export function editedKeys<F extends object>(card: FormCard<F>): (keyof F)[] {
 export const hasEdits = (card: { form: object; loaded: object; touched?: readonly unknown[] }) => !same(card.form, card.loaded) || !!card.touched?.length;
 
 /** 整份比對的欄位：重新載入後保留舊的載入值，別人也改過時存檔才擋得下來。 */
-const WHOLE_FIELDS = new Set(["weekdayTiers", "restDayTiers", "monthlyAlertHours", "tiers", "mealMode", "mealBreakEnabled"]);
+const WHOLE_FIELDS = new Set(["weekdayTiers", "restDayTiers", "holidayTiers", "regularLeaveTiers", "bonusTiers", "monthlyAlertHours", "tiers", "mealMode", "mealBreakEnabled"]);
 /** 改了晚餐的任何一欄，就連扣除方式一起保留：分鐘數是照當時的扣除方式填的。 */
 const MEAL_FIELDS = ["mealBreakEnabled", "mealMode", "mealAfterMinutes", "mealDeductMinutes"];
 
@@ -176,6 +176,25 @@ export interface OvertimeParamsForm {
   /** 給付日期＝次月幾日；""＝不顯示。 */
   payDayHourly: string;
   payDayMonthly: string;
+  holidayTiers: TierFormRow[];
+  regularLeaveTiers: TierFormRow[];
+  holidayCompTime: boolean;
+  regularLeaveCompTime: boolean;
+  /** 固定加班時薪；""＝不用（照倍率）。 */
+  flatHourly: string;
+  dailyRegularHours: string;
+  nightFrom: string;
+  nightTo: string;
+  nightMultiplier: string;
+  bonusBase: string;
+  bonusTiers: { lateMinutesUpTo: string; deduct: string }[];
+  flexEnabled: boolean;
+  flexStartFrom: string;
+  flexStartUntil: string;
+  flexWorkMinutes: string;
+  flexEffectiveFrom: string;
+  lunchStart: string;
+  lunchMinutes: string;
 }
 
 const BLANK_TIER: TierFormRow = { uptoHours: "", multiplier: "" };
@@ -283,6 +302,24 @@ export function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
     hourlyIgnoreFlexStartCutoff: ext.attendance?.hourlyIgnoreFlexStartCutoff === true,
     payDayHourly: ext.payroll.payDay?.hourly != null ? String(ext.payroll.payDay.hourly) : "",
     payDayMonthly: ext.payroll.payDay?.monthly != null ? String(ext.payroll.payDay.monthly) : "",
+    holidayTiers: tiersToForm(ot.rules.find((r) => r.when === "fixed_holiday")),
+    regularLeaveTiers: tiersToForm(ot.rules.find((r) => r.when === "regular_leave")),
+    holidayCompTime: ot.rules.find((r) => r.when === "fixed_holiday")?.compTime === true,
+    regularLeaveCompTime: ot.rules.find((r) => r.when === "regular_leave")?.compTime === true,
+    flatHourly: typeof config.payroll.overtimeFlatHourly === "number" ? String(config.payroll.overtimeFlatHourly) : "",
+    dailyRegularHours: String(config.payroll.dailyRegularHours ?? 8),
+    nightFrom: config.night.window.from,
+    nightTo: config.night.window.to,
+    nightMultiplier: String(config.night.multiplier),
+    bonusBase: String(config.attendance_bonus.base),
+    bonusTiers: config.attendance_bonus.tiers.map((t) => ({ lateMinutesUpTo: t.lateMinutesUpTo == null ? "" : String(t.lateMinutesUpTo), deduct: String(t.deduct) })),
+    flexEnabled: ext.attendance?.flex !== null,
+    flexStartFrom: ext.attendance?.flex?.startFrom ?? "08:00",
+    flexStartUntil: ext.attendance?.flex?.startUntil ?? "10:00",
+    flexWorkMinutes: String(ext.attendance?.flex?.workMinutes ?? 480),
+    flexEffectiveFrom: ext.attendance?.flex?.effectiveFrom ?? "",
+    lunchStart: ext.attendance?.defaultLunch?.start ?? "12:00",
+    lunchMinutes: String(ext.attendance?.defaultLunch?.minutes ?? 60),
   };
 }
 
@@ -305,7 +342,7 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
   const att: NonNullable<RuleConfigExt["attendance"]> = { ...ext.attendance };
   const ruleOf = (when: OvertimeWhen) => ot.rules.find((r) => r.when === when);
 
-  for (const [key, when, label] of [["weekdayTiers", "weekday_ot", "平日加班倍率"], ["restDayTiers", "rest_day", "休息日加班倍率"]] as const) {
+  for (const [key, when, label] of [["weekdayTiers", "weekday_ot", "平日加班倍率"], ["restDayTiers", "rest_day", "休息日加班倍率"], ["holidayTiers", "fixed_holiday", "國定假日倍率"], ["regularLeaveTiers", "regular_leave", "例假日倍率"]] as const) {
     if (!changed(key)) continue;
     assertSameTable(loaded[key], shown[key], label);
     ot.rules = withRule(ot.rules, buildTieredRule(when, form[key], ruleOf(when), label));
@@ -382,11 +419,47 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
   if (changed("requireApprovedSheet")) pay.requireApprovedSheet = form.requireApprovedSheet;
   if (changed("requireAnomalyAck")) pay.requireAnomalyAck = form.requireAnomalyAck;
 
+  for (const [key, when] of [["holidayCompTime", "fixed_holiday"], ["regularLeaveCompTime", "regular_leave"]] as const) {
+    if (!changed(key)) continue;
+    const existing = ruleOf(when);
+    ot.rules = withRule(ot.rules, compact({ multiplier: 1, ...existing, when, compTime: form[key] ? true : undefined }));
+  }
+  if (changed("flatHourly")) pay.overtimeFlatHourly = form.flatHourly.trim() === "" ? undefined : Number(form.flatHourly);
+  if (changed("flatHourly") && pay.overtimeFlatHourly !== undefined && !(pay.overtimeFlatHourly >= 0)) throw new Error("「固定加班時薪」要填 0 以上的數字，留空＝照倍率算");
+  if (changed("dailyRegularHours")) pay.dailyRegularHours = optionalPositive(form.dailyRegularHours, "每日正常工時（小時）") ?? 8;
+  if (changed("flexEnabled") && !form.flexEnabled) att.flex = null;
+  else if (form.flexEnabled && changed("flexEnabled", "flexStartFrom", "flexStartUntil", "flexWorkMinutes", "flexEffectiveFrom")) {
+    att.flex = compact({
+      startFrom: changed("flexStartFrom") ? form.flexStartFrom : shown.flexStartFrom,
+      startUntil: changed("flexStartUntil") ? form.flexStartUntil : shown.flexStartUntil,
+      workMinutes: integerIn(1, 1440, changed("flexWorkMinutes") ? form.flexWorkMinutes : shown.flexWorkMinutes, "彈性上班應工作分鐘"),
+      effectiveFrom: (changed("flexEffectiveFrom") ? form.flexEffectiveFrom : shown.flexEffectiveFrom) || undefined,
+    });
+  }
+  if (changed("lunchStart", "lunchMinutes")) {
+    att.defaultLunch = {
+      start: changed("lunchStart") ? form.lunchStart : shown.lunchStart,
+      minutes: integerIn(0, 240, changed("lunchMinutes") ? form.lunchMinutes : shown.lunchMinutes, "午休分鐘"),
+    };
+  }
   const attendance = compact(att);
   return compact({
     ...ext,
     overtime: compact(ot),
     payroll: compact(pay),
+    ...(changed("nightFrom", "nightTo", "nightMultiplier")
+      ? { night: { window: { from: changed("nightFrom") ? form.nightFrom : shown.nightFrom, to: changed("nightTo") ? form.nightTo : shown.nightTo }, multiplier: Number(changed("nightMultiplier") ? form.nightMultiplier : shown.nightMultiplier) } }
+      : {}),
+    ...(changed("bonusBase", "bonusTiers")
+      ? {
+          attendance_bonus: {
+            base: changed("bonusBase") ? Number(form.bonusBase) : Number(shown.bonusBase),
+            tiers: (changed("bonusTiers") ? form.bonusTiers : shown.bonusTiers)
+              .filter((t) => t.deduct.trim() !== "")
+              .map((t) => ({ lateMinutesUpTo: t.lateMinutesUpTo.trim() === "" ? null : Number(t.lateMinutesUpTo), deduct: Number(t.deduct) })),
+          },
+        }
+      : {}),
     attendance: ext.attendance || Object.keys(attendance).length > 0 ? attendance : undefined,
     leave_deduction: changed("lateEarlyEnabled")
       ? { ...ext.leave_deduction, lateEarly: { ...ext.leave_deduction?.lateEarly, enabled: form.lateEarlyEnabled } }
@@ -582,6 +655,24 @@ const FIELD_LABELS: Record<AnyField, string> = {
   hourlyIgnoreFlexStartCutoff: "彈性上班 08:00 前的打卡照實計入",
   payDayHourly: "給付日期（時薪制）",
   payDayMonthly: "給付日期（月薪制）",
+  holidayTiers: "國定假日倍率",
+  regularLeaveTiers: "例假日倍率",
+  holidayCompTime: "國定假日一律轉補休",
+  regularLeaveCompTime: "例假日一律轉補休",
+  flatHourly: "固定加班時薪",
+  dailyRegularHours: "每日正常工時",
+  nightFrom: "夜間加給起",
+  nightTo: "夜間加給迄",
+  nightMultiplier: "夜間加給倍率",
+  bonusBase: "全勤獎金金額",
+  bonusTiers: "全勤獎金遲到扣款",
+  flexEnabled: "彈性上班",
+  flexStartFrom: "彈性上班最早",
+  flexStartUntil: "彈性上班最晚",
+  flexWorkMinutes: "彈性上班應工作分鐘",
+  flexEffectiveFrom: "彈性上班生效日",
+  lunchStart: "午休開始",
+  lunchMinutes: "午休分鐘",
   tiers: "年資對照表",
   afterMonths: "滿幾個月後逐年遞增",
   perYearDays: "每滿一年加給（日）",

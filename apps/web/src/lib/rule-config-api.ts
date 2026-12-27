@@ -106,7 +106,7 @@ export interface RuleConfigAllowance {
  */
 export interface RuleConfigAttendance {
   defaultLunch?: { start: string; minutes: number };
-  flex?: unknown;
+  flex?: { startFrom: string; startUntil: string; workMinutes: number; effectiveFrom?: string } | null;
   /** 省略＝overlap（扣在班區間與午休的重疊）；full_span_only＝跨過整段午休才扣整段。 */
   hourlyLunchDeductMode?: "overlap" | "full_span_only";
   /** true＝彈性上班 08:00 前的打卡照實計入工時（午休照扣）；省略＝false。 */

@@ -61,12 +61,12 @@ function OvertimeFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings 
   const form = card.form;
   const config = s.shownConfig!;
   const patch = s.patchOt;
-  const number = (key: keyof OvertimeParamsForm & ("unitMinutes" | "minimumMinutes" | "mealAfterMinutes" | "mealDeductMinutes" | "dailyCapMinutes" | "monthlyCapHours" | "hourlyWageDivisor" | "fixedHolidayMinChargeHours"), label: string, hint?: ReactNode, rest: { min?: number; step?: string; disabled?: boolean } = {}) => (
+  const number = (key: keyof OvertimeParamsForm & ("unitMinutes" | "minimumMinutes" | "mealAfterMinutes" | "mealDeductMinutes" | "dailyCapMinutes" | "monthlyCapHours" | "hourlyWageDivisor" | "fixedHolidayMinChargeHours" | "flatHourly" | "dailyRegularHours" | "nightMultiplier" | "bonusBase" | "flexWorkMinutes" | "lunchMinutes"), label: string, hint?: ReactNode, rest: { min?: number; step?: string; disabled?: boolean } = {}) => (
     <Labeled label={label} hint={hint}>
       <NumberInput min={0} className={`${inputCls} disabled:bg-gray-50 disabled:text-gray-400`} value={form[key]} onChange={(e) => patch({ [key]: e.target.value })} {...rest} />
     </Labeled>
   );
-  const tiers = (which: "weekdayTiers" | "restDayTiers", title: string, label: string) => (
+  const tiers = (which: "weekdayTiers" | "restDayTiers" | "holidayTiers" | "regularLeaveTiers", title: string, label: string) => (
     <TierEditor
       title={title}
       hint="照實際加班時數一段一段算"
@@ -252,6 +252,57 @@ function OvertimeFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings 
         </>
       );
     }
+    case "holidayRate":
+      return (<>{tiers("holidayTiers", "國定假日出勤", "國定假日倍率")}
+        <Check label="一律轉補休（不發加班費）" checked={form.holidayCompTime} onChange={(on) => patch({ holidayCompTime: on })} hint="補休要員工自願、公司同意，不能一律規定。" />
+        {number("flatHourly", "固定加班時薪（元）", "留空＝照倍率算；有填就蓋掉所有倍率", { step: "any" })}</>);
+    case "regularLeaveRate":
+      return (<>{tiers("regularLeaveTiers", "例假日出勤", "例假日倍率")}
+        <Check label="一律轉補休（不發加班費）" checked={form.regularLeaveCompTime} onChange={(on) => patch({ regularLeaveCompTime: on })} hint="補休要員工自願、公司同意，不能一律規定。" />
+        </>);
+    case "dailyRegular":
+      return number("dailyRegularHours", "每日正常工時（小時）", "法定 8 小時以內；超過的部分才算加班", { step: "any" });
+    case "night":
+      return (<>
+        <div className="grid grid-cols-2 gap-3">
+          <Labeled label="夜間起"><input type="time" className={inputCls} value={form.nightFrom} onChange={(e) => patch({ nightFrom: e.target.value })} /></Labeled>
+          <Labeled label="夜間迄"><input type="time" className={inputCls} value={form.nightTo} onChange={(e) => patch({ nightTo: e.target.value })} /></Labeled>
+        </div>
+        {number("nightMultiplier", "夜間加給倍率", "夜間時數 × 加班時薪 × 這個倍率", { step: "any" })}
+      </>);
+    case "attendanceBonus":
+      return (<>
+        {number("bonusBase", "全勤獎金（元）", "0＝沒有全勤獎金")}
+        <fieldset>
+          <legend className={labelCls}>遲到扣款（累計分鐘上限／扣元，空白上限＝超過全部）</legend>
+          <div className="space-y-2">
+            {form.bonusTiers.map((t, i) => (
+              <div key={i} className="grid grid-cols-2 gap-2">
+                <NumberInput min={0} aria-label={`第 ${i + 1} 段遲到上限`} className={inputCls} value={t.lateMinutesUpTo} onChange={(e) => patch({ bonusTiers: form.bonusTiers.map((v, j) => (j === i ? { ...v, lateMinutesUpTo: e.target.value } : v)) })} />
+                <NumberInput min={0} aria-label={`第 ${i + 1} 段扣款`} className={inputCls} value={t.deduct} onChange={(e) => patch({ bonusTiers: form.bonusTiers.map((v, j) => (j === i ? { ...v, deduct: e.target.value } : v)) })} />
+              </div>
+            ))}
+            <Button size="sm" variant="secondary" onClick={() => patch({ bonusTiers: [...form.bonusTiers, { lateMinutesUpTo: "", deduct: "" }] })}>＋一段</Button>
+          </div>
+        </fieldset>
+      </>);
+    case "flex":
+      return (<>
+        <Check label="啟用彈性上班" checked={form.flexEnabled} onChange={(on) => patch({ flexEnabled: on })} hint="只套用沒排班的上班日。" />
+        {form.flexEnabled && (<>
+          <div className="grid grid-cols-2 gap-3">
+            <Labeled label="最早上班"><input type="time" className={inputCls} value={form.flexStartFrom} onChange={(e) => patch({ flexStartFrom: e.target.value })} /></Labeled>
+            <Labeled label="最晚上班"><input type="time" className={inputCls} value={form.flexStartUntil} onChange={(e) => patch({ flexStartUntil: e.target.value })} /></Labeled>
+          </div>
+          {number("flexWorkMinutes", "應工作分鐘（不含午休）", "480＝8 小時")}
+          <Labeled label="生效日（留空＝一律套用）"><input type="date" className={inputCls} value={form.flexEffectiveFrom} onChange={(e) => patch({ flexEffectiveFrom: e.target.value })} /></Labeled>
+        </>)}
+      </>);
+    case "defaultLunch":
+      return (<div className="grid grid-cols-2 gap-3">
+        <Labeled label="午休開始"><input type="time" className={inputCls} value={form.lunchStart} onChange={(e) => patch({ lunchStart: e.target.value })} /></Labeled>
+        {number("lunchMinutes", "午休分鐘", "0＝不扣")}
+      </div>);
     default:
       return null;
   }

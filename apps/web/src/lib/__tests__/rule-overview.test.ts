@@ -68,7 +68,7 @@ describe("對照表", () => {
   });
 
   it("沒有法規的寫「沒有規定，公司自訂」", () => {
-    expect(row(build(), "night")).toMatchObject({ statutory: "沒有規定，公司自訂", status: "custom", engineer: true, edit: null });
+    expect(row(build(), "night")).toMatchObject({ statutory: "沒有規定，公司自訂", status: "custom", edit: "night" });
   });
 
   it("假別清單讀不到：不列假別檢查、講明，不亂報", () => {
@@ -98,14 +98,14 @@ it("看之後才採用的版本：還沒上路的法定假別不報缺", () => {
 
 it("平日倍率太低連帶國定假日也低：說明改平日就好，不叫人找工程人員", () => {
   const o = build(rules((r) => { r.overtime.rules.find((x) => x.when === "weekday_ot")!.tiers = [{ uptoHours: 2, multiplier: 1.2 }, { multiplier: 1.5 }]; }));
-  expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", engineer: false, fixedBy: "平日加班", edit: null });
+  expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", fixedBy: "平日加班" });
 });
 
 it("平日已符合、國定假日卻不足：不說「改好平日就好」，請工程人員改", () => {
   // 平日前 2 小時切成兩段：平日合格，但國定假日第 11 小時起取到的是第 2 段 1.334。
   const o = build(rules((r) => { r.overtime.rules.find((x) => x.when === "weekday_ot")!.tiers = [{ uptoHours: 1, multiplier: 1.334 }, { uptoHours: 2, multiplier: 1.334 }, { multiplier: 1.666667 }]; }));
   expect(row(o, "ot-weekday_ot").status).toBe("ok");
-  expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", engineer: true });
+  expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", edit: "holidayRate" });
   expect(row(o, "ot-fixed_holiday").fixedBy).toBeUndefined();
   expect(row(o, "ot-fixed_holiday").detail.note).not.toContain("一起符合");
 });
@@ -124,7 +124,7 @@ it("用班表起算加班、08:00 前打卡不算：都要人工確認，也算�
 
 it("例假日出勤：不說「符合」，說明出勤條件、補假，超過 8 小時請問顧問；不足時仍是低於法定", () => {
   const r = row(build(), "ot-regular_leave");
-  expect(r).toMatchObject({ status: "manual", statusText: "要確認", engineer: true });
+  expect(r).toMatchObject({ status: "manual", statusText: "要確認", edit: "regularLeaveRate" });
   for (const text of ["天災、事變或突發事件", "事後要補假", "請向勞資顧問確認"]) expect(r.detail.note).toContain(text);
   const low = row(build(rules((x) => { x.overtime.rules.push({ when: "regular_leave", multiplier: 0.5, minChargeHours: 8 }); })), "ot-regular_leave");
   expect(low.status).toBe("fix");

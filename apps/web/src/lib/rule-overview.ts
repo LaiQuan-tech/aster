@@ -86,6 +86,13 @@ export const RULE_EDITS = {
   hourlyEarly: ot("hourlyIgnoreFlexStartCutoff"),
   excelScope: ot("excelCalcAppliesTo"),
   payDay: ot("payDayHourly", "payDayMonthly"),
+  holidayRate: ot("holidayTiers", "holidayCompTime", "flatHourly"),
+  regularLeaveRate: ot("regularLeaveTiers", "regularLeaveCompTime"),
+  dailyRegular: ot("dailyRegularHours"),
+  night: ot("nightFrom", "nightTo", "nightMultiplier"),
+  attendanceBonus: ot("bonusBase", "bonusTiers"),
+  flex: ot("flexEnabled", "flexStartFrom", "flexStartUntil", "flexWorkMinutes", "flexEffectiveFrom"),
+  defaultLunch: ot("lunchStart", "lunchMinutes"),
 } as const satisfies Record<string, EditDef>;
 export type RuleEditKey = keyof typeof RULE_EDITS;
 
@@ -160,7 +167,7 @@ function shorten(rules: RuleConfig, row: SettingCheckRow): { item?: string; comp
     case "ot-fixed_holiday":
     case "ot-regular_leave": {
       const cut = (text: string) => lines(text.replace(/；只要出勤就至少.*$/, ""));
-      return { item: row.key === "ot-fixed_holiday" ? "國定假日出勤" : "例假日出勤", company: cut(row.company), statutory: `${cut(row.statutory)}${row.key === "ot-regular_leave" ? "\n另外補假 1 天" : ""}` };
+      return { item: row.key === "ot-fixed_holiday" ? "國定假日出勤" : "例假日出勤", company: cut(row.company), statutory: `${cut(row.statutory)}${row.key === "ot-regular_leave" ? "\n另外補假 1 天" : ""}`, edit: row.key === "ot-fixed_holiday" ? "holidayRate" : "regularLeaveRate" };
     }
     case "ot-wage-base":
       return {
@@ -172,7 +179,7 @@ function shorten(rules: RuleConfig, row: SettingCheckRow): { item?: string; comp
     case "hourly-divisor":
       return { item: "時薪除數", statutory: `月薪 ÷ ${DEFAULT_HOURLY_WAGE_DIVISOR}`, edit: "divisor" };
     case "daily-regular-hours":
-      return { statutory: `${LEGAL.dailyRegularHours} 小時以內` };
+      return { statutory: `${LEGAL.dailyRegularHours} 小時以內`, edit: "dailyRegular" };
     case "ot-rounding": {
       const r = resolveOvertimeRounding(rules);
       const exact = r.unitMinutes <= 1 && r.minimumMinutes <= 0;
@@ -239,7 +246,7 @@ function fromCheck(rules: RuleConfig, row: SettingCheckRow): OverviewRow {
   const full = s.company ?? lines(row.company);
   const company = row.status === "ok" ? shortRates(full) : full;
   const statutory = s.statutory ?? row.statutory;
-  const engineer = row.where?.engineer === true || ["daily-regular-hours", "ot-fixed_holiday", "ot-regular_leave"].includes(row.key);
+  const engineer = false; // 2026-12-28 業主：全部管理員可直接改，不再請工程人員
   const edit = engineer ? null : (s.edit ?? null);
   const link = !edit && !engineer ? (row.where ?? (row.key === "leave-ok" ? { label: "設定 → 假別", href: "/admin/leave-types" } : null)) : null;
   return {
@@ -393,7 +400,7 @@ export function buildRuleOverview(input: {
           key: "night",
           item: "夜間加給",
           company: `${rules.night.window.from}～${rules.night.window.to}\n另加時薪 ×${num(rules.night.multiplier)}`,
-          engineer: true,
+          edit: "night",
           note: "在這段時間工作的時數，另外加發「夜間時數 × 加班時薪 × 倍率」。",
         }),
       ],
@@ -466,7 +473,7 @@ export function buildRuleOverview(input: {
           key: "attendance-bonus",
           item: "全勤獎金",
           company: bonus.base > 0 ? `${money(bonus.base)} 元` : "沒有設定",
-          engineer: true,
+          edit: "attendanceBonus",
           note: bonus.base > 0 ? `依當月遲到累計分鐘扣：${attendanceTiersText(bonus.tiers).join("；")}。只看遲到，不因請假而扣。` : "這裡只看規則設定；個別員工薪資資料裡的全勤津貼不在這一項。",
         }),
         extra({
@@ -574,7 +581,7 @@ export function buildRuleOverview(input: {
           key: "flex",
           item: "彈性上班",
           company: flex ? `${flex.startFrom}～${flex.startUntil} 上班\n做滿 ${num(flex.workMinutes / 60)} 小時` : "沒有啟用",
-          engineer: true,
+          edit: "flex",
           note: "沒有排班的上班日才套用：太早打的卡不算工時，超過最晚時間才算遲到。",
         }),
         extra({
@@ -582,7 +589,7 @@ export function buildRuleOverview(input: {
           item: "沒排班時的午休",
           company: lunch.minutes > 0 ? `${lunch.start} 起 ${lunch.minutes} 分鐘` : "不扣午休",
           statutory: "做 4 小時至少休息 30 分鐘",
-          engineer: true,
+          edit: "defaultLunch",
           ...(lunch.minutes >= 30 ? { status: "ok" as const } : {}),
           law: "勞基法第 35 條",
           note: "沒有排班的上班日，扣掉上班時間和這段午休重疊的分鐘；有排班的日子看班別自己的午休。",

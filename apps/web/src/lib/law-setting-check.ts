@@ -100,7 +100,7 @@ const RULES_PAGE = "/admin/module-settings";
 /** 畫面上可以直接改的：item＝「規則參數 → 總覽」對照表那一列的名稱（逐字，見 lib/rule-overview.ts）。 */
 const whereForm = (item: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `「總覽」裡「${item}」那一列的「修改」` });
 /** 畫面上不能改、只能改原始 JSON 的。 */
-const whereJson = (what: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `畫面上不能改，要請工程人員調整${what}`, engineer: true });
+const whereJson = (what: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `在規則參數總覽點「修改」直接改${what}` });
 const WHERE_LEAVE_TYPES = { label: "設定 → 假別", href: "/admin/leave-types" };
 
 const num = (n: number) => String(Math.round(n * 1_000_000) / 1_000_000);

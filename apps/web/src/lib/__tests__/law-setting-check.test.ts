@@ -242,13 +242,13 @@ describe("加班倍率", () => {
     const autoRate = rowOf(rules((r) => { holiday(r).multiplier = 0.5; }), "ot-fixed_holiday");
     expect(autoRate).toMatchObject({ status: "auto", statusText: "系統已自動照法定", company: "設定是 ×0.5、至少算 8 小時" });
     expect(autoRate.note).toContain("第 1～8 小時 ×1");
-    expect(autoRate.where?.hint).toContain("要請工程人員調整");
+    expect(autoRate.where?.hint).toContain("直接改");
     const autoMin = rowOf(rules((r) => { holiday(r).minChargeHours = 4; }), "ot-fixed_holiday");
     expect(autoMin.status).toBe("auto");
     expect(autoMin.where?.hint).toBe("「總覽」裡「國定假日至少算幾小時」那一列的「修改」");
     const lowRate = rowOf(rules((r) => { holiday(r).multiplier = 0.5; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
     expect(lowRate).toMatchObject({ status: "fix", statusText: "要確認" });
-    expect(lowRate.where?.hint).toBe("畫面上不能改，要請工程人員調整國定假日的倍率與分段");
+    expect(lowRate.where?.hint).toBe("在規則參數總覽點「修改」直接改國定假日的倍率與分段");
     const lowMin = rowOf(rules((r) => { holiday(r).minChargeHours = 4; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
     expect(lowMin.status).toBe("fix");
     expect(lowMin.note).toContain("法定只要出勤就至少加發 8 小時，公司設定是 4 小時");
@@ -257,11 +257,11 @@ describe("加班倍率", () => {
   it("例假規則、整條轉補休：表單沒有，指到原始 JSON", () => {
     const low = rowOf(rules((r) => { r.overtime.rules.push({ when: "regular_leave", multiplier: 0.5, minChargeHours: 8 }); }), "ot-regular_leave");
     expect(low.status).toBe("fix");
-    expect(low.where?.hint).toBe("畫面上不能改，要請工程人員調整例假日出勤的規則");
+    expect(low.where?.hint).toBe("在規則參數總覽點「修改」直接改例假日出勤的規則");
     expect(low.note).toContain("補假要由人資手動安排，系統只標示。");
     const comp = rowOf(rules((r) => { ruleOf(r, "rest_day").compTime = true; }), "ot-rest_day");
     expect(comp).toMatchObject({ status: "manual", company: "不發加班費，一律改給補休" });
-    expect(comp.where?.hint).toContain("要請工程人員調整");
+    expect(comp.where?.hint).toContain("直接改");
   });
 
   it("有固定加班時薪 → 四種出勤都標需人工確認；設成 0 元 → 低於法定（引擎算出來加班費是 0）", () => {
@@ -270,7 +270,7 @@ describe("加班倍率", () => {
     expect(ot).toHaveLength(4);
     for (const row of ot) {
       expect(row).toMatchObject({ status: "manual", statusText: "需人工確認", company: "每小時固定 200 元，不乘倍率" });
-      expect(row.where?.hint).toContain("要請工程人員調整");
+      expect(row.where?.hint).toContain("直接改");
     }
     const zeroRules = rules((r) => { r.payroll.overtimeFlatHourly = 0; });
     expect(otPay(zeroRules, 120)).toBe(0);
@@ -380,7 +380,7 @@ describe("其他項目", () => {
   it("每日正常工時 9 → 超過法定（只能改原始 JSON）；未核准加班不計薪 → 需人工確認", () => {
     const nine = rowOf(rules((r) => { r.payroll.dailyRegularHours = 9; }), "daily-regular-hours");
     expect(nine).toMatchObject({ status: "fix", statusText: "要確認" });
-    expect(nine.where?.hint).toContain("要請工程人員調整");
+    expect(nine.where?.hint).toContain("直接改");
     expect(rowOf(rules((r) => { r.overtime.excludeUnapproved = true; }), "ot-exclude-unapproved")).toMatchObject({ status: "manual" });
   });
 

@@ -150,11 +150,11 @@ describe("規則參數頁：總覽", () => {
     expect(m.text()).toContain("依據：勞基法第 32 條第 2 項");
   });
 
-  it("只能請工程人員改的項目沒有「修改」按鈕", async () => {
+  it("全部項目管理員可直接改（2026-12-28）：都有「修改」按鈕", async () => {
     const m = await show();
     for (const [key, item] of [["night", "夜間加給"], ["daily-regular-hours", "每日正常工時"], ["ot-fixed_holiday", "國定假日出勤"], ["ot-regular_leave", "例假日出勤"], ["attendance-bonus", "全勤獎金"], ["flex", "彈性上班"], ["default-lunch", "沒排班時的午休"]]) {
-      expect(rowText(m, key!)).toContain("請工程人員改");
-      expect(labeled(m, `修改${item}`)).toBeUndefined();
+      expect(rowText(m, key!)).not.toContain("請工程人員改");
+      expect(labeled(m, `修改${item}`)).toBeDefined();
     }
   });
 
