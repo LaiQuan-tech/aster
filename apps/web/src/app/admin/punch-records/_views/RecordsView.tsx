@@ -21,7 +21,7 @@ import { useEssState } from "@/lib/ess-state";
 import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
-import { appliedFilters } from "@/lib/filter-panel";
+import { punchFilterSummary } from "@/lib/punch-filter-summary";
 const inputCls =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
 const labelCls = "mb-1 block text-xs font-medium text-gray-500";
@@ -230,17 +230,22 @@ export function RecordsView({
     URL.revokeObjectURL(url);
   }
 
-  /** 折疊列上的「已套用條件」（components/CollapsibleFilters）。日期區間一進頁就有預設值，所以一定會列出來。 */
-  const appliedTexts = appliedFilters([
-    ["單位", fDept ? (departments.find((dept) => dept.id === fDept)?.name ?? "已選") : ""],
-    ["員工", fEmp ? (employees.find((e) => e.id === fEmp)?.name ?? "已選") : ""],
-    ["日期", fFrom || fTo ? `${fFrom || "最早"}～${fTo || "最新"}` : ""],
-    ["打卡方式", fSource ? (SOURCE_LABEL[fSource] ?? fSource) : ""],
-    ["有地點", locationOnly],
-  ]);
+  /** 折疊列上的條件文字（lib/punch-filter-summary）：預設的近 7 天不算條件，只當成中性的「目前範圍」。 */
+  const filterSummary = punchFilterSummary({
+    deptName: fDept ? (departments.find((dept) => dept.id === fDept)?.name ?? "已選") : "",
+    employeeName: fEmp ? (employees.find((e) => e.id === fEmp)?.name ?? "已選") : "",
+    typeLabel: fType ? (TYPE_GROUPS.find((item) => item.value === fType)?.label ?? fType) : "",
+    sourceLabel: fSource ? (SOURCE_LABEL[fSource] ?? fSource) : "",
+    locationOnly,
+    from: fFrom,
+    to: fTo,
+    defaultFrom: weekAgo,
+    defaultTo: today,
+  });
 
-  /** 清除＝回到進頁時的樣子：單位／員工／打卡方式／有地點清空，日期回預設的近 7 天（不清成「全部歷史」）。 */
+  /** 清除＝回到進頁時的樣子：類型／單位／員工／打卡方式／有地點清空，日期回預設的近 7 天（不清成「全部歷史」）。 */
   function clearFilters() {
+    setFType("");
     setFDept("");
     setFEmp("");
     setFSource("");
@@ -365,7 +370,7 @@ export function RecordsView({
           ))}
         </div>
 
-        <CollapsibleFilters pageKey="punch-records" applied={appliedTexts} onClear={clearFilters} className="mb-4">
+        <CollapsibleFilters pageKey="punch-records" applied={filterSummary.applied} scope={filterSummary.scope} onClear={clearFilters} className="mb-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
           <div>
             <label className={labelCls}>單位</label>

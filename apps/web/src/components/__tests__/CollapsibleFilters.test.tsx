@@ -19,7 +19,8 @@ vi.mock("react", async (importOriginal) => {
 });
 
 import { CollapsibleFilters, CollapsibleFiltersView, type CollapsibleFiltersProps } from "../CollapsibleFilters";
-import { StickyTableScroll } from "../StickyTableScroll";
+import { StickyTableScrollView, isScrollable } from "../StickyTableScroll";
+import { punchFilterSummary } from "@/lib/punch-filter-summary";
 import {
   appliedFilters,
   filterAppliedNotice,
@@ -71,9 +72,10 @@ function view(props: Partial<Parameters<typeof CollapsibleFiltersView>[0]> = {})
   const toggle = els.find((el) => el.type === "button" && "aria-expanded" in el.props)!;
   const panel = els.find((el) => el.props.id === (props.panelId ?? "p1"))!;
   const clear = els.find((el) => el.type === "button" && text(el) === "清除條件");
-  const status = els.find((el) => el.props.role === "status");
-  const chips = els.filter((el) => el.type === "li").map(text);
-  return { els, toggle, panel, clear, status, chips };
+  const status = els.find((el) => el.props.role === "status")!;
+  const chips = els.filter((el) => el.type === "li" && !el.props["data-scope"]).map(text);
+  const scopeChip = els.find((el) => el.type === "li" && el.props["data-scope"]);
+  return { els, toggle, panel, clear, status, chips, scopeChip };
 }
 
 describe("lib/filter-panel：條件文字與標籤", () => {
@@ -102,6 +104,12 @@ describe("lib/filter-panel：條件文字與標籤", () => {
   it("有條件才提醒「不是全部資料」", () => {
     expect(filterAppliedNotice(0)).toBeNull();
     expect(filterAppliedNotice(2)).toBe("已套用 2 個條件，下方不是全部資料");
+  });
+
+  it("只有預設範圍（沒有使用者條件）：中性說明目前範圍；有條件時以條件為主", () => {
+    expect(filterAppliedNotice(0, "近 7 天")).toBe("目前顯示近 7 天的資料，不是全部歷史");
+    expect(filterAppliedNotice(0, null)).toBeNull();
+    expect(filterAppliedNotice(1, "近 7 天")).toBe("已套用 1 個條件，下方不是全部資料");
   });
 });
 
@@ -142,9 +150,39 @@ describe("CollapsibleFiltersView：已套用條件", () => {
     const { toggle, status, clear, chips } = view({ applied: [], onClear: noop });
     expect(text(toggle)).toBe("篩選");
     expect(toggle.props["aria-label"]).toBe("篩選條件，未套用");
-    expect(status).toBeUndefined();
     expect(clear).toBeUndefined();
     expect(chips).toEqual([]);
+  });
+
+  it("提醒的 role=status 容器常駐：沒提醒時留空且不佔版面，有提醒時只換內容", () => {
+    const empty = view({ applied: [] }).status;
+    expect(empty).toBeDefined();
+    expect(empty.type).toBe("p");
+    expect(text(empty)).toBe("");
+    expect(empty.props.className).toBe("sr-only");
+    const filled = view({ applied: ["單位：測試部"] }).status;
+    expect(filled.type).toBe("p");
+    expect(text(filled)).toBe("已套用 1 個條件，下方不是全部資料");
+    expect(String(filled.props.className)).not.toContain("sr-only");
+  });
+
+  it("只有預設範圍（scope）：按鈕維持中性「篩選」、沒有清除鈕，但說明目前範圍不是全部歷史", () => {
+    const { toggle, clear, chips, scopeChip, status } = view({ applied: [], scope: "近 7 天", onClear: noop });
+    expect(text(toggle)).toBe("篩選");
+    expect(toggle.props["aria-label"]).toBe("篩選條件，未套用");
+    expect(clear).toBeUndefined();
+    expect(chips).toEqual([]);
+    expect(text(scopeChip)).toBe("近 7 天");
+    expect(text(status)).toBe("目前顯示近 7 天的資料，不是全部歷史");
+  });
+
+  it("預設範圍＋使用者條件：數量只算使用者條件，清除鈕出現", () => {
+    const { toggle, clear, chips, scopeChip, status } = view({ applied: ["類型：上班"], scope: "近 7 天", onClear: noop });
+    expect(text(toggle)).toBe("篩選 · 1");
+    expect(clear).toBeDefined();
+    expect(chips).toEqual(["類型：上班"]);
+    expect(text(scopeChip)).toBe("近 7 天");
+    expect(text(status)).toBe("已套用 1 個條件，下方不是全部資料");
   });
 
   it("有條件且收起：折疊鈕帶數量、逐一列出條件、提醒不是全部資料", () => {
@@ -286,25 +324,107 @@ describe("開合狀態記憶（sessionStorage，按頁分開）", () => {
   });
 });
 
+describe("打卡紀錄頁的條件文字（lib/punch-filter-summary）", () => {
+  const base = {
+    deptName: "",
+    employeeName: "",
+    typeLabel: "",
+    sourceLabel: "",
+    locationOnly: false,
+    from: "2026-12-21",
+    to: "2026-12-27",
+    defaultFrom: "2026-12-21",
+    defaultTo: "2026-12-27",
+  };
+
+  it("剛進頁（預設近 7 天）：沒有條件、範圍＝近 7 天 → 不會出現清除鈕", () => {
+    expect(punchFilterSummary(base)).toEqual({ applied: [], scope: "近 7 天" });
+  });
+
+  it("改過日期才算一個條件，範圍說明拿掉", () => {
+    expect(punchFilterSummary({ ...base, from: "2026-12-01" })).toEqual({ applied: ["日期：2026-12-01～2026-12-27"], scope: null });
+    expect(punchFilterSummary({ ...base, from: "", to: "2026-12-27" }).applied).toEqual(["日期：最早～2026-12-27"]);
+  });
+
+  it("日期清空（全部歷史）又選了類型：仍算 1 個條件，不會顯示成中性的「篩選」", () => {
+    const summary = punchFilterSummary({ ...base, from: "", to: "", typeLabel: "上班" });
+    expect(summary).toEqual({ applied: ["類型：上班"], scope: null });
+    expect(filterToggleLabel(summary.applied.length)).toBe("篩選 · 1");
+  });
+
+  it("日期清空且沒其他條件：真的在看全部，沒有條件也沒有範圍說明", () => {
+    expect(punchFilterSummary({ ...base, from: "", to: "" })).toEqual({ applied: [], scope: null });
+  });
+
+  it("預設日期＋其他條件：只算其他條件，範圍說明保留", () => {
+    expect(
+      punchFilterSummary({ ...base, typeLabel: "下班", deptName: "測試部", employeeName: "測試員工", sourceLabel: "補登", locationOnly: true }),
+    ).toEqual({ applied: ["類型：下班", "單位：測試部", "員工：測試員工", "打卡方式：補登", "有地點"], scope: "近 7 天" });
+  });
+});
+
 describe("StickyTableScroll：表頭釘選外框", () => {
-  it("套上 table-sticky-scroll；有名稱時標成可聚焦的捲動區域", () => {
+  it("isScrollable：任一方向內容比框大才算（1px 以內當誤差）", () => {
+    expect(isScrollable({ scrollHeight: 300, clientHeight: 300, scrollWidth: 500, clientWidth: 500 })).toBe(false);
+    expect(isScrollable({ scrollHeight: 301, clientHeight: 300, scrollWidth: 500, clientWidth: 500 })).toBe(false);
+    expect(isScrollable({ scrollHeight: 900, clientHeight: 300, scrollWidth: 500, clientWidth: 500 })).toBe(true);
+    expect(isScrollable({ scrollHeight: 300, clientHeight: 300, scrollWidth: 944, clientWidth: 309 })).toBe(true);
+  });
+
+  it("沒名稱：只有 class，不是區域、不進 Tab 順序", () => {
     const [plain] = flatten(
-      <StickyTableScroll>
+      <StickyTableScrollView scrollable>
         <table />
-      </StickyTableScroll>,
+      </StickyTableScrollView>,
     );
     expect(plain.type).toBe("div");
     expect(plain.props.className).toBe("table-sticky-scroll");
+    expect(plain.props.role).toBeUndefined();
     expect(plain.props.tabIndex).toBeUndefined();
+  });
 
+  it("有名稱且內容可捲：具名區域、可用鍵盤聚焦", () => {
     const [named] = flatten(
-      <StickyTableScroll label="測試清單" className="mt-2">
+      <StickyTableScrollView label="測試清單" className="mt-2" scrollable>
         <table />
-      </StickyTableScroll>,
+      </StickyTableScrollView>,
     );
     expect(named.props.className).toBe("table-sticky-scroll mt-2");
     expect(named.props.role).toBe("region");
     expect(named.props["aria-label"]).toBe("測試清單（可捲動）");
     expect(named.props.tabIndex).toBe(0);
+  });
+
+  it("有名稱但資料少、不用捲：不多一個 Tab 停駐點", () => {
+    const [named] = flatten(
+      <StickyTableScrollView label="測試清單" scrollable={false}>
+        <table />
+      </StickyTableScrollView>,
+    );
+    expect(named.props.role).toBe("region");
+    expect(named.props["aria-label"]).toBe("測試清單");
+    expect(named.props.tabIndex).toBeUndefined();
+  });
+});
+
+describe("globals.css：表頭釘選外框的高度上限", () => {
+  it("有「不超過可視高度」的封頂（手機橫放時框不會比畫面高）", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
+    expect(css).toContain("max-height: min(max(20rem, calc(100dvh - 12rem)), calc(100dvh - 9rem));");
+  });
+});
+
+describe("稽核紀錄頁：篩選選項載入失敗的訊息", () => {
+  it("放在折疊區外面（收起時也看得到），折疊區裡不再有", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../../app/admin/audit-logs/page.tsx", import.meta.url), "utf8");
+    const open = src.indexOf("<CollapsibleFilters");
+    const close = src.indexOf("</CollapsibleFilters>");
+    const errorAt = src.indexOf("<ErrorText>{metaError}</ErrorText>");
+    expect(open).toBeGreaterThan(-1);
+    expect(errorAt).toBeGreaterThan(-1);
+    expect(errorAt).toBeLessThan(open);
+    expect(src.slice(open, close)).not.toContain("metaError");
   });
 });

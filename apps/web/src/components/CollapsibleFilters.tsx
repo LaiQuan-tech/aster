@@ -6,7 +6,10 @@
  *
  * - 預設收起，只剩一列：［篩選 · N ▾］＋已套用條件＋「清除條件」＋右側動作鈕（匯出等）。
  * - **有套用條件時不能讓人以為看到的是全部資料**：折疊鈕變品牌色並帶數量、列上逐一列出套用了哪些條件、
- *   再加一句「已套用 N 個條件，下方不是全部資料」（role="status"）。收起、展開都看得到。
+ *   再加一句「已套用 N 個條件，下方不是全部資料」。收起、展開都看得到。
+ *   提醒的 role="status" 容器**常駐**、只換內容——live region 要先存在，內容變了讀屏才會唸。
+ * - `scope`：頁面本來就只看一段預設範圍（例：打卡紀錄預設「近 7 天」）時用。那不是使用者加的條件，
+ *   不算進數量、不會讓「清除條件」出現，只以灰色標籤＋中性的一句話說明目前範圍。
  * - `actions`（匯出 CSV 之類）放在折疊列上，收起時照樣按得到。
  * - 收起只是 `hidden`，不卸載：填到一半的欄位會保留；頁面重抓資料時開合狀態也不會跳掉
  *   （狀態存在 lib/filter-panel，不在會被重畫掉的地方）。
@@ -31,6 +34,8 @@ export type CollapsibleFiltersProps = {
   pageKey: string;
   /** 目前「已經套用在清單上」的條件，一條一句（用 lib/filter-panel 的 `appliedFilters` 產生）。 */
   applied: readonly string[];
+  /** 預設就在看的範圍（例：「近 7 天」）；中性說明，不算條件。 */
+  scope?: string | null;
   /** 一鍵清除；不傳就不顯示「清除條件」。 */
   onClear?: () => void;
   /** 放在折疊列右側、收起時也要按得到的動作（匯出 CSV 等）。 */
@@ -58,6 +63,7 @@ export function CollapsibleFilters({ pageKey, defaultOpen = false, ...rest }: Co
 /** 純顯示（沒有 hook，測試直接呼叫）；頁面請用上面的 `CollapsibleFilters`。 */
 export function CollapsibleFiltersView({
   applied,
+  scope,
   onClear,
   actions,
   className,
@@ -72,7 +78,7 @@ export function CollapsibleFiltersView({
 }) {
   const count = applied.length;
   const active = count > 0;
-  const notice = filterAppliedNotice(count);
+  const notice = filterAppliedNotice(count, scope);
   return (
     <div className={className} data-filters-open={open ? "true" : "false"}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -105,8 +111,17 @@ export function CollapsibleFiltersView({
           </svg>
         </button>
 
-        {active && (
-          <ul aria-label="已套用的篩選條件" className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {(active || scope) && (
+          <ul aria-label={active ? "已套用的篩選條件" : "目前顯示範圍"} className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {scope ? (
+              <li
+                data-scope="true"
+                className="max-w-[16rem] truncate rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium leading-5 text-gray-600"
+                title={scope}
+              >
+                {scope}
+              </li>
+            ) : null}
             {applied.map((text) => (
               <li
                 key={text}
@@ -132,11 +147,13 @@ export function CollapsibleFiltersView({
         {actions ? <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
 
-      {notice && (
-        <p role="status" className="mt-2 text-xs font-medium text-amber-800">
-          {notice}
-        </p>
-      )}
+      {/* 常駐的 live region：沒有提醒時留空（不佔版面），內容出現／改變時讀屏才唸得到。 */}
+      <p
+        role="status"
+        className={notice ? `mt-2 text-xs font-medium ${active ? "text-amber-800" : "text-gray-500"}` : "sr-only"}
+      >
+        {notice ?? ""}
+      </p>
 
       <div id={panelId} hidden={!open} className="mt-4">
         {children}

@@ -264,8 +264,10 @@ body {
    外框同時負責橫向與直向捲動，表頭釘在框的頂端——手機左右捲照常可用，也不會被固定頂列蓋住。
    只鎖定直屬表格的表頭；展開列裡的巢狀表格不受影響。
    底線改畫在 th 自己身上（inset 陰影）：border-collapse 下 tr 的框線留在表格原位，不會跟著釘住的 th 走。 */
+/* 高度上限：一般＝視窗高度扣 12rem（至少 20rem）；視窗很矮時（手機橫放）再用「視窗高度扣 9rem」封頂，
+   框才不會比畫面還高。9rem＝手機固定頂列最高的情況（標題列 3rem＋分頁列＋子分頁列，約 8.25rem）再留一點邊。 */
 .table-sticky-scroll {
-  max-height: max(20rem, calc(100dvh - 12rem));
+  max-height: min(max(20rem, calc(100dvh - 12rem)), calc(100dvh - 9rem));
   overflow: auto;
 }
 .table-sticky-scroll > table > thead > tr {

@@ -176,9 +176,10 @@ export default function AuditLogsPage() {
   return (
     <div className="space-y-6">
       <Card>
+        {/* 篩選選項載入失敗：放在折疊區外面，收起時也看得到。 */}
+        {metaError ? <div className="mb-3"><ErrorText>{metaError}</ErrorText></div> : null}
         <CollapsibleFilters pageKey="audit-logs" applied={appliedTexts} onClear={onReset}>
         <form onSubmit={onSearch} className="space-y-4">
-          <ErrorText>{metaError}</ErrorText>
           <div>
             <span className={labelCls}>資料表（可多選；不選＝全部）</span>
             <div className="flex flex-wrap gap-2">

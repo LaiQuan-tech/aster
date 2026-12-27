@@ -91,7 +91,15 @@ export function filterToggleAriaLabel(appliedCount: number): string {
   return appliedCount > 0 ? `篩選條件，已套用 ${appliedCount} 個` : "篩選條件，未套用";
 }
 
-/** 有套用條件時顯示在折疊列上的提醒：下面的清單不是全部資料。 */
-export function filterAppliedNotice(appliedCount: number): string | null {
-  return appliedCount > 0 ? `已套用 ${appliedCount} 個條件，下方不是全部資料` : null;
+/**
+ * 折疊列上的提醒：下面的清單不是全部資料。
+ *   - 使用者有套用條件 →「已套用 N 個條件，下方不是全部資料」。
+ *   - 沒套用條件、但頁面本來就只看一段預設範圍（`scope`，例：「近 7 天」）→ 中性說明目前範圍，
+ *     不寫成像是使用者自己加了條件。
+ *   - 都沒有 → null。
+ */
+export function filterAppliedNotice(appliedCount: number, scope?: string | null): string | null {
+  if (appliedCount > 0) return `已套用 ${appliedCount} 個條件，下方不是全部資料`;
+  if (scope) return `目前顯示${scope}的資料，不是全部歷史`;
+  return null;
 }
