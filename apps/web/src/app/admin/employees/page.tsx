@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, labelCls, useToast } from "@/components/admin-ui";
@@ -24,6 +24,9 @@ import {
   type Shift,
   getEmployeeProfile,
   getEmployeesWithProfile,
+  getCandidates,
+  getJobRequisitions,
+  getOffers,
   inviteEmployee,
   saveEmployeeProfile,
   uploadEmployeeCertificationAttachment,
@@ -32,7 +35,6 @@ import {
   type Department,
   type EmployeeWithProfile,
   type ProfileAggregate,
-  type SaveProfileBody,
 } from "@/lib/admin-api";
 import {
   bulkInviteEmployees,
@@ -83,6 +85,11 @@ import { isAdminRole, isHrRole } from "@/lib/roles";
 import { useSession } from "@/lib/use-session";
 import { useEmployeeAccountActions } from "./_components/useEmployeeAccountActions";
 import { IncompleteSalaryNotice } from "./_components/IncompleteSalaryNotice";
+import { Disclosure, LinkButton } from "./_components/payroll-ui";
+import { suggestEmpNo } from "@/lib/employee-autofill";
+import { formatMoney } from "@/lib/money";
+import { mydataSaveBody, mydataValuesFrom, visibleMydataFields, withMydataChange, type MyDataValues } from "@/lib/mydata-fields";
+import { convertedEmployee, draftFromOffer, sameNameEmployees } from "@/lib/offer-to-employee";
 import { hasValue } from "@/lib/visible-columns";
 
 const ROLES: { value: string; label: string }[] = [
@@ -103,37 +110,6 @@ const EMPLOYMENT_TYPES: { value: string; label: string }[] = EMPLOYMENT_TYPE_VAL
   value,
   label: EMPLOYMENT_TYPE_LABELS[value],
 }));
-
-const PROFILE_FIELDS: { key: keyof SaveProfileBody; label: string; type?: "date"; group: "basic" | "contact" }[] = [
-  { key: "lastName", label: "姓", group: "basic" },
-  { key: "firstName", label: "名", group: "basic" },
-  { key: "englishName", label: "英文姓名", group: "basic" },
-  { key: "nationality", label: "國籍", group: "basic" },
-  { key: "gender", label: "性別", group: "basic" },
-  { key: "idType", label: "證件類型1", group: "basic" },
-  { key: "idNumber", label: "證件號碼1", group: "basic" },
-  { key: "idExpiry", label: "證件到期1", type: "date", group: "basic" },
-  { key: "idType2", label: "證件類型2", group: "basic" },
-  { key: "idNumber2", label: "證件號碼2", group: "basic" },
-  { key: "idExpiry2", label: "證件到期2", type: "date", group: "basic" },
-  { key: "idType3", label: "證件類型3", group: "basic" },
-  { key: "idNumber3", label: "證件號碼3", group: "basic" },
-  { key: "idExpiry3", label: "證件到期3", type: "date", group: "basic" },
-  { key: "entryDate", label: "入境時間", type: "date", group: "basic" },
-  { key: "birthday", label: "生日", type: "date", group: "basic" },
-  { key: "maritalStatus", label: "婚姻狀態", group: "basic" },
-  { key: "phone", label: "手機", group: "contact" },
-  { key: "phoneMobile2", label: "手機2", group: "contact" },
-  { key: "phoneLandline", label: "市話", group: "contact" },
-  { key: "registeredAddress", label: "戶籍地址", group: "contact" },
-  { key: "address", label: "聯絡地址", group: "contact" },
-  { key: "companyEmail", label: "公司信箱", group: "contact" },
-  { key: "personalEmail", label: "私人信箱", group: "contact" },
-  { key: "lineUserId", label: "LINE User ID", group: "contact" },
-  { key: "emergencyContact", label: "緊急聯絡人", group: "contact" },
-  { key: "emergencyRelationship", label: "關係", group: "contact" },
-  { key: "emergencyPhone", label: "緊急聯絡電話", group: "contact" },
-];
 
 /**
  * 資料異動待審（W6）。租戶在「模組設定 → 表單參數」打開
@@ -227,42 +203,6 @@ function ProfileChangeQueue({ onApplied }: { onApplied: () => void }) {
   );
 }
 
-const SNAKE: Record<keyof SaveProfileBody, string> = {
-  firstName: "first_name",
-  lastName: "last_name",
-  englishName: "english_name",
-  nationality: "nationality",
-  idType: "id_type",
-  idNumber: "id_number",
-  idExpiry: "id_expiry",
-  idType2: "id_type2",
-  idNumber2: "id_number2",
-  idExpiry2: "id_expiry2",
-  idType3: "id_type3",
-  idNumber3: "id_number3",
-  idExpiry3: "id_expiry3",
-  entryDate: "entry_date",
-  birthday: "birthday",
-  gender: "gender",
-  maritalStatus: "marital_status",
-  phone: "phone",
-  phoneMobile2: "phone_mobile2",
-  phoneLandline: "phone_landline",
-  registeredAddress: "registered_address",
-  address: "address",
-  companyEmail: "company_email",
-  personalEmail: "personal_email",
-  lineUserId: "line_user_id",
-  emergencyContact: "emergency_contact",
-  emergencyRelationship: "emergency_relationship",
-  emergencyPhone: "emergency_phone",
-  note: "note",
-  bankCode: "bank_code",
-  bankName: "bank_name",
-  bankAccount: "bank_account",
-  accountHolder: "account_holder",
-};
-
 function roleLabel(role: string): string {
   // platform_admin 不在下拉的固定清單裡（只有 platform_admin 能指派，選項由 roleOptionsFor 依登入者補上），列表仍要顯示中文。
   if (role === "platform_admin") return "平台管理員（老闆）";
@@ -276,17 +216,6 @@ function employmentTypeLabel(value: string | null) {
 
 /** 錯誤訊息對照搬到 lib/employee-errors.ts（員工內頁共用）。 */
 const describeError = describeEmployeeError;
-
-function profileInitial(profile: ProfileAggregate | null) {
-  const values: Record<string, string> = {};
-  for (const field of PROFILE_FIELDS) {
-    const raw = profile?.profile
-      ? (profile.profile as unknown as Record<string, string | null>)[SNAKE[field.key]]
-      : null;
-    values[field.key] = raw ?? "";
-  }
-  return values;
-}
 
 /**
  * 員工列表表頭釘選共用 class。底線改用 th 自己的 inset 陰影（不是 tr 的 border-b）：
@@ -304,6 +233,36 @@ function isInteractiveClick(e: { target: EventTarget; currentTarget: Element }) 
   const target = e.target as Element | null;
   if (!target || !e.currentTarget.contains(target)) return true;
   return Boolean(target.closest("a,button,input,select,textarea,label,[role='menu'],[role='menuitem']"));
+}
+
+/** My Data 的一個可收合區（學歷、證照…）：標題帶筆數；按「＋ 新增」會一併展開。 */
+function ProfileSection({
+  title,
+  count,
+  adding,
+  onToggleAdd,
+  children,
+}: {
+  title: string;
+  count: number;
+  adding: boolean;
+  onToggleAdd: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section>
+      <Disclosure
+        title={<span className="font-semibold">{title}（{count}）</span>}
+        actions={
+          <LinkButton onClick={onToggleAdd} aria-expanded={adding}>
+            {adding ? "收合" : "＋ 新增"}
+          </LinkButton>
+        }
+      >
+        <div className="mt-2">{children}</div>
+      </Disclosure>
+    </section>
+  );
 }
 
 export default function EmployeesPage() {
@@ -370,6 +329,11 @@ export default function EmployeesPage() {
   const [empNo, setEmpNo] = useState("");
   const [employmentType, setEmploymentType] = useState("regular");
   const [hireDate, setHireDate] = useState("");
+  // 工號沒動過就用建議的下一號（依現有工號格式）；自己改過（含清空）就照改的。
+  const [empNoEdited, setEmpNoEdited] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  /** 從招募「轉為員工」帶過來的錄用單（?fromOffer=）；核薪只顯示、不寫入薪資。 */
+  const [fromOffer, setFromOffer] = useState<{ salary: string | null } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -389,7 +353,10 @@ export default function EmployeesPage() {
   const [batchError, setBatchError] = useState<string | null>(null);
   const [profileEmpId, setProfileEmpId] = useState<string | null>(null);
   const [profile, setProfile] = useState<ProfileAggregate | null>(null);
-  const [profileValues, setProfileValues] = useState<Record<string, string>>({});
+  const [profileValues, setProfileValues] = useState<MyDataValues>(() => mydataValuesFrom(null));
+  const [profileLoaded, setProfileLoaded] = useState<MyDataValues>(() => mydataValuesFrom(null));
+  /** 剛新增的「調部門」經歷，單位跟員工目前單位不同 → 提醒去改員工資料。 */
+  const [deptMismatch, setDeptMismatch] = useState<{ employeeId: string; deptName: string } | null>(null);
   const [profileTab, setProfileTab] = useState<"basic" | "contact">("basic");
   const [showEduForm, setShowEduForm] = useState(false);
   const [showCertForm, setShowCertForm] = useState(false);
@@ -444,7 +411,9 @@ export default function EmployeesPage() {
   const loadProfile = useCallback(async (employeeId: string) => {
     const data = await getEmployeeProfile(employeeId);
     setProfile(data);
-    setProfileValues(profileInitial(data));
+    const values = mydataValuesFrom(data.profile);
+    setProfileValues(values);
+    setProfileLoaded(values);
   }, []);
 
   useEffect(() => {
@@ -532,8 +501,64 @@ export default function EmployeesPage() {
     // 只在第一次進頁面時處理；canManage 從快取同步取得，之後變動不重開。
   }, []);
 
+  // 招募頁「轉為員工」帶 ?fromOffer=<錄用單 id>（網址不含個資）：等名冊載入後讀錄用單預填新增表單，由人資確認才建立。
+  useEffect(() => {
+    const offerId = new URLSearchParams(window.location.search).get("fromOffer");
+    if (!offerId || !canManage || loading) return;
+    let active = true;
+    (async () => {
+      const [{ offers }, { candidates }, reqs] = await Promise.all([getOffers({ status: "accepted" }), getCandidates(), getJobRequisitions()]);
+      if (!active) return;
+      const offer = offers.find((item) => item.id === offerId);
+      const candidate = candidates.find((item) => item.id === offer?.candidate_id);
+      clearFromOfferParam();
+      if (!offer || !candidate) {
+        setError("找不到這張錄用單，或候選人還沒接受錄用。請回招募頁確認。");
+        return;
+      }
+      const draft = draftFromOffer(offer, candidate, reqs["job-requisitions"].find((item) => item.id === candidate.requisition_id));
+      setName(draft.name);
+      setEmail(draft.email);
+      setHireDate(draft.hireDate);
+      setDeptId(draft.deptId);
+      setEmploymentType(draft.employmentType);
+      setFromOffer({ salary: offer.salary });
+      setCreateOpen(true);
+    })().catch((err) => {
+      if (active) setError(describeError(err, "讀取錄用單失敗"));
+    });
+    return () => {
+      active = false;
+    };
+  }, [canManage, loading]);
+
+  function clearFromOfferParam() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("fromOffer");
+    window.history.replaceState(window.history.state, "", url.toString());
+  }
+
+  function resetCreateForm() {
+    setEmail("");
+    setName("");
+    setPassword("");
+    setRole("employee");
+    setDeptId("");
+    setEmpNo("");
+    setEmpNoEdited(false);
+    setEmploymentType("regular");
+    setHireDate("");
+    setFromOffer(null);
+  }
+
+  const suggestedEmpNo = useMemo(() => suggestEmpNo(rows.map((row) => row.emp_no)), [rows]);
+  const empNoValue = empNoEdited ? empNo : suggestedEmpNo;
+  const offerDuplicate = fromOffer ? convertedEmployee({ name, email, hireDate }, rows) : null;
+  const offerSameName = fromOffer && !offerDuplicate ? sameNameEmployees(name, rows) : [];
+
   async function openProfile(employeeId: string) {
     setProfileEmpId(employeeId);
+    setDeptMismatch(null);
     setProfile(null);
     setError(null);
     try {
@@ -550,6 +575,10 @@ export default function EmployeesPage() {
       setFormError("請填寫 Email 與姓名");
       return;
     }
+    if (offerDuplicate) {
+      setFormError(`這位錄用人選已經是員工（${offerDuplicate.name}），不重複建立。`);
+      return;
+    }
     if (password && password.length < 8) {
       setFormError("初始密碼至少 8 碼；留空則改寄邀請信讓員工自設密碼");
       return;
@@ -557,24 +586,25 @@ export default function EmployeesPage() {
     setSubmitting(true);
     try {
       if (password) {
-        await inviteEmployee({
+        const created = await inviteEmployee({
           email: email.trim(),
           name: name.trim(),
           password,
           role,
           deptId: deptId || undefined,
-          empNo: empNo.trim() || undefined,
+          empNo: empNoValue.trim() || undefined,
           employmentType,
           hireDate: hireDate || undefined,
         });
-        setMessage(`已建立 ${name.trim()} 的帳號（配發初始密碼，首次登入會被要求改密碼）`);
+        const historyNote = created.jobHistory === "failed" ? "。職務經歷「新進」沒有記錄成功，請到 My Data 手動新增" : "";
+        setMessage(`已建立 ${name.trim()} 的帳號（配發初始密碼，首次登入會被要求改密碼）${historyNote}`);
       } else {
         // 不填密碼：走批次邀請的單行 CSV，建 auth user＋寄邀請信（或 dryRun 回連結）。
         const res = await bulkInviteEmployees(
           toInviteCsv({
             name: name.trim(),
             email: email.trim(),
-            empNo: empNo.trim() || undefined,
+            empNo: empNoValue.trim() || undefined,
             deptName: deptId ? deptNameMap.get(deptId) : undefined,
             employmentType,
             hireDate: hireDate || undefined,
@@ -596,14 +626,7 @@ export default function EmployeesPage() {
         });
         setMessage(res.dryRun ? `已建立 ${name.trim()} 的帳號（未寄信，請複製下方連結轉交）` : `已建立 ${name.trim()} 的帳號並寄出邀請信`);
       }
-      setEmail("");
-      setName("");
-      setPassword("");
-      setRole("employee");
-      setDeptId("");
-      setEmpNo("");
-      setEmploymentType("regular");
-      setHireDate("");
+      resetCreateForm();
       await load();
     } catch (err) {
       setFormError(describeError(err, "邀請失敗"));
@@ -615,12 +638,7 @@ export default function EmployeesPage() {
   async function saveProfileFields(event: FormEvent) {
     event.preventDefault();
     if (!profileEmpId) return;
-    const body: SaveProfileBody = {};
-    for (const field of PROFILE_FIELDS) {
-      const value = (profileValues[field.key] ?? "").trim();
-      (body as Record<string, string | null>)[field.key] = value || null;
-    }
-    await saveEmployeeProfile(profileEmpId, body);
+    await saveEmployeeProfile(profileEmpId, mydataSaveBody(profileValues));
     setMessage("My Data 已儲存");
     await loadProfile(profileEmpId);
   }
@@ -707,6 +725,9 @@ export default function EmployeesPage() {
       grade: jobDraft.grade.trim() || null,
       title: jobDraft.title.trim() || null,
     });
+    // 經歷只是紀錄：選的單位跟員工目前單位不同就提醒（不自動改單位）。
+    const moved = jobDraft.action === "調部門" && dept && dept.id !== (profile?.basic.dept_id ?? null);
+    setDeptMismatch(moved ? { employeeId: profileEmpId, deptName: dept.name } : null);
     setJobDraft({ effectiveDate: "", action: "資料調整", deptId: "", grade: "", title: "" });
     setShowJobForm(false);
     await loadProfile(profileEmpId);
@@ -784,7 +805,7 @@ export default function EmployeesPage() {
     );
   }
 
-  const profileFields = PROFILE_FIELDS.filter((field) => field.group === profileTab);
+  const profileFields = visibleMydataFields(profileTab, profileValues, profileLoaded);
 
   return (
     <>
@@ -802,9 +823,34 @@ export default function EmployeesPage() {
       {canManage && (
         <CollapsibleCard
           title="新增員工帳號"
+          open={createOpen}
+          onOpenChange={setCreateOpen}
           hint="填姓名＋Email 即可：初始密碼留空會寄邀請信讓同仁自設密碼；填了則直接配發（同仁首次登入須改密碼）。"
         >
           <form onSubmit={onInvite} className="space-y-4">
+            {fromOffer && (
+              <div className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid="from-offer">
+                <p>
+                  已從招募帶入錄用資料，請確認後再建立。核薪 {formatMoney(fromOffer.salary === null ? null : Number(fromOffer.salary), { empty: "未填" })}
+                  （僅供參考，不會自動寫入薪資；建立後請到該員工的「薪資」分頁設定）。
+                </p>
+                {offerDuplicate && (
+                  <p className="mt-1 text-red-700">
+                    這位已經是員工，不能重複建立：
+                    <Link href={employeeDetailHref(offerDuplicate.id)} className="font-medium underline">{offerDuplicate.name}</Link>
+                  </p>
+                )}
+                {offerSameName.length > 0 && (
+                  <p className="mt-1 text-amber-800">
+                    名冊裡已有同名員工，請先確認不是同一位：
+                    {offerSameName.map((e) => (
+                      <Link key={e.id} href={employeeDetailHref(e.id)} className="mr-2 font-medium underline">{e.name}{e.emp_no ? `（${e.emp_no}）` : ""}</Link>
+                    ))}
+                  </p>
+                )}
+                <button type="button" onClick={resetCreateForm} className="mt-1 text-xs underline">不帶入，清空表單</button>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
               <div>
                 <label className={labelCls}>Email</label>
@@ -816,11 +862,13 @@ export default function EmployeesPage() {
               </div>
               <div>
                 <label className={labelCls}>工號</label>
-                <input className={inputCls} value={empNo} onChange={(event) => setEmpNo(event.target.value)} />
+                <input className={inputCls} value={empNoValue} onChange={(event) => { setEmpNoEdited(true); setEmpNo(event.target.value); }} />
+                {!empNoEdited && suggestedEmpNo && <p className="mt-1 text-xs text-gray-400">自動帶下一號，可改</p>}
               </div>
               <div>
                 <label className={labelCls}>到職日</label>
                 <input type="date" className={inputCls} value={hireDate} onChange={(event) => setHireDate(event.target.value)} />
+                <p className="mt-1 text-xs text-gray-400">填了會自動記一筆「新進」職務經歷</p>
               </div>
               <div>
                 <label className={labelCls}>初始密碼（選填）</label>
@@ -848,7 +896,7 @@ export default function EmployeesPage() {
               </div>
             </div>
             {formError && <ErrorText>{formError}</ErrorText>}
-            <PrimaryButton type="submit" disabled={submitting}>{submitting ? "處理中…" : password ? "建立帳號（配發密碼）" : "建立帳號並寄邀請信"}</PrimaryButton>
+            <PrimaryButton type="submit" disabled={submitting || offerDuplicate !== null}>{submitting ? "處理中…" : password ? "建立帳號（配發密碼）" : "建立帳號並寄邀請信"}</PrimaryButton>
           </form>
         </CollapsibleCard>
       )}
@@ -1175,7 +1223,8 @@ export default function EmployeesPage() {
                 </div>
               </div>
 
-              <form onSubmit={saveProfileFields} className="space-y-4">
+              <Disclosure title={<span className="font-semibold">基本資料與通訊資料</span>} defaultOpen testId="mydata-fields">
+              <form onSubmit={saveProfileFields} className="mt-3 space-y-4">
                 <Segmented
                   size="sm"
                   options={[
@@ -1195,22 +1244,27 @@ export default function EmployeesPage() {
                         type={field.type ?? "text"}
                         className={inputCls}
                         value={profileValues[field.key] ?? ""}
-                        onChange={(event) => setProfileValues((values) => ({ ...values, [field.key]: event.target.value }))}
+                        onChange={(event) => setProfileValues((values) => withMydataChange(values, profileLoaded, field.key, event.target.value))}
                       />
+                      {field.key === "gender" && !profileLoaded.gender && <p className="mt-1 text-xs text-gray-400">填證件號碼會自動帶出，可改</p>}
                     </div>
                   ))}
+                  {profileTab === "contact" && (
+                    <div data-testid="line-binding">
+                      <p className={labelCls}>LINE 通知</p>
+                      <p className="break-all py-2 text-sm text-gray-700">
+                        {profile.profile?.line_user_id ? `已綁定（${profile.profile.line_user_id}）` : "未綁定"}
+                      </p>
+                      <p className="text-xs text-gray-400">由員工在自己的前台綁定，後台不能改</p>
+                    </div>
+                  )}
                 </div>
                 <PrimaryButton type="submit">儲存 My Data</PrimaryButton>
               </form>
+              </Disclosure>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-gray-700">學歷</h3>
-                    <button type="button" onClick={() => setShowEduForm((open) => !open)} className="text-sm font-medium" style={{ color: "var(--brand)" }}>
-                      {showEduForm ? "收合" : "＋ 新增"}
-                    </button>
-                  </div>
+                <ProfileSection title="學歷" count={profile.educations.length} adding={showEduForm} onToggleAdd={() => setShowEduForm((open) => !open)}>
                   {showEduForm && (
                     <form onSubmit={submitEducation} className="mb-3 space-y-3 rounded-xl bg-slate-50 p-3">
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1255,14 +1309,8 @@ export default function EmployeesPage() {
                     ))}
                     {profile.educations.length === 0 && <li className="py-2 text-gray-400">無</li>}
                   </ul>
-                </section>
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-gray-700">證照</h3>
-                    <button type="button" onClick={() => setShowCertForm((open) => !open)} className="text-sm font-medium" style={{ color: "var(--brand)" }}>
-                      {showCertForm ? "收合" : "＋ 新增"}
-                    </button>
-                  </div>
+                </ProfileSection>
+                <ProfileSection title="證照" count={profile.certifications.length} adding={showCertForm} onToggleAdd={() => setShowCertForm((open) => !open)}>
                   {showCertForm && (
                     <form onSubmit={submitCertification} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input className={inputCls} value={certDraft.name} onChange={(event) => setCertDraft((draft) => ({ ...draft, name: event.target.value }))} placeholder="證照名稱" />
@@ -1288,14 +1336,8 @@ export default function EmployeesPage() {
                     ))}
                     {profile.certifications.length === 0 && <li className="py-2 text-gray-400">無</li>}
                   </ul>
-                </section>
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-gray-700">工作經歷</h3>
-                    <button type="button" onClick={() => setShowWorkForm((open) => !open)} className="text-sm font-medium" style={{ color: "var(--brand)" }}>
-                      {showWorkForm ? "收合" : "＋ 新增"}
-                    </button>
-                  </div>
+                </ProfileSection>
+                <ProfileSection title="工作經歷" count={profile.workHistory.length} adding={showWorkForm} onToggleAdd={() => setShowWorkForm((open) => !open)}>
                   {showWorkForm && (
                     <form onSubmit={submitWorkHistory} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input className={inputCls} value={workDraft.company} onChange={(event) => setWorkDraft((draft) => ({ ...draft, company: event.target.value }))} placeholder="公司" />
@@ -1318,14 +1360,8 @@ export default function EmployeesPage() {
                     ))}
                     {profile.workHistory.length === 0 && <li className="py-2 text-gray-400">無</li>}
                   </ul>
-                </section>
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-gray-700">職務經歷</h3>
-                    <button type="button" onClick={() => setShowJobForm((open) => !open)} className="text-sm font-medium" style={{ color: "var(--brand)" }}>
-                      {showJobForm ? "收合" : "＋ 新增"}
-                    </button>
-                  </div>
+                </ProfileSection>
+                <ProfileSection title="職務經歷" count={profile.jobHistory.length} adding={showJobForm} onToggleAdd={() => setShowJobForm((open) => !open)}>
                   {showJobForm && (
                     <form onSubmit={submitJobHistory} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input type="date" className={inputCls} value={jobDraft.effectiveDate} onChange={(event) => setJobDraft((draft) => ({ ...draft, effectiveDate: event.target.value }))} />
@@ -1344,6 +1380,19 @@ export default function EmployeesPage() {
                       <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增職務經歷</button>
                     </form>
                   )}
+                  {showJobForm && jobDraft.action === "調部門" && (
+                    <p className="mb-2 text-xs text-gray-500">
+                      這裡只記經歷，不會改員工目前的單位。直接到
+                      <Link href={employeeDetailHref(profileEmpId)} className="mx-1 underline">員工資料</Link>
+                      改單位，系統會自動記這筆經歷，不用填兩次。
+                    </p>
+                  )}
+                  {deptMismatch?.employeeId === profileEmpId && (
+                    <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status" data-testid="dept-mismatch">
+                      已記下調到「{deptMismatch.deptName}」的經歷，但員工資料的單位沒有跟著改。
+                      <Link href={employeeDetailHref(profileEmpId)} className="ml-1 font-medium underline">去改單位</Link>
+                    </p>
+                  )}
                   <ul className="divide-y divide-gray-100 text-sm">
                     {profile.jobHistory.map((item) => (
                       <li key={item.id} className="py-2">
@@ -1352,7 +1401,7 @@ export default function EmployeesPage() {
                     ))}
                     {profile.jobHistory.length === 0 && <li className="py-2 text-gray-400">無</li>}
                   </ul>
-                </section>
+                </ProfileSection>
               </div>
             </div>
           )}

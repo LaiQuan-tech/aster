@@ -32,6 +32,7 @@ import { canGrantGroupFinancials } from "../services/financial-visibility.js"
 import { loadProjectBossEmpId } from "../services/project-scope.js"
 import { employeesHaveCompany } from "../lib/schema-compat.js"
 import { checkProjectCompany, loadTenantCompanies } from "../services/project-company.js"
+import { recordDeptChange, recordHire, type JobHistoryOutcome } from "../services/job-history-auto.js"
 import { companyInsertPatch, defaultCompanyIdForNewEmployee } from "../services/employee-company.js"
 
 export const employeesRouter = Router()
@@ -52,6 +53,8 @@ const createSchema = z.object({
 const updateSchema = z
   .object({
     deptId: z.string().uuid().nullable().optional(),
+    // 單位有變時自動記的「調部門」職務經歷生效日；省略＝今天（公司時區）。只跟 deptId 一起用，不存在員工列上。
+    deptEffectiveDate: z.string().refine(isRealDateKey, "YYYY-MM-DD").optional(),
     role: z.string().trim().min(1).optional(),
     status: z.string().trim().min(1).optional(),
     name: z.string().trim().min(1).optional(),
@@ -86,7 +89,7 @@ const updateSchema = z
     // 2026-10-25 員工所屬公司（migration 0072）：null＝未指派（集團總覽另列、人事成本不分攤）。
     companyId: z.string().uuid().nullable().optional(),
   })
-  .refine((b) => Object.keys(b).length > 0, { message: "no fields to update" })
+  .refine((b) => Object.keys(b).some((k) => k !== "deptEffectiveDate"), { message: "no fields to update" })
 
 /** POST /employees/assign-company：一次把多位員工指派到同一家公司（companyId null＝改回未指派）。 */
 const assignCompanySchema = z.object({
@@ -424,6 +427,23 @@ employeesRouter.post(
       } else {
         companyId = await defaultCompanyIdForNewEmployee(tenantId)
       }
+      // 工號重複先擋（資料庫沒有唯一索引；與批次邀請的 emp_no_already_bound 同樣意思），一樣在建帳號之前。
+      if (empNo) {
+        const { data: taken, error: takenErr } = await supabaseAdmin
+          .from("employees")
+          .select("id, name")
+          .eq("tenant_id", tenantId)
+          .eq("emp_no", empNo)
+          .limit(1)
+        if (takenErr) {
+          next(new Error(`POST /employees (emp_no): ${takenErr.message}`))
+          return
+        }
+        if ((taken ?? []).length > 0) {
+          res.status(409).json({ error: "emp_no_taken", message: `工號 ${empNo} 已經有人使用` })
+          return
+        }
+      }
       if (isPlatformAdminEmail(email)) {
         res.status(409).json({ error: "email_in_other_tenant" })
         return
@@ -492,7 +512,9 @@ employeesRouter.post(
       // 後台直接建的員工（正式租戶 19 人就是這樣建的）也要進待簽名單。best-effort，永不 throw。
       const seeded = await seedHireAcknowledgements(tenantId, emp.id as string, hireDate ?? undefined)
 
-      res.status(201).json({ employeeId: emp.id, userId, seeded })
+      const jobHistory = await recordHire(tenantId, emp.id as string, { hireDate, deptId })
+
+      res.status(201).json({ employeeId: emp.id, userId, seeded, jobHistory })
     } catch (err) {
       next(err)
     }
@@ -511,6 +533,10 @@ employeesRouter.post(
  *     （本人除外），其他人 403 `not_boss`。不擋的話 HR 可以把另一位 HR 降成一般員工、重設他的密碼、再升回去，
  *     重設密碼那條保護就白做了。角色沒變（只改姓名等）不受影響。
  *   • 角色字串寫進去前統一成標準寫法（canonicalRole）。
+ *
+ * 單位（deptId）真的有變 → 另寫一筆「調部門」職務經歷，回應帶 jobHistory（recorded／exists／failed；沒變就沒有這個鍵）。
+ * 寫失敗不影響員工資料存檔（services/job-history-auto.ts）。
+ *
  *   • features.seeGroupFinancials（可看集團財務，2026-10-26）只有老闆或 platform_admin 能改，HR 帶這個鍵（不論 true／false、
  *     改別人或自己）403 `group_financials_grant_forbidden`。其他 features 鍵 HR 照舊可改。
  */
@@ -713,6 +739,17 @@ employeesRouter.patch(
         }
         await assertCanChangeRole(tenantId, caller, { id: String(id), role: target.role as string }, parsed.data.role)
       }
+      // 單位有沒有真的變：改之前先記下原本的單位（讀不到不擋存檔，改完回 failed 讓畫面提示補記）。
+      let deptBefore: { deptId: string | null } | "unknown" | null = null
+      if (parsed.data.deptId !== undefined) {
+        const { data: cur, error: curErr } = await supabaseAdmin
+          .from("employees")
+          .select("dept_id")
+          .eq("tenant_id", tenantId)
+          .eq("id", id)
+          .maybeSingle()
+        deptBefore = curErr ? "unknown" : { deptId: (cur?.dept_id as string | null | undefined) ?? null }
+      }
       // 先寫稽核再改資料、寫不進去就不改：薪資執行靠這筆提醒「當月離職又再任」（services/employment-warnings.ts）。
       if (reactivated) {
         await writeAuditLogStrict({
@@ -741,7 +778,17 @@ employeesRouter.patch(
         res.status(404).json({ error: "not_found" })
         return
       }
-      res.status(200).json({ id: data.id })
+      let jobHistory: JobHistoryOutcome | undefined
+      if (deptBefore === "unknown") jobHistory = "failed"
+      else if (deptBefore && deptBefore.deptId !== parsed.data.deptId) {
+        try {
+          const effectiveDate = parsed.data.deptEffectiveDate ?? todayKey(await getTenantTimezone(tenantId))
+          jobHistory = await recordDeptChange(tenantId, String(id), { deptId: parsed.data.deptId ?? null, effectiveDate })
+        } catch {
+          jobHistory = "failed" // 時區讀取失敗也不能讓已存好的員工資料變成錯誤
+        }
+      }
+      res.status(200).json({ id: data.id, ...(jobHistory ? { jobHistory } : {}) })
     } catch (err) {
       next(err)
     }

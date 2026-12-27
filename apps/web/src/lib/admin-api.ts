@@ -180,6 +180,9 @@ export function getEmployeesWithProfile() {
 }
 
 /** Invite an employee: creates their Supabase Auth user + employees row. */
+/** 自動寫職務經歷的結果；failed＝員工資料已存好，但經歷沒記到、要手動補。 */
+export type JobHistoryOutcome = "recorded" | "exists" | "skipped" | "failed";
+
 export function inviteEmployee(body: {
   email: string;
   name: string;
@@ -190,7 +193,7 @@ export function inviteEmployee(body: {
   employmentType?: string;
   hireDate?: string;
 }) {
-  return apiFetch<{ employeeId: string; userId: string }>("/employees", {
+  return apiFetch<{ employeeId: string; userId: string; jobHistory?: JobHistoryOutcome }>("/employees", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -203,6 +206,8 @@ export function updateEmployee(
     role?: string;
     status?: string;
     deptId?: string | null;
+    /** 單位有變時自動記的「調部門」經歷生效日；省略＝今天。 */
+    deptEffectiveDate?: string;
     empNo?: string | null;
     employmentType?: string;
     hireDate?: string | null;
@@ -215,7 +220,7 @@ export function updateEmployee(
     companyId?: string | null;
   },
 ) {
-  return apiFetch<{ id: string }>(`/employees/${id}`, {
+  return apiFetch<{ id: string; jobHistory?: JobHistoryOutcome }>(`/employees/${id}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
@@ -1391,9 +1396,8 @@ export interface SalaryStructure {
   health_insured_salary?: string | null;
   /** 勞退自提比例 (0–0.06)，PostgREST 回字串。 */
   pension_voluntary_rate?: string | null;
-  /** 工讀生時薪制(C5)的約定每週工時／工天數；PostgREST 回字串，可能為 null。 */
+  /** 時薪制的約定每週工時（每日應到時數、兼職假別比例用）；PostgREST 回字串，可能為 null。 */
   agreed_hours_per_week?: string | null;
-  agreed_days_per_week?: string | null;
   /** 勞退月提繳工資（migration 0086；null＝依分級表自動算）；舊版 API／未套用時沒有。 */
   pension_wage?: number | string | null;
   /** 適用勞退新制（migration 0086，預設 true）；舊版 API／未套用時沒有。 */
@@ -1415,7 +1419,6 @@ export function putSalaryStructure(
     healthInsuredSalary?: number | null;
     pensionVoluntaryRate?: number | null;
     agreedHoursPerWeek?: number | null;
-    agreedDaysPerWeek?: number | null;
     pensionWage?: number | null;
     pensionNewSystem?: boolean;
     /** 2026-11-10 調薪／投保調整歷程：本薪或投保三項有變時那筆紀錄的生效日（預設今天）、調薪原因、投保備註。 */

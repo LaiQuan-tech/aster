@@ -223,22 +223,26 @@ export function SalaryRaiseSection({
               <MoneyInput className={inputCls} value={startForm.newBase} onValueChange={(v) => setStartForm({ ...startForm, newBase: v })} data-testid="salary-raise-new-base" />
             </div>
             <div>
-              <label className={labelCls}>新勞保投保薪資（選填，完成時可再改）</label>
-              <MoneyInput className={inputCls} value={startForm.labor} onValueChange={(v) => setStartForm({ ...startForm, labor: v })} />
-            </div>
-            <div>
-              <label className={labelCls}>新健保投保金額（選填）</label>
-              <MoneyInput className={inputCls} value={startForm.health} onValueChange={(v) => setStartForm({ ...startForm, health: v })} />
-            </div>
-            <div>
-              <label className={labelCls}>新勞退月提繳工資（選填）</label>
-              <MoneyInput className={inputCls} value={startForm.pension} onValueChange={(v) => setStartForm({ ...startForm, pension: v })} />
-            </div>
-            <div>
               <label className={labelCls}>原因／備註</label>
               <input className={inputCls} maxLength={500} value={startForm.note} onChange={(e) => setStartForm({ ...startForm, note: e.target.value })} />
             </div>
           </div>
+          <Disclosure title="新投保金額（選填，等政府端辦完再填也可以）" testId="salary-raise-start-insured">
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className={labelCls}>新勞保投保薪資（完成時可再改）</label>
+                <MoneyInput className={inputCls} value={startForm.labor} onValueChange={(v) => setStartForm({ ...startForm, labor: v })} />
+              </div>
+              <div>
+                <label className={labelCls}>新健保投保金額</label>
+                <MoneyInput className={inputCls} value={startForm.health} onValueChange={(v) => setStartForm({ ...startForm, health: v })} />
+              </div>
+              <div>
+                <label className={labelCls}>新勞退月提繳工資</label>
+                <MoneyInput className={inputCls} value={startForm.pension} onValueChange={(v) => setStartForm({ ...startForm, pension: v })} />
+              </div>
+            </div>
+          </Disclosure>
           {error && <ErrorText>{error}</ErrorText>}
           <div className="grid grid-cols-2 gap-3">
             <Button variant="secondary" onClick={() => setStartOpen(false)} disabled={busy}>取消</Button>
@@ -258,22 +262,31 @@ export function SalaryRaiseSection({
               <label className={labelCls}>調薪完成月份</label>
               <input type="month" className={inputCls} max={todayDateKey().slice(0, 7)} value={doneForm.completedPeriod} onChange={(e) => setDoneForm({ ...doneForm, completedPeriod: e.target.value })} />
             </div>
-            <div>
-              <label className={labelCls}>新勞保投保薪資（留空＝系統自動對級距；0＝不在本公司投保）</label>
-              <MoneyInput className={inputCls} value={doneForm.labor} onValueChange={(v) => setDoneForm({ ...doneForm, labor: v })} />
-            </div>
-            <div>
-              <label className={labelCls}>新健保投保金額（留空＝系統自動對級距；0＝不在本公司投保）</label>
-              <MoneyInput className={inputCls} value={doneForm.health} onValueChange={(v) => setDoneForm({ ...doneForm, health: v })} />
-            </div>
-            <div>
-              <label className={labelCls}>新勞退月提繳工資（留空＝不改）</label>
-              <MoneyInput className={inputCls} value={doneForm.pension} onValueChange={(v) => { setPensionSuggested(false); setDoneForm({ ...doneForm, pension: v }); }} data-testid="salary-raise-done-pension" />
-              {pensionSuggested && hints?.pensionManual != null && (
-                <p className="mt-1 text-xs text-amber-700">目前勞退月提繳工資是手填 {formatMoney(hints.pensionManual)}，已帶入新本薪對應的建議級距，請確認。</p>
-              )}
-            </div>
           </div>
+          {/* 有帶入值就先展開讓人確認；全空＝系統自動對級距，收合即可。 */}
+          <Disclosure
+            title="新投保金額（留空＝系統自動對級距）"
+            defaultOpen={[doneForm.labor, doneForm.health, doneForm.pension].some((v) => v.trim() !== "")}
+            testId="salary-raise-done-insured"
+          >
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className={labelCls}>新勞保投保薪資（留空＝系統自動對級距；0＝不在本公司投保）</label>
+                <MoneyInput className={inputCls} value={doneForm.labor} onValueChange={(v) => setDoneForm({ ...doneForm, labor: v })} />
+              </div>
+              <div>
+                <label className={labelCls}>新健保投保金額（留空＝系統自動對級距；0＝不在本公司投保）</label>
+                <MoneyInput className={inputCls} value={doneForm.health} onValueChange={(v) => setDoneForm({ ...doneForm, health: v })} />
+              </div>
+              <div>
+                <label className={labelCls}>新勞退月提繳工資（留空＝不改）</label>
+                <MoneyInput className={inputCls} value={doneForm.pension} onValueChange={(v) => { setPensionSuggested(false); setDoneForm({ ...doneForm, pension: v }); }} data-testid="salary-raise-done-pension" />
+                {pensionSuggested && hints?.pensionManual != null && (
+                  <p className="mt-1 text-xs text-amber-700">目前勞退月提繳工資是手填 {formatMoney(hints.pensionManual)}，已帶入新本薪對應的建議級距，請確認。</p>
+                )}
+              </div>
+            </div>
+          </Disclosure>
           {error && <ErrorText>{error}</ErrorText>}
           <div className="grid grid-cols-2 gap-3">
             <Button variant="secondary" onClick={() => setDoneOpen(false)} disabled={busy}>取消</Button>

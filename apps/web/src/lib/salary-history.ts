@@ -190,3 +190,34 @@ export function buildInsuredBackfill(form: {
     },
   };
 }
+
+/* ── 補登時自動帶「調整前」（2026-12-27；只是預填，可改） ── */
+
+/** 生效日當天或之前最近的一筆（同日以登錄時間晚的為準）。 */
+function latestOnOrBefore<T extends { createdAt: string }>(rows: readonly T[], dateOf: (r: T) => string, date: string): T | null {
+  let best: T | null = null;
+  for (const r of rows) {
+    if (dateOf(r) > date) continue;
+    if (!best || dateOf(r) > dateOf(best) || (dateOf(r) === dateOf(best) && r.createdAt > best.createdAt)) best = r;
+  }
+  return best;
+}
+
+const asText = (n: number | null | undefined): string => (n === null || n === undefined ? "" : String(n));
+
+/** 原本薪＝上一筆調薪的新本薪；沒有上一筆＝""。 */
+export function prevSalaryAt(rows: readonly SalaryAdjustmentView[], effectiveDate: string): string {
+  return DATE_RE.test(effectiveDate) ? asText(latestOnOrBefore(rows, (r) => r.effectiveDate, effectiveDate)?.newSalary) : "";
+}
+
+/** 投保三項的調整前＝各項上一次有記錄的調整後（前後都空白的那項＝那次沒記錄，往前找）。 */
+export function prevInsuredAt(
+  rows: readonly InsuredChangeView[],
+  effectiveOn: string,
+): { prevLabor: string; prevHealth: string; prevPension: string } {
+  const at = (key: "labor" | "health" | "pension") =>
+    DATE_RE.test(effectiveOn)
+      ? asText(latestOnOrBefore(rows.filter((r) => r[key].prev !== null || r[key].next !== null), (r) => r.effectiveOn, effectiveOn)?.[key].next)
+      : "";
+  return { prevLabor: at("labor"), prevHealth: at("health"), prevPension: at("pension") };
+}
