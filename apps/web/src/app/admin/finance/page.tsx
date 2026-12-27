@@ -13,7 +13,7 @@ import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { belongsToCompany, currentCompanyId, useCompanyScope } from "@/lib/company-scope";
 import { formatMoney3 as fmt } from "@/lib/money";
 import { buildFinanceOverview } from "@/lib/finance-overview";
-import { getReceivables, listProjectsExt, RECEIVABLE_STATE_LABELS, type ProjectExt, type ReceivableRow } from "@/lib/projects-ext-api";
+import { getReceivables, listProjectsExt, RECEIVABLE_STATE_LABELS, type ProjectListItem, type ReceivableRow } from "@/lib/projects-ext-api";
 import { statusLabel } from "@/lib/projects-api";
 import {
   approveDisbursement,
@@ -59,7 +59,7 @@ export default function FinanceOverviewPage() {
   const [allPending, setPending] = useState<PendingDisbursementApproval[]>([]);
   const [approved, setApproved] = useState<Disbursement[]>([]);
   const [allBonusRuns, setBonusRuns] = useState<BonusRun[] | null>(null);
-  const [allProjects, setProjects] = useState<ProjectExt[]>([]);
+  const [allProjects, setProjects] = useState<ProjectListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);

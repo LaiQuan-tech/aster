@@ -31,6 +31,11 @@ vi.mock("@/lib/ess-state", async (original) => ({
   useEssState: () => h.state,
   peekMeCached: () => h.state.me ?? null,
 }));
+// 靜態渲染不跑 effect，公司名冊不會載入 → 直接給「名冊已就緒、沒有選公司」。
+vi.mock("@/lib/company-scope", async (original) => ({
+  ...(await original<typeof import("@/lib/company-scope")>()),
+  useCompanyScope: () => ({ companyId: null, companies: [], ready: true }),
+}));
 vi.mock("../_home-data", () => ({
   useSummary: () => h.summary,
   useOverview: (on: boolean, period: unknown) => {
