@@ -79,7 +79,7 @@ function scenario() {
 }
 
 describe("beyondCapSettlementAmount（純函式）", () => {
-  it("平日每天 2h × 22 天、月上限 40h → 另計 240 分、金額 800.40", () => {
+  it("平日每天 2h × 22 天、月上限 40h → 另計 240 分、金額 801", () => {
     expect(WEEKDAYS).toHaveLength(22)
     const { beyond, capped, uncapped } = scenario()
     expect([...beyond.values()].reduce((a, b) => a + b, 0)).toBe(240)
@@ -88,17 +88,17 @@ describe("beyondCapSettlementAmount（純函式）", () => {
       [WEEKDAYS[20], 120],
       [WEEKDAYS[21], 120],
     ])
-    expect(beyondCapSettlementAmount({ salary: SALARY, rules: RULES, features: null }, capped, uncapped)).toEqual({ amount: 800.4 })
+    expect(beyondCapSettlementAmount({ salary: SALARY, rules: RULES, features: null }, capped, uncapped)).toEqual({ amount: 801 })
   })
 
-  it("超額落在當日高倍率段：一天 10h 加班、上限 9h → 移出的 1h 以 ×2.666667 計 = 400", () => {
+  it("超額落在當日高倍率段：一天 10h 加班、上限 9h → 移出的 1h 以 ×2.67 計 = 400.5 → 進位到元 401", () => {
     const d = "2026-06-01"
     const sheetDays = [dayRow(d, 600)]
     const attendance = [{ employee_id: EMP, work_date: d, worked_minutes: 1080, late_minutes: 0, overtime_minutes: 600, night_minutes: 0, day_type: "workday" }]
     const beyond = allocateBeyondCap([{ date: d, effective: 600 }], 540)
     const capped = buildPayrollDays(sheetDays, attendance, new Map(), beyond)
     const uncapped = buildPayrollDays(sheetDays, attendance, new Map())
-    expect(beyondCapSettlementAmount({ salary: SALARY, rules: RULES, features: null }, capped, uncapped).amount).toBe(400)
+    expect(beyondCapSettlementAmount({ salary: SALARY, rules: RULES, features: null }, capped, uncapped).amount).toBe(401)
   })
 
   it("沒有薪資資料 → amount null、reason missing_salary", () => {
@@ -122,11 +122,11 @@ describe("upsertBeyondCapSettlement — 寫入金額", () => {
     fake.db.overtime_settlements = []
   })
 
-  it("新建 draft：minutes 240、amount 800.4，沒有提示", async () => {
-    const warnings = await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 800.4 })
+  it("新建 draft：minutes 240、amount 801，沒有提示", async () => {
+    const warnings = await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 801 })
     expect(warnings).toEqual([])
     expect(rows()).toHaveLength(1)
-    expect(rows()[0]).toMatchObject({ minutes: 240, amount: 800.4, status: "draft", source: "beyond_cap" })
+    expect(rows()[0]).toMatchObject({ minutes: 240, amount: 801, status: "draft", source: "beyond_cap" })
   })
 
   it("缺薪資資料：amount 留空、備註與回傳都提示「缺薪資資料，金額未計」", async () => {
@@ -140,18 +140,18 @@ describe("upsertBeyondCapSettlement — 寫入金額", () => {
     fake.db.overtime_settlements = [
       { id: "b0000000-0000-4000-8000-0000000000d1", tenant_id: TENANT_ID, employee_id: EMP, period: PERIOD, source: "beyond_cap", minutes: 240, amount: 999, status: "draft" },
     ]
-    await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 800.4 })
+    await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 801 })
     expect(rows()[0].amount).toBe(999)
-    await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, { overtimeBeyondCapMinutes: 120 } as SheetTotals, HR, { amount: 400.2 })
-    expect(rows()[0]).toMatchObject({ minutes: 120, amount: 400.2 })
+    await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, { overtimeBeyondCapMinutes: 120 } as SheetTotals, HR, { amount: 401 })
+    expect(rows()[0]).toMatchObject({ minutes: 120, amount: 401 })
   })
 
   it("已付款列不動（分鐘、金額都不改），回傳提示補差額", async () => {
     fake.db.overtime_settlements = [
-      { id: "b0000000-0000-4000-8000-0000000000d2", tenant_id: TENANT_ID, employee_id: EMP, period: PERIOD, source: "beyond_cap", minutes: 120, amount: 400.2, status: "paid" },
+      { id: "b0000000-0000-4000-8000-0000000000d2", tenant_id: TENANT_ID, employee_id: EMP, period: PERIOD, source: "beyond_cap", minutes: 120, amount: 401, status: "paid" },
     ]
-    const warnings = await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 800.4 })
-    expect(rows()[0]).toMatchObject({ minutes: 120, amount: 400.2, status: "paid" })
+    const warnings = await __internal.upsertBeyondCapSettlement(TENANT_ID, sheet, totals, HR, { amount: 801 })
+    expect(rows()[0]).toMatchObject({ minutes: 120, amount: 401, status: "paid" })
     expect(warnings.join("")).toContain("已付款")
   })
 })

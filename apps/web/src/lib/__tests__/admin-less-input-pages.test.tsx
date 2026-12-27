@@ -63,11 +63,11 @@ describe("假別", () => {
     routes["/leave-types"] = () => ({ leaveTypes: [{ id: "t1", code: "x1", name: "志工假", paid: false, special: true, deduct_rate: "0.00", requiresAttachment: false, statutoryKind: null }] });
     const { default: Page } = await import("@/app/admin/leave-types/page");
     const m = await mount(<Page />);
-    expect(m.text()).toContain("志工假x1全薪");
+    expect(m.text()).toContain("志工假法定假別x1全薪");
     expect(m.text()).not.toContain("特殊假別");
     await click(m, "編輯");
     await click(m, "儲存");
-    expect(writes).toEqual([{ method: "PATCH", path: "/leave-types/t1", body: { name: "志工假", requiresAttachment: false, statutoryKind: null } }]);
+    expect(writes).toEqual([{ method: "PATCH", path: "/leave-types/t1", body: { name: "志工假", requiresAttachment: false, statutoryKind: null, appliesTo: "all", color: "#ef7d22", departmentIds: [], employeeIds: [], note: null, quotaDays: null, quotaPeriod: null } }]);
     await click(m, "編輯");
     await change(m.all((n) => n.getAttribute("aria-label") === "給薪").at(-1)!, { value: "half" });
     await click(m, "儲存");

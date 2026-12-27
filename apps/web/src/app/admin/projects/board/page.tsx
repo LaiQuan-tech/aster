@@ -20,7 +20,10 @@ import {
   type ProjectStatus,
 } from "@/lib/projects-api";
 import {
+  BOARD_SORT_DEFAULT_DIR,
+  BOARD_SORT_LABELS,
   UNCATEGORIZED_KEY,
+  boardYears,
   createBoardColumn,
   deleteBoardColumn,
   formatBoardMoney,
@@ -29,10 +32,12 @@ import {
   moveBoardCard,
   moveNeedsReason,
   reorderBoardColumns,
+  sortBoardCards,
   systemKeyLabel,
   updateBoardColumn,
   type BoardCard,
   type BoardColumn,
+  type BoardSort,
   type ProjectBoard,
 } from "@/lib/project-board";
 
@@ -45,6 +50,8 @@ type ColumnDraft = {
   systemKey: ProjectStatus | "";
 };
 
+const selectCls = "rounded-lg border border-gray-200 px-2 py-1 text-sm";
+
 export default function AdminProjectBoardPage() {
   const toast = useToast();
   const router = useRouter();
@@ -52,6 +59,9 @@ export default function AdminProjectBoardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [sort, setSort] = useState<BoardSort>("due");
+  const [dir, setDir] = useState<"asc" | "desc">("asc");
+  const [year, setYear] = useState<number | null>(null);
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const [movingId, setMovingId] = useState<string | null>(null);
@@ -76,7 +86,9 @@ export default function AdminProjectBoardPage() {
   }, [load]);
 
   const canManage = !!board?.canManageColumns && !!board?.migrationApplied;
-  const groups = board ? groupBoardCards(board.columns, board.cards) : [];
+  const years = board ? boardYears(board.cards) : [];
+  const shownCards = board ? sortBoardCards(year === null ? board.cards : board.cards.filter((c) => c.fiscalYear === year), sort, dir) : [];
+  const groups = board ? groupBoardCards(board.columns, shownCards) : [];
 
   async function onDrop(target: BoardColumn | null) {
     const card = board?.cards.find((c) => c.id === dragCardId);
@@ -209,9 +221,34 @@ export default function AdminProjectBoardPage() {
           />
           含封存
         </label>
+        <label className="flex items-center gap-1.5 text-sm text-gray-600">
+          年度
+          <select className={selectCls} value={year ?? ""} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">全部</option>
+            {[...new Set([...years, ...(year ? [year] : [])])].sort((a, b) => b - a).map((y) => <option key={y} value={y}>{y - 1911} 年（{y}）</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-sm text-gray-600">
+          排序
+          <select
+            className={selectCls}
+            value={sort}
+            onChange={(e) => {
+              const next = e.target.value as BoardSort;
+              setSort(next);
+              setDir(BOARD_SORT_DEFAULT_DIR[next]);
+            }}
+          >
+            {(Object.keys(BOARD_SORT_LABELS) as BoardSort[]).map((k) => <option key={k} value={k}>{BOARD_SORT_LABELS[k]}</option>)}
+          </select>
+          <select className={selectCls} aria-label="排序方向" value={dir} onChange={(e) => setDir(e.target.value as "asc" | "desc")}>
+            <option value="asc">遞增</option>
+            <option value="desc">遞減</option>
+          </select>
+        </label>
         {board && (
           <span className="text-sm text-gray-500">
-            共 {board.cards.length} 案・{board.columns.length} 欄
+            共 {shownCards.length} 案・{board.columns.length} 欄
           </span>
         )}
         <div className="ml-auto flex gap-2">

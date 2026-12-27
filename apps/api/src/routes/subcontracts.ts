@@ -71,8 +71,8 @@ export const subcontractsRouter = Router()
  * ── 與放款專區的分工 ────────────────────────────────────────────────
  * 期款有 `disbursement_id`（放款專區連動付清）時，放款日／實付／撤銷付款
  * 一律 409 `linked_to_disbursement`——單一真相在匯款單，要改就作廢那張單。
- * 沒有 `disbursement_id` 的舊路徑（手動標記已付）維持原樣，專案頁顯示
- * 「手動標記」，放款專區列表可用 `manualPaid=1` 找出來補單。
+ * I-3（2026-12-27）起**專案頁不能再直接填放款日**（409 `payment_requires_disbursement`），只能由放款單
+ * 連動；之前手動標記已付的舊資料保留（原樣送回放行、可填理由撤銷），放款專區列表可用 `manualPaid=1` 找出來補單。
  *
  * ── 事務所／代扣日期／發票（2026-11-10，migration 0089）─────────────────
  * 類型多一種 `firm`（事務所）。firm 記 `withholdingDate`（代扣日期），其他類型記
@@ -1100,6 +1100,25 @@ subcontractsRouter.put(
         return
       }
 
+      // I-3 封放款旁路（2026-12-27；0807 會議 L241/267）：專案頁不能自己填放款日。下包放款一律開放款單，
+      // 走「驗收 → 簽核 → 放款」，付款後由放款單回寫放款日／實付。規則上線前手動登記的舊資料原樣送回放行，
+      // 要更正就填理由撤銷付款，再開放款單。
+      for (const item of payload) {
+        const row = matched.get(item.installmentNo)
+        const alreadyPaid = !!row && row.paid_on !== null
+        const rewrites =
+          alreadyPaid && !row.disbursement_id && !!item.paidOn &&
+          (item.paidOn !== row.paid_on || (item.paidAmount !== undefined && item.paidAmount !== null && item.paidAmount !== num(row.paid_amount)))
+        if ((item.paidOn && !alreadyPaid) || rewrites) {
+          res.status(409).json({
+            error: "payment_requires_disbursement",
+            installmentNo: item.installmentNo,
+            message: "放款日不能在專案頁直接填寫。請先做驗收確認，再開放款單送簽核；放款後會自動帶回放款日與實付金額。",
+          })
+          return
+        }
+      }
+
       // 已付的期別：金額凍結；改回未付要理由。
       let unpaying = false
       for (const item of payload) {
@@ -1195,9 +1214,7 @@ subcontractsRouter.put(
           if (item.acceptanceNote !== undefined) fields.acceptance_note = item.acceptanceNote?.trim() || null
         }
         if (stillPaid) {
-          // 已付：只准改付款日／實付金額與備註類欄位，金額欄不動。
-          if (item.paidOn !== undefined) fields.paid_on = item.paidOn
-          if (item.paidAmount !== undefined && item.paidAmount !== null) fields.paid_amount = item.paidAmount
+          // 已付：金額、放款日、實付都不動，只准改備註類欄位（上面已擋掉改動；見 I-3）。
         } else {
           const pct = item.percentage ?? null
           const rawCalc = pct === null ? 0 : round0(contractAmount * (pct / 100))
@@ -1208,23 +1225,13 @@ subcontractsRouter.put(
           fields.override_amount = item.overrideAmount ?? null
           fields.override_reason = item.overrideAmount !== null && item.overrideAmount !== undefined ? item.overrideReason ?? null : null
           fields.withheld_amount = withheld
-          if (item.paidOn) {
-            // 這一期在這次存檔被標成已付：實付預設＝毛額 − 代扣。
-            if (effective === null) {
-              res.status(400).json({ error: "amount_unknown", installmentNo: item.installmentNo })
-              return
-            }
-            fields.paid_on = item.paidOn
-            fields.paid_amount = item.paidAmount ?? effective - withheld
-          } else {
+          if (row && row.paid_on !== null) {
             fields.paid_on = null
             fields.paid_amount = null
-            if (row && row.paid_on !== null) {
-              // 撤銷付款事件：理由附在備註後（同 billings unbill）。
-              fields.note = [item.note ?? row.note, `撤銷付款（原 ${row.paid_on} 實付 ${num(row.paid_amount) ?? "-"}）：${parsed.data.reason}`]
-                .filter(Boolean)
-                .join("\n")
-            }
+            // 撤銷付款事件：理由附在備註後（同 billings unbill）。
+            fields.note = [item.note ?? row.note, `撤銷付款（原 ${row.paid_on} 實付 ${num(row.paid_amount) ?? "-"}）：${parsed.data.reason}`]
+              .filter(Boolean)
+              .join("\n")
           }
         }
 

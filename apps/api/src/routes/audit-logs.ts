@@ -9,10 +9,13 @@ import { dayWindowUtc, isDateKey } from "../lib/tz.js"
 import {
   AUDIT_TABLE_LABELS,
   computeAuditDiff,
+  hideSharePctInDiff,
   recordLabelOf,
   summarizeAudit,
   tableLabel,
 } from "../services/audit-labels.js"
+import { resolveSelf } from "../middleware/scope.js"
+import { loadSharePctAccess } from "../services/financial-visibility.js"
 
 /**
  * C1 稽核查詢（HR only）。讀的是 audit_logs——DB trigger `audit_row()` 寫的列
@@ -236,10 +239,15 @@ auditLogsRouter.get(
         }
       }
 
+      // I-1：獎金趴數只給老闆＋算獎金的人；其他 HR 的稽核頁把數字換成說明文字。
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      const canSeeSharePct = self ? await loadSharePctAccess(tenantId, self) : false
+
       const logs = page.map((r) => {
         const action = r.action as string
         const table = r.table_name as string
-        const diff = computeAuditDiff(action, r.old_row, r.new_row)
+        const fullDiff = computeAuditDiff(action, r.old_row, r.new_row)
+        const diff = canSeeSharePct ? fullDiff : hideSharePctInDiff(table, fullDiff, r.old_row, r.new_row)
         const recordLabel = recordLabelOf(r.old_row, r.new_row)
         const actorEmpId = (r.actor_emp_id as string | null) ?? null
         const actor = actorEmpId ? actorNames.get(actorEmpId) : undefined

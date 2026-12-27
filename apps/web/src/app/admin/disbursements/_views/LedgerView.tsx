@@ -9,8 +9,7 @@ import { Button, Card, Empty, ErrorText, inputCls } from "@/components/admin-ui"
 import { FitToWidth } from "@/components/FitToWidth";
 import {
   BILLING_KIND_LABELS,
-  RECEIVABLE_STATE_BADGE_CLASS,
-  RECEIVABLE_STATE_LABELS,
+  receivableBadges,
 } from "@/lib/projects-ext-api";
 import {
   batchPayDisbursements,
@@ -472,7 +471,9 @@ function ProjectBlock({
                     {b.overdueDays != null && b.overdueDays > 0 ? <span className="font-medium text-red-600">{b.overdueDays}</span> : <span className="text-gray-400">{b.overdueDays ?? "—"}</span>}
                   </td>
                   <td className="py-1 pr-2">
-                    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${RECEIVABLE_STATE_BADGE_CLASS[b.state]}`}>{RECEIVABLE_STATE_LABELS[b.state]}</span>
+                    <span className="flex flex-col items-start gap-1">
+                      {receivableBadges({ ...b, overdueDays: null }).map((x) => <span key={x.key} className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${x.className}`}>{x.label}</span>)}
+                    </span>
                   </td>
                 </tr>
               ))}

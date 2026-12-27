@@ -24,16 +24,22 @@ const WIDTHS = [6, 9, 15, 25, 13, 13, 9, 13, 9, 9, 9, 13, 13, 10, 9, 10, 9, 10, 
 /** 「獎金比例」底下的 %（第 11 欄）與總獎金（第 12 欄）：可反推毛利，看不到集團財務的人整欄移除（2026-10-26）。 */
 const PROFIT_COLS = new Set([11, 12])
 const FULL_COLS = 27
+/** 獎金趴數欄（I-1，2026-12-27）：六組成員的 %（15、17…25）與「尚未分配」（26），看不到趴數的人整欄移除。 */
+const SHARE_PCT_COLS = new Set([15, 17, 19, 21, 23, 25, 26])
+
+type ColumnVisibility = { showProfit: boolean; showSharePct: boolean }
+const hiddenCol = (n: number, see: ColumnVisibility) => (!see.showProfit && PROFIT_COLS.has(n)) || (!see.showSharePct && SHARE_PCT_COLS.has(n))
 
 /**
- * 欄位對照：以完整版（27 欄）的欄號寫程式，`col(n)` 換成實際欄號。showProfit=false 時第 11、12 欄不存在
- * （col 回 null），之後的欄位往左移 2 格。
+ * 欄位對照：以完整版（27 欄）的欄號寫程式，`col(n)` 換成實際欄號。showProfit=false 時第 11、12 欄不存在、
+ * showSharePct=false 時趴數欄不存在（col 回 null），之後的欄位往左遞補。
  */
-function columnMap(showProfit: boolean): (n: number) => number | null {
+function columnMap(see: ColumnVisibility): (n: number) => number | null {
   return (n) => {
-    if (showProfit) return n
-    if (PROFIT_COLS.has(n)) return null
-    return n > 12 ? n - PROFIT_COLS.size : n
+    if (hiddenCol(n, see)) return null
+    let hidden = 0
+    for (let i = 1; i < n; i++) if (hiddenCol(i, see)) hidden += 1
+    return n - hidden
   }
 }
 
@@ -87,19 +93,22 @@ function memberSlots(items: ExportItem[]): Array<ExportItem | null> {
   return [managers[0] ?? null, ...teamSlots, supports[0] ?? null]
 }
 
-function setupHeaders(ws: ExcelJS.Worksheet, label: string, showProfit: boolean): void {
+function setupHeaders(ws: ExcelJS.Worksheet, label: string, see: ColumnVisibility): void {
   // 第 1 列「獎金比例」寫在第 11 欄、合併到第 13 欄：移除時拿掉後面兩個空白格（12、13），標題留在第 11 欄；
   // 第 2 列拿掉「%」「總獎金」（11、12）。
-  const drop = (values: string[], cols: number[]) => (showProfit ? values : values.filter((_, index) => !cols.includes(index + 1)))
+  const { showProfit } = see
+  const drop = (values: string[], cols: number[]) =>
+    values.filter((_, index) => (showProfit || !cols.includes(index + 1)) && (see.showSharePct || !SHARE_PCT_COLS.has(index + 1)))
   ws.getRow(1).values = drop([
     "序號", label, "專案單號", "工程名稱", "未稅金額", "之前請領", "之前請領%", "本次請款", "本次款%", "累積 %",
     "獎金比例", "", "", "經理", "", "組員1", "", "組員2", "", "組員3", "", "組員4", "", "支援", "", "尚未分配", "備註",
   ], [12, 13])
   ws.getRow(2).values = drop(["", "", "", "", "", "", "", "", "", "", "%", "總獎金", "本次獎金", "", "", "", "", "", "", "", "", "", "", "", "", "", ""], [11, 12])
 
-  const col = columnMap(showProfit)
+  const col = columnMap(see)
   for (const full of [...Array.from({ length: 10 }, (_, index) => index + 1), ...Array.from({ length: 14 }, (_, index) => index + 14)]) {
-    const c = col(full)!
+    const c = col(full)
+    if (c === null) continue
     ws.mergeCells(1, c, 2, c)
   }
   // 「獎金比例」橫跨 %／總獎金／本次獎金；只剩本次獎金時不合併。
@@ -118,15 +127,17 @@ function setupHeaders(ws: ExcelJS.Worksheet, label: string, showProfit: boolean)
 
 /**
  * `opts.showProfit=false`（看不到集團財務的人，routes/bonus-runs.ts 帶）：移除「%」與「總獎金」兩欄（不是留空），
- * 合計列也不印總獎金。省略＝完整版。
+ * 合計列也不印總獎金。`opts.showSharePct=false`（看不到獎金趴數的人）：移除成員 % 與「尚未分配」欄，備註的「其他分配」只列姓名。省略＝完整版。
  */
 export async function buildBonusRunWorkbook(
   run: SerializedRun,
   items: SerializedItem[],
-  opts: { showProfit?: boolean; billingItems?: readonly SerializedRunBillingItem[] } = {},
+  opts: { showProfit?: boolean; showSharePct?: boolean; billingItems?: readonly SerializedRunBillingItem[] } = {},
 ): Promise<ExcelJS.Workbook> {
   const showProfit = opts.showProfit !== false
-  const col = columnMap(showProfit)
+  const showSharePct = opts.showSharePct !== false
+  const see = { showProfit, showSharePct }
+  const col = columnMap(see)
   const { default: ExcelJSRuntime } = await import("exceljs")
   const wb = new ExcelJSRuntime.Workbook()
   wb.creator = "aster-hr"
@@ -135,7 +146,7 @@ export async function buildBonusRunWorkbook(
     const c = col(index + 1)
     if (c !== null) ws.getColumn(c).width = width
   })
-  setupHeaders(ws, run.label, showProfit)
+  setupHeaders(ws, run.label, see)
   /** 以完整版欄號取格子；被移除的欄回 null。 */
   const cellOf = (row: ExcelJS.Row, full: number): ExcelJS.Cell | null => {
     const c = col(full)
@@ -175,14 +186,17 @@ export async function buildBonusRunWorkbook(
     slots.forEach((member, slotIndex) => {
       const nameCol = 14 + slotIndex * 2
       cellOf(row, nameCol)!.value = member?.employeeName ?? ""
-      if (member?.shareMode === "pool_pct") pointPercentage(cellOf(row, nameCol + 1)!, member.sharePct)
-      else money(cellOf(row, nameCol + 1)!, member?.shareAmount)
+      const shareCell = cellOf(row, nameCol + 1)
+      if (!shareCell) return
+      if (member?.shareMode === "pool_pct") pointPercentage(shareCell, member.sharePct)
+      else money(shareCell, member?.shareAmount)
     })
-    pointPercentage(cellOf(row, 26)!, unallocated)
+    const unallocatedCell = cellOf(row, 26)
+    if (unallocatedCell) pointPercentage(unallocatedCell, unallocated)
     const overpaid = projectItems.filter((i) => i.overpaid).reduce((sum, i) => sum + i.overpaidBy, 0)
     cellOf(row, 27)!.value = [
       first.projectNote,
-      overflowMembers.length > 0 ? `其他分配：${overflowMembers.map((member) => `${member.employeeName ?? member.employeeId} ${member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : Math.round(member.shareAmount ?? 0).toLocaleString("zh-TW")}`).join("、")}` : null,
+      overflowMembers.length > 0 ? `其他分配：${overflowMembers.map((member) => showSharePct ? `${member.employeeName ?? member.employeeId} ${member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : Math.round(member.shareAmount ?? 0).toLocaleString("zh-TW")}` : (member.employeeName ?? member.employeeId)).join("、")}` : null,
       overpaid > 0 ? `超發 ${Math.round(overpaid).toLocaleString("zh-TW")}` : null,
     ].filter(Boolean).join("；")
     row.eachCell({ includeEmpty: true }, (cell) => {
@@ -262,7 +276,7 @@ export function bonusRunFilename(run: SerializedRun): string {
 export async function bonusRunWorkbookBuffer(
   run: SerializedRun,
   items: SerializedItem[],
-  opts: { showProfit?: boolean; billingItems?: readonly SerializedRunBillingItem[] } = {},
+  opts: { showProfit?: boolean; showSharePct?: boolean; billingItems?: readonly SerializedRunBillingItem[] } = {},
 ): Promise<Buffer> {
   return workbookToBuffer(await buildBonusRunWorkbook(run, items, opts))
 }

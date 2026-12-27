@@ -24,6 +24,7 @@ import { assertPayeeNotRegisteredVendor, payDisbursement } from "../services/dis
 import { resetDisbursementApprovalProbe, submitDisbursement } from "../services/disbursement-approval.js"
 import { loadRosterNameKeyIndex, rosterMatchesOf } from "../services/roster-name-keys.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -66,7 +67,7 @@ beforeEach(() => {
   fake.reset()
   resetColumnProbeCache()
   resetDisbursementApprovalProbe()
-  fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: BOSS } } }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: BOSS } } }]
   const emp = (id: string, user: string, role: string): Row => ({ id, tenant_id: TENANT_ID, user_id: user, role, dept_id: null, name: `測試${role}`, status: "active" })
   fake.db.employees = [emp(HR, "hr-user", "hr_admin"), emp(ACCT, "acct-user", "accountant"), emp(BOSS, "boss-user", "employee"), emp(STAFF, "staff-user", "employee"), emp(PA, "pa-user", "platform_admin")]
   fake.db.companies = [{ id: COMPANY, tenant_id: TENANT_ID, name: "測試付款公司", bank_name: null, bank_account: null, is_active: true, is_default: true }]

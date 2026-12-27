@@ -149,12 +149,12 @@ describe("時薪制出勤統計表版型", () => {
     expect(earlyMorningMinutes(tpe("2026-11-11", 9, 0), tpe("2026-11-11", 18, 0), "2026-11-11", "Asia/Taipei")).toBe(0)
   })
 
-  it("費率列「標題｜金額」：1-8小時 200、9-10小時 268（×1.34）、11-12小時 333.33（×1.666667）", () => {
+  it("費率列「標題｜金額」：1-8小時 200、9-10小時 268（×1.34）、11-12小時 333.4（×1.667）", () => {
     expect([cell(g, T, 7)?.text, cell(g, T, 8)?.value]).toEqual(["1-8小時（38.5 小時）", 200])
     expect(cell(g, T, 8)?.text).toBe("單價 200，小計 7,700")
     expect([cell(g, T + 1, 7)?.text, cell(g, T + 1, 8)?.value]).toEqual(["9-10小時（2.5 小時）", 268])
     expect(cell(g, T + 1, 8)?.text).toBe("單價 268，小計 670")
-    expect([cell(g, T + 2, 7)?.text, cell(g, T + 2, 8)?.value]).toEqual(["11-12小時（0.5 小時）", 333.33])
+    expect([cell(g, T + 2, 7)?.text, cell(g, T + 2, 8)?.value]).toEqual(["11-12小時（0.5 小時）", 333.4])
     expect(cell(g, T + 2, 8)?.text).toBe("單價 333，小計 167")
   })
 
@@ -195,9 +195,9 @@ describe("時薪制出勤統計表版型", () => {
 })
 
 describe("規則換算欄名與倍率", () => {
-  it("段位 2／8、每日 8h → 1-8／9-10／11-12；倍率 [1, 1.34, 1.666667]", () => {
-    expect(hourlyStatementColumnsFor(rules)).toEqual({ labels: ["1-8", "9-10", "11-12"], multipliers: [1, 1.34, 1.666667] })
-    expect(otTierMultipliersFor(DEFAULT_RULE_CONFIG)).toEqual([1.334, 1.666667, 2.666667])
+  it("段位 2／8、每日 8h → 1-8／9-10／11-12；倍率 [1, 1.34, 1.667]", () => {
+    expect(hourlyStatementColumnsFor(rules)).toEqual({ labels: ["1-8", "9-10", "11-12"], multipliers: [1, 1.34, 1.667] })
+    expect(otTierMultipliersFor(DEFAULT_RULE_CONFIG)).toEqual([1.334, 1.667, 2.67])
   })
   it("段位 3 → 1-8／9-11／12（一日上限 12 小時）", () => {
     const r = parseRuleConfig({
@@ -209,15 +209,15 @@ describe("規則換算欄名與倍率", () => {
   it("月薪制表尾費率列：每列有時段標題、倍率照規則（1.334 不再顯示成 1.33）", () => {
     expect(monthlyStatementRateRows(DEFAULT_RULE_CONFIG)).toEqual([
       { label: "前2小時", multiplier: 1.334 },
-      { label: "超過2小時", multiplier: 1.666667 },
-      { label: "超過8小時", multiplier: 2.666667 },
+      { label: "超過2小時", multiplier: 1.667 },
+      { label: "超過8小時", multiplier: 2.67 },
     ])
     expect(statementRateRows({ rules })[0]).toEqual({ label: "前2小時", multiplier: 1.34 })
     const g = buildLegacyAttendanceStatementGrid({ ...fakeStatementData(), rules: DEFAULT_RULE_CONFIG, payMethod: "monthly" })
     const T = 5 + 31
     expect([cell(g, T + 1, 9)?.text, cell(g, T + 1, 13)?.text]).toEqual(["前2小時", "加班時薪 ×1.334"])
-    expect([cell(g, T + 2, 9)?.text, cell(g, T + 2, 13)?.text]).toEqual(["超過2小時", "加班時薪 ×1.666667"])
-    expect([cell(g, T + 3, 9)?.text, cell(g, T + 3, 13)?.text]).toEqual(["超過8小時", "加班時薪 ×2.666667"])
+    expect([cell(g, T + 2, 9)?.text, cell(g, T + 2, 13)?.text]).toEqual(["超過2小時", "加班時薪 ×1.667"])
+    expect([cell(g, T + 3, 9)?.text, cell(g, T + 3, 13)?.text]).toEqual(["超過8小時", "加班時薪 ×2.67"])
   })
 })
 
@@ -351,7 +351,7 @@ describe("月薪套用（A，excelCalcAppliesTo='all'）：1-8 只顯示、薪�
     expect(cell(g, T, 4)?.value).toBe(38.5)
     expect([cell(g, T, 7)?.text, cell(g, T, 8)?.text]).toEqual(["1-8小時（38.5 小時）", "本薪"])
     expect(cell(g, T + 1, 8)?.value).toBe(Math.round(otBase * 1.34 * 100) / 100)
-    expect(cell(g, T + 2, 8)?.value).toBe(Math.round(otBase * 1.666667 * 100) / 100)
+    expect(cell(g, T + 2, 8)?.value).toBe(Math.round(otBase * 1.667 * 100) / 100)
     const H = rowOf(g, "姓  名")
     expect(cell(g, H + 1, 1)?.value).toBe(37000)
     expect(cell(g, H + 1, 4)?.value).toBe(p.overtimePay)

@@ -8,8 +8,10 @@ import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import {
   getReceivables,
   BILLING_KIND_LABELS,
-  RECEIVABLE_STATE_LABELS,
-  RECEIVABLE_STATE_BADGE_CLASS,
+  receivableBadges,
+  RECEIVABLE_SORT_LABELS,
+  RECEIVABLE_SORT_DEFAULT_DIR,
+  type ReceivableSort,
   type ReceivablesResponse,
   type ReceivableState,
 } from "@/lib/projects-ext-api";
@@ -17,7 +19,7 @@ import { currentCompanyId, useCompanyScope } from "@/lib/company-scope";
 import { matchesKeyword } from "@/lib/billing-disbursement";
 import { columnHasData } from "@/lib/visible-columns";
 
-/** B5 篩選 chips：全部／已請款未開票／已開票未入帳／逾期。 */
+/** B5 篩選 chips。I-5：「已開票未入帳」「已請款未開票」含已逾期的；「逾期」＝所有逾期，兩種篩選會重疊。 */
 const STATE_CHIPS: Array<{ value: ReceivableState | "all"; label: string }> = [
   { value: "all", label: "全部" },
   { value: "billed", label: "已請款未開票" },
@@ -29,15 +31,21 @@ const STATE_CHIPS: Array<{ value: ReceivableState | "all"; label: string }> = [
  * 「請款與放款」頁的「應收催收」子檢視（原「請款與未收款」分頁 /admin/projects/receivables，2026-10-27 併入；
  * 舊網址轉到 /admin/disbursements?view=receivables）。
  * 每期一列的應收／未收清單，預設只看還沒收完的。
- * 排序（後端已排好）：專案未收比例 desc → 逾期天數 desc → 編號 → 期別——
- * 「先追誰」看比例，不是看金額大小。
+ * 排序（後端排好）：預設專案未收比例 desc → 逾期天數 desc → 編號 → 期別——
+ * 「先追誰」看比例，不是看金額大小。I-6：可改依拖欠時間／專案名稱／開案日期，並可只看某個歸屬年度；
+ * 還沒建付款階段的案也列（整案一列，標「尚未建期款」），才不會漏掉完全沒請過款的案。
  * B5：加了狀態篩選 chips 與三段狀態＋逾期的顏色 badge，逾期基準由後端讀租戶設定。
  * 合併後：頁首統計卡改由整頁共用（未收合計／逾期），這裡只在篩選列顯示本次篩選的筆數與未收；
  * 關鍵字框整頁共用（`q`，比對專案序號／合約編號／名稱／客戶）。
  */
+const selectCls = "rounded-lg border border-gray-200 px-2 py-1 text-sm";
+
 export default function ReceivablesView({ q }: { q: string }) {
   const [status, setStatus] = useState<"open" | "all">("open");
   const [stateFilter, setStateFilter] = useState<ReceivableState | "all">("all");
+  const [sort, setSort] = useState<ReceivableSort>("unreceived_pct");
+  const [dir, setDir] = useState<"asc" | "desc">("desc");
+  const [year, setYear] = useState<number | null>(null);
   const [data, setData] = useState<ReceivablesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +59,7 @@ export default function ReceivablesView({ q }: { q: string }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await getReceivables(status, stateFilter, currentCompanyId());
+      const res = await getReceivables(status, stateFilter, currentCompanyId(), { sort, dir, year, includeNoBillings: true });
       if (seq === reqSeq.current) setData(res);
     } catch (err) {
       if (seq !== reqSeq.current) return;
@@ -60,7 +68,7 @@ export default function ReceivablesView({ q }: { q: string }) {
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
-  }, [status, stateFilter, companyId]);
+  }, [status, stateFilter, sort, dir, year, companyId]);
 
   useEffect(() => {
     void load();
@@ -87,6 +95,33 @@ export default function ReceivablesView({ q }: { q: string }) {
           <label className="flex items-center gap-1.5 text-sm text-gray-600">
             <input type="radio" name="status" checked={status === "all"} onChange={() => setStatus("all")} />
             全部期別
+          </label>
+          <label className="flex items-center gap-1.5 text-sm text-gray-600">
+            年度
+            <select className={selectCls} value={year ?? ""} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">全部</option>
+              {[...new Set([...(data?.years ?? []), ...(year ? [year] : [])])].sort((a, b) => b - a).map((y) => (
+                <option key={y} value={y}>{y - 1911} 年（{y}）</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-sm text-gray-600">
+            排序
+            <select
+              className={selectCls}
+              value={sort}
+              onChange={(e) => {
+                const next = e.target.value as ReceivableSort;
+                setSort(next);
+                setDir(RECEIVABLE_SORT_DEFAULT_DIR[next]);
+              }}
+            >
+              {(Object.keys(RECEIVABLE_SORT_LABELS) as ReceivableSort[]).map((k) => <option key={k} value={k}>{RECEIVABLE_SORT_LABELS[k]}</option>)}
+            </select>
+            <select className={selectCls} aria-label="排序方向" value={dir} onChange={(e) => setDir(e.target.value as "asc" | "desc")}>
+              <option value="desc">遞減</option>
+              <option value="asc">遞增</option>
+            </select>
           </label>
           {data && (
             <span className="text-xs text-gray-400">
@@ -154,7 +189,7 @@ export default function ReceivablesView({ q }: { q: string }) {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.billingId} className="border-b align-top last:border-0">
+                  <tr key={r.billingId || `project:${r.projectId}`} className="border-b align-top last:border-0">
                     <td className="min-w-[12rem] py-1.5 pr-2">
                       <div className="flex flex-wrap items-baseline gap-x-1.5">
                         <Link href={`/admin/projects/${r.projectId}`} className="font-mono text-xs hover:underline" style={{ color: "var(--brand)" }}>
@@ -170,12 +205,16 @@ export default function ReceivablesView({ q }: { q: string }) {
                       {r.clientName && <div className="text-xs text-gray-500">{r.clientName}</div>}
                     </td>
                     <td className="whitespace-nowrap py-1.5 pr-2">
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${RECEIVABLE_STATE_BADGE_CLASS[r.state]}`}>
-                        {RECEIVABLE_STATE_LABELS[r.state]}
-                      </span>
+                      {r.noBillings ? (
+                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600" title="這案還沒建付款階段，金額是整案未稅合約額；請到專案頁建付款階段">尚未建期款</span>
+                      ) : (
+                        <span className="flex flex-col items-start gap-1">
+                          {receivableBadges(r).map((b) => <span key={b.key} className={`rounded-full px-2 py-0.5 text-xs ${b.className}`}>{b.label}</span>)}
+                        </span>
+                      )}
                     </td>
                     <td className="py-1.5 pr-2 text-gray-600">
-                      {r.installmentNo}
+                      {r.noBillings ? "—" : r.installmentNo}
                       {r.kind === "guild_advance" && <span className="ml-1 inline-block whitespace-nowrap rounded bg-purple-50 px-1 text-[10px] text-purple-700">{BILLING_KIND_LABELS.guild_advance}</span>}
                     </td>
                     {showMilestone && <td className="min-w-[4.5rem] py-1.5 pr-2 text-gray-600">{r.milestone ?? ""}</td>}

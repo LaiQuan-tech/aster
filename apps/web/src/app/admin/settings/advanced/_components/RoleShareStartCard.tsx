@@ -30,6 +30,9 @@ export function RoleShareStartCard() {
   if (loadError) return <InlineError>新專案起始值載入失敗：{loadError}</InlineError>;
   if (!loaded) return <Skeleton className="h-32" />;
 
+  // I-1：各角色趴數只有老闆與算獎金的人看得到。
+  if (loaded.canSeeSharePct === false) return <p className="text-sm text-gray-500">各角色分潤趴數僅老闆與算獎金的人可見。</p>;
+
   return (
     <RoleSharePctCard
       idPrefix="role-share-start"

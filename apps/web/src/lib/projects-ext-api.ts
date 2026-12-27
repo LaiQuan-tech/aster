@@ -841,6 +841,7 @@ export function humanizeSubcontractError(err: unknown, fallback: string): string
   if (bind) return bind
   const similar = similarNameErrorText(err)
   if (similar) return similar
+  if (msg.includes("payment_requires_disbursement")) return "放款日不能在專案頁直接填寫。請先做驗收確認，再開放款單送簽核；放款後會自動帶回放款日與實付金額。"
   if (msg.includes("rebind_reason_required") && typeof server === "string" && server.trim()) return server
   // 2026-11-17 S2 擴大：權限與併發錯誤優先顯示後端說明（含「前面 N 筆已儲存」等細節）。
   if (
@@ -1211,10 +1212,14 @@ export function humanizeProjectDeleteError(err: unknown): { message: string; blo
   return { message: "刪除失敗，請稍後再試", blockers }
 }
 
-/** 分潤改版 #6：只有老闆可以改分潤的兩個錯誤碼。 */
+/** I-2：已有入帳且設過分潤的案，不能直接改分潤（後端 409 share_change_requires_new_stage）。 */
+export const SHARE_LOCKED_HINT = "本案已有入帳，直接加人或改分潤會追溯到之前的入帳。請到「變更歷程」複製新階段，在新階段設定新的分潤；本階段已入帳的部分照原分潤結算。"
+
+/** 分潤改版 #6：只有老闆可以改分潤的錯誤碼（I-2 加「須複製新階段」）。 */
 export function humanizeBonusEditError(msg: string): string {
   if (msg.includes("boss_not_configured")) return "尚未指定老闆。分潤比例僅老闆可修改，請先到「公司設定 → 簽核」指定老闆。"
   if (msg.includes("bonus_edit_boss_only")) return "分潤比例僅老闆可修改。"
+  if (msg.includes("share_change_requires_new_stage")) return SHARE_LOCKED_HINT
   if (msg.includes("reason_required")) return "本案已有核准或發放過的獎金紀錄，請填寫變更原因。"
   if (msg.includes("bonus_rate_required")) return "此專案原為指定金額，請先填寫獎金比例再儲存。"
   if (msg.includes("share_mode_fixed_amount_retired")) return "「指定金額」分潤模式已停用，請改用獎金比例 × 各成員％。"
@@ -1312,6 +1317,49 @@ export const RECEIVABLE_STATE_BADGE_CLASS: Record<ReceivableState, string> = {
   received: "bg-green-50 text-green-700",
 }
 
+/** I-5：請款走到哪一步（不看逾期）。逾期另外標，兩件事分開顯示。 */
+export type ReceivableStage = Exclude<ReceivableState, "overdue">
+
+type ReceivableBadgeInput = {
+  state: ReceivableState
+  stage?: ReceivableStage
+  billedOn?: string | null
+  invoicedOn?: string | null
+  invoiceNo?: string | null
+  overdueDays?: number | null
+}
+
+/** API 有回 stage 就用；舊版 API 或前端自算時由開票／請款日推（有發票號碼也算已開票，同後端 receivableStage）。 */
+export function receivableStageOf(r: ReceivableBadgeInput): ReceivableStage {
+  if (r.stage) return r.stage
+  if (r.state !== "overdue" && r.state !== "unbilled" && r.state !== "billed") return r.state
+  if (r.invoicedOn || r.invoiceNo) return "invoiced"
+  return r.billedOn ? "billed" : "unbilled"
+}
+
+/** 狀態標籤：第一個是請款進度（例如「已開票未入帳」），逾期再多一個紅色「逾期 N 天」。 */
+export function receivableBadges(r: ReceivableBadgeInput): Array<{ key: ReceivableState; label: string; className: string }> {
+  const stage = receivableStageOf(r)
+  const out: Array<{ key: ReceivableState; label: string; className: string }> = [
+    { key: stage, label: RECEIVABLE_STATE_LABELS[stage], className: RECEIVABLE_STATE_BADGE_CLASS[stage] },
+  ]
+  if (r.state === "overdue") {
+    out.push({ key: "overdue", label: r.overdueDays ? `逾期 ${r.overdueDays} 天` : "逾期", className: RECEIVABLE_STATE_BADGE_CLASS.overdue })
+  }
+  return out
+}
+
+/** I-6：催款清單排序。 */
+export type ReceivableSort = "unreceived_pct" | "time" | "name" | "date"
+export const RECEIVABLE_SORT_LABELS: Record<ReceivableSort, string> = {
+  time: "拖欠時間",
+  unreceived_pct: "未收比例",
+  name: "專案名稱",
+  date: "開案日期",
+}
+/** 選了排序欄位先用的方向（與後端 DEFAULT_RECEIVABLE_DIR 相同）。 */
+export const RECEIVABLE_SORT_DEFAULT_DIR: Record<ReceivableSort, "asc" | "desc"> = { unreceived_pct: "desc", time: "desc", name: "asc", date: "desc" }
+
 export interface ReceivableRow {
   projectId: string
   code: string | null
@@ -1336,11 +1384,19 @@ export interface ReceivableRow {
   overdueDays: number | null
   /** B5：後端已依租戶的逾期基準算好。 */
   state: ReceivableState
+  /** I-5：請款進度（不看逾期）；舊版 API 沒回＝缺席，用 receivableStageOf 推。 */
+  stage?: ReceivableStage
   /** 該筆所屬專案整體的未收比例，用於解讀為何排序在前面。 */
   projectUnreceivedPct: number | null
   projectCode: string | null
   /** 該案已封存但仍有未收（C2 複製封存原案後，未收期別照追）；列上打灰標。 */
   archived?: boolean
+  /** 歸屬年度。 */
+  fiscalYear?: number | null
+  /** 開案日期（沒填退回建立日）。 */
+  projectOpenedOn?: string | null
+  /** 還沒建付款階段的案（只有 includeNoBillings 才會有）：billingId 是空字串、整案一列。 */
+  noBillings?: boolean
 }
 
 export interface ReceivablesResponse {
@@ -1354,13 +1410,23 @@ export interface ReceivablesResponse {
   scope: "all" | "mine"
   receivables: ReceivableRow[]
   summary: { count: number; unreceivedTotal: number; overdueCount: number }
+  /** I-6：可選的歸屬年度（新到舊，不受年度篩選影響）。 */
+  years?: number[]
 }
 
-export function getReceivables(status: "open" | "all" = "open", state: ReceivableState | "all" = "all", companyId?: string | null) {
+export function getReceivables(status: "open" | "all" = "open", state: ReceivableState | "all" = "all", companyId?: string | null, opts: { sort?: ReceivableSort; dir?: "asc" | "desc"; year?: number | null; includeNoBillings?: boolean } = {}) {
   const q = new URLSearchParams({ status })
   if (state !== "all") q.set("state", state)
   if (companyId) q.set("companyId", companyId)
-  return apiFetch<ReceivablesResponse>(`/projects/receivables?${q.toString()}`)
+  if (opts.sort) q.set("sort", opts.sort)
+  if (opts.dir) q.set("dir", opts.dir)
+  if (opts.year) q.set("year", String(opts.year))
+  if (opts.includeNoBillings) q.set("includeNoBillings", "1")
+  // 沒建付款階段的案 billingId 是 null → 轉空字串，畫面只拿它當 key（見 noBillings）。
+  return apiFetch<ReceivablesResponse>(`/projects/receivables?${q.toString()}`).then((res) => ({
+    ...res,
+    receivables: (res.receivables ?? []).map((r) => (r.billingId === null ? { ...r, billingId: "" } : r)),
+  }))
 }
 
 /**

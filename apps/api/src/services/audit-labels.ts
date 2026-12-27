@@ -6,6 +6,9 @@
  * （fallback 顯示原始 table_name／欄位名）。
  */
 
+/** project_share_adjustments.field 之中，值是趴數的項目（member_add／member_remove 的值也是該員的趴數）。 */
+export const SHARE_PCT_ADJUSTMENT_FIELDS: ReadonlySet<string> = new Set(["pct", "member_add", "member_remove", "member_added", "member_removed"])
+
 export type AuditAction = "INSERT" | "UPDATE" | "DELETE"
 
 export interface AuditDiffEntry {
@@ -53,6 +56,10 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   project_billings: "專案請款",
   project_documents: "專案文件",
   project_notes: "專案筆記本",
+  project_tasks: "專案任務",
+  project_task_comments: "專案任務留言",
+  project_templates: "專案範本",
+  project_client_links: "專案客戶分享連結",
   project_backup_records: "專案備份紀錄",
   project_subcontracts: "外包合約",
   project_subcontract_payments: "外包付款",
@@ -445,6 +452,36 @@ export function computeAuditDiff(action: string, oldRow: unknown, newRow: unknow
         ? { field: k, label: fieldLabel(k), before: null, after: maskAuditValue(k, v) }
         : { field: k, label: fieldLabel(k), before: maskAuditValue(k, v), after: null },
     )
+}
+
+/** 獎金趴數欄位（I-1，2026-12-27）：只有老闆＋算獎金的人看得到，其他 HR 在稽核頁只看得到「有改」。 */
+const SHARE_PCT_KEYS = new Set([
+  "share_pct",
+  "share_pct_by_role",
+  "default_share_pct_by_role",
+  "sharePct",
+  "sharePctByRole",
+  "defaultSharePctByRole",
+  "unallocatedPct",
+])
+export const SHARE_PCT_HIDDEN = "（獎金趴數僅老闆與算獎金的人可見）"
+
+function hideShareValue(field: string, v: unknown): unknown {
+  if (isEmpty(v)) return v
+  if (SHARE_PCT_KEYS.has(field)) return SHARE_PCT_HIDDEN
+  if (Array.isArray(v)) return v.map((item) => hideShareValue("", item))
+  if (typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, hideShareValue(k, x)]))
+  return v
+}
+
+/** 稽核 diff 給看不到趴數的人：趴數換成說明文字（欄位仍列出，看得出有改）；分潤調整表的新舊值依 field 判斷。 */
+export function hideSharePctInDiff(table: string, diff: AuditDiffEntry[], oldRow: unknown, newRow: unknown): AuditDiffEntry[] {
+  const adjusted = String((asRow(newRow) ?? asRow(oldRow))?.field ?? "")
+  const valueIsPct = table === "project_share_adjustments" && SHARE_PCT_ADJUSTMENT_FIELDS.has(adjusted)
+  return diff.map((d) => {
+    const key = valueIsPct && (d.field === "old_value" || d.field === "new_value") ? "share_pct" : d.field
+    return { ...d, before: hideShareValue(key, d.before), after: hideShareValue(key, d.after) }
+  })
 }
 
 /** 給列表用的「這筆是誰」：姓名／標題／單號／代碼擇一。 */

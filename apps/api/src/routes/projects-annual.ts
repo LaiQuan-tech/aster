@@ -7,7 +7,7 @@ import { todayKey } from "../lib/tz.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { financeProjectIds } from "../services/project-scope.js"
-import { parseYearParam, overdueDays, receivableState, compareReceivables, type OverdueBasis } from "../services/project-money.js"
+import { parseYearParam, overdueDays, receivableState, receivableStage, receivableComparator, RECEIVABLE_SORTS, DEFAULT_RECEIVABLE_DIR, type OverdueBasis, type ReceivableSort } from "../services/project-money.js"
 import { buildAnnualTable, buildReceivables, loadP3Settings } from "../services/project-application-store.js"
 import { annualFilename, annualWorkbookBuffer } from "../lib/xlsx/projects-annual.js"
 import { companyProjectIds, readCompanyScope } from "../services/company-scope.js"
@@ -25,6 +25,7 @@ export const projectsAnnualRouter = Router()
 /**
  * 老闆的 Excel「年度專案申請單總表」：一列一案（含舊的預先取號空列，若有），
  * 依建立月份分區塊小計，最後年度總計。HR 才能看——整年的金額都在上面。
+ * 封存的結案／解約案預設就計入（I-4，不然年度總額少算）；被新階段取代的舊階段只計已請款，新舊相加＝原合約。
  * year 省略時取租戶當地的今年；< 1911 視為民國年。
  *
  * `view=totals`（選填，2026-09-30 效能；後台首頁「本年合約總額」卡片用）：只回
@@ -130,7 +131,10 @@ async function defaultCompanyName(tenantId: string): Promise<string> {
  * 逾期天數改用租戶設定的起算基準（`tenants.features.receivable.overdueBasis`，
  * 'billed'｜'invoiced'，沒設就 'billed'）重算——預設從請款日起算，已請款未開票
  * 的錢也算得出逾期，這是本批要修的問題（舊行為只從開票日算，未開票者永遠不逾期）。
- * `?state=` 可再篩一段狀態；`all`（預設）＝不篩。
+ * `?state=` 可再篩一段狀態；`all`（預設）＝不篩。I-5（2026-12-27）：每列另回 `stage`（請款走到哪一步，不看逾期），
+ * 篩 unbilled／billed／invoiced／received 依 stage——「已開票未入帳」含已逾期的，不會漏；篩 overdue＝所有逾期。
+ * I-6：`?sort=unreceived_pct|time|name|date&dir=asc|desc`（省略＝未收比例高到低）；`?year=115|2026` 只看該歸屬年度
+ * （回應 `years`＝可選年度，不受 year 影響）；`?includeNoBillings=1` 連還沒建付款階段的案也列（billingId=null）。
  * `?companyId=`（後台公司切換）：再縮到那家公司承接的專案，看得到的範圍只會變小。
  */
 projectsAnnualRouter.get(
@@ -154,6 +158,22 @@ projectsAnnualRouter.get(
       res.status(400).json({ error: "invalid_state" })
       return
     }
+    const sort = (req.query.sort === undefined ? "unreceived_pct" : req.query.sort) as ReceivableSort
+    if (!RECEIVABLE_SORTS.includes(sort)) {
+      res.status(400).json({ error: "invalid_sort" })
+      return
+    }
+    if (req.query.dir !== undefined && req.query.dir !== "asc" && req.query.dir !== "desc") {
+      res.status(400).json({ error: "invalid_dir" })
+      return
+    }
+    const dir = (req.query.dir as "asc" | "desc" | undefined) ?? DEFAULT_RECEIVABLE_DIR[sort]
+    const year = req.query.year === undefined ? undefined : parseYearParam(req.query.year)
+    if (year === null) {
+      res.status(400).json({ error: "invalid_year" })
+      return
+    }
+    const includeNoBillings = req.query.includeNoBillings === "1"
     try {
       const self = await resolveSelf(tenantId, userId)
       if (!self) {
@@ -174,7 +194,7 @@ projectsAnnualRouter.get(
       const today = todayKey(tz)
       const ofCompany = company.scope ? await companyProjectIds(tenantId, company.scope) : null
       const projectIds = !ofCompany ? visibleIds : visibleIds === null ? ofCompany : new Set([...visibleIds].filter((id) => ofCompany.has(id)))
-      const built = await buildReceivables(tenantId, { projectIds, status, today, settings })
+      const built = await buildReceivables(tenantId, { projectIds, status, today, settings, includeNoBillings })
       let rows = built.map((r) => {
         // unreceived 一併傳入：部分入帳（有入帳日但未收足）的期別仍要算逾期、
         // 狀態不是 received（B 批次問題 2；判讀規則見 project-money.isFullyReceived）。
@@ -189,18 +209,26 @@ projectsAnnualRouter.get(
             overdueDays: od,
             unreceived: r.unreceived,
           }),
+          stage: receivableStage(r),
         }
       })
+      const years = [...new Set(rows.map((r) => r.fiscalYear).filter((y): y is number => y !== null))].sort((a, b) => b - a)
+      if (year !== undefined) rows = rows.filter((r) => r.fiscalYear === year)
       // buildReceivables 內部已經排序過，但用的是舊基準（永遠 invoiced-only）算出的
       // overdueDays；上面這段改寫了 overdueDays 之後排序可能已經不對，basis='billed'
       // 時尤其明顯，必須用新值重排一次，否則清單順序跟畫面上顯示的逾期天數對不起來。
-      rows.sort(compareReceivables)
-      if (state !== "all") rows = rows.filter((r) => r.state === state)
+      rows.sort(receivableComparator(sort, dir))
+      if (state === "overdue") rows = rows.filter((r) => r.state === "overdue")
+      else if (state !== "all") rows = rows.filter((r) => r.stage === state)
       const unreceivedTotal = rows.reduce((s, r) => s + (r.unreceived ?? 0), 0)
       res.status(200).json({
         today,
         status,
         state,
+        sort,
+        dir,
+        year: year ?? null,
+        years,
         basis,
         scope: visibleIds === null ? "all" : "mine",
         receivables: rows,
@@ -208,6 +236,7 @@ projectsAnnualRouter.get(
           count: rows.length,
           unreceivedTotal,
           overdueCount: rows.filter((r) => (r.overdueDays ?? 0) > 0).length,
+          invoicedUnpaidCount: rows.filter((r) => r.stage === "invoiced").length,
         },
       })
     } catch (err) {

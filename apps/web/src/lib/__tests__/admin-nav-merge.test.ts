@@ -256,6 +256,8 @@ it("HR／平台管理員：合併前的每一頁都還在，也沒有多（新�
     "/admin/approvals?status=all", // 簽核紀錄子分頁（原簽核頁，href 帶檢視參數）
     "/admin/punch-records?view=late", // 遲到說明子分頁（原打卡紀錄檢視）
     "/admin/projects/board", // 專案看板（2026-12-27 新增）
-  ].filter((href) => href !== "/admin/approvals");
+    "/admin/departments?view=org", // 組織圖子分頁
+    "/admin/permissions", // 權限設定
+  ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch"); // 法規更新併入法規追蹤
   expect([...now].sort()).toEqual(expected.sort());
 });

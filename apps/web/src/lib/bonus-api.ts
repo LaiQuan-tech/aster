@@ -226,6 +226,8 @@ export interface BonusRunDetail {
    * bonusPool 等欄位是 null，畫面要整欄隱藏而不是顯示「—」。舊 API 沒有＝看得到。
    */
   canSeeProfit?: boolean
+  /** I-1：看得到獎金趴數（老闆＋算獎金的人）。false 時 sharePct／unallocatedPct 是 null，畫面整欄隱藏。舊 API 沒有＝看得到。 */
+  canSeeSharePct?: boolean
   /**
    * 本批獎金寫進哪個月薪資（2026-12-27 季獎金入薪資）：發放回應帶 period，
    * 已發放批次明細帶 periods；null／省略＝還沒發放或連動上線前的舊批次。
@@ -245,6 +247,8 @@ export interface BonusRunPreview {
   snapshot: BonusRunSnapshot
   /** 同 BonusRunDetail.canSeeProfit。 */
   canSeeProfit?: boolean
+  /** I-1：看得到獎金趴數（老闆＋算獎金的人）。false 時 sharePct／unallocatedPct 是 null，畫面整欄隱藏。舊 API 沒有＝看得到。 */
+  canSeeSharePct?: boolean
 }
 
 export interface BonusSummaryQuarter {
@@ -387,7 +391,7 @@ export function exportBonusRunXlsx(run: Pick<BonusRun, "id" | "label">) {
 }
 
 export function getMyBonusHistory() {
-  return apiFetch<{ rows: MyBonusHistoryRow[]; total: number }>("/my/bonus-history")
+  return apiFetch<{ rows: MyBonusHistoryRow[]; total: number; canSeeSharePct?: boolean }>("/my/bonus-history")
 }
 
 /* -------------------------------------------------------------------- 顯示 -- */

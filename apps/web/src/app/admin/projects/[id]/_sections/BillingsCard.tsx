@@ -23,8 +23,7 @@ import {
   RECEIVED_AMOUNT_HINT,
   RECEIVED_AMOUNT_LABEL,
   receivedAmountPlaceholder,
-  RECEIVABLE_STATE_LABELS,
-  RECEIVABLE_STATE_BADGE_CLASS,
+  receivableBadges,
   type BillingScheduleExt,
   type InstallmentInputExt,
   type ProjectMoney,
@@ -363,11 +362,9 @@ export function BillingsCard({
                       )}
                     </td>
                     <td className="py-2 pr-2">
-                      <span
-                        className={`mb-1 inline-block rounded-full px-1.5 py-0.5 text-[10px] ${RECEIVABLE_STATE_BADGE_CLASS[rowState]}`}
-                      >
-                        {RECEIVABLE_STATE_LABELS[rowState]}
-                      </span>
+                      {receivableBadges({ state: rowState, billedOn: saved?.billedOn, invoicedOn: saved?.invoicedOn, invoiceNo: saved?.invoiceNo }).map((b) => (
+                        <span key={b.key} className={`mb-1 mr-1 inline-block rounded-full px-1.5 py-0.5 text-[10px] ${b.className}`}>{b.label}</span>
+                      ))}
                       <br />
                       {projectLocked ? (
                         <span className="text-xs text-gray-500">{billed ? `已請款 ${saved?.billedOn}` : "未請款（已鎖定）"}</span>

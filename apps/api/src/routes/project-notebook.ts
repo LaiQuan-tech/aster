@@ -3,6 +3,7 @@ import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { resolveSelf, isHrRole } from "../middleware/scope.js"
+import { loadGroupFinancialsAccess, loadSharePctAccess } from "../services/financial-visibility.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { isMissingTableError } from "../lib/schema-compat.js"
 import { resolveProjectAccess, canSeeContractDocs } from "../services/project-scope.js"
@@ -39,11 +40,15 @@ async function loadAccess(req: Request, res: Response) {
   if (!proj) return { error: { status: 404, body: { error: "not_found" } } } as const
   const access = await resolveProjectAccess(tenantId, self, proj as never)
   if (!access.finance) return { error: { status: 403, body: { error: "forbidden" } } } as const
+  const [sharePct, profit] = await Promise.all([
+    loadSharePctAccess(tenantId, self),
+    loadGroupFinancialsAccess(tenantId, self).then((a) => a.canSee),
+  ])
   const contractDocs = await canSeeContractDocs(tenantId, self, {
     id: projectId,
     lead_emp_id: (proj as { lead_emp_id: string | null }).lead_emp_id,
   })
-  return { tenantId, projectId, self, access: { finance: access.finance, bonus: access.bonus, contractDocs } } as const
+  return { tenantId, projectId, self, access: { finance: access.finance, bonus: access.bonus, contractDocs, sharePct, profit } } as const
 }
 
 projectNotebookRouter.get(

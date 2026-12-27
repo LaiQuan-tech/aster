@@ -53,6 +53,7 @@ import {
 } from "../services/billing-shares.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_SHARE_VIEW } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -279,6 +280,9 @@ describe("GET／PUT /projects/:id/billing-shares", () => {
       expect(JSON.stringify(g.body)).not.toContain("30000")
       expect((await put(token, [{ billingId: B1, shares: [] }])).status, token).toBe(403)
     }
+    // 授權 HR＝權限總覽開了專案分潤檢視＋可看集團財務；只開前者（T.hr）仍看不到（無 profit）。
+    fake.db.tenants[0]!.features = { ...fake.db.tenants[0]!.features, ...HR_SHARE_VIEW }
+    expect((await as(T.hr).get(url())).status).toBe(403)
     const g = await as(T.grantedHr).get(url())
     expect(g.status).toBe(200)
     expect(g.body.canEdit).toBe(false)

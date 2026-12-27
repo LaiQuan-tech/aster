@@ -25,6 +25,10 @@ export interface BoardCard {
   leadName: string | null;
   status: string;
   columnId: string | null;
+  /** I-6：排序與年度篩選用；舊版 API 沒回＝缺席。 */
+  createdAt?: string | null;
+  openedOn?: string | null;
+  fiscalYear?: number | null;
   startsOn: string | null;
   endsOn: string | null;
   overdue: boolean;
@@ -103,9 +107,39 @@ export interface BoardGroup {
   cards: BoardCard[];
 }
 
+/** 欄內排序（I-6）。due＝後端預設（預定結束日近的先）。 */
+export type BoardSort = "due" | "created" | "opened" | "name";
+export const BOARD_SORT_LABELS: Record<BoardSort, string> = {
+  due: "預定結束日",
+  created: "建立時間",
+  opened: "開案日期",
+  name: "專案名稱",
+};
+export const BOARD_SORT_DEFAULT_DIR: Record<BoardSort, "asc" | "desc"> = { due: "asc", created: "desc", opened: "desc", name: "asc" };
+
+/** 排序卡片（回新陣列）；沒有值的不管升降冪都排最後，同值維持後端順序。 */
+export function sortBoardCards(cards: BoardCard[], sort: BoardSort, dir: "asc" | "desc"): BoardCard[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const valueOf = (c: BoardCard) =>
+    (sort === "due" ? c.endsOn : sort === "created" ? c.createdAt : sort === "opened" ? c.openedOn : c.name) || null;
+  return [...cards].sort((a, b) => {
+    const x = valueOf(a);
+    const y = valueOf(b);
+    if (x === y) return 0;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    return (sort === "name" ? x.localeCompare(y, "zh-Hant", { numeric: true }) : x < y ? -1 : 1) * sign;
+  });
+}
+
+/** 看板上有哪些歸屬年度（新到舊）。 */
+export function boardYears(cards: BoardCard[]): number[] {
+  return [...new Set(cards.map((c) => c.fiscalYear).filter((y): y is number => typeof y === "number"))].sort((a, b) => b - a);
+}
+
 /**
  * 依欄位順序分組；未分類永遠在最後、且有卡片才出現（沒卡不佔版面）。
- * 卡片順序沿用後端（到期日近的先）。
+ * 卡片順序沿用傳入的順序（預設是後端排的到期日近的先；要改先過 sortBoardCards）。
  */
 export function groupBoardCards(columns: BoardColumn[], cards: BoardCard[]): BoardGroup[] {
   const groups: BoardGroup[] = columns.map((column) => ({

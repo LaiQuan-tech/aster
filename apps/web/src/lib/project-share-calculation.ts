@@ -309,14 +309,16 @@ export function shareRevisionBodyOf(input: {
   includeRate: boolean
   reason: string
   convertToPool: boolean
-}): { bonusRatePct?: number | null; members: Array<{ memberId?: string; employeeId: string; roleInProject: ProjectMemberRole; sharePct: number }>; reason: string; shareMode?: "pool_pct" } {
+  /** false＝看不到趴數（I-1）：不送 sharePct，後端沿用目前趴數、新成員 0。省略＝送。 */
+  includePct?: boolean
+}): { bonusRatePct?: number | null; members: Array<{ memberId?: string; employeeId: string; roleInProject: ProjectMemberRole; sharePct?: number }>; reason: string; shareMode?: "pool_pct" } {
   return {
     ...(input.includeRate ? { bonusRatePct: input.bonusRatePct } : {}),
     members: input.rows.map((r) => ({
       ...(r.memberId ? { memberId: r.memberId } : {}),
       employeeId: r.employeeId,
       roleInProject: r.roleInProject,
-      sharePct: r.sharePct,
+      ...(input.includePct === false ? {} : { sharePct: r.sharePct }),
     })),
     reason: input.reason.trim(),
     ...(input.convertToPool ? { shareMode: "pool_pct" as const } : {}),

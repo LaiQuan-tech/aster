@@ -11,6 +11,7 @@ import { projectsRouter } from "../routes/projects.js"
 import { subcontractsRouter } from "../routes/subcontracts.js"
 import { checkProjectCompany, type CompanyLite } from "../services/project-company.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 /**
  * 停用的公司不能被「新選或改選」成：專案承接公司、放款的付款公司／收據抬頭、下包期款的付款公司／收據抬頭
@@ -51,6 +52,7 @@ function company(over: Row): Row {
 
 beforeEach(() => {
   fake.reset()
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE } }]
   fake.db.employees = [{ id: HR_EMP_ID, tenant_id: TENANT_ID, user_id: HR_TOKEN, role: "hr_admin", dept_id: null }]
   fake.db.companies = [
     company({ id: C_DEFAULT, name: "測試設計顧問公司", is_default: true }),

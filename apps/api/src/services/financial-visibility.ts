@@ -2,6 +2,8 @@ import { loadCallerRow, type SelfEmployee } from "../middleware/scope.js"
 import { loadEmployeeFeatures, type EmployeeFeatures } from "./employee-features.js"
 import { loadProjectBossEmpId } from "./project-scope.js"
 import { isBossOrPlatformAdmin, isPlatformAdminRole } from "../lib/boss.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
+import { canPermission } from "@hr/rules"
 
 /**
  * 集團財務可見性（業主 2026-10-26：老闆與一般 HR 分開）。
@@ -63,6 +65,23 @@ export async function loadGroupFinancialsAccess(
   if (self.role !== "hr_admin") return { canSee: false, canGrant: false, bossEmpId: boss }
   const features = await loadEmployeeFeatures(tenantId, self.id)
   return { canSee: canSeeGroupFinancials(self, boss, features), canGrant: false, bossEmpId: boss }
+}
+
+/* ── 獎金趴數（I-1，2026-12-27：只有老闆＋算獎金的人看得到） ─────────────── */
+
+/**
+ * 「獎金趴數」＝成員分潤 %、本案／租戶的各角色預設 %、尚未分配 %、趴數的異動紀錄。看得到的人（最窄的合理定義）：
+ *   • 老闆、platform_admin
+ *   • 算獎金的人＝被老闆授權「可看集團財務」的 hr_admin（本來就看得到獎金分潤總表），
+ *     或權限總覽把 HR 的「專案分潤比例與獎金池」調到「可看」以上（預設是不可看）
+ * 經理、主辦、部門主管、會計、一般 HR、專案成員（**含自己的趴數**）一律看不到；自己的獎金金額照舊看得到。
+ * 判斷在後端：看不到的人 API 回應裡沒有趴數（鍵不存在或 null），畫面只是跟著不畫。
+ */
+export async function loadSharePctAccess(tenantId: string, self: Caller, bossEmpId?: string | null): Promise<boolean> {
+  if ((await loadGroupFinancialsAccess(tenantId, self, bossEmpId)).canSee) return true
+  if (self.role !== "hr_admin") return false
+  const { data } = await readTenantFeatures(tenantId)
+  return canPermission(data?.features, self.role, "projects.profitShare", "view")
 }
 
 /* ── 集團總覽（2026-10-27：只有在職的平台管理員） ───────────────────────── */

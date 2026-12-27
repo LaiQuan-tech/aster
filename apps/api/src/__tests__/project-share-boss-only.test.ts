@@ -33,6 +33,7 @@ vi.mock("../services/project-bonus-recompute.js", () => ({
 import { projectsRouter, shareRevisionChangesShares } from "../routes/projects.js"
 import { bonusEditAccessOf } from "../services/project-scope.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_SHARE_VIEW } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -75,7 +76,7 @@ const T = {
 }
 
 function setBoss(id: string | null) {
-  fake.db.tenants = [{ id: TENANT_ID, features: id ? { approval: { fallbackApproverEmpId: id } } : {} }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_SHARE_VIEW, ...(id ? { approval: { fallbackApproverEmpId: id } } : {}) } }]
 }
 
 function projectRow(over: Row): Row {
@@ -224,16 +225,17 @@ describe("PUT /projects/:id/share-revision — 只有老闆可以改比例", () 
     expect(res.status).toBe(403)
   })
 
-  it("經理只維護名單、不送 bonusRatePct（他看不到比例）→ 200，沿用目前比例", async () => {
+  it("經理只維護名單、不送 bonusRatePct 與 sharePct（他看不到比例與趴數）→ 200，沿用目前值", async () => {
     const res = await as(T.manager, request(app).put(`/projects/${PROJECT}/share-revision`)).send({
       reason: "換角色", members: [
-        { memberId: M1, employeeId: E.manager, roleInProject: "manager", sharePct: 30 },
-        { memberId: M2, employeeId: E.member, roleInProject: "support", sharePct: 20 },
+        { memberId: M1, employeeId: E.manager, roleInProject: "manager" },
+        { memberId: M2, employeeId: E.member, roleInProject: "support" },
       ],
     })
     expect(res.status).toBe(200)
     const call = fake.rpcCalls.find((c) => c.name === "apply_project_share_revision")
     expect(call?.args.p_bonus_rate_pct).toBe(10)
+    expect((call?.args.p_members as Row[]).map((m) => Number(m.share_pct ?? m.sharePct))).toEqual([30, 20])
     // 回應不可帶回目前比例（經理看不到毛利，比例＋自己的應得可反推毛利）
     expect(res.body.bonusRatePct).toBeNull()
   })
@@ -427,11 +429,11 @@ describe("獎金比例與異動史：只有老闆／platform_admin／授權 HR �
     }
   })
 
-  it("GET /projects/:id/adjustments（經理）：沒有比例／獎金池異動與別人的金額異動，自己的金額異動與趴數異動保留", async () => {
+  it("GET /projects/:id/adjustments（經理）：沒有比例／獎金池異動與別人的金額異動，自己的金額異動保留；趴數異動也不給（I-1）", async () => {
     const res = await as(T.manager, request(app).get(`/projects/${PROJECT}/adjustments`))
     expect(res.status).toBe(200)
     const ids = (res.body.adjustments as Row[]).map((a) => a.id).sort()
-    expect(ids).toEqual(["a4", "a5", "a6"])
+    expect(ids).toEqual(["a4", "a6"])
   })
 
   it("GET /projects/:id/adjustments（未授權 HR）：濾掉比例／獎金池異動；每人金額異動保留（發放流程要用）", async () => {
@@ -532,14 +534,15 @@ describe("#1 金額走估算服務", () => {
     ["經理（成員角色 manager）", T.manager],
     ["專案負責人（lead_emp_id）", T.lead],
     ["部門主管", T.deptManager],
-  ])("GET /projects/:id/members（%s）：別人只看得到角色與趴數；沒有毛利／獎金池／獎金比例", async (_label, token) => {
+  ])("GET /projects/:id/members（%s）：別人只看得到角色；沒有趴數／毛利／獎金池／獎金比例", async (_label, token) => {
     const res = await as(token, request(app).get(`/projects/${PROJECT}/members`))
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ canSeeBonus: true, canSeeProfit: false, bonusPool: null, bonusEstimate: null, bonusRatePct: null })
     const self = fake.db.employees.find((e: Row) => e.user_id === token)!.id as string
+    expect(res.body.canSeeSharePct).toBe(false)
     for (const m of res.body.members as Row[]) {
+      expect(m).not.toHaveProperty("sharePct")
       if (m.employeeId === self) continue
-      expect(m).toHaveProperty("sharePct")
       expect(m).toHaveProperty("roleInProject")
       for (const k of ["computedAmount", "estimatedAmount", "paidAmount", "pendingAmount", "shareAmount"]) expect(m).not.toHaveProperty(k)
     }
@@ -548,9 +551,10 @@ describe("#1 金額走估算服務", () => {
   it("GET /projects/:id/members（經理本人）：自己那列有預估應得／已發／待發", async () => {
     const res = await as(T.manager, request(app).get(`/projects/${PROJECT}/members`))
     const mine = (res.body.members as Row[]).find((m) => m.employeeId === E.manager)
-    expect(mine).toMatchObject({ sharePct: 30, estimatedAmount: 24000, paidAmount: 10000, pendingAmount: 14000 })
+    expect(mine).not.toHaveProperty("sharePct")
+    expect(mine).toMatchObject({ estimatedAmount: 24000, paidAmount: 10000, pendingAmount: 14000 })
     const other = (res.body.members as Row[]).find((m) => m.employeeId === E.member)
-    expect(other).toEqual(expect.objectContaining({ sharePct: 20 }))
+    expect(other).not.toHaveProperty("sharePct")
     expect(other).not.toHaveProperty("estimatedAmount")
   })
 
@@ -580,10 +584,12 @@ describe("#1 金額走估算服務", () => {
     // 一般成員看不到毛利（只有老闆與 HR），其餘自己的數字都在。
     expect(byProject[PROJECT]).toMatchObject({
       computedAmount: 16000, estimatedAmount: 16000, paidAmount: 20000, pendingAmount: 0,
-      grossProfit: null, basis: "gross_profit", legacy: false, sharePct: 20, roleInProject: "member",
+      grossProfit: null, basis: "gross_profit", legacy: false, roleInProject: "member",
     })
     expect(byProject[LEGACY_PROJECT]).toMatchObject({ estimatedAmount: 2500, legacy: true, basis: "legacy_pool", grossProfit: null })
+    expect(res.body.canSeeSharePct).toBe(false)
     for (const share of res.body.shares as Row[]) {
+      expect(share).not.toHaveProperty("sharePct")
       expect(share).not.toHaveProperty("revenue")
       expect(share).not.toHaveProperty("cost")
       expect(share).not.toHaveProperty("pool")

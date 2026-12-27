@@ -10,7 +10,11 @@ export const projectShareRevisionSchema = z.object({
     memberId: z.string().uuid().optional(),
     employeeId: z.string().uuid(),
     roleInProject: z.enum(PROJECT_SHARE_ROLES),
-    sharePct: z.number().min(0).max(100).nullable(),
+    /**
+     * I-1：看不到趴數的人（經理／主辦／一般 HR 只維護名單）不送這個鍵，由 fillMissingSharePct 補：
+     * 既有成員沿用目前趴數，新成員 0。
+     */
+    sharePct: z.number().min(0).max(100).nullable().optional(),
   })).max(500),
   /**
    * 2026-10-27 分潤簡化：省略/空白時由路由決定——本案已有核准／發放過的獎金紀錄 → 400 reason_required；
@@ -27,8 +31,23 @@ export const projectShareRevisionSchema = z.object({
 /** 尚無核准／發放紀錄時，未填變更原因自動帶入的文字（留在 project_share_adjustments.reason）。 */
 export const DEFAULT_SHARE_REVISION_REASON = "初次設定（尚無核准／發放紀錄，未填原因）"
 
-export type ProjectShareRevisionInput = Omit<z.infer<typeof projectShareRevisionSchema>, "bonusRatePct" | "shareMode"> & {
+type RevisionBody = z.infer<typeof projectShareRevisionSchema>
+export type ProjectShareRevisionInput = Omit<RevisionBody, "bonusRatePct" | "shareMode" | "members"> & {
   bonusRatePct: number | null
+  members: Array<Omit<RevisionBody["members"][number], "sharePct"> & { sharePct: number | null }>
+}
+
+/** 沒帶 sharePct 的成員：既有的沿用目前趴數，新加的 0。純函式。 */
+export function fillMissingSharePct(
+  members: RevisionBody["members"],
+  current: ReadonlyArray<{ employeeId: string; sharePct: number | null }>,
+): ProjectShareRevisionInput["members"] {
+  const byEmp = new Map(current.map((m) => [m.employeeId.toLowerCase(), m.sharePct]))
+  return members.map((m) => {
+    if (m.sharePct !== undefined) return { ...m, sharePct: m.sharePct }
+    const key = m.employeeId.toLowerCase()
+    return { ...m, sharePct: byEmp.has(key) ? (byEmp.get(key) ?? null) : 0 }
+  })
 }
 export type PreparedProjectShareRevision = Omit<ProjectShareRevisionInput, "members"> & {
   members: Array<Omit<ProjectShareRevisionInput["members"][number], "memberId"> & { memberId: string | null }>

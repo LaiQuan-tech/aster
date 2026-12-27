@@ -348,7 +348,7 @@ export function BonusRunsSection({
                 <WarningsList warnings={preview.snapshot.warnings ?? preview.totals.warnings} />
                 {/* 毛利表與獎金比例欄只給看得到集團財務的人（2026-10-26）；其他 HR 照常試算、建立、送審。 */}
                 {preview.canSeeProfit !== false && <GrossProfitTable items={preview.items} />}
-                <ItemsTable items={preview.items} label={fLabel} canSeeProfit={preview.canSeeProfit !== false} />
+                <ItemsTable items={preview.items} label={fLabel} canSeeProfit={preview.canSeeProfit !== false} canSeeSharePct={preview.canSeeSharePct !== false} />
                 {(preview.billingItems?.length ?? 0) > 0 && (
                   <div>
                     <p className="mb-1 text-sm font-semibold text-gray-800">每期款獎金（已入帳，且發獎金日落在本季或之前未發，自動列入）</p>

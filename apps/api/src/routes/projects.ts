@@ -9,6 +9,7 @@ import { invalidNameMessage } from "../lib/payee-name.js"
 import { logger } from "../lib/logger.js"
 import { withAmountOnlyReason } from "../services/billing-override.js"
 import { isReplacedLocked, rejectIfLocked } from "../services/project-lock.js"
+import { SHARE_CHANGE_LOCKED_BODY, shareChangeLocked } from "../services/project-share-lock.js"
 import {
   nextProjectCode,
   isUniqueViolation,
@@ -25,7 +26,8 @@ import {
   taipeiToday,
 } from "../services/project-status.js"
 import { isHrRole, resolveSelf } from "../middleware/scope.js"
-import { loadGroupFinancialsAccess } from "../services/financial-visibility.js"
+import { loadGroupFinancialsAccess, loadSharePctAccess } from "../services/financial-visibility.js"
+import { SHARE_PCT_ADJUSTMENT_FIELDS } from "../services/audit-labels.js"
 import {
   bonusEditAccessOf,
   loadProjectBossEmpId,
@@ -85,6 +87,7 @@ import {
   DEFAULT_SHARE_REVISION_REASON,
   ProjectShareRevisionError,
   projectShareRevisionSchema,
+  fillMissingSharePct,
   sharePctExceeds100,
 } from "../services/project-share-revision.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
@@ -828,6 +831,8 @@ export async function loadScope(
       bonusEdit: BonusEditAccess
       /** 專案毛利（毛利／入帳／成本／累計獎金池）可見性：老闆／platform_admin／授權 HR（canSeeProjectProfit）。 */
       canSeeProfit: boolean
+      /** 獎金趴數可見性（I-1）：只有老闆／platform_admin／算獎金的 HR（loadSharePctAccess）。 */
+      canSeeSharePct: boolean
     }
   | { ok: false; status: number; error: string }
 > {
@@ -850,6 +855,7 @@ export async function loadScope(
 
   const bossEmpId = await bossP
   const canSeeProfitP = early(() => canSeeProjectProfit(tenantId, self, bossEmpId))
+  const canSeeSharePctP = early(() => loadSharePctAccess(tenantId, self, bossEmpId))
   const access = await resolveProjectAccess(
     tenantId,
     self,
@@ -864,6 +870,7 @@ export async function loadScope(
     canSeeBonus: access.bonus,
     bonusEdit: bonusEditAccessOf(self, bossEmpId),
     canSeeProfit: await canSeeProfitP,
+    canSeeSharePct: await canSeeSharePctP,
   }
 }
 
@@ -1558,6 +1565,8 @@ export async function loadProjectDetail(tenantId: string, userId: string, projec
     finance: scope.canManage,
     bonus: scope.canSeeBonus,
     profit: scope.canSeeProfit,
+    // I-1（2026-12-27）：獎金趴數只給老闆＋算獎金的人；前端據此不畫趴數欄。
+    sharePct: scope.canSeeSharePct,
     editBonus: scope.bonusEdit.canEdit,
     bossConfigured: scope.bonusEdit.bossConfigured,
     // 每期款獎金分潤（2026-11-11，routes/billing-shares.ts）：看＝finance ∧ bonus ∧ profit；改＝再加分潤寫入權。
@@ -1572,6 +1581,7 @@ export async function loadProjectDetail(tenantId: string, userId: string, projec
     finance: scope.canManage,
     bonus: scope.canSeeBonus,
     profit: scope.canSeeProfit,
+    sharePct: scope.canSeeBonus && scope.canSeeSharePct,
   })
   return { ok: true as const, ...core, access }
 }
@@ -1583,7 +1593,7 @@ export async function loadProjectDetail(tenantId: string, userId: string, projec
 async function assembleProjectDetail(
   tenantId: string,
   row: ProjectRow,
-  flags: { finance: boolean; bonus: boolean; profit: boolean },
+  flags: { finance: boolean; bonus: boolean; profit: boolean; sharePct: boolean },
 ) {
   const { finance, bonus } = flags
   const settingsP = early(() => loadP3Settings(tenantId))
@@ -1594,13 +1604,13 @@ async function assembleProjectDetail(
     loadClient(tenantId, row.client_id),
     settingsP,
     loadTenantCompanies(tenantId),
-    bonus ? loadProjectSharePct(tenantId, row.id) : Promise.resolve(null),
+    flags.sharePct ? loadProjectSharePct(tenantId, row.id) : Promise.resolve(null),
     loadProjectGuildRepaymentNote(tenantId, row.id),
   ])
   const project = {
     ...serializeProject(row, { finance, bonus, profit: flags.profit, hasSignedContract: signed.has(row.id) }),
-    // 本案各角色分潤趴數（2026-10-27）：只給看得到分潤的人（canSeeBonus：老闆／HR／經理／主辦／部門主管）。
-    // 趴數本身推不出毛利，所以不限 canSeeProfit。null＝本案未設定（或看不到）。
+    // 本案各角色分潤趴數（2026-10-27）：I-1（2026-12-27）起只給老闆＋算獎金的人（loadSharePctAccess）。
+    // null＝本案未設定（或看不到）。
     sharePctByRole,
     // 申請單「審迄還款」（2026-10-28）：同付款方式，能看專案的人都看得到。欄位未套＝null。
     guildRepaymentNote,
@@ -1678,7 +1688,7 @@ export async function buildApplicationSnapshot(tenantId: string, projectId: stri
     .maybeSingle()
   if (error) throw new Error(`buildApplicationSnapshot: ${error.message}`)
   if (!data) return null
-  const detail = await assembleProjectDetail(tenantId, data as ProjectRow, { finance: true, bonus: false, profit: true })
+  const detail = await assembleProjectDetail(tenantId, data as ProjectRow, { finance: true, bonus: false, profit: true, sharePct: false })
   return applicationPayloadOf(tenantId, detail)
 }
 
@@ -1816,6 +1826,11 @@ projectsRouter.patch(
         res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
         return
       }
+      // I-2：已有入帳且設過分潤 → 不可直接改（會追溯），要複製新階段。
+      if (bonusChanged && (await shareChangeLocked(tenantId, scope.project))) {
+        res.status(409).json(SHARE_CHANGE_LOCKED_BODY)
+        return
+      }
       // 舊「指定金額」案經 PATCH 改成 pool_pct：同 PUT share-revision 的轉換規則，一定要有獎金比例，
       // 否則轉過去會變成沒有獎金池的舊制案（試算整案跳過）。PATCH 不收獎金比例，所以本案必須已經有；
       // 要同時設比例請走 PUT /projects/:id/share-revision（shareMode＋bonusRatePct 一起送）。
@@ -1832,6 +1847,12 @@ projectsRouter.patch(
       if (b.sharePctByRole !== undefined) {
         if (!(await columnsExist("projects", "share_pct_by_role"))) {
           res.status(409).json({ error: "migration_required", column: "share_pct_by_role" })
+          return
+        }
+        // I-1：看不到趴數的人不能送這欄（「有變才擋」會讓人用試的猜出趴數）。
+        if (!scope.canSeeSharePct) {
+          const denial = scope.canSeeBonus ? scope.bonusEdit.denial : null
+          res.status(denial?.status ?? 403).json({ error: denial?.error ?? "forbidden_bonus" })
           return
         }
         const next = b.sharePctByRole === null ? null : sharePctMapOf(b.sharePctByRole)
@@ -2251,11 +2272,13 @@ projectsRouter.get(
         // 別人的角色與趴數——金額（應得／已發／待發／固定金額）會讓人反推出毛利，只留給自己那列。
         // 未授權看集團財務的 HR（2026-10-26 二修）仍看得到每人金額：獎金批次本來就由 HR 試算、送審、發放，
         // 每人金額是發放流程要的數字；他只是看不到毛利／獎金池／獎金比例。
-        if (!scope.canSeeProfit && !isHrRole(scope.self.role) && m.employee_id !== scope.self.id) return { ...base, sharePct: pct }
+        // I-1（2026-12-27）：趴數只給老闆＋算獎金的人（canSeeSharePct）；其他人連自己的趴數都不回，只回自己的金額。
+        const pctPart = scope.canSeeSharePct ? { sharePct: pct } : {}
+        if (!scope.canSeeProfit && !isHrRole(scope.self.role) && m.employee_id !== scope.self.id) return { ...base, ...pctPart }
         const me = memberEstimateOf(est, m.employee_id as string)
         return {
           ...base,
-          sharePct: pct,
+          ...pctPart,
           shareAmount: amount,
           // computedAmount＝截至今天的累計應得（估算服務）；估算不可用時退回舊算法。
           computedAmount: me ? me.estimatedAmount : computeAmount(scope.project, pct, amount),
@@ -2272,6 +2295,7 @@ projectsRouter.get(
         bossConfigured: scope.bonusEdit.bossConfigured,
         shareMode: scope.project.share_mode,
         canSeeProfit: scope.canSeeProfit,
+        canSeeSharePct: scope.canSeeSharePct,
         // 獎金池＝估算服務的累計池（毛利制＝max(0,毛利)×比例；舊制＝手填獎金池；固定金額＝null）。
         // 累計池等於洩漏毛利，只給看得到毛利的人（canSeeProfit）。
         bonusPool: scope.canSeeBonus && scope.canSeeProfit ? (est ? est.pool : num(scope.project.bonus_pool)) : null,
@@ -2296,6 +2320,8 @@ projectsRouter.get(
               skipped: est.skipped,
             }
           : null,
+        // I-2：已有入帳且設過分潤 → 前端把分潤欄鎖住，提示複製新階段。
+        shareLocked: scope.canSeeBonus ? await shareChangeLocked(tenantId, scope.project) : false,
         // 2026-10-27：本案已有核准／發放過的獎金紀錄 → 改分潤要填變更原因（PUT share-revision 同規則）。
         reasonRequired: scope.canSeeBonus ? await projectHasReviewedBonus(tenantId, scope.project.id) : false,
         members,
@@ -2375,6 +2401,11 @@ projectsRouter.post(
       // 合計不可超過 100%（同整批改分潤）；加 0% 的人不擋，舊資料已超過時仍能加人。
       if ((sharePct ?? 0) > 0 && (await memberSharesExceed100(tenantId, scope.project.id, null, sharePct))) {
         res.status(400).json({ error: "share_pct_exceeds_100" })
+        return
+      }
+      // I-2：已有入帳且設過分潤 → 只能加 0% 的人；要分獎金請複製新階段。
+      if ((!isZeroish(sharePct) || !isZeroish(shareAmount)) && (await shareChangeLocked(tenantId, scope.project))) {
+        res.status(409).json(SHARE_CHANGE_LOCKED_BODY)
         return
       }
       const { data, error } = await supabaseAdmin
@@ -2462,11 +2493,20 @@ projectsRouter.patch(
 
       const b = parsed.data
       // 分潤改版 #6：角色可由 HR／負責人調整；趴數／金額**真的有變**才算改分潤，只有老闆可以。
+      // I-1：看不到趴數的人送趴數一律擋（只擋「有變」會讓人用試的猜出趴數）。
+      if (b.sharePct !== undefined && !scope.canSeeSharePct) {
+        res.status(scope.bonusEdit.denial?.status ?? 403).json({ error: scope.bonusEdit.denial?.error ?? "forbidden_bonus" })
+        return
+      }
       const shareChanged =
         (b.sharePct !== undefined && !sameShare(b.sharePct, num(current.share_pct as string | null))) ||
         (b.shareAmount !== undefined && !sameShare(b.shareAmount, num(current.share_amount as string | null)))
       if (shareChanged && scope.bonusEdit.denial) {
         res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
+        return
+      }
+      if (shareChanged && (await shareChangeLocked(tenantId, scope.project))) {
+        res.status(409).json(SHARE_CHANGE_LOCKED_BODY)
         return
       }
       // 合計不可超過 100%（同整批改分潤）；只擋「調高」：舊資料已超過時，調低或不變都放行。
@@ -2562,7 +2602,8 @@ projectsRouter.delete(
       }
       if (rejectIfLocked(res, scope.project)) return
       // 業主 2026-10-26：移除「趴數或金額 > 0」的成員＝改分潤，只有老闆；趴數 0 的成員 HR／負責人仍可移除。
-      if (scope.bonusEdit.denial) {
+      // I-2：已有入帳且設過分潤時，老闆也不能直接移除有份的人（之前入帳的那份會消失）。
+      {
         const { data: target, error: tErr } = await supabaseAdmin
           .from("project_members")
           .select("id, share_pct, share_amount")
@@ -2576,8 +2617,14 @@ projectsRouter.delete(
           return
         }
         if (!isZeroish(num(target.share_pct as string | null)) || !isZeroish(num(target.share_amount as string | null))) {
-          res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
-          return
+          if (scope.bonusEdit.denial) {
+            res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
+            return
+          }
+          if (await shareChangeLocked(tenantId, scope.project)) {
+            res.status(409).json(SHARE_CHANGE_LOCKED_BODY)
+            return
+          }
         }
       }
       const { data, error } = await supabaseAdmin
@@ -2640,8 +2687,28 @@ projectsRouter.put(
         return
       }
       // 沒帶 bonusRatePct＝沿用目前的比例（看不到比例的經理／主辦只維護名單時不送這個鍵）。
+      const { data: currentMembers, error: curErr } = await supabaseAdmin
+        .from("project_members")
+        .select("employee_id, share_pct, share_amount")
+        .eq("tenant_id", tenantId)
+        .eq("project_id", req.params.id)
+      if (curErr) throw new Error(`PUT share-revision (load members): ${curErr.message}`)
+      const current = (currentMembers ?? []).map((m) => ({
+        employeeId: m.employee_id as string,
+        sharePct: num(m.share_pct as string | null),
+        shareAmount: num(m.share_amount as string | null),
+      }))
+      // I-1：看不到趴數的人不能送既有成員的趴數（「有變才擋」會讓人用試的猜出來）；不送＝沿用。新成員只能 0。
+      if (!scope.canSeeSharePct) {
+        const known = new Set(current.map((m) => m.employeeId.toLowerCase()))
+        if (revisionBody.members.some((m) => m.sharePct !== undefined && (known.has(m.employeeId.toLowerCase()) || !isZeroish(m.sharePct)))) {
+          res.status(scope.bonusEdit.denial?.status ?? 403).json({ error: scope.bonusEdit.denial?.error ?? "forbidden_bonus" })
+          return
+        }
+      }
       const revisionInput = {
         ...revisionBody,
+        members: fillMissingSharePct(revisionBody.members, current),
         bonusRatePct: revisionBody.bonusRatePct === undefined ? num(scope.project.bonus_rate_pct) : revisionBody.bonusRatePct,
       }
       // 舊「指定金額」專案轉百分比：改的是全案的計算方式＝改分潤，只有老闆／platform_admin；
@@ -2659,26 +2726,15 @@ projectsRouter.put(
       }
       // 分潤改版 #6：只有老闆能改獎金比例與趴數。HR／負責人送來的整批版本只能是「成員名單維護」
       // ——加人（趴數 0）、移除、換角色；任何既有成員趴數或獎金比例的變動都擋下。
-      if (scope.bonusEdit.denial) {
-        const { data: currentMembers, error: curErr } = await supabaseAdmin
-          .from("project_members")
-          .select("employee_id, share_pct, share_amount")
-          .eq("tenant_id", tenantId)
-          .eq("project_id", req.params.id)
-        if (curErr) throw new Error(`PUT share-revision (load members): ${curErr.message}`)
-        const changesShare = shareRevisionChangesShares(
-          num(scope.project.bonus_rate_pct),
-          (currentMembers ?? []).map((m) => ({
-            employeeId: m.employee_id as string,
-            sharePct: num(m.share_pct as string | null),
-            shareAmount: num(m.share_amount as string | null),
-          })),
-          revisionInput,
-        )
-        if (changesShare) {
-          res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
-          return
-        }
+      const changesShare = shareRevisionChangesShares(num(scope.project.bonus_rate_pct), current, revisionInput)
+      if (changesShare && scope.bonusEdit.denial) {
+        res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
+        return
+      }
+      // I-2：已有入帳且設過分潤 → 老闆也不能直接改（會追溯到之前的入帳），要複製新階段。
+      if ((changesShare || convertToPool) && (await shareChangeLocked(tenantId, scope.project))) {
+        res.status(409).json(SHARE_CHANGE_LOCKED_BODY)
+        return
       }
       // 變更原因：本案已有核准／發放過的獎金紀錄才必填；否則可留空，自動帶入「初次設定」（RPC 要求非空）。
       if (revisionInput.reason.trim() === "") {
@@ -2792,6 +2848,8 @@ projectsRouter.get(
       // 的異動、以及別人的固定金額異動（未授權 HR 例外，金額異動保留）——這些都能反推毛利或別人的金額。自己的異動保留。
       const HIDDEN_FOR_NON_PROFIT = new Set(["bonus_rate", "pool", "bonus_cap_pct"])
       const visible = (data ?? []).filter((a) => {
+        // I-1：趴數的異動（含加入／移除成員時的趴數）只給看得到趴數的人，自己的也不回。
+        if (!scope.canSeeSharePct && SHARE_PCT_ADJUSTMENT_FIELDS.has(a.field as string)) return false
         if (scope.canSeeProfit) return true
         if (HIDDEN_FOR_NON_PROFIT.has(a.field as string)) return false
         // 金額類（固定金額／每期款分潤／本期獎金）：別人的對非 HR 隱藏（未授權 HR 例外，同既有 amount 慣例）。
@@ -2866,7 +2924,9 @@ projectsRouter.get(
         "GET /my/project-shares",
       )
       // 專案毛利只有老闆／platform_admin／授權 HR 看得到（業主 2026-10-26）；一般成員（含經理／主辦／部門主管）不回。
-      const canSeeProfit = await canSeeProjectProfit(tenantId, self, await loadProjectBossEmpId(tenantId))
+      const bossEmpId = await loadProjectBossEmpId(tenantId)
+      const canSeeProfit = await canSeeProjectProfit(tenantId, self, bossEmpId)
+      const canSeeSharePct = await loadSharePctAccess(tenantId, self, bossEmpId)
       const shares = memberRows.map((m) => {
         const est = estimates?.get(m.project_id as string)
         const mine = memberEstimateOf(est, self.id)
@@ -2897,7 +2957,8 @@ projectsRouter.get(
           status: proj?.status ?? null,
           roleInProject: m.role_in_project,
           shareMode: proj?.share_mode ?? null,
-          sharePct: pct,
+          // I-1：成員看自己的金額、不看趴數。
+          ...(canSeeSharePct ? { sharePct: pct } : {}),
           shareAmount: amount,
           // 分潤改版 #1：預估應得＝估算服務的累計應得；已發＝歷來已發放；待發＝兩者相減（下限 0）。
           computedAmount: mine ? mine.estimatedAmount : projRow ? computeAmount(projRow, pct, amount) : null,
@@ -2911,7 +2972,7 @@ projectsRouter.get(
           grossProfit: canSeeProfit && est ? est.grossProfit : null,
         }
       })
-      res.status(200).json({ shares, canSeeProfit })
+      res.status(200).json({ shares, canSeeProfit, canSeeSharePct })
     } catch (err) {
       next(err)
     }
@@ -2986,7 +3047,7 @@ type SettingsRow = {
   default_share_pct_by_role?: unknown
 }
 
-function serializeSettings(data: SettingsRow | null) {
+function serializeSettings(data: SettingsRow | null, canSeeSharePct: boolean) {
   return {
     autoArchiveEnabled: data ? data.auto_archive_enabled !== false : true,
     autoArchiveMonths: data ? Number(data.auto_archive_months) : DEFAULT_AUTO_ARCHIVE_MONTHS,
@@ -3000,7 +3061,8 @@ function serializeSettings(data: SettingsRow | null) {
       ? (data!.disciplines as unknown[]).filter((d): d is string => typeof d === "string")
       : ["電機", "空調", "消防", "汙水"],
     // 欄位未套用（或沒設定）時回 {}：前端顯示成四格空白，不是 0。
-    defaultSharePctByRole: sharePctMapOf(data?.default_share_pct_by_role),
+    // I-1：只給老闆＋算獎金的人；其他人連這個鍵都沒有。
+    ...(canSeeSharePct ? { defaultSharePctByRole: sharePctMapOf(data?.default_share_pct_by_role) } : {}),
   }
 }
 
@@ -3030,10 +3092,12 @@ projectsRouter.get(
         req.auth?.userId ? resolveSelf(tenantId, req.auth.userId) : Promise.resolve(null),
       ])
       const bonusEdit = self ? await resolveBonusEditAccess(tenantId, self) : null
+      const canSeeSharePct = self ? await loadSharePctAccess(tenantId, self) : false
       // 沒有設定列就回預設值，讓租戶不必先設定就能用。
       // canEditBonus／bossConfigured（分潤改版 #6）：角色預設趴數、建案的分潤欄位只有老闆能改。
       res.status(200).json({
-        settings: serializeSettings(data),
+        settings: serializeSettings(data, canSeeSharePct),
+        canSeeSharePct,
         canEditBonus: bonusEdit?.canEdit ?? false,
         bossConfigured: bonusEdit?.bossConfigured ?? false,
       })
@@ -3130,8 +3194,10 @@ projectsRouter.put(
       })
 
       const bonusEdit = await resolveBonusEditAccess(tenantId, self)
+      const canSeeSharePct = await loadSharePctAccess(tenantId, self)
       res.status(200).json({
-        settings: serializeSettings(data),
+        settings: serializeSettings(data, canSeeSharePct),
+        canSeeSharePct,
         canEditBonus: bonusEdit.canEdit,
         bossConfigured: bonusEdit.bossConfigured,
       })

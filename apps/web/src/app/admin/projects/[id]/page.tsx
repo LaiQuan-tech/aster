@@ -121,9 +121,13 @@ export default function AdminProjectDetailPage() {
     bonusRatePct: number | null;
     legacyBonusPool: number | null;
     profitHidden: boolean;
+    /** I-1：看不到獎金趴數。 */
+    pctHidden: boolean;
+    /** I-2：已有入帳且設過分潤，要改請複製新階段。 */
+    shareLocked: boolean;
     reasonRequired: boolean;
     defaults: Partial<Record<ProjectMemberRole, number>>;
-  }>({ canEditBonus: false, bossConfigured: true, estimate: null, bonusRatePct: null, legacyBonusPool: null, profitHidden: false, reasonRequired: true, defaults: {} });
+  }>({ canEditBonus: false, bossConfigured: true, estimate: null, bonusRatePct: null, legacyBonusPool: null, profitHidden: false, pctHidden: false, shareLocked: false, reasonRequired: true, defaults: {} });
   const [adjustments, setAdjustments] = useState<ShareAdjustment[]>([]);
   const [documents, setDocuments] = useState<ProjectDocument[]>([]);
   /**
@@ -332,6 +336,8 @@ export default function AdminProjectDetailPage() {
         legacyBonusPool: m.bonusEstimate?.basis === "legacy_pool" ? m.bonusPool : null,
         // 專案毛利只有老闆／platform_admin／授權 HR 看得到（canSeeProfit）；其他人不在本機推算獎金總額。
         profitHidden: m.canSeeProfit === false,
+        pctHidden: m.canSeeSharePct === false,
+        shareLocked: m.shareLocked === true,
         // 舊版後端沒有這個鍵 → 保守視為必填。
         reasonRequired: m.reasonRequired ?? true,
         defaults: effectiveRoleSharePct(
@@ -720,7 +726,7 @@ export default function AdminProjectDetailPage() {
         // 合約額優先用估算服務的口徑（與獎金引擎同一個合約總額，含追加減）；沒有才退回金額卡。
         contractAmount={shareMeta.estimate?.contractTotal ?? money?.amountUntaxed ?? null}
         estimate={shareMeta.estimate} bonusRatePct={shareMeta.bonusRatePct} legacyBonusPool={shareMeta.legacyBonusPool}
-        profitHidden={shareMeta.profitHidden} reasonRequired={shareMeta.reasonRequired}
+        profitHidden={shareMeta.profitHidden} pctHidden={shareMeta.pctHidden} shareLocked={shareMeta.shareLocked} reasonRequired={shareMeta.reasonRequired}
         setError={setError} load={load}
       />
       </div>

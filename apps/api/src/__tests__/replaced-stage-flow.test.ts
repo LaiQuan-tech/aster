@@ -475,9 +475,11 @@ describe("總表與專案列表合計", () => {
     })
   })
 
-  it("一般手動封存的案子：預設不列、勾了才列，金額照合約", async () => {
+  it("一般手動封存：結案的預設就列（I-4，年度總額才不會少算）；暫停的勾了才列；金額照合約", async () => {
     old().status = "closed"
     await archive("2026-05-10", true)
+    expect(row(await annual(), OLD)).toMatchObject({ amountUntaxed: 1_000_000 })
+    old().status = "suspended"
     expect((await annual()).rows).toEqual([])
     expect(row(await annual("&includeArchived=1"), OLD)).toMatchObject({ amountUntaxed: 1_000_000 })
   })

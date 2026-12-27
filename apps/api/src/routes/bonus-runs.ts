@@ -4,7 +4,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { resolveSelf } from "../middleware/scope.js"
-import { loadGroupFinancialsAccess } from "../services/financial-visibility.js"
+import { loadGroupFinancialsAccess, loadSharePctAccess } from "../services/financial-visibility.js"
 import { parseYearParam } from "../services/project-money.js"
 import { defaultRunLabel } from "../services/bonus-run.js"
 import {
@@ -31,6 +31,7 @@ import {
   type SerializedItem,
 } from "../services/bonus-run-store.js"
 import { loadBonusGaps } from "../services/bonus-gaps-store.js"
+import type { BonusGap } from "../services/bonus-gaps.js"
 import { bonusRunFilename, bonusRunWorkbookBuffer } from "../lib/xlsx/bonus-runs.js"
 
 export const bonusRunsRouter = Router()
@@ -68,7 +69,10 @@ export const bonusRunsRouter = Router()
  * **毛利欄位（2026-10-26 二修：老闆與一般 HR 分開）**：毛利／成本／獎金比例／累計獎金池屬於集團財務，只有老闆、
  * platform_admin、被授權的 hr_admin（features.seeGroupFinancials）看得到；其他 HR 照樣能試算、建立、送審、發放與
  * 匯出，但回應（含 xlsx）裡這些欄位是 null，並帶 `canSeeProfit: false` 讓前端隱藏欄位。發放所需的金額（入帳、
- * 入帳比例、趴數、應得累計、已發、本次金額）不受影響。見 maskProfit。
+ * 入帳比例、應得累計、已發、本次金額）不受影響。見 maskProfit。
+ *
+ * **獎金趴數（I-1，2026-12-27）**：成員趴數與尚未分配 % 只給老闆＋算獎金的人（loadSharePctAccess）；其他 HR 照樣試算、
+ * 送審、發放（金額都在），回應裡趴數是 null、xlsx 整欄移除，並帶 `canSeeSharePct: false`。
  */
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/
@@ -103,12 +107,13 @@ async function actorOf(tenantId: string, req: Request): Promise<Actor> {
   return { empId: self?.id ?? null, role: self?.role ?? null, active: self?.active }
 }
 
-/** 呼叫者＋看不看得到毛利（老闆／platform_admin／授權 HR）。 */
-async function viewerOf(tenantId: string, req: Request): Promise<{ actor: Actor; canSeeProfit: boolean }> {
+/** 呼叫者＋看不看得到毛利（老闆／platform_admin／授權 HR）、獎金趴數（I-1，loadSharePctAccess）。 */
+async function viewerOf(tenantId: string, req: Request): Promise<{ actor: Actor; canSeeProfit: boolean; canSeeSharePct: boolean }> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
   const canSeeProfit = self ? (await loadGroupFinancialsAccess(tenantId, self)).canSee : false
-  return { actor: { empId: self?.id ?? null, role: self?.role ?? null }, canSeeProfit }
+  const canSeeSharePct = self ? canSeeProfit || (await loadSharePctAccess(tenantId, self)) : false
+  return { actor: { empId: self?.id ?? null, role: self?.role ?? null }, canSeeProfit, canSeeSharePct }
 }
 
 /** 明細的毛利類欄位（可直接或反推出專案毛利）。 */
@@ -116,16 +121,33 @@ const ITEM_PROFIT_KEYS = ["bonusRatePct", "bonusPool", "cost", "disbursementCost
 /** 批次 snapshot.projects[] 的毛利類欄位。 */
 const SNAPSHOT_PROFIT_KEYS = ["bonusRatePct", "bonusPool", "effectivePool", "contractPool", "cost", "disbursementCost", "subcontractCost", "grossProfit"] as const
 
-function maskItems(items: SerializedItem[]): SerializedItem[] {
+/** 獎金趴數（I-1，2026-12-27）：成員趴數與尚未分配 %；明細列與 snapshot 都有。 */
+const SHARE_PCT_KEYS = ["sharePct", "unallocatedPct"] as const
+
+type Visibility = { profit: boolean; sharePct: boolean }
+
+function maskItems(items: SerializedItem[], see: Visibility): SerializedItem[] {
   return items.map((i) => {
     const out = { ...i } as Record<string, unknown>
-    for (const k of ITEM_PROFIT_KEYS) out[k] = null
+    if (!see.profit) for (const k of ITEM_PROFIT_KEYS) out[k] = null
+    if (!see.sharePct) for (const k of SHARE_PCT_KEYS) out[k] = null
     return out as SerializedItem
   })
 }
 
-function maskSnapshot(snapshot: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+/** snapshot 裡任何一層的趴數欄位都清成 null（成員列、比對用的上次值…）。 */
+function dropSharePct(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropSharePct)
+  if (!value || typeof value !== "object") return value
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, (SHARE_PCT_KEYS as readonly string[]).includes(k) ? null : dropSharePct(v)]),
+  )
+}
+
+function maskSnapshot(raw: Record<string, unknown> | null | undefined, see: Visibility): Record<string, unknown> | null {
+  const snapshot = see.sharePct ? raw : (dropSharePct(raw) as typeof raw)
   if (!snapshot) return snapshot ?? null
+  if (see.profit) return snapshot
   const projects = Array.isArray(snapshot.projects)
     ? (snapshot.projects as Array<Record<string, unknown>>).map((p) => {
         const out = { ...p }
@@ -146,19 +168,22 @@ function maskFormulaNote(items: Array<Record<string, unknown>>): Array<Record<st
 export function maskProfit<T extends { items: SerializedItem[]; snapshot?: Record<string, unknown> | null }>(
   detail: T,
   canSeeProfit: boolean,
-): T & { canSeeProfit: boolean } {
-  if (canSeeProfit) return { ...detail, canSeeProfit }
+  canSeeSharePct: boolean = canSeeProfit,
+): T & { canSeeProfit: boolean; canSeeSharePct: boolean } {
+  if (canSeeProfit && canSeeSharePct) return { ...detail, canSeeProfit, canSeeSharePct }
+  const see = { profit: canSeeProfit, sharePct: canSeeSharePct }
   const { billingItems: billing, pendingBillingItems: pending } = detail as {
     billingItems?: Array<Record<string, unknown>>
     pendingBillingItems?: Array<Record<string, unknown>>
   }
   return {
     ...detail,
-    ...(Array.isArray(billing) ? { billingItems: maskFormulaNote(billing) } : {}),
-    ...(Array.isArray(pending) ? { pendingBillingItems: maskFormulaNote(pending) } : {}),
-    items: maskItems(detail.items),
-    ...("snapshot" in detail ? { snapshot: maskSnapshot(detail.snapshot) } : {}),
+    ...(!canSeeProfit && Array.isArray(billing) ? { billingItems: maskFormulaNote(billing) } : {}),
+    ...(!canSeeProfit && Array.isArray(pending) ? { pendingBillingItems: maskFormulaNote(pending) } : {}),
+    items: maskItems(detail.items, see),
+    ...("snapshot" in detail ? { snapshot: maskSnapshot(detail.snapshot, see) } : {}),
     canSeeProfit,
+    canSeeSharePct,
   }
 }
 
@@ -190,7 +215,7 @@ bonusRunsRouter.post("/bonus-runs/preview", ...guards, async (req: Request, res:
     return
   }
   try {
-    const { canSeeProfit } = await viewerOf(tenantId, req)
+    const { canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const asOf = parsed.data.asOf ?? (await tenantToday(tenantId))
     const label = parsed.data.label ?? defaultRunLabel(asOf)
     const preview = await previewRun(tenantId, asOf, null, label)
@@ -206,6 +231,7 @@ bonusRunsRouter.post("/bonus-runs/preview", ...guards, async (req: Request, res:
           snapshot: preview.snapshot as Record<string, unknown>,
         },
         canSeeProfit,
+        canSeeSharePct,
       ),
     )
   } catch (err) {
@@ -236,6 +262,13 @@ bonusRunsRouter.get("/bonus-runs/summary", ...guards, async (req: Request, res: 
   }
 })
 
+/** I-1：看不到趴數的人，趴數合計的提示只說「不到／超過 100%」，不帶數字。 */
+function hideGapSharePct(gap: BonusGap): BonusGap {
+  if (gap.kind === "pct_under") return { ...gap, text: "成員分潤合計不到 100%，還有沒分配的比例，請老闆確認" }
+  if (gap.kind === "pct_over") return { ...gap, text: "成員分潤合計超過 100%，會多發，請老闆確認" }
+  return gap
+}
+
 /** 看得到獎金頁的人：HR／platform_admin，或看得到集團財務的老闆（老闆不一定是 HR）。會計、主管、員工 403。 */
 async function requireBonusViewer(req: Request, res: Response, next: NextFunction): Promise<void> {
   const tenantId = res.locals.tenantId as string
@@ -265,7 +298,8 @@ bonusRunsRouter.get("/bonus-runs/gaps", requireAuth, requireTenant, requireBonus
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(result)
+    const { canSeeSharePct } = await viewerOf(tenantId, req)
+    res.status(200).json(canSeeSharePct ? result : { ...result, gaps: result.gaps.map(hideGapSharePct) })
   } catch (err) {
     handleError(err, res, next)
   }
@@ -292,14 +326,14 @@ bonusRunsRouter.post("/bonus-runs", ...guards, async (req: Request, res: Respons
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const asOf = parsed.data.asOf ?? (await tenantToday(tenantId))
     const detail = await createRun(tenantId, actor, {
       label: parsed.data.label ?? defaultRunLabel(asOf),
       asOf,
       note: parsed.data.note ?? null,
     })
-    res.status(201).json(maskProfit(detail, canSeeProfit))
+    res.status(201).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -314,15 +348,15 @@ bonusRunsRouter.get("/bonus-runs/:id/export.xlsx", ...guards, async (req: Reques
     return
   }
   try {
-    const { canSeeProfit } = await viewerOf(tenantId, req)
+    const { canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const raw = await getRun(tenantId, id)
     if (!raw) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    const detail = maskProfit(raw, canSeeProfit)
+    const detail = maskProfit(raw, canSeeProfit, canSeeSharePct)
     // 看不到集團財務：毛利類欄位已遮成 null，xlsx 另外整欄移除「%／總獎金」（不是留空）。
-    const buffer = await bonusRunWorkbookBuffer(detail.run, detail.items, { showProfit: canSeeProfit, billingItems: detail.billingItems ?? [] })
+    const buffer = await bonusRunWorkbookBuffer(detail.run, detail.items, { showProfit: canSeeProfit, showSharePct: canSeeSharePct, billingItems: detail.billingItems ?? [] })
     sendXlsx(res, buffer, bonusRunFilename(detail.run))
   } catch (err) {
     handleError(err, res, next)
@@ -338,7 +372,7 @@ bonusRunsRouter.get("/bonus-runs/:id", ...guards, async (req: Request, res: Resp
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await getRun(tenantId, id)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
@@ -346,7 +380,7 @@ bonusRunsRouter.get("/bonus-runs/:id", ...guards, async (req: Request, res: Resp
     }
     // selfSubmitted：呼叫者就是送審人 → 不能核准／退回（追加 F），前端隱藏按鈕並說明。
     res.status(200).json({
-      ...maskProfit(detail, canSeeProfit),
+      ...maskProfit(detail, canSeeProfit, canSeeSharePct),
       canApprove: await isBonusApprover(tenantId, actor),
       selfSubmitted: isSelfSubmitted({ submitted_by_emp_id: detail.run.submittedByEmpId ?? null, created_by_emp_id: detail.run.createdByEmpId ?? null }, actor),
     })
@@ -369,14 +403,14 @@ bonusRunsRouter.patch("/bonus-runs/:id", ...guards, async (req: Request, res: Re
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const { recompute, ...input } = parsed.data
     const detail = await updateRun(tenantId, actor, id, input, { recompute })
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -396,14 +430,14 @@ bonusRunsRouter.post("/bonus-runs/:id/pay", ...guards, async (req: Request, res:
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const paidOn = parsed.data.paidOn ?? (await tenantToday(tenantId))
     const detail = await payRun(tenantId, actor, id, paidOn)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -418,13 +452,13 @@ bonusRunsRouter.post("/bonus-runs/:id/submit", ...guards, async (req: Request, r
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await submitRun(tenantId, actor, id)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -439,13 +473,13 @@ bonusRunsRouter.post("/bonus-runs/:id/approve", requireAuth, requireTenant, asyn
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await approveRun(tenantId, actor, id)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -465,13 +499,13 @@ bonusRunsRouter.post("/bonus-runs/:id/return", requireAuth, requireTenant, async
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await returnRun(tenantId, actor, id, parsed.data.reason)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -491,13 +525,13 @@ bonusRunsRouter.post("/bonus-runs/:id/withdraw", ...guards, async (req: Request,
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await withdrawRun(tenantId, actor, id, parsed.data.reason)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(200).json(maskProfit(detail, canSeeProfit))
+    res.status(200).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -518,13 +552,13 @@ bonusRunsRouter.post("/bonus-runs/:id/reverse", ...guards, async (req: Request, 
     return
   }
   try {
-    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    const { actor, canSeeProfit, canSeeSharePct } = await viewerOf(tenantId, req)
     const detail = await createReversalRun(tenantId, actor, id, parsed.data.reason)
     if (!detail) {
       res.status(404).json({ error: "not_found" })
       return
     }
-    res.status(201).json(maskProfit(detail, canSeeProfit))
+    res.status(201).json(maskProfit(detail, canSeeProfit, canSeeSharePct))
   } catch (err) {
     handleError(err, res, next)
   }
@@ -590,7 +624,9 @@ bonusRunsRouter.get("/my/bonus-history", requireAuth, requireTenant, async (req:
       return
     }
     const history = await myBonusHistory(tenantId, self.id)
-    res.status(200).json(history)
+    // I-1：成員看自己的獎金金額，不看趴數。
+    const canSeeSharePct = await loadSharePctAccess(tenantId, self)
+    res.status(200).json(canSeeSharePct ? { ...history, canSeeSharePct } : { ...history, canSeeSharePct, rows: history.rows.map(({ sharePct: _pct, ...row }) => row) })
   } catch (err) {
     handleError(err, res, next)
   }

@@ -71,6 +71,10 @@ describe("期程回應的 bonusPaid", () => {
 
 describe("單一成員趴數合計上限 100%", () => {
   const members = (code: GapCode) => (fake.db.project_members as Row[]).filter((m) => m.project_id === PID[code])
+  // 趴數上限與「已有入帳要複製新階段」（I-2，project-share-lock.test.ts）是兩件事：這裡用還沒入帳的案子測上限。
+  beforeEach(() => {
+    for (const b of fake.db.project_billings as Row[]) Object.assign(b, { received_on: null, received_amount: null })
+  })
   // 路由以 uuid 之外的 id 也能比對：假資料的成員 id 是字串。
   const patch = (code: GapCode, id: string, body: object) => call("patch", `/projects/${PID[code]}/members/${id}`, TOKEN.boss, body)
 
@@ -88,6 +92,9 @@ describe("單一成員趴數合計上限 100%", () => {
     expect((await patch("OVER", a.id as string, { sharePct: 71 })).body.error).toBe("share_pct_exceeds_100")
     expect(a.share_pct).toBe("70")
     for (const body of [{ sharePct: 70 }, { roleInProject: "support" }, { sharePct: 65 }]) expect((await patch("OVER", a.id as string, body)).status, JSON.stringify(body)).toBe(200)
+    // HR 維護名單要有「專案分潤」檢視權（權限總覽預設關閉）。
+    const tenant = fake.db.tenants[0] as Row
+    tenant.features = { ...tenant.features, permissionMatrix: { "projects.profitShare": { hr_admin: "view" } } }
     expect((await call("post", `/projects/${PID.OVER}/members`, TOKEN.hr, { employeeId: EMP.mgr })).status).toBe(201)
   })
 

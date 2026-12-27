@@ -3,6 +3,7 @@ import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
+import { loadSharePctAccess } from "../services/financial-visibility.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
@@ -110,6 +111,13 @@ projectBackupsRouter.get(
       const record = await getProjectBackup(tenantId, String(req.params.id))
       if (!record) {
         res.status(404).json({ error: "not_found" })
+        return
+      }
+      // I-1：JSON 快照是資料表全列（含成員趴數、分潤調整），只給看得到趴數的人下載；Excel 與調出檢視照舊。
+      const file = record.files.find((f) => f.name === String(req.params.name))
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      if (file?.kind === "json" && !(self && (await loadSharePctAccess(tenantId, self)))) {
+        res.status(403).json({ error: "share_pct_restricted", message: "這份檔案含獎金趴數，只有老闆與算獎金的人可以下載" })
         return
       }
       const url = await signedProjectBackupUrl(record, String(req.params.name))

@@ -15,6 +15,7 @@ import { bossStepNotifyRecipients } from "../lib/boss.js"
 import { payDisbursementsBatch } from "../services/disbursement-batch-pay.js"
 import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 /**
  * 2026-11-17 驗收 H1／H2／M1：名冊帳戶要經第二人（老闆／HR）確認（vendors.bank_verified_at，0104）才能收款。
@@ -48,7 +49,7 @@ beforeEach(() => {
   fake.reset()
   resetColumnProbeCache()
   resetDisbursementApprovalProbe()
-  fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: BOSS } } }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: BOSS } } }]
   fake.db.employees = [
     { id: HR, tenant_id: TENANT_ID, user_id: "hr-user", role: "hr_admin", dept_id: null, name: "測試人資", status: "active" },
     { id: HR2, tenant_id: TENANT_ID, user_id: "hr2-user", role: "hr_admin", dept_id: null, name: "測試人資二", status: "active" },

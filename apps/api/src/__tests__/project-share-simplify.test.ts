@@ -34,6 +34,7 @@ vi.mock("../services/project-bonus-recompute.js", () => ({
 import { projectsRouter } from "../routes/projects.js"
 import { DEFAULT_SHARE_REVISION_REASON } from "../services/project-share-revision.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_SHARE_VIEW } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -76,7 +77,7 @@ const T = {
 }
 
 function setBoss(id: string | null) {
-  fake.db.tenants = [{ id: TENANT_ID, features: id ? { approval: { fallbackApproverEmpId: id } } : {} }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_SHARE_VIEW, ...(id ? { approval: { fallbackApproverEmpId: id } } : {}) } }]
 }
 
 function projectRow(over: Row): Row {

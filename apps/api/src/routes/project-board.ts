@@ -304,6 +304,10 @@ projectBoardRouter.get(
             boardStatusId: p.board_status_id ?? null,
             status: p.status,
           }),
+          /** I-6：建立日／開案日／歸屬年度，給看板排序與年度篩選。 */
+          createdAt: p.created_at,
+          openedOn: p.opened_on ?? null,
+          fiscalYear: p.fiscal_year ?? null,
           startsOn: p.starts_on,
           endsOn: p.ends_on,
           /** 預定結束日已過且未終止（金額遮罩者也看得到——這是進度不是錢）。 */

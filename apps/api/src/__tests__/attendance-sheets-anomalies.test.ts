@@ -499,12 +499,12 @@ describe("splitOvertimeTiers — 有效加班依規則 tiers 累進切分", () =
 })
 
 describe("otPayByTierFromSegments — 倍率對應 tiers 序位", () => {
-  it("weekday 1.334 → tier1、1.666667 → tier2、2.666667 → tier3；rest_day 同表合併", () => {
+  it("weekday 1.334 → tier1、1.667 → tier2、2.67 → tier3；rest_day 同表合併", () => {
     const out = otPayByTierFromSegments(
       [
         { when: "weekday_ot", multiplier: 1.334, hours: 2, amount: 400 },
-        { when: "weekday_ot", multiplier: 1.666667, hours: 1, amount: 250 },
-        { when: "rest_day", multiplier: 2.666667, hours: 1, amount: 400 },
+        { when: "weekday_ot", multiplier: 1.667, hours: 1, amount: 250 },
+        { when: "rest_day", multiplier: 2.67, hours: 1, amount: 400 },
         { when: "fixed_holiday", multiplier: 1, hours: 8, amount: 1200 },
       ],
       RULES,

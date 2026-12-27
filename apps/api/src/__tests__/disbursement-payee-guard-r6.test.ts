@@ -16,6 +16,7 @@ import { decideDisbursement, resetDisbursementApprovalProbe } from "../services/
 import { dangerOf } from "../services/mcp/danger.js"
 import { payeeNameKey } from "../lib/payee-name.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -73,7 +74,7 @@ beforeEach(() => {
     { id: HR, tenant_id: TENANT_ID, user_id: "hr-user", role: "hr_admin", dept_id: null, name: "測試人資", status: "active", emp_no: null, created_at: "2026-01-01T00:00:00.000Z" },
     { id: BOSS, tenant_id: TENANT_ID, user_id: "boss", role: "employee", dept_id: null, name: "測試老闆", status: "active", emp_no: null, created_at: "2026-01-01T00:00:00.000Z" },
   ]
-  fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: BOSS } } }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: BOSS } } }]
   for (const t of ["departments", "approval_flows", "disbursement_approval_steps", "project_members", "contracts", "project_billings"]) fake.db[t] = []
   fake.db.companies = [{ id: COMPANY, tenant_id: TENANT_ID, name: "測試付款公司", bank_name: null, bank_account: null, is_active: true, is_default: true }]
   fake.db.projects = [
@@ -231,7 +232,7 @@ describe("第六輪第 4 項 F1：副委託改綁另一家登錄廠商", () => {
     return { subcontracts: subs.map((x) => change({ id: x.id, kind: x.kind, vendorId: x.vendorId ?? null, vendorName: x.vendorName, amount: x.amount })) }
   }
   it("有未付期款：沒帶 rebindReason → 400 rebind_reason_required、0 寫入；帶了 → 200 且嚴格稽核寫在更新之前", async () => {
-    fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: HR } } }] // S2 擴大驗收：老闆檢查先於原因，以老闆身分驗原因規則
+    fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: HR } } }] // S2 擴大驗收：老闆檢查先於原因，以老闆身分驗原因規則
     const body = await subsBody(P1, (x) => (x.id === SA1 ? { ...x, vendorId: VB, vendorName: "測試乙工程行" } : x))
     fake.writes.length = 0
     const no = await as(request(app).put(`/projects/${P1}/subcontracts`)).send(body)
@@ -253,7 +254,7 @@ describe("第六輪第 4 項 F1：副委託改綁另一家登錄廠商", () => {
     expect(fake.db.project_subcontracts!.find((s) => s.id === SA1)!.vendor_id).toBe(VB)
   })
   it("稽核寫不進去 → 500、副委託不改", async () => {
-    fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: HR } } }] // S2：改綁有未付期款限老闆
+    fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: HR } } }] // S2：改綁有未付期款限老闆
     const body = await subsBody(P1, (x) => (x.id === SA1 ? { ...x, vendorId: VB, vendorName: "測試乙工程行", rebindReason: "測試原因" } : x))
     fake.injectError({ table: "audit_logs", action: "insert", error: { message: "測試：稽核寫入失敗" } })
     const res = await as(request(app).put(`/projects/${P1}/subcontracts`)).send(body)
@@ -261,7 +262,7 @@ describe("第六輪第 4 項 F1：副委託改綁另一家登錄廠商", () => {
     expect(fake.db.project_subcontracts!.find((s) => s.id === SA1)!.vendor_id).toBe(VA)
   })
   it("第八輪：期款都已付（有付款日）也要原因；非登錄→登錄、登錄→同一家 不算改綁", async () => {
-    fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: HR } } }] // 2026-11-17 S2 擴大：改綁限老闆，這裡以老闆身分驗原有規則
+    fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: HR } } }] // 2026-11-17 S2 擴大：改綁限老闆，這裡以老闆身分驗原有規則
     fake.db.project_subcontract_payments = fake.db.project_subcontract_payments!.map((p) => (p.id === PC ? { ...p, paid_on: "2026-11-01" } : p))
     const body = await subsBody(P2, (x) => (x.id === SC ? { ...x, vendorId: VE, vendorName: "ABC Design Ltd" } : x))
     const res = await as(request(app).put(`/projects/${P2}/subcontracts`)).send(body)

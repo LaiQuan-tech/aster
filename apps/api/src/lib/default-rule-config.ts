@@ -50,8 +50,9 @@ export const DEFAULT_RULE_CONFIG: RuleConfig = {
 
 /**
  * 2026-10-17 之前的系統預設（P0 對齊亞斯特 115-06 出勤統計表時定的值）：加班 30 分無條件捨去、未滿 30 分不計；
- * 當日延長工時 > 180 分先扣晚餐 30 分（mode auto）；平日與休息日同一張累進表（2h 1.334、2–8h 1.666667、
- * 8h 以上 2.666667）；國定假日 ×1 做 1 給 8；沒有例假規則（引擎採法定預設）。
+ * 當日延長工時 > 180 分先扣晚餐 30 分（mode auto）；平日與休息日同一張累進表（2h 1.334、2–8h 1.667、
+ * 8h 以上 2.67）；國定假日 ×1 做 1 給 8；沒有例假規則（引擎採法定預設）。
+ * 倍率 2026-12-27 起跟新範本同一組（會議拍板 1.334／1.667／2.67），範本裡不再留六位數；取整、用餐、日別仍是舊規則。
  * 只留給「照舊規則算」的回歸測試與 115-06 fixture 比對用；正式租戶實際吃的是自己存的 rule_configs。
  */
 export const LEGACY_RULE_CONFIG_2026_09: RuleConfig = {
@@ -66,8 +67,8 @@ export const LEGACY_RULE_CONFIG_2026_09: RuleConfig = {
         multiplier: 1.334,
         tiers: [
           { uptoHours: 2, multiplier: 1.334 },
-          { uptoHours: 8, multiplier: 1.666667 },
-          { multiplier: 2.666667 },
+          { uptoHours: 8, multiplier: 1.667 },
+          { multiplier: 2.67 },
         ],
       },
       {
@@ -75,8 +76,8 @@ export const LEGACY_RULE_CONFIG_2026_09: RuleConfig = {
         multiplier: 1.334,
         tiers: [
           { uptoHours: 2, multiplier: 1.334 },
-          { uptoHours: 8, multiplier: 1.666667 },
-          { multiplier: 2.666667 },
+          { uptoHours: 8, multiplier: 1.667 },
+          { multiplier: 2.67 },
         ],
       },
       { when: "fixed_holiday", multiplier: 1, minChargeHours: 8 },

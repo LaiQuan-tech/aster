@@ -32,6 +32,7 @@ function input(over: Partial<NotebookInput> = {}): NotebookInput {
     documents: [{ id: "d1", contract_id: "c1", file_name: "合約掃描.pdf" }],
     employeeNames: new Map([["e1", "老闆"], ["e2", "主辦"]]),
     canBonus: true,
+    canSharePct: true,
     canSeeContractDocs: true,
     ...over,
   }

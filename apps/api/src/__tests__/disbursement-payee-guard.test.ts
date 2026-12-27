@@ -13,6 +13,7 @@ import { payDisbursementsBatch } from "../services/disbursement-batch-pay.js"
 import { describeTarget, holderText, maskAccount } from "../services/mcp/pending-target.js"
 import { dangerOf } from "../services/mcp/danger.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 /**
  * 2026-11-16 驗收：放款單付錯人。
@@ -61,6 +62,7 @@ const subRow = (id: string, vendorId: string | null, vendorName: string): Row =>
 
 beforeEach(() => {
   fake.reset()
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE } }]
   fake.db.employees = [{ id: HR, tenant_id: TENANT_ID, user_id: HR_TOKEN, role: "hr_admin", dept_id: null, name: "測試人資", status: "active" }]
   fake.db.companies = [{ id: COMPANY, tenant_id: TENANT_ID, name: "測試付款公司", bank_name: null, bank_account: null, is_active: true, is_default: true }]
   fake.db.projects = [

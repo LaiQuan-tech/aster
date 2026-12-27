@@ -41,8 +41,8 @@ afterEach(() => {
   setPageSizeForTests()
 })
 
-const load = async (path = "/bonus-runs/gaps") => {
-  const res = await get(path, TOKEN.hr)
+const load = async (path = "/bonus-runs/gaps", token: string = TOKEN.hr) => {
+  const res = await get(path, token)
   expect(res.status, JSON.stringify(res.body)).toBe(200)
   return res.body as { quarter: Row; gaps: BonusGap[]; unsettled: Row[]; afterAsOf: Row[] }
 }
@@ -70,13 +70,21 @@ describe("待補清單 a–g", () => {
   })
 
   it("文字寫得出缺什麼：未分配多少、超過多少、兩邊金額、應收與實收", async () => {
-    const { gaps } = await load()
+    const { gaps } = await load("/bonus-runs/gaps", TOKEN.boss)
     const text = (kind: string) => gaps.find((g) => g.kind === kind)?.text
     expect(text("pct_under")).toContain("還有 20% 沒分配")
     expect(text("pct_over")).toContain("110%")
     expect(text("inactive_member")).toBe("測試離職者已離職或停用，本季仍會發 $5,250 給他")
     expect(text("dual_source")).toContain("比例制 $10,500、每期款 $2,000")
     expect(text("partial_receipt")).toContain("應收 $100,000、只收到 $60,000，獎金仍會發整筆 $3,000")
+  })
+
+  it("I-1：看不到趴數的 HR，趴數合計提示不帶數字；其他提示照舊", async () => {
+    const { gaps } = await load()
+    const text = (kind: string) => gaps.find((g) => g.kind === kind)?.text
+    expect(text("pct_under")).toBe("成員分潤合計不到 100%，還有沒分配的比例，請老闆確認")
+    expect(text("pct_over")).toBe("成員分潤合計超過 100%，會多發，請老闆確認")
+    expect(text("partial_receipt")).toContain("應收 $100,000、只收到 $60,000")
   })
 
   it("a 反例：補上成員就消失；成員移除但獎金已發完的不列", async () => {

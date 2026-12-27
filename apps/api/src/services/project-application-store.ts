@@ -1,3 +1,4 @@
+import { isDuplicateReplacedArchive } from "./bonus-run.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { isOurContract } from "../lib/contract-role.js"
@@ -642,6 +643,20 @@ export const ANNUAL_REPLACED_NOTE = "舊階段：金額以已請款計，其餘�
 /** 沒有「顯示已封存」時的條件：未封存，或封存但已被新階段取代（舊階段的已請款與未收尾款仍要計入）。 */
 export const VISIBLE_PROJECT_FILTER = "archived_at.is.null,replaced_by_project_id.not.is.null"
 
+/**
+ * I-4（2026-12-27；0807 L231、0914 L379）：年度總表預設要含**封存的結案／解約案**，否則年度總額少算。
+ * 在 VISIBLE_PROJECT_FILTER 之外多列這兩種案情；其他封存（例如暫停中收起來的）仍要 includeArchived 才列。
+ */
+export const ANNUAL_PROJECT_FILTER = `${VISIBLE_PROJECT_FILTER},status.eq.closed,status.eq.terminated`
+
+/**
+ * 防重複採計：2026-11 以前的複製只在封存理由寫「已由 X 取代：…」、沒有 replaced_by_project_id，金額已整份移到新案。
+ * 這種舊案不列進年度總表（有 replaced_by_project_id 的舊階段照列，金額只計已請款的部分）。
+ */
+export function isLegacyReplacedDuplicate(p: { archived_at: string | null; replaced_by_project_id?: string | null; archive_reason?: string | null }): boolean {
+  return !!p.archived_at && !p.replaced_by_project_id && isDuplicateReplacedArchive(p.archive_reason)
+}
+
 /** 新階段的下包是從舊階段哪一列複製來的（migration 0128）。 */
 export const SUBCONTRACT_SOURCE_COL = "copied_from_subcontract_id"
 
@@ -690,8 +705,9 @@ export function annualEngineerSignature(engineers: unknown, disciplines: string[
 }
 
 /**
- * 該歸屬年度的所有專案，一列一案，含 reserved 空列；封存的除非 includeArchived。
- * 例外：被新階段取代的舊階段預設就列，金額以「已請款（含已開票未請款）」計，新舊階段相加＝原合約；
+ * 該歸屬年度的所有專案，一列一案，含 reserved 空列。封存的結案／解約案預設就列（I-4，否則年度總額少算）；
+ * 其他封存案要 includeArchived；舊式複製留下、金額已整份移到新案的（isLegacyReplacedDuplicate）預設不列。
+ * 被新階段取代的舊階段預設就列，金額以「已請款（含已開票未請款）」計，新舊階段相加＝原合約；
  * includeArchived 時同一套算法，不會重複計。
  * 分母／稅／進度全走 computeMoney，與單案頁一致。
  */
@@ -701,16 +717,18 @@ export async function buildAnnualTable(
   opts: { sort: "code" | "unreceived_pct"; includeArchived: boolean; settings: P3Settings; /** 只列這些專案（後台公司切換）；省略＝全部。 */ projectIds?: ReadonlySet<string> },
 ): Promise<AnnualTable> {
   const tz = await getTenantTimezone(tenantId).catch(() => DEFAULT_TIMEZONE)
-  let q = supabaseAdmin
-    .from("projects")
-    .select(ANNUAL_PROJECT_COLS)
-    .eq("tenant_id", tenantId)
-    .eq("fiscal_year", year)
-    .is("deleted_at", null)
-  if (!opts.includeArchived) q = q.or(VISIBLE_PROJECT_FILTER)
-  const { data: projData, error: projErr } = await q
-  if (projErr) throw new Error(`buildAnnualTable (projects): ${projErr.message}`)
-  const projects = ((projData ?? []) as AnnualProjectRow[]).filter((p) => !opts.projectIds || opts.projectIds.has(p.id))
+  const loaded = await readAll<AnnualProjectRow & { archive_reason: string | null }>(() => {
+    const q = supabaseAdmin
+      .from("projects")
+      .select(`${ANNUAL_PROJECT_COLS}, archive_reason`, { count: "exact" })
+      .eq("tenant_id", tenantId)
+      .eq("fiscal_year", year)
+      .is("deleted_at", null)
+    return opts.includeArchived ? q : q.or(ANNUAL_PROJECT_FILTER)
+  }, "buildAnnualTable (projects)")
+  const projects = loaded.filter(
+    (p) => (!opts.projectIds || opts.projectIds.has(p.id)) && (opts.includeArchived || !isLegacyReplacedDuplicate(p)),
+  )
   const rows = await buildAnnualRows(tenantId, projects, opts.settings, tz)
   return assembleAnnualTable(year, rows, opts.sort, opts.settings)
 }
@@ -1006,7 +1024,8 @@ export type ReceivableRow = {
   projectNo: string | null
   projectName: string
   clientName: string | null
-  billingId: string
+  /** null＝這案還沒建付款階段（I-6，noBillings=true；整案一列，installmentNo=0）。 */
+  billingId: string | null
   installmentNo: number
   kind: string
   milestone: string | null
@@ -1029,9 +1048,15 @@ export type ReceivableRow = {
    * 仍有未收的專案都列，前端以灰標區分。
    */
   archived: boolean
+  /** 歸屬年度（年度篩選用）。 */
+  fiscalYear: number | null
+  /** 開案日期（沒填退回建立日；依日期排序用）。 */
+  projectOpenedOn: string | null
+  /** 尚未建付款階段的案（includeNoBillings 才會有）：amount／unreceived＝整案未稅合約額（未知 null）。 */
+  noBillings?: boolean
 }
 
-type ReceivableProject = { id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null; replaced_by_project_id?: string | null }
+type ReceivableProject = { id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null; replaced_by_project_id?: string | null; fiscal_year?: number | null; opened_on?: string | null; created_at?: string; status?: string; reserved_at?: string | null }
 
 /** 一批專案算錢要用的合約、期款、客戶名。 */
 export type ProjectMoneyRows = {
@@ -1057,6 +1082,11 @@ export async function buildReceivables(
     status: "open" | "all"
     today: string
     settings: P3Settings
+    /**
+     * I-6：連「還沒建付款階段」的案也列（一案一列、billingId=null），催款清單才不會漏掉整案沒請過款的。
+     * 選用：只有催款清單要；現金流、看板、首頁卡片照舊只看期別。
+     */
+    includeNoBillings?: boolean
     /** 呼叫端已經讀過的專案與合約／期款／客戶（首頁專案卡與 buildAnnualRows 共用）；省略＝自己讀。 */
     loaded?: { projects: readonly ReceivableProject[]; rows: ProjectMoneyRows }
   },
@@ -1067,7 +1097,7 @@ export async function buildReceivables(
       () =>
         supabaseAdmin
           .from("projects")
-          .select("id, name, code, project_no, client_id, archived_at, replaced_by_project_id", { count: "exact" })
+          .select("id, name, code, project_no, client_id, archived_at, replaced_by_project_id, fiscal_year, opened_on, created_at, status, reserved_at", { count: "exact" })
           .eq("tenant_id", tenantId)
           .is("deleted_at", null),
       "buildReceivables (projects)",
@@ -1086,7 +1116,23 @@ export async function buildReceivables(
     const replaced = isReplacedLocked(p)
     // 舊階段還沒請款、沒開票的期款已經移到新階段，不再是這一案的應收。
     const pb = (billingsBy.get(p.id) ?? []).filter((b) => !replaced || !!b.billed_on || isInvoicedBilling(b) || !!b.received_on)
-    if (pb.length === 0) continue
+    const projectCols = { fiscalYear: p.fiscal_year ?? null, projectOpenedOn: p.opened_on ?? p.created_at?.slice(0, 10) ?? null }
+    if (pb.length === 0) {
+      // 沒建期款：只列還在的案（封存、空號、解約的不追）；合約額是 0 的沒有錢可追。
+      if (!opts.includeNoBillings || p.archived_at || p.reserved_at || p.status === "terminated") continue
+      const s = summarizeContracts(contractsBy.get(p.id) ?? [])
+      const amount = resolveAmountUntaxed(s.total, s.latestQuotation, s.quotationOnly).amountUntaxed
+      if (amount !== null && amount <= 0) continue
+      rows.push({
+        projectId: p.id, code: p.code, projectNo: p.project_no ?? null, projectName: p.name,
+        clientName: p.client_id ? (clientName.get(p.client_id) ?? null) : null,
+        billingId: null, installmentNo: 0, kind: "installment", milestone: null, plannedOn: null, percentage: null,
+        amount, billedOn: null, invoiceNo: null, invoicedOn: null, receivedOn: null, receivedAmount: null, unreceived: amount,
+        overdueDays: null, projectUnreceivedPct: amount === null ? null : 100, projectCode: p.code, archived: false,
+        noBillings: true, ...projectCols,
+      })
+      continue
+    }
     const archived = p.archived_at !== null
     // 封存案只在「仍有未收」時列（open 期別＝未入帳或部分入帳）；已收完的封存案照舊不出現，
     // 不管 status=open|all——封存本來就是要它從清單消失，例外只給還沒收到的錢。
@@ -1143,6 +1189,7 @@ export async function buildReceivables(
         projectUnreceivedPct: projectPct,
         projectCode: p.code,
         archived,
+        ...projectCols,
       })
     }
   }

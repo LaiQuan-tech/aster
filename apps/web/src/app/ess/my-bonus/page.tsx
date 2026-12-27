@@ -12,8 +12,10 @@ export default function MyBonusPage() {
   const [shares, setShares] = useState<MyProjectShare[]>([]);
   // 專案毛利只有老闆／platform_admin／授權 HR 看得到（業主 2026-10-26）；其他人不顯示這一欄。
   const [canSeeProfit, setCanSeeProfit] = useState(false);
+  // I-1：趴數只給老闆＋算獎金的人；舊 API 沒有旗標＝看得到。
+  const [canSeeSharePct, setCanSeeSharePct] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<{ rows: MyBonusHistoryRow[]; total: number } | null>(null);
+  const [history, setHistory] = useState<{ rows: MyBonusHistoryRow[]; total: number; canSeeSharePct?: boolean } | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -21,6 +23,7 @@ export default function MyBonusPage() {
       .then((r) => {
         setShares(r.shares);
         setCanSeeProfit(r.canSeeProfit === true);
+        setCanSeeSharePct(r.canSeeSharePct !== false);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
     // D1 已發放紀錄：只列已發放（paid）批次裡自己的明細；草稿看不到。
@@ -31,6 +34,8 @@ export default function MyBonusPage() {
 
   // 分潤改版 #1：預估應得（累計）＝估算服務；已發＝歷來已發放；待發＝兩者相減（下限 0）。
   // 毛利欄只在毛利制有意義：Excel 含稅入帳制（預設）整欄不顯示。
+  /** 固定金額制的專案「我的分潤」顯示金額，不是趴數，照舊顯示。 */
+  const showShareCol = canSeeSharePct || shares.some((x) => x.shareMode === "fixed_amount");
   const showProfitCol = canSeeProfit && shares.some((x) => x.basis === "gross_profit");
   const total = shares.reduce((s, x) => s + (x.estimatedAmount ?? x.computedAmount ?? 0), 0);
   const paidTotal = shares.reduce((s, x) => s + (x.paidAmount ?? 0), 0);
@@ -62,8 +67,8 @@ export default function MyBonusPage() {
             </div>
             <p className="mb-3 text-xs text-gray-400">
               {shares.some((s) => s.basis === "gross_profit")
-                ? "預估應得＝依專案目前毛利 × 獎金比例 × 你的趴數，累計算到今天的金額，會隨入帳與成本變動；實際以每季發放為準。"
-                : "預估應得＝專案累計含稅入帳 × 獎金比例 × 你的趴數，累計算到今天的金額，會隨入帳變動；實際以每季發放為準。"}
+                ? "預估應得＝依專案目前毛利與你的分潤，累計算到今天的金額，會隨入帳與成本變動；實際以每季發放為準。"
+                : "預估應得＝依專案累計含稅入帳與你的分潤，累計算到今天的金額，會隨入帳變動；實際以每季發放為準。"}
             </p>
             <StickyTableScroll>
               <table className="w-full min-w-[640px] text-left text-sm">
@@ -71,7 +76,7 @@ export default function MyBonusPage() {
                   <tr className="border-b text-xs text-gray-500">
                     <th className="py-2 pr-3">專案</th>
                     <th className="py-2 pr-3">角色</th>
-                    <th className="py-2 pr-3">趴數</th>
+                    {showShareCol && <th className="py-2 pr-3">{canSeeSharePct ? "趴數" : "固定金額"}</th>}
                     {showProfitCol && <th className="py-2 pr-3 text-right">目前毛利</th>}
                     <th className="py-2 pr-3 text-right">預估應得</th>
                     <th className="py-2 pr-3 text-right">已發</th>
@@ -88,9 +93,9 @@ export default function MyBonusPage() {
                         {s.legacy && <span className="ml-1 rounded-full bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600" title="手填獎金池、未設獎金比例的舊制專案">舊制</span>}
                       </td>
                       <td className="py-2 pr-3 text-gray-700">{memberRoleLabel(s.roleInProject)}</td>
-                      <td className="py-2 pr-3 text-gray-700">
+                      {showShareCol && <td className="py-2 pr-3 text-gray-700">
                         {s.shareMode === "pool_pct" ? (s.sharePct != null ? `${s.sharePct}%` : "—") : money(s.shareAmount)}
-                      </td>
+                      </td>}
                       {showProfitCol && <td className="py-2 pr-3 text-right text-gray-700">{s.basis === "gross_profit" ? money(s.grossProfit ?? null) : "—"}</td>}
                       <td className="py-2 pr-3 text-right font-medium text-gray-900">{money(s.estimatedAmount ?? s.computedAmount)}</td>
                       <td className="py-2 pr-3 text-right text-gray-700">{money(s.paidAmount ?? null)}</td>
@@ -124,7 +129,7 @@ export default function MyBonusPage() {
                     <th className="py-2 pr-3">期別</th>
                     <th className="py-2 pr-3">發放日</th>
                     <th className="py-2 pr-3">專案</th>
-                    <th className="py-2 pr-3">我的趴數</th>
+                    <th className="py-2 pr-3">{history.canSeeSharePct === false ? "類型" : "我的趴數"}</th>
                     <th className="py-2 pr-3">本季發放</th>
                     <th className="py-2 pr-3">累計已發</th>
                   </tr>
@@ -143,7 +148,7 @@ export default function MyBonusPage() {
                       <td className="py-2 pr-3 text-gray-600">
                         {r.source === "billing"
                           ? <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-xs text-sky-700">每期款獎金</span>
-                          : r.shareMode === "fixed_amount" ? `固定 ${money(r.shareAmount)}` : r.sharePct == null ? "—" : `${r.sharePct}%`}
+                          : r.shareMode === "fixed_amount" ? `固定 ${money(r.shareAmount)}` : r.sharePct == null ? (history.canSeeSharePct === false ? "季獎金" : "—") : `${r.sharePct}%`}
                         {r.basis === "legacy_pool" && <span className="ml-1 rounded-full bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">舊制</span>}
                         {r.kind === "reversal" && <span className="ml-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-xs text-rose-700">沖銷</span>}
                       </td>

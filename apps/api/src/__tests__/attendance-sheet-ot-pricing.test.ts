@@ -60,14 +60,14 @@ describe("例假出勤：取高者選中休息日分段", () => {
     })
   })
 
-  it("引擎金額 = 2h×1.334 + 3.5h×1.666667（1,771.11），高於法定 8h×1（1,666.67）；分段時數與分欄一致", () => {
+  it("引擎金額 = 2h×1.334 + 3.5h×1.667（1,771.35 → 進位到元 1,772），高於法定 8h×1（1,666.67）；分段時數與分欄一致", () => {
     const slip = enginePay(row, DEFAULT_RULE_CONFIG)
-    expect(slip.overtimePay).toBe(1771.11)
-    expect(slip.overtimePay).toBe(Math.round(HOURLY * (2 * 1.334 + 3.5 * 1.666667) * 100) / 100)
+    expect(slip.overtimePay).toBe(1772)
+    expect(slip.overtimePay).toBe(Math.ceil(HOURLY * (2 * 1.334 + 3.5 * 1.667)))
     expect(slip.overtimePay).toBeGreaterThan(Math.round(HOURLY * 8 * 100) / 100)
     expect(slip.overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
       [1.334, 2],
-      [1.666667, 3.5],
+      [1.667, 3.5],
     ])
   })
 
@@ -77,7 +77,7 @@ describe("例假出勤：取高者選中休息日分段", () => {
 })
 
 describe("例假出勤：取高者選中法定（給一日工資）", () => {
-  it("例假實做 4h：休息日 2h×1.334＋2h×1.666667 < 8h×1 → 維持 8h 一欄、標「例假：給一日工資」", () => {
+  it("例假實做 4h：休息日 2h×1.334＋2h×1.667 < 8h×1 → 維持 8h 一欄、標「例假：給一日工資」", () => {
     const row = adRow("regular_leave", 240, 480)
     expect(sheetOvertimeTiers(480, "regular_leave", DEFAULT_RULE_CONFIG, row)).toEqual({
       tier1: 480,
@@ -86,7 +86,7 @@ describe("例假出勤：取高者選中法定（給一日工資）", () => {
       pricing: { basis: "statutory", label: "例假：給一日工資" },
     })
     const slip = enginePay(row, DEFAULT_RULE_CONFIG)
-    expect(slip.overtimePay).toBe(Math.round(HOURLY * 8 * 100) / 100)
+    expect(slip.overtimePay).toBe(Math.ceil(HOURLY * 8))
     expect(slip.overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([[1, 8]])
   })
 
@@ -97,7 +97,7 @@ describe("例假出勤：取高者選中法定（給一日工資）", () => {
     expect(enginePay(row, rules).overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([[1, 8]])
   })
 
-  it("例假 10h（法定保底 8h 之外 2h）且休息日分段較高 → 2h／6h／2h（休息日第三段 ×2.666667）", () => {
+  it("例假 10h（法定保底 8h 之外 2h）且休息日分段較高 → 2h／6h／2h（休息日第三段 ×2.67）", () => {
     const row = adRow("regular_leave", 600, 600)
     expect(sheetOvertimeTiers(600, "regular_leave", DEFAULT_RULE_CONFIG, row)).toEqual({
       tier1: 120,
@@ -107,15 +107,15 @@ describe("例假出勤：取高者選中法定（給一日工資）", () => {
     })
     expect(enginePay(row, DEFAULT_RULE_CONFIG).overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
       [1.334, 2],
-      [1.666667, 6],
-      [2.666667, 2],
+      [1.667, 6],
+      [2.67, 2],
     ])
   })
 })
 
 describe("國定假日 fixedHolidayPay='max_weekday'", () => {
   const rules = withOvertime(DEFAULT_RULE_CONFIG, { fixedHolidayPay: "max_weekday" })
-  it("國定假日實做 7h：平日分段 2h×1.334＋5h×1.666667 > 8h×1 → 2h／5h、標「依平日加班分段計價」", () => {
+  it("國定假日實做 7h：平日分段 2h×1.334＋5h×1.667 > 8h×1 → 2h／5h、標「依平日加班分段計價」", () => {
     const row = adRow("fixed_holiday", 420, 480)
     expect(sheetOvertimeTiers(480, "fixed_holiday", rules, row)).toEqual({
       tier1: 120,
@@ -125,7 +125,7 @@ describe("國定假日 fixedHolidayPay='max_weekday'", () => {
     })
     expect(enginePay(row, rules).overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
       [1.334, 2],
-      [1.666667, 5],
+      [1.667, 5],
     ])
   })
   it("國定假日實做 3h → 法定較高，標「國定假日：給一日工資」", () => {
@@ -142,13 +142,13 @@ describe("國定假日 fixedHolidayPay='max_weekday'", () => {
 describe("平日／休息日：分欄與引擎逐日累進切段一致", () => {
   for (const rules of [DEFAULT_RULE_CONFIG, LEGACY_RULE_CONFIG_2026_09]) {
     const tag = rules === DEFAULT_RULE_CONFIG ? "新預設" : "舊預設"
-    it(`${tag} 平日加班 3.5h → 超過 2h 的 1.5h 進「超過2」欄；引擎 2h×1.334＋1.5h×1.666667`, () => {
+    it(`${tag} 平日加班 3.5h → 超過 2h 的 1.5h 進「超過2」欄；引擎 2h×1.334＋1.5h×1.667`, () => {
       const row = adRow("workday", 480 + 210, 210)
       const out = sheetOvertimeTiers(210, "workday", rules, row)
       expect(out).toEqual({ tier1: 120, tier2: 90, tier3: 0 })
       expect(enginePay(row, rules).overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
         [1.334, 2],
-        [1.666667, 1.5],
+        [1.667, 1.5],
       ])
     })
     it(`${tag} 休息日 9h → 2h／6h／1h；引擎同樣三段`, () => {
@@ -157,8 +157,8 @@ describe("平日／休息日：分欄與引擎逐日累進切段一致", () => {
       expect(out).toEqual({ tier1: 120, tier2: 360, tier3: 60 })
       expect(enginePay(row, rules).overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
         [1.334, 2],
-        [1.666667, 6],
-        [2.666667, 1],
+        [1.667, 6],
+        [2.67, 1],
       ])
     })
   }
@@ -173,7 +173,7 @@ describe("平日／休息日：分欄與引擎逐日累進切段一致", () => {
     const slip = computePayslip(rows.map((r) => toAttendanceDay(r, new Map())), SALARY, DEFAULT_RULE_CONFIG)
     expect(slip.overtimeSegments.map((s) => [s.multiplier, s.hours])).toEqual([
       [1.334, 4],
-      [1.666667, 2],
+      [1.667, 2],
     ])
   })
 })
@@ -207,7 +207,7 @@ describe("列印／匯出帶出計價說明", () => {
     expect(statementDayContent({ label: "", day } as never)).toBe("依休息日分段計價")
   })
 
-  it("薪資明細（無分段金額時）：例假選中休息日分段 → 時數歸到 ×1.334／×1.666667 兩列，不算「加發一日」", () => {
+  it("薪資明細（無分段金額時）：例假選中休息日分段 → 時數歸到 ×1.334／×1.667 兩列，不算「加發一日」", () => {
     const view = { days: [dayView({ tier1: 120, tier2: 210, pricing: { basis: "alternative", label: "依休息日分段計價" } })] } as unknown as SheetView
     expect(attendanceOtHours(view).regular).toEqual([0, 2, 3.5])
     const statutory = { days: [dayView({ tier1: 480, pricing: { basis: "statutory", label: "例假：給一日工資" } })] } as unknown as SheetView
@@ -223,15 +223,15 @@ describe("三級加班費（otPayByTierFromDays）：依時數段位分格，三
     return { slip, out, sum: Math.round((out.tier1 + out.tier2 + out.tier3) * 100) / 100 }
   }
 
-  it("例假 5.5h 選中休息日分段 → ≤2h 格 2h×1.334、3-8h 格 3.5h×1.666667（舊的倍率反推會錯放到 3-8h／9-12h）", () => {
+  it("例假 5.5h 選中休息日分段 → ≤2h 格 2h×1.334、3-8h 格 3.5h×1.667（舊的倍率反推會錯放到 3-8h／9-12h）", () => {
     const { slip, out, sum } = tiersOf([adRow("regular_leave", 330, 480)], DEFAULT_RULE_CONFIG)
     expect(out).toEqual({
       tier1: Math.round(HOURLY * 2 * 1.334 * 100) / 100,
-      tier2: Math.round(HOURLY * 3.5 * 1.666667 * 100) / 100,
-      tier3: 0,
+      tier2: Math.round(HOURLY * 3.5 * 1.667 * 100) / 100,
+      tier3: 0.65, // 加班費進位到元的尾差（1,772 − 1,771.35）放最後一格
     })
     expect(sum).toBe(slip.overtimePay)
-    expect(sum).toBe(1771.11)
+    expect(sum).toBe(1772)
     // 舊算法：×1.334 對到例假規則的第 2 段（9–10h）→ 歸錯格。
     const old = otPayByTierFromSegments(slip.overtimeSegments, DEFAULT_RULE_CONFIG)
     expect(old.tier1).toBe(0)
@@ -243,7 +243,7 @@ describe("三級加班費（otPayByTierFromDays）：依時數段位分格，三
     expect(out).toEqual({
       tier1: Math.round(HOURLY * 8 * 100) / 100,
       tier2: Math.round(HOURLY * 2 * 1.334 * 100) / 100,
-      tier3: 0,
+      tier3: 0.5, // 進位到元的尾差（2,223 − 2,222.50）
     })
     expect(sum).toBe(slip.overtimePay)
   })

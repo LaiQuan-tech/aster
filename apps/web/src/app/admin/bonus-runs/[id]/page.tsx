@@ -436,7 +436,7 @@ export default function BonusRunDetailPage() {
             <GrossProfitTable items={detail.items} />
           </div>
         )}
-        <ItemsTable items={detail.items} label={run.label} canSeeProfit={detail.canSeeProfit !== false} />
+        <ItemsTable items={detail.items} label={run.label} canSeeProfit={detail.canSeeProfit !== false} canSeeSharePct={detail.canSeeSharePct !== false} />
         <div className="mt-3 space-y-3">
           <SkippedList skipped={skipped} />
           <ExcludedArchivedList snapshot={detail.snapshot} />

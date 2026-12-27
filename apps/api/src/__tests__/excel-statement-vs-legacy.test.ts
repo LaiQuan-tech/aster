@@ -67,7 +67,7 @@ describe("月薪 A:I 版 vs 舊 14 欄版（2026-06 fixture）", () => {
     const rates = Array.from({ length: H - T }, (_, i) => cell(neu, T + i, 7)?.text)
     expect(rates[3]).toBe("超過8小時加班（3 小時）")
     const otBase = d.money!.overtimeHourlyBase ?? d.money!.hourlyWage
-    expect(cell(neu, T + 3, 8)?.value).toBe(Math.round(otBase * 2.666667 * 100) / 100)
+    expect(cell(neu, T + 3, 8)?.value).toBe(Math.round(otBase * 2.67 * 100) / 100)
     // B：當月有休息日／例假出勤 → 費率區再依日別加列；薪資列往下推，不跟費率列重疊
     expect(rates.some((x) => x?.startsWith("休息日"))).toBe(true)
     if (off.some((x) => x.dayType === "regular_leave")) expect(rates).toContain("例假（加發一日、補假）")

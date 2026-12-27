@@ -459,9 +459,11 @@ describe("ESS /my/bonus-history 精簡輸出", () => {
     expect(res.status).toBe(200)
     const row = res.body.rows.find((r: { projectId: string }) => r.projectId === P1)
     expect(Object.keys(row).sort()).toEqual(
-      ["amount", "asOf", "basis", "id", "kind", "label", "paidCumulative", "paidOn", "projectCode", "projectId", "projectName", "roleInProject", "runId", "shareAmount", "shareMode", "sharePct"].sort(),
+      ["amount", "asOf", "basis", "id", "kind", "label", "paidCumulative", "paidOn", "projectCode", "projectId", "projectName", "roleInProject", "runId", "shareAmount", "shareMode"].sort(),
     )
-    expect(row).toMatchObject({ amount: 90_000, paidCumulative: 90_000, sharePct: 30, label: "2026-Q3" })
+    expect(row).toMatchObject({ amount: 90_000, paidCumulative: 90_000, label: "2026-Q3" })
+    // I-1（2026-12-27）：成員看自己的金額，不看趴數
+    expect(res.body.canSeeSharePct).toBe(false)
     const forbidden = ["revenue", "cost", "disbursementCost", "subcontractCost", "grossProfit", "bonusPool", "bonusRatePct", "entitledCumulative", "receivedTotal", "receivedPct", "contractTotal", "paidBefore"]
     for (const r of res.body.rows) for (const k of forbidden) expect(r).not.toHaveProperty(k)
     const svc = await myBonusHistory(TENANT_ID, STAFF_ID)
@@ -530,7 +532,7 @@ describe("毛利欄位：只有老闆／platform_admin／授權 HR 看得到（2
     expect(stored.snapshot.grossProfit).toBe(3_000_000)
   })
 
-  it("匯出 xlsx：未授權 HR 移除「%／總獎金」欄（25 欄）；授權 HR 完整 27 欄", async () => {
+  it("匯出 xlsx：未授權 HR 移除「%／總獎金」與成員趴數、尚未分配欄（18 欄）；授權 HR 完整 27 欄", async () => {
     const binaryParser = (res: request.Response, cb: (err: Error | null, body: unknown) => void) => {
       const chunks: Buffer[] = []
       const stream = res as unknown as NodeJS.ReadableStream
@@ -544,16 +546,18 @@ describe("毛利欄位：只有老闆／platform_admin／授權 HR 看得到（2
       const wb = new ExcelJS.Workbook()
       await wb.xlsx.load(res.body as unknown as ArrayBuffer)
       const ws = wb.worksheets[0]!
-      return { count: ws.columnCount, row2: Array.from({ length: ws.columnCount }, (_, i) => ws.getRow(2).getCell(i + 1).value) }
+      return { count: ws.columnCount, row1: Array.from({ length: ws.columnCount }, (_, i) => ws.getRow(1).getCell(i + 1).value), row2: Array.from({ length: ws.columnCount }, (_, i) => ws.getRow(2).getCell(i + 1).value) }
     }
     const id = await createDraft()
     const plain = await columnsOf()
-    expect(plain.count).toBe(25)
+    expect(plain.count).toBe(18)
     expect(plain.row2).not.toContain("總獎金")
+    expect(plain.row1).not.toContain("尚未分配")
     fake.db.employees = fake.db.employees!.map((e) => (e.id === HR_ID ? { ...e, features: { seeGroupFinancials: true } } : e))
     const granted = await columnsOf()
     expect(granted.count).toBe(27)
     expect(granted.row2).toContain("總獎金")
+    expect(granted.row1).toContain("尚未分配")
   })
 
   it("授權 HR（features.seeGroupFinancials）：看得到毛利", async () => {

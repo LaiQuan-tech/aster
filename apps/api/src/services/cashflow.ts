@@ -169,6 +169,7 @@ export function cashflowRows(input: CashflowInput): CashflowRow[] {
   // 沒填入帳日但已填入帳金額的那部分已經列成「已收」，未收只列剩下的，才不會同一筆錢出現兩次。
   const undatedCents = new Map((input.undatedReceived ?? []).map((u) => [u.id, toCents(u.received_amount)]))
   for (const r of input.receivables ?? []) {
+    if (r.billingId === null) continue // 還沒建付款階段的案不是一筆收款（這裡沒開 includeNoBillings，不會有）
     const cents = toCents(r.unreceived) - (undatedCents.get(r.billingId) ?? 0)
     if (undatedCents.has(r.billingId) && cents <= 0) continue
     const days = overdueDays(r.invoicedOn, r.receivedOn, input.today, input.basis ?? "billed", r.billedOn, r.unreceived)

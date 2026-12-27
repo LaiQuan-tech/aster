@@ -191,8 +191,8 @@ describe("加班倍率", () => {
     expect(overtimeShortfalls(ruleOf(r1, "weekday_ot"), { multiplier: 1.334, tiers: [{ uptoHours: 2, multiplier: 1.334 }, { multiplier: 1.666667 }] })).toEqual([
       { from: 2, to: 2.5, company: 1.334, statutory: exactRate(1.666667), unpaid: false },
     ]);
-    // 引擎：加班 2.5 小時實付 150 × 1.334 × 2.5 = 500.25，法定最少 150 ×（2 × 4/3 + 0.5 × 5/3）= 525
-    expect(otPay(r1, 150)).toBe(500.25);
+    // 引擎：加班 2.5 小時實付 150 × 1.334 × 2.5 = 500.25 → 進位到元 501，法定最少 150 ×（2 × 4/3 + 0.5 × 5/3）= 525
+    expect(otPay(r1, 150)).toBe(501);
     expect(otPay(r1, 150)).toBeLessThan(150 * (2 * (4 / 3) + 0.5 * (5 / 3)));
 
     // 休息日切在 8.5：第 8～8.5 小時公司還在 ×1.666667，法定已是 2⅔
@@ -298,9 +298,9 @@ describe("加班時薪有沒有算進全勤", () => {
   it("有全勤但沒算進加班時薪 → 需人工確認，舉例與引擎一致", () => {
     const row = rowOf(bonus(false), "ot-wage-base");
     expect(row).toMatchObject({ status: "manual", statusText: "需人工確認", company: "全勤獎金（基準 2,000 元）沒有算進加班時薪" });
-    expect(otPay(bonus(false), 120)).toBe(400.2);
-    expect(otPay(bonus(true), 120)).toBe(422.43);
-    expect(row.note).toContain("平日加班 2 小時現在給 400.2 元，算進全勤是 422.43 元，差 22.23 元");
+    expect(otPay(bonus(false), 120)).toBe(401);
+    expect(otPay(bonus(true), 120)).toBe(423);
+    expect(row.note).toContain("平日加班 2 小時現在給 401 元，算進全勤是 423 元，差 22 元");
     expect(row.note).toContain("固定津貼要不要算進加班費");
     expect(row.where?.hint).toBe("「總覽」裡「加班時薪含全勤獎金」那一列的「修改」");
   });

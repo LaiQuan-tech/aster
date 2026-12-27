@@ -25,7 +25,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 /**
  * 2026-10-17 驗收修正 N1（超額另計不可重複給付）＋ S3（行事曆寫 regular_leave 遇舊 CHECK → 409）。
  * 情境：2026-06 的 22 個平日每天 09:00–20:00（扣午休 → 10h、加班 2h），月上限 40h（預設）、超額另行給付。
- * 月薪 36,000 → 時薪 150；全額加班 44h × 150 × 1.334 = 8,804.40；薪資單只算 40h = 8,004；另計 4h = 800.40。
+ * 月薪 36,000 → 時薪 150；全額加班 44h × 150 × 1.334 = 8,804.40；薪資單只算 40h = 8,004；另計 4h = 801。
  * ⚠️ 識別碼都是假值。
  */
 const TPE = "Asia/Taipei"
@@ -106,14 +106,14 @@ async function approveFresh() {
 }
 
 describe("N1 超額另計：月表重開／退回作廢草稿、薪資執行擋未核准", () => {
-  it("核准 → 另計 240 分、800.40；薪資單 8,004 ＋ 另計 800.40 ＝ 全額 8,804.40", async () => {
+  it("核准 → 另計 240 分、801；薪資單 8,004 ＋ 另計 801 ＝ 全額 8,804.40", async () => {
     const res = await approveFresh()
     expect(res.warnings).toEqual([])
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4, status: "draft" })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801, status: "draft" })
     const run = await post("/payroll/run").send({ period: PERIOD, employeeId: EMP })
     expect(run.status, JSON.stringify(run.body)).toBe(201)
     expect(otPayOfSlip()).toBe(8004)
-    expect(Math.round((otPayOfSlip() + Number(settlement().amount)) * 100) / 100).toBe(8804.4)
+    expect(Math.round((otPayOfSlip() + Number(settlement().amount)) * 100) / 100).toBe(8805)
   })
 
   it("核准 → 重開 → 另計草稿作廢（0／0＋註記），跑薪資 409 beyond_cap_sheet_not_approved", async () => {
@@ -128,17 +128,17 @@ describe("N1 超額另計：月表重開／退回作廢草稿、薪資執行擋�
     expect(fake.db.payslips ?? []).toHaveLength(0)
   })
 
-  it("重開 → 重新核准 → 另計重算 240／800.40、註記換回；薪資單＋另計＝全額", async () => {
+  it("重開 → 重新核准 → 另計重算 240／801、註記換回；薪資單＋另計＝全額", async () => {
     await approveFresh()
     await reopenSheet(TENANT_ID, sheetRow().id, HR, "測試重開")
     readyForApproval()
     await approveSheet(TENANT_ID, sheetRow().id, HR)
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4, status: "draft" })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801, status: "draft" })
     expect(String(settlement().note)).not.toContain(BEYOND_CAP_VOID_NOTE)
     expect(fake.db.overtime_settlements).toHaveLength(1)
     const run = await post("/payroll/run").send({ period: PERIOD, employeeId: EMP })
     expect(run.status, JSON.stringify(run.body)).toBe(201)
-    expect(Math.round((otPayOfSlip() + Number(settlement().amount)) * 100) / 100).toBe(8804.4)
+    expect(Math.round((otPayOfSlip() + Number(settlement().amount)) * 100) / 100).toBe(8805)
   })
 
   it("從 approved 退回同樣作廢草稿", async () => {
@@ -152,7 +152,7 @@ describe("N1 超額另計：月表重開／退回作廢草稿、薪資執行擋�
     const row = settlement()
     row.status = "paid"
     const reopened = await reopenSheet(TENANT_ID, sheetRow().id, HR, "測試重開")
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4, status: "paid" })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801, status: "paid" })
     expect(reopened.warnings.join("")).toContain("已另行付款")
     // 通知核准的 HR
     expect((fake.db.notifications ?? []).some((n) => n.employee_id === HR && String(n.body).includes("已另行付款"))).toBe(true)

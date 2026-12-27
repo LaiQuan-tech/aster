@@ -445,7 +445,7 @@ export function SubcontractsCard({
                                           {p.disbursementNo}
                                         </Link>
                                       ) : originallyPaid ? (
-                                        <span className="whitespace-nowrap text-amber-700" title="直接在這裡填了放款日，沒有放款單；放款頁的本月／本年放款不含這筆，會另外提示。">只登記在專案頁</span>
+                                        <span className="whitespace-nowrap text-amber-700" title="以前直接在這裡登記的放款，沒有放款單；放款頁的本月／本年放款不含這筆，會另外提示。">只登記在專案頁</span>
                                       ) : canOpenDisbursement && p.id && !p.paidOn && (p.effectiveAmount ?? p.amount ?? 0) > 0 ? (
                                         <Link href={openDisbursementHref(p.id)} target="_blank" className="whitespace-nowrap hover:underline" style={{ color: "var(--brand)" }}>開放款單</Link>
                                       ) : (
@@ -453,18 +453,16 @@ export function SubcontractsCard({
                                       )}
                                     </td>
                                     <td className="py-1 pr-2">
-                                      {p.disbursementId ? (
-                                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">{p.paidOn ?? "—"}</span>
-                                      ) : (
-                                        <input className="rounded border border-gray-300 px-1 py-0.5" type="date" value={p.paidOn ?? ""} onChange={(e) => patchPayment(row.id as string, pIdx, { paidOn: e.target.value || null })} />
+                                      {/* I-3：放款日只能由放款單帶回，這裡唯讀；舊的手動登記可撤銷（存檔時要填理由）。 */}
+                                      <span className="whitespace-nowrap rounded bg-gray-100 px-1.5 py-0.5 text-gray-500" title="放款日由放款單付款後自動帶回">{p.paidOn ?? "—"}</span>
+                                      {originallyPaid && !p.disbursementId && (
+                                        <button type="button" className="ml-1 text-gray-400 hover:text-red-600" onClick={() => patchPayment(row.id as string, pIdx, p.paidOn ? { paidOn: null } : { paidOn: orig!.paidOn })}>
+                                          {p.paidOn ? "撤銷" : "復原"}
+                                        </button>
                                       )}
                                     </td>
                                     <td className="py-1 pr-2">
-                                      {p.disbursementId ? (
-                                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">{fmtMoney(p.paidAmount ?? null)}</span>
-                                      ) : (
-                                        <MoneyInput className="w-20 rounded border border-gray-300 px-1 py-0.5 text-right" value={p.paidAmount ?? ""} placeholder={fmtMoney(p.netAmount ?? null)} onValueChange={(v) => patchPayment(row.id as string, pIdx, { paidAmount: v === "" ? null : Number(v) })} />
-                                      )}
+                                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">{p.paidOn ? fmtMoney(p.paidAmount ?? null) : "—"}</span>
                                     </td>
                                     <td className="py-1 pr-2 text-right text-gray-500">{fmtMoney(p.withheldAmount ?? null)}</td>
                                     <td className="py-1 pr-2">
@@ -497,6 +495,7 @@ export function SubcontractsCard({
                             </tbody>
                           </table>
                         </StickyTableScroll>
+                        <p className="mt-2 text-xs text-gray-500">放款日與實付不能在這裡填：請先按「驗收確認」，再開立放款單送簽核，放款後會自動帶回。</p>
                         <div className="mt-2 flex items-center gap-3">
                           <Button type="button" variant="secondary" className="md:min-h-10" onClick={() => addPaymentRow(row.id as string)}>＋ 新增一期</Button>
                           <PrimaryButton type="button" onClick={() => saveSubcontractPayments(row.id as string)} disabled={savingPayments === row.id}>

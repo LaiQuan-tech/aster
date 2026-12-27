@@ -14,7 +14,7 @@ import {
   type ProjectMemberRole,
   type ShareMode,
 } from "@/lib/projects-api";
-import { humanizeBonusEditError } from "@/lib/projects-ext-api";
+import { humanizeBonusEditError, SHARE_LOCKED_HINT } from "@/lib/projects-ext-api";
 import {
   newShareRow,
   orderShareMembers,
@@ -61,6 +61,10 @@ interface BonusShareCardProps {
   legacyBonusPool: number | null;
   /** 看不到毛利／獎金比例（經理、主辦、未授權 HR）：不在本機推算獎金總額，每人金額顯示後端估算。 */
   profitHidden: boolean;
+  /** I-1：看不到獎金趴數（經理、主辦、部門主管、一般 HR）：不畫％欄與合計，儲存時也不送趴數。 */
+  pctHidden?: boolean;
+  /** I-2：已有入帳且設過分潤 → 獎金比例與％鎖住，要改請複製新階段；仍可加 0% 成員、換角色。 */
+  shareLocked?: boolean;
   /** 本案已有核准／發放過的獎金紀錄 → 變更原因必填。 */
   reasonRequired: boolean;
   /** false＝不能換人／加列／移除（ESS 老闆頁沒有員工名冊，只調比例與角色）。 */
@@ -77,10 +81,10 @@ const cell = "border-b border-gray-200 px-2 py-2";
  * 存的％就是 project_members.share_pct，獎金引擎拆給每個人用的就是這個值。
  */
 export function BonusShareCard({
-  projectId, shareMode, members, emps, canBonus, canEditBonus: canEditBonusProp, locked = false, bossConfigured, defaultSharePctByRole,
+  projectId, shareMode, members, emps, canBonus, canEditBonus: canEditBonusProp, pctHidden = false, shareLocked = false, locked = false, bossConfigured, defaultSharePctByRole,
   contractAmount, estimate, bonusRatePct, legacyBonusPool, profitHidden, reasonRequired, allowRosterEdit: allowRosterEditProp = true, setError, load,
 }: BonusShareCardProps) {
-  const canEditBonus = canEditBonusProp && !locked;
+  const canEditBonus = canEditBonusProp && !locked && !shareLocked;
   const allowRosterEdit = allowRosterEditProp && !locked;
   const [rows, setRows] = useState<ShareRow[]>(() => shareRowsOf(members));
   const [rate, setRate] = useState<number | null>(bonusRatePct);
@@ -99,7 +103,7 @@ export function BonusShareCard({
   /** 伺服器上％或金額 > 0 的成員：移除或換人＝改分潤，只有老闆。 */
   const hasShareOnServer = (row: ShareRow) => {
     const m = row.memberId ? byMemberId.get(row.memberId) : undefined;
-    return !!m && ((m.sharePct ?? 0) > 0 || (m.shareAmount ?? 0) > 0);
+    return !!m && ((m.sharePct ?? 0) > 0 || (m.shareAmount ?? 0) > 0 || (pctHidden && (m.estimatedAmount ?? 0) > 0));
   };
 
   const total = useMemo(
@@ -132,7 +136,7 @@ export function BonusShareCard({
     setSaving(true);
     setError(null);
     try {
-      const res = await saveProjectShareRevision(projectId, shareRevisionBodyOf({ rows, bonusRatePct: rate, includeRate: !profitHidden, reason, convertToPool }));
+      const res = await saveProjectShareRevision(projectId, shareRevisionBodyOf({ rows, bonusRatePct: rate, includeRate: !profitHidden, includePct: !pctHidden, reason, convertToPool }));
       setReason("");
       await load();
       // load() 會清掉頁面錯誤並讓本卡重掛，所以轉換沒完成的提示放在 load 之後、用頁面層的 setError。
@@ -145,7 +149,7 @@ export function BonusShareCard({
     }
   }
 
-  const lockedHint = locked ? "已鎖定：舊階段的獎金比例與成員趴數不可修改" : bossConfigured ? "獎金比例與各成員％僅老闆可修改" : "尚未指定老闆：獎金比例與各成員％僅老闆可修改，請先到公司設定指定老闆";
+  const lockedHint = locked ? "已鎖定：舊階段的獎金比例與成員趴數不可修改" : shareLocked ? "本案已有入帳：獎金比例與各成員％不可直接修改，請複製新階段" : bossConfigured ? "獎金比例與各成員％僅老闆可修改" : "尚未指定老闆：獎金比例與各成員％僅老闆可修改，請先到公司設定指定老闆";
   const basisHint = total.basis === "gross_profit"
     ? `獎金總額＝目前累計毛利${total.base != null ? ` ${fmtMoney(total.base)}` : ""} × 獎金比例。`
     : `獎金總額＝含稅合約額${total.base != null ? ` ${fmtMoney(total.base)}` : ""} × 獎金比例。`;
@@ -155,10 +159,15 @@ export function BonusShareCard({
       <h2 className="text-sm font-semibold text-gray-700">獎金分潤</h2>
       <div className="flex flex-wrap items-center gap-2">
         {pctLocked && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-800">{lockedHint}</span>}
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${totals.sharePctTotal <= 100 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>比例合計 {totals.sharePctTotal}%</span>
+        {!pctHidden && <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${totals.sharePctTotal <= 100 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>比例合計 {totals.sharePctTotal}%</span>}
       </div>
     </div>
 
+    {shareLocked && !locked && (
+      <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="share-locked-notice">
+        {SHARE_LOCKED_HINT}這裡仍可新增比例為 0 的成員、調整角色。
+      </p>
+    )}
     {isFixed && (
       <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="fixed-amount-notice">
         此專案原為「指定金額」模式（指定金額已停用）。請設定獎金比例與各成員％，{canEditBonus ? "儲存後改為百分比模式。" : "由老闆儲存後改為百分比模式。"}
@@ -188,7 +197,7 @@ export function BonusShareCard({
       </div>
     </div>
     <p className="mt-1 text-xs text-gray-500">
-      {profitHidden ? "獎金比例與總額僅老闆與經授權人員可見；下方金額為系統估算的累計應得。" : `${basisHint}試算金額＝獎金總額 × 該成員％；實際依入帳進度分次撥款，已發放不變，差額在下一次撥款調整。`}
+      {profitHidden ? `獎金比例與總額僅老闆與經授權人員可見；下方金額為系統估算的累計應得。${pctHidden ? "各成員分潤比例僅老闆與算獎金的人可見。" : ""}` : `${basisHint}試算金額＝獎金總額 × 該成員％；實際依入帳進度分次撥款，已發放不變，差額在下一次撥款調整。`}
     </p>
 
     <StickyTableScroll className="mt-3">
@@ -196,12 +205,12 @@ export function BonusShareCard({
         <thead><tr className="border-b border-gray-300 text-left text-xs text-gray-500">
           <th className="px-2 py-2 font-medium">角色</th>
           <th className="px-2 py-2 font-medium">員工</th>
-          <th className="px-2 py-2 text-right font-medium">％</th>
+          {!pctHidden && <th className="px-2 py-2 text-right font-medium">％</th>}
           <th className="px-2 py-2 text-right font-medium">試算金額</th>
           <th className="w-14 px-2 py-2" aria-label="操作" />
         </tr></thead>
         <tbody>
-          {rows.length === 0 && <tr><td colSpan={5} className="px-2 py-4 text-center text-sm text-gray-400">尚無成員，按下方「＋ 新增一列」加入</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={pctHidden ? 4 : 5} className="px-2 py-4 text-center text-sm text-gray-400">尚無成員，按下方「＋ 新增一列」加入</td></tr>}
           {rows.map((row) => {
             const server = byEmployee.get(row.employeeId);
             const original = row.memberId ? byMemberId.get(row.memberId) : undefined;
@@ -237,12 +246,12 @@ export function BonusShareCard({
                 )}
                 {isFixed && original?.shareAmount != null && <p className="px-1 text-[11px] text-gray-500">原指定金額 {fmtMoney(original.shareAmount)}</p>}
               </td>
-              <td className={`${cell} text-right`}>
+              {!pctHidden && <td className={`${cell} text-right`}>
                 <div className="flex items-center justify-end gap-1">
                   <input aria-label={`${label}分潤比例`} className="w-20 rounded border border-gray-300 px-2 py-1.5 text-right disabled:bg-gray-50 disabled:text-gray-500" type="number" min="0" max="100" step="0.01" disabled={pctLocked} title={pctLocked ? lockedHint : undefined} value={Number.isFinite(row.sharePct) ? row.sharePct : ""} onChange={(e) => patchRow(row.key, (r) => ({ ...r, sharePct: e.target.value === "" ? 0 : Number(e.target.value) }))} />
                   <span className="text-gray-500">%</span>
                 </div>
-              </td>
+              </td>}
               <td className={`${cell} text-right`}>
                 <p className="py-1.5 font-medium">{fmtMoney(amount)}</p>
                 {paid != null && paid > 0 && <p className="text-[11px] text-gray-500">已發 {fmtMoney(paid)}</p>}
@@ -253,7 +262,7 @@ export function BonusShareCard({
             </tr>;
           })}
         </tbody>
-        <tfoot className="text-sm">
+        {!pctHidden && <tfoot className="text-sm">
           <tr className="border-t border-gray-300">
             <td className="px-2 py-2 font-medium text-gray-700" colSpan={2}>合計</td>
             <td className={`px-2 py-2 text-right font-semibold ${totals.sharePctTotal > 100 ? "text-red-700" : "text-gray-900"}`}>{totals.sharePctTotal}%</td>
@@ -266,7 +275,7 @@ export function BonusShareCard({
             <td className="px-2 py-1 text-right text-amber-700">{profitHidden ? "—" : fmtMoney(totals.unallocatedAmount)}</td>
             <td />
           </tr>
-        </tfoot>
+        </tfoot>}
       </table>
     </StickyTableScroll>
     {allowRosterEdit && <button type="button" className="mt-2 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" onClick={addRow}>＋ 新增一列</button>}
@@ -279,6 +288,6 @@ export function BonusShareCard({
       <PrimaryButton onClick={save} disabled={saving || totals.sharePctTotal > 100}>{saving ? "儲存中…" : "儲存"}</PrimaryButton>
     </div>}
     {rowError && rows.length > 0 && rowError.includes("請選擇員工") && <p className="mt-2 text-xs text-amber-700">{rowError}</p>}
-    {pctLocked && allowRosterEdit && <p className="mt-2 text-xs text-gray-500">您可以新增成員、調整角色，並移除比例為 0 的成員；新成員比例為 0，由老闆設定。移除有比例的成員須由老闆操作。</p>}
+    {pctLocked && !shareLocked && allowRosterEdit && <p className="mt-2 text-xs text-gray-500">您可以新增成員、調整角色，並移除比例為 0 的成員；新成員比例為 0，由老闆設定。移除有比例的成員須由老闆操作。</p>}
   </Card>;
 }

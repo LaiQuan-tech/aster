@@ -42,7 +42,7 @@ function h(n: number): string {
 
 /**
  * 倍率照規則存的值完整顯示（＝引擎計算用的數字，業主可照著驗算）；接近「整數又 1/3、2/3」時
- * 附上分數，例 1.666667 → 「×1.666667（1又2/3）」、2.666667 → 「×2.666667（2又2/3）」。
+ * 附上分數（舊規則存的六位數才會），例 1.666667 → 「×1.666667（1又2/3）」、2.666667 → 「×2.666667（2又2/3）」。
  */
 export function x(m: number): string {
   const whole = Math.floor(m)
@@ -75,8 +75,8 @@ export function otTierLabelsFor(rules: RuleConfig): [string, string, string] {
     rules.overtime.rules.find((r) => r.when === "weekday_ot")?.tiers ?? []
   const first = tiers[0]?.uptoHours
   if (first == null) return ["加班", "—", "—"]
-  // 平日規則只有兩段（新租戶法定整套：前 2h ×1.334、之後 ×1.666667）時，第三欄的界線取休息日規則
-  // 第二段的上限（休息日第 9 小時起 ×2.666667 落在第三欄）——前提是兩條規則第一段的界線相同。
+  // 平日規則只有兩段（新租戶法定整套：前 2h ×1.334、之後 ×1.667）時，第三欄的界線取休息日規則
+  // 第二段的上限（休息日第 9 小時起 ×2.67 落在第三欄）——前提是兩條規則第一段的界線相同。
   const restTiers = rules.overtime.rules.find((r) => r.when === "rest_day")?.tiers ?? []
   const second = tiers[1]?.uptoHours ?? (restTiers[0]?.uptoHours === first ? restTiers[1]?.uptoHours : undefined)
   return [

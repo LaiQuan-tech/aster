@@ -109,4 +109,11 @@ describe("送出的 body", () => {
     expect(body).not.toHaveProperty("bonusRatePct")
     expect(body).not.toHaveProperty("shareMode")
   })
+  it("I-1 看不到趴數的人不送 sharePct（不可把遮罩後的 0 存回去）；其餘欄位照送", () => {
+    const body = shareRevisionBodyOf({ rows, bonusRatePct: null, includeRate: false, includePct: false, reason: "加人", convertToPool: false })
+    expect(body.members).toEqual([
+      { memberId: "m1", employeeId: "e1", roleInProject: "manager" },
+      { employeeId: "e2", roleInProject: "member" },
+    ])
+  })
 })

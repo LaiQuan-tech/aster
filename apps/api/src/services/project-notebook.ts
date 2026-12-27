@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js"
+import { SHARE_PCT_ADJUSTMENT_FIELDS } from "./audit-labels.js"
 import { isMissingTableError } from "../lib/schema-compat.js"
 
 /**
@@ -11,7 +12,8 @@ import { isMissingTableError } from "../lib/schema-compat.js"
  * 不新增任何金流寫入路徑；記事的新增／刪除在 routes/project-notebook.ts。
  *
  * 權限遮蔽在這裡做（呼叫端先算好 access）：
- *   • 分潤事件（share）只有 canBonus 看得到（會計有 finance 但沒有 bonus）。
+ *   • 分潤事件（share）只有 canBonus 看得到（會計有 finance 但沒有 bonus）；其中趴數（I-1）只給老闆＋算獎金的人，
+ *     獎金比例／獎金池／金額只給看得到毛利的人（同 GET /projects/:id/adjustments）。
  *   • 合約內容欄位（content_note）與附件檔名只有 canSeeContractDocs 看得到；
  *     其餘 finance 人只看得到合約金額／標題／日期（同合約卡的規則）。
  * project_notes 未套用 sql/0207 時 notesAvailable=false、記事區提示待套用，
@@ -102,6 +104,10 @@ export interface NotebookInput {
   documents: Row[]
   employeeNames: Map<string, string>
   canBonus: boolean
+  /** 獎金趴數（I-1）；省略＝看不到。 */
+  canSharePct?: boolean
+  /** 專案毛利（獎金比例、獎金池、固定金額）；省略＝看不到。 */
+  canProfit?: boolean
   canSeeContractDocs: boolean
 }
 
@@ -226,6 +232,7 @@ export function buildNotebook(input: NotebookInput): { summary: NotebookSummary;
   // 分潤設定與變更過程：只有看得到分潤的人。
   if (input.canBonus) {
     for (const a of input.shareAdjustments) {
+      if (SHARE_PCT_ADJUSTMENT_FIELDS.has(String(a.field)) ? !input.canSharePct : a.field !== "role" && a.field !== "share_mode" && !input.canProfit) continue
       const who = nameOf(a.employee_id)
       const field = SHARE_FIELD_LABEL[String(a.field)] ?? String(a.field)
       const fmt = (v: unknown) => (v == null ? "—" : String(num(v)))
@@ -295,7 +302,7 @@ async function selectAll(table: string, tenantId: string, projectId: string, col
 export async function loadProjectNotebook(
   tenantId: string,
   projectId: string,
-  access: { finance: boolean; bonus: boolean; contractDocs: boolean },
+  access: { finance: boolean; bonus: boolean; contractDocs: boolean; sharePct?: boolean; profit?: boolean },
 ): Promise<ProjectNotebook | null> {
   const { data: project, error: projErr } = await supabaseAdmin
     .from("projects")
@@ -407,6 +414,8 @@ export async function loadProjectNotebook(
     contracts, billings, disbursements, subcontracts, subcontractPayments,
     shareAdjustments, notes, documents, employeeNames,
     canBonus: access.bonus,
+    canSharePct: access.sharePct === true,
+    canProfit: access.profit === true,
     canSeeContractDocs: access.contractDocs,
   })
   return { summary, events, notes, notesAvailable, access }

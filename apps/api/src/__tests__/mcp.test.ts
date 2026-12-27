@@ -18,6 +18,7 @@ import { revokeMcpAccessSafely } from "../services/mcp/revoke.js"
 import { aiText, dangerFieldsOf, maskAccount } from "../services/mcp/pending-target.js"
 import { TOOL_DEADLINE_MS, withDeadline } from "../services/mcp/tools.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 /**
  * MCP 連接（2026-11-02）：OAuth 2.1（DCR → authorize＋PKCE → token → MCP → refresh → revoke）、個人金鑰、
@@ -906,6 +907,7 @@ describe("H2：無權讀取者不能經待確認窺探資料", () => {
     const base = `/vendors/${VENDOR}/bank-accounts`
     beforeEach(() => {
       seed()
+      fake.db.tenants![0]!.features = { ...fake.db.tenants![0]!.features, ...HR_DISBURSE }
       fake.db.disbursements![0]!.vendor_id = VENDOR
       fake.db.vendor_bank_change_requests = []
       const account = (id: string, label: string, no: string): Row => ({ id, tenant_id: TENANT_ID, vendor_id: VENDOR, label, bank_code: "001", bank_name: "測試二銀", bank_account: no, account_holder: "廠商乙", is_default: false, disabled_at: null, bank_verified_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z" })

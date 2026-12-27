@@ -190,11 +190,11 @@ describe("多人：各自正確、互不串資料", () => {
     expect(leave?.dataThrough).toBe("2026-12-08")
     expect(leave?.futureDays).toBe(1)
 
-    // 月薪 48,000：時薪 200；平日加班 2 小時 ×200×(1＋1/3)＝533.33…
+    // 月薪 48,000：時薪 200；平日加班 2 小時 ×200×1.334＝533.6 → 進位到元 534
     const ot = byId(res.body, OVERTIME)
     expect(ot).toMatchObject({ status: "ok", method: "monthly" })
     expect(amount(ot, "base")).toBe(48000)
-    expect(amount(ot, "overtimePay")).toBeCloseTo((200 * 2 * 4) / 3, 0)
+    expect(amount(ot, "overtimePay")).toBe(534)
     expect(amount(ot, "leaveDeduction")).toBe(0)
     expect(ot?.net).toBe(48000 + (amount(ot, "overtimePay") ?? 0))
     expect(ot?.dataThrough).toBe("2026-12-03")

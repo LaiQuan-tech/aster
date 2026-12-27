@@ -104,9 +104,10 @@ export function StatusBadge({ status }: { status: BonusRun["status"] }) {
 
 /**
  * `canSeeProfit=false`（未授權看集團財務的 HR，2026-10-26）：「獎金比例」只留「本次獎金」，% 與總獎金（＝累計獎金池，
- * 可反推毛利）兩欄不畫。發放要用的金額、入帳、趴數照常。
+ * 可反推毛利）兩欄不畫。發放要用的金額、入帳照常。
+ * `canSeeSharePct=false`（I-1，2026-12-27）：各成員的 % 與「尚未分配」整欄不畫，只留姓名。
  */
-export function ItemsTable({ items, label = "", canSeeProfit = true }: { items: BonusRunPreview["items"]; label?: string; canSeeProfit?: boolean }) {
+export function ItemsTable({ items, label = "", canSeeProfit = true, canSeeSharePct = true }: { items: BonusRunPreview["items"]; label?: string; canSeeProfit?: boolean; canSeeSharePct?: boolean }) {
   if (items.length === 0) return <Empty>沒有可發放的明細（沒有「有成員、可計算」的專案）</Empty>;
   const rows = buildBonusRegisterRows(items);
   const slotHeaders = ["經理", "組員1", "組員2", "組員3", "組員4", "支援"];
@@ -120,8 +121,8 @@ export function ItemsTable({ items, label = "", canSeeProfit = true }: { items: 
             <th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>之前請領</th><th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>之前請領%</th>
             <th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>本次請款</th><th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>本次款%</th><th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>累積 %</th>
             <th className="border border-gray-200 px-2.5 py-1.5" colSpan={canSeeProfit ? 3 : 1}>獎金比例</th>
-            {slotHeaders.flatMap((header) => [<th key={`${header}-name`} className="border border-gray-200 px-2.5 py-2" rowSpan={2}>{header}</th>, <th key={`${header}-pct`} className="border border-gray-200 px-2.5 py-2" rowSpan={2} aria-label={`${header}比例`} />])}
-            <th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>尚未分配</th><th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>備註</th>
+            {slotHeaders.flatMap((header) => [<th key={`${header}-name`} className="border border-gray-200 px-2.5 py-2" rowSpan={2}>{header}</th>, canSeeSharePct ? <th key={`${header}-pct`} className="border border-gray-200 px-2.5 py-2" rowSpan={2} aria-label={`${header}比例`} /> : null])}
+            {canSeeSharePct && <th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>尚未分配</th>}<th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>備註</th>
           </tr>
           <tr className="bg-gray-50 text-center text-xs font-medium text-gray-600">
             {canSeeProfit && <><th className="border border-gray-200 px-2.5 py-1.5">%</th><th className="border border-gray-200 px-2.5 py-1.5">總獎金</th></>}<th className="border border-gray-200 px-2.5 py-1.5">本次獎金</th>
@@ -149,16 +150,16 @@ export function ItemsTable({ items, label = "", canSeeProfit = true }: { items: 
               <td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{fmtPct(it.currentReceivedPct ?? (it.contractTotal ? currentReceived / it.contractTotal : 0))}</td><td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{fmtPct(it.receivedPct)}</td>
               {canSeeProfit && <><td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{it.bonusRatePct == null ? "—" : `${it.bonusRatePct}%`}</td><td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{fmtMoney(it.bonusPool)}</td></>}
               <td className={`border border-gray-200 px-2.5 py-1.5 text-right tabular-nums font-semibold ${overpaid > 0 ? "text-red-600" : ""}`}>{fmtMoney(register.currentBonus)}</td>
-              {members.map((member, memberIndex) => <Fragment key={member?.employeeId ?? `empty-${memberIndex}`}><td className="border border-gray-200 px-2.5 py-1.5">{member?.employeeName ?? ""}</td><td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{member ? (member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : fmtMoney(member.shareAmount)) : ""}</td></Fragment>)}
-              <td className={`border border-gray-200 px-2.5 py-1.5 text-right tabular-nums ${unallocatedPct > 0 ? "font-semibold text-red-600" : ""}`}>{unallocatedPct}%</td>
+              {members.map((member, memberIndex) => <Fragment key={member?.employeeId ?? `empty-${memberIndex}`}><td className="border border-gray-200 px-2.5 py-1.5">{member?.employeeName ?? ""}</td>{canSeeSharePct && <td className="border border-gray-200 px-2.5 py-1.5 text-right tabular-nums">{member ? (member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : fmtMoney(member.shareAmount)) : ""}</td>}</Fragment>)}
+              {canSeeSharePct && <td className={`border border-gray-200 px-2.5 py-1.5 text-right tabular-nums ${unallocatedPct > 0 ? "font-semibold text-red-600" : ""}`}>{unallocatedPct}%</td>}
               <td className="border border-gray-200 px-2.5 py-1.5">
                 {overpaid > 0 ? <span className="font-medium text-red-600">超發 {fmtMoney(overpaid)}</span> : (it.projectNote ?? "—")}
-                {register.overflowMembers.length > 0 && <div className="mt-1 text-amber-700">其他分配：{register.overflowMembers.map((member) => `${member.employeeName ?? member.employeeId} ${member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : fmtMoney(member.shareAmount)}`).join("、")}</div>}
+                {register.overflowMembers.length > 0 && <div className="mt-1 text-amber-700">其他分配：{register.overflowMembers.map((member) => !canSeeSharePct ? (member.employeeName ?? member.employeeId) : `${member.employeeName ?? member.employeeId} ${member.shareMode === "pool_pct" ? `${member.sharePct ?? 0}%` : fmtMoney(member.shareAmount)}`).join("、")}</div>}
               </td>
             </tr>
           )})}
         </tbody>
-        <tfoot><tr className={sheet.totalRow}><td className="border border-gray-200 px-2.5 py-2 text-right" colSpan={canSeeProfit ? 12 : 10}>合計（{rows.length} 案）</td><td className="border border-gray-200 px-2.5 py-2 text-right">{fmtMoney(rows.reduce((sum, row) => sum + row.currentBonus, 0))}</td><td className="border border-gray-200" colSpan={14} /></tr></tfoot>
+        <tfoot><tr className={sheet.totalRow}><td className="border border-gray-200 px-2.5 py-2 text-right" colSpan={canSeeProfit ? 12 : 10}>合計（{rows.length} 案）</td><td className="border border-gray-200 px-2.5 py-2 text-right">{fmtMoney(rows.reduce((sum, row) => sum + row.currentBonus, 0))}</td><td className="border border-gray-200" colSpan={canSeeSharePct ? 14 : 7} /></tr></tfoot>
       </table>
     </div>
   );

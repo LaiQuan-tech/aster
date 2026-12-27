@@ -35,6 +35,7 @@ vi.mock("../services/disbursements.js", async (orig) => {
 import { disbursementsRouter } from "../routes/disbursements.js"
 import { batchPayAmountError, batchPayStatusError } from "../services/disbursement-batch-pay.js"
 import { fake, TENANT_ID } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 /** ⚠️ 全部是明顯的假資料。 */
 const app = express()
@@ -62,6 +63,7 @@ function seed(n: string, status: string, amount = 10000) {
 
 beforeEach(() => {
   fake.reset()
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE } }]
   fake.db.employees = [
     { id: "cccccccc-0000-4000-8000-000000000001", tenant_id: TENANT_ID, user_id: "hr-user", role: "hr_admin", dept_id: null },
     { id: "cccccccc-0000-4000-8000-000000000003", tenant_id: TENANT_ID, user_id: "accountant-user", role: "accountant", dept_id: null },

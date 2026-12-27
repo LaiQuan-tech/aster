@@ -401,6 +401,55 @@ export function receivableState(input: {
   return "unbilled"
 }
 
+/**
+ * 請款走到哪一步（I-5，2026-12-27）：**不看逾期**。`receivableState` 的「逾期」會蓋掉「已開票未入帳」，
+ * 所以篩「已開票未入帳」時逾期的那些會漏掉（0914 L376-377）。畫面與篩選改成兩件事分開：
+ *   stage＝未請款／已請款未開票／已開票未入帳／已入帳；逾期另外標（overdueDays > 0）。
+ * 有發票號碼但沒填開票日也算已開票（同年度總表 annualInvoicedTotal）。
+ */
+export type ReceivableStage = "unbilled" | "billed" | "invoiced" | "received"
+
+export function receivableStage(input: {
+  billedOn: string | null
+  invoicedOn: string | null
+  invoiceNo?: string | null
+  receivedOn: string | null
+  unreceived?: number | null
+}): ReceivableStage {
+  if (isFullyReceived(input.receivedOn, input.unreceived)) return "received"
+  if (input.invoicedOn || input.invoiceNo) return "invoiced"
+  return input.billedOn ? "billed" : "unbilled"
+}
+
+/** 催款清單的排序（I-6；0807 L233、0914 L358-360）。 */
+export const RECEIVABLE_SORTS = ["unreceived_pct", "time", "name", "date"] as const
+export type ReceivableSort = (typeof RECEIVABLE_SORTS)[number]
+
+type SortableReceivable = ReceivableSortKey & { projectName: string; projectOpenedOn: string | null }
+
+/**
+ * unreceived_pct＝未收比例（預設，高到低）；time＝拖欠時間（逾期天數，久的在前）；name＝專案名稱；date＝開案日期（新到舊）。
+ * 沒有值的一律排最後（不管升冪降冪）；同值時照原本的「先追誰」順序。
+ */
+export function receivableComparator<T extends SortableReceivable>(sort: ReceivableSort, dir: "asc" | "desc"): (a: T, b: T) => number {
+  const sign = dir === "asc" ? 1 : -1
+  const valueOf = (r: T): number | string | null =>
+    sort === "unreceived_pct" ? r.projectUnreceivedPct : sort === "time" ? r.overdueDays : sort === "name" ? r.projectName || null : r.projectOpenedOn
+  return (a, b) => {
+    const x = valueOf(a)
+    const y = valueOf(b)
+    if (x !== y) {
+      if (x === null) return 1
+      if (y === null) return -1
+      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "zh-Hant", { numeric: true })
+      if (c !== 0) return c * sign
+    }
+    return compareReceivables(a, b)
+  }
+}
+
+export const DEFAULT_RECEIVABLE_DIR: Record<ReceivableSort, "asc" | "desc"> = { unreceived_pct: "desc", time: "desc", name: "asc", date: "desc" }
+
 export type ReceivableSortKey = {
   /** 該專案的未收比例（未收 ÷ 分母）；分母未知時 null，排最後。 */
   projectUnreceivedPct: number | null

@@ -13,7 +13,7 @@ import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { belongsToCompany, currentCompanyId, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { formatMoney3 as fmt } from "@/lib/money";
 import { buildFinanceOverview } from "@/lib/finance-overview";
-import { getReceivables, listProjectsExt, RECEIVABLE_STATE_LABELS, type ProjectListItem, type ReceivableRow } from "@/lib/projects-ext-api";
+import { getReceivables, listProjectsExt, receivableBadges, type ProjectListItem, type ReceivableRow } from "@/lib/projects-ext-api";
 import { statusLabel } from "@/lib/projects-api";
 import {
   approveDisbursement,
@@ -251,9 +251,7 @@ export default function FinanceOverviewPage() {
               {[...ov.toCollect, ...ov.toBill].slice(0, SHOW).map((r) => (
                 <li key={r.billingId}>
                   <Link href={`/admin/projects/${r.projectId}`} className="flex items-baseline gap-2 py-2 hover:underline">
-                    <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${r.state === "overdue" ? "bg-red-50 text-red-700" : r.state === "unbilled" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>
-                      {RECEIVABLE_STATE_LABELS[r.state]}{r.state === "overdue" && r.overdueDays ? ` ${r.overdueDays} 天` : ""}
-                    </span>
+                    {receivableBadges(r).map((b) => <span key={b.key} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${b.className}`}>{b.label}</span>)}
                     <span className="min-w-0 grow truncate text-gray-700">{r.projectName} 第{r.installmentNo}期{r.clientName ? `・${r.clientName}` : ""}</span>
                     {r.plannedOn && <span className="shrink-0 text-xs text-gray-400">{r.plannedOn}</span>}
                     <b className={r.state === "overdue" ? "shrink-0 text-red-700" : "shrink-0 text-gray-900"}>{fmt(r.unreceived ?? r.amount)}</b>

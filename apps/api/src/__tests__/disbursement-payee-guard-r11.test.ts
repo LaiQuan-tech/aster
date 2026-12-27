@@ -23,6 +23,7 @@ import { buildRosterKeyIndex, compareRosterKeySets, exactNameKey, invalidNameMes
 import { TW_COUNTIES, TW_TOWNSHIPS } from "../lib/tw-places.js"
 import { resetDisbursementApprovalProbe } from "../services/disbursement-approval.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_DISBURSE } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -245,7 +246,7 @@ describe("收尾輪 7：API 層", () => {
       { id: HR, tenant_id: TENANT_ID, user_id: "hr-user", role: "hr_admin", dept_id: null, name: "測試人資", status: "active", emp_no: null, created_at: "2026-01-01T00:00:00.000Z" },
       { id: BOSS, tenant_id: TENANT_ID, user_id: "boss", role: "employee", dept_id: null, name: "測試老闆", status: "active", emp_no: null, created_at: "2026-01-01T00:00:00.000Z" },
     ]
-    fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: BOSS } } }]
+    fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_DISBURSE, approval: { fallbackApproverEmpId: BOSS } } }]
     for (const t of ["departments", "approval_flows", "disbursement_approval_steps", "project_members", "contracts", "project_billings", "project_subcontract_payments"]) fake.db[t] = []
     fake.db.companies = [{ id: COMPANY, tenant_id: TENANT_ID, name: "測試付款公司", bank_name: null, bank_account: null, is_active: true, is_default: true }]
     fake.db.projects = [{ id: P1, tenant_id: TENANT_ID, code: "ZZ-011", name: "測試專案收尾", lead_emp_id: null, dept_id: null, archived_at: null, reserved_at: null, client_id: null, deleted_at: null }]

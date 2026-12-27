@@ -93,10 +93,10 @@ describe("LawWatchContent", () => {
 
 describe("兩個入口各自怎麼引用", () => {
   const src = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-  it("設定頁不傳 readOnly；法規追蹤傳 readOnly", () => {
+  it("設定頁與法規追蹤共用同一份可操作的面板（法規更新已併入法規追蹤）", () => {
     expect(src("../../app/admin/settings/law-watch/page.tsx")).toContain("<LawWatchPanel />");
     const tracking = src("../../app/admin/law-tracking/page.tsx");
-    expect(tracking).toContain("<LawWatchPanel readOnly />");
-    expect(tracking).not.toContain("<LawWatchPanel />");
+    expect(tracking).toContain("<LawWatchPanel />");
+    expect(tracking).not.toContain("<LawWatchPanel readOnly />");
   });
 });

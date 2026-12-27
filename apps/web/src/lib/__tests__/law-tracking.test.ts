@@ -88,9 +88,9 @@ describe("算薪邏輯：加班數字來自現行規則", () => {
     expect(row(ot, "加班中的用餐時間").text).toContain("加班超過 180 分鐘，先扣 30 分鐘用餐時間");
     const weekday = row(ot, "平日加班");
     expect(weekday.company).toBe("第 1～2 小時 ×1.334；第 3～8 小時 ×1.666667；第 9 小時起 ×2.666667");
-    expect(weekday.statutory).toBe("第 1～2 小時 ×1.334；第 3 小時起 ×1.666667");
+    expect(weekday.statutory).toBe("第 1～2 小時 ×1.334；第 3 小時起 ×1.667");
     expect(weekday.warn).toBeUndefined();
-    expect(weekday.examples).toEqual(["本薪 36,000 元、平日加班 2 小時 → 加班費 400.2 元"]);
+    expect(weekday.examples).toEqual(["本薪 36,000 元、平日加班 2 小時 → 加班費 401 元"]);
     const cap = row(ot, "每月加班上限");
     expect(cap).toMatchObject({ company: "每月 40 小時", statutory: "每月 46 小時（勞基法第 32 條）", applied: "照公司設定" });
     expect(cap.text).toContain("另外結算");
@@ -132,7 +132,7 @@ describe("算薪邏輯：加班數字來自現行規則", () => {
     const ot = section(buildPayrollLogic({ rules: low, period: "2026-12" }), "overtime");
     expect(row(ot, "平日加班")).toMatchObject({ company: "每小時 ×1.2", warn: "要確認：公司設定的倍率有低於法定的時段。" });
     expect(row(ot, "休息日出勤").warn).toBe("這種出勤目前不會算加班費，請確認。");
-    expect(overtimeTiersText(STATUTORY_OVERTIME_RULES.find((r) => r.when === "rest_day")!)).toBe("第 1～2 小時 ×1.334；第 3～8 小時 ×1.666667；第 9 小時起 ×2.666667");
+    expect(overtimeTiersText(STATUTORY_OVERTIME_RULES.find((r) => r.when === "rest_day")!)).toBe("第 1～2 小時 ×1.334；第 3～8 小時 ×1.667；第 9 小時起 ×2.67");
   });
 
   it("保險費率依月份選法定版本：2026-12 勞保 11.5%、2027-01 起 12%；舉例用計薪同一支函式", () => {
@@ -280,21 +280,21 @@ describe("舉例金額＝計薪引擎實跑結果（computePayslip），不是�
     expect(overtimePayExample(r, "weekday_ot", 2)).toBe(pay(r, day({ workedMinutes: 600, overtimeMinutes: 120 })));
     expect(overtimePayExample(r, "rest_day", 8)).toBe(pay(r, day({ dayType: "rest_day", overtimeMinutes: 480 })));
     expect(overtimePayExample(r, "fixed_holiday", 8)).toBe(pay(r, day({ dayType: "fixed_holiday", overtimeMinutes: 480 })));
-    expect(overtimePayExample(r, "weekday_ot", 2)).toBe(400.2);
-    expect(overtimePayExample(r, "rest_day", 8)).toBe(1900.2);
+    expect(overtimePayExample(r, "weekday_ot", 2)).toBe(401);
+    expect(overtimePayExample(r, "rest_day", 8)).toBe(1901);
     expect(overtimePayExample(r, "fixed_holiday", 8)).toBe(1200);
-    expect(otRow(r, "休息日出勤").examples).toEqual(["本薪 36,000 元、當天出勤 8 小時 → 加班費 1,900.2 元"]);
+    expect(otRow(r, "休息日出勤").examples).toEqual(["本薪 36,000 元、當天出勤 8 小時 → 加班費 1,901 元"]);
     expect(otRow(r, "國定假日出勤").examples).toEqual(["本薪 36,000 元、當天出勤 8 小時 → 另外加發 1,200 元"]);
   });
 
-  it("例假日：預設與休息日算法取高 → 4 小時 1,200（做 1 給 8）、8 小時 1,900.2（休息日算法較高），不是只用例假規則的 1,200", () => {
+  it("例假日：預設與休息日算法取高 → 4 小時 1,200（做 1 給 8）、8 小時 1,901（休息日算法較高），不是只用例假規則的 1,200", () => {
     const r = rules();
     expect(overtimePayExample(r, "regular_leave", 4)).toBe(pay(r, day({ dayType: "regular_leave", workedMinutes: 240, overtimeMinutes: 480 })));
     expect(overtimePayExample(r, "regular_leave", 8)).toBe(pay(r, day({ dayType: "regular_leave", overtimeMinutes: 480 })));
     expect(overtimePayExample(r, "regular_leave", 4)).toBe(1200);
-    expect(overtimePayExample(r, "regular_leave", 8)).toBe(1900.2);
+    expect(overtimePayExample(r, "regular_leave", 8)).toBe(1901);
     const regular = otRow(r, "例假日出勤");
-    expect(regular.examples).toEqual(["本薪 36,000 元、當天出勤 4 小時 → 另外加發 1,200 元", "本薪 36,000 元、當天出勤 8 小時 → 另外加發 1,900.2 元"]);
+    expect(regular.examples).toEqual(["本薪 36,000 元、當天出勤 4 小時 → 另外加發 1,200 元", "本薪 36,000 元、當天出勤 8 小時 → 另外加發 1,901 元"]);
     expect(regular.applied).toBe("例假規則與「休息日的算法」各算一次，取金額高的給");
     // 補假：只標示，不自動給
     expect(regular.text).toContain("系統只在月表標示「需補假 1 日」，不會自動加進補休餘額，要由人資另外安排");
@@ -424,10 +424,10 @@ describe("規則有設全勤獎金時的舉例（2026-12-27 複驗）", () => {
     const ot = section(buildPayrollLogic({ rules: r, period: "2026-12" }), "overtime");
     expect(row(ot, "加班的時薪基數").examples).toEqual(["本薪 36,000 元、沒有津貼、當月沒遲到領全勤獎金 2,000 元 →（36,000 + 2,000）÷ 240 = 每小時 158.3333 元"]);
     const weekday = row(ot, "平日加班").examples!;
-    // 引擎：158.3333 × 1.334 × 2 = 422.43
-    expect(weekday).toEqual(["本薪 36,000 元、含全勤獎金 2,000 元（當月沒遲到）、時薪 158.3333 元、平日加班 2 小時 → 加班費 422.43 元"]);
+    // 引擎：158.3333 × 1.334 × 2 = 422.43 → 進位到元 423
+    expect(weekday).toEqual(["本薪 36,000 元、含全勤獎金 2,000 元（當月沒遲到）、時薪 158.3333 元、平日加班 2 小時 → 加班費 423 元"]);
     const day: AttendanceDay = { date: "2026-01-05", workedMinutes: 600, lateMinutes: 0, overtimeMinutes: 120, nightMinutes: 0, dayType: "workday" };
-    expect(computePayslip([day], { method: "monthly", baseSalary: 36000 }, r).overtimePay).toBe(422.43);
+    expect(computePayslip([day], { method: "monthly", baseSalary: 36000 }, r).overtimePay).toBe(423);
     for (const label of ["休息日出勤", "國定假日出勤", "例假日出勤"]) {
       for (const example of row(ot, label).examples!) expect(example, label).toContain("含全勤獎金 2,000 元（當月沒遲到）、時薪 158.3333 元");
     }

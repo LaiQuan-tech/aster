@@ -142,6 +142,18 @@ vi.mock("../middleware/role.js", async (importOriginal) => {
   }
 })
 
+// 清單的路由守門已改成權限矩陣（requireCapability）；放寬時同樣直接放行，用來驗 handler 內的第二道判斷。
+vi.mock("../middleware/capability.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../middleware/capability.js")>()
+  return {
+    ...actual,
+    requireCapability: (...args: Parameters<typeof actual.requireCapability>) => {
+      const guard = actual.requireCapability(...args)
+      return (req: Request, res: Response, next: NextFunction) => (h.guard.relaxFinance ? next() : guard(req, res, next))
+    },
+  }
+})
+
 import { employeesRouter } from "../routes/employees.js"
 import { employeeProfileRouter } from "../routes/employee-profile.js"
 
@@ -167,6 +179,9 @@ afterAll(async () => {
 })
 
 const PERSONAL_KEYS = ["idNumber", "registeredAddress", "birthday", "bankCode", "bankName", "bankAccount", "accountHolder"] as const
+/** 會計最小權限（2026-12-27）：只給付款要用的匯款四欄，不給身分證／戶籍地／生日。 */
+const BANK_KEYS = ["bankCode", "bankName", "bankAccount", "accountHolder"] as const
+const IDENTITY_KEYS = ["idNumber", "registeredAddress", "birthday"] as const
 // 這些假值若出現在不該出現的回應裡，就是外洩。
 const SECRET_STRINGS = ["A123456789", "0000000000", "測試市測試區測試路1號", "測試銀行", "測試戶名"]
 // 只有 HR／平台管理員拿得到的第二、三證號：鍵與種子假值（會計的回應裡一個都不能有）。
@@ -246,7 +261,6 @@ describe("GET /employees?include=profile — 個資欄位只給 HR／財會", ()
   it.each([
     ["HR", "user-hr"],
     ["平台管理員", "user-platform"],
-    ["會計", "user-accountant"],
   ])("%s：每位員工都帶七個共用個資欄位（有資料的帶值，沒有的為 null）", async (_label, caller) => {
     const res = await get("/employees?include=profile", caller)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -349,27 +363,26 @@ describe("GET /employees?include=profile — 第二、三證號只給 HR／平�
     expect(JSON.stringify(res.body)).not.toContain("Z999999992")
   })
 
-  it("會計：正好原本七鍵（沒有 idNumber2／idNumber3），employee_profiles 的 select 也不讀這兩欄", async () => {
+  it("會計：只有匯款四欄（沒有身分證、戶籍地、生日、第二三證號），employee_profiles 的 select 也不讀這些欄", async () => {
     const plain = await plainKeys("user-accountant")
     h.calls.length = 0
     const res = await get("/employees?include=profile", "user-accountant")
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const list = res.body.employees as any[]
-    const expected = [...plain, ...PERSONAL_KEYS].sort()
+    const expected = [...plain, ...BANK_KEYS].sort()
     for (const e of list) {
       expect(Object.keys(e).sort(), e.name).toEqual(expected)
-      for (const key of HR_EXTRA_KEYS) expect(e, e.name).not.toHaveProperty(key)
+      for (const key of [...IDENTITY_KEYS, ...HR_EXTRA_KEYS]) expect(e, e.name).not.toHaveProperty(key)
     }
-    // 第一證號照給（共用七欄之一）；第二、三證號的值不在回應的任何地方。
-    expect(row(list, ids.staff).idNumber).toBe("A123456789")
-    for (const secret of HR_ONLY_SECRETS) expect(JSON.stringify(res.body)).not.toContain(secret)
+    expect(row(list, ids.staff)).toMatchObject({ bankCode: "000", bankAccount: "0000000000", accountHolder: "測試戶名" })
+    for (const secret of ["A123456789", "測試市測試區測試路1號", ...HR_ONLY_SECRETS]) expect(JSON.stringify(res.body)).not.toContain(secret)
 
     const reads = profileReads()
     expect(reads).toHaveLength(1)
     expect(reads[0].cols).not.toContain("id_number2")
     expect(reads[0].cols).not.toContain("id_number3")
     expect(reads[0].cols.split(",").map((c) => c.trim()).sort()).toEqual(
-      ["employee_id", "id_number", "registered_address", "birthday", "bank_code", "bank_name", "bank_account", "account_holder"].sort(),
+      ["employee_id", "bank_code", "bank_name", "bank_account", "account_holder"].sort(),
     )
   })
 
@@ -387,14 +400,21 @@ describe("GET /employees?include=profile — 第二、三證號只給 HR／平�
 })
 
 describe("GET /employees — 非 HR／財會拿不到個資", () => {
-  it.each([
-    ["一般員工", "user-staff"],
-    ["主管", "user-manager"],
-  ])("%s：路由層 requireFinance 直接 403，回應不含任何個資", async (_label, caller) => {
+  it("一般員工：路由層權限矩陣直接 403，回應不含任何個資", async () => {
     for (const path of ["/employees", "/employees?include=profile"]) {
-      const res = await get(path, caller)
+      const res = await get(path, "user-staff")
       expect(res.status, path).toBe(403)
-      expect(res.body).toEqual({ error: "forbidden" })
+      expect(res.body).toEqual({ error: "forbidden", capability: "hr.employees" })
+    }
+    expect(profileReads()).toHaveLength(0)
+  })
+
+  it("主管：權限矩陣預設可看名冊，但帶 include=profile 也拿不到任何個資", async () => {
+    for (const path of ["/employees", "/employees?include=profile"]) {
+      const res = await get(path, "user-manager")
+      expect(res.status, path).toBe(200)
+      for (const e of res.body.employees) for (const key of [...PERSONAL_KEYS, ...HR_EXTRA_KEYS]) expect(e, path).not.toHaveProperty(key)
+      for (const secret of [...SECRET_STRINGS, ...HR_ONLY_SECRETS]) expect(JSON.stringify(res.body), path).not.toContain(secret)
     }
     expect(profileReads()).toHaveLength(0)
   })

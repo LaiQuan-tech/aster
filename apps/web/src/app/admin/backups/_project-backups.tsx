@@ -86,7 +86,7 @@ export function ProjectBackupsSection() {
     try {
       await openProjectBackupFile(record.id, name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "下載失敗");
+      setError(err instanceof Error ? (err.message.includes("share_pct_restricted") ? "這份檔案含獎金趴數，只有老闆與算獎金的人可以下載；其他人請改用 Excel。" : err.message) : "下載失敗");
     }
   }
 

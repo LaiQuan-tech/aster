@@ -112,6 +112,8 @@ export default function AdminProjectsPage() {
   const [canBonus, setCanBonus] = useState(false);
   // 分潤改版 #6：分潤寫入只有老闆（後端 /project-settings 回 canEditBonus）。看得到（HR）≠ 改得了。
   const [canEditBonus, setCanEditBonus] = useState(false);
+  /** I-1：各角色趴數只給老闆＋算獎金的人看；舊 API 沒有旗標＝看得到。 */
+  const [canSeeSharePct, setCanSeeSharePct] = useState(false);
   const [bossConfigured, setBossConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +167,7 @@ export default function AdminProjectsPage() {
     setCanFinance(["hr_admin", "platform_admin", "accountant"].includes(me.role));
     setCanBonus(["hr_admin", "platform_admin"].includes(me.role));
     setCanEditBonus(st.canEditBonus === true);
+    setCanSeeSharePct(st.canSeeSharePct !== false);
     setBossConfigured(st.bossConfigured === true);
   }
 
@@ -346,8 +349,8 @@ export default function AdminProjectsPage() {
           // 建案的分潤模式／獎金池欄位只給老闆；HR 建案時不送，由後端帶預設（pool_pct、無獎金池）。
           canBonus={canEditBonus}
           // 2026-10-27：各角色分潤趴數改在每個專案的申請單各自設定（原本列表頁的全公司共用卡已移除）；
-          // 預填「設定 → 進階功能」的新專案起始值，HR 看得到但唯讀、不送出（後端複製起始值）。
-          canSeeBonus={canBonus || canEditBonus}
+          // 預填「設定 → 進階功能」的新專案起始值，看得到趴數的 HR 唯讀、不送出（後端複製起始值）；其他人整區不畫（I-1）。
+          canSeeBonus={canEditBonus || (canBonus && canSeeSharePct)}
           bossConfigured={bossConfigured}
           roleShareDefaults={settings?.defaultSharePctByRole ?? null}
           saving={saving}
@@ -428,8 +431,8 @@ export default function AdminProjectsPage() {
               disabled={exporting}
               title={
                 yearFilter
-                  ? `匯出 ${yearFilter} 歸屬年度的專案申請單總表（版面同原 Excel）`
-                  : "匯出今年度的專案申請單總表（版面同原 Excel）；要其他年度請先選年度"
+                  ? `匯出 ${yearFilter} 歸屬年度的專案申請單總表（版面同原 Excel；含已封存的結案／解約案，年度總額才完整）`
+                  : "匯出今年度的專案申請單總表（版面同原 Excel；含已封存的結案／解約案）；要其他年度請先選年度"
               }
               className="rounded-lg border border-gray-300 px-3 py-1 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >

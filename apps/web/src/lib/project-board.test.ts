@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   UNCATEGORIZED_KEY,
+  boardYears,
   formatBoardMoney,
   groupBoardCards,
   moveNeedsReason,
+  sortBoardCards,
   type BoardCard,
   type BoardColumn,
 } from "./project-board";
@@ -60,6 +62,30 @@ describe("groupBoardCards", () => {
   it("沒有未分類卡片就不出現未分類欄", () => {
     const groups = groupBoardCards(columns, [card("1", "a")]);
     expect(groups.map((g) => g.key)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("看板排序與年度（I-6）", () => {
+  const cards: BoardCard[] = [
+    { ...card("1", "a"), name: "丙案 10", createdAt: "2026-03-01T00:00:00Z", openedOn: "2026-01-05", endsOn: null, fiscalYear: 2026 },
+    { ...card("2", "a"), name: "丙案 2", createdAt: "2026-05-01T00:00:00Z", openedOn: null, endsOn: "2026-12-31", fiscalYear: 2025 },
+    { ...card("3", "a"), name: "丙案 1", createdAt: "2026-04-01T00:00:00Z", openedOn: "2025-07-01", endsOn: "2026-06-30", fiscalYear: null },
+  ];
+  const ids = (list: BoardCard[]) => list.map((c) => c.id);
+
+  it("建立時間、開案日期、名稱、結束日都能升降冪；沒有值的一律排最後", () => {
+    expect(ids(sortBoardCards(cards, "created", "desc"))).toEqual(["2", "3", "1"]);
+    expect(ids(sortBoardCards(cards, "created", "asc"))).toEqual(["1", "3", "2"]);
+    expect(ids(sortBoardCards(cards, "opened", "desc"))).toEqual(["1", "3", "2"]);
+    expect(ids(sortBoardCards(cards, "opened", "asc"))).toEqual(["3", "1", "2"]);
+    expect(ids(sortBoardCards(cards, "name", "asc"))).toEqual(["3", "2", "1"]);
+    expect(ids(sortBoardCards(cards, "due", "asc"))).toEqual(["3", "2", "1"]);
+    expect(ids(cards)).toEqual(["1", "2", "3"]);
+  });
+
+  it("年度選項新到舊、不重複；舊版 API 沒回年度就沒有選項", () => {
+    expect(boardYears([...cards, { ...cards[0]!, id: "4" }])).toEqual([2026, 2025]);
+    expect(boardYears([card("1", "a")])).toEqual([]);
   });
 });
 

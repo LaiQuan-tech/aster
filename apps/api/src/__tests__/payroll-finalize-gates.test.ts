@@ -19,7 +19,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /**
  * 定案前與執行薪資同一道檢查（2026-12-27）：整批執行略過的人若還有舊草稿，不能被定案。
- * 月上限 40 小時、超額另行給付。22 個平日各加班 2 小時：全額加班 8,804.40，核准後薪資單只算 8,004、另計 800.40。
+ * 月上限 40 小時、超額另行給付。22 個平日各加班 2 小時：全額加班 8,804.40，核准後薪資單只算 8,004、另計 801。
  * ⚠️ 識別碼、姓名都是假值。
  */
 const TPE = "Asia/Taipei"
@@ -127,10 +127,10 @@ describe("情境 A：全額加班的舊草稿＋已付的超額另計＋月表�
   const scenarioA = async () => {
     punchDays(22)
     await draft()
-    expect(overtimePay()).toBe(8804.4)
+    expect(overtimePay()).toBe(8805)
     await approve()
     const s = fake.db.overtime_settlements![0]!
-    expect(s).toMatchObject({ source: "beyond_cap", amount: 800.4 })
+    expect(s).toMatchObject({ source: "beyond_cap", amount: 801 })
     s.status = "paid"
     await reopenSheet(TENANT_ID, sheet().id as string, HR, "測試重開")
     // 整批執行略過這個人，舊草稿留著。
@@ -219,7 +219,7 @@ describe("情境 C：月表還沒核准、加班超過上限的草稿（之後�
     expect((await runCheck()).finalizeBlocked).toEqual([])
     expect((await finalize()).status).toBe(200)
     expect(overtimePay()).toBe(8004)
-    expect(settlements()).toEqual([["draft", 240, 800.4]])
+    expect(settlements()).toEqual([["draft", 240, 801]])
   })
 
   it("沒有月表的人也一樣擋", async () => {
@@ -318,7 +318,7 @@ describe("情境 C：月表還沒核准、加班超過上限的草稿（之後�
       const [fin] = await Promise.all([wait(Math.max(0, gap)).then(() => finalize()), wait(Math.max(0, -gap)).then(approve)])
       expect(fin.status, `gap ${gap}`).toBe(409)
       expect(slip().status).toBe("draft")
-      expect(settlements()).toEqual([["draft", 240, 800.4]])
+      expect(settlements()).toEqual([["draft", 240, 801]])
     }
   })
 
@@ -326,13 +326,13 @@ describe("情境 C：月表還沒核准、加班超過上限的草稿（之後�
     punchDays(19) // 38 小時
     await draft()
     expect((await finalize()).status).toBe(200)
-    expect(overtimePay()).toBe(7603.8) // 38 × 150 × 1.334
+    expect(overtimePay()).toBe(7604) // 38 × 150 × 1.334
     punchDays(22) // 補登後 44 小時
     await recomputeSheet(TENANT_ID, sheet().id as string, { settle: true })
     await approve()
     // 薪資單 38 小時、另計 4 小時；中間 2 小時（38→40）兩邊都沒付，要用前期更正補。
-    expect(settlements()).toEqual([["draft", 240, 800.4]])
-    expect(overtimePay()).toBe(7603.8)
+    expect(settlements()).toEqual([["draft", 240, 801]])
+    expect(overtimePay()).toBe(7604)
   })
 })
 

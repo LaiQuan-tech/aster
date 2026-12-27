@@ -256,7 +256,8 @@ describe("GET /employees", () => {
 
   it("員工、公司、帳號 email 同一波；內容不變", async () => {
     const r = await measure("employees", U.hr, "/employees")
-    expect(r.waves).toEqual([["employees"], ["auth.listUsers", "companies", "employees"]])
+    // 角色與權限矩陣（tenants）同一波
+    expect(r.waves).toEqual([["employees", "tenants"], ["auth.listUsers", "companies", "employees"]])
     expect(r.body.employees.find((e: Row) => e.id === E.staff)).toMatchObject({ email: "staff@example.test", company_name: "測試公司" })
     expect(r.body.employees.find((e: Row) => e.id === E.mgr)).toMatchObject({ email: null, company_name: null })
   })
@@ -264,7 +265,7 @@ describe("GET /employees", () => {
   it("一般員工 → 403，而且沒有發出名冊／帳號查詢", async () => {
     const { result, waves } = await trips.count(async () => await get(U.staff, "/employees"))
     expect(result.status).toBe(403)
-    expect(waves).toEqual([["employees"]])
+    expect(waves).toEqual([["employees", "tenants"]])
   })
 
   it.each([

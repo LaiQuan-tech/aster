@@ -89,6 +89,8 @@ export default function EssProjectDetailPage() {
   // 沒有權限的人：合約掃描檔一律不顯示（後端本來就不回，這裡再濾一次，兩邊對應）。
   const visibleDocuments = visibleProjectDocuments(documents, canSeeContractDocs);
   const isPool = membersRes?.shareMode === "pool_pct";
+  // I-1：分潤 % 只給老闆＋算獎金的人；成員看自己的金額。固定金額制的金額照舊顯示。
+  const showShareCol = !isPool || membersRes?.canSeeSharePct !== false;
   const canManage = membersRes?.canManage ?? false;
 
   // 技師：直接走專案上實際存在的科別 key（不打 project-settings 拿清單），所以舊專案的
@@ -175,6 +177,8 @@ export default function EssProjectDetailPage() {
                 bonusRatePct={membersRes.bonusRatePct ?? null}
                 legacyBonusPool={membersRes.bonusEstimate?.basis === "legacy_pool" ? membersRes.bonusPool : null}
                 profitHidden={membersRes.canSeeProfit === false}
+                pctHidden={membersRes.canSeeSharePct === false}
+                shareLocked={membersRes.shareLocked === true}
                 reasonRequired={membersRes.reasonRequired ?? true}
                 allowRosterEdit={false}
                 setError={setShareError}
@@ -197,7 +201,7 @@ export default function EssProjectDetailPage() {
                   <thead>
                     <tr className="border-b text-xs text-gray-500">
                       <th className="py-2 pr-3">成員</th>
-                      <th className="py-2 pr-3">{isPool ? "分潤 %" : "分潤金額"}</th>
+                      {showShareCol && <th className="py-2 pr-3">{isPool ? "分潤 %" : "分潤金額"}</th>}
                       <th className="py-2 pr-3">實得金額</th>
                     </tr>
                   </thead>
@@ -208,7 +212,7 @@ export default function EssProjectDetailPage() {
                           {m.name ?? "我"}
                           {m.roleInProject === "lead" && <span className="ml-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-xs text-amber-700">負責人</span>}
                         </td>
-                        <td className="py-2 pr-3 text-gray-700">{isPool ? (m.sharePct != null ? `${m.sharePct}%` : "—") : money(m.shareAmount)}</td>
+                        {showShareCol && <td className="py-2 pr-3 text-gray-700">{isPool ? (m.sharePct != null ? `${m.sharePct}%` : "—") : money(m.shareAmount)}</td>}
                         <td className="py-2 pr-3 font-medium text-gray-900">{money(m.computedAmount)}</td>
                       </tr>
                     ))}

@@ -15,14 +15,20 @@ exports[`沒被略過的人：薪資單與改版前逐欄相同 > 沒有人被�
       "employerPension": 2406,
       "employerPensionRate": 0.06,
       "expenses": 0,
-      "gross": 40668,
+      "gross": 40668.33,
       "healthInsurance": 622,
       "hourlyWage": 166.6667,
+      "incomeTaxInfo": {
+        "dependents": 0,
+        "method": "table",
+        "tableLabel": "115年度",
+        "taxableGross": 40668.33,
+      },
       "inputsRef": {
         "allowances": "eeb0596a9ffc8fcc",
         "attendance": "97e8ea81133e6b2b",
         "coverage": "4e74db2eaf6f58a2",
-        "rules": "fac7c9866e7e96bc",
+        "rules": "61e8b492ff97d907",
         "salary": "60df981a9ecdb613",
       },
       "insuredSalary": {
@@ -47,7 +53,7 @@ exports[`沒被略過的人：薪資單與改版前逐欄相同 > 沒有人被�
           "label": "本俸(月薪)",
         },
         {
-          "amount": 444.67,
+          "amount": 445,
           "label": "加班費",
         },
         {
@@ -67,12 +73,12 @@ exports[`沒被略過的人：薪資單與改版前逐欄相同 > 沒有人被�
           "label": "健保費",
         },
       ],
-      "net": 39044,
+      "net": 39044.33,
       "nightPay": 223.33,
-      "overtimePay": 444.67,
+      "overtimePay": 445,
       "overtimeSegments": [
         {
-          "amount": 444.67,
+          "amount": 445,
           "hours": 2,
           "multiplier": 1.334,
           "when": "weekday_ot",
@@ -85,9 +91,9 @@ exports[`沒被略過的人：薪資單與改版前逐欄相同 > 沒有人被�
       "totalDeductions": 1624,
     },
     "employee_id": "a0000000-0000-4000-8000-000000000011",
-    "gross": 40668,
+    "gross": 40668.33,
     "night_pay": 223.33,
-    "overtime_pay": 444.67,
+    "overtime_pay": 445,
     "period": "2026-10",
     "status": "draft",
     "tenant_id": "11111111-1111-4111-8111-111111111111",
@@ -108,11 +114,17 @@ exports[`沒被略過的人：薪資單與改版前逐欄相同 > 沒有人被�
       "gross": 2730,
       "healthInsurance": 458,
       "hourlyWage": 210,
+      "incomeTaxInfo": {
+        "dependents": 0,
+        "method": "table",
+        "tableLabel": "115年度",
+        "taxableGross": 2730,
+      },
       "inputsRef": {
         "allowances": "eeb0596a9ffc8fcc",
         "attendance": "0eca8f5622c8980e",
         "coverage": "4e74db2eaf6f58a2",
-        "rules": "fac7c9866e7e96bc",
+        "rules": "61e8b492ff97d907",
         "salary": "0a296f9b17baeb58",
       },
       "insuredSalary": {

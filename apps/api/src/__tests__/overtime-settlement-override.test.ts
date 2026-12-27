@@ -18,7 +18,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /**
  * 加班超額另計：系統金額與手改金額分開存（sql/0213）。月表重開、重新核准只更新系統金額，手改的保留。
- * 情境同 beyond-cap-reopen.test.ts：2026-06 的 22 個平日每天加班 2h，月上限 40h → 另計 4h；月薪 36,000 → 800.40 元。
+ * 情境同 beyond-cap-reopen.test.ts：2026-06 的 22 個平日每天加班 2h，月上限 40h → 另計 4h；月薪 36,000 → 801 元。
  * ⚠️ 識別碼、名稱、金額都是假值。
  */
 const TPE = "Asia/Taipei"
@@ -104,35 +104,35 @@ describe("手改金額：系統數字留著、必填原因、可還原", () => {
   it("核准時系統金額同時記在 calculated_amount；兩位員工各一列，只改指定那一列", async () => {
     await approve(EMP)
     await approve(EMP2)
-    expect(settlement(EMP)).toMatchObject({ minutes: 240, amount: 800.4, calculated_amount: 800.4 })
+    expect(settlement(EMP)).toMatchObject({ minutes: 240, amount: 801, calculated_amount: 801 })
     // 沒寫原因 → 擋下
     const noReason = await patch(EMP, { amount: 1000 })
     expect([noReason.status, noReason.body.error]).toEqual([400, "override_reason_required"])
-    expect(settlement(EMP).amount).toBe(800.4)
+    expect(settlement(EMP).amount).toBe(801)
     // 員工不能改
     expect((await patch(EMP, { amount: 1000, overrideReason: "x" }, "u-emp-ov")).status).toBe(403)
     const res = await patch(EMP, { amount: 1000, overrideReason: "老闆同意湊整數" })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
-    expect(res.body.settlement).toMatchObject({ amount: 1000, calculated_amount: 800.4, override_amount: 1000, override_reason: "老闆同意湊整數" })
-    expect(settlement(EMP)).toMatchObject({ amount: 1000, calculated_amount: 800.4, override_amount: 1000, override_reason: "老闆同意湊整數", overridden_by_emp_id: HR })
-    expect(settlement(EMP2)).toMatchObject({ amount: 800.4, calculated_amount: 800.4 })
+    expect(res.body.settlement).toMatchObject({ amount: 1000, calculated_amount: 801, override_amount: 1000, override_reason: "老闆同意湊整數" })
+    expect(settlement(EMP)).toMatchObject({ amount: 1000, calculated_amount: 801, override_amount: 1000, override_reason: "老闆同意湊整數", overridden_by_emp_id: HR })
+    expect(settlement(EMP2)).toMatchObject({ amount: 801, calculated_amount: 801 })
     expect(settlement(EMP2).override_amount ?? null).toBeNull()
     // 清單同時帶兩個數字
     const list = await api("get", `/overtime-settlements?period=${PERIOD}`)
     expect(list.body.overrideEnabled).toBe(true)
     expect(list.body.settlements.map((r: Row) => [r.employee_id, r.amount, r.calculated_amount, r.override_amount]).sort()).toEqual(
-      [[EMP, 1000, 800.4, 1000], [EMP2, 800.4, 800.4, null]].sort(),
+      [[EMP, 1000, 801, 1000], [EMP2, 801, 801, null]].sort(),
     )
     // 一鍵還原（amount: null）
     const back = await patch(EMP, { amount: null })
-    expect(back.body.settlement).toMatchObject({ amount: 800.4, calculated_amount: 800.4, override_amount: null, override_reason: null })
-    expect(settlement(EMP)).toMatchObject({ amount: 800.4, override_amount: null, override_reason: null })
+    expect(back.body.settlement).toMatchObject({ amount: 801, calculated_amount: 801, override_amount: null, override_reason: null })
+    expect(settlement(EMP)).toMatchObject({ amount: 801, override_amount: null, override_reason: null })
   })
 
   it("只改給付方式或備註不需要原因，也不動金額；手動補登的列（沒有系統金額）照舊直接改", async () => {
     await approve()
     expect((await patch(EMP, { channel: "payroll", note: "併 7 月薪資" })).status).toBe(200)
-    expect(settlement()).toMatchObject({ amount: 800.4, channel: "payroll", note: "併 7 月薪資" })
+    expect(settlement()).toMatchObject({ amount: 801, channel: "payroll", note: "併 7 月薪資" })
     fake.db.overtime_settlements!.push({ id: sid(9), tenant_id: TENANT_ID, employee_id: EMP2, period: PERIOD, source: "manual", minutes: 60, amount: 300, channel: "cash", status: "draft", note: null })
     const res = await api("patch", `/overtime-settlements/${sid(9)}`).send({ amount: 450 })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -144,12 +144,12 @@ describe("手改金額：系統數字留著、必填原因、可還原", () => {
     await patch(EMP, { amount: 1000, overrideReason: "老闆同意" })
     const paid = await api("post", `/overtime-settlements/${settlement().id}/pay`).send({ paidOn: "2026-07-05", amount: 1000 })
     expect(paid.status, JSON.stringify(paid.body)).toBe(200)
-    expect(settlement()).toMatchObject({ status: "paid", amount: 1000, calculated_amount: 800.4, override_amount: 1000 })
+    expect(settlement()).toMatchObject({ status: "paid", amount: 1000, calculated_amount: 801, override_amount: 1000 })
     for (const body of [{ amount: 500, overrideReason: "想改" }, { amount: null }]) {
       const res = await patch(EMP, body)
       expect([res.status, res.body.error]).toEqual([409, "settlement_paid"])
     }
-    expect(settlement()).toMatchObject({ amount: 1000, override_amount: 1000, calculated_amount: 800.4 })
+    expect(settlement()).toMatchObject({ amount: 1000, override_amount: 1000, calculated_amount: 801 })
   })
 
   it("標記付款時帶了不同的金額：一樣要寫原因，並留下系統數字", async () => {
@@ -159,7 +159,7 @@ describe("手改金額：系統數字留著、必填原因、可還原", () => {
     expect(settlement().status).toBe("draft")
     const res = await api("post", `/overtime-settlements/${settlement().id}/pay`).send({ paidOn: "2026-07-05", amount: 900, overrideReason: "實付現金" })
     expect(res.status).toBe(200)
-    expect(settlement()).toMatchObject({ status: "paid", amount: 900, calculated_amount: 800.4, override_amount: 900, override_reason: "實付現金" })
+    expect(settlement()).toMatchObject({ status: "paid", amount: 900, calculated_amount: 801, override_amount: 900, override_reason: "實付現金" })
   })
 })
 
@@ -189,23 +189,23 @@ describe("月表重開／重新核准：系統金額沒變才帶回手改；變�
     await patch(EMP, { amount: 1000, overrideReason: "老闆同意湊整數" })
     await reopenSheet(TENANT_ID, sheetRow().id, HR, "測試重開")
     // 作廢期間：最終金額 0（不會和薪資重複給付），手改金額、原因與當時的系統金額都還在
-    expect(settlement()).toMatchObject({ minutes: 0, amount: 0, calculated_amount: 800.4, note: BEYOND_CAP_VOID_NOTE, override_amount: 1000, override_reason: "老闆同意湊整數" })
+    expect(settlement()).toMatchObject({ minutes: 0, amount: 0, calculated_amount: 801, note: BEYOND_CAP_VOID_NOTE, override_amount: 1000, override_reason: "老闆同意湊整數" })
     // 另一位員工的列不受影響
-    expect(settlement(EMP2)).toMatchObject({ minutes: 240, amount: 800.4 })
+    expect(settlement(EMP2)).toMatchObject({ minutes: 240, amount: 801 })
     readyForApproval()
     const again = await approveSheet(TENANT_ID, sheetRow().id, HR)
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 1000, calculated_amount: 800.4, override_amount: 1000, override_reason: "老闆同意湊整數", status: "draft" })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 1000, calculated_amount: 801, override_amount: 1000, override_reason: "老闆同意湊整數", status: "draft" })
     expect(again.warnings.join("")).toContain("手改的金額已保留")
     expect(fake.db.overtime_settlements!.filter((r) => r.source === "beyond_cap")).toHaveLength(2)
     // 還原後回到系統金額
-    expect((await patch(EMP, { amount: null })).body.settlement).toMatchObject({ amount: 800.4, override_amount: null })
+    expect((await patch(EMP, { amount: null })).body.settlement).toMatchObject({ amount: 801, override_amount: null })
   })
 
-  it("分鐘變動後重新核准：超額 4 小時手改 1000 → 重開後剩 2 小時 → 金額回到新的系統金額 400.2、手改清掉，並提醒（回應＋通知）", async () => {
+  it("分鐘變動後重新核准：超額 4 小時手改 1000 → 重開後剩 2 小時 → 金額回到新的系統金額 401、手改清掉，並提醒（回應＋通知）", async () => {
     await approve()
     await patch(EMP, { amount: 1000, overrideReason: "老闆同意湊整數" })
     const again = await reopenAndReapprove(() => noOvertimeOn(EMP, [WEEKDAYS[0]!]))
-    expect(settlement()).toMatchObject({ minutes: 120, amount: 400.2, calculated_amount: 400.2, status: "draft", ...NO_OVERRIDE })
+    expect(settlement()).toMatchObject({ minutes: 120, amount: 401, calculated_amount: 401, status: "draft", ...NO_OVERRIDE })
     expect(again.warnings.join("")).toContain("原本手改的 1,000 元沒有套用，因為超額時數變了，請重新確認")
     expect((fake.db.notifications ?? []).some((n) => n.employee_id === HR && String(n.body).includes("原本手改的 1,000 元沒有套用"))).toBe(true)
     expect(String(settlement().note)).not.toContain(BEYOND_CAP_VOID_NOTE)
@@ -216,7 +216,7 @@ describe("月表重開／重新核准：系統金額沒變才帶回手改；變�
     await patch(EMP, { amount: 1000, overrideReason: "老闆同意湊整數" })
     fake.db.salary_structures![0]!.base_salary = "72000"
     const again = await reopenAndReapprove()
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 1600.8, calculated_amount: 1600.8, ...NO_OVERRIDE })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 1601, calculated_amount: 1601, ...NO_OVERRIDE })
     expect(again.warnings.join("")).toContain("原本手改的 1,000 元沒有套用")
   })
 
@@ -234,7 +234,7 @@ describe("月表重開／重新核准：系統金額沒變才帶回手改；變�
     expect(settlement()).toMatchObject({ minutes: 0, amount: 0 })
     readyForApproval()
     await approveSheet(TENANT_ID, sheetRow().id, HR)
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4, calculated_amount: 800.4 })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801, calculated_amount: 801 })
     expect(settlement().override_amount ?? null).toBeNull()
   })
 })
@@ -268,7 +268,7 @@ describe("鎖：作廢中整列不能動；已發薪鎖定的月份不擋；金�
     fake.db.period_closes = [{ id: sid(50), tenant_id: TENANT_ID, period: PERIOD, status: "closed" }]
     const res = await patch(EMP, { amount: 1000, overrideReason: "老闆同意湊整數" })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
-    expect(settlement()).toMatchObject({ amount: 1000, calculated_amount: 800.4 })
+    expect(settlement()).toMatchObject({ amount: 1000, calculated_amount: 801 })
     const pay = await api("post", `/overtime-settlements/${settlement().id}/pay`).send({ paidOn: "2026-07-05" })
     expect(pay.status, JSON.stringify(pay.body)).toBe(200)
     expect(settlement()).toMatchObject({ status: "paid", amount: 1000 })
@@ -281,7 +281,7 @@ describe("鎖：作廢中整列不能動；已發薪鎖定的月份不擋；金�
       expect((await api("post", `/overtime-settlements/${settlement().id}/pay`).send({ paidOn: "2026-07-05", amount, overrideReason: "x" })).status).toBe(400)
     }
     expect((await api("post", "/overtime-settlements").send({ employeeId: EMP2, period: PERIOD, minutes: 60, amount: 1.005 })).status).toBe(400)
-    expect(settlement()).toMatchObject({ status: "draft", amount: 800.4 })
+    expect(settlement()).toMatchObject({ status: "draft", amount: 801 })
     expect((await patch(EMP, { amount: 900.25, overrideReason: "實付" })).status).toBe(200)
   })
 })
@@ -290,7 +290,7 @@ describe("資料庫欄位還沒套用（0213 未跑）→ 照舊只用 amount", 
   it("核准、改金額、重開、重新核准都不碰新欄位", async () => {
     await columnsMissing()
     await approve()
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4 })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801 })
     const res = await patch(EMP, { amount: 1000 })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.settlement).toMatchObject({ amount: 1000, override_amount: null })
@@ -298,7 +298,7 @@ describe("資料庫欄位還沒套用（0213 未跑）→ 照舊只用 amount", 
     await reopenSheet(TENANT_ID, sheetRow().id, HR, "測試重開")
     readyForApproval()
     await approveSheet(TENANT_ID, sheetRow().id, HR)
-    expect(settlement()).toMatchObject({ minutes: 240, amount: 800.4 })
+    expect(settlement()).toMatchObject({ minutes: 240, amount: 801 })
     const touched = fake.writes.filter((w) => w.table === "overtime_settlements").flatMap((w) => Object.keys(w.payload as Row))
     for (const col of ["calculated_amount", "override_amount", "override_reason", "overridden_at"]) expect(touched).not.toContain(col)
   })

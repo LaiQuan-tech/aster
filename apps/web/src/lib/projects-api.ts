@@ -177,6 +177,10 @@ export interface MembersResponse {
   bossConfigured?: boolean
   /** 專案毛利（bonusEstimate、累計獎金池）可見性：老闆／platform_admin／授權 HR。 */
   canSeeProfit?: boolean
+  /** I-1：獎金趴數可見性（老闆＋算獎金的人）；false＝成員列沒有 sharePct（連自己的也沒有）。舊 API 沒有＝看得到。 */
+  canSeeSharePct?: boolean
+  /** I-2：已有入帳且設過分潤 → 不能直接改分潤，要複製新階段。 */
+  shareLocked?: boolean
   shareMode: ShareMode
   /** 累計獎金池（含稅入帳制＝累計含稅入帳×比例；毛利制＝max(0,毛利)×比例；舊制＝手填獎金池）。 */
   bonusPool: number | null
@@ -205,7 +209,8 @@ export interface ProjectShareRevisionMemberInput {
   memberId?: string
   employeeId: string
   roleInProject: ProjectMemberRole
-  sharePct: number
+  /** 省略＝看不到趴數的人只維護名單（後端沿用目前趴數、新成員 0）。 */
+  sharePct?: number
 }
 
 export interface ProjectShareRevisionResponse {
@@ -471,6 +476,8 @@ export interface ProjectSettingsResponse {
   settings: ProjectSettings
   canEditBonus?: boolean
   bossConfigured?: boolean
+  /** I-1：看不看得到各角色預設趴數；false 時 settings 沒有 defaultSharePctByRole。舊 API 沒有＝看得到。 */
+  canSeeSharePct?: boolean
 }
 
 export function getProjectSettings() {
@@ -559,7 +566,7 @@ export function saveProjectShareRevision(
 }
 
 export function getMyProjectShares() {
-  return apiFetch<{ shares: MyProjectShare[]; canSeeProfit?: boolean }>("/my/project-shares")
+  return apiFetch<{ shares: MyProjectShare[]; canSeeProfit?: boolean; canSeeSharePct?: boolean }>("/my/project-shares")
 }
 
 /* -------------------------------------------------------------- documents -- */

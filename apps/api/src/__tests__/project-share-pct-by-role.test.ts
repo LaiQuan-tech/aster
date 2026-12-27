@@ -18,6 +18,7 @@ vi.mock("../services/project-bonus-recompute.js", () => ({ recomputeDraftRunsAft
 
 import { projectsRouter, sameSharePctMap } from "../routes/projects.js"
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
+import { HR_SHARE_VIEW } from "./helpers/hr-permissions.js"
 
 const app = express()
 app.use(express.json())
@@ -60,7 +61,7 @@ const projectInserts = () => fake.rpcCalls.filter((c) => c.name === "create_proj
 
 beforeEach(() => {
   fake.reset()
-  fake.db.tenants = [{ id: TENANT_ID, features: { approval: { fallbackApproverEmpId: E.boss } } }]
+  fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_SHARE_VIEW, approval: { fallbackApproverEmpId: E.boss } } }]
   fake.db.employees = [
     { id: E.boss, tenant_id: TENANT_ID, user_id: T.boss, role: "employee", dept_id: null },
     { id: E.hr, tenant_id: TENANT_ID, user_id: T.hr, role: "hr_admin", dept_id: null },
@@ -201,7 +202,7 @@ describe("PATCH /projects/:id — 只有老闆／platform_admin 可改本案各�
   })
 
   it("沒設老闆 → HR 改回 409 boss_not_configured", async () => {
-    fake.db.tenants = [{ id: TENANT_ID, features: {} }]
+    fake.db.tenants = [{ id: TENANT_ID, features: { ...HR_SHARE_VIEW } }]
     const res = await patch(T.hr, { sharePctByRole: next })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe("boss_not_configured")
@@ -238,17 +239,17 @@ describe("POST /projects/:id/members — 老闆新增成員的預設趴數來源
   })
 })
 
-describe("GET /projects/:id — sharePctByRole 只給看得到分潤的人", () => {
-  it("老闆／HR／經理（成員角色 manager）拿得到本案設定", async () => {
-    for (const token of [T.boss, T.hr, T.manager]) {
+describe("GET /projects/:id — sharePctByRole 只給老闆與算獎金的人", () => {
+  it("老闆／開了分潤檢視的 HR 拿得到本案設定", async () => {
+    for (const token of [T.boss, T.hr]) {
       const res = await as(token, request(app).get(`/projects/${PROJECT}`))
       expect(res.status).toBe(200)
       expect(res.body.project.sharePctByRole).toEqual(PROJECT_SHARE)
     }
   })
 
-  it("會計、一般組員 → null", async () => {
-    for (const token of [T.accountant, T.member]) {
+  it("經理、會計、一般組員 → null（I-1）", async () => {
+    for (const token of [T.manager, T.accountant, T.member]) {
       const res = await as(token, request(app).get(`/projects/${PROJECT}`))
       expect(res.status).toBe(200)
       expect(res.body.project.sharePctByRole).toBeNull()

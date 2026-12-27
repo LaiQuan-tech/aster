@@ -21,12 +21,12 @@ describe("otTierLabelsFor — 加班三欄欄名依段位產生", () => {
       withOvertime(DEFAULT_RULE_CONFIG, {
         rules: [{ when: "weekday_ot", multiplier: 1.334, ...(tiers ? { tiers } : {}) }] as RuleConfig["overtime"]["rules"],
       })
-    expect(otTierLabelsFor(rules([{ uptoHours: 3, multiplier: 1.334 }, { uptoHours: 9, multiplier: 1.666667 }, { multiplier: 2.666667 }]))).toEqual([
+    expect(otTierLabelsFor(rules([{ uptoHours: 3, multiplier: 1.334 }, { uptoHours: 9, multiplier: 1.667 }, { multiplier: 2.67 }]))).toEqual([
       "前3小時",
       "超過3小時",
       "超過9小時",
     ])
-    expect(otTierLabelsFor(rules([{ uptoHours: 2, multiplier: 1.334 }, { multiplier: 1.666667 }]))).toEqual(["前2小時", "超過2小時", "—"])
+    expect(otTierLabelsFor(rules([{ uptoHours: 2, multiplier: 1.334 }, { multiplier: 1.667 }]))).toEqual(["前2小時", "超過2小時", "—"])
     expect(otTierLabelsFor(rules(undefined))).toEqual(["加班", "—", "—"])
   })
   it("舊快照欄名 ≤2h／3-8h／9-12h → 前2小時／超過2小時／超過8小時", () => {
@@ -45,10 +45,10 @@ describe("sheetColumnNotes — 依規則參數產生說明", () => {
     expect(n.otTier1).toContain("照分鐘計")
     expect(n.otTier1).toContain("有勾選晚餐才扣 60 分")
     expect(n.otTier1).toContain("依休息日分段計價")
-    expect(n.otTier2).toContain("平日 超過2小時 ×1.666667（1又2/3）")
-    expect(n.otTier2).toContain("休息日 第3–8小時 ×1.666667（1又2/3）")
-    expect(n.otTier2).toContain("例假若依休息日分段計價：第3–8小時 ×1.666667（1又2/3）")
-    expect(n.otTier3).toContain("休息日 超過8小時 ×2.666667（2又2/3）")
+    expect(n.otTier2).toContain("平日 超過2小時 ×1.667")
+    expect(n.otTier2).toContain("休息日 第3–8小時 ×1.667")
+    expect(n.otTier2).toContain("例假若依休息日分段計價：第3–8小時 ×1.667")
+    expect(n.otTier3).toContain("休息日 超過8小時 ×2.67")
     expect(n.workedHours).toContain("12:00–13:00")
     expect(n.workedHours).toContain("彈性上班 08:00–10:00")
     expect(n.beyondCap).toContain("月加班上限 40 小時")
