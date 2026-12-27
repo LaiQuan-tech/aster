@@ -24,7 +24,8 @@ export const groupOverviewRouter = Router()
  * 權限（2026-10-27 業主：「集團總覽的內容直接放到首頁，並且只有平台管理員才看得到」）：只有在職的
  * platform_admin（role 精確比對＋status='active'）；其他人——包括不是 platform_admin 的老闆、被授權看集團財務的
  * hr_admin（features.seeGroupFinancials）、會計、離職的 platform_admin——一律 403 `group_overview_forbidden`。
- * 見 services/financial-visibility.ts canSeeGroupOverview。前端畫在後台首頁（/admin#group-overview）。
+ * 見 services/financial-visibility.ts canSeeGroupOverview。前端：明細在 /admin/group-overview；首頁與款項往來走 routes/dashboard.ts 的
+ * /dashboard/group-status、/dashboard/cashflow，權限共用這裡的 requireGroupOverview。
  *
  *   GET /group-overview?year=YYYY[&month=MM][&exclude=<companyId,...>]
  *     各公司入帳收入／已開票（參考）／放款支出／毛利／毛利率／其中關係企業往來，集團合計（剔除關係企業
@@ -34,7 +35,7 @@ export const groupOverviewRouter = Router()
  *     下鑽：revenue 列專案（編號、名稱、客戶、入帳金額）、expense 列廠商（廠商、放款金額、筆數），
  *     依金額排序、最多 50 筆。
  */
-async function requireGroupOverview(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function requireGroupOverview(req: Request, res: Response, next: NextFunction): Promise<void> {
   const tenantId = res.locals.tenantId as string
   const userId = req.auth?.userId
   try {
@@ -51,7 +52,7 @@ async function requireGroupOverview(req: Request, res: Response, next: NextFunct
 const guards = [requireAuth, requireTenant, requireGroupOverview] as const
 
 /** 共用的 year／month 參數解析；year 省略時取租戶當地今年。 */
-async function resolvePeriod(
+export async function resolvePeriod(
   tenantId: string,
   query: Request["query"],
 ): Promise<{ ok: true; year: number; month: number | null; today: string } | { ok: false; error: "invalid_year" | "invalid_month" }> {

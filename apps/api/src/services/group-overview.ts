@@ -105,6 +105,8 @@ export type BillingInputRow = {
   id: string
   project_id: string
   installment_no?: number | null
+  /** 期別名稱（款項往來顯示用）。 */
+  milestone?: string | null
   billed_on: string | null
   billed_amount: Numeric
   override_amount: Numeric
@@ -119,6 +121,7 @@ export type UndatedReceivedRow = {
   id: string
   project_id: string
   installment_no?: number | null
+  milestone?: string | null
   received_amount: Numeric
 }
 
@@ -139,6 +142,9 @@ export type ClientInputRow = {
 
 export type DisbursementInputRow = {
   id: string
+  /** 單號與用途（款項往來顯示用）。 */
+  disbursement_no?: string | null
+  purpose?: string | null
   status: string
   paid_on: string | null
   paying_company_id: string | null
@@ -313,9 +319,9 @@ export function parseExcludeIds(v: unknown): Set<string> {
  * 載入（IO）：每個資料表只查一輪，與公司家數無關
  * ────────────────────────────────────────────────────────────────── */
 
-const BILLING_COLS =
-  "id, project_id, installment_no, billed_on, billed_amount, override_amount, calculated_amount, invoiced_on, received_on, received_amount"
-const DISBURSEMENT_COLS = "id, status, paid_on, paying_company_id, vendor_id, payee_kind, payee_name, amount, withheld_amount"
+export const BILLING_COLS =
+  "id, project_id, installment_no, milestone, billed_on, billed_amount, override_amount, calculated_amount, invoiced_on, received_on, received_amount"
+export const DISBURSEMENT_COLS = "id, disbursement_no, purpose, status, paid_on, paying_company_id, vendor_id, payee_kind, payee_name, amount, withheld_amount"
 
 /** 一頁一頁撈到撈完（`build` 要自己下穩定的 `.order()` 與 `.range(from, to)`）。 */
 async function fetchAllRows<T>(
@@ -327,7 +333,7 @@ async function fetchAllRows<T>(
 }
 
 /** 依 id 清單分批撈（名冊表；軟刪的也要撈——已被引用的客戶／廠商刪了仍要 join 回名字與關係企業標記）。 */
-async function fetchByIds<T>(table: string, cols: string, tenantId: string, ids: string[]): Promise<T[]> {
+export async function fetchByIds<T>(table: string, cols: string, tenantId: string, ids: string[]): Promise<T[]> {
   const chunks: string[][] = []
   for (let i = 0; i < ids.length; i += ID_CHUNK) chunks.push(ids.slice(i, i + ID_CHUNK))
   const parts = await Promise.all(
@@ -344,11 +350,19 @@ async function fetchByIds<T>(table: string, cols: string, tenantId: string, ids:
  * 撈一個年度的全部原料：
  *   公司名冊 ＋ 該年入帳的期別 ＋ 該年開票的期別（兩條查詢、以 id 去重）＋ 有入帳金額卻沒入帳日的期別
  *   （資料品質提醒用，正常是空的）＋ 該年已匯款的放款單，再依這些列補專案、客戶（關係企業標記）、廠商（關係企業標記）。
+ *
+ * `people: false`＝只要錢（款項往來、首頁集團狀況）：不撈員工、薪資單與加班另計，錢的部分完全相同。
  */
-export async function loadGroupOverviewData(tenantId: string, year: number, today?: string): Promise<GroupOverviewData> {
+export async function loadGroupOverviewData(
+  tenantId: string,
+  year: number,
+  today?: string,
+  opts: { people?: boolean } = {},
+): Promise<GroupOverviewData> {
+  const people = opts.people !== false
   const from = `${year}-01-01`
   const to = `${year}-12-31`
-  const companyAssignmentReady = await employeesHaveCompany()
+  const companyAssignmentReady = people ? await employeesHaveCompany() : true
   const [companies, receivedRows, invoicedRows, undatedReceived, disbursementRows, employees, payslips, overtimeSettlements] = await Promise.all([
     loadTenantCompanies(tenantId),
     fetchAllRows<BillingInputRow>("group-overview billings(received)", (a, b) =>
@@ -376,7 +390,7 @@ export async function loadGroupOverviewData(tenantId: string, year: number, toda
     fetchAllRows<UndatedReceivedRow>("group-overview billings(undated received)", (a, b) =>
       supabaseAdmin
         .from("project_billings")
-        .select("id, project_id, installment_no, received_amount")
+        .select("id, project_id, installment_no, milestone, received_amount")
         .eq("tenant_id", tenantId)
         .is("deleted_at", null)
         .is("received_on", null)
@@ -395,7 +409,7 @@ export async function loadGroupOverviewData(tenantId: string, year: number, toda
         .order("id", { ascending: true })
         .range(a, b),
     ),
-    fetchAllRows<EmployeeInputRow>("group-overview employees", (a, b) =>
+    !people ? [] : fetchAllRows<EmployeeInputRow>("group-overview employees", (a, b) =>
       supabaseAdmin
         .from("employees")
         .select(companyAssignmentReady ? "id, status, hire_date, terminated_at, company_id" : "id, status, hire_date, terminated_at")
@@ -403,7 +417,7 @@ export async function loadGroupOverviewData(tenantId: string, year: number, toda
         .order("id", { ascending: true })
         .range(a, b) as unknown as PromiseLike<{ data: EmployeeInputRow[] | null; error: { message: string } | null }>,
     ),
-    fetchAllRows<PayslipInputRow>("group-overview payslips", (a, b) =>
+    !people ? [] : fetchAllRows<PayslipInputRow>("group-overview payslips", (a, b) =>
       supabaseAdmin
         .from("payslips")
         .select("id, employee_id, period, gross, status, breakdown")
@@ -413,7 +427,7 @@ export async function loadGroupOverviewData(tenantId: string, year: number, toda
         .order("id", { ascending: true })
         .range(a, b),
     ),
-    loadOvertimeSettlements(tenantId, year),
+    people ? loadOvertimeSettlements(tenantId, year) : [],
   ])
   const legacySubcontractPayments = await loadLegacySubcontractPayments(tenantId, from, to)
 
@@ -459,7 +473,7 @@ export async function loadGroupOverviewData(tenantId: string, year: number, toda
 }
 
 /** 期間內付款、沒經放款單的已付複委託期款，併上副委託的專案與廠商。 */
-async function loadLegacySubcontractPayments(tenantId: string, from: string, to: string): Promise<LegacySubcontractPaymentInputRow[]> {
+export async function loadLegacySubcontractPayments(tenantId: string, from: string, to: string): Promise<LegacySubcontractPaymentInputRow[]> {
   type PayRow = { id: string; subcontract_id: string; paid_on: string | null; paid_amount: Numeric; withheld_amount: Numeric; paying_company_id: string | null }
   const pays = await fetchAllRows<PayRow>("group-overview legacy subcontract payments", (a, b) =>
     supabaseAdmin
@@ -646,16 +660,21 @@ function vendorKeyOf(d: DisbursementInputRow): string {
   return `o:${(d.payee_name ?? "").trim() || UNKNOWN_PAYEE_LABEL}`
 }
 
-export function buildGroupModel(data: GroupOverviewData): GroupModel {
-  const { year } = data
-  const roster = data.companies
+/** 公司歸屬（見檔頭）：null＝沿用預設公司；不在名冊或沒有預設公司 → 「未歸屬」。款項往來共用同一支。 */
+export function companyResolver(roster: readonly CompanyLite[]): (stored: string | null | undefined) => string {
   const defaultCompany = defaultCompanyOf(roster)
   const known = new Set(roster.map((c) => c.id))
-  /** null＝沿用預設公司；不在名冊或沒有預設公司 → 「未歸屬」。 */
-  const resolveCompany = (stored: string | null | undefined): string => {
+  return (stored) => {
     if (!stored) return defaultCompany?.id ?? UNASSIGNED_COMPANY_ID
     return known.has(stored) ? stored : UNASSIGNED_COMPANY_ID
   }
+}
+
+export function buildGroupModel(data: GroupOverviewData): GroupModel {
+  const { year } = data
+  const roster = data.companies
+  const known = new Set(roster.map((c) => c.id))
+  const resolveCompany = companyResolver(roster)
 
   const projectById = new Map(data.projects.map((p) => [p.id, p]))
   const clientById = new Map(data.clients.map((c) => [c.id, c]))

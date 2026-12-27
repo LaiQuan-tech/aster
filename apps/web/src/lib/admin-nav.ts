@@ -28,9 +28,9 @@
  *     （老闆／platform_admin／被授權的 HR）才列、直開才放行——tabsForSection／isAdminPathAllowed 帶
  *     `canSeeGroupFinancials: false` 時剔除。讀 /me 走 canSeeGroupFinancialsOf（舊 API 缺欄位時退回 HR 角色）。
  *     API 守門在 routes/bonus-sheet.ts 的專案獎金總表端點（403 group_financials_forbidden）。
- *   - 集團總覽（2026-10-27 業主：「集團總覽的內容直接放到首頁，並且只有平台管理員才看得到」）：不再是分頁，
- *     畫在後台首頁 /admin#group-overview，只給 /me.canSeeGroupOverview（在職 platform_admin）；舊網址
- *     /admin/group-overview 走 ADMIN_REDIRECTS 導到首頁那一區。API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
+ *   - 集團總覽（2026-10-27 起不是分頁；2026-12-27 業主：首頁要一目瞭然）：首頁只留精簡版，完整內容在獨立頁
+ *     /admin/group-overview（側欄不列，由首頁「看明細」進入）。只給 /me.canSeeGroupOverview（在職 platform_admin），
+ *     直開由 isAdminPathAllowed 帶 canSeeGroupOverview 擋下；API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
 import { moduleValueEnabled } from "./ess-tabs";
@@ -103,6 +103,8 @@ export interface AdminTab {
   hrOnly?: boolean;
   /** 集團財務頁（2026-10-26）：只給 /me.canSeeGroupFinancials（老闆／platform_admin／授權 HR）。 */
   groupFinancials?: boolean;
+  /** 集團收支頁（2026-12-27 款項往來）：只給在職平台管理員（/me.canSeeGroupOverview），與首頁集團狀況、API 同一條規則。 */
+  groupOverview?: boolean;
   /** 個人設定頁（2026-11-02 AI 連接）：管的是登入者自己的東西，任何能進後台的角色都列、直開都放行（不受會計範圍限縮）。 */
   personal?: boolean;
   detail?: AdminDetailDef;
@@ -127,7 +129,7 @@ export interface AdminRoute {
   narrow?: boolean;
   module?: AdminModuleKey;
   detail?: AdminDetailDef;
-  /** detail 頁的返回目標；省略＝去掉最後一段（批次明細 /admin/bonus-runs/[id] 回 /admin/bonus-sheet）。 */
+  /** 返回目標。detail 頁省略＝去掉最後一段（批次明細 /admin/bonus-runs/[id] 回 /admin/bonus-sheet）；非 detail 頁有設才有返回鍵。 */
   parent?: string;
 }
 
@@ -213,6 +215,16 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           desc: "一眼看今年給每家廠商／付款公司／專案多少錢，年底報稅用；只算已匯款（不含草稿／作廢）",
         },
       ],
+    },
+    {
+      // 2026-12-27 業主：「集團專案每筆款項匯出＆收入的狀況」。hrOnly 讓會計設定不列出來勾（勾了也開不了）。
+      key: "cashflow",
+      label: "款項往來",
+      href: "/admin/cashflow",
+      title: "款項往來",
+      desc: "集團每一筆收入與匯出",
+      hrOnly: true,
+      groupOverview: true,
     },
     {
       // 2026-10-27 業主：「獎金季發放」併入「獎金分潤」，只留這一個分頁（key 沿用 bonus，會計可用範圍的既有設定照舊）。
@@ -717,8 +729,6 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   { source: "/admin/projects/annual", destination: "/admin/projects" },
   { source: "/admin/projects/alerts", destination: "/admin/projects" },
   { source: "/admin/stamp-duty", destination: "/admin/projects" },
-  // 2026-10-27 集團總覽分頁移到首頁（只給平台管理員）：舊網址導到首頁的集團總覽區塊。
-  { source: "/admin/group-overview", destination: "/admin#group-overview" },
   // 2026-10-27 獎金季發放併入獎金分潤：批次列表舊網址導到合併頁（批次明細 /admin/bonus-runs/[id] 不轉）。
   { source: "/admin/bonus-runs", destination: "/admin/bonus-sheet" },
   // 2026-10-27「請款與未收款」併入「請款與放款」：舊網址導到新頁的「應收催收」子檢視。
@@ -739,6 +749,9 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
 ];
 
 /* ------------------------------------------------------------- 路由表 --- */
+
+/** 集團總覽明細頁。 */
+export const GROUP_OVERVIEW_PATH = "/admin/group-overview";
 
 const HOME_ROUTE: AdminRoute = { prefix: "/admin", exact: true, section: "home", tab: null, title: "" };
 
@@ -773,6 +786,15 @@ function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
  */
 export const ADMIN_ROUTES: readonly AdminRoute[] = [
   HOME_ROUTE,
+  {
+    // 集團總覽明細：不在分頁列與側欄，由首頁「看明細」進入；只給平台管理員（isGroupOverviewAdminPath）。
+    prefix: GROUP_OVERVIEW_PATH,
+    section: "home",
+    tab: null,
+    title: "集團總覽",
+    desc: "各公司收入、支出、毛利與人事成本的完整明細",
+    parent: "/admin",
+  },
   ...ADMIN_SECTIONS.flatMap((section) => ADMIN_TABS[section.key].flatMap((tab) => routesOfTab(section.key, tab))),
   {
     pattern: /^\/admin\/projects\/[^/]+\/application$/,
@@ -823,7 +845,7 @@ export function resolveAdminPath(pathname: string): ResolvedAdminRoute {
   if (!route) route = HOME_ROUTE;
   const isDetail = !!route.detail && path !== route.prefix;
   const detail = isDetail ? route.detail : undefined;
-  const parentPath = isDetail ? (route.parent ?? path.slice(0, path.lastIndexOf("/"))) : null;
+  const parentPath = isDetail ? (route.parent ?? path.slice(0, path.lastIndexOf("/"))) : (route.parent ?? null);
   return {
     route,
     section: route.section,
@@ -866,7 +888,7 @@ export function sectionForPath(pathname: string): AdminSection {
   return ADMIN_SECTIONS.find((section) => section.key === key) ?? ADMIN_SECTIONS[0];
 }
 
-/** 返回鍵目標：只有 detail 頁有（去掉最後一段），其餘 null。 */
+/** 返回鍵目標：detail 頁（去掉最後一段）與有設 parent 的頁（集團總覽 → 首頁），其餘 null。 */
 export function parentPathFor(pathname: string): string | null {
   return resolveAdminPath(pathname).parentPath;
 }
@@ -989,6 +1011,8 @@ export function tabsForSection(
     roleNav?: RoleNavConfig | null;
     /** false＝看不到集團財務（剔除 groupFinancials 分頁）；省略＝不判斷（相容舊呼叫端）。 */
     canSeeGroupFinancials?: boolean;
+    /** false＝不是平台管理員（剔除 groupOverview 分頁）；省略＝不判斷。 */
+    canSeeGroupOverview?: boolean;
   },
 ): AdminTab[] {
   const keep = opts?.includeTab ?? null;
@@ -1002,7 +1026,8 @@ export function tabsForSection(
       (isModuleEnabled(modules, tab.module) &&
         (!allowedSet || allowedSet.has(tab.key) || tab.personal === true) &&
         !(restricted && tab.hrOnly) &&
-        !(noGroupFinancials && tab.groupFinancials)),
+        !(noGroupFinancials && tab.groupFinancials) &&
+        !(opts?.canSeeGroupOverview === false && tab.groupOverview)),
   );
 }
 
@@ -1014,6 +1039,20 @@ export function canSeeGroupFinancialsOf(me: { role: string; canSeeGroupFinancial
   if (!me) return false;
   if (typeof me.canSeeGroupFinancials === "boolean") return me.canSeeGroupFinancials;
   return me.role === "hr_admin" || me.role === "platform_admin";
+}
+
+/** 這個網址是不是只給在職 platform_admin 的集團頁（集團總覽明細、款項往來）。 */
+export function isGroupOverviewAdminPath(pathname: string): boolean {
+  const { route, section, tab } = resolveAdminPath(pathname);
+  return route.prefix === GROUP_OVERVIEW_PATH || ADMIN_TABS[section].find((t) => t.key === tab)?.groupOverview === true;
+}
+
+/**
+ * 看不看得到集團總覽：角色必須是 platform_admin（旗標錯置時不放行 HR），且 /me.canSeeGroupOverview 不是 false；
+ * 舊 API 沒有這個欄位時只看角色（真正的防線是 API 的 403）。
+ */
+export function canSeeGroupOverviewOf(me: { role: string; canSeeGroupOverview?: boolean } | null | undefined): boolean {
+  return me?.role === "platform_admin" && me.canSeeGroupOverview !== false;
 }
 
 /** 這個網址是不是集團財務頁（分頁帶 groupFinancials；detail／子路徑跟著父分頁走）。 */
@@ -1098,6 +1137,9 @@ export function offLimitsCopy(opts: {
   /** false＝看不到集團財務：集團財務頁改說「僅限老闆與授權人員」（2026-10-26）。省略＝舊文案。 */
   canSeeGroupFinancials?: boolean;
 }): { title: string; body: string } {
+  if (isGroupOverviewAdminPath(opts.pathname)) {
+    return { title: "此頁僅限平台管理員", body: "集團收支只開放給平台管理員，無法開放給其他角色。" };
+  }
   if (opts.canSeeGroupFinancials === false && isGroupFinancialsAdminPath(opts.pathname)) {
     return {
       title: "此頁僅限老闆與授權人員",
@@ -1138,8 +1180,11 @@ export function isAdminPathAllowed(opts: {
   modules?: AdminModulesConfig | null;
   /** false＝看不到集團財務：集團財務頁一律不放行（HR 也一樣）；省略＝不判斷（相容舊呼叫端）。 */
   canSeeGroupFinancials?: boolean;
+  /** false＝看不到集團總覽：明細頁不放行（HR 也一樣）；省略＝不判斷。 */
+  canSeeGroupOverview?: boolean;
 }): boolean {
   const { roleNav } = opts;
+  if (opts.canSeeGroupOverview === false && isGroupOverviewAdminPath(opts.pathname)) return false;
   if (opts.canSeeGroupFinancials === false && isGroupFinancialsAdminPath(opts.pathname)) return false;
   if (!roleNav) return true;
   const path = normalizeAdminPath(opts.pathname);

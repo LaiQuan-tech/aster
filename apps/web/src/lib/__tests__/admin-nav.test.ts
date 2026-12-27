@@ -149,9 +149,9 @@ describe("resolveAdminPath：最長前綴", () => {
     expect(resolveAdminPath("/admin/companies")).toMatchObject({ tab: "directory", sub: "companies" });
   });
 
-  it("/admin/group-overview 已不是分頁（2026-10-27 移到首頁）：不解析成任何財務分頁，靠轉址導到 /admin#group-overview", () => {
-    expect(resolveAdminPath("/admin/group-overview").tab).not.toBe("groupOverview");
-    expect(ADMIN_REDIRECTS.find((r) => r.source === "/admin/group-overview")?.destination).toBe("/admin#group-overview");
+  it("/admin/group-overview 是獨立頁（2026-12-27）：不在分頁列、屬首頁分區、返回首頁，沒有轉址", () => {
+    expect(resolveAdminPath("/admin/group-overview")).toMatchObject({ section: "home", tab: null, title: "集團總覽", parentPath: "/admin" });
+    expect(ADMIN_REDIRECTS.some((r) => r.source === "/admin/group-overview")).toBe(false);
     expect(subTabsFor("finance", "groupOverview")).toEqual([]);
   });
 
@@ -413,11 +413,12 @@ describe("ADMIN_SECTIONS", () => {
 });
 
 describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
-  it("finance 4 個分頁 key 順序固定（請款與放款合一；獎金季發放併入獎金分潤，key 沿用 bonus；集團總覽 2026-10-27 移到首頁）", () => {
+  it("finance 5 個分頁 key 順序固定（請款與放款合一；款項往來只給平台管理員；獎金季發放併入獎金分潤，key 沿用 bonus；集團總覽 2026-10-27 移到首頁）", () => {
     expect(ADMIN_TABS.finance.find((t) => t.key === "disbursements")).toMatchObject({ label: "請款與放款", href: "/admin/disbursements" });
     expect(ADMIN_TABS.finance.map((t) => t.key)).toEqual([
       "projects",
       "disbursements",
+      "cashflow",
       "bonus",
       "directory",
     ]);
@@ -569,8 +570,8 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
   it("hrOnly 目前只有「未核准加班」報表（2026-11；集團總覽 2026-10-27 移到首頁；獎金分潤同日併入、改在頁內區塊守門，見 lib/bonus-page-access.ts）", () => {
     const hrOnlyKeys = (Object.values(ADMIN_TABS).flat() as Array<{ key: string; hrOnly?: boolean }>).filter((t) => t.hrOnly).map((t) => t.key);
     // 2026-11-17：特殊假別（API requireHrAdmin）也是 hrOnly；2026-12-24 法規更新同。
-    // 2026-12-27：法規追蹤（重用法規更新的 API，同樣 requireHrAdmin）。
-    expect(hrOnlyKeys).toEqual(["lawTracking", "special", "payroll", "lawWatch", "unapprovedOvertime"]);
+    // 2026-12-27：款項往來（另有 groupOverview，只給平台管理員）；法規追蹤（重用法規更新的 API，同樣 requireHrAdmin）。
+    expect(hrOnlyKeys).toEqual(["cashflow", "lawTracking", "special", "payroll", "lawWatch", "unapprovedOvertime"]);
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("groupFinancials");
@@ -807,7 +808,7 @@ describe("ADMIN_ROUTES", () => {
 });
 
 describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
-  it("十九條轉址：payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、group-overview → 首頁 #group-overview、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
+  it("十八條轉址：payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
     expect(ADMIN_REDIRECTS).toEqual([
       { source: "/admin/form-records", destination: "/admin/approvals?status=all" },
       { source: "/admin/org-chart", destination: "/admin/departments" },
@@ -817,7 +818,6 @@ describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
       { source: "/admin/projects/annual", destination: "/admin/projects" },
       { source: "/admin/projects/alerts", destination: "/admin/projects" },
       { source: "/admin/stamp-duty", destination: "/admin/projects" },
-      { source: "/admin/group-overview", destination: "/admin#group-overview" },
       { source: "/admin/bonus-runs", destination: "/admin/bonus-sheet" },
       { source: "/admin/projects/receivables", destination: "/admin/disbursements?view=receivables" },
       { source: "/admin/attendance-sheets", destination: "/admin/attendance-statements" },
@@ -872,11 +872,11 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
     ([section, tabs]) => tabs.filter((tab) => tab.hrOnly).map((tab) => ({ section, tab })),
   );
 
-  it("configurableTabsForRole：「會計可用範圍」可勾選的分頁排除 hrOnly（目前沒有），其餘照表、順序不變", () => {
+  it("configurableTabsForRole：「會計可用範圍」可勾選的分頁排除 hrOnly（財務分區是款項往來），其餘照表、順序不變", () => {
     const finance = configurableTabsForRole("finance").map((t) => t.key);
     expect(finance).not.toContain("groupOverview");
     expect(finance).not.toContain("bonusSheet");
-    expect(finance).toEqual(ADMIN_TABS.finance.map((t) => t.key));
+    expect(finance).toEqual(ADMIN_TABS.finance.filter((t) => t.key !== "cashflow").map((t) => t.key));
     expect(finance).toEqual(expect.arrayContaining(["projects", "disbursements", "bonus", "directory"]));
     // 沒有 hrOnly 分頁的分區：跟 ADMIN_TABS 完全一樣
     for (const section of SECTION_KEYS) {
@@ -967,8 +967,8 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
     expect(isAdminPathAllowed({ pathname: "/admin/expenses", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(true);
   });
 
-  it("目前的 hrOnly 分頁是月結發薪＋系統／未核准加班（2026-11；下面的路徑與提示測試會自動涵蓋）", () => {
-    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["approvals/lawTracking", "attendance/special", "payroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
+  it("目前的 hrOnly 分頁是款項往來＋月結發薪＋系統／未核准加班（2026-11；下面的路徑與提示測試會自動涵蓋）", () => {
+    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["finance/cashflow", "approvals/lawTracking", "attendance/special", "payroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
   });
 
   it("isHrOnlyAdminPath：HR 限定頁（含 query／尾斜線／子路徑）→ true；其他頁、首頁、未知路徑 → false", () => {
@@ -984,7 +984,8 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
   });
 
   it("offLimitsCopy：HR 限定頁說「此頁僅限 HR／管理者」，不說「未開放給會計」也不叫人去進階功能開放；獎金分潤已不是 HR 限定頁", () => {
-    for (const { tab } of HR_ONLY_TABS) {
+    // 款項往來雖是 hrOnly，提示說的是「僅限平台管理員」（見 admin-nav-group-financials.test.ts）
+    for (const { tab } of HR_ONLY_TABS.filter(({ tab }) => !tab.groupOverview)) {
       const copy = offLimitsCopy({ pathname: tab.href, roleLabel: "會計" });
       expect(copy.title).toBe("此頁僅限 HR／管理者");
       expect(copy.body).toContain("HR");

@@ -35,6 +35,7 @@ import { useEssState } from "@/lib/ess-state";
 import {
   ADMIN_TABS,
   adminModulesOf,
+  canSeeGroupOverviewOf,
   isAdminPathAllowed,
   canSeeGroupFinancialsOf,
   isModuleEnabled,
@@ -327,7 +328,7 @@ function backLabelFor(parentPath: string): string {
   if (parent.isDetail) return parent.title;
   const tab = parent.tab ? ADMIN_TABS[parent.section].find((t) => t.key === parent.tab) : undefined;
   const sub = parent.sub ? tab?.children?.find((c) => c.key === parent.sub) : undefined;
-  return sub?.label ?? tab?.label ?? parent.title;
+  return (sub?.label ?? tab?.label ?? parent.title) || "首頁";
 }
 
 /* ------------------------------------------------------------- shell --- */
@@ -353,9 +354,9 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const roleNav = roleNavOf(me.role, state.features);
   const sections: AdminSection[] = sectionsForRole(roleNav, modules);
   // 集團財務頁（獎金分潤）只給老闆／platform_admin／授權 HR（/me.canSeeGroupFinancials，2026-10-26）。
-  // 集團總覽 2026-10-27 起移到首頁、只給在職 platform_admin（/me.canSeeGroupOverview），不在導覽裡。
+  // 集團總覽明細 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview），不在導覽裡，由首頁「看明細」進入。
   const canSeeGroupFinancials = canSeeGroupFinancialsOf(me);
-  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials });
+  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
   const allowedTabKeys = roleNav?.tabs[resolved.section]
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
     : null;
@@ -363,7 +364,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const lateUndecided = useMonthLateUndecided(resolved.section === "attendance");
   const tabBadges = lateUndecided > 0 ? { punches: `尚未決定 ${lateUndecided}` } : undefined;
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
-  const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials });
+  const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
   const roleLabel = me.role === "accountant" ? "會計" : "此角色";
   // 直開被擋的整頁說明：HR 限定頁（獎金分潤）說「此頁僅限 HR／管理者」，其餘說「此頁未開放給{角色}」。
   const offLimits = offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });

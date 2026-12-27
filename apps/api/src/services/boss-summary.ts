@@ -442,7 +442,7 @@ async function loadHeadcount(ctx: BossSummaryCtx): Promise<HeadcountFacts> {
   return headcountSnapshot(rows, ctx.period, ctx.today)
 }
 
-function overdueBasisOf(features: unknown): OverdueBasis {
+export function overdueBasisOf(features: unknown): OverdueBasis {
   const receivable = isRecord(features) ? features.receivable : null
   return isRecord(receivable) && receivable.overdueBasis === "invoiced" ? "invoiced" : "billed"
 }

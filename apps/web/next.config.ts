@@ -26,7 +26,6 @@ const ADMIN_REDIRECTS = [
   { source: "/admin/projects/annual", destination: "/admin/projects" },
   { source: "/admin/projects/alerts", destination: "/admin/projects" },
   { source: "/admin/stamp-duty", destination: "/admin/projects" },
-  { source: "/admin/group-overview", destination: "/admin#group-overview" },
   { source: "/admin/bonus-runs", destination: "/admin/bonus-sheet" },
   { source: "/admin/projects/receivables", destination: "/admin/disbursements?view=receivables" },
   { source: "/admin/attendance-sheets", destination: "/admin/attendance-statements" },

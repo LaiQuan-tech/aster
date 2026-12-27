@@ -1,36 +1,32 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { adminModulesOf, isAdminPathAllowed, roleNavOf } from "@/lib/admin-nav";
 import { getBossSummary, getPendingRequestsCount, type BossSummary } from "@/lib/dashboard-api";
 import {
+  GROUP_OVERVIEW_ANCHOR,
   headlineTiles,
   homeLinkModuleEnabled,
   homeViewerOf,
   todoDataIncomplete,
   todoItems,
-  type GroupOverviewLite,
+  type HomePeriod,
   type Load,
   type SummaryLoad,
 } from "@/lib/boss-dashboard";
 import type { ApiError } from "@/lib/api-client";
 import { useEssState } from "@/lib/ess-state";
+import { getGroupStatus, type GroupStatus } from "@/lib/group-status";
+import { GroupHome } from "./_group-home";
 import { HeadlineGrid, HeadlineSkeleton, TodoList } from "./_home-sections";
-import { GroupOverviewSection } from "./_group-overview-section";
 
-/* -------------------------------------------------------------- 老闆首頁 -- */
-// 2026-10-25 業主：「太複雜了，簡化他」→ 首頁只剩兩塊（老闆 10 秒看懂）：
-//   1. 頂部 4 個大數字（手機 2×2），每格可點進詳細頁；
-//   2. 「需要你處理」清單：只列數量 > 0 的項目，最多 6 行，其餘「查看全部」。
-// 各公司列表、本月／本年切換、薪資欄、人事區、舊營運看板卡、功能分區（＝側欄，不重複）都移出首頁。
-// 資料只打 1–2 支：GET /dashboard/boss-summary（全部角色，後端依角色裁切）＋ GET /group-overview（僅 group 版；集團總覽區塊載入，本年收入格共用）。
-// 2026-10-26 依身分分版（lib homeViewerOf）：可看集團財務（老闆等）第 1 格本年收入；一般 HR 改待簽核／出勤異常等日常數字、
-// 不打 /group-overview（避免 403）；會計維持現狀。老闆另有專屬待辦（獎金批次待核准、遲到說明待決定）排在清單最前。
-// 每格各自降級（讀不到顯示「—」）；boss-summary 404（API 舊版）時待簽核退回只算假單。計算在 lib/boss-dashboard.ts。
-// 2026-10-27 業主：「集團總覽的內容直接放到首頁，並且只有平台管理員才看得到。」→ group 版只剩在職 platform_admin
-// （/me.canSeeGroupOverview；老闆不是 platform_admin、被授權看集團財務的 HR 都是 hr 版），並在清單下方掛整個集團總覽區塊
-// （_group-overview-section.tsx，#group-overview；舊網址 /admin/group-overview 導到這裡）。API 同樣只放行在職 platform_admin。
+/* -------------------------------------------------------------- 後台首頁 -- */
+// 依身分分版（lib homeViewerOf）：
+//   • 在職平台管理員＝「集團狀況」（_group-home.tsx，2026-12-27 業主）：4 個錢的數字、專案、出缺勤、最近發薪、最近款項、需要你處理。
+//     趨勢圖、公司表、口徑說明在 /admin/group-overview，逐筆款項在 /admin/cashflow。
+//   • 一般 HR／會計＝4 個大數字＋「需要你處理」，不打集團的 API（會 403）。
+// 資料最多 2 支：GET /dashboard/boss-summary（全部角色，後端依角色裁切）＋ GET /dashboard/group-status（僅平台管理員）；
+// boss-summary 404（API 舊版）時多打一支假單數。每塊各自降級，讀不到就說讀不到。計算在 lib/boss-dashboard.ts。
 
 function initLoad<T>(): Load<T> {
   return { loading: true, error: null, data: null };
@@ -59,7 +55,9 @@ export default function AdminOverview() {
 
   const [summary, setSummary] = useState<SummaryLoad>(initLoad<BossSummary>());
   const [pendingLeave, setPendingLeave] = useState<Load<number>>(initLoad<number>());
-  const [overview, setOverview] = useState<Load<GroupOverviewLite>>(initLoad<GroupOverviewLite>());
+  const [status, setStatus] = useState<Load<GroupStatus>>(initLoad<GroupStatus>());
+  const [thisYear] = useState(() => new Date().getFullYear());
+  const [period, setPeriod] = useState<HomePeriod>({ year: thisYear, month: null });
 
   useEffect(() => {
     let active = true;
@@ -90,34 +88,50 @@ export default function AdminOverview() {
   );
   const isGroupViewer = viewer === "group";
 
-  // 本年收入：與下方集團總覽區塊共用同一次 /group-overview（預設條件那次），不另打；只有 group 版會掛那一區
-  // （看不到的人打 /group-overview 會 403，也不顯示這格）。
-  const onDefaultOverview = useCallback(
-    ({ data, error }: { data: GroupOverviewLite | null; error: string | null }) => setOverview({ loading: false, error, data }),
-    [],
-  );
+  useEffect(() => {
+    if (!isGroupViewer) return;
+    let active = true;
+    // 換期間：先留著上一份（數字淡化），讀不到就整份拿掉，不讓舊期間的數字冒充新的。
+    setStatus((prev) => ({ loading: true, error: null, data: prev.data }));
+    getGroupStatus(period.year, period.month)
+      .then((data) => active && setStatus({ loading: false, error: null, data }))
+      .catch((err) => active && setStatus({ loading: false, error: errMsg(err), data: null }));
+    return () => {
+      active = false;
+    };
+  }, [isGroupViewer, period]);
+
+  // 舊連結 /admin#group-overview：這一塊等 /me 回來才掛上，瀏覽器自己捲不到，掛上後補捲一次。
+  useEffect(() => {
+    if (isGroupViewer && window.location.hash === `#${GROUP_OVERVIEW_ANCHOR}`) document.getElementById(GROUP_OVERVIEW_ANCHOR)?.scrollIntoView();
+  }, [isGroupViewer]);
 
   const tiles = useMemo(
-    () => (viewer ? headlineTiles({ viewer, summary, overview, pendingLeave, linkOn }) : []),
-    [viewer, summary, overview, pendingLeave, linkOn],
+    () => (viewer ? headlineTiles({ viewer, summary, status, pendingLeave, linkOn, period }) : []),
+    [viewer, summary, status, pendingLeave, linkOn, period],
   );
-  const items = useMemo(() => todoItems({ summary, pendingLeave, linkOn }), [summary, pendingLeave, linkOn]);
+  const group = useMemo(() => (isGroupViewer ? { myPendingApprovals: essState.pendingApprovals } : undefined), [isGroupViewer, essState.pendingApprovals]);
+  const items = useMemo(() => todoItems({ summary, pendingLeave, linkOn, group }), [summary, pendingLeave, linkOn, group]);
   const listState = summary.outdated ? pendingLeave : summary;
-  const incomplete = useMemo(() => todoDataIncomplete({ summary, pendingLeave }), [summary, pendingLeave]);
+  const incomplete = useMemo(() => todoDataIncomplete({ summary, pendingLeave, group: isGroupViewer }), [summary, pendingLeave, isGroupViewer]);
 
+  if (isGroupViewer) {
+    return (
+      <GroupHome
+        period={period}
+        onPeriodChange={setPeriod}
+        thisYear={thisYear}
+        status={status}
+        tiles={tiles}
+        people={{ loading: summary.loading, error: summary.error, data: summary.data?.people ?? null }}
+        todo={{ items, state: listState, incomplete }}
+      />
+    );
+  }
   return (
     <>
       {viewer ? <HeadlineGrid tiles={tiles} /> : <HeadlineSkeleton />}
-      {summary.data?.lawWatchNotice && linkOn("/admin/settings/law-watch") && (
-        <Link
-          href="/admin/settings/law-watch"
-          className="block rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 hover:underline"
-        >
-          {summary.data.lawWatchNotice}。查看法規更新
-        </Link>
-      )}
       <TodoList items={items} state={listState} incomplete={incomplete} />
-      {isGroupViewer && <GroupOverviewSection onDefaultResult={onDefaultOverview} />}
     </>
   );
 }

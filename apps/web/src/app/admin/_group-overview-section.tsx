@@ -14,12 +14,11 @@ import {
   yearOptions,
 } from "@/lib/group-overview";
 import { CompanyTable, DataQualityNotice, StatCards, TrendCard, type DetailState } from "./_group-overview-components";
-import { GROUP_OVERVIEW_ANCHOR } from "@/lib/boss-dashboard";
 
 /**
- * 後台首頁的「集團總覽」區塊（2026-10-27 業主：「集團總覽的內容直接放到首頁，並且只有平台管理員才看得到」）。
- * 原本是 /admin/group-overview 整頁（舊網址導到 /admin#group-overview）；現在由 app/admin/page.tsx 在 group 版
- * （＝/me.canSeeGroupOverview，在職 platform_admin）才掛上，API 也只放行在職 platform_admin（其他人 403）。
+ * 集團總覽明細（/admin/group-overview，由首頁「看明細」進入）：公司勾選、月趨勢對象、口徑說明、資料品質提醒、
+ * 完整公司表與下鑽、人事成本。2026-12-27 業主要求首頁一目瞭然，這一整塊從首頁移回獨立頁（首頁精簡版見 _group-home.tsx）。
+ * 只給在職 platform_admin：AdminShell 擋直開，API 也只放行在職 platform_admin（其他人 403）。
  *
  * 集團總覽（2026-10-11 業主拍板第一版）：跨公司彙總入帳收入、放款支出與專案毛利。
  * 2026-10-25 加上人事：各公司在職人數、人事成本（薪資單應發）與「扣人事成本後」；人事依員工所屬公司歸屬，
@@ -36,19 +35,16 @@ function errorText(err: unknown): string {
 }
 
 export function GroupOverviewSection({
-  onDefaultResult,
+  initial,
 }: {
-  /**
-   * 預設條件（今年、全年、全部公司納入）那次載入的結果：首頁頂部「本年收入」格共用這份，不另打一次 /group-overview。
-   * 成功帶 data、失敗帶 error 訊息。之後切年度／月份／公司不會再呼叫（那格固定是本年）。
-   */
-  onDefaultResult?: (result: { data: GroupOverviewResult | null; error: string | null }) => void;
+  /** 首頁「看明細」帶過來的期間與要先展開的公司；省略＝今年全年、都不展開。 */
+  initial?: { year: number | null; month: number | null; companyId: string | null };
 } = {}) {
   const thisYear = new Date().getFullYear();
   const years = useMemo(() => yearOptions(thisYear), [thisYear]);
 
-  const [year, setYear] = useState(thisYear);
-  const [month, setMonth] = useState<number | null>(null);
+  const [year, setYear] = useState(initial?.year ?? thisYear);
+  const [month, setMonth] = useState<number | null>(initial?.month ?? null);
   /** 不納入集團合計的公司 id（預設空＝全選）。 */
   const [excluded, setExcluded] = useState<string[]>([]);
   const [data, setData] = useState<GroupOverviewResult | null>(null);
@@ -56,45 +52,27 @@ export function GroupOverviewSection({
   const [error, setError] = useState<string | null>(null);
   /** 月趨勢圖看誰："group" 或公司 id。 */
   const [trendTarget, setTrendTarget] = useState("group");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(initial?.companyId ?? null);
   const [detail, setDetail] = useState<DetailState | null>(null);
   const seq = useRef(0);
-  const onDefaultRef = useRef(onDefaultResult);
-  useEffect(() => {
-    onDefaultRef.current = onDefaultResult;
-  }, [onDefaultResult]);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
-    const isDefault = year === thisYear && month === null && excluded.length === 0;
     setLoading(true);
     setError(null);
     try {
       const r = await getGroupOverview({ year, month, exclude: excluded });
-      if (isDefault) onDefaultRef.current?.({ data: r, error: null });
       if (mine === seq.current) setData(r);
     } catch (err) {
-      if (isDefault) onDefaultRef.current?.({ data: null, error: errorText(err) });
       if (mine === seq.current) setError(errorText(err));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
-  }, [year, month, excluded, thisYear]);
+  }, [year, month, excluded]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  // 從舊網址 /admin/group-overview 轉址（或點本年收入格）進來時網址帶 #group-overview：這一區要等 /me 確認身分後
-  // 才掛上，瀏覽器原生的錨點捲動當下找不到元素，所以第一份資料畫出來後自己捲一次。
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (scrolled.current || !data) return;
-    scrolled.current = true;
-    if (typeof window !== "undefined" && window.location.hash === `#${GROUP_OVERVIEW_ANCHOR}`) {
-      document.getElementById(GROUP_OVERVIEW_ANCHOR)?.scrollIntoView({ block: "start" });
-    }
-  }, [data]);
 
   const loadDetail = useCallback(
     async (companyId: string) => {
@@ -131,12 +109,12 @@ export function GroupOverviewSection({
     : null;
 
   return (
-    <section id={GROUP_OVERVIEW_ANCHOR} aria-labelledby="go-heading" className="scroll-mt-20 space-y-4 pt-2 md:space-y-6">
+    <section aria-labelledby="go-heading" className="space-y-4 md:space-y-6">
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
             <h2 id="go-heading" className="text-base font-semibold text-gray-900">
-              集團總覽
+              期間與範圍
               <span className="ml-2 align-middle text-xs font-normal text-gray-400">僅平台管理員可見</span>
             </h2>
             <p className="mt-0.5 max-w-2xl text-xs text-gray-500">{OVERVIEW_BASIS_NOTE}</p>

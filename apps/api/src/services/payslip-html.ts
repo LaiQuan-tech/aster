@@ -140,7 +140,7 @@ export function esc(s: string): string {
 }
 
 /** 實發：有 breakdown.net 用引擎算的；沒有就等於應發（舊資料沒扣項）。 */
-function netOf(p: PayslipLike, b: PayslipBreakdownLike): number {
+export function netOf(p: PayslipLike, b: PayslipBreakdownLike): number {
   return typeof b.net === "number" ? b.net : n(p.gross)
 }
 
