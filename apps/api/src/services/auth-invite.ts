@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js"
 import { createHash } from "node:crypto"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { companyInsertPatch, defaultCompanyIdForNewEmployee } from "./employee-company.js"
+import { recordHire } from "./job-history-auto.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import { parseCsv } from "../lib/csv.js"
 import { logger } from "../lib/logger.js"
@@ -697,6 +698,7 @@ export async function bulkInviteFromCsv(opts: {
             actorEmpId: opts.actorEmpId ?? null,
             context: opts.context,
           })
+          await recordHire(tenantId, employeeId, { hireDate: raw.hireDate, deptId })
           action = "created"
         }
       } catch (err) {
