@@ -24,6 +24,7 @@ import {
   PAYMENT_COLS,
   SUBCONTRACT_COLS,
   batch,
+  currentVendorName,
   compareCode,
   groupBy,
   loadP3Settings,
@@ -249,6 +250,8 @@ export type ProjectLite = {
   archived_at: string | null
   reserved_at: string | null
   client_id: string | null
+  /** 承接公司；只有應付清單的查詢會帶。 */
+  company_id?: string | null
 }
 const PROJECT_LITE_COLS = "id, code, name, lead_emp_id, archived_at, reserved_at, client_id, project_no"
 
@@ -698,7 +701,8 @@ function subVendorName(s: SubcontractRow | null | undefined): string | null {
   return s.vendor_name ?? rel1<{ name: string }>(s.vendors)?.name ?? null
 }
 
-export function serializeAllocation(a: AllocationRow, ctx: AllocationContext): SerializedAllocation {
+/** `settled`＝這張單已付款或作廢：廠商名稱保留當時的；還沒付的顯示名冊現名。 */
+export function serializeAllocation(a: AllocationRow, ctx: AllocationContext, settled = false): SerializedAllocation {
   const project = ctx.projects.get(a.project_id)
   const sub = a.subcontract_id ? ctx.subcontracts.get(a.subcontract_id) : null
   const payment = a.subcontract_payment_id ? ctx.payments.get(a.subcontract_payment_id) : null
@@ -712,7 +716,7 @@ export function serializeAllocation(a: AllocationRow, ctx: AllocationContext): S
     subcontractId: a.subcontract_id,
     subcontractPaymentId: a.subcontract_payment_id,
     installmentNo: payment?.installment_no ?? null,
-    vendorName: subVendorName(sub),
+    vendorName: settled ? subVendorName(sub) : currentVendorName(sub),
     kind: sub?.kind ?? null,
     discipline: sub?.discipline ?? null,
     item: sub?.item ?? null,
@@ -734,7 +738,7 @@ export function serializeDisbursement(
   const withheld = num(d.withheld_amount) ?? 0
   // 顯示順序：專案代號 → 期別 → 建立順序（整批 insert 的 created_at 會同秒，不能只靠它）。
   const allocs = allocations
-    .map((a) => ({ row: a, out: serializeAllocation(a, ctx) }))
+    .map((a) => ({ row: a, out: serializeAllocation(a, ctx, d.status === "paid" || d.status === "void") }))
     .sort(
       (x, y) =>
         compareCode(x.out.projectCode, y.out.projectCode) ||
@@ -1238,6 +1242,8 @@ export type PayableRow = {
   netAmount: number
   payingCompanyId: string | null
   receiptIssuerCompanyId: string | null
+  /** 專案承接公司；期款沒填放款公司時，開放款單用它帶入付款公司。 */
+  projectCompanyId: string | null
   /** 該專案收款進度%（「收到款才放款」提示）；分母未知時 null。 */
   projectReceiptProgressPct: number | null
   projectReceivedTotal: number
@@ -1285,7 +1291,7 @@ type PayableScope = {
  * 自然不會出現；每列帶 archived 讓前端打灰標。
  */
 async function loadPayableScope(tenantId: string, opts: { vendorId?: string; projectId?: string }): Promise<PayableScope> {
-  let pq = supabaseAdmin.from("projects").select(PROJECT_LITE_COLS).eq("tenant_id", tenantId).is("deleted_at", null)
+  let pq = supabaseAdmin.from("projects").select(`${PROJECT_LITE_COLS}, company_id`).eq("tenant_id", tenantId).is("deleted_at", null)
   if (opts.projectId) pq = pq.eq("id", opts.projectId)
   const { data: projData, error: projErr } = await pq
   if (projErr) throw new Error(`payables (projects): ${projErr.message}`)
@@ -1342,7 +1348,7 @@ async function loadReceiptProgress(
 }
 
 function vendorGroupKey(s: SubcontractRow): string {
-  return s.vendor_id ?? `name:${subVendorName(s) ?? ""}`
+  return s.vendor_id ?? `name:${currentVendorName(s) ?? ""}`
 }
 
 /**
@@ -1398,8 +1404,9 @@ export async function buildPayables(
         projectCode: project.code,
         projectNo: project.project_no ?? null,
         projectName: project.name,
+        projectCompanyId: project.company_id ?? null,
         vendorId: s.vendor_id,
-        vendorName: subVendorName(s),
+        vendorName: currentVendorName(s),
         kind: s.kind,
         discipline: s.discipline,
         item: s.item,

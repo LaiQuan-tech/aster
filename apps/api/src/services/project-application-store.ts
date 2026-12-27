@@ -124,6 +124,31 @@ function rel1<T>(v: unknown): T | null {
   return (v as T) ?? null
 }
 
+/**
+ * 副委託的廠商「現在」叫什麼：登錄廠商用名冊現名（改名後跟著變），非登錄或查不到名冊才用當時存的名稱。
+ * 只給還沒付款的顯示用；已付款的一律用 `vendor_name`（當時的名稱）。
+ */
+export function currentVendorName(s: Pick<SubcontractRow, "vendor_id" | "vendor_name" | "vendors"> | null | undefined): string | null {
+  if (!s) return null
+  const roster = rel1<{ name: string }>(s.vendors)?.name?.trim() || null
+  return s.vendor_id ? (roster ?? s.vendor_name ?? null) : (s.vendor_name ?? roster)
+}
+
+/** 登錄廠商改過名（存的名稱與名冊現名不同）。 */
+function vendorRenamed(s: SubcontractRow): boolean {
+  return !!s.vendor_name && currentVendorName(s) !== s.vendor_name
+}
+
+/** 這些副委託裡「期款全部付清」的（總表備註用：付清的保留當時的廠商名稱）。 */
+export async function loadSettledSubcontractIds(tenantId: string, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set()
+  const pays = await batch<{ subcontract_id: string; paid_on: string | null }>(
+    "project_subcontract_payments", "subcontract_id, paid_on", tenantId, ids, "subcontract_id", false,
+  )
+  const by = groupBy(pays, (p) => p.subcontract_id)
+  return new Set(ids.filter((id) => (by.get(id) ?? []).length > 0 && by.get(id)!.every((p) => p.paid_on !== null)))
+}
+
 /* ──────────────────────────────────────────────────────────────────
  * 租戶參數
  * ────────────────────────────────────────────────────────────────── */
@@ -724,6 +749,10 @@ export async function buildAnnualRows(
   const billingsBy = groupBy(billings, (b) => b.project_id)
   const subsBy = groupBy(subcontracts, (s) => s.project_id)
   const hasChildren = new Set(children.map((c) => c.parent_project_id))
+  // 只有改過名的廠商才需要分「付清／未付清」，平常不多查。
+  const settledSubs = await loadSettledSubcontractIds(
+    tenantId, subcontracts.filter((s) => s.kind === "technician" && vendorRenamed(s)).map((s) => s.id),
+  )
 
   const rows: AnnualRow[] = projects.map((p) => {
     const pc = contractsBy.get(p.id) ?? []
@@ -763,7 +792,7 @@ export async function buildAnnualRows(
     for (const s of ps) {
       const amt = num(s.amount) ?? 0
       if (s.kind === "technician") {
-        const vendor = s.vendor_name ?? rel1<{ name: string }>(s.vendors)?.name ?? s.discipline ?? "技師"
+        const vendor = (settledSubs.has(s.id) ? s.vendor_name : currentVendorName(s)) ?? s.discipline ?? "技師"
         noteParts.push(`應付${vendor} ${fmtMoney(amt)}`)
       } else {
         const key = s.discipline?.trim() || "未分類"
@@ -957,6 +986,8 @@ export type ReceivableRow = {
   installmentNo: number
   kind: string
   milestone: string | null
+  /** 付款階段的「預計日」；只供顯示，不影響逾期與排序。 */
+  plannedOn: string | null
   percentage: number | null
   amount: number | null
   billedOn: string | null
@@ -1047,6 +1078,7 @@ export async function buildReceivables(
         installmentNo: b.installment_no,
         kind: b.kind ?? "installment",
         milestone: b.milestone,
+        plannedOn: b.planned_on ?? null,
         percentage: num(b.percentage),
         amount,
         billedOn: b.billed_on,
