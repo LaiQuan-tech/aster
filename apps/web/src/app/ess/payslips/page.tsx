@@ -128,7 +128,7 @@ function sentLabel(p: MyPayslipRow): string | null {
 }
 
 export default function PayslipsPage() {
-  const [rows, setRows] = useState<MyPayslipRow[]>([]);
+  const [rows, setRows] = useState<MyPayslipRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -138,9 +138,21 @@ export default function PayslipsPage() {
       .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
   }, []);
 
+  // 員工只看得到已定案的（API 不回草稿）：一張都沒有時直接說明，不留空白表格。
+  if (!error && !rows) return <p className="text-sm text-gray-400">載入中…</p>;
+  if (!error && rows?.length === 0)
+    return (
+      <Card>
+        <p className="font-medium text-gray-800">本月薪資確認中</p>
+        <p className="mt-1 text-sm text-gray-500">公司確認後，薪資單就會出現在這裡。</p>
+      </Card>
+    );
+  const slips = rows ?? [];
+
   return (
     <div className="space-y-4">
       <MyPayslipStatementCard />
+      {slips.length > 0 && <p className="text-xs text-gray-500">還沒看到這個月？代表薪資確認中，公司確認後就會出現。</p>}
       <Card>
         {error && <InlineError className="mb-3">{error}</InlineError>}
         {/* 2026-12-11 業主：上方的表（時薪制＝出勤統計表、其他＝薪資明細表）是主體；逐張卡片收進「明細」摺疊區。 */}
@@ -150,7 +162,7 @@ export default function PayslipsPage() {
           </summary>
           <div className="mt-3">
         <div className="space-y-3 md:hidden">
-          {rows.map((p) => (
+          {slips.map((p) => (
             <article key={p.id} className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
@@ -186,7 +198,7 @@ export default function PayslipsPage() {
               )}
             </article>
           ))}
-          {rows.length === 0 && <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無薪資單</p>}
+          {slips.length === 0 && <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">目前沒有可看的薪資單</p>}
         </div>
         <table className="hidden w-full text-left text-sm md:table">
           <thead>
@@ -202,7 +214,7 @@ export default function PayslipsPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => (
+            {slips.map((p) => (
               <Fragment key={p.id}>
               <tr className="border-b border-gray-50">
                 <td className="py-2 pr-4 font-medium text-gray-800">{p.period}</td>
@@ -239,9 +251,9 @@ export default function PayslipsPage() {
               )}
               </Fragment>
             ))}
-            {rows.length === 0 && (
+            {slips.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-3 text-gray-400">尚無薪資單</td>
+                <td colSpan={8} className="py-3 text-gray-400">目前沒有可看的薪資單</td>
               </tr>
             )}
           </tbody>
