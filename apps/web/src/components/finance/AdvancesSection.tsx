@@ -17,6 +17,7 @@ import {
 import {
   getAdvances,
   payAdvance,
+  voidAdvance,
   getEmployees,
   type Advance,
   type Employee,
@@ -135,6 +136,19 @@ export function AdvancesSection({
     setPreview(null);
   }
 
+  async function onVoid(a: AdvanceRow) {
+    const reason = window.prompt(`作廢這筆預支（${empName(a.employee_id)} ${money(Number(a.amount))} 元）？請填原因（例：測試資料）`);
+    if (!reason?.trim()) return;
+    setBusyId(a.id); setError(null); setMessage(null);
+    try {
+      await voidAdvance(a.id, reason.trim());
+      setMessage("已作廢，不再出現在待處理。");
+      await load(); onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "作廢失敗");
+    } finally { setBusyId(null); }
+  }
+
   async function onSettled(msg: string) {
     setSettleTarget(null);
     setPreview(null);
@@ -212,6 +226,7 @@ export function AdvancesSection({
                         >
                           核銷
                         </button>
+                        <button type="button" onClick={() => void onVoid(a)} disabled={busyId === a.id} className="ml-3 text-xs text-red-600 underline disabled:opacity-50">作廢</button>
                       </td>
                     </tr>
                   );
@@ -250,9 +265,12 @@ export function AdvancesSection({
                     核准於 {a.created_at.slice(0, 10)}
                   </span>
                 </span>
-                <PrimaryButton onClick={() => void onPay(a)} disabled={busyId === a.id}>
-                  {busyId === a.id ? "撥款中…" : "撥款"}
-                </PrimaryButton>
+                <span className="flex items-center gap-3">
+                  <button type="button" onClick={() => void onVoid(a)} disabled={busyId === a.id} className="text-xs text-red-600 underline disabled:opacity-50">作廢</button>
+                  <PrimaryButton onClick={() => void onPay(a)} disabled={busyId === a.id}>
+                    {busyId === a.id ? "撥款中…" : "撥款"}
+                  </PrimaryButton>
+                </span>
               </li>
             ))}
           </ul>

@@ -286,53 +286,19 @@ export default function FinanceHubPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className={labelCls} htmlFor="hub-period">
-              月份
-            </label>
-            <input
-              id="hub-period"
-              type="month"
-              value={period}
-              onChange={(e) => e.target.value && setPeriod(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={loading}
-            className="min-h-10 rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
-          >
+        {/* 一行主操作（2026-12-28 簡化）：月份＋待處理數字（點了篩選）；下方清單處理，分區收合。 */}
+        <div className="flex flex-wrap items-center gap-2">
+          <input id="hub-period" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} className={inputCls} aria-label="月份" />
+          <span className="text-sm font-semibold text-gray-900">待處理</span>
+          {stats.map((st) => (
+            <button key={st.key} type="button" onClick={() => onTile(st.kind)} aria-pressed={filter.kind === st.kind}
+              className={`rounded-full px-3 py-1.5 text-sm ${filter.kind === st.kind ? "bg-gray-900 font-medium text-white" : st.count > 0 ? "bg-amber-50 font-medium text-amber-900" : "bg-gray-100 text-gray-600"}`}>
+              {st.label} {st.count}・{money(st.amount)} 元{st.note ? `（${st.note}）` : ""}
+            </button>
+          ))}
+          <button type="button" onClick={refresh} disabled={loading} className="ml-auto rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50">
             {loading ? "載入中…" : "重新整理"}
           </button>
-          <p className="w-full text-xs text-gray-500 sm:w-auto sm:flex-1">
-            報銷{isHr ? "、加班另計" : ""}依月份；預支{isHr ? "、三節獎金" : ""}不受月份限制（全部未結）。
-          </p>
-        </div>
-        <div className={`mt-4 grid grid-cols-2 gap-3 ${isHr ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-3"}`}>
-          {stats.map((s) => {
-            const active = filter.kind === s.kind;
-            return (
-              <button
-                key={s.key}
-                type="button"
-                onClick={() => onTile(s.kind)}
-                aria-pressed={active}
-                className={`min-w-0 rounded-xl border p-3 text-left transition-colors ${
-                  active ? "border-[var(--brand)] bg-gray-50" : "border-gray-200 hover:bg-gray-50"
-                }`}
-              >
-                <div className="truncate text-xs text-gray-500">{s.label}</div>
-                <div className="mt-1 text-2xl font-semibold text-gray-900">{s.count}</div>
-                <div className="truncate text-xs text-gray-500">
-                  {money(s.amount)} 元・{s.scope === "all" ? "全部未結" : period}
-                </div>
-                {s.note && <div className="mt-1 truncate text-xs font-medium text-amber-700">{s.note}</div>}
-              </button>
-            );
-          })}
         </div>
         {errors.length > 0 && (
           <div className="mt-3 space-y-1">

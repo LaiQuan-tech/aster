@@ -429,3 +429,44 @@ advancesRouter.post(
     }
   },
 )
+
+/**
+ * POST /advances/:id/void — 管理員作廢（2026-12-28 業主：測試資料清除）。
+ * requested／paid 可作廢（必填原因，留稽核）；settled 不可（已入帳）。作廢後不再出現在待處理／未核銷。
+ */
+advancesRouter.post(
+  "/advances/:id/void",
+  requireAuth,
+  requireTenant,
+  requireFinance,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const id = req.params.id as string
+    const parsed = z.object({ reason: z.string().trim().min(1).max(250) }).safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: "reason_required" })
+      return
+    }
+    try {
+      const self = await resolveSelf(tenantId, req.auth?.userId)
+      const { data: adv } = await supabaseAdmin
+        .from("advances").select("id, status, amount").eq("tenant_id", tenantId).eq("id", id).maybeSingle()
+      if (!adv) { res.status(404).json({ error: "not_found" }); return }
+      if (adv.status === "settled" || adv.status === "voided") {
+        res.status(409).json({ error: "not_voidable", status: adv.status }); return
+      }
+      const { data: updated, error } = await supabaseAdmin
+        .from("advances")
+        .update({ status: "voided", note: `作廢：${parsed.data.reason}`, updated_at: new Date().toISOString() })
+        .eq("tenant_id", tenantId).eq("id", id).in("status", ["requested", "paid"]).select("id")
+      if (error) { next(new Error(`POST void: ${error.message}`)); return }
+      if (!updated || updated.length === 0) { res.status(409).json({ error: "not_voidable" }); return }
+      await writeAuditLog({
+        tenantId, tableName: "advances", recordId: id, action: "UPDATE",
+        oldRow: { status: adv.status }, newRow: { status: "voided", amount: adv.amount, reason: parsed.data.reason },
+        actorEmpId: self?.id, context: "POST /advances/:id/void",
+      })
+      res.status(200).json({ id, status: "voided" })
+    } catch (err) { next(err) }
+  },
+)
