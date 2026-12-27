@@ -66,6 +66,8 @@ export interface Vendor {
   rosterKind?: VendorRosterKind
   /** Excel「序」（0076）。 */
   seq?: number | null
+  /** 拖曳排序（0200）；null＝未排過。選填：舊回應沒有這個鍵。 */
+  sortOrder?: number | null
   /** Excel「類別」。 */
   category: string | null
   /** Excel「細目」（0076）。 */
@@ -101,7 +103,7 @@ export interface Vendor {
   createdAt: string
   updatedAt: string
 }
-export type VendorInput = Partial<Omit<Vendor, "id" | "taxIdValid" | "hasCard" | "createdAt" | "updatedAt">> & {
+export type VendorInput = Partial<Omit<Vendor, "id" | "taxIdValid" | "hasCard" | "createdAt" | "updatedAt" | "sortOrder">> & {
   name: string
   cardStoragePath?: string | null
 }
@@ -175,6 +177,10 @@ export function decideVendorBankChange(id: string, action: "approve" | "reject" 
     `/vendor-bank-changes/${id}/${action}`,
     { method: "POST", body: JSON.stringify(note ? { note } : {}) },
   )
+}
+/** 拖曳排序（2026-12-27）：送全體順序 ids，API 依位置寫 sort_order。 */
+export function reorderVendors(ids: string[]) {
+  return apiFetch<{ ok: boolean; count: number }>("/vendors/reorder", { method: "POST", body: JSON.stringify({ ids }) })
 }
 export function deleteVendor(id: string) {
   return apiFetch<{ id: string }>(`/vendors/${id}`, { method: "DELETE" })

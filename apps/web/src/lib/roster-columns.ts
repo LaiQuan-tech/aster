@@ -31,10 +31,10 @@ export interface RosterColumn<K extends string> {
   multiline?: boolean;
 }
 
-/** Excel「供應商資料」「技師資料」「送審相關單位」的 16 欄（A:P）。 */
+/** Excel「供應商資料」「技師資料」「送審相關單位」的欄位（原 16 欄 A:P，2026-12-27 起不顯示「序」）。 */
 export const VENDOR_EXCEL_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> = [
+  // 2026-12-27 業主：拿掉「序」顯示，順序改用拖曳（sort_order，見 vendors page）；資料欄位 seq 保留、表單照常可填。
   { header: "簡稱", key: "shortName" },
-  { header: "序", key: "seq" },
   { header: "類別", key: "category" },
   { header: "細目", key: "subCategory" },
   { header: "編號", key: "code" },

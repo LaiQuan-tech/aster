@@ -26,6 +26,8 @@ export const vendors = pgTable(
     rosterKind: text("roster_kind").notNull().default("supplier"),
     /** Excel「序」。 */
     seq: integer("seq"),
+    /** 列表拖曳排序（0200；2026-12-27 業主：序不顯示、上下拖曳）。空＝未排過，排在有值者之後依名稱。 */
+    sortOrder: integer("sort_order"),
     /** Excel「類別」（自由文字）。 */
     category: text("category"),
     /** Excel「細目」。 */

@@ -171,6 +171,8 @@ function serialize(r: Record<string, unknown>) {
     isAffiliate: r.is_affiliate === true,
     rosterKind: (VENDOR_ROSTER_KINDS as readonly string[]).includes(r.roster_kind as string) ? r.roster_kind : "supplier",
     seq: typeof r.seq === "number" ? r.seq : null,
+    /** 拖曳排序（0200）；列表另外合併，單筆回應沒有就 null。 */
+    sortOrder: typeof r.sort_order === "number" ? r.sort_order : null,
     category: r.category ?? null,
     subCategory: r.sub_category ?? null,
     code: r.code ?? null,
@@ -247,6 +249,25 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
     const self = userId ? await resolveSelf(tenantId, userId) : null
     const canSeeBank = isFinanceRole(self?.role)
     const vendors: Array<ReturnType<typeof serialize> & { bankVerified?: boolean; bankChangePending?: boolean }> = (data ?? []).map((r) => serialize(r as unknown as Record<string, unknown>))
+    // 2026-12-27 業主：名冊上下拖曳排序（sort_order，0200）。欄位已套才合併並重排：
+    // 有 sort_order 的依值在前、未排過（null）依名稱在後（查詢本來就依名稱，穩定排序保留）。
+    // 未套遷移時列表照常依名稱，sortOrder 一律 null。
+    if (!q && vendors.length > 0 && (await columnsExist("vendors", "sort_order").catch(() => false))) {
+      const orders = await selectAllPages<{ id: string; sort_order: number | null }>(
+        (from, to) => supabaseAdmin.from("vendors").select("id, sort_order").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
+        "vendors (sort_order)",
+      ).catch(() => null)
+      if (orders) {
+        const map = new Map(orders.map((o) => [o.id, o.sort_order]))
+        for (const v of vendors) v.sortOrder = map.get(v.id as string) ?? null
+        vendors.sort((a, b) => {
+          if (a.sortOrder == null && b.sortOrder == null) return 0
+          if (a.sortOrder == null) return 1
+          if (b.sortOrder == null) return -1
+          return a.sortOrder - b.sortOrder
+        })
+      }
+    }
     // 2026-11-17：帳戶是否經第二人確認（0104）；放款建單畫面據此提示「帳戶尚待確認，無法送審」。查不到不擋列表。
     // 只有帶 ?bankVerified=1 才查（放款建單畫面用），一般名冊列表不多打一次查詢。
     if (req.query.bankVerified === "1" && vendors.length > 0 && (await columnsExist("vendors", "bank_verified_at").catch(() => false))) {
@@ -264,6 +285,44 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
       if (pending) for (const v of vendors) v.bankChangePending = pending.has(String(v.id).toLowerCase())
     }
     res.status(200).json({ vendors: canSeeBank ? vendors : vendors.map(maskVendorBank) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ── POST /vendors/reorder ──────────────────────────────────────────────
+/**
+ * 2026-12-27 業主：名冊上下拖曳排序。前端送「目前全體順序」的 ids，依位置寫 sort_order＝(i+1)*10。
+ * 權限比照廠商修改（requireFinance）。只更新本租戶、未刪除者；ids 有不屬於本租戶的整批回 400
+ * （不默默忽略，免得前端以為排好了）。0200 未套回 409 migration_required。
+ */
+const reorderBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) })
+vendorsRouter.post("/vendors/reorder", requireAuth, requireTenant, requireFinance, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = reorderBody.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+    return
+  }
+  const ids = [...new Set(parsed.data.ids)]
+  try {
+    if (!(await columnsExist("vendors", "sort_order").catch(() => false))) {
+      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["sort_order"], message: "拖曳排序欄位尚未套用資料庫更新（migration 0200）。" })
+      return
+    }
+    const { data: owned, error: ownError } = await supabaseAdmin
+      .from("vendors").select("id").eq("tenant_id", tenantId).is("deleted_at", null).in("id", ids)
+    if (ownError) { next(new Error(`POST /vendors/reorder: ${ownError.message}`)); return }
+    if ((owned ?? []).length !== ids.length) {
+      res.status(400).json({ error: "vendor_not_in_tenant", message: "排序清單裡有不屬於本公司的廠商，未更新。" })
+      return
+    }
+    for (let i = 0; i < ids.length; i++) {
+      const { error } = await supabaseAdmin
+        .from("vendors").update({ sort_order: (i + 1) * 10 }).eq("tenant_id", tenantId).eq("id", ids[i])
+      if (error) { next(new Error(`POST /vendors/reorder: ${error.message}`)); return }
+    }
+    res.status(200).json({ ok: true, count: ids.length })
   } catch (err) {
     next(err)
   }
