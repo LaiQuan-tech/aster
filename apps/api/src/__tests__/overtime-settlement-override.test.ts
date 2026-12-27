@@ -17,7 +17,7 @@ import { overtimeSettlementsHaveOverride } from "../services/overtime-override.j
 import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /**
- * 加班超額另計：系統金額與手改金額分開存（sql/0212）。月表重開、重新核准只更新系統金額，手改的保留。
+ * 加班超額另計：系統金額與手改金額分開存（sql/0213）。月表重開、重新核准只更新系統金額，手改的保留。
  * 情境同 beyond-cap-reopen.test.ts：2026-06 的 22 個平日每天加班 2h，月上限 40h → 另計 4h；月薪 36,000 → 800.40 元。
  * ⚠️ 識別碼、名稱、金額都是假值。
  */
@@ -94,7 +94,7 @@ async function approve(emp = EMP) {
   return res
 }
 const patch = (emp: string, body: Row, user?: string) => api("patch", `/overtime-settlements/${settlement(emp).id}`, user).send(body)
-/** 模擬「資料庫更新 0212 還沒套用」。 */
+/** 模擬「資料庫更新 0213 還沒套用」。 */
 async function columnsMissing() {
   fake.injectError({ table: "overtime_settlements", action: "select", error: { message: "column overtime_settlements.calculated_amount does not exist", code: "42703" } })
   expect(await overtimeSettlementsHaveOverride()).toBe(false)
@@ -286,7 +286,7 @@ describe("鎖：作廢中整列不能動；已發薪鎖定的月份不擋；金�
   })
 })
 
-describe("資料庫欄位還沒套用（0212 未跑）→ 照舊只用 amount", () => {
+describe("資料庫欄位還沒套用（0213 未跑）→ 照舊只用 amount", () => {
   it("核准、改金額、重開、重新核准都不碰新欄位", async () => {
     await columnsMissing()
     await approve()

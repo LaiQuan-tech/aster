@@ -1226,7 +1226,7 @@ export function getSalaryAdjustments(employeeId?: string) {
 }
 
 export function getNonEmployeeIncome() {
-  /** editable＝可以修改、可以手改扣繳與補充保費（資料庫更新 0213 已套用）；舊版 API 不回＝不行。 */
+  /** editable＝可以修改、可以手改扣繳與補充保費（資料庫更新 0214 已套用）；舊版 API 不回＝不行。 */
   return apiFetch<{ "non-employee-income": NonEmployeeIncome[]; editable?: boolean }>("/non-employee-income");
 }
 

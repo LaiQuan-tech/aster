@@ -18,7 +18,7 @@ export const nonEmployeeIncome = pgTable("non_employee_income", {
   /** 最終扣繳稅額／補充保費（申報匯出讀這兩欄）。 */
   taxWithheld: numeric("tax_withheld").notNull().default("0"),
   supplementaryPremium: numeric("supplementary_premium").notNull().default("0"),
-  /** 系統算的數字（sql/0213）；改金額或扣繳率時只重算這兩欄。舊資料為 null＝沒改過。 */
+  /** 系統算的數字（sql/0214）；改金額或扣繳率時只重算這兩欄。舊資料為 null＝沒改過。 */
   calculatedTaxWithheld: numeric("calculated_tax_withheld"),
   calculatedSupplementaryPremium: numeric("calculated_supplementary_premium"),
   withholdRate: numeric("withhold_rate"),

@@ -81,7 +81,7 @@ export function OvertimeSection({
   const allMonthsAvailable = !!filterEmpId || statusFilter === "draft";
   const showAllMonths = allMonthsAvailable && allMonths;
   const [rows, setRows] = useState<OvertimeSettlement[]>([]);
-  // 系統金額與手改金額分開存（資料庫更新 0212 套用後 API 才回 true）；false＝畫面照舊只有一個金額。
+  // 系統金額與手改金額分開存（資料庫更新 0213 套用後 API 才回 true）；false＝畫面照舊只有一個金額。
   const [overrideEnabled, setOverrideEnabled] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [error, setError] = useState<string | null>(null);

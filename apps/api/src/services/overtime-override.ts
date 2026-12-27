@@ -1,7 +1,7 @@
 import { columnsExist } from "../lib/schema-compat.js"
 
 /**
- * 加班超額另計：系統金額與手改金額分開存（sql/0212，2026-12-27 業主規則「系統算的金額都要能手動改，且不被重算蓋掉」）。
+ * 加班超額另計：系統金額與手改金額分開存（sql/0213，2026-12-27 業主規則「系統算的金額都要能手動改，且不被重算蓋掉」）。
  *
  *   calculated_amount  系統依月表算的金額——月表重開、重新核准只更新這一欄
  *   override_amount    人資手改的金額（NULL＝沒改）；要附 override_reason

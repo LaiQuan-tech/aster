@@ -1,4 +1,4 @@
--- 2026-12-27 非員工所得：扣繳稅額、補充保費可由人資手動修改（本檔 ＝ sql/0213；接 non_employee_income）。
+-- 2026-12-27 非員工所得：扣繳稅額、補充保費可由人資手動修改（本檔 ＝ sql/0214；接 non_employee_income）。
 --
 --   tax_withheld / supplementary_premium            最終數字（申報匯出照舊讀這兩欄）
 --   calculated_tax_withheld / calculated_supplementary_premium  系統算的數字（改給付金額或扣繳率時只重算這兩欄）

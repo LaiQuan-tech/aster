@@ -21,7 +21,7 @@ export const annualLeaveSettlements = pgTable(
     dailyWage: numeric("daily_wage", { precision: 12, scale: 4 }),
     /** 最終折現金額（放進薪資的數字）。 */
     amount: numeric("amount", { precision: 12, scale: 2 }),
-    /** 系統依勞基法 §38 試算的金額（sql/0211）；沒有薪資資料算不出來時為 null。舊資料為 null＝沒改過。 */
+    /** 系統依勞基法 §38 試算的金額（sql/0212）；沒有薪資資料算不出來時為 null。舊資料為 null＝沒改過。 */
     calculatedAmount: numeric("calculated_amount", { precision: 12, scale: 2 }),
     /** 人工改金額的原因；null＝沒改過。 */
     overrideReason: text("override_reason"),

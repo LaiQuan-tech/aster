@@ -32,7 +32,7 @@ const MAX_MONTHS_AHEAD = 12
 const TABLE = "annual_leave_settlements"
 const SETTLEMENT_COLS =
   "id, employee_id, balance_id, period_start, period_end, due_date, action, hours, daily_wage, amount, payroll_period, adjustment_id, deferred_balance_id, note, created_at"
-/** 手動改金額的欄位（sql/0211）。還沒套用時折現照舊，只是不能改金額。 */
+/** 手動改金額的欄位（sql/0212）。還沒套用時折現照舊，只是不能改金額。 */
 const OVERRIDE_COLS = "calculated_amount, override_reason, overridden_by_emp_id, overridden_at"
 export const settlementsHaveOverride = () => columnsExist(TABLE, OVERRIDE_COLS)
 const settlementCols = async () => ((await settlementsHaveOverride()) ? `${SETTLEMENT_COLS}, ${OVERRIDE_COLS}` : SETTLEMENT_COLS)
@@ -566,7 +566,7 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
   const finalAmount = manual ? input.overrideAmount! : item!.amount
   const hasOverrideCols = await settlementsHaveOverride()
   if (action === "payout") {
-    if (manual && !hasOverrideCols) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0211 未套用），目前只能用系統試算的金額")
+    if (manual && !hasOverrideCols) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0212 未套用），目前只能用系統試算的金額")
     if (manual && !overrideReason) throw new LeaveExpiryError(400, "override_reason_required", "改了折現金額，請寫明原因")
     if (finalAmount === null) throw new LeaveExpiryError(409, "wage_missing", `算不出一日工資：${item!.wageNote}。請先到員工資料補上，或直接填折現金額與原因`)
     if (!input.payrollPeriod) throw new LeaveExpiryError(400, "period_required", "請選擇放進哪個月的薪資")
@@ -656,7 +656,7 @@ export interface AmendInput {
 export async function amendLeaveSettlementAmount(input: AmendInput): Promise<{ id: string; amount: number; calculatedAmount: number | null; warnings: string[] }> {
   await assertTable()
   const { tenantId, id, actorEmpId } = input
-  if (!(await settlementsHaveOverride())) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0211 未套用）")
+  if (!(await settlementsHaveOverride())) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0212 未套用）")
   const { data, error } = await supabaseAdmin.from(TABLE).select(await settlementCols()).eq("tenant_id", tenantId).eq("id", id).is("cancelled_at", null).maybeSingle()
   if (error) throw new Error(`leave-expiry (amend read): ${error.message}`)
   const row = data as unknown as SettlementRow | null

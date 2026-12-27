@@ -48,7 +48,7 @@ export function TaxSection() {
 
   // 非員工所得
   const [nei, setNei] = useState<NonEmployeeIncome[]>([]);
-  // 可以修改、可以手改扣繳與補充保費（資料庫更新 0213 套用後 API 才回 true）。
+  // 可以修改、可以手改扣繳與補充保費（資料庫更新 0214 套用後 API 才回 true）。
   const [neiEditable, setNeiEditable] = useState(false);
   const [neiForm, setNeiForm] = useState<NeiForm>(emptyNeiForm);
   const [neiMessage, setNeiMessage] = useState<string | null>(null);

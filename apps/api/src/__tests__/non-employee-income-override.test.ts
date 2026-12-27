@@ -14,7 +14,7 @@ import { NEI_STATUTORY_WARNING, neiHasOverride, resolveNeiAmounts, type NeiRow }
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /**
- * 非員工所得：扣繳稅額、補充保費系統算、人資可改（sql/0213）。
+ * 非員工所得：扣繳稅額、補充保費系統算、人資可改（sql/0214）。
  * 50,000 元、扣繳率 10% → 系統算扣繳 5,000、補充保費 1,055（2.11%）。⚠️ 受款人、證號、金額都是假值。
  */
 const app = express()
@@ -171,7 +171,7 @@ describe("申報匯出用最終數字", () => {
   })
 })
 
-describe("資料庫欄位還沒套用（0213 未跑）", () => {
+describe("資料庫欄位還沒套用（0214 未跑）", () => {
   it("新增、查詢照舊；手改與修改回尚未啟用", async () => {
     fake.injectError({ table: "non_employee_income", action: "select", error: { message: "column non_employee_income.calculated_tax_withheld does not exist", code: "42703" } })
     expect(await neiHasOverride()).toBe(false)

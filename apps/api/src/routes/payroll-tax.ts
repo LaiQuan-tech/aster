@@ -724,7 +724,7 @@ payrollTaxRouter.post(
 )
 
 /* ---- 非員工所得 non-employee-income ----
- * 扣繳稅額、補充保費由系統算，人資可以改（services/non-employee-income.ts；sql/0213）：
+ * 扣繳稅額、補充保費由系統算，人資可以改（services/non-employee-income.ts；sql/0214）：
  *   GET   /non-employee-income        每列同時帶最終數字與系統數字（calculated_*）、扣繳率、手改原因
  *   POST  /non-employee-income        taxWithheld／supplementaryPremium 省略＝用系統算的；填了且不同＝手改（要附 overrideReason）
  *   PATCH /non-employee-income/:id    改內容與金額；taxWithheld／supplementaryPremium 傳 null＝還原成系統數字
@@ -746,7 +746,7 @@ payrollTaxRouter.get(
       if (error) return next(new Error(`GET /non-employee-income: ${error.message}`))
       res.status(200).json({
         "non-employee-income": ((data ?? []) as unknown as NeiRow[]).map(toNeiView),
-        /** 可以修改、可以手改扣繳與補充保費（sql/0213 已套用）。 */
+        /** 可以修改、可以手改扣繳與補充保費（sql/0214 已套用）。 */
         editable: await neiHasOverride(),
       })
     } catch (err) {
@@ -771,7 +771,7 @@ const neiSchema = z.object({
   note: optStr,
 })
 const neiPatchSchema = neiSchema.partial().refine((b) => Object.values(b).some((v) => v !== undefined), "至少要有一個欄位")
-const NEI_MIGRATION_MESSAGE = "修改非員工所得、手動改扣繳稅額與補充保費尚未啟用（資料庫更新 0213 未套用）"
+const NEI_MIGRATION_MESSAGE = "修改非員工所得、手動改扣繳稅額與補充保費尚未啟用（資料庫更新 0214 未套用）"
 
 payrollTaxRouter.post(
   "/non-employee-income",

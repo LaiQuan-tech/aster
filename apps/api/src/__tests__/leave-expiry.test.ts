@@ -278,7 +278,7 @@ describe("處理", () => {
   })
 })
 
-describe("人工修改折現金額（sql/0211）", () => {
+describe("人工修改折現金額（sql/0212）", () => {
   const [EMP3, OLD3] = [id(4), id(62)]
   const amend = (sid: string, body: Row, user = "u-hr") => api("patch", `/leave-expiry/settlements/${sid}`, user).send(body)
   const settlementOf = (balanceId: string) => live().find((r) => r.balance_id === balanceId)!
@@ -414,7 +414,7 @@ describe("人工修改折現金額（sql/0211）", () => {
     expect(live()[0]).toMatchObject({ amount: 10500, override_reason: null })
   })
 
-  it("資料庫欄位還沒套用（0211 未跑）：照系統金額折現照常、清單照常；改金額回尚未啟用", async () => {
+  it("資料庫欄位還沒套用（0212 未跑）：照系統金額折現照常、清單照常；改金額回尚未啟用", async () => {
     fake.injectError({ table: "annual_leave_settlements", action: "select", error: { message: "column annual_leave_settlements.calculated_amount does not exist", code: "42703" } })
     expect(await settlementsHaveOverride()).toBe(false)
     expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 12000, overrideReason: "加發" })).body.error).toBe("migration_required")

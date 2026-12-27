@@ -33,7 +33,7 @@ import {
  *   GET  /overtime-settlements/export.xlsx?period= HR（period 省略＝全部期別）
  *   POST /overtime-settlements                     HR（source='manual' 手動補一筆）
  *   PATCH /overtime-settlements/:id                HR（僅 draft 可改）
- *         金額（sql/0212 之後）：月表自動產生的列，系統金額與手改金額分開存——
+ *         金額（sql/0213 之後）：月表自動產生的列，系統金額與手改金額分開存——
  *         `amount: 數字` ＝手改（要附 `overrideReason`）；`amount: null` ＝還原成系統金額。
  *         之後月表重新核准：系統金額沒變 → 手改的保留；系統金額變了（超額時數或算法變了）或已無超額 → 手改不套用、
  *         清掉並提醒人資重新確認（services/overtime-override.ts）。
@@ -59,7 +59,7 @@ const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const BASE_COLS =
   "id, tenant_id, employee_id, period, source, minutes, amount, channel, status, paid_on, sheet_id, note, created_by_emp_id, paid_by_emp_id, created_at, updated_at"
-/** sql/0212 套用後多帶系統金額／手改金額欄位；還沒套用就只讀舊欄位。 */
+/** sql/0213 套用後多帶系統金額／手改金額欄位；還沒套用就只讀舊欄位。 */
 const selectCols = async () => ((await overtimeSettlementsHaveOverride()) ? `${BASE_COLS}, ${OT_OVERRIDE_COLS}` : BASE_COLS)
 
 const CHANNELS = ["cash", "comp_time", "payroll"] as const
@@ -242,7 +242,7 @@ type AmountChange =
 /**
  * 改金額要寫進哪些欄位（PATCH 與標記付款共用）。`amount`：undefined＝這次沒動金額；null＝清掉／還原成系統金額；數字＝改成這個數。
  *
- *   • sql/0212 還沒套用，或 source='manual'（人資自己補登的數字，沒有系統金額）→ 照舊直接寫 amount。
+ *   • sql/0213 還沒套用，或 source='manual'（人資自己補登的數字，沒有系統金額）→ 照舊直接寫 amount。
  *   • 月表自動產生的列（source='beyond_cap'）：
  *       數字且和系統金額不同 → 手改：寫 override_amount＋override_reason（必填）＋誰、何時；系統金額留在 calculated_amount
  *       null 或和系統金額相同 → 還原：清掉手改，amount 回到系統金額
@@ -439,7 +439,7 @@ overtimeSettlementsRouter.get(
       // `settlements` 是 WP7 頁面唯一會讀的鍵；`totals` 是附加的彙總（可忽略）。
       res.status(200).json({
         settlements,
-        /** 系統金額與手改金額已分開存（sql/0212 已套用）；false＝畫面照舊只有一個金額。 */
+        /** 系統金額與手改金額已分開存（sql/0213 已套用）；false＝畫面照舊只有一個金額。 */
         overrideEnabled: await overtimeSettlementsHaveOverride(),
         totals: {
           count: settlements.length,

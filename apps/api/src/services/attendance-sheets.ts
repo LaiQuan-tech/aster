@@ -3374,7 +3374,7 @@ async function upsertBeyondCapSettlement(
     const { rules } = await loadRuleConfigFor(tenantId, sheet.period)
     if (resolveOvertimeBeyondCap(rules) !== "settle_separately") return warnings
 
-    // sql/0212：系統金額寫 calculated_amount，人資手改的 override_amount 不動；欄位還沒套用就照舊只寫 amount。
+    // sql/0213：系統金額寫 calculated_amount，人資手改的 override_amount 不動；欄位還沒套用就照舊只寫 amount。
     const split = await overtimeSettlementsHaveOverride()
     const { data: found, error: selErr } = await supabaseAdmin
       .from("overtime_settlements")
@@ -3492,7 +3492,7 @@ export { BEYOND_CAP_VOID_NOTE }
  *     月表重開後薪資會改讀 attendance_days 全額，另計表若還留著分鐘就是兩邊都付。重新核准時分鐘不同 → 重算。
  *   • paid → 不動（DB trigger 也擋），回傳警示：已另行付款的超額，重新核准前薪資若照全額算就會重複給付。
  * 永不讓退回／重開失敗：表不存在或寫入出錯只記 log。回傳要給 HR 的提示。
- * sql/0212 之後：作廢只把最終金額 amount 歸 0；calculated_amount（手改當時的系統金額）與 override_amount、override_reason
+ * sql/0213 之後：作廢只把最終金額 amount 歸 0；calculated_amount（手改當時的系統金額）與 override_amount、override_reason
  * 都留著，重新核准時 upsertBeyondCapSettlement 拿來比：系統金額沒變才帶回手改，變了或已無超額就清掉並提醒。
  */
 async function voidBeyondCapSettlement(tenantId: string, sheet: SheetRow, actorEmpId: string): Promise<string[]> {

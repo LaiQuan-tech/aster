@@ -2,7 +2,7 @@ import { otherIncomeSupplementaryPremium } from "@hr/rules"
 import { columnsExist } from "../lib/schema-compat.js"
 
 /**
- * 非員工所得：扣繳稅額、二代健保補充保費由系統算，人資可以改（sql/0213，2026-12-27 業主規則
+ * 非員工所得：扣繳稅額、二代健保補充保費由系統算，人資可以改（sql/0214，2026-12-27 業主規則
  * 「系統算的金額都要能手動改；保留系統數字、必填原因、之後重算不蓋掉手改」）。
  *
  *   tax_withheld / supplementary_premium            最終數字——申報匯出讀這兩欄

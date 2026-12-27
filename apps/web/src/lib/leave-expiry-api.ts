@@ -53,7 +53,7 @@ export interface SettledItem {
 export interface LeaveExpiry {
   today: string;
   dailyRegularHours: number;
-  /** 可以手動改折現金額（資料庫更新 0211 已套用）；舊版 API 不回這個欄位＝不行。 */
+  /** 可以手動改折現金額（資料庫更新 0212 已套用）；舊版 API 不回這個欄位＝不行。 */
   amountEditable?: boolean;
   items: ExpiryItem[];
   settled: SettledItem[];
