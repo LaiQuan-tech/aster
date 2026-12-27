@@ -488,6 +488,8 @@ export interface BillingScheduleExt {
     receivedTotal: number
     unreceivedTotal: number
   }
+  /** 獎金是否已發過（project＝比例制、billingIds＝每期款，小寫 id）；null／缺席＝不確定。不含金額。 */
+  bonusPaid?: { project: boolean; billingIds: string[] } | null
   /** 事件端點回字串（順序提醒）；PUT 期程可能回物件（某期分潤超過新的期別金額，2026-11-11）。 */
   warnings: BillingScheduleWarning[]
 }
@@ -593,6 +595,15 @@ export function lookupErrorCode(err: unknown, table: Readonly<Record<string, str
     if (token && Object.prototype.hasOwnProperty.call(table, token)) return table[token]!
   }
   return null
+}
+
+/** 撤銷入帳前的提醒；獎金沒發過回 null。查不到（null）也要提醒，不能當成沒發。舊版 API 沒有這個欄位時不提醒。 */
+export function bonusPaidWarning(schedule: Pick<BillingScheduleExt, "bonusPaid"> | null, billingId: string): string | null {
+  const paid = schedule?.bonusPaid
+  if (paid === undefined) return null
+  if (paid === null) return "無法確認這個專案的獎金是否已發。如果已發，撤銷入帳不會自動追回。確定要繼續？"
+  if (paid.billingIds.includes(billingId.toLowerCase())) return "這一期的獎金已發，撤銷入帳不會自動追回。確定要繼續？"
+  return paid.project ? "這個專案的獎金已發，撤銷入帳不會自動追回。確定要繼續？" : null
 }
 
 export function humanizeBillingError(err: unknown, fallback: string): string {

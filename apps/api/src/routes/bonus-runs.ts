@@ -30,6 +30,7 @@ import {
   type Actor,
   type SerializedItem,
 } from "../services/bonus-run-store.js"
+import { loadBonusGaps } from "../services/bonus-gaps-store.js"
 import { bonusRunFilename, bonusRunWorkbookBuffer } from "../lib/xlsx/bonus-runs.js"
 
 export const bonusRunsRouter = Router()
@@ -225,6 +226,41 @@ bonusRunsRouter.get("/bonus-runs/summary", ...guards, async (req: Request, res: 
     await actorOf(tenantId, req)
     const summary = await buildSummary(tenantId, { year, employeeId: empId })
     res.status(200).json({ summary })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+})
+
+/** 看得到獎金頁的人：HR／platform_admin，或看得到集團財務的老闆（老闆不一定是 HR）。會計、主管、員工 403。 */
+async function requireBonusViewer(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const { actor, canSeeProfit } = await viewerOf(tenantId, req)
+    if (!canSeeProfit && actor.role !== "hr_admin" && actor.role !== "platform_admin") {
+      res.status(403).json({ error: "forbidden" })
+      return
+    }
+    next()
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── GET /bonus-runs/gaps?runId= — 本季獎金待補清單（唯讀，只提示、不影響金額）。沒帶 runId＝今天所在季 ──
+bonusRunsRouter.get("/bonus-runs/gaps", requireAuth, requireTenant, requireBonusViewer, async (req: Request, res: Response, next: NextFunction) => {
+  const tenantId = res.locals.tenantId as string
+  const runId = typeof req.query.runId === "string" && req.query.runId !== "" ? req.query.runId : null
+  if (runId && !UUID_RE.test(runId)) {
+    res.status(400).json({ error: "invalid_query", param: "runId" })
+    return
+  }
+  try {
+    const result = await loadBonusGaps(tenantId, runId)
+    if (!result) {
+      res.status(404).json({ error: "not_found" })
+      return
+    }
+    res.status(200).json(result)
   } catch (err) {
     handleError(err, res, next)
   }

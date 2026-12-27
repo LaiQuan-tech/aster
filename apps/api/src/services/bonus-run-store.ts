@@ -476,6 +476,11 @@ export type LoadInputsOptions = {
    * archiveStage 處理）。
    */
   archiveRule?: "bonus_run" | "all"
+  /**
+   * true＝沒有成員的專案也回傳（members 為空；computeBonusRun 本來就跳過，金額不變）。只給「待補」清單用
+   * （services/bonus-gaps-store.ts），試算／批次一律不帶。
+   */
+  includeMemberless?: boolean
 }
 
 /**
@@ -535,7 +540,7 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
     membersByProject.set(m.project_id, arr)
   }
   // 試算只看有成員的案；估算服務（指定 projectIds）沒有成員也要回專案層數字。
-  const candidates = opts.projectIds ? projects : projects.filter((p) => (membersByProject.get(p.id) ?? []).length > 0)
+  const candidates = opts.projectIds || opts.includeMemberless ? projects : projects.filter((p) => (membersByProject.get(p.id) ?? []).length > 0)
   const unpaidDecisions = await loadUnpaidDecisions(tenantId, candidates.map((p) => p.id))
   const tz = candidates.some((p) => p.archived_at || p.replaced_by_project_id || unpaidDecisions.has(p.id)) ? await getTenantTimezone(tenantId) : null
   const archivedOn = (p: ProjectRow): string | null => (p.archived_at ? localDateKey(p.archived_at, tz ?? "Asia/Taipei") : null)

@@ -85,7 +85,9 @@ import {
   DEFAULT_SHARE_REVISION_REASON,
   ProjectShareRevisionError,
   projectShareRevisionSchema,
+  sharePctExceeds100,
 } from "../services/project-share-revision.js"
+import { selectAllPages } from "../lib/select-all-pages.js"
 import { projectHasReviewedBonus } from "../services/bonus-run-store.js"
 import type { MainContractInput } from "../services/main-contract.js"
 import { sortByNaturalCode } from "../services/project-list-sort.js"
@@ -2312,6 +2314,16 @@ projectsRouter.get(
  * 「經理幾趴、主辦幾趴」先講好，每次加人不必重打。
  * 守門用 canSeeBonus（**不含會計**）：成員分潤是獎金區。
  */
+/** 把某成員（memberId；null＝新加的人）設成 nextPct 之後，本案分潤合計是否超過 100%。 */
+async function memberSharesExceed100(tenantId: string, projectId: string, memberId: string | null, nextPct: number | null): Promise<boolean> {
+  const rows = await selectAllPages<{ id: string; share_pct: string | number | null }>(
+    (from, to) =>
+      supabaseAdmin.from("project_members").select("id, share_pct").eq("tenant_id", tenantId).eq("project_id", projectId).order("id", { ascending: true }).range(from, to),
+    "memberSharesExceed100",
+  )
+  return sharePctExceeds100([...rows.filter((r) => r.id !== memberId).map((r) => (r.share_pct === null ? null : Number(r.share_pct))), nextPct])
+}
+
 projectsRouter.post(
   "/projects/:id/members",
   requireAuth,
@@ -2359,6 +2371,11 @@ projectsRouter.post(
         }
         sharePct = isPool ? 0 : null
         shareAmount = isPool ? null : 0
+      }
+      // 合計不可超過 100%（同整批改分潤）；加 0% 的人不擋，舊資料已超過時仍能加人。
+      if ((sharePct ?? 0) > 0 && (await memberSharesExceed100(tenantId, scope.project.id, null, sharePct))) {
+        res.status(400).json({ error: "share_pct_exceeds_100" })
+        return
       }
       const { data, error } = await supabaseAdmin
         .from("project_members")
@@ -2450,6 +2467,12 @@ projectsRouter.patch(
         (b.shareAmount !== undefined && !sameShare(b.shareAmount, num(current.share_amount as string | null)))
       if (shareChanged && scope.bonusEdit.denial) {
         res.status(scope.bonusEdit.denial.status).json({ error: scope.bonusEdit.denial.error })
+        return
+      }
+      // 合計不可超過 100%（同整批改分潤）；只擋「調高」：舊資料已超過時，調低或不變都放行。
+      const raised = (b.sharePct ?? 0) > (num(current.share_pct as string | null) ?? 0)
+      if (raised && (await memberSharesExceed100(tenantId, scope.project.id, current.id as string, b.sharePct ?? null))) {
+        res.status(400).json({ error: "share_pct_exceeds_100" })
         return
       }
       const patch: Record<string, unknown> = {}

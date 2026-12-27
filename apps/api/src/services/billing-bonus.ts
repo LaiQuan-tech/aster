@@ -730,6 +730,18 @@ export async function loadQuarterlyPaidByProject(tenantId: string, projectIds?: 
   return out
 }
 
+/**
+ * 本案的獎金是不是已經發過（撤銷入帳前提醒用）。只回是／否與期別，**不含金額**——會計看得到期程、看不到獎金。
+ * 發過又沖銷（淨額 0）不算。
+ */
+export async function loadBonusPaidFlags(tenantId: string, projectId: string): Promise<{ project: boolean; billingIds: string[] }> {
+  const [quarterly, perBilling] = await Promise.all([
+    loadQuarterlyPaidByProject(tenantId, [projectId]),
+    billingBonusQuarterReady().then((ready) => (ready ? loadBillingNetPaid(tenantId, { projectIds: [projectId] }) : new Map<string, number>())),
+  ])
+  return { project: (quarterly.get(projectId) ?? 0) > 0, billingIds: [...paidBillingIdsOf(perBilling)] }
+}
+
 /** 全租戶：每案每期分潤列（管理檢視總覽用）；表未套用 → 空。 */
 export async function loadAllBillingShares(tenantId: string): Promise<Array<{ billingId: string; projectId: string; employeeId: string; amount: number }>> {
   if (!(await billingBonusQuarterReady())) return []

@@ -6,6 +6,8 @@ import { invalidateEssCounts } from "@/lib/ess-state";
 import {
   approveBonusRun,
   BONUS_BASIS_LABELS,
+  bonusGapsSummary,
+  getBonusGaps,
   fmtMoney,
   getMyBonusApprovals,
   humanizeBonusError,
@@ -77,9 +79,21 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
   const [returning, setReturning] = useState<BonusRunDetail | null>(null);
   const [reason, setReason] = useState("");
 
+  /** 批次 id → 待補摘要（只提示、不擋核准）；空字串＝沒有待補。 */
+  const [gapText, setGapText] = useState<Record<string, string>>({});
+
   const load = useCallback(async () => {
     const res = await getMyBonusApprovals();
-    setRuns(res.canApprove ? res.runs : []);
+    const list = res.canApprove ? res.runs : [];
+    setRuns(list);
+    // 不等它：清單先出來，摘要到了再補上。
+    for (const { run } of list) {
+      if (run.kind === "reversal") continue;
+      void Promise.resolve(getBonusGaps(run.id))
+        .then((g) => bonusGapsSummary(g))
+        .catch(() => "待補清單讀取失敗，無法確認資料是否齊全。")
+        .then((text) => setGapText((prev) => ({ ...prev, [run.id]: text })));
+    }
   }, []);
 
   useEffect(() => {
@@ -168,6 +182,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
               <Pill tone="amber">送審中</Pill>
             </div>
 
+            {gapText[run.id] && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{gapText[run.id]}</p>}
             {warnings.length > 0 && (
               <ul className="mt-2 space-y-0.5 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
                 {warnings.map((w) => (
@@ -239,7 +254,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
       <ConfirmDialog
         open={approving !== null}
         title={`核准獎金批次 ${approving?.run.label ?? ""}？`}
-        message={approving ? `本批合計 ${fmtMoney(runGrandAmount(approving.run.totals))} 元。核准後 HR 才能發放；之後入帳或成本變動使金額改變，會自動退回重新送審。` : undefined}
+        message={approving ? `本批合計 ${fmtMoney(runGrandAmount(approving.run.totals))} 元。核准後 HR 才能發放；之後入帳或成本變動使金額改變，會自動退回重新送審。${gapText[approving.run.id] ?? ""}` : undefined}
         confirmLabel="核准"
         busy={busyId !== null}
         onConfirm={() => void doApprove()}

@@ -437,6 +437,71 @@ const BONUS_ERRORS: Record<string, string> = {
   not_found: "找不到這筆批次（可能已刪除）",
 }
 
+/* ---------------------------------------------------------------- 待補清單 -- */
+export type BonusGapKind =
+  | "no_members" | "no_rate" | "no_contract" | "pct_under" | "pct_over" | "inactive_member"
+  | "billing_no_people" | "billing_no_date" | "billing_not_set" | "dual_source" | "partial_receipt"
+
+export interface BonusGap {
+  kind: BonusGapKind
+  projectId: string
+  code: string | null
+  name: string | null
+  target: "members" | "rate" | "contract" | "stages"
+  text: string
+}
+
+export interface BonusGaps {
+  quarter: { label: string; start: string; end: string }
+  gaps: BonusGap[]
+  unsettled: Array<{ label: string; asOf: string; receiptCount: number }>
+  afterAsOf: Array<{ runId: string; label: string; asOf: string; count: number }>
+}
+
+export const BONUS_GAP_LABELS: Record<BonusGapKind, string> = {
+  no_members: "沒有成員",
+  no_rate: "沒設獎金比例",
+  no_contract: "沒有合約金額",
+  pct_under: "分潤未滿 100%",
+  pct_over: "分潤超過 100%",
+  inactive_member: "成員已離職或停用",
+  billing_no_people: "每期款沒設人",
+  billing_no_date: "沒填發獎金日",
+  billing_not_set: "每期款沒設獎金",
+  dual_source: "可能重複發",
+  partial_receipt: "只收到部分款項",
+}
+
+/** 專案頁的錨點（app/admin/projects/[id]/page.tsx）。 */
+const GAP_ANCHORS: Record<BonusGap["target"], string> = {
+  members: "project-bonus",
+  rate: "project-bonus",
+  contract: "project-contracts",
+  stages: "project-stages",
+}
+
+export function bonusGapHref(g: Pick<BonusGap, "projectId" | "target">): string {
+  return `/admin/projects/${g.projectId}#${GAP_ANCHORS[g.target]}`
+}
+
+/** 本季獎金待補清單（唯讀）。runId＝看那一批的季；null＝今天所在季。 */
+export function getBonusGaps(runId: string | null = null) {
+  return apiFetch<BonusGaps>(`/bonus-runs/gaps${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`)
+}
+
+/** 送審／核准用的一句摘要：「還有 3 筆待補：沒有成員 2、可能重複發 1」；沒有回空字串。 */
+export function bonusGapsSummary(g: Pick<BonusGaps, "gaps" | "afterAsOf">): string {
+  const counts = new Map<string, number>()
+  for (const x of g.gaps) {
+    const label = BONUS_GAP_LABELS[x.kind] ?? "待確認"
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const parts: string[] = []
+  if (g.gaps.length > 0) parts.push(`還有 ${g.gaps.length} 筆待補：${[...counts].map(([label, n]) => `${label} ${n}`).join("、")}。`)
+  for (const a of g.afterAsOf) parts.push(`基準日 ${a.asOf} 之後還有 ${a.count} 筆入帳不會列入比例制。`)
+  return parts.join("")
+}
+
 /** 送審人看到的說明（隱藏核准／退回按鈕時顯示）。 */
 export const SELF_SUBMITTED_NOTE = "你是這批的送審人，不能核准或退回自己送審的批次，請由其他平台管理員（老闆）處理。"
 

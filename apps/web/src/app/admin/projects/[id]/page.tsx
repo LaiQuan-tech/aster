@@ -57,6 +57,7 @@ import {
   type ApplicationVersionMeta,
 } from "@/lib/projects-ext-api";
 import { currentVersionNo, snapshotSheetProps, versionNoLabel } from "@/lib/project-application-versions";
+import { bonusSetupHint, scrollToProjectHash } from "./_sections/bonus-setup";
 import { ApplicationVersionControls, OldVersionBanner } from "./_sections/ApplicationVersionControls";
 import { parentProjectChoices } from "../_components/project-application-form";
 import {
@@ -361,6 +362,15 @@ export default function AdminProjectDetailPage() {
     void load();
   }, [load]);
 
+  // 從獎金待補清單點過來（#project-…）：內容載入後才有那一區；下方卡片按需載入會推移版面，稍後再對一次。
+  const shownProjectId = loadedFor === projectId ? projectId : null;
+  useEffect(() => {
+    const hash = shownProjectId && typeof window !== "undefined" ? (window.location?.hash ?? "") : "";
+    if (!hash || !scrollToProjectHash(hash)) return;
+    const timer = setTimeout(() => scrollToProjectHash(hash), 500);
+    return () => clearTimeout(timer);
+  }, [shownProjectId]);
+
   const canFinance = access.finance;
 
   async function viewVersion(no: number | null) {
@@ -454,6 +464,20 @@ export default function AdminProjectDetailPage() {
   if (settledFor !== projectId) return <Empty>載入中…</Empty>;
   if (!project || loadedFor !== projectId) return <ErrorText>{error ?? "找不到專案"}</ErrorText>;
 
+  const rateWarned = canBonus && !project.locked && missingBonusRate({ kind: project.kind, shareMode: project.shareMode, ...shareMeta });
+  const setupHint =
+    canBonus && !project.locked && !project.archivedAt && !project.reservedAt
+      ? bonusSetupHint({
+          shareMode: project.shareMode,
+          contractAmount: shareMeta.estimate?.contractTotal ?? money?.amountUntaxed ?? null,
+          bonusRatePct: shareMeta.bonusRatePct,
+          legacyBonusPool: shareMeta.legacyBonusPool,
+          profitHidden: shareMeta.profitHidden,
+          memberCount: members.length,
+          usesBillingBonus: !!billingShares?.billings.some((b) => b.shares.length > 0 || (b.bonusAmount ?? 0) > 0),
+          rateAlreadyWarned: rateWarned,
+        })
+      : null;
   const headerDesc = project.kind !== "main" ? `類型：${PROJECT_KIND_LABELS[project.kind]}` : "";
 
   return (
@@ -511,7 +535,7 @@ export default function AdminProjectDetailPage() {
 
       {project.locked && <ReplacedStageBanner replacedByProjectId={project.replacedByProjectId ?? null} />}
       {(canBonus || shareMeta.canEditBonus) && <ReplacedUnpaidCard projectId={project.id} />}
-      {canBonus && !project.locked && missingBonusRate({ kind: project.kind, shareMode: project.shareMode, ...shareMeta }) && (
+      {rateWarned && (
         <p role="status" data-testid="missing-bonus-rate" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           尚未設定獎金比例：這個新階段入帳不會計算季獎金，請老闆在下方「獎金分潤」設定（只發每期款獎金的案子可不設）。
         </p>
@@ -671,6 +695,8 @@ export default function AdminProjectDetailPage() {
 
       {/* ③ 最下方：獎金分潤（2026-10-27 業主要求三卡合一：獎金比例＋每列 角色｜員工｜％）。
           沒有分潤權限的人（會計）只看到唯讀成員名單（角色＋姓名）。 */}
+      <div id="project-bonus" className="scroll-mt-20 space-y-2">
+      {setupHint && <p className="px-1 text-xs text-gray-500" data-testid="bonus-setup-hint">{setupHint}</p>}
       <BonusShareCard
         projectId={projectId} shareMode={project.shareMode} members={members} emps={emps}
         canBonus={canBonus} locked={!!project.locked} canEditBonus={shareMeta.canEditBonus && !project.locked} bossConfigured={shareMeta.bossConfigured}
@@ -681,6 +707,7 @@ export default function AdminProjectDetailPage() {
         profitHidden={shareMeta.profitHidden} reasonRequired={shareMeta.reasonRequired}
         setError={setError} load={load}
       />
+      </div>
       {/* 分潤版本歷程：放在分潤卡下方、預設收起，只給看得到分潤的人。 */}
       {canBonus && <AdjustmentsCard adjustments={adjustments} />}
       {/* 危險操作：刪除打錯（key 錯）的空殼專案（2026-11-12）。只給老闆／platform_admin，放在最底下避免誤按。 */}
