@@ -1,8 +1,16 @@
 /**
- * 「模組設定 → 表單參數」的純函式：員工可自行修改的資料區塊。
+ * 「表單參數」（tenants.features.formParameters）的畫面邏輯（純函式；2026-12-27）。
  *
- * 畫面只列真的有作用的區塊（API 的 SECTION_COLUMNS 有欄位的那幾個；apps/api 的 profile-fields.test.ts 會檢查一致）。
- * 學歷、證照、工作經歷由員工直接新增，不看這個設定，所以不列；已存的值（含沒列出來的）存檔時原樣保留。
+ * 畫面顯示的必須是後端實際採用的值（apps/api/src/services/profile-fields.ts loadFormParameters）：
+ *   送審      沒設定＝不需要（員工改了直接生效）。
+ *   可改區塊  沒設定＝全部可改；唯一例外：不需要送審時，匯款帳號要明確勾選才可由員工自己改。
+ *   附件上限  沒設定＝3 MB。
+ * 存檔只寫使用者改過的鍵，沒設定過、也沒碰的鍵維持「沒設定」。
+ */
+
+/**
+ * 員工可自行修改的資料區塊；只列真的有作用的（API 的 SECTION_COLUMNS 有欄位的那幾個，apps/api 的 profile-fields.test.ts 會檢查一致）。
+ * 學歷、證照、工作經歷由員工直接新增，不看這個設定，所以不列；已存的值存檔時原樣保留。
  */
 export const EDITABLE_SECTION_OPTIONS = [
   { value: "basic", label: "基本資料" },
@@ -10,46 +18,62 @@ export const EDITABLE_SECTION_OPTIONS = [
   { value: "bank", label: "匯款帳號" },
 ] as const;
 
-export type EditableSection = (typeof EDITABLE_SECTION_OPTIONS)[number]["value"];
+/** 與 profile-fields.ts 的 DEFAULT_ATTACHMENT_BYTES（3 MB）一致。 */
+export const DEFAULT_ATTACHMENT_LIMIT_KB = 3072;
 
-/** 使用者這次在畫面上點過的區塊；沒點過的不列。 */
-export type SectionOverrides = Partial<Record<EditableSection, boolean>>;
-
-export interface FormParameters {
+export interface FormParametersValue {
   myDataRequiresApproval?: boolean;
   editableFields?: string[];
   attachmentLimitKb?: number;
 }
 
-/**
- * 這個區塊現在算不算開放。沒存過設定時與 API 相同：基本、通訊可改；匯款帳號只有「修改需送審」時才可改
- * （不送審的直接寫入一律要明確勾選）。
- */
-export function sectionEnabled(
-  section: EditableSection,
-  stored: readonly string[] | undefined,
-  overrides: SectionOverrides,
-  requiresApproval: boolean,
-): boolean {
-  const own = overrides[section];
-  if (own !== undefined) return own;
-  if (stored) return stored.includes(section);
-  return section === "bank" ? requiresApproval : true;
+/** features.formParameters → 物件；不是物件當作沒設定。 */
+export function formParametersOf(features: Record<string, unknown> | null | undefined): FormParametersValue {
+  const raw = features?.formParameters;
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as FormParametersValue) : {};
 }
 
-/** 要存的 formParameters：以剛讀回的現值為底，只改使用者動過的；沒動過區塊就不碰 editableFields（沒存過的仍維持沒存過）。 */
+/** 不需要送審時，員工改基本／通訊資料一律直接生效，不看這份清單（後端 PUT /employees/:id/profile）。 */
+const ALWAYS_EDITABLE_WITHOUT_REVIEW = ["basic", "contact"];
+
+/** 這個區塊的開關目前有沒有作用；沒作用時畫面顯示實際結果並停用按鈕。 */
+export function sectionLocked(section: string, requiresApproval: boolean): boolean {
+  return !requiresApproval && ALWAYS_EDITABLE_WITHOUT_REVIEW.includes(section);
+}
+
+/** 員工實際上能不能自己改這個區塊。 */
+export function sectionEditable(section: string, requiresApproval: boolean, editableFields: readonly string[] | undefined): boolean {
+  if (sectionLocked(section, requiresApproval)) return true;
+  if (editableFields) return editableFields.some((f) => f.trim() === section);
+  return requiresApproval || section !== "bank";
+}
+
+/** 切換一個區塊；還沒設定過時，以目前實際生效的清單為起點。清單裡畫面沒有的鍵原樣保留。 */
+export function toggleSection(
+  section: string,
+  requiresApproval: boolean,
+  editableFields: readonly string[] | undefined,
+  allSections: readonly string[],
+): string[] {
+  const current = editableFields ?? allSections.filter((s) => sectionEditable(s, requiresApproval, undefined));
+  return sectionEditable(section, requiresApproval, editableFields) ? current.filter((s) => s.trim() !== section) : [...current, section];
+}
+
+/** 只把改過的鍵疊到目前存的值上；附件上限不合法 → 丟出說明。 */
 export function mergeFormParameters(
-  stored: FormParameters,
-  next: { myDataRequiresApproval: boolean; attachmentLimitKb: number; overrides: SectionOverrides },
-): FormParameters {
-  const { myDataRequiresApproval, attachmentLimitKb, overrides } = next;
-  const merged: FormParameters = { ...stored, myDataRequiresApproval, attachmentLimitKb };
-  if (Object.keys(overrides).length === 0) return merged;
-  const visible = EDITABLE_SECTION_OPTIONS.map((o) => o.value).filter((v) =>
-    sectionEnabled(v, stored.editableFields, overrides, myDataRequiresApproval),
-  );
-  const hidden = (stored.editableFields ?? ["education", "certification", "workHistory"]).filter(
-    (key) => !EDITABLE_SECTION_OPTIONS.some((o) => o.value === key),
-  );
-  return { ...merged, editableFields: [...visible, ...hidden] };
+  stored: FormParametersValue,
+  edits: { myDataRequiresApproval?: boolean; editableFields?: string[]; attachmentLimitKb?: string },
+): FormParametersValue {
+  const next: FormParametersValue = { ...stored };
+  if (edits.myDataRequiresApproval !== undefined) next.myDataRequiresApproval = edits.myDataRequiresApproval;
+  if (edits.editableFields !== undefined) next.editableFields = edits.editableFields;
+  if (edits.attachmentLimitKb !== undefined) {
+    if (edits.attachmentLimitKb.trim() === "") delete next.attachmentLimitKb;
+    else {
+      const n = Number(edits.attachmentLimitKb);
+      if (!Number.isInteger(n) || n < 1 || n > 50_000) throw new Error("附件上限要填 1～50000 的整數（KB）");
+      next.attachmentLimitKb = n;
+    }
+  }
+  return next;
 }

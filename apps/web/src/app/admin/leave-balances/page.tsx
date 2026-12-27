@@ -97,6 +97,8 @@ function LeaveBalancesContent() {
   // 週年制年度給假（W1）：先 dryRun 預覽、核對清單後才正式執行。
   const [grantAsOf, setGrantAsOf] = useState(() => todayKey(TAIPEI_TZ));
   const [grantMigrate, setGrantMigrate] = useState(false);
+  /** 還有幾列舊的曆年列可以搬；0＝不顯示那個選項。 */
+  const [migratable, setMigratable] = useState(0);
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantPreview, setGrantPreview] = useState<AnnualGrantResult | null>(null);
   const [grantDone, setGrantDone] = useState<AnnualGrantResult | null>(null);
@@ -207,6 +209,21 @@ function LeaveBalancesContent() {
     }
   }
 
+  // 有沒有舊曆年列可搬：用同一支預覽（dryRun，只算不寫）問後端，沒有就不顯示選項。執行完也重查一次。
+  useEffect(() => {
+    if (activeTab !== "grant") return;
+    let stale = false;
+    setMigratable(0);
+    runAnnualGrant({ asOf: grantAsOf || undefined, dryRun: true, migrate: true })
+      .then((r) => {
+        if (!stale) setMigratable(r.migrated.length);
+      })
+      .catch(() => null); // 查不到就不顯示；給假本身失敗時「預覽」會顯示原因
+    return () => {
+      stale = true;
+    };
+  }, [activeTab, grantAsOf, grantDone]);
+
   /** dryRun=true 只算不寫；dryRun=false 才真的發放／搬遷。 */
   async function runGrant(dryRun: boolean) {
     setGrantBusy(true);
@@ -216,7 +233,7 @@ function LeaveBalancesContent() {
       const result = await runAnnualGrant({
         asOf: grantAsOf || undefined,
         dryRun,
-        migrate: grantMigrate,
+        migrate: grantMigrate && migratable > 0,
       });
       if (dryRun) {
         setGrantPreview(result);
@@ -492,10 +509,12 @@ function LeaveBalancesContent() {
                 <label className={labelCls}>基準日</label>
                 <input type="date" className={inputCls} value={grantAsOf} onChange={(event) => setGrantAsOf(event.target.value)} />
               </div>
-              <label className="flex items-end gap-2 pb-2 text-sm text-gray-600 sm:col-span-2">
-                <input type="checkbox" checked={grantMigrate} onChange={(event) => setGrantMigrate(event.target.checked)} />
-                同時把舊的曆年列搬成週年期（上線一次性）
-              </label>
+              {migratable > 0 && (
+                <label className="flex items-end gap-2 pb-2 text-sm text-gray-600 sm:col-span-2">
+                  <input type="checkbox" checked={grantMigrate} onChange={(event) => setGrantMigrate(event.target.checked)} />
+                  同時把 {migratable} 人舊的曆年列搬成週年期（上線一次性）
+                </label>
+              )}
               <div className="flex items-end gap-2">
                 <PrimaryButton onClick={() => void runGrant(true)} disabled={grantBusy}>
                   {grantBusy ? "處理中…" : "預覽"}

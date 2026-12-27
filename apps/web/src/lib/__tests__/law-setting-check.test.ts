@@ -248,7 +248,7 @@ describe("加班倍率", () => {
     expect(autoMin.where?.hint).toBe("「差勤參數」的「國定假日做 1 給 8（小時）」");
     const lowRate = rowOf(rules((r) => { holiday(r).multiplier = 0.5; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
     expect(lowRate).toMatchObject({ status: "fix", statusText: "低於法定" });
-    expect(lowRate.where?.hint).toBe("表單沒有這一欄，要請工程人員在「原始 JSON」分頁改國定假日的倍率與分段");
+    expect(lowRate.where?.hint).toBe("表單沒有這一欄，要請工程人員在「進階」分頁的「原始 JSON」改國定假日的倍率與分段");
     const lowMin = rowOf(rules((r) => { holiday(r).minChargeHours = 4; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
     expect(lowMin.status).toBe("fix");
     expect(lowMin.note).toContain("法定只要出勤就至少加發 8 小時，公司設定是 4 小時");
@@ -257,7 +257,7 @@ describe("加班倍率", () => {
   it("例假規則、整條轉補休：表單沒有，指到原始 JSON", () => {
     const low = rowOf(rules((r) => { r.overtime.rules.push({ when: "regular_leave", multiplier: 0.5, minChargeHours: 8 }); }), "ot-regular_leave");
     expect(low.status).toBe("fix");
-    expect(low.where?.hint).toBe("表單沒有這一欄，要請工程人員在「原始 JSON」分頁改例假日出勤的規則");
+    expect(low.where?.hint).toBe("表單沒有這一欄，要請工程人員在「進階」分頁的「原始 JSON」改例假日出勤的規則");
     expect(low.note).toContain("補假要由人資手動安排，系統只標示。");
     const comp = rowOf(rules((r) => { ruleOf(r, "rest_day").compTime = true; }), "ot-rest_day");
     expect(comp).toMatchObject({ status: "manual", company: "不發加班費，一律改給補休" });
@@ -397,7 +397,7 @@ describe("其他項目", () => {
     expect(low).toMatchObject({ status: "fix", statusText: "低於法定" });
     expect(low.company).toContain("滿 3 年 12 日");
     expect(low.note).toContain("年資滿 3 年～未滿 5 年：公司 12 日、法定 14 日");
-    expect(low.where?.hint).toBe("「差勤參數」特休區塊的「年資對照表」與遞增設定");
+    expect(low.where?.hint).toBe("「差勤參數」特休區塊「進階」裡的「年資對照表」與遞增設定");
   });
 
   it("特休：遞增規則比法定差（封頂 20 日）→ 列出從哪一年資開始不足；少了滿 6 個月那一級也抓得到", () => {
@@ -416,7 +416,7 @@ describe("其他項目", () => {
     const low = rowOf(rules((r) => { r.pension = { ...r.pension, employerRate: 0.05 }; }), "pension-rate");
     expect(low).toMatchObject({ status: "auto", statusText: "系統已自動照法定", company: "5%" });
     expect(low.note).toContain("系統實際用 6% 計算");
-    expect(low.where?.hint).toBe("「勞健保」分頁的「雇主提撥率」");
+    expect(low.where?.hint).toBe("「勞健保」分頁「進階」裡的「雇主提撥率」");
     expect(rowOf(rules((r) => { r.pension = { ...r.pension, employerRate: 0.08 }; }), "pension-rate")).toMatchObject({ status: "ok", statusText: "合格（比法定好）", company: "8%" });
   });
 });

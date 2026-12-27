@@ -1,27 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { EDITABLE_SECTION_OPTIONS, mergeFormParameters, sectionEnabled } from "../form-parameters";
+import { EDITABLE_SECTION_OPTIONS, formParametersOf, mergeFormParameters, sectionEditable, sectionLocked, toggleSection } from "../form-parameters";
 
-const base = { myDataRequiresApproval: true, attachmentLimitKb: 3072, overrides: {} };
+const ALL = ["basic", "contact", "bank", "education"];
+const shown = (approval: boolean, list?: string[]) => ALL.filter((s) => sectionEditable(s, approval, list));
 
-describe("表單參數：可自行修改的資料區塊", () => {
-  it("沒有作用的學歷、證照、工作經歷不列", () => {
-    expect(EDITABLE_SECTION_OPTIONS.map((o) => o.value)).toEqual(["basic", "contact", "bank"]);
+describe("表單參數顯示＝後端實際行為（profile-fields.ts）", () => {
+  it("沒設定：不送審時匯款帳號不能自己改，送審時全部可改", () => {
+    expect(shown(false)).toEqual(["basic", "contact", "education"]);
+    expect(shown(true)).toEqual(ALL);
   });
-  it("只改其他選項：已存的區塊設定原樣保留（含沒列出來的）；沒存過的仍維持沒存過", () => {
-    const stored = { editableFields: ["workHistory", "contact", "education"] };
-    expect(mergeFormParameters(stored, base)).toEqual({ ...stored, myDataRequiresApproval: true, attachmentLimitKb: 3072 });
-    expect(mergeFormParameters({}, base)).toEqual({ myDataRequiresApproval: true, attachmentLimitKb: 3072 });
-    expect(mergeFormParameters({ editableFields: [] }, base).editableFields).toEqual([]);
+  it("有設定清單：不送審時基本／通訊仍然可改（開關停用）", () => {
+    expect(shown(true, ["bank"])).toEqual(["bank"]);
+    expect(shown(false, ["bank"])).toEqual(["basic", "contact", "bank"]);
+    expect(sectionLocked("basic", false)).toBe(true);
+    expect(sectionLocked("basic", true)).toBe(false);
   });
-  it("點了某個區塊：只動那一個，沒列出來的照留", () => {
-    const stored = { editableFields: ["basic", "contact", "education"] };
-    expect(mergeFormParameters(stored, { ...base, overrides: { contact: false } }).editableFields).toEqual(["basic", "education"]);
-    expect(mergeFormParameters(stored, { ...base, overrides: { bank: true } }).editableFields).toEqual(["basic", "contact", "bank", "education"]);
+  it("切換：從實際生效的清單開始；畫面沒有的鍵保留", () => {
+    expect(toggleSection("bank", false, undefined, ALL)).toEqual(["basic", "contact", "education", "bank"]);
+    expect(toggleSection("bank", true, ["bank", "other"], ALL)).toEqual(["other"]);
   });
-  it("沒存過、又不用送審：改別的區塊不會順便打開匯款帳號自改", () => {
-    expect(sectionEnabled("bank", undefined, {}, false)).toBe(false);
-    expect(sectionEnabled("bank", undefined, {}, true)).toBe(true);
-    const out = mergeFormParameters({}, { ...base, myDataRequiresApproval: false, overrides: { contact: false } });
-    expect(out.editableFields).toEqual(["basic", "education", "certification", "workHistory"]);
+});
+
+describe("存檔只寫改過的鍵", () => {
+  it("沒改就跟原本一樣；沒設定過的不會被寫死", () => {
+    expect(mergeFormParameters({}, {})).toEqual({});
+    const stored = formParametersOf({ formParameters: { editableFields: ["basic"], future: 1 } });
+    expect(mergeFormParameters(stored, {})).toEqual({ editableFields: ["basic"], future: 1 });
+    expect(mergeFormParameters(stored, { myDataRequiresApproval: true })).toEqual({ editableFields: ["basic"], future: 1, myDataRequiresApproval: true });
+  });
+  it("附件上限：空白＝用預設；超出範圍擋下", () => {
+    expect(mergeFormParameters({ attachmentLimitKb: 500 }, { attachmentLimitKb: "" })).toEqual({});
+    expect(() => mergeFormParameters({}, { attachmentLimitKb: "0" })).toThrow("50000");
+  });
+});
+
+describe("沒作用的選項不列", () => {
+  it("只列基本、通訊、匯款帳號；已存的學歷等鍵切換後仍保留", () => {
+    const visible = EDITABLE_SECTION_OPTIONS.map((o) => o.value);
+    expect(visible).toEqual(["basic", "contact", "bank"]);
+    expect(toggleSection("contact", true, ["basic", "contact", "education", "workHistory"], visible)).toEqual(["basic", "education", "workHistory"]);
   });
 });

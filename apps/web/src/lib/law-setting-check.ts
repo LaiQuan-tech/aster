@@ -100,7 +100,7 @@ const RULES_PAGE = "/admin/module-settings";
 /** 表單上真的有的欄位（欄位名稱照「設定 → 規則參數」畫面逐字）。 */
 const whereForm = (hint: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint });
 /** 表單沒有、只能改原始 JSON 的。 */
-const whereJson = (what: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `表單沒有這一欄，要請工程人員在「原始 JSON」分頁改${what}` });
+const whereJson = (what: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `表單沒有這一欄，要請工程人員在「進階」分頁的「原始 JSON」改${what}` });
 const WHERE_LEAVE_TYPES = { label: "設定 → 假別", href: "/admin/leave-types" };
 
 const num = (n: number) => String(Math.round(n * 1_000_000) / 1_000_000);
@@ -497,7 +497,7 @@ function annualLeaveRow(rules: RuleConfig): SettingCheckRow {
       status: "fix",
       statusText: "低於法定",
       note: `${list}${shortfalls.length > 6 ? `；另有 ${shortfalls.length - 6} 段年資也不足` : ""}。這些年資的員工，系統發的特休會比法律規定少。請把年資表調到不低於法定。`,
-      where: whereForm("「差勤參數」特休區塊的「年資對照表」與遞增設定"),
+      where: whereForm("「差勤參數」特休區塊「進階」裡的「年資對照表」與遞增設定"),
     };
   }
   if (policy.basis === "calendar") {
@@ -518,7 +518,7 @@ function pensionRow(rules: RuleConfig): SettingCheckRow {
   const applied = resolvePensionEmployerRate(rules);
   const base = { key: "pension-rate", item: "勞退公司提撥率", statutory: `至少 ${pct(PENSION_EMPLOYER_RATE_MIN)}`, law: "勞工退休金條例第 14 條第 1 項" };
   if (typeof raw === "number" && Number.isFinite(raw) && raw < PENSION_EMPLOYER_RATE_MIN - EPS) {
-    return { ...base, company: pct(raw), status: "auto", statusText: "系統已自動照法定", note: `設定值低於法定，系統實際用 ${pct(applied)} 計算。建議把設定改成 ${pct(PENSION_EMPLOYER_RATE_MIN)} 以上，避免誤會。`, where: whereForm("「勞健保」分頁的「雇主提撥率」") };
+    return { ...base, company: pct(raw), status: "auto", statusText: "系統已自動照法定", note: `設定值低於法定，系統實際用 ${pct(applied)} 計算。建議把設定改成 ${pct(PENSION_EMPLOYER_RATE_MIN)} 以上，避免誤會。`, where: whereForm("「勞健保」分頁「進階」裡的「雇主提撥率」") };
   }
   return { ...base, company: typeof raw === "number" ? pct(applied) : `${pct(applied)}（沒有另外設定）`, status: "ok", statusText: applied > PENSION_EMPLOYER_RATE_MIN + EPS ? "合格（比法定好）" : "合格", note: `系統不接受低於 ${pct(PENSION_EMPLOYER_RATE_MIN)} 的提撥率，設得再低也會用 ${pct(PENSION_EMPLOYER_RATE_MIN)} 計算。`, where: null };
 }
