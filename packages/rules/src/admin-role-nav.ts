@@ -89,7 +89,7 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
   const raw = isRecord(roles) ? roles.accountant : null;
   if (!isRecord(raw)) return ACCOUNTANT_DEFAULT_SCOPE;
 
-  const listed = Array.isArray(raw.sections) ? strings(raw.sections) : [...SECTIONS_WHEN_MISSING];
+  const listed = new Set(Array.isArray(raw.sections) ? strings(raw.sections) : SECTIONS_WHEN_MISSING);
   const rawTabs = new Map<string, string[]>();
   if (isRecord(raw.tabs)) {
     for (const [section, value] of Object.entries(raw.tabs)) {
@@ -97,25 +97,32 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     }
   }
 
+  // 舊分區展開成新分區的分頁。
   const sections = new Set<string>(["home"]);
-  const tabs = new Map<string, string[]>();
-  for (const [section, keys] of rawTabs) if (!own(MERGED_ADMIN_SECTIONS, section)) tabs.set(section, keys);
+  const fromLegacy = new Map<string, string[]>();
   for (const section of listed) {
     const merged = own(MERGED_ADMIN_SECTIONS, section);
-    if (!merged) {
-      sections.add(section);
-      continue;
-    }
-    sections.add(merged.section);
-    // 已經有新分區的設定 → 以新的為準，殘留的舊 key 不再加分頁。
-    if (listed.includes(merged.section) || rawTabs.has(merged.section)) continue;
+    sections.add(merged ? merged.section : section);
+    if (!merged) continue;
     const before = rawTabs.get(section);
     const visible = before
       ? before.map((key) => own(merged.tabs, key)).filter((key): key is string => key !== undefined)
       : Object.values(merged.tabs);
-    tabs.set(merged.section, [...new Set([...(tabs.get(merged.section) ?? []), ...visible])]);
+    fromLegacy.set(merged.section, [...new Set([...(fromLegacy.get(merged.section) ?? []), ...visible])]);
   }
-  return { sections: [...sections], tabs: Object.fromEntries(tabs) };
+
+  // 新舊 key 混在一起時不可以比舊 key 寬；沒列在 sections 的分區，留著的 tabs 不算數。
+  const tabs: Record<string, string[]> = {};
+  for (const section of sections) {
+    const explicit = rawTabs.get(section);
+    const legacy = fromLegacy.get(section);
+    let keys: string[] | undefined;
+    if (listed.has(section)) keys = explicit ?? legacy;
+    else if (!Array.isArray(raw.sections) && explicit) keys = legacy?.filter((key) => explicit.includes(key));
+    else keys = legacy;
+    if (keys) tabs[section] = keys;
+  }
+  return { sections: [...sections], tabs };
 }
 
 /** 會計能不能看某個後台分頁（section／tab 用合併後的 key）。 */
