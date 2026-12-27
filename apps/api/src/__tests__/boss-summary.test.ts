@@ -159,6 +159,8 @@ describe("bossSummaryScope／accountantTabAllowed（與 web roleNavOf 共用 @hr
     // 2026-12-27 側欄合併：只開舊「假單與簽核」的，不因併進同一分區就看到出勤
     expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["approvals"] } } }).attendance).toBe(false)
     expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["attendance"], tabs: { attendance: ["settlement"] } } } }).attendance).toBe(false)
+    // 分區開著但清單是空的（設定頁剛勾回整區）→ 一頁都不開
+    expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["attendanceApprovals"], tabs: { attendanceApprovals: [] } } } }).attendance).toBe(false)
     // 格式不對 → 預設範圍
     expect(accountantTabAllowed({ roles: { accountant: "x" } }, "attendanceApprovals", "statements")).toBe(true)
   })

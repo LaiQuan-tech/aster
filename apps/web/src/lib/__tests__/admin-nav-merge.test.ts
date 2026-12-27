@@ -1,5 +1,6 @@
+import { accountantTabAllowed } from "@hr/rules";
 import { describe, expect, it } from "vitest";
-import { ACCOUNTANT_DEFAULT_NAV, ADMIN_MODULES, ADMIN_SECTIONS, isAdminPathAllowed, isModuleEnabled, nextRoleTabs, roleNavOf, sectionsForRole, tabsForSection, type AdminModulesConfig, type RoleNavConfig } from "../admin-nav";
+import { ACCOUNTANT_DEFAULT_NAV, ADMIN_MODULES, ADMIN_SECTIONS, isAdminPathAllowed, isModuleEnabled, nextRoleTabs, roleNavOf, sectionsForRole, tabsForSection, toggleRoleSection, type AdminModulesConfig, type RoleNavConfig } from "../admin-nav";
 
 /**
  * 2026-12-27 側欄合併（出勤與簽核、人事與薪資）前後對照：會計看得到的分頁與可直開的網址必須完全相同。
@@ -131,6 +132,43 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
     const nav = navOf({ sections: ["attendanceApprovals", "approvals"], tabs: { attendanceApprovals: ["statements"] } });
     expect(tabsForSection("attendanceApprovals", null, { roleNav: nav }).map((t) => t.key)).toEqual(["statements"]);
     expect(navOf({ sections: ["constructor", "__proto__"] }).sections).toEqual(["home"]);
+  });
+
+  it("新舊 key 混在一起：不會比舊 key 的範圍寬；沒列在 sections 的分區 tabs 不算數", () => {
+    const tabs = (saved: Saved) => navOf(saved).tabs;
+    expect(tabs({ sections: ["attendance"], tabs: { attendance: ["statements"], attendanceApprovals: ["approvals", "balances"] } })).toEqual({ attendanceApprovals: ["statements"] });
+    expect(tabs({ sections: ["attendance", "attendanceApprovals"], tabs: { attendance: ["statements"] } })).toEqual({ attendanceApprovals: ["statements"] });
+    expect(tabs({ sections: ["payroll", "peoplePayroll"], tabs: { payroll: ["expenses"] } })).toEqual({ peoplePayroll: ["expenses"] });
+    expect(tabs({ sections: ["finance"], tabs: { peoplePayroll: ["employees"], system: ["reports"] } })).toEqual({});
+    // 沒有 sections＝舊的預設分區（不含假單與簽核），再取新清單的交集
+    expect(tabs({ tabs: { peoplePayroll: ["departments"], attendanceApprovals: ["approvals", "statements"] } })).toEqual({
+      peoplePayroll: ["departments"],
+      attendanceApprovals: ["statements"],
+    });
+  });
+
+  it("正式站目前的設定換算後的結果固定", () => {
+    expect(navOf(PRODUCTION)).toEqual({
+      sections: ["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"],
+      tabs: { finance: ["projects", "disbursements", "directory"], attendanceApprovals: ["statements"], peoplePayroll: ["expenses", "employees"], settings: ["optionLists"] },
+    });
+  });
+
+  it("設定頁取消再勾回整個分區：一頁都不開（web 與 API 一致），逐項勾才開", () => {
+    const off = toggleRoleSection(ACCOUNTANT_DEFAULT_NAV, "peoplePayroll", false);
+    expect(off.sections).not.toContain("peoplePayroll");
+    expect(off.tabs).not.toHaveProperty("peoplePayroll");
+    let nav = navOf(off);
+    for (const key of ["peoplePayroll", "attendanceApprovals"] as const) nav = toggleRoleSection(toggleRoleSection(nav, key, false), key, true);
+    const reread = navOf(nav);
+    expect(reread.sections).toEqual(expect.arrayContaining(["attendanceApprovals", "peoplePayroll"]));
+    expect(sectionsForRole(reread, ALL_ON).map((s) => s.key)).toEqual(["home", "finance", "settings"]);
+    for (const { key, href } of [...BEFORE.approvals, ...BEFORE.attendance, ...BEFORE.payroll, ...BEFORE.people]) {
+      expect(isAdminPathAllowed({ pathname: href, roleNav: reread, modules: ALL_ON }), href).toBe(false);
+      for (const section of ["attendanceApprovals", "peoplePayroll"]) expect(accountantTabAllowed(featuresOf(nav), section, key), key).toBe(false);
+    }
+    const one = navOf({ sections: reread.sections, tabs: { ...reread.tabs, peoplePayroll: nextRoleTabs("peoplePayroll", reread.tabs.peoplePayroll, "expenses", true) } });
+    expect(tabsForSection("peoplePayroll", ALL_ON, { roleNav: one }).map((t) => t.key)).toEqual(["expenses"]);
   });
 
   it("會計的側欄入口：出勤與簽核進出勤統計表、人事與薪資進員工；只看得到費用與給付的進費用與給付", () => {

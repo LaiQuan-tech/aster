@@ -1020,7 +1020,7 @@ export function isGroupFinancialsAdminPath(pathname: string): boolean {
 }
 
 /**
- * 「會計可用範圍」設定（設定 → 進階功能）列出來給人勾的分頁：**排除 `hrOnly`**（目前是財務分區的獎金分潤）。
+ * 「會計可用範圍」設定（設定 → 進階功能）列出來給人勾的分頁：**排除 `hrOnly`**（月結發薪、特殊假別、法規追蹤等）。
  * hrOnly 的分頁只要帶了 roleNav 就一律不列、直開網址也不放行（見 tabsForSection／isAdminPathAllowed），
  * 勾了也無效，列出來只會誤導人以為能開放給會計。順序照表。
  */
@@ -1044,6 +1044,17 @@ export function nextRoleTabs(
   // 已合併掉的舊 key（例如 receivables）先換成承接它的分頁，存回去時才不會被當成不認得的 key 丟掉。
   const base = current ? current.map((key) => LEGACY_TAB_ALIASES[key] ?? key) : all;
   return enabled ? all.filter((key) => base.includes(key) || key === tabKey) : all.filter((key) => base.includes(key) && key !== tabKey);
+}
+
+/**
+ * 「會計可用範圍」勾／取消整個分區。勾回來存成空清單＝一頁都還沒開，由人逐項勾：
+ * 分區合併後一區涵蓋很多頁，不列 tabs（＝全部分頁）會一次開放簽核、員工資料等。
+ */
+export function toggleRoleSection(nav: RoleNavConfig, key: AdminSectionKey, enabled: boolean): RoleNavConfig {
+  const tabs = { ...nav.tabs };
+  if (enabled) tabs[key] = [];
+  else delete tabs[key];
+  return { sections: enabled ? [...new Set([...nav.sections, key])] : nav.sections.filter((k) => k !== key), tabs };
 }
 
 /** 某分頁的子分頁（沒有 children／找不到 → []）。 */
