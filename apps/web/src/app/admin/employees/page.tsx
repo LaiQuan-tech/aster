@@ -1309,7 +1309,10 @@ export default function EmployeesPage() {
                   <ul className="divide-y divide-gray-100 text-sm">
                     {profile.workHistory.map((item) => (
                       <li key={item.id} className="flex justify-between gap-3 py-2">
-                        <span>{item.company}｜{item.title ?? "—"}｜{item.start_date ?? "—"} → {item.end_date ?? "—"}</span>
+                        <span className="min-w-0">
+                          {item.company}｜{item.title ?? "—"}｜{item.start_date ?? "—"} → {item.end_date ?? "—"}
+                          {item.description?.trim() && <p className="mt-0.5 whitespace-pre-wrap break-words text-gray-500">{item.description}</p>}
+                        </span>
                         <button onClick={() => deleteEmployeeWorkHistory(item.id).then(() => loadProfile(profileEmpId))} className="text-red-600">刪除</button>
                       </li>
                     ))}

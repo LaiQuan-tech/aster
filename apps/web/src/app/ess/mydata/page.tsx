@@ -35,9 +35,8 @@ const TABS = ["基本資料", "通訊資料", "學歷證照", "工作經歷", "�
 type Tab = (typeof TABS)[number];
 
 // 基本資料 fields (key = SaveProfileBody camelCase).
+// 姓名不在這裡填：以人資維護的正式姓名為準，在上方唯讀顯示。
 const BASIC_FIELDS: ProfileField[] = [
-  { key: "lastName", label: "姓" },
-  { key: "firstName", label: "名" },
   { key: "englishName", label: "英文姓名" },
   { key: "nationality", label: "國籍" },
   { key: "gender", label: "性別" },
@@ -72,8 +71,6 @@ const CONTACT_FIELDS: ProfileField[] = [
 
 // GET returns snake_case; map camelCase form key -> snake_case profile key.
 const SNAKE: Record<string, string> = {
-  firstName: "first_name",
-  lastName: "last_name",
   englishName: "english_name",
   nationality: "nationality",
   idType: "id_type",
@@ -419,7 +416,10 @@ export default function MyDataPage() {
                 </div>
                 <dl className="grid flex-1 grid-cols-2 gap-2 text-sm sm:grid-cols-4">
                   <dt className="text-gray-500">姓名</dt>
-                  <dd className="font-medium">{data.basic.name}</dd>
+                  <dd className="font-medium">
+                    {data.basic.name}
+                    <p className="text-xs font-normal text-gray-500">要改姓名請洽人資</p>
+                  </dd>
                   <dt className="text-gray-500">員工編號</dt>
                   <dd>{data.basic.emp_no ?? "—"}</dd>
                   <dt className="text-gray-500">照片</dt>
@@ -642,6 +642,7 @@ export default function MyDataPage() {
                       <span className="text-gray-500">
                         {[w.title, [w.start_date, w.end_date].filter(Boolean).join(" ~ ")].filter(Boolean).join(" · ")}
                       </span>
+                      {w.description?.trim() && <p className="mt-0.5 whitespace-pre-wrap break-words text-gray-600">{w.description}</p>}
                     </span>
                     <button onClick={() => removeItem("work", w.id)} className="text-red-600 hover:underline">
                       刪除
