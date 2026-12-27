@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { KpiScoreForm } from "@/components/KpiScoreForm";
-import { getEmployees, type Employee } from "@/lib/admin-api";
+import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
+import { defaultReviewerOf, newItemKey } from "@/lib/kpi-defaults";
 import {
   listKpiTemplates,
   createKpiTemplate,
@@ -38,7 +39,7 @@ const STATUS_CLS: Record<KpiReviewStatus, string> = {
   finalized: "bg-green-50 text-green-700",
 };
 
-const emptyItem = (): KpiTemplateItem => ({ key: "", label: "", weight: 0, maxScore: 10 });
+const emptyItem = (): KpiTemplateItem => ({ key: newItemKey(), label: "", weight: 0, maxScore: 10 });
 
 export default function KpiAdminPage() {
   const [tab, setTab] = useState<"reviews" | "templates">("reviews");
@@ -109,14 +110,14 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
     setItems(t === "new" ? [emptyItem()] : t.items.map((i) => ({ ...i })));
   }
   const weightSum = items.reduce((s, i) => s + (Number(i.weight) || 0), 0);
-  const valid = name.trim() && items.length > 0 && items.every((i) => i.key.trim() && i.label.trim() && i.maxScore > 0 && i.weight >= 0) && new Set(items.map((i) => i.key.trim())).size === items.length;
+  const valid = name.trim() && items.length > 0 && items.every((i) => i.label.trim() && i.maxScore > 0 && i.weight >= 0);
 
   async function save() {
     if (!valid || editing === null) return;
     setBusy(true);
     onError(null);
     try {
-      const body = { name: name.trim(), items: items.map((i) => ({ key: i.key.trim(), label: i.label.trim(), weight: Number(i.weight), maxScore: Number(i.maxScore) })) };
+      const body = { name: name.trim(), items: items.map((i) => ({ key: i.key, label: i.label.trim(), weight: Number(i.weight), maxScore: Number(i.maxScore) })) };
       if (editing === "new") await createKpiTemplate(body);
       else await updateKpiTemplate(editing.id, body);
       setEditing(null);
@@ -198,7 +199,6 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-gray-500">
-                <th className="py-1.5 pr-2">代碼</th>
                 <th className="py-1.5 pr-2">項目名稱</th>
                 <th className="py-1.5 pr-2 text-right">權重</th>
                 <th className="py-1.5 pr-2 text-right">滿分</th>
@@ -207,8 +207,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
             </thead>
             <tbody>
               {items.map((it, idx) => (
-                <tr key={idx}>
-                  <td className="py-1 pr-2"><input className={inputCls} value={it.key} onChange={(e) => setItems((a) => a.map((x, i) => (i === idx ? { ...x, key: e.target.value } : x)))} placeholder="quality" /></td>
+                <tr key={it.key}>
                   <td className="py-1 pr-2"><input className={inputCls} value={it.label} onChange={(e) => setItems((a) => a.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} placeholder="工作品質" /></td>
                   <td className="py-1 pr-2"><input type="number" min={0} className={`${inputCls} text-right`} value={it.weight} onChange={(e) => setItems((a) => a.map((x, i) => (i === idx ? { ...x, weight: Number(e.target.value) } : x)))} /></td>
                   <td className="py-1 pr-2"><input type="number" min={1} className={`${inputCls} text-right`} value={it.maxScore} onChange={(e) => setItems((a) => a.map((x, i) => (i === idx ? { ...x, maxScore: Number(e.target.value) } : x)))} /></td>
@@ -238,7 +237,9 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
   const [busy, setBusy] = useState(false);
   // 指派
   const [aTemplate, setATemplate] = useState("");
+  /** ""＝自動：每位受評者各自的部門主管。 */
   const [aReviewer, setAReviewer] = useState("");
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [aEmployees, setAEmployees] = useState<string[]>([]);
   const [assignMsg, setAssignMsg] = useState<string | null>(null);
 
@@ -254,6 +255,22 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
     void load();
   }, [load]);
 
+  useEffect(() => {
+    getDepartments()
+      .then((r) => setDepartments(r.departments))
+      .catch((err) => onError(err instanceof Error ? err.message : "載入單位失敗"));
+  }, [onError]);
+
+  const reviewerOf = useCallback(
+    (employeeId: string): string | null => {
+      if (aReviewer) return aReviewer;
+      const employee = employees.find((e) => e.id === employeeId);
+      const active = new Set(employees.filter((e) => isEmployeeActive(e)).map((e) => e.id));
+      return employee ? defaultReviewerOf(employee, departments, (id) => active.has(id)) : null;
+    },
+    [aReviewer, departments, employees],
+  );
+
   const activeTemplates = templates.filter((t) => t.active);
   useEffect(() => {
     if (!aTemplate && activeTemplates[0]) setATemplate(activeTemplates[0].id);
@@ -266,21 +283,28 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
   }, [reviews]);
 
   async function assign() {
-    if (!aTemplate || !aReviewer || aEmployees.length === 0 || !period.trim()) return;
+    if (!aTemplate || aEmployees.length === 0 || !period.trim()) return;
     setBusy(true);
     setAssignMsg(null);
     let ok = 0;
     const skipped: string[] = [];
+    const noManager: string[] = [];
     for (const employeeId of aEmployees) {
+      const reviewerEmpId = reviewerOf(employeeId);
+      if (!reviewerEmpId) {
+        noManager.push(employeeId);
+        skipped.push(`${empName(employeeId)}：找不到部門主管，請直接選考核者`);
+        continue;
+      }
       try {
-        await assignKpiReview({ employeeId, reviewerEmpId: aReviewer, templateId: aTemplate, period: period.trim() });
+        await assignKpiReview({ employeeId, reviewerEmpId, templateId: aTemplate, period: period.trim() });
         ok += 1;
       } catch (err) {
         skipped.push(`${empName(employeeId)}：${err instanceof Error ? err.message : "失敗"}`);
       }
     }
     setAssignMsg(`已指派 ${ok} 筆${skipped.length ? `；略過 ${skipped.length} 筆（${skipped.join("；")}）` : ""}`);
-    setAEmployees([]);
+    setAEmployees(noManager); // 找不到主管的留著，選好考核者可以直接再按一次
     setBusy(false);
     await load();
   }
@@ -365,9 +389,10 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
                   options={pickableEmployees(employees, [aReviewer]).map((e) => ({ id: e.id, label: empName(e.id), searchText: `${e.emp_no ?? ""} ${e.name}` }))}
                   value={aReviewer}
                   onChange={setAReviewer}
-                  emptyLabel="選擇"
+                  emptyLabel="部門主管（自動）"
                   ariaLabel="考核者（評分的人）"
                 />
+                <p className="mt-1 text-xs text-gray-400">自動＝每位受評者各自的部門主管；要指定同一個人評分再選。</p>
               </div>
               <div>
                 <label className={labelCls}>受評者（可多選）</label>
@@ -376,8 +401,21 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
                 </select>
               </div>
             </div>
+            {aEmployees.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm text-gray-600">
+                {aEmployees.map((id) => {
+                  const reviewer = reviewerOf(id);
+                  return (
+                    <li key={id}>
+                      {empName(id)}：
+                      {reviewer ? `由 ${empName(reviewer)} 評分` : <span className="text-amber-700">找不到部門主管，請直接選考核者</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
             <div className="mt-3 flex items-center gap-3">
-              <PrimaryButton type="button" onClick={() => void assign()} disabled={busy || !aReviewer || aEmployees.length === 0 || !period.trim()}>
+              <PrimaryButton type="button" onClick={() => void assign()} disabled={busy || aEmployees.length === 0 || !period.trim()}>
                 指派 {aEmployees.length > 0 ? `${aEmployees.length} 人` : ""}
               </PrimaryButton>
               {assignMsg && <span className="text-sm text-gray-600">{assignMsg}</span>}

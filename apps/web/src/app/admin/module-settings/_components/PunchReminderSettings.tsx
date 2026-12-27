@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { Card, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { getBranding, getEmployees, saveTenantSettings, type Employee } from "@/lib/admin-api";
 import { parseReminderTimes, punchSettingsFrom, type PunchSettingsForm } from "@/lib/punch-settings";
+import { PunchNoticeAcks } from "./PunchNoticeAcks";
 
 export function PunchReminderSettings() {
   const [form, setForm] = useState<PunchSettingsForm | null>(null);
@@ -103,8 +104,9 @@ export function PunchReminderSettings() {
               value={form.noticeBody}
               onChange={(e) => patch({ noticeBody: e.target.value })}
             />
-            <p className="mt-1 text-xs text-gray-500">改了標題或內容，所有人（含按過「不再提示」的）會再看到一次。系統會記錄誰在何時看過哪一版。</p>
+            <p className="mt-1 text-xs text-gray-500">改了標題或內容，所有人（含按過「不再提示」的）會再看到一次。</p>
           </div>
+          <PunchNoticeAcks />
 
           <label className="flex items-center gap-2 border-t border-gray-100 pt-4 text-sm text-gray-700">
             <input type="checkbox" checked={form.remindersEnabled} onChange={(e) => patch({ remindersEnabled: e.target.checked })} />

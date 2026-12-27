@@ -81,6 +81,8 @@ export interface VehicleBooking {
   status: BookingStatus;
   decidedAt: string | null;
   cancelReason: string | null;
+  /** 預約時填的備註（舊 API 缺席）。 */
+  remark?: string | null;
   /** 已取車才有。 */
   tripId: string | null;
   /** 伺服器依時間／狀態／身分算好。 */

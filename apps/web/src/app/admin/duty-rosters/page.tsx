@@ -14,6 +14,8 @@ import {
 } from "@/components/admin-ui";
 import { getEmployees, type Employee } from "@/lib/admin-api";
 import { isEmployeeActive, pickableEmployees } from "@/lib/employee-status";
+import { nextRotation } from "@/lib/duty-rotation";
+import { addDays } from "@/lib/ess-format";
 import {
   DUTY_LABEL,
   deleteDutyRoster,
@@ -28,7 +30,7 @@ import {
  * 值日生／總機輪播排班（M8）。
  *
  * 一個月一張表、兩欄（值日／總機），一眼看得出「今天輪到誰、這個月怎麼排」。
- * 產生器讓 HR 選**有序**的參與者名單與起訖日，一鍵輪播——只排工作日
+ * 產生器自動帶入上次的**有序**名單、從下一位接著排（可改），選好起訖日一鍵輪播——只排工作日
  * （`tenant_calendar_days` 有覆寫就聽它，補班的週六會排、彈性放假的平日不排）。
  *
  * 已排的日子預設**跳過不覆蓋**：手動換過的那幾天不該被重跑的產生器洗掉；
@@ -78,6 +80,9 @@ export default function DutyRostersPage() {
   const [genParticipants, setGenParticipants] = useState<string[]>([]);
   const [genStartEmpId, setGenStartEmpId] = useState("");
   const [genReplace, setGenReplace] = useState(false);
+  // 上次的名單：帶入後 HR 改過名單或起始人就不再自動覆蓋（換職務、重開才重新帶）。
+  const [genEdited, setGenEdited] = useState(false);
+  const [genNote, setGenNote] = useState<string | null>(null);
 
   const { from, to, days } = useMemo(() => monthRange(month), [month]);
   const activeEmployees = useMemo(() => employees.filter((e) => isEmployeeActive(e)), [employees]);
@@ -103,11 +108,34 @@ export default function DutyRostersPage() {
       .catch(() => null);
   }, []);
 
+  // 帶入上次名單：看起日之前一年內最近一次的排班，從上次輪到的下一位開始。
   useEffect(() => {
-    if (!genOpen) return;
-    setGenFrom((v) => v || from);
-    setGenTo((v) => v || to);
-  }, [genOpen, from, to]);
+    if (!genOpen || genEdited || !genFrom || employees.length === 0) return;
+    let stale = false;
+    listDutyRosters({ from: addDays(genFrom, -365), to: addDays(genFrom, -1), dutyType: genType })
+      .then((res) => {
+        if (stale) return;
+        const active = new Set(employees.filter((e) => isEmployeeActive(e)).map((e) => e.id));
+        const next = nextRotation(res.rosters.filter((r) => r.duty_type === genType), (id) => active.has(id));
+        setGenParticipants(next.participants);
+        setGenStartEmpId(next.startEmpId);
+        setGenNote(next.participants.length > 0 ? "已帶入上次的名單與順序，從上次輪到的下一位開始，可以再改" : null);
+      })
+      .catch(() => {
+        if (!stale) setGenNote("讀不到上次的排班，請直接選人");
+      });
+    return () => {
+      stale = true;
+    };
+  }, [genOpen, genEdited, genFrom, genType, employees]);
+
+  function openGenerator() {
+    setGenEdited(false);
+    setGenNote(null);
+    setGenFrom(from);
+    setGenTo(to);
+    setGenOpen(true);
+  }
 
   const byKey = useMemo(() => {
     const map = new Map<string, DutyRoster>();
@@ -165,6 +193,8 @@ export default function DutyRostersPage() {
   }
 
   function toggleParticipant(id: string) {
+    setGenEdited(true);
+    if (id === genStartEmpId) setGenStartEmpId("");
     setGenParticipants((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
@@ -217,7 +247,7 @@ export default function DutyRostersPage() {
                 className="ml-2 inline-block w-40"
               />
             </label>
-            <Button onClick={() => setGenOpen(true)}>產生輪播</Button>
+            <Button onClick={openGenerator}>產生輪播</Button>
           </div>
         </div>
 
@@ -313,7 +343,13 @@ export default function DutyRostersPage() {
       <BottomSheet open={genOpen} onClose={() => setGenOpen(false)} title="產生輪播排班">
         <div className="space-y-4">
           <Field label="職務">
-            <Select value={genType} onChange={(e) => setGenType(e.target.value as DutyType)}>
+            <Select value={genType} onChange={(e) => {
+                setGenType(e.target.value as DutyType);
+                setGenParticipants([]);
+                setGenStartEmpId("");
+                setGenNote(null);
+                setGenEdited(false);
+              }}>
               {DUTY_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {DUTY_LABEL[t]}
@@ -333,7 +369,7 @@ export default function DutyRostersPage() {
 
           <Field
             label="參與者（點選的順序就是輪播順序）"
-            hint={genParticipants.length > 0 ? `已選 ${genParticipants.length} 位` : "至少選一位"}
+            hint={[genParticipants.length > 0 ? `已選 ${genParticipants.length} 位` : "至少選一位", genNote].filter(Boolean).join("；")}
           >
             <div className="flex flex-wrap gap-2">
               {activeEmployees.map((e) => {
@@ -358,7 +394,10 @@ export default function DutyRostersPage() {
           </Field>
 
           <Field label="從誰開始" hint="留空＝名單第一位">
-            <Select value={genStartEmpId} onChange={(e) => setGenStartEmpId(e.target.value)}>
+            <Select value={genStartEmpId} onChange={(e) => {
+                setGenEdited(true);
+                setGenStartEmpId(e.target.value);
+              }}>
               <option value="">名單第一位</option>
               {genParticipants.map((id) => (
                 <option key={id} value={id}>

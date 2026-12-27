@@ -13,26 +13,56 @@ import {
   type LeaveType,
   type RuleConfig,
   type RuleConfigResponse,
-  type OvertimeRule,
-  type OvertimeTier,
-  type OvertimeWhen,
   type OvertimeRoundingMode,
-  type TenantFeatures,
 } from "@/lib/admin-api";
 import {
   asExtConfig,
   getRuleConfigVersionsFull,
   isDefaultRuleVersion,
+  ruleVersionInForce,
   ruleVersionLabel,
+  scheduledVersions,
   type AnnualLeaveBasis,
   type OvertimeBasis,
   type OvertimeBeyondCap,
   type FixedHolidayPay,
   type RegularLeavePay,
-  type RuleConfigExt,
   type RuleConfigVersionFull,
 } from "@/lib/rule-config-api";
-import { parseEmployerRatePct, parseMealTaxFree } from "@/lib/fixed-allowances-api";
+import {
+  annualAdvancedError,
+  applyAnnualLeaveForm,
+  applyOvertimeForm,
+  applyPensionForm,
+  DEFAULT_ANNUAL_TIERS,
+  fixedHolidayUsesLegalFloor,
+  editedKeys,
+  hydrateAnnualLeaveForm,
+  hydrateOvertimeForm,
+  hydratePensionForm,
+  loadCard,
+  pensionAdvancedError,
+  refreshCard,
+  type AnnualLeaveForm,
+  type AnnualTierRow,
+  type FormCard,
+  type OvertimeParamsForm,
+  type PensionForm,
+  type TierFormRow,
+} from "@/lib/rule-config-form";
+import {
+  DEFAULT_ATTACHMENT_LIMIT_KB,
+  EDITABLE_SECTION_OPTIONS,
+  formParametersOf,
+  mergeFormParameters,
+  reviewToggleEdits,
+  sectionEditable,
+  sectionLocked,
+  toggleSection,
+  type FormParametersValue,
+} from "@/lib/form-parameters";
+import { CollapsibleCard } from "@/components/CollapsibleCard";
+import { AdvancedSection } from "./_components/AdvancedSection";
 import { PunchReminderSettings } from "./_components/PunchReminderSettings";
 import { RuleConfigDiff } from "@/components/RuleConfigDiff";
 import { StatutoryInsuranceCard } from "./StatutoryInsuranceCard";
@@ -43,317 +73,19 @@ import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
  * 元件裡（切換面板不會丟掉未存的表單內容）。三筆假行事曆的清單卡已移除，逐日假日請至「行事曆」分頁；
  * 「員工端功能開放」另立 /admin/module-settings/ess-tabs。頁面標題與說明由 AdminShell 依路由表渲染。
  */
-type Panel = "attendance" | "insurance" | "versions" | "form" | "json";
+type Panel = "attendance" | "insurance" | "versions" | "form" | "advanced";
 
 const PANEL_OPTIONS: { value: Panel; label: string }[] = [
   { value: "attendance", label: "差勤參數" },
   { value: "insurance", label: "勞健保" },
   { value: "versions", label: "規則版本" },
   { value: "form", label: "表單參數" },
-  { value: "json", label: "原始 JSON" },
+  { value: "advanced", label: "進階" },
 ];
-
-type YearStatus = "draft" | "published" | "locked";
-
-/**
- * 假單附件上限的預設值（KB）。必須與伺服器預設一致：apps/api/src/services/profile-fields.ts 的
- * `DEFAULT_ATTACHMENT_BYTES = 3 * 1024 * 1024`（3 MB ＝ 3072 KB）——2026-09-23 正式站驗收發現這裡
- * 原本寫 300，租戶沒設過表單參數的話按一次「儲存表單參數」就把上限靜默縮成 300 KB（小 10 倍）。
- */
-const DEFAULT_ATTACHMENT_LIMIT_KB = 3072;
 
 /** 版本比對下拉的選項文字：v0 不寫生效日（它沒有），其餘寫「v3（生效 2026-10-01）」。 */
 function ruleVersionOptionLabel(v: RuleConfigVersionFull): string {
   return isDefaultRuleVersion(v) ? ruleVersionLabel(v) : `${ruleVersionLabel(v)}（生效 ${v.effectiveFrom ?? "—"}）`;
-}
-
-const YEAR_STATUS_META: Record<YearStatus, { label: string; cls: string }> = {
-  draft: { label: "草稿", cls: "bg-amber-50 text-amber-700" },
-  published: { label: "已發佈", cls: "bg-green-50 text-green-700" },
-  locked: { label: "已鎖定", cls: "bg-slate-100 text-slate-700" },
-};
-
-/**
- * 員工可自行修改的資料區塊。key 必須與 apps/api/src/services/profile-fields.ts 的 PROFILE_SECTIONS
- * 一致（順序也一致；api 的 __tests__/profile-fields.test.ts 會檢查）。
- */
-const FIELD_OPTIONS = [
-  { value: "basic", label: "基本資料" },
-  { value: "contact", label: "通訊資料" },
-  { value: "bank", label: "匯款帳號" },
-  { value: "education", label: "學歷" },
-  { value: "certification", label: "證照" },
-  { value: "workHistory", label: "工作經歷" },
-];
-
-/* --------------------------------------------- 加班與計薪參數（亞斯特出勤表） --- */
-/**
- * 這個區塊把 packages/rules/src/rules-schema.ts 的加班/計薪 knob 做成表單覆蓋
- * ruleConfig.config 的對應欄位，其餘欄位（attendance_bonus / night / insurance）
- * 原樣保留。所有數字欄位在表單內存字串，避免 controlled input 出現 NaN；儲存時
- * 才轉數字，轉不出來就退回目前值或欄位預設值。
- *
- * 三段倍率與固定假日 minChargeHours 的預設值取自
- * packages/rules/src/__tests__/golden.test.ts「規則五 亞斯特 115-06」：
- * 前 2h ×1.334、2–8h ×1.666667、8h 以上 ×2.666667；固定假日 ×1 做 1 給 8。
- */
-
-interface TierFormRow {
-  uptoHours: string;
-  multiplier: string;
-}
-
-const ASTER_STATUTORY_TIERS: [TierFormRow, TierFormRow, TierFormRow] = [
-  { uptoHours: "2", multiplier: "1.334" },
-  { uptoHours: "8", multiplier: "1.666667" },
-  { uptoHours: "", multiplier: "2.666667" },
-];
-
-/** 與 @hr/rules DEFAULT_OFF_DAY_BREAK 相同。 */
-const DEFAULT_OFF_DAY_BREAK = { everyMinutes: 240, breakMinutes: 30, effectiveFrom: "2027-01-01" };
-
-interface OvertimeParamsForm {
-  unitMinutes: string;
-  mode: OvertimeRoundingMode;
-  minimumMinutes: string;
-  mealBreakEnabled: boolean;
-  /** 2026-10-17：auto＝延長工時超過門檻就自動扣；opt_in＝員工下班打卡勾「有用公司晚餐」（或月表上勾）才扣。 */
-  mealMode: "auto" | "opt_in";
-  mealAfterMinutes: string;
-  mealDeductMinutes: string;
-  dailyCapMinutes: string;
-  monthlyAlertHours: [string, string, string];
-  hourlyWageDivisor: string;
-  fixedHolidayMinChargeHours: string;
-  weekdayTiers: [TierFormRow, TierFormRow, TierFormRow];
-  restDayTiers: [TierFormRow, TierFormRow, TierFormRow];
-  lateEarlyEnabled: boolean;
-  requireApprovedSheet: boolean;
-  requireAnomalyAck: boolean;
-  /* 2026-09-23 需求補齊（M1／W9）*/
-  basis: OvertimeBasis;
-  monthlyCapHours: string;
-  beyondCap: OvertimeBeyondCap;
-  /* 2026-10-17 驗收修正：例假／國定假日加發計法 */
-  regularLeavePay: RegularLeavePay;
-  fixedHolidayPay: FixedHolidayPay;
-  /* 2026-11 加班事前核准制：overtime.requirePreApproval（省略＝false）。 */
-  requirePreApproval: boolean;
-  /* 2026-12-24 未核准不計入（預設關）、假日出勤休息時間（預設開、2027-01-01 起）。 */
-  excludeUnapproved: boolean;
-  offDayBreakEnabled: boolean;
-  offDayBreakFrom: string;
-  /* 2026-11-11 全勤獎金計入加班費基數：overtime.includeAttendanceBonus（省略＝false，未設定顯示關閉）。 */
-  includeAttendanceBonus: boolean;
-  /* 2026-12-11 時薪制計薪口徑（只對薪資結構為時薪制的員工生效；預設全關＝現行算法）。 */
-  hourlyDailyRoundingEnabled: boolean;
-  /** 套用範圍：'hourly'＝只有時薪制（預設）、'all'＝全部員工（月薪制套用前請業主確認）。 */
-  excelCalcAppliesTo: "hourly" | "all";
-  hourlyLunchFullSpanOnly: boolean;
-  hourlyIgnoreFlexStartCutoff: boolean;
-  /** 給付日期＝次月幾日（payroll.payDay）；""＝不顯示（現行）。 */
-  payDayHourly: string;
-  payDayMonthly: string;
-}
-
-const DEFAULT_OT_FORM: OvertimeParamsForm = {
-  unitMinutes: "30",
-  mode: "floor",
-  minimumMinutes: "30",
-  mealBreakEnabled: true,
-  mealMode: "auto",
-  mealAfterMinutes: "180",
-  mealDeductMinutes: "30",
-  dailyCapMinutes: "240",
-  monthlyAlertHours: ["36", "40", "46"],
-  hourlyWageDivisor: "240",
-  fixedHolidayMinChargeHours: "8",
-  weekdayTiers: ASTER_STATUTORY_TIERS,
-  restDayTiers: ASTER_STATUTORY_TIERS,
-  lateEarlyEnabled: false,
-  requireApprovedSheet: false,
-  requireAnomalyAck: true,
-  basis: "regularHours",
-  monthlyCapHours: "40",
-  beyondCap: "settle_separately",
-  regularLeavePay: "max_rest_day",
-  fixedHolidayPay: "statutory",
-  requirePreApproval: false,
-  excludeUnapproved: false,
-  offDayBreakEnabled: true,
-  offDayBreakFrom: DEFAULT_OFF_DAY_BREAK.effectiveFrom,
-  includeAttendanceBonus: false,
-  hourlyDailyRoundingEnabled: false,
-  excelCalcAppliesTo: "hourly",
-  payDayHourly: "",
-  payDayMonthly: "",
-  hourlyLunchFullSpanOnly: false,
-  hourlyIgnoreFlexStartCutoff: false,
-};
-
-function tiersToForm(tiers: OvertimeTier[] | undefined): [TierFormRow, TierFormRow, TierFormRow] {
-  if (!tiers || tiers.length === 0) return ASTER_STATUTORY_TIERS;
-  const at = (i: number): TierFormRow => {
-    const t = tiers[i];
-    if (!t) return { uptoHours: "", multiplier: "" };
-    return { uptoHours: t.uptoHours !== undefined ? String(t.uptoHours) : "", multiplier: String(t.multiplier) };
-  };
-  return [at(0), at(1), at(2)];
-}
-
-function alertHoursToForm(hours: number[] | undefined): [string, string, string] {
-  // 與 API 預設一致（2026-12-11 起 [36, 40, 46]）。
-  const source = hours && hours.length > 0 ? hours : [36, 40, 46];
-  const at = (i: number) => (source[i] !== undefined ? String(source[i]) : "");
-  return [at(0), at(1), at(2)];
-}
-
-/** 由目前 config 推算表單初值；config 缺的欄位一律套引擎 resolve* 的同一組預設值。 */
-function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
-  const ot = asExtConfig(config).overtime;
-  const weekday = ot.rules.find((r) => r.when === "weekday_ot");
-  const rest = ot.rules.find((r) => r.when === "rest_day");
-  const fixed = ot.rules.find((r) => r.when === "fixed_holiday");
-  const mealBreak = ot.mealBreak;
-  return {
-    unitMinutes: String(ot.rounding?.unitMinutes ?? 30),
-    mode: ot.rounding?.mode ?? "floor",
-    minimumMinutes: String(ot.rounding?.minimumMinutes ?? 30),
-    // schema 語意：省略 mealBreak = 用預設（視為啟用）；明確 null 才是關閉。
-    mealBreakEnabled: mealBreak !== null,
-    // 沒帶 mode＝auto（舊設定）。門檻／扣除分鐘的預設依模式（與引擎 resolveOvertimeMealBreak 相同）：auto 180／30、opt_in 0／60。
-    mealMode: mealBreak?.mode === "opt_in" ? "opt_in" : "auto",
-    mealAfterMinutes: String(mealBreak?.afterMinutes ?? (mealBreak?.mode === "opt_in" ? 0 : 180)),
-    mealDeductMinutes: String(mealBreak?.deductMinutes ?? (mealBreak?.mode === "opt_in" ? 60 : 30)),
-    dailyCapMinutes: String(ot.dailyCapMinutes ?? 240),
-    monthlyAlertHours: alertHoursToForm(ot.monthlyAlertHours),
-    hourlyWageDivisor: String(config.payroll.hourlyWageDivisor ?? 240),
-    fixedHolidayMinChargeHours: String(fixed?.minChargeHours ?? 8),
-    weekdayTiers: tiersToForm(weekday?.tiers),
-    restDayTiers: tiersToForm(rest?.tiers),
-    lateEarlyEnabled: config.leave_deduction?.lateEarly?.enabled ?? false,
-    requireApprovedSheet: config.payroll.requireApprovedSheet ?? false,
-    requireAnomalyAck: config.payroll.requireAnomalyAck ?? true,
-    // 預設值與 @hr/rules 的 resolveOvertimeBasis／MonthlyCapHours／BeyondCap 同一組。
-    basis: ot.basis ?? "regularHours",
-    monthlyCapHours: String(ot.monthlyCapHours ?? 40),
-    beyondCap: ot.beyondCap ?? "settle_separately",
-    // 與 @hr/rules resolveRegularLeavePay／resolveFixedHolidayPay 同一組預設。
-    regularLeavePay: ot.regularLeavePay ?? "max_rest_day",
-    fixedHolidayPay: ot.fixedHolidayPay ?? "statutory",
-    requirePreApproval: ot.requirePreApproval === true,
-    excludeUnapproved: ot.excludeUnapproved === true,
-    offDayBreakEnabled: asExtConfig(config).attendance?.offDayBreak !== null,
-    offDayBreakFrom: asExtConfig(config).attendance?.offDayBreak?.effectiveFrom ?? DEFAULT_OFF_DAY_BREAK.effectiveFrom,
-    // 與 @hr/rules resolveOvertimeIncludeAttendanceBonus 同一組預設（省略＝true）。
-    includeAttendanceBonus: ot.includeAttendanceBonus === true,
-    // 時薪制計薪口徑（2026-12-11）：省略＝關（現行算法）。
-    hourlyDailyRoundingEnabled: asExtConfig(config).payroll.hourlyDailyRounding !== undefined,
-    excelCalcAppliesTo: asExtConfig(config).payroll.excelCalcAppliesTo === "all" ? "all" : "hourly",
-    hourlyLunchFullSpanOnly: asExtConfig(config).attendance?.hourlyLunchDeductMode === "full_span_only",
-    hourlyIgnoreFlexStartCutoff: asExtConfig(config).attendance?.hourlyIgnoreFlexStartCutoff === true,
-    payDayHourly: asExtConfig(config).payroll.payDay?.hourly != null ? String(asExtConfig(config).payroll.payDay?.hourly) : "",
-    payDayMonthly: asExtConfig(config).payroll.payDay?.monthly != null ? String(asExtConfig(config).payroll.payDay?.monthly) : "",
-  };
-}
-
-/* --------------------------------------------- 特休（週年制）W1 --- */
-/**
- * 年資→天數表以「日」設定（勞基法 §38 的級距），發放時由排程 ×
- * payroll.dailyRegularHours 轉成小時寫進 leave_balances（餘額桶存的是小時）。
- * 整段留空＝全部用引擎預設（見 @hr/rules resolveAnnualLeavePolicy），
- * 所以表單只在「與預設不同」時才送出——這樣租戶設定裡不會塞一堆等同預設的值。
- */
-interface AnnualTierRow {
-  minMonths: string;
-  days: string;
-}
-
-interface AnnualLeaveForm {
-  basis: AnnualLeaveBasis;
-  tiers: AnnualTierRow[];
-  afterMonths: string;
-  perYearDays: string;
-  maxDays: string;
-  typeCode: string;
-}
-
-const DEFAULT_ANNUAL_TIERS: AnnualTierRow[] = [
-  { minMonths: "6", days: "3" },
-  { minMonths: "12", days: "7" },
-  { minMonths: "24", days: "10" },
-  { minMonths: "36", days: "14" },
-  { minMonths: "60", days: "15" },
-  { minMonths: "120", days: "16" },
-];
-
-const DEFAULT_ANNUAL_FORM: AnnualLeaveForm = {
-  basis: "anniversary",
-  tiers: DEFAULT_ANNUAL_TIERS,
-  afterMonths: "120",
-  perYearDays: "1",
-  maxDays: "30",
-  typeCode: "annual",
-};
-
-function hydrateAnnualLeaveForm(config: RuleConfig): AnnualLeaveForm {
-  const leave = asExtConfig(config).leave;
-  const tiers = leave?.annualLeaveTable;
-  return {
-    basis: leave?.annualLeaveBasis ?? "anniversary",
-    tiers:
-      tiers && tiers.length > 0
-        ? [...tiers]
-            .sort((a, b) => a.minMonths - b.minMonths)
-            .map((t) => ({ minMonths: String(t.minMonths), days: String(t.days) }))
-        : DEFAULT_ANNUAL_TIERS,
-    afterMonths: String(leave?.annualLeaveIncrement?.afterMonths ?? 120),
-    perYearDays: String(leave?.annualLeaveIncrement?.perYearDays ?? 1),
-    maxDays: String(leave?.annualLeaveIncrement?.maxDays ?? 30),
-    typeCode: leave?.annualLeaveTypeCode ?? "annual",
-  };
-}
-
-/** config.allowance.mealTaxFreeMonthly → 表單字串；沒設定回空白（＝預設 3,000）。 */
-function mealTaxFreeOf(config: unknown): string {
-  const v = (config as { allowance?: { mealTaxFreeMonthly?: unknown } } | null)?.allowance?.mealTaxFreeMonthly;
-  return typeof v === "number" && Number.isFinite(v) ? String(v) : "";
-}
-
-/** config.pension.employerRate（比例）→ 表單「%」字串；沒設定回空白（＝預設 6%）。 */
-function employerRatePctOf(config: unknown): string {
-  const rate = (config as { pension?: { employerRate?: unknown } } | null)?.pension?.employerRate;
-  return typeof rate === "number" && Number.isFinite(rate) ? String(Math.round(rate * 10000) / 100) : "";
-}
-
-function buildTieredRule(
-  when: OvertimeWhen,
-  tiers: [TierFormRow, TierFormRow, TierFormRow],
-  existing: OvertimeRule | undefined,
-): OvertimeRule {
-  const t1 = { uptoHours: Number(tiers[0].uptoHours) || 2, multiplier: Number(tiers[0].multiplier) || 1 };
-  const t2 = { uptoHours: Number(tiers[1].uptoHours) || 8, multiplier: Number(tiers[1].multiplier) || 1 };
-  const t3 = { multiplier: Number(tiers[2].multiplier) || 1 };
-  return {
-    when,
-    // 沒有 tiers 時的後備單一倍率；有 tiers 時引擎忽略，取第一段當代表值。
-    multiplier: t1.multiplier,
-    tiers: [t1, t2, t3],
-    compTime: existing?.compTime,
-  };
-}
-
-function buildFixedHolidayRule(existing: OvertimeRule | undefined, minChargeHoursInput: string): OvertimeRule {
-  const parsed = Number(minChargeHoursInput);
-  const minChargeHours =
-    minChargeHoursInput.trim() !== "" && Number.isFinite(parsed) ? parsed : existing?.minChargeHours;
-  return {
-    when: "fixed_holiday",
-    multiplier: existing?.multiplier ?? 1,
-    compTime: existing?.compTime,
-    tiers: existing?.tiers,
-    minChargeHours,
-  };
 }
 
 function TierEditor({
@@ -364,10 +96,9 @@ function TierEditor({
 }: {
   title: string;
   hint: string;
-  tiers: [TierFormRow, TierFormRow, TierFormRow];
-  onChange: (index: 0 | 1 | 2, field: "uptoHours" | "multiplier", value: string) => void;
+  tiers: TierFormRow[];
+  onChange: (index: number, field: "uptoHours" | "multiplier", value: string) => void;
 }) {
-  const rowLabels = ["第 1 段（≤2h）", "第 2 段（≤8h）", "第 3 段（其後）"];
   return (
     <div>
       <p className="mb-2 text-sm font-medium text-gray-700">{title}</p>
@@ -381,29 +112,28 @@ function TierEditor({
             </tr>
           </thead>
           <tbody>
-            {([0, 1, 2] as const).map((i) => (
+            {tiers.map((row, i) => (
               <tr key={i} className="border-t border-gray-50">
-                <td className="py-1.5 pl-3 text-xs text-gray-500">{rowLabels[i]}</td>
+                <td className="py-1.5 pl-3 text-xs text-gray-500">第 {i + 1} 段</td>
                 <td className="py-1.5">
-                  {i === 2 ? (
-                    <span className="text-xs text-gray-400">無上限</span>
-                  ) : (
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={tiers[i].uptoHours}
-                      onChange={(e) => onChange(i, "uptoHours", e.target.value)}
-                      className="w-20 rounded-md border border-gray-300 px-2 py-1 text-sm"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="無上限"
+                    aria-label={`${title} 第 ${i + 1} 段上限`}
+                    value={row.uptoHours}
+                    onChange={(e) => onChange(i, "uptoHours", e.target.value)}
+                    className="w-24 rounded-md border border-gray-300 px-2 py-1 text-sm"
+                  />
                 </td>
                 <td className="py-1.5 pr-3">
                   <input
                     type="number"
                     min={0}
                     step="any"
-                    value={tiers[i].multiplier}
+                    aria-label={`${title} 第 ${i + 1} 段倍率`}
+                    value={row.multiplier}
                     onChange={(e) => onChange(i, "multiplier", e.target.value)}
                     className="w-24 rounded-md border border-gray-300 px-2 py-1 text-sm"
                   />
@@ -413,7 +143,7 @@ function TierEditor({
           </tbody>
         </table>
       </div>
-      <p className="mt-1 text-xs text-gray-400">{hint}</p>
+      <p className="mt-1 text-xs text-gray-400">{hint}。最後一段的上限留空＝沒有上限；整列留空＝沒有這一段</p>
     </div>
   );
 }
@@ -443,11 +173,19 @@ function localTodayKey(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** 存檔成功後的提示文案；effectiveFrom 來自 saveRuleConfig 的回傳值。 */
+/** 選的生效時間 → 實際日期（nextMonth 與後端預設相同：下個月 1 日）。 */
+function effectiveDateOf(mode: EffectiveMode, date: string): string {
+  if (mode === "custom") return date;
+  if (mode === "now") return localTodayKey();
+  const [y, m] = localTodayKey().split("-").map(Number);
+  return m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`;
+}
+
+/** 存檔成功後的提示文案。選版以月為單位：生效日在本月，整個月就採用這一版。 */
 function describeSaveResult(version: number, effectiveFrom: string): string {
-  return effectiveFrom <= localTodayKey()
+  return effectiveFrom.slice(0, 7) <= localTodayKey().slice(0, 7)
     ? `已儲存第 ${version} 版，已立即生效`
-    : `已儲存第 ${version} 版，將於 ${effectiveFrom} 生效`;
+    : `已儲存第 ${version} 版，將於 ${effectiveFrom} 生效；在那之前照目前的版本，畫面顯示的也是目前生效的內容`;
 }
 
 function EffectiveDateFields({
@@ -498,35 +236,27 @@ function EffectiveDateFields({
   );
 }
 
-/** 給付日期表單 → payroll.payDay（1–31 才收；兩個都沒有＝undefined，不寫鍵）。 */
-function payDayOf(hourly: string, monthly: string): { hourly?: number; monthly?: number } | undefined {
-  const day = (t: string) => {
-    const n = Number(t.trim());
-    return t.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 31 ? n : undefined;
-  };
-  const out: { hourly?: number; monthly?: number } = {};
-  const h = day(hourly);
-  const m = day(monthly);
-  if (h != null) out.hourly = h;
-  if (m != null) out.monthly = m;
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
 export default function ModuleSettingsPage() {
   const [panel, setPanel] = useState<Panel>("attendance");
   const [ruleConfig, setRuleConfig] = useState<RuleConfigResponse | null>(null);
-  const [otForm, setOtForm] = useState<OvertimeParamsForm>(DEFAULT_OT_FORM);
-  const [features, setFeatures] = useState<TenantFeatures>({});
-  const [myDataRequiresApproval, setMyDataRequiresApproval] = useState(true);
-  const [editableFields, setEditableFields] = useState("basic,contact,bank,education,certification,workHistory");
-  const [attachmentLimitKb, setAttachmentLimitKb] = useState(String(DEFAULT_ATTACHMENT_LIMIT_KB));
-  const [activeYear, setActiveYear] = useState(String(new Date().getFullYear()));
-  const [yearStatus, setYearStatus] = useState<YearStatus>("published");
-  const [workCalendar, setWorkCalendar] = useState("台灣行事曆");
-  const [attendanceCutoffDay, setAttendanceCutoffDay] = useState("25");
-  const [allowEmployeeDispute, setAllowEmployeeDispute] = useState(true);
-  const [enableAutoSettlement, setEnableAutoSettlement] = useState(false);
+  // 每張規則卡記「目前填的」與「載入時的」，存檔只寫兩者不同的欄位（見 lib/rule-config-form）。
+  const [ot, setOt] = useState<FormCard<OvertimeParamsForm> | null>(null);
+  const [pension, setPension] = useState<FormCard<PensionForm> | null>(null);
+  const [annual, setAnnual] = useState<FormCard<AnnualLeaveForm> | null>(null);
+  const otForm = ot?.form ?? null;
+  const pensionForm = pension?.form ?? null;
+  const annualForm = annual?.form ?? null;
+  /** 表單目前載入的是哪一個已排定的版本；null＝目前生效的內容。 */
+  const [viewing, setViewing] = useState<RuleConfigVersionFull | null>(null);
+  // 表單參數：stored＝目前存的值（null＝還沒載入）、formEdits＝這次改過的欄位。
+  const [storedFormParams, setStoredFormParams] = useState<FormParametersValue | null>(null);
+  const [formParamsError, setFormParamsError] = useState<string | null>(null);
+  const [formEdits, setFormEdits] = useState<{ myDataRequiresApproval?: boolean; editableFields?: string[]; attachmentLimitKb?: string }>({});
   const [draft, setDraft] = useState("");
+  /** 上次由系統帶入的 JSON；draft 與它相同＝使用者沒改過，存完其他卡片可以跟著更新。 */
+  const [draftLoaded, setDraftLoaded] = useState("");
+  /** JSON 編輯框裡是哪一版的內容。 */
+  const [draftVersion, setDraftVersion] = useState<{ version: number; effectiveFrom: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [ruleVersions, setRuleVersions] = useState<RuleConfigVersionFull[] | null>(null);
@@ -539,13 +269,8 @@ export default function ModuleSettingsPage() {
   const [jsonEffectiveDate, setJsonEffectiveDate] = useState("");
   const [otEffectiveMode, setOtEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [otEffectiveDate, setOtEffectiveDate] = useState("");
-  // 2026-11-08 雇主勞退提撥率（畫面用「%」，存比例）；空白＝未設定（預設 6%）。
-  const [pensionPct, setPensionPct] = useState("");
-  const [pensionSelfBase, setPensionSelfBase] = useState<"pension_wage" | "labor_insured">("pension_wage");
-  const [mealTaxFree, setMealTaxFree] = useState("");
   const [pensionEffectiveMode, setPensionEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [pensionEffectiveDate, setPensionEffectiveDate] = useState("");
-  const [annualForm, setAnnualForm] = useState<AnnualLeaveForm>(DEFAULT_ANNUAL_FORM);
   const [annualEffectiveMode, setAnnualEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [annualEffectiveDate, setAnnualEffectiveDate] = useState("");
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[] | null>(null);
@@ -558,29 +283,16 @@ export default function ModuleSettingsPage() {
     return base && target ? { base, target } : null;
   }, [ruleVersions, diffBase, diffTarget]);
 
-  const parsedEditableFields = useMemo(
-    () =>
-      new Set(
-        editableFields
-          .split(",")
-          .map((field) => field.trim())
-          .filter(Boolean),
-      ),
-    [editableFields],
-  );
+  const requiresApproval = formEdits.myDataRequiresApproval ?? storedFormParams?.myDataRequiresApproval ?? false;
+  const editableFields = formEdits.editableFields ?? storedFormParams?.editableFields;
+  const scheduled = ruleVersions ? scheduledVersions(ruleVersions, localTodayKey()) : [];
 
   useEffect(() => {
     getRuleConfig()
       .then((res) => {
         setRuleConfig(res);
-        setDraft(JSON.stringify(withoutStatutoryRules(res.config), null, 2));
-        setOtForm(hydrateOvertimeForm(res.config));
-        setPensionPct(employerRatePctOf(res.config));
-        setPensionSelfBase(
-          (res.config as { pension?: { selfContribBase?: unknown } } | null)?.pension?.selfContribBase === "labor_insured" ? "labor_insured" : "pension_wage",
-        );
-        setMealTaxFree(mealTaxFreeOf(res.config));
-        setAnnualForm(hydrateAnnualLeaveForm(res.config));
+        loadDraft(res.config, res);
+        loadForms(res.config);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "載入模組設定失敗"));
     // 特休卡的「對應假別」下拉；拿不到就退回純文字輸入（見該卡）。
@@ -588,33 +300,8 @@ export default function ModuleSettingsPage() {
       .then((res) => setLeaveTypes(res.leaveTypes))
       .catch(() => setLeaveTypes([]));
     getBranding()
-      .then((res) => {
-        const nextFeatures = res.features ?? {};
-        const formParameters = (nextFeatures.formParameters as {
-          myDataRequiresApproval?: boolean;
-          editableFields?: string[];
-          attachmentLimitKb?: number;
-        } | undefined) ?? {};
-        const attendanceModule = (nextFeatures.attendanceModule as {
-          activeYear?: string;
-          yearStatus?: YearStatus;
-          workCalendar?: string;
-          attendanceCutoffDay?: number;
-          allowEmployeeDispute?: boolean;
-          enableAutoSettlement?: boolean;
-        } | undefined) ?? {};
-        setFeatures(nextFeatures);
-        setMyDataRequiresApproval(formParameters.myDataRequiresApproval ?? true);
-        setEditableFields((formParameters.editableFields ?? ["basic", "contact", "bank", "education", "certification", "workHistory"]).join(","));
-        setAttachmentLimitKb(String(formParameters.attachmentLimitKb ?? DEFAULT_ATTACHMENT_LIMIT_KB));
-        setActiveYear(attendanceModule.activeYear ?? String(new Date().getFullYear()));
-        setYearStatus(attendanceModule.yearStatus ?? "published");
-        setWorkCalendar(attendanceModule.workCalendar ?? "台灣行事曆");
-        setAttendanceCutoffDay(String(attendanceModule.attendanceCutoffDay ?? 25));
-        setAllowEmployeeDispute(attendanceModule.allowEmployeeDispute ?? true);
-        setEnableAutoSettlement(attendanceModule.enableAutoSettlement ?? false);
-      })
-      .catch(() => null);
+      .then((res) => setStoredFormParams(formParametersOf(res.features)))
+      .catch((err) => setFormParamsError(err instanceof Error ? err.message : "載入表單參數失敗"));
   }, []);
 
   /**
@@ -640,23 +327,74 @@ export default function ModuleSettingsPage() {
     void reloadRuleVersions();
   }, []);
 
-  /**
-   * 重新載入「現在實際生效」的規則狀態。存檔成功後改呼叫這個，不要用剛存的 config
-   * 手動兜一個 RuleConfigResponse——這次存檔若選的是未來生效（下個月或指定日期），
-   * 存檔當下真正生效的其實還是舊版本，直接把新版本標成「目前生效」會誤導畫面。
-   *
-   * （審查修正）刻意只更新 ruleConfig，不要跟著 setDraft／setOtForm：這兩個是
-   * 編輯器目前的內容，本來就等於「剛剛送出的那筆」。若存的是未來生效版，這裡拿
-   * 回來的 res.config 是還沒換版的舊內容，setDraft/setOtForm 進去等於把使用者
-   * 剛存的改動從畫面上悄悄復原——下次他再存一次，就會把這次的調整蓋掉重存成
-   * 舊值（相當於靜默遺失這次的修改）。
-   */
-  async function reloadRuleConfig() {
-    const res = await getRuleConfig();
-    setRuleConfig(res);
-    return res;
+  function loadForms(config: RuleConfig) {
+    setOt(loadCard(hydrateOvertimeForm(config)));
+    setPension(loadCard(hydratePensionForm(config)));
+    setAnnual(loadCard(hydrateAnnualLeaveForm(config)));
   }
 
+  /** 把整頁表單換成另一版的內容（null＝目前生效）；沒存的修改會丟掉，先問。 */
+  function viewVersionForms(v: RuleConfigVersionFull | null) {
+    const config = v ? v.config : ruleConfig?.config;
+    if (!config) return;
+    const dirty = [ot, pension, annual].some((c) => c && editedKeys<object>(c).length > 0);
+    if (dirty && !window.confirm("畫面上有還沒儲存的修改，換成另一版的內容會不見。要繼續嗎？")) return;
+    setError(null);
+    setMessage(null);
+    loadForms(config);
+    setViewing(v);
+    // 改已排定的版本，生效日跟著帶成那一版的日期。
+    if (v?.effectiveFrom) {
+      for (const [setMode, setDate] of [[setOtEffectiveMode, setOtEffectiveDate], [setPensionEffectiveMode, setPensionEffectiveDate], [setAnnualEffectiveMode, setAnnualEffectiveDate]] as const) {
+        setMode("custom");
+        setDate(v.effectiveFrom);
+      }
+    }
+  }
+
+  /**
+   * 存檔後：表單換回「現在實際生效」的內容，剛送出的修改不再算「改過」——下個月才生效的修改不會在下一次存檔時跟著立即生效。
+   * 不會弄丟剛存的修改：之後存檔都以要生效那個月的版本為底。其他卡片還沒存的修改保留。
+   */
+  async function reloadAfterSave(submitted: { ot?: OvertimeParamsForm; pension?: PensionForm; annual?: AnnualLeaveForm }) {
+    void reloadRuleVersions(); // 版本歷史非關鍵路徑，不 await。
+    let config: RuleConfig;
+    try {
+      const res = await getRuleConfig();
+      setRuleConfig(res);
+      config = res.config;
+    } catch {
+      // 讀不到實際生效的內容：不讓舊畫面繼續被編輯。
+      setOt(null);
+      setPension(null);
+      setAnnual(null);
+      setRuleConfig(null);
+      setError("已經儲存成功，但重新載入失敗。請重新整理頁面再繼續修改");
+      return;
+    }
+    setViewing(null);
+    setOt((prev) => prev && refreshCard(prev, hydrateOvertimeForm(config), submitted.ot));
+    setPension((prev) => prev && refreshCard(prev, hydratePensionForm(config), submitted.pension));
+    setAnnual((prev) => prev && refreshCard(prev, hydrateAnnualLeaveForm(config), submitted.annual));
+  }
+
+  /** 以要生效的月份找底稿；用比「該月實際採用版本」更早的日期存不會生效 → 擋下。 */
+  function baseVersionFor(versions: RuleConfigVersionFull[], date: string): RuleConfigVersionFull & { config: RuleConfig } {
+    const base = ruleVersionInForce(versions, date);
+    if (!base?.config) throw new Error("讀不到目前的規則，沒有儲存。請重新整理後再試");
+    if (base.effectiveFrom && base.effectiveFrom > date) {
+      throw new Error(`沒有儲存：${date.slice(0, 7)} 採用的是第 ${base.version} 版（生效日 ${base.effectiveFrom}），用更早的日期存不會有作用。請選「指定日期」${base.effectiveFrom}`);
+    }
+    return { ...base, config: base.config };
+  }
+
+  function savedMessage(versions: RuleConfigVersionFull[], res: { version: number; effectiveFrom: string }): string {
+    const later = scheduledVersions(versions, res.effectiveFrom)[0];
+    const note = later ? `。注意：第 ${later.version} 版已排定 ${later.effectiveFrom} 生效，那一版不含這次的修改，需要的話請再以該日期存一次` : "";
+    return describeSaveResult(res.version, res.effectiveFrom) + note;
+  }
+
+  /** 原始 JSON 是整份取代：要取代的那一版不是編輯框裡這一版時先問。 */
   async function onSave() {
     setError(null);
     setMessage(null);
@@ -665,303 +403,161 @@ export default function ModuleSettingsPage() {
       return;
     }
     try {
-      const parsed = JSON.parse(draft);
+      const parsed = JSON.parse(draft) as RuleConfig;
+      const versions = await getRuleConfigVersionsFull();
+      const base = baseVersionFor(versions, effectiveDateOf(jsonEffectiveMode, jsonEffectiveDate));
+      if (
+        draftVersion &&
+        base.version !== draftVersion.version &&
+        !window.confirm(`要生效的那個月採用的是第 ${base.version} 版，編輯框裡是從第 ${draftVersion.version} 版改的。存檔會整份取代，第 ${base.version} 版另外改過的內容會不見。要繼續嗎？`)
+      ) {
+        return;
+      }
       const res = await saveRuleConfig(parsed, toEffectiveOpts(jsonEffectiveMode, jsonEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions(); // 版本歷史表格同步補上剛存的這一版，不 await（非關鍵路徑）。
+      setMessage(savedMessage(versions, res));
+      loadDraft(parsed, res);
+      await reloadAfterSave({});
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(err instanceof SyntaxError ? "內容不是正確的 JSON 格式，沒有儲存" : err instanceof Error ? err.message : "儲存失敗");
+    }
+  }
+
+  function loadDraft(config: RuleConfig, from: { version: number; effectiveFrom: string | null }) {
+    const text = JSON.stringify(withoutStatutoryRules(config), null, 2);
+    setDraft(text);
+    setDraftLoaded(text);
+    setDraftVersion({ version: from.version, effectiveFrom: from.effectiveFrom });
+  }
+
+  /**
+   * 三張規則卡共用的存檔：後端只收完整的一份規則，所以以「要生效那個月實際採用的版本」為底，
+   * 套上改過的欄位再整份存成新版——不用畫面載入當下的版本，才不會蓋掉已排定、還沒生效的修改。
+   */
+  async function saveRuleCard(
+    mode: EffectiveMode,
+    date: string,
+    apply: (base: RuleConfig) => RuleConfig,
+    submitted: Parameters<typeof reloadAfterSave>[0],
+    failText: string,
+  ) {
+    setError(null);
+    setMessage(null);
+    if (mode === "custom" && !date) {
+      setError("請選擇指定生效日期");
+      return;
+    }
+    try {
+      const versions = await getRuleConfigVersionsFull();
+      const base = baseVersionFor(versions, effectiveDateOf(mode, date)).config;
+      const next = apply(base);
+      if (JSON.stringify(next) === JSON.stringify(base)) {
+        setMessage("沒有要儲存的修改");
+        return;
+      }
+      const res = await saveRuleConfig(next, toEffectiveOpts(mode, date));
+      setMessage(savedMessage(versions, res));
+      // JSON 編輯框沒被改過才跟著更新；改到一半的內容不動。
+      if (draft === draftLoaded) loadDraft(next, res);
+      await reloadAfterSave(submitted);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : failText);
     }
   }
 
   function patchOt(partial: Partial<OvertimeParamsForm>) {
-    setOtForm((prev) => ({ ...prev, ...partial }));
+    setOt((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
   }
 
-  function setTierField(
-    which: "weekdayTiers" | "restDayTiers",
-    index: 0 | 1 | 2,
-    field: "uptoHours" | "multiplier",
-    value: string,
-  ) {
-    setOtForm((prev) => {
-      const tiers: [TierFormRow, TierFormRow, TierFormRow] = [...prev[which]];
-      tiers[index] = { ...tiers[index], [field]: value };
-      return { ...prev, [which]: tiers };
-    });
+  function setTierField(which: "weekdayTiers" | "restDayTiers", index: number, field: "uptoHours" | "multiplier", value: string) {
+    if (!otForm) return;
+    patchOt({ [which]: otForm[which].map((t, i) => (i === index ? { ...t, [field]: value } : t)) });
   }
 
-  function setAlertHour(index: 0 | 1 | 2, value: string) {
-    setOtForm((prev) => {
-      const arr: [string, string, string] = [...prev.monthlyAlertHours];
-      arr[index] = value;
-      return { ...prev, monthlyAlertHours: arr };
-    });
+  function setAlertHour(index: number, value: string) {
+    if (!otForm) return;
+    patchOt({ monthlyAlertHours: otForm.monthlyAlertHours.map((v, i) => (i === index ? value : v)) });
   }
 
-  /**
-   * 把表單覆蓋進目前 config 的 overtime / payroll / leave_deduction，其餘欄位
-   * （attendance_bonus / night / insurance）原樣保留後整包 PUT——後端 parseRuleConfig
-   * 驗證的是完整物件，沒有「只改一個欄位」的 PATCH 語意。
-   */
   async function onSaveOvertimeParams() {
-    if (!ruleConfig) return;
-    setError(null);
-    setMessage(null);
-    if (otEffectiveMode === "custom" && !otEffectiveDate) {
-      setError("請選擇指定生效日期");
-      return;
-    }
-    try {
-      const base = ruleConfig.config;
-      const existingWeekday = base.overtime.rules.find((r) => r.when === "weekday_ot");
-      const existingRest = base.overtime.rules.find((r) => r.when === "rest_day");
-      const existingFixed = base.overtime.rules.find((r) => r.when === "fixed_holiday");
-
-      const weekdayRule = buildTieredRule("weekday_ot", otForm.weekdayTiers, existingWeekday);
-      const restRule = buildTieredRule("rest_day", otForm.restDayTiers, existingRest);
-      const fixedRule = buildFixedHolidayRule(existingFixed, otForm.fixedHolidayMinChargeHours);
-
-      const merged: RuleConfigExt = {
-        ...asExtConfig(base),
-        overtime: {
-          // 這張表單只編平日／休息日／國定假日三條；其他規則（例：例假 regular_leave）原樣保留，不能存一次就被洗掉。
-          rules: [
-            weekdayRule,
-            restRule,
-            fixedRule,
-            ...base.overtime.rules.filter((r) => r.when !== "weekday_ot" && r.when !== "rest_day" && r.when !== "fixed_holiday"),
-          ],
-          rounding: {
-            unitMinutes: Number(otForm.unitMinutes) || 30,
-            mode: otForm.mode,
-            minimumMinutes: Number(otForm.minimumMinutes) || 0,
-          },
-          mealBreak: otForm.mealBreakEnabled
-            ? {
-                // 晚餐扣除模式（2026-10-17 起可在這張卡設定）：auto 自動扣／opt_in 有勾晚餐才扣。
-                mode: otForm.mealMode,
-                afterMinutes: Number(otForm.mealAfterMinutes) || 0,
-                deductMinutes: Number(otForm.mealDeductMinutes) || 0,
-              }
-            : null,
-          dailyCapMinutes: otForm.dailyCapMinutes.trim() === "" ? undefined : Number(otForm.dailyCapMinutes) || undefined,
-          monthlyAlertHours: otForm.monthlyAlertHours
-            .map((v) => Number(v))
-            .filter((v) => Number.isFinite(v) && v > 0),
-          // M1／W9：起算基準、月上限、超額處理。留空的月上限＝不寫這個鍵（引擎預設 40）。
-          basis: otForm.basis,
-          monthlyCapHours:
-            otForm.monthlyCapHours.trim() === "" ? undefined : Number(otForm.monthlyCapHours) || undefined,
-          beyondCap: otForm.beyondCap,
-          regularLeavePay: otForm.regularLeavePay,
-          fixedHolidayPay: otForm.fixedHolidayPay,
-          requirePreApproval: otForm.requirePreApproval,
-          excludeUnapproved: otForm.excludeUnapproved,
-          includeAttendanceBonus: otForm.includeAttendanceBonus,
-        },
-        // 時薪制出勤口徑（2026-12-11）：其餘 attendance 鍵（defaultLunch／flex）原樣保留；關閉＝不寫這個鍵（＝現行算法）。
-        attendance: {
-          ...asExtConfig(base).attendance,
-          hourlyLunchDeductMode: otForm.hourlyLunchFullSpanOnly ? "full_span_only" : undefined,
-          hourlyIgnoreFlexStartCutoff: otForm.hourlyIgnoreFlexStartCutoff ? true : undefined,
-          // 假日出勤休息時間：關＝明寫 null（省略會套預設 2027-01-01 起）。
-          offDayBreak: otForm.offDayBreakEnabled
-            ? {
-                ...(asExtConfig(base).attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK),
-                effectiveFrom: otForm.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom,
-              }
-            : null,
-        },
-        payroll: {
-          ...base.payroll,
-          // 時薪制本俸逐日取整（2026-12-11）：開＝30 分無條件捨去（對齊時薪 Excel）；關＝不寫（照分鐘計）。
-          hourlyDailyRounding: otForm.hourlyDailyRoundingEnabled
-            ? (asExtConfig(base).payroll.hourlyDailyRounding ?? { unitMinutes: 30, mode: "floor" })
-            : undefined,
-          // 套用範圍：預設（時薪制）不寫這個鍵；全部員工＝'all'。
-          excelCalcAppliesTo: otForm.excelCalcAppliesTo === "all" ? "all" : undefined,
-          // 給付日期（2026-12-11）：兩個都空＝不寫（不顯示，現行）。
-          payDay: payDayOf(otForm.payDayHourly, otForm.payDayMonthly),
-          hourlyWageDivisor:
-            otForm.hourlyWageDivisor.trim() === "" ? undefined : Number(otForm.hourlyWageDivisor) || undefined,
-          requireApprovedSheet: otForm.requireApprovedSheet,
-          requireAnomalyAck: otForm.requireAnomalyAck,
-        },
-        leave_deduction: {
-          ...base.leave_deduction,
-          lateEarly: { enabled: otForm.lateEarlyEnabled },
-        },
-      };
-
-      const res = await saveRuleConfig(merged, toEffectiveOpts(otEffectiveMode, otEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions(); // 版本歷史表格同步補上剛存的這一版，不 await（非關鍵路徑）。
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存加班與計薪參數失敗");
-    }
+    if (!ot) return;
+    await saveRuleCard(otEffectiveMode, otEffectiveDate, (base) => applyOvertimeForm(base, ot), { ot: ot.form }, "儲存加班與計薪參數失敗");
   }
 
-  /** 雇主勞退提撥率：只覆蓋 config.pension，其餘規則原樣保留後整包 PUT（後端 schema 再擋 6%–100%）。 */
+  function patchPension(partial: Partial<PensionForm>) {
+    setPension((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
+  }
+
   async function onSavePensionRate() {
-    if (!ruleConfig) return;
-    setError(null);
-    setMessage(null);
-    if (pensionEffectiveMode === "custom" && !pensionEffectiveDate) {
-      setError("請選擇指定生效日期");
-      return;
-    }
-    const parsed = parseEmployerRatePct(pensionPct);
-    if (!parsed.ok) {
-      setError(parsed.error);
-      return;
-    }
-    const meal = parseMealTaxFree(mealTaxFree);
-    if (!meal.ok) {
-      setError(meal.error);
-      return;
-    }
-    try {
-      const pension = {
-        ...(parsed.rate === null ? {} : { employerRate: parsed.rate }),
-        ...(pensionSelfBase === "labor_insured" ? { selfContribBase: "labor_insured" as const } : {}),
-      };
-      const merged: RuleConfigExt = {
-        ...asExtConfig(ruleConfig.config),
-        pension: Object.keys(pension).length > 0 ? pension : undefined,
-        allowance: meal.value === null ? undefined : { mealTaxFreeMonthly: meal.value },
-      };
-      const res = await saveRuleConfig(merged, toEffectiveOpts(pensionEffectiveMode, pensionEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存勞退與伙食費參數失敗");
-    }
+    if (!pension) return;
+    await saveRuleCard(pensionEffectiveMode, pensionEffectiveDate, (base) => applyPensionForm(base, pension), { pension: pension.form }, "儲存勞退與伙食費參數失敗");
   }
 
   function patchAnnual(partial: Partial<AnnualLeaveForm>) {
-    setAnnualForm((prev) => ({ ...prev, ...partial }));
+    setAnnual((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
   }
 
   function setAnnualTier(index: number, field: keyof AnnualTierRow, value: string) {
-    setAnnualForm((prev) => {
-      const tiers = prev.tiers.map((t, i) => (i === index ? { ...t, [field]: value } : t));
-      return { ...prev, tiers };
-    });
+    if (!annualForm) return;
+    patchAnnual({ tiers: annualForm.tiers.map((t, i) => (i === index ? { ...t, [field]: value } : t)) });
   }
 
-  /**
-   * 特休（週年制）W1：把 config.leave 整段覆蓋後存新版。年資表以「日」設定，
-   * 發放時由排程 × payroll.dailyRegularHours 轉小時；曆年制只是把自動發放關掉，
-   * 餘額桶維持 HR 手動維護。
-   */
   async function onSaveAnnualLeave() {
-    if (!ruleConfig) return;
-    setError(null);
-    setMessage(null);
-    if (annualEffectiveMode === "custom" && !annualEffectiveDate) {
-      setError("請選擇指定生效日期");
-      return;
-    }
-    const tiers = annualForm.tiers
-      .map((t) => ({ minMonths: Number(t.minMonths), days: Number(t.days) }))
-      .filter((t) => Number.isFinite(t.minMonths) && t.minMonths >= 0 && Number.isFinite(t.days) && t.days >= 0)
-      .sort((a, b) => a.minMonths - b.minMonths);
-    if (tiers.length === 0) {
-      setError("年資對照表至少要有一列（年資滿幾個月 → 給幾天）");
-      return;
-    }
-    if (!leaveTypes?.some((type) => type.code === annualForm.typeCode)) {
+    if (!annual) return;
+    if (!leaveTypes?.some((type) => type.code === annual.form.typeCode)) {
+      setMessage(null);
       setError("請從清單選擇有效的特休假別");
       return;
     }
-    try {
-      const merged: RuleConfigExt = {
-        ...asExtConfig(ruleConfig.config),
-        leave: {
-          annualLeaveBasis: annualForm.basis,
-          annualLeaveTable: tiers,
-          annualLeaveIncrement: {
-            afterMonths: Number(annualForm.afterMonths) || 0,
-            perYearDays: Number(annualForm.perYearDays) || 0,
-            maxDays: Number(annualForm.maxDays) || 0,
-          },
-          annualLeaveTypeCode: annualForm.typeCode.trim(),
-        },
-      };
-      const res = await saveRuleConfig(merged, toEffectiveOpts(annualEffectiveMode, annualEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存特休設定失敗");
-    }
+    await saveRuleCard(annualEffectiveMode, annualEffectiveDate, (base) => applyAnnualLeaveForm(base, annual), { annual: annual.form }, "儲存特休設定失敗");
+  }
+
+  function toggleEditableField(field: string) {
+    setFormEdits((prev) => ({ ...prev, editableFields: toggleSection(field, requiresApproval, editableFields, EDITABLE_SECTION_OPTIONS.map((f) => f.value)) }));
   }
 
   async function onSaveFormParameters() {
     setError(null);
     setMessage(null);
     try {
-      // 只送自己的鍵：API 對 features 是淺層合併（沒帶的鍵維持原值）。不要把整包 features 送回去——頁面資料可能是舊的，
-      // 帶上去的老闆（approval）、解鎖名單（payroll）會被當成「有人在改」（HR 會被 403，老闆／平台管理員則會被默默改回舊值）。
-      const ownFeatures = {
-        formParameters: {
-          myDataRequiresApproval,
-          editableFields: editableFields
-            .split(",")
-            .map((field) => field.trim())
-            .filter(Boolean),
-          attachmentLimitKb: Number(attachmentLimitKb) || DEFAULT_ATTACHMENT_LIMIT_KB,
-        },
-      };
-      const saved = await saveTenantSettings({ features: ownFeatures });
-      setFeatures(saved.features ?? { ...features, ...ownFeatures });
-      setMessage("表單參數已儲存");
+      // 後端對 formParameters 是整鍵取代：先讀最新的值，再疊上這次改過的欄位；沒設定過、也沒碰的欄位維持「沒設定」。
+      // 只送自己的鍵：不要把整包 features 送回去，否則舊的老闆、解鎖名單會被當成有人在改。
+      const latest = formParametersOf((await getBranding()).features);
+      const formParameters = mergeFormParameters(latest, formEdits);
+      const saved = await saveTenantSettings({ features: { formParameters } });
+      setStoredFormParams(saved.features ? formParametersOf(saved.features) : formParameters);
+      setFormEdits({});
+      setMessage("表單參數已儲存，立即生效");
     } catch (err) {
       setError(err instanceof Error ? err.message : "儲存表單參數失敗");
     }
   }
 
-  async function onSaveAttendanceModule() {
-    setError(null);
-    setMessage(null);
-    try {
-      // 同上：只送自己的鍵。
-      const ownFeatures = {
-        attendanceModule: {
-          activeYear,
-          yearStatus,
-          workCalendar,
-          attendanceCutoffDay: Number(attendanceCutoffDay) || 25,
-          allowEmployeeDispute,
-          enableAutoSettlement,
-        },
-      };
-      const saved = await saveTenantSettings({ features: ownFeatures });
-      setFeatures(saved.features ?? { ...features, ...ownFeatures });
-      setMessage("差勤模組設定已儲存");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存差勤模組設定失敗");
-    }
-  }
-
-  function toggleEditableField(field: string) {
-    const next = new Set(parsedEditableFields);
-    if (next.has(field)) next.delete(field);
-    else next.add(field);
-    setEditableFields(Array.from(next).join(","));
-  }
+  const annualProblem =
+    annual && editedKeys(annual).some((k) => k !== "basis" && k !== "typeCode") ? annualAdvancedError(annual.form) : null;
+  const pensionProblem = pension && editedKeys(pension).some((k) => k !== "selfContribBase") ? pensionAdvancedError(pension.form) : null;
+  const scheduledNote = scheduled.length > 0 && (
+    <div className="mb-4 space-y-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+      <p>
+        {viewing
+          ? `下面顯示的是第 ${viewing.version} 版（${viewing.effectiveFrom} 生效）的內容，還沒生效。`
+          : `已排定${scheduled.map((v) => `第 ${v.version} 版於 ${v.effectiveFrom} 生效`).join("、")}；下面顯示的是目前生效的內容。`}
+      </p>
+      <p className="flex flex-wrap gap-3">
+        {scheduled
+          .filter((v) => v.version !== viewing?.version)
+          .map((v) => (
+            <button key={v.version} type="button" className="underline" onClick={() => viewVersionForms(v)}>
+              載入第 {v.version} 版的內容來改
+            </button>
+          ))}
+        {viewing && (
+          <button type="button" className="underline" onClick={() => viewVersionForms(null)}>
+            回到目前生效的內容
+          </button>
+        )}
+      </p>
+    </div>
+  );
 
   return (
     <>
@@ -979,51 +575,7 @@ export default function ModuleSettingsPage() {
       {panel === "attendance" && (
         <>
           <PunchReminderSettings />
-          <Card>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-gray-900">年度狀態與差勤參數</h2>
-                <p className="mt-1 text-sm text-gray-500">年度狀態、行事曆、截止日與員工異議設定。</p>
-              </div>
-              <span className={`rounded-full px-3 py-1 text-xs font-medium ${YEAR_STATUS_META[yearStatus].cls}`}>
-                {activeYear} {YEAR_STATUS_META[yearStatus].label}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
-                <label className={labelCls}>年度</label>
-                <input className={inputCls} value={activeYear} onChange={(event) => setActiveYear(event.target.value)} placeholder="2026" />
-              </div>
-              <div>
-                <label className={labelCls}>年度狀態</label>
-                <select className={inputCls} value={yearStatus} onChange={(event) => setYearStatus(event.target.value as YearStatus)}>
-                  <option value="draft">草稿</option>
-                  <option value="published">已發佈</option>
-                  <option value="locked">已鎖定</option>
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>預設行事曆</label>
-                <input className={inputCls} value={workCalendar} onChange={(event) => setWorkCalendar(event.target.value)} placeholder="台灣行事曆" />
-              </div>
-              <div>
-                <label className={labelCls}>差勤截止日</label>
-                <input type="number" min={1} max={31} className={inputCls} value={attendanceCutoffDay} onChange={(event) => setAttendanceCutoffDay(event.target.value)} />
-              </div>
-              <label className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
-                <input type="checkbox" checked={allowEmployeeDispute} onChange={(event) => setAllowEmployeeDispute(event.target.checked)} />
-                允許員工出勤異議
-              </label>
-              <label className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
-                <input type="checkbox" checked={enableAutoSettlement} onChange={(event) => setEnableAutoSettlement(event.target.checked)} />
-                啟用自動結算提醒
-              </label>
-            </div>
-            <div className="mt-4">
-              <PrimaryButton onClick={onSaveAttendanceModule}>儲存差勤模組設定</PrimaryButton>
-            </div>
-          </Card>
-
+          {scheduledNote}
           <Card>
             <div className="mb-4">
               <h2 className="text-base font-semibold text-gray-900">加班與計薪參數</h2>
@@ -1032,7 +584,7 @@ export default function ModuleSettingsPage() {
               </p>
             </div>
 
-            {ruleConfig ? (
+            {ruleConfig && otForm ? (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
@@ -1141,19 +693,19 @@ export default function ModuleSettingsPage() {
                       onChange={(e) => patchOt({ dailyCapMinutes: e.target.value })}
                     />
                     <p className="mt-1 text-xs text-gray-400">
-                      Excel：單日加班上限 240 分（4 小時）；引擎只回傳不裁切，供結算頁判異常
+                      留空＝240 分（4 小時）；引擎只回傳不裁切，供結算頁判異常
                     </p>
                   </div>
                   <div>
                     <label className={labelCls}>月加班警示門檻（小時，由小到大）</label>
                     <div className="flex gap-2">
-                      {([0, 1, 2] as const).map((i) => (
+                      {otForm.monthlyAlertHours.map((hours, i) => (
                         <input
                           key={i}
                           type="number"
                           min={0}
                           className={inputCls}
-                          value={otForm.monthlyAlertHours[i]}
+                          value={hours}
                           onChange={(e) => setAlertHour(i, e.target.value)}
                         />
                       ))}
@@ -1188,7 +740,7 @@ export default function ModuleSettingsPage() {
                       value={otForm.monthlyCapHours}
                       onChange={(e) => patchOt({ monthlyCapHours: e.target.value })}
                     />
-                    <p className="mt-1 text-xs text-gray-400">預設 40（法定上限 46）；送加班單超過即標記，月表核准時處理超額</p>
+                    <p className="mt-1 text-xs text-gray-400">留空＝40（法定上限 46）；送加班單超過即標記，月表核准時處理超額</p>
                   </div>
                   <div>
                     <label className={labelCls}>超過上限</label>
@@ -1239,14 +791,14 @@ export default function ModuleSettingsPage() {
 
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <TierEditor
-                    title="加班分段倍率 · 平日延長工時（weekday_ot）"
+                    title="加班分段倍率 · 平日延長工時"
                     hint="Excel：前 2 小時 ×1.334、2–8 小時 ×1.666667、8 小時以上 ×2.666667"
                     tiers={otForm.weekdayTiers}
                     onChange={(i, f, v) => setTierField("weekdayTiers", i, f, v)}
                   />
                   <TierEditor
-                    title="加班分段倍率 · 休息日出勤（rest_day）"
-                    hint="一例一休的「休」（預設週六）。例假（預設週日）出勤另依法定：做 1 給 8＋需補假一日（regular_leave 規則）"
+                    title="加班分段倍率 · 休息日出勤"
+                    hint="一例一休的「休」（預設週六）。例假（預設週日）出勤另依法定：做 1 給 8＋需補假一日"
                     tiers={otForm.restDayTiers}
                     onChange={(i, f, v) => setTierField("restDayTiers", i, f, v)}
                   />
@@ -1262,7 +814,11 @@ export default function ModuleSettingsPage() {
                       value={otForm.fixedHolidayMinChargeHours}
                       onChange={(e) => patchOt({ fixedHolidayMinChargeHours: e.target.value })}
                     />
-                    <p className="mt-1 text-xs text-gray-400">Excel：固定假日出勤 ×1，當日不足 8 小時仍以 8 小時計</p>
+                    <p className="mt-1 text-xs text-gray-400">
+                      {fixedHolidayUsesLegalFloor(ruleConfig.config)
+                        ? "國定假日出勤不足 8 小時以 8 小時計。這是法定下限，填小於 8 不會生效"
+                        : "國定假日出勤不足這個時數，仍以這個時數計；留空＝沒有保底"}
+                    </p>
                   </div>
                   <div>
                     <label className={labelCls}>時薪除數</label>
@@ -1273,7 +829,7 @@ export default function ModuleSettingsPage() {
                       value={otForm.hourlyWageDivisor}
                       onChange={(e) => patchOt({ hourlyWageDivisor: e.target.value })}
                     />
-                    <p className="mt-1 text-xs text-gray-400">Excel：時薪 = 本薪 ÷ 240</p>
+                    <p className="mt-1 text-xs text-gray-400">時薪 = 本薪 ÷ 這個數字；留空＝240</p>
                   </div>
                 </div>
 
@@ -1484,7 +1040,7 @@ export default function ModuleSettingsPage() {
               </p>
             </div>
 
-            {ruleConfig ? (
+            {annualForm ? (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
@@ -1519,6 +1075,10 @@ export default function ModuleSettingsPage() {
                   </div>
                 </div>
 
+                <AdvancedSection
+                  summary={`年資對照表 ${annualForm.tiers.length} 列、逐年加給上限 ${annualForm.maxDays || "—"} 日（一般不用改）`}
+                  error={annualProblem}
+                >
                 <div>
                   <p className="mb-2 text-sm font-medium text-gray-700">年資對照表（以「日」設定）</p>
                   <div className="overflow-x-auto rounded-lg border border-gray-100">
@@ -1623,6 +1183,7 @@ export default function ModuleSettingsPage() {
                     <p className="mt-1 text-xs text-gray-400">勞基法上限 30 日</p>
                   </div>
                 </div>
+                </AdvancedSection>
 
                 <EffectiveDateFields
                   mode={annualEffectiveMode}
@@ -1644,6 +1205,7 @@ export default function ModuleSettingsPage() {
       )}
 
       {panel === "insurance" && <StatutoryInsuranceCard />}
+      {panel === "insurance" && scheduledNote}
 
       {panel === "insurance" && (
         <Card>
@@ -1655,8 +1217,24 @@ export default function ModuleSettingsPage() {
               雇主提撥是公司成本，不從員工實發扣除，列在薪資單「公司負擔」與工資清冊的人事成本。法定不得低於 6%；留白＝6%。
             </p>
           </div>
-          {ruleConfig ? (
+          {pensionForm ? (
             <div className="space-y-4">
+              <div className="max-w-xs">
+                <label className={labelCls}>勞工自提基數</label>
+                <select
+                  className={inputCls}
+                  value={pensionForm.selfContribBase}
+                  onChange={(e) => patchPension({ selfContribBase: e.target.value as "pension_wage" | "labor_insured" })}
+                  data-testid="pension-self-contrib-base"
+                >
+                  <option value="pension_wage">勞退月提繳工資（預設，與雇主提撥同基數）</option>
+                  <option value="labor_insured">勞保投保薪資</option>
+                </select>
+              </div>
+              <AdvancedSection
+                summary={`雇主提撥率 ${pensionForm.employerRatePct || "6"}%、伙食費每月免稅 ${Number(pensionForm.mealTaxFree || 3000).toLocaleString("zh-TW")} 元（一般不用改）`}
+                error={pensionProblem}
+              >
               <div className="max-w-xs">
                 <label className={labelCls}>雇主提撥率（%，6–100）</label>
                 <input
@@ -1666,36 +1244,25 @@ export default function ModuleSettingsPage() {
                   step="any"
                   placeholder="6"
                   className={inputCls}
-                  value={pensionPct}
-                  onChange={(e) => setPensionPct(e.target.value)}
+                  value={pensionForm.employerRatePct}
+                  onChange={(e) => patchPension({ employerRatePct: e.target.value })}
                   data-testid="employer-pension-rate"
                 />
-              </div>
-              <div className="max-w-xs">
-                <label className={labelCls}>勞工自提基數</label>
-                <select
-                  className={inputCls}
-                  value={pensionSelfBase}
-                  onChange={(e) => setPensionSelfBase(e.target.value as "pension_wage" | "labor_insured")}
-                  data-testid="pension-self-contrib-base"
-                >
-                  <option value="pension_wage">勞退月提繳工資（預設，與雇主提撥同基數）</option>
-                  <option value="labor_insured">勞保投保薪資</option>
-                </select>
               </div>
               <div className="max-w-xs">
                 <label className={labelCls}>伙食費每月免稅額（元）</label>
                 <MoneyInput
                   placeholder="3000"
                   className={inputCls}
-                  value={mealTaxFree}
-                  onValueChange={(v) => setMealTaxFree(v)}
+                  value={pensionForm.mealTaxFree}
+                  onValueChange={(v) => patchPension({ mealTaxFree: v })}
                   data-testid="meal-tax-free"
                 />
                 <p className="mt-1 text-xs text-gray-400">
                   固定津貼課稅方式選「伙食費」者，每人每月合計在此金額內免稅、超過部分應稅。留白＝3,000（營利事業所得稅查核準則第 88 條，112 年起）。
                 </p>
               </div>
+              </AdvancedSection>
               <EffectiveDateFields
                 mode={pensionEffectiveMode}
                 date={pensionEffectiveDate}
@@ -1713,25 +1280,16 @@ export default function ModuleSettingsPage() {
         </Card>
       )}
 
-      {panel === "json" && (
-        <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-gray-900">差勤 / 薪資規則（原始 JSON）</h2>
-              <p className="mt-1 text-sm text-gray-500">
-                完整規則 DSL，供進階調整；「差勤參數」分頁的「加班與計薪參數」儲存後會同步更新這裡的內容。
-              </p>
-            </div>
-            {ruleConfig && (
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600">
-                版本 {ruleConfig.version}
-              </span>
-            )}
-          </div>
+      {panel === "advanced" && (
+        <CollapsibleCard
+          title="原始 JSON"
+          hint="完整的規則內容，給工程人員調整用。其他分頁存檔後，這裡的內容會跟著更新（你已經改到一半時不會動）。"
+        >
           {ruleConfig ? (
             <>
               <p className="mb-2 text-xs text-gray-500">
-                目前版本：{ruleConfig.version} {ruleConfig.isDefault ? "（預設值）" : ""}
+                目前生效：第 {ruleConfig.version} 版{ruleConfig.isDefault ? "（預設值）" : ""}
+                {draftVersion ? `；編輯框裡是第 ${draftVersion.version} 版${draftVersion.effectiveFrom ? `（生效日 ${draftVersion.effectiveFrom}）` : ""}的內容` : ""}
               </p>
               <textarea
                 value={draft}
@@ -1754,7 +1312,7 @@ export default function ModuleSettingsPage() {
           ) : (
             <Empty>載入中…</Empty>
           )}
-        </Card>
+        </CollapsibleCard>
       )}
 
       {panel === "versions" && (
@@ -1763,7 +1321,7 @@ export default function ModuleSettingsPage() {
             <div className="mb-4">
               <h2 className="text-base font-semibold text-gray-900">規則版本歷史</h2>
               <p className="mt-1 text-sm text-gray-500">
-                每次儲存規則都會建立一個新版本；「目前生效」比對的是目前載入的版本號（「原始 JSON」分頁顯示），與後端依生效日選版的結果一致。
+                每次儲存規則都會建立一個新版本；「目前生效」比對的是目前載入的版本號，與後端依生效日選版的結果一致。
                 點「檢視內容」可以看到那一版當時存的完整規則。v0（系統預設）是還沒存過任何版本時套用的內建規則，
                 同樣可以檢視、也可以拿來比對（只有 v1 時就跟 v0 比）。
               </p>
@@ -1888,57 +1446,66 @@ export default function ModuleSettingsPage() {
       {panel === "form" && (
         <Card>
           <h2 className="mb-4 text-base font-semibold text-gray-900">表單參數設定</h2>
+          {formParamsError && <ErrorText>{formParamsError}</ErrorText>}
+          {!storedFormParams && !formParamsError && <Empty>載入中…</Empty>}
+          {storedFormParams && (
+          <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <label className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
               <input
                 type="checkbox"
-                checked={myDataRequiresApproval}
-                onChange={(event) => setMyDataRequiresApproval(event.target.checked)}
+                checked={requiresApproval}
+                onChange={(event) => setFormEdits((prev) => ({ ...prev, ...reviewToggleEdits(event.target.checked, editableFields) }))}
               />
-              My Data 修改需送審
+              員工修改個人資料需送審
             </label>
             <div className="sm:col-span-2">
-              <label className={labelCls}>可編輯資料區塊</label>
+              <label className={labelCls}>員工可自行修改的資料</label>
               <div className="flex flex-wrap gap-2">
-                {FIELD_OPTIONS.map((field) => (
-                  <button
-                    key={field.value}
-                    type="button"
-                    onClick={() => toggleEditableField(field.value)}
-                    className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-                      parsedEditableFields.has(field.value)
-                        ? "text-white"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    }`}
-                    style={parsedEditableFields.has(field.value) ? { backgroundColor: "var(--brand)" } : undefined}
-                  >
-                    {field.label}
-                  </button>
-                ))}
+                {EDITABLE_SECTION_OPTIONS.map((field) => {
+                  const on = sectionEditable(field.value, requiresApproval, editableFields);
+                  return (
+                    <button
+                      key={field.value}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={sectionLocked(field.value, requiresApproval)}
+                      onClick={() => toggleEditableField(field.value)}
+                      className={`rounded-full px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                        on ? "text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      }`}
+                      style={on ? { backgroundColor: "var(--brand)" } : undefined}
+                    >
+                      {field.label}
+                    </button>
+                  );
+                })}
               </div>
-              <input
-                className={`${inputCls} mt-2`}
-                value={editableFields}
-                onChange={(event) => setEditableFields(event.target.value)}
-                placeholder="basic,contact,education"
-              />
+              <p className="mt-2 text-xs text-gray-500">
+                {requiresApproval
+                  ? "有亮的區塊，員工送出後要人資核准才會更新；沒亮的不能改。"
+                  : "不需要送審時，員工改基本資料和通訊資料會直接更新；匯款帳號要點亮，員工才能自己改。"}
+              </p>
             </div>
             <div>
               <label className={labelCls}>附件上限 KB</label>
               <input
                 type="number"
                 className={inputCls}
-                value={attachmentLimitKb}
-                onChange={(event) => setAttachmentLimitKb(event.target.value)}
+                value={formEdits.attachmentLimitKb ?? String(storedFormParams.attachmentLimitKb ?? DEFAULT_ATTACHMENT_LIMIT_KB)}
+                onChange={(event) => setFormEdits((prev) => ({ ...prev, attachmentLimitKb: event.target.value }))}
               />
               <p className="mt-1 text-xs text-gray-400">
-                假單附件的大小上限；預設 {DEFAULT_ATTACHMENT_LIMIT_KB} KB（3 MB，與伺服器預設相同）。
+                假單附件的大小上限；預設 {DEFAULT_ATTACHMENT_LIMIT_KB} KB（3 MB）。
               </p>
             </div>
           </div>
           <div className="mt-4">
             <PrimaryButton onClick={onSaveFormParameters}>儲存表單參數</PrimaryButton>
+            <p className="mt-2 text-xs text-gray-500">存檔後立即生效。</p>
           </div>
+          </>
+          )}
         </Card>
       )}
     </>

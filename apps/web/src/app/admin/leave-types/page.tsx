@@ -23,6 +23,7 @@ import {
   type Employee,
 } from "@/lib/admin-api";
 import { getMeCached } from "@/lib/ess-state";
+import { PAY_OPTIONS, payChoiceOf, payFieldsOf, payLabel, type PayChoice, type PayOption } from "@/lib/leave-pay-option";
 import { statutoryKindMissingWarning } from "@/lib/leave-balance-cap";
 import {
   bossSettingNote,
@@ -84,7 +85,6 @@ function normalizeMode(mode: string | null | undefined): ApprovalFlowMode {
   return mode === "list" || mode === "manager_hr" ? mode : "manager";
 }
 
-/** 扣薪比例顯示用：deduct_rate 為 null 時依 paid 推算（有薪 0、無薪 1），與 DB 欄位註解一致。 */
 /** 法定假別種類：指定後給薪與額度照該種類的法規；不指定時系統只認內建代碼與精確名稱。 */
 type StatutoryKindValue = "" | StatutoryLeaveKind;
 const STATUTORY_KIND_OPTIONS: { value: StatutoryKindValue; label: string }[] = [
@@ -100,13 +100,37 @@ const saveErrorText = (err: unknown, fallback: string): string => {
 
 const kindOfType = (lt: LeaveType): StatutoryLeaveKind | null => statutoryLeaveKindOf({ ...lt, statutory_kind: lt.statutoryKind });
 
-function effectiveDeductRate(lt: Pick<LeaveType, "deduct_rate" | "paid">): number {
-  if (lt.deduct_rate !== null && lt.deduct_rate !== undefined && lt.deduct_rate !== "") {
-    const n = Number(lt.deduct_rate);
-    if (Number.isFinite(n)) return n;
-  }
-  return lt.paid ? 0 : 1;
+/** 給薪選單；選「自訂比例」才出現百分比欄位。 */
+function PayFields({ value, onChange, compact = false }: { value: PayChoice; onChange: (v: PayChoice) => void; compact?: boolean }) {
+  const cls = compact ? "rounded-md border border-gray-300 px-2 py-1 text-sm" : inputCls;
+  return (
+    <span className="flex items-center gap-2">
+      <select aria-label="給薪" className={cls} value={value.option} onChange={(e) => onChange({ ...value, option: e.target.value as PayOption })}>
+        {PAY_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+      {value.option === "custom" && (
+        <span className="flex shrink-0 items-center gap-1 text-sm text-gray-700">
+          扣薪
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            aria-label="扣薪百分比"
+            value={value.deductPct}
+            onChange={(e) => onChange({ ...value, deductPct: e.target.value })}
+            className="w-20 rounded-md border border-gray-300 px-2 py-1 text-sm"
+          />
+          %
+        </span>
+      )}
+    </span>
+  );
 }
+
+const FULL_PAY: PayChoice = { option: "full", deductPct: "" };
 
 export default function LeaveTypesPage() {
   const [types, setTypes] = useState<LeaveType[]>([]);
@@ -117,9 +141,7 @@ export default function LeaveTypesPage() {
 
   // create leave type
   const [name, setName] = useState("");
-  const [paid, setPaid] = useState(true);
-  const [special, setSpecial] = useState(false);
-  const [deductRate, setDeductRate] = useState("");
+  const [pay, setPay] = useState<PayChoice>(FULL_PAY);
   const [requiresAttachment, setRequiresAttachment] = useState(false);
   const [statutoryKind, setStatutoryKind] = useState<StatutoryKindValue>("");
   const [submitting, setSubmitting] = useState(false);
@@ -128,9 +150,7 @@ export default function LeaveTypesPage() {
   // edit leave type
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [editPaid, setEditPaid] = useState(true);
-  const [editSpecial, setEditSpecial] = useState(false);
-  const [editDeductRate, setEditDeductRate] = useState("");
+  const [editPay, setEditPay] = useState<PayChoice>(FULL_PAY);
   const [editRequiresAttachment, setEditRequiresAttachment] = useState(false);
   const [editStatutoryKind, setEditStatutoryKind] = useState<StatutoryKindValue>("");
 
@@ -202,16 +222,12 @@ export default function LeaveTypesPage() {
     try {
       await createLeaveType({
         name: name.trim(),
-        paid,
-        special,
-        deductRate: deductRate.trim() === "" ? null : Number(deductRate),
+        ...payFieldsOf(pay),
         requiresAttachment,
         statutoryKind: toStatutoryKind(statutoryKind),
       });
       setName("");
-      setPaid(true);
-      setSpecial(false);
-      setDeductRate("");
+      setPay(FULL_PAY);
       setRequiresAttachment(false);
       setStatutoryKind("");
       await load();
@@ -222,14 +238,13 @@ export default function LeaveTypesPage() {
     }
   }
 
-  async function saveEdit(id: string) {
+  async function saveEdit(lt: LeaveType) {
     if (!editName.trim()) return;
     try {
-      await updateLeaveType(id, {
+      await updateLeaveType(lt.id, {
         name: editName.trim(),
-        paid: editPaid,
-        special: editSpecial,
-        deductRate: editDeductRate.trim() === "" ? null : Number(editDeductRate),
+        // 給薪沒改就不送；「特殊假別」畫面上沒有，也不送（既有值不動）。
+        ...payFieldsOf(editPay, lt),
         requiresAttachment: editRequiresAttachment,
         statutoryKind: toStatutoryKind(editStatutoryKind),
       });
@@ -339,20 +354,9 @@ export default function LeaveTypesPage() {
               <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="特休" />
             </div>
             <div>
-              <label className={labelCls}>扣薪比例（0～1）</label>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.5}
-                className={inputCls}
-                value={deductRate}
-                onChange={(e) => setDeductRate(e.target.value)}
-                placeholder={paid ? "留空＝0（有薪）" : "留空＝1（無薪）"}
-              />
-              <p className="mt-1 text-xs text-gray-400">
-                留空＝依「支薪」推算：支薪 0、不支薪 1。法定假別可以給得比法定好，不能扣得比法定多（法律規定的最低標準，存檔會擋）。
-              </p>
+              <label className={labelCls}>給薪</label>
+              <PayFields value={pay} onChange={setPay} />
+              <p className="mt-1 text-xs text-gray-400">法定假別可以給得比法定好，不能扣得比法定多（存檔會擋）。</p>
             </div>
             <div>
               <label className={labelCls}>法定假別</label>
@@ -368,14 +372,6 @@ export default function LeaveTypesPage() {
               <p className="mt-1 text-xs text-gray-400">指定後，給薪與可請日數照這種法定假的規定；公司設定比法定好就用公司的</p>
             </div>
             <div className="flex items-end gap-4">
-              <label className="flex items-center gap-2 pb-2 text-sm text-gray-700">
-                <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
-                支薪
-              </label>
-              <label className="flex items-center gap-2 pb-2 text-sm text-gray-700">
-                <input type="checkbox" checked={special} onChange={(e) => setSpecial(e.target.checked)} />
-                特殊假別
-              </label>
               <label className="flex items-center gap-2 pb-2 text-sm text-gray-700">
                 <input
                   type="checkbox"
@@ -412,36 +408,7 @@ export default function LeaveTypesPage() {
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
                       />
-                      <label className="flex shrink-0 items-center gap-1 text-sm text-gray-700">
-                        扣薪
-                        <input
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.5}
-                          value={editDeductRate}
-                          onChange={(e) => setEditDeductRate(e.target.value)}
-                          placeholder={editPaid ? "0" : "1"}
-                          className="w-16 rounded-md border border-gray-300 px-2 py-1 text-sm"
-                          title="扣薪比例（0～1），留空＝依支薪推算；法定假別不能扣得比法定多"
-                        />
-                      </label>
-                      <label className="flex shrink-0 items-center gap-1 text-sm text-gray-700">
-                        <input
-                          type="checkbox"
-                          checked={editPaid}
-                          onChange={(e) => setEditPaid(e.target.checked)}
-                        />
-                        支薪
-                      </label>
-                      <label className="flex shrink-0 items-center gap-1 text-sm text-gray-700">
-                        <input
-                          type="checkbox"
-                          checked={editSpecial}
-                          onChange={(e) => setEditSpecial(e.target.checked)}
-                        />
-                        特殊假別
-                      </label>
+                      <PayFields value={editPay} onChange={setEditPay} compact />
                       <label className="flex shrink-0 items-center gap-1 text-sm text-gray-700">
                         <input
                           type="checkbox"
@@ -466,7 +433,7 @@ export default function LeaveTypesPage() {
                     </div>
                     <div className="flex shrink-0 gap-2">
                       <Button variant="secondary" size="sm" onClick={() => setEditingId(null)}>取消</Button>
-                      <Button size="sm" onClick={() => saveEdit(lt.id)}>儲存</Button>
+                      <Button size="sm" onClick={() => saveEdit(lt)}>儲存</Button>
                     </div>
                   </>
                 ) : (
@@ -474,14 +441,7 @@ export default function LeaveTypesPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-gray-800">{lt.name}</span>
                       <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">{lt.code}</span>
-                      {lt.paid ? (
-                        <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">支薪</span>
-                      ) : (
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500">不支薪</span>
-                      )}
-                      {lt.special && (
-                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-700">特殊假別</span>
-                      )}
+                      <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">{payLabel(lt)}</span>
                       {lt.requiresAttachment && (
                         <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">必附憑證</span>
                       )}
@@ -500,21 +460,13 @@ export default function LeaveTypesPage() {
                           {statutoryKindMissingWarning(lt)}
                         </span>
                       )}
-                      <span
-                        className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700"
-                        title={lt.deduct_rate !== null && lt.deduct_rate !== undefined ? "已明確設定" : "依「支薪」推算"}
-                      >
-                        扣薪 {Math.round(effectiveDeductRate(lt) * 100)}%
-                      </span>
                     </div>
                     <div className="flex shrink-0 gap-3">
                       <button
                         onClick={() => {
                           setEditingId(lt.id);
                           setEditName(lt.name);
-                          setEditPaid(lt.paid);
-                          setEditSpecial(lt.special);
-                          setEditDeductRate(lt.deduct_rate ?? "");
+                          setEditPay(payChoiceOf(lt));
                           setEditRequiresAttachment(lt.requiresAttachment ?? false);
                           setEditStatutoryKind(lt.statutoryKind ?? "");
                         }}

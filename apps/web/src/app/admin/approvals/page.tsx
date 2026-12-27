@@ -81,6 +81,7 @@ import {
   csvFileName,
   csvMatrix,
   csvText,
+  decisionLines,
   employeeLabel,
   hasBatchRow,
   isOwnRequestError,
@@ -768,6 +769,15 @@ function ApprovalsView() {
                             {line}
                           </p>
                         ))}
+                        {decisionLines(row).length > 0 && (
+                          <ul aria-label="簽核意見" className="mt-1 space-y-0.5 border-l-2 border-gray-200 pl-2 text-xs text-gray-600">
+                            {decisionLines(row).map((line, index) => (
+                              <li key={index} className={`break-words${line.startsWith("駁回理由：") ? " text-red-600" : ""}`}>
+                                {line}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                         <StatutoryInfoText row={row} className="mt-1 text-xs" />
                         {row.statutory_info?.eventLabel && (
                           <button type="button" onClick={() => setEventTarget(row)} className="mt-1 text-xs text-blue-700 underline">

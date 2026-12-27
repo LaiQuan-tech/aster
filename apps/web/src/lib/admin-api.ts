@@ -636,6 +636,8 @@ export interface LeaveRequest {
   agent_name: string | null;
   payout: "pay" | "comp_time" | null;
   trip_type: "outing" | "business_trip" | null;
+  /** 出差範圍：local｜domestic_intercity｜overseas；公出與其他種類為 null。 */
+  trip_scope?: string | null;
   location: string | null;
   remark: string | null;
   segments: unknown;
@@ -666,6 +668,9 @@ export interface LeaveRequest {
   attachment_count?: number | null;
   /** 法定假：事件日期、會不會拆成事假、員工確認了沒（請假單才有）。 */
   statutory_info?: import("./statutory-request-info").StatutoryRequestInfo | null;
+  /** 整條簽核鏈，每關含簽核意見；`decision_comment`＝決定那一關的意見（駁回理由）。 */
+  steps?: import("./ess-api").RequestStepRow[] | null;
+  decision_comment?: string | null;
 }
 
 /** HR 補登法定假的事件日期與往生者關係（喪假必填）；不重算已核准的單。 */
@@ -1360,6 +1365,21 @@ export function saveTenantSettings(body: {
     "/api/tenant/settings",
     { method: "PUT", body: JSON.stringify(body) },
   );
+}
+
+/** 打卡宣導「知道了」的紀錄（新到舊）；只有 HR／平台管理員，其他人 403。 */
+export interface PunchNoticeAck {
+  employeeId: string;
+  employeeName: string | null;
+  version: string;
+  title: string;
+  acknowledgedAt: string;
+  /** 按過「不再提示」的時間。 */
+  dismissedAt: string | null;
+}
+
+export function getPunchNoticeAcks() {
+  return apiFetch<{ currentVersion?: string; acks: PunchNoticeAck[] }>("/punch/notice/acks");
 }
 
 /* --------------------------------------------------- payroll (薪資作業) --- */
@@ -2173,6 +2193,11 @@ export interface ExpenseClaim {
   status: string;
   status_reason: string | null;
   settlement_id: string | null;
+  /** 綁定的出差單與預支；`trip`／`advance` 是 API 附的摘要（讀不到＝null，舊 API 缺席）。 */
+  trip_request_id?: string | null;
+  advance_id?: string | null;
+  trip?: import("./advance-view").AdvanceRequestInfo | null;
+  advance?: import("./advance-view").AdvanceLike | null;
 }
 
 export interface ExpenseReview {

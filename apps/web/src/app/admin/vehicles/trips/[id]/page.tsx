@@ -17,6 +17,7 @@ import {
   Pill,
   Select,
   Skeleton,
+  Textarea,
   useToast,
 } from "@/components/admin-ui";
 import { CostList, CostRowsEditor, PhotoGrid, costToDraft, draftsToCosts, type CostDraft } from "@/components/vehicle-ui";
@@ -270,7 +271,7 @@ export default function AdminVehicleTripDetailPage() {
             </Field>
           </div>
           <Field label="備註" htmlFor="fx-note">
-            <Input id="fx-note" value={fix.note} onChange={(e) => setFix({ ...fix, note: e.target.value })} />
+            <Textarea id="fx-note" value={fix.note} maxLength={1100} onChange={(e) => setFix({ ...fix, note: e.target.value })} className="min-h-16" />
           </Field>
           <Field label="更正理由" required htmlFor="fx-reason" hint="會記在稽核紀錄">
             <Input id="fx-reason" value={fix.reason} maxLength={200} onChange={(e) => setFix({ ...fix, reason: e.target.value })} />

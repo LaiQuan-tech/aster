@@ -480,7 +480,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       label: "規則參數",
       href: "/admin/module-settings",
       title: "規則參數",
-      desc: "差勤參數、勞健保費率、規則版本、表單參數與原始 JSON",
+      desc: "加班、特休、勞健保費率、規則版本與表單參數",
     },
     {
       // 2026-12-24 法規更新監測（API requireHrAdmin → hrOnly）。唯讀提醒，不改費率或計薪。

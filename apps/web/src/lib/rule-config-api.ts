@@ -72,6 +72,8 @@ export interface RuleConfigOvertimeExt extends RuleConfigOvertime {
   regularLeavePay?: RegularLeavePay;
   /** 省略 = statutory。 */
   fixedHolidayPay?: FixedHolidayPay;
+  /** 國定假日計價來源：legal（省略）＝法定、rule＝照規則設定。表單沒有這一欄，存檔時原樣保留。 */
+  holidayPricing?: "legal" | "rule";
   /** 2026-11 加班事前核准制：未核准的假日／延長工時出勤列為異常（overtime_unapproved）。省略 = false。 */
   requirePreApproval?: boolean;
   /** 2026-12-24 未核准的加班不計入薪資（有勞動法風險）。省略 = false。 */
@@ -185,6 +187,38 @@ export function normalizeRuleVersions(rows: RuleConfigVersionFull[]): RuleConfig
 export async function getRuleConfigVersionsFull() {
   const rows = await apiFetch<RuleConfigVersionFull[]>("/rule-config/versions?full=1");
   return normalizeRuleVersions(Array.isArray(rows) ? rows : []);
+}
+
+/* ---------------------------------------------------------- 存檔底稿 --- */
+
+/** 有版本號的生效日；沒有（舊資料）＝很久以前，與後端選版相同。 */
+const effectiveOf = (v: Pick<RuleConfigVersionFull, "effectiveFrom">) => v.effectiveFrom ?? "1900-01-01";
+
+/**
+ * `date`（YYYY-MM-DD）所屬月份實際生效的那一版——與後端 services/payroll-inputs pickRuleConfigVersion 同一條規則：
+ * 生效日在該月底以前的取最晚一筆，同日取版本號最大；都沒有、或那一版內容已不合格式 → v0（系統預設）。
+ * 畫面存檔以這一版為底、只改動過的欄位，已排定、還沒生效的其他修改才不會被蓋掉。
+ */
+export function ruleVersionInForce(versions: readonly RuleConfigVersionFull[], date: string): RuleConfigVersionFull | null {
+  const month = date.slice(0, 7);
+  const picked = versions
+    .filter((v) => !isDefaultRuleVersion(v) && effectiveOf(v).slice(0, 7) <= month)
+    .sort((a, b) => effectiveOf(b).localeCompare(effectiveOf(a)) || b.version - a.version)[0];
+  if (picked?.config && picked.configValid) return picked;
+  return versions.find((v) => isDefaultRuleVersion(v) && v.config) ?? null;
+}
+
+/**
+ * `date` 所屬月份之後，每個月會換上的版本（由近到遠；同月只留實際採用的那一筆）。
+ * 選版以月為單位：生效日在本月稍晚的版本，這個月就已經採用，不算「之後」。
+ */
+export function scheduledVersions(versions: readonly RuleConfigVersionFull[], date: string): RuleConfigVersionFull[] {
+  const months = new Set(versions.filter((v) => !isDefaultRuleVersion(v) && v.effectiveFrom).map((v) => v.effectiveFrom!.slice(0, 7)));
+  return [...months]
+    .filter((m) => m > date.slice(0, 7))
+    .sort()
+    .map((m) => ruleVersionInForce(versions, `${m}-01`))
+    .filter((v): v is RuleConfigVersionFull => v !== null && !isDefaultRuleVersion(v));
 }
 
 /* ---------------------------------------------------------- 版本比對 --- */

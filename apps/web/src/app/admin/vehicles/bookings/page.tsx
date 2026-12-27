@@ -162,6 +162,7 @@ function BookingsInner() {
                     <td className="py-2 pr-2 text-xs">
                       {b.purpose}
                       {b.destination && <div className="text-gray-500">{b.destination}</div>}
+                      {b.remark && <div className="whitespace-pre-wrap break-words text-gray-500">備註：{b.remark}</div>}
                       {b.cancelReason && <div className="text-gray-400">取消：{b.cancelReason}</div>}
                     </td>
                     <td className="py-2 pr-2">

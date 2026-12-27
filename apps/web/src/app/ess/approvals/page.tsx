@@ -50,7 +50,7 @@ import { fmtMoney, relativeTime } from "@/lib/ess-format";
 import { describePeriodClosed } from "@/lib/period-closed";
 import { overtimeCapErrorText } from "@/lib/overtime-approval";
 import { leaveBalanceErrorText } from "@/lib/leave-balance-cap";
-import { approvalPeriodText, approvalWhenText, fixPunchTimingLines } from "@/lib/request-forms";
+import { approvalPeriodText, approvalWhenText, fixPunchTimingLines, requestNotes, tripTypeText } from "@/lib/request-forms";
 import { LateReportsSection } from "./_components/LateReportsSection";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
 import { AttachmentToggle } from "@/components/AttachmentToggle";
@@ -616,9 +616,10 @@ export default function ApprovalsPage() {
             const commentOpen = commentOpenId === row.id;
             const attachmentCount = row.attachment_count;
             const attachmentsOpen = expandedAttachmentsId === row.id;
-            const reason = row.reason?.trim();
+            const { reason, remark } = requestNotes(row);
             // 出差／公出、零用金的金額（主管與老闆核准時要看得到錢）：預估花費、預支（有才有）。
             const amounts = requestAmountsOf(row);
+            const tripType = tripTypeText(row);
             const checked = selecting && selectedSet.has(row.id);
             return (
               <li key={row.id} id={highlightDomId(row.id)} className="scroll-mt-20">
@@ -682,6 +683,12 @@ export default function ApprovalsPage() {
                     <dt className="text-gray-400">期間</dt>
                     {/* 期間文字由 lib/request-forms.ts 的 approvalPeriodText 組（可單測）：整天型（出差、在家工作）只有日期，公出保留時刻 */}
                     <dd className="whitespace-pre-line">{approvalPeriodText(row)}</dd>
+                    {tripType && (
+                      <>
+                        <dt className="text-gray-400">類型</dt>
+                        <dd>{tripType}</dd>
+                      </>
+                    )}
                     {row.kind === "fix_punch" && (
                       <>
                         {/* 補卡（2026-12-24）：送出時間與填寫時間分開列，主管一眼看出是不是事後補的 */}
@@ -766,10 +773,10 @@ export default function ApprovalsPage() {
                         <dd>{fmtMoney(amounts.advance)}</dd>
                       </>
                     )}
-                    {row.remark && (
+                    {remark && (
                       <>
                         <dt className="text-gray-400">備註</dt>
-                        <dd className="whitespace-pre-wrap break-words">{row.remark}</dd>
+                        <dd className="whitespace-pre-wrap break-words">{remark}</dd>
                       </>
                     )}
                     {hasCount(attachmentCount) && (

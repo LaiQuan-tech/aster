@@ -39,6 +39,7 @@ import {
   PHOTO_BUCKET,
   PHOTO_COLS,
   TRIP_COLS,
+  mergeReturnNote,
   createTripExpenseClaims,
   loadTripDto,
   serializeTrips,
@@ -924,7 +925,7 @@ vehiclesRouter.post(
         ...(parsed.data.destination !== undefined ? { destination: parsed.data.destination || null } : {}),
         condition_status: parsed.data.conditionStatus,
         condition_note: parsed.data.conditionNote ?? null,
-        note: onBehalf ? [noteText, `（HR 代還）`].filter(Boolean).join(" ") : noteText,
+        note: mergeReturnNote(trip.note, onBehalf ? [noteText, `（HR 代還）`].filter(Boolean).join(" ") : noteText),
         updated_at: now.toISOString(),
       })
       .eq("tenant_id", tenantId)
@@ -1132,7 +1133,8 @@ const patchTripSchema = z.object({
   destination: z.string().trim().max(250).nullable().optional(),
   conditionStatus: z.enum(["ok", "issue"]).optional(),
   conditionNote: z.string().trim().max(500).nullable().optional(),
-  note: z.string().trim().max(500).nullable().optional(),
+  /** 取車＋還車備註各 500 字接在一起，HR 更正時要放得下。 */
+  note: z.string().trim().max(1100).nullable().optional(),
   reason: z.string().trim().min(1).max(250).optional(),
 })
 

@@ -44,6 +44,7 @@ import {
   type AdvanceRowLike,
   type QueueItem,
 } from "@/lib/finance-hub";
+import { claimDetailRows } from "@/lib/expense-claim-detail";
 import { errorMessageOf } from "@/lib/period-closed";
 import { AdvanceSettleSheet, type AdvanceRow } from "@/components/finance/AdvanceSettleSheet";
 
@@ -182,7 +183,11 @@ function ExpenseDetail({ item, sources, onDone }: { item: QueueItem; sources: De
         <Row label="性質">{claim.nature === "allowance" ? "定額補貼（屬薪資所得）" : "實報實銷"}</Row>
         <Row label="金額">{money(Number(claim.amount))} 元</Row>
         <Row label="期別">{claim.period}</Row>
-        {claim.note ? <Row label="說明">{claim.note}</Row> : null}
+        {claimDetailRows(claim).map((row) => (
+          <Row key={row.label} label={row.label}>
+            {row.value}
+          </Row>
+        ))}
       </dl>
       {hints.length > 0 && (
         <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">

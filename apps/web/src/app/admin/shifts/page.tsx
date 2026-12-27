@@ -10,7 +10,7 @@ import {
   deleteShift,
   type Shift,
 } from "@/lib/admin-api";
-import { describeLunch, lunchFitsShift, parseHm } from "@/lib/leave-hours";
+import { describeLunch, isNightHours, lunchFitsShift, parseHm } from "@/lib/leave-hours";
 
 // shifts store start_time/end_time as "HH:MM:SS"; trim to HH:MM for the inputs.
 function hhmm(t: string): string {
@@ -24,7 +24,6 @@ interface Draft {
   breakMinutes: string;
   /** 午休開始 HH:MM；空字串＝不設（依規則推：涵蓋 12:00 的班別用 12:00）。 */
   breakStart: string;
-  isNightShift: boolean;
 }
 
 const EMPTY: Draft = {
@@ -33,7 +32,6 @@ const EMPTY: Draft = {
   endTime: "18:00",
   breakMinutes: "60",
   breakStart: "",
-  isNightShift: false,
 };
 
 /** 表單草稿 → 午休計算用的班別形狀（與請假時數、API 結算同一條規則）。 */
@@ -102,7 +100,6 @@ export default function ShiftsPage() {
         endTime: draft.endTime,
         breakMinutes: draft.breakMinutes ? Number(draft.breakMinutes) : 0,
         breakStart: draft.breakStart || null,
-        isNightShift: draft.isNightShift,
       });
       setDraft(EMPTY);
       await load();
@@ -126,7 +123,6 @@ export default function ShiftsPage() {
         endTime: editDraft.endTime,
         breakMinutes: editDraft.breakMinutes ? Number(editDraft.breakMinutes) : 0,
         breakStart: editDraft.breakStart || null,
-        isNightShift: editDraft.isNightShift,
       });
       setEditingId(null);
       await load();
@@ -150,16 +146,6 @@ export default function ShiftsPage() {
       <div>
         <label className={labelCls}>名稱</label>
         <input className={inputCls} value={d.name} onChange={(e) => set({ ...d, name: e.target.value })} />
-      </div>
-      <div className="flex items-end gap-2">
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={d.isNightShift}
-            onChange={(e) => set({ ...d, isNightShift: e.target.checked })}
-          />
-          夜班
-        </label>
       </div>
       <div>
         <label className={labelCls}>上班時間</label>
@@ -252,8 +238,8 @@ export default function ShiftsPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-gray-800">{s.name}</span>
-                        {s.is_night_shift && (
-                          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
+                        {isNightHours(s.start_time, s.end_time) && (
+                          <span title="上班時間有一段在晚上 10 點到早上 6 點之間（依時段自動顯示）" className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
                             夜班
                           </span>
                         )}
@@ -273,7 +259,6 @@ export default function ShiftsPage() {
                             endTime: hhmm(s.end_time),
                             breakMinutes: String(s.break_minutes),
                             breakStart: s.break_start ? hhmm(s.break_start) : "",
-                            isNightShift: s.is_night_shift,
                           });
                         }}
                         className="text-sm text-gray-600 hover:underline"

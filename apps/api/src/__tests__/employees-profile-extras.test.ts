@@ -740,6 +740,22 @@ describe("PUT /employees/:empId/profile — 匯款四欄", () => {
       expect(storedStaff()!.line_user_id).toBe("Ufake-hr")
     })
 
+    it("姓、名以人資維護為準：舊畫面帶來的忽略、不報錯、已存的不動（開不開審核都一樣）；HR 仍可改", async () => {
+      Object.assign(storedStaff()!, { last_name: "原姓", first_name: "原名" })
+      setForm({ myDataRequiresApproval: false })
+      const old = { lastName: "新姓", firstName: null, phone: "0911111111" }
+      expect((await put(`/employees/${ids.staff}/profile`, "user-staff", old)).status).toBe(200)
+      expect(storedStaff()).toMatchObject({ last_name: "原姓", first_name: "原名", phone: "0911111111" })
+      setForm({ myDataRequiresApproval: true })
+      const pending = await put(`/employees/${ids.staff}/profile`, "user-staff", { ...old, phone: "0922222222" })
+      expect(pending.status, JSON.stringify(pending.body)).toBe(202)
+      expect(pending.body.fields).toEqual(["phone"])
+      expect((await put(`/employees/${ids.staff}/profile`, "user-staff", { lastName: "新姓" })).status).toBe(200)
+      expect(storedStaff()).toMatchObject({ last_name: "原姓", first_name: "原名" })
+      expect((await put(`/employees/${ids.staff}/profile`, "user-hr", { lastName: "人資改" })).status).toBe(200)
+      expect(storedStaff()!.last_name).toBe("人資改")
+    })
+
     it("別人的 profile 仍是 403 forbidden（不因這次改動變成 field_not_editable）", async () => {
       setForm({ myDataRequiresApproval: false, editableFields: ["bank"] })
       const res = await put(`/employees/${ids.other}/profile`, "user-staff", { bankAccount: "1111111111" })

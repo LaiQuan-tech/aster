@@ -281,7 +281,12 @@ describe("4. 打卡後宣導", () => {
     expect((await as("u-emp").get("/punch/notice")).body).toMatchObject({ show: true, body: "新版內容" })
     expect((await as("u-emp").post("/punch/notice/ack").send({ version })).status).toBe(409)
     expect((await as("u-emp").get("/punch/notice/acks")).status).toBe(403)
-    expect((await as("u-hr").get("/punch/notice/acks")).body.acks).toHaveLength(1)
+    const list = (await as("u-hr").get("/punch/notice/acks")).body
+    expect(list.acks).toHaveLength(1)
+    expect(list.acks[0].version).toBe(version)
+    // 改版後 currentVersion 是新的一版，名單上那筆算改版前的
+    expect(list.currentVersion).toBe((await as("u-emp").get("/punch/notice")).body.version)
+    expect(list.currentVersion).not.toBe(version)
   })
   it("後台關閉 → 不顯示；空字串＝預設文字", async () => {
     rows("tenants")[0]!.features = { punchNotice: { enabled: false } }
