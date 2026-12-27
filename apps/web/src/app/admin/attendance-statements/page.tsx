@@ -622,26 +622,22 @@ export default function AttendanceStatementsPage() {
         </aside>
 
         <div className="min-w-0 space-y-4">
-          {employeeId && (
+          {employeeId && rosterCollapsed && (
             <div className="flex flex-wrap items-center gap-2 print:hidden">
-              {rosterCollapsed && (
-                <button type="button" onClick={toggleRosterCollapsed} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
-                  ▸ 員工清單（{visibleRoster.length}）
-                </button>
-              )}
-              <span className="text-sm font-medium text-gray-900">
-                {selectedRow ? `${selectedRow.empNo ? `${selectedRow.empNo} · ` : ""}${selectedRow.name}` : ""}
-              </span>
+              <button type="button" onClick={toggleRosterCollapsed} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+                ▸ 員工清單（{visibleRoster.length}）
+              </button>
             </div>
           )}
           {employeeId ? (
             <>
-              {/* 主畫面：薪資明細表（金額一頁看完；發放／鎖定在月結發薪頁）。 */}
+              {/* 主畫面：薪資明細表＋下方逐日出勤支出統計表同頁（紙本同一張；發放／鎖定在月結發薪頁）。 */}
               <div className="statement-print-area" data-testid="payslip-main">
                 <EmployeeStatementsPanel
                   key={`payslip-${employeeId}`}
                   employeeId={employeeId}
                   kind="payslip"
+                  alsoAttendance
                   live
                   period={period}
                   reloadKey={statementReload}
