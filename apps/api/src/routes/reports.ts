@@ -8,6 +8,7 @@ import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
 import { toCsv, type CsvColumn } from "../lib/csv.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { dayWindowUtc } from "../lib/tz.js"
+import { companyEmployeeIds, readCompanyScope } from "../services/company-scope.js"
 import { loadUnapprovedOvertimeReport } from "../services/unapproved-overtime-report.js"
 
 export const reportsRouter = Router()
@@ -245,6 +246,7 @@ const taxableDeductionsOf = (bd: Record<string, unknown> | null): number => {
  * GET /reports/payroll?period= — per-employee payslip lines for the period plus
  * totals. Numeric columns come back from PostgREST as strings, so they are
  * coerced to numbers for the sums (and the JSON rows expose numbers).
+ * `companyId=`（選填，後台公司切換）：只列這家公司的人；沒帶＝全員。
  *
  * 2026-09-14 補扣項側：工資清冊（勞基法 §23 II）要記到「工資各項目計算方式明細」，
  * 只有應發側不算清冊。扣項與實發從 breakdown（引擎 PayslipResult）取，
@@ -265,6 +267,12 @@ reportsRouter.get(
     const { period } = parsed.data
 
     try {
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
+      const staff = company.scope ? await companyEmployeeIds(tenantId, company.scope.companyId) : null
       const { data: emps, error: empErr } = await supabaseAdmin
         .from("employees")
         .select("id, name")
@@ -286,7 +294,7 @@ reportsRouter.get(
         return
       }
 
-      const rows = ((slips ?? []) as PayslipRow[]).map((s) => ({
+      const rows = ((slips ?? []) as PayslipRow[]).filter((s) => !staff || staff.has(s.employee_id)).map((s) => ({
         employeeId: s.employee_id,
         employeeName: nameById.get(s.employee_id) ?? "",
         base: Number(s.base),

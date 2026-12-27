@@ -697,7 +697,7 @@ export function annualEngineerSignature(engineers: unknown, disciplines: string[
 export async function buildAnnualTable(
   tenantId: string,
   year: number,
-  opts: { sort: "code" | "unreceived_pct"; includeArchived: boolean; settings: P3Settings },
+  opts: { sort: "code" | "unreceived_pct"; includeArchived: boolean; settings: P3Settings; /** 只列這些專案（後台公司切換）；省略＝全部。 */ projectIds?: ReadonlySet<string> },
 ): Promise<AnnualTable> {
   const tz = await getTenantTimezone(tenantId).catch(() => DEFAULT_TIMEZONE)
   let q = supabaseAdmin
@@ -709,7 +709,7 @@ export async function buildAnnualTable(
   if (!opts.includeArchived) q = q.or(VISIBLE_PROJECT_FILTER)
   const { data: projData, error: projErr } = await q
   if (projErr) throw new Error(`buildAnnualTable (projects): ${projErr.message}`)
-  const projects = (projData ?? []) as AnnualProjectRow[]
+  const projects = ((projData ?? []) as AnnualProjectRow[]).filter((p) => !opts.projectIds || opts.projectIds.has(p.id))
   const rows = await buildAnnualRows(tenantId, projects, opts.settings, tz)
   return assembleAnnualTable(year, rows, opts.sort, opts.settings)
 }

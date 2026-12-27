@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Button, Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { fmtCount, type HomePeriod, type Load } from "@/lib/boss-dashboard";
@@ -78,7 +79,6 @@ export function CashflowView({
   const applied = appliedFilters([
     ["收／付", filters.dir === "in" ? "收" : filters.dir === "out" ? "付" : ""],
     ["狀態", CASHFLOW_STATUS_FILTERS.find((s) => s.key === filters.status)?.label],
-    ["公司", filters.companyId ? companyName : ""],
     ["專案", filters.projectId ? projectName : ""],
     ["關鍵字", filters.keyword],
   ]);
@@ -94,7 +94,7 @@ export function CashflowView({
         pageKey="cashflow"
         scope={periodText}
         applied={applied}
-        onClear={() => onFiltersChange(EMPTY_CASHFLOW_FILTERS)}
+        onClear={() => onFiltersChange({ ...EMPTY_CASHFLOW_FILTERS, companyId: filters.companyId })}
         actions={
           <Button variant="secondary" onClick={() => onExport(rows)} disabled={state.loading || rows.length === 0}>
             匯出 CSV
@@ -146,7 +146,7 @@ export function CashflowView({
             <label>
               <span className={labelCls}>公司</span>
               <select className={inputCls} value={filters.companyId} onChange={(e) => set({ companyId: e.target.value })}>
-                <option value="">全部</option>
+                <option value="">全集團</option>
                 {companies.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
@@ -197,8 +197,8 @@ export function CashflowView({
           <p className="mt-1 text-xs leading-5 text-gray-500">
             只加總已收與已匯款；收入未稅、匯出為代扣前金額{sums.hasAffiliate ? "；關係企業往來不計入" : ""}
             {notCounted ? `。清單內另有${notCounted}，不在合計內` : ""}
-            {/* 這個數字是全集團的，套了篩選就不顯示，免得被看成篩選後的未收款。 */}
-            {data.outsideOpen.count > 0 && !hasCashflowFilter(filters) ? (
+            {/* 這個數字只跟著公司走，套了其他篩選就不顯示，免得被看成篩選後的未收款。 */}
+            {data.outsideOpen.count > 0 && !hasCashflowFilter({ ...filters, companyId: "" }) ? (
               <>
                 。另有 {fmtCount(data.outsideOpen.count)} 筆其他期間請款的未收款（{fmtMoney(data.outsideOpen.amount)} 元）不在此期間，
                 <Link href="/admin/disbursements?view=receivables" className="underline">
@@ -207,6 +207,8 @@ export function CashflowView({
               </>
             ) : null}
           </p>
+
+          <CompanyHiddenNote className="mt-1">{data.companies.some((c) => c.id === "unassigned") && filters.companyId !== "unassigned" && "另有未歸屬公司的款項，不在這裡。"}</CompanyHiddenNote>
 
           {undatedReceived.count > 0 ? (
             <p className="mt-1 text-xs leading-5 text-amber-700">

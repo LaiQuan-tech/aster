@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
@@ -12,6 +12,7 @@ import {
   type ReceivablesResponse,
   type ReceivableState,
 } from "@/lib/projects-ext-api";
+import { currentCompanyId, useCompanyScope } from "@/lib/company-scope";
 import { matchesKeyword } from "@/lib/billing-disbursement";
 import { columnHasData } from "@/lib/visible-columns";
 
@@ -40,17 +41,25 @@ export default function ReceivablesView({ q }: { q: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const { companyId } = useCompanyScope();
+  /** 換公司／篩選很快時，慢回來的舊回應不能蓋掉新的。 */
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
+    void companyId; // 換公司就重抓
+    const seq = ++reqSeq.current;
     setLoading(true);
     setError(null);
     try {
-      setData(await getReceivables(status, stateFilter));
+      const res = await getReceivables(status, stateFilter, currentCompanyId());
+      if (seq === reqSeq.current) setData(res);
     } catch (err) {
+      if (seq !== reqSeq.current) return;
+      setData(null);
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
-  }, [status, stateFilter]);
+  }, [status, stateFilter, companyId]);
 
   useEffect(() => {
     void load();

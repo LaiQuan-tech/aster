@@ -46,6 +46,8 @@ import {
   registerRowCells,
   visibleRegisterColumns,
 } from "@/lib/project-register";
+import { belongsToCompany, useCompanyScope } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { getMeCached } from "@/lib/ess-state";
 import { latestOnly } from "@/lib/latest-only";
 import { createAndOpenProject } from "./_components/project-application-form";
@@ -217,7 +219,11 @@ export default function AdminProjectsPage() {
     }
   }
 
-  const shown = statusFilter ? projects.filter((p) => p.status === statusFilter) : projects;
+  const company = useCompanyScope();
+  const ofCompany = projects.filter((p) => belongsToCompany(company, p.companyId));
+  const shown = statusFilter ? ofCompany.filter((p) => p.status === statusFilter) : ofCompany;
+  /** 專案沒填公司、名冊又沒有預設公司：不屬於任何一家，只在全集團看得到。 */
+  const unattributed = company.companies.some((c) => c.isDefault) ? 0 : projects.filter((p) => !p.companyId).length;
   /**
    * 年度下拉的選項：目前列表上出現過的年度 ∪ 今年 ∪ 已選的年度（篩到只剩自己時
    * 才不會把選項弄不見），由新到舊。刻意不另外打 API——年度就是資料裡的維度。
@@ -266,7 +272,7 @@ export default function AdminProjectsPage() {
     setExporting(true);
     setError(null);
     try {
-      await downloadProjectRegisterXlsx({ year: yearFilter ? Number(yearFilter) : null, includeArchived });
+      await downloadProjectRegisterXlsx({ year: yearFilter ? Number(yearFilter) : null, includeArchived, companyId: company.companyId, companyName: company.companyName });
     } catch (err) {
       setError(err instanceof Error ? err.message : "匯出失敗");
     } finally {
@@ -324,6 +330,7 @@ export default function AdminProjectsPage() {
           apiError={error}
           onSubmit={submit}
           onCreateClient={submitNewClient}
+          scopeCompanyId={company.companyId}
           onRefreshClients={async () => setClients((await listClients()).clients)}
         />}
         </div>
@@ -437,6 +444,7 @@ export default function AdminProjectsPage() {
           )}
           </div>
         </div>
+        <CompanyHiddenNote className="mb-3">{!loading && unattributed > 0 && `另有 ${unattributed} 個專案沒有歸屬公司。`}</CompanyHiddenNote>
         {/* 上面的申請單卡只有財務看得到：其他人的錯誤顯示在這裡。 */}
         {!canFinance && error && !listFailed && !loading ? <div className="mb-3"><ErrorText>{error}</ErrorText></div> : null}
         {loading ? (
@@ -444,7 +452,7 @@ export default function AdminProjectsPage() {
         ) : listFailed ? (
           <ErrorText>{loadError}</ErrorText>
         ) : shown.length === 0 ? (
-          <Empty>{projects.length === 0 ? "尚無專案" : "沒有符合條件的專案"}</Empty>
+          <Empty>{projects.length === 0 ? "尚無專案" : ofCompany.length === 0 ? "這家公司目前沒有專案" : "沒有符合條件的專案"}</Empty>
         ) : (
           /* 欄位＝「專案申請單總表」Excel（A:P＋科別）；凍結 A:E 與表頭，同原檔凍結窗格 F5。
              縱向也在這個框裡捲，表頭才黏得住（overflow-x 會讓 sticky top 失效於整頁捲動）。 */

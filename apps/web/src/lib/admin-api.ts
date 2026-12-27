@@ -192,6 +192,8 @@ export function inviteEmployee(body: {
   empNo?: string;
   employmentType?: string;
   hireDate?: string;
+  /** 所屬公司；null＝未指派，省略＝後端預設規則。 */
+  companyId?: string | null;
 }) {
   return apiFetch<{ employeeId: string; userId: string; jobHistory?: JobHistoryOutcome }>("/employees", {
     method: "POST",
@@ -1126,6 +1128,8 @@ export interface PunchRecord {
 }
 
 export function getPunchRecordsAdmin(filters?: {
+  /** 後台公司切換；省略＝全集團。 */
+  companyId?: string;
   employeeId?: string;
   deptId?: string;
   type?: PunchRecord["type"];
@@ -1135,6 +1139,7 @@ export function getPunchRecordsAdmin(filters?: {
 }) {
   const params = new URLSearchParams();
   if (filters?.employeeId) params.set("employeeId", filters.employeeId);
+  if (filters?.companyId) params.set("companyId", filters.companyId);
   if (filters?.deptId) params.set("deptId", filters.deptId);
   if (filters?.type) params.set("type", filters.type);
   if (filters?.source) params.set("source", filters.source);

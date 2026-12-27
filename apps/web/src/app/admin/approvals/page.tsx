@@ -64,6 +64,8 @@ import {
   type LeaveRequest,
   type RequestKind,
 } from "@/lib/admin-api";
+import { companyStaffIds, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { getMeCached, invalidateEssCounts } from "@/lib/ess-state";
 // 標記文案與 ESS「我的申請」共用一份（純字串常數，不牽連 ESS 的資料層）。
 import { BEYOND_CAP_LABEL } from "@/lib/request-forms";
@@ -271,13 +273,25 @@ function ApprovalsView() {
     [lookup, meId, meIsPlatformAdmin],
   );
   const filters = useMemo(() => ({ deptId, keyword }), [deptId, keyword]);
+  // 後台公司切換：只看這家公司員工的單；通知信點進來的那一張一律看得到。換公司就清勾選，不會簽到看不見的單。
+  const { companyId } = useCompanyScope();
+  const staff = useMemo(() => companyStaffIds(employees, companyId), [employees, companyId]);
+  const inStaff = useCallback((row: LeaveRequest) => !staff || staff.has(row.employee_id) || row.id === highlightId, [staff, highlightId]);
+  useOnCompanyChange(() => {
+    setSelectedIds([]);
+    setEmployeeId("");
+  });
   const visible = useMemo(
-    () => applyClientFilters(rowsForView(rows, view, ctx), filters, lookup),
-    [ctx, filters, lookup, rows, view],
+    () => applyClientFilters(rowsForView(rows, view, ctx), filters, lookup).filter(inStaff),
+    [ctx, filters, inStaff, lookup, rows, view],
   );
   const counts = useMemo(
-    () => pendingCounts(applyClientFilters(pendingRows, filters, lookup), ctx),
-    [ctx, filters, lookup, pendingRows],
+    () => pendingCounts(applyClientFilters(pendingRows, filters, lookup).filter(inStaff), ctx),
+    [ctx, filters, inStaff, lookup, pendingRows],
+  );
+  const hiddenByCompany = useMemo(
+    () => (staff ? applyClientFilters(rowsForView(rows, view, ctx), filters, lookup).length - visible.length : 0),
+    [ctx, filters, lookup, rows, staff, view, visible],
   );
   /** 有資料才顯示（2026-12 業主）：整批都沒單位／都沒附件 → 整欄隱藏；附件數由列表 API 批次帶回。 */
   const show = useMemo(
@@ -613,7 +627,7 @@ function ApprovalsView() {
             <Select id="approvals-employee" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
               <option value="">全部人員</option>
               {/* 查歷史：在職者＋申請期間仍在職的離職者（沒填起日＝全列），離職者標「已離職」。 */}
-              {employedInPeriod(employees, from, to, [employeeId]).map((employee) => (
+              {employedInPeriod(staff ? employees.filter((e) => staff.has(e.id)) : employees, from, to, [employeeId]).map((employee) => (
                 <option key={employee.id} value={employee.id}>
                   {employeeLabel(employee)}
                   {employeeStatusNote(employee) ? `（${employeeStatusNote(employee)}）` : ""}
@@ -698,6 +712,7 @@ function ApprovalsView() {
         )}
 
         {error && <InlineError className="mb-3">{error}</InlineError>}
+        <CompanyHiddenNote className="mb-3">{!showSkeleton && hiddenByCompany > 0 && `另有 ${hiddenByCompany} 張是其他公司或未指派公司的人送的，不在這裡。`}</CompanyHiddenNote>
 
         {showSkeleton ? (
           <Skeleton lines={5} />

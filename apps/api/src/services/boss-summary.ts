@@ -3,6 +3,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { isEmployedOn } from "./employment-status.js"
+import { companyEmployeeIds, companyProjectIds, inCompany, type CompanyScope } from "./company-scope.js"
 import { logger } from "../lib/logger.js"
 import { isMissingTableError } from "../lib/schema-compat.js"
 import { addDaysKey, monthRangeKeys } from "../lib/tz.js"
@@ -61,6 +62,8 @@ import { lateReportLockedReason, loadLateReportLocks, type LateReportRow } from 
  *     （與 /dashboard/headcount 同一套欄位：沒填到職日視為一直在職）。
  *   • 未收款：與 GET /projects/receivables（status=open、不篩 state）同一份 buildReceivables＋租戶逾期起算基準——
  *     unreceivedTotal＝未收金額合計、overdueCount＝overdueDays > 0 的期別數（＝應收頁的 summary）。
+ *   • 帶 company（後台公司切換）時：假單、出勤、人事、遲到說明看員工所屬公司，未收款看專案公司，放款看付款公司；
+ *     加班另計草稿與獎金批次的目標頁不分公司 → 維持全集團（前端標示）。
  *   • 本月放款支出：disbursements status=paid、匯款日落在本月的 amount 合計與張數（＝GET /disbursements/summary 的 monthTotal）。
  */
 
@@ -308,15 +311,31 @@ export type BossSummaryCtx = {
   bossEmpId: string | null
   /** 呼叫者的員工 id（小寫；遲到說明待決定排除自己的）；沒帶 → 退回 bossEmpId。 */
   selfEmpId?: string | null
+  /** 只看這家公司；沒帶＝全集團。 */
+  company?: CompanyScope | null
+}
+
+/** 依員工所屬公司篩；全集團 → 原樣。 */
+async function onlyStaff<T>(ctx: BossSummaryCtx, rows: T[], employeeOf: (row: T) => string | null | undefined): Promise<T[]> {
+  if (!ctx.company) return rows
+  const staff = await companyEmployeeIds(ctx.tenantId, ctx.company.companyId)
+  return rows.filter((r) => staff.has(employeeOf(r) ?? ""))
+}
+
+/** 依付款公司篩放款單。 */
+function onlyPaidBy<T extends { paying_company_id?: string | null }>(ctx: BossSummaryCtx, rows: T[]): T[] {
+  if (!ctx.company) return rows
+  const mine = inCompany(ctx.company)
+  return rows.filter((r) => mine(r.paying_company_id))
 }
 
 /** 待簽核申請單總數（所有 kind）。刻意**含**公務車預約（vehicle_booking，2026-11-05）：這是「待簽核」總數，不只假單。 */
 async function loadPendingLeave(ctx: BossSummaryCtx): Promise<number> {
-  const rows = await selectAllPages<{ id: string }>(
+  const rows = await selectAllPages<{ id: string; employee_id: string }>(
     (from, to) =>
       supabaseAdmin
         .from("leave_requests")
-        .select("id")
+        .select("id, employee_id")
         .eq("tenant_id", ctx.tenantId)
         .eq("status", "pending")
         .is("deleted_at", null)
@@ -324,26 +343,26 @@ async function loadPendingLeave(ctx: BossSummaryCtx): Promise<number> {
         .range(from, to),
     "boss-summary (leave_requests)",
   )
-  return rows.length
+  return (await onlyStaff(ctx, rows, (r) => r.employee_id)).length
 }
 
 async function loadPendingDisbursements(ctx: BossSummaryCtx): Promise<{ count: number; amount: number }> {
-  const rows = await selectAllPages<{ id: string; amount: unknown }>(
+  const rows = onlyPaidBy(ctx, await selectAllPages<{ id: string; amount: unknown; paying_company_id?: string | null }>(
     (from, to) =>
       supabaseAdmin
         .from("disbursements")
-        .select("id, amount")
+        .select("id, amount, paying_company_id")
         .eq("tenant_id", ctx.tenantId)
         .eq("status", "pending_approval")
         .order("id", { ascending: true })
         .range(from, to),
     "boss-summary (disbursements)",
-  )
+  ))
   return { count: rows.length, amount: sumMoney(rows.map((r) => r.amount)) }
 }
 
 async function loadSheetFacts(ctx: BossSummaryCtx): Promise<SheetAnomalyFacts> {
-  const sheets = await selectAllPages<SheetLite>(
+  const allSheets = await selectAllPages<SheetLite>(
     (from, to) =>
       supabaseAdmin
         .from("attendance_sheets")
@@ -354,6 +373,7 @@ async function loadSheetFacts(ctx: BossSummaryCtx): Promise<SheetAnomalyFacts> {
         .range(from, to),
     "boss-summary (attendance_sheets)",
   )
+  const sheets = await onlyStaff(ctx, allSheets, (s) => s.employee_id)
   if (sheets.length === 0) return aggregateSheetAnomalies([], [])
   const { from: monthFrom, to: monthTo } = monthRangeKeys(ctx.period)
   const days = await selectAllPages<SheetDayLite>(
@@ -393,7 +413,7 @@ async function loadDraftSettlements(ctx: BossSummaryCtx): Promise<DraftSettlemen
 }
 
 async function loadHeadcount(ctx: BossSummaryCtx): Promise<HeadcountFacts> {
-  const rows = await selectAllPages<EmployeeLite>(
+  const rows = await selectAllPages<EmployeeLite & { id: string }>(
     (from, to) =>
       supabaseAdmin
         .from("employees")
@@ -403,7 +423,7 @@ async function loadHeadcount(ctx: BossSummaryCtx): Promise<HeadcountFacts> {
         .range(from, to),
     "boss-summary (employees)",
   )
-  return headcountSnapshot(rows, ctx.period, ctx.today)
+  return headcountSnapshot(await onlyStaff(ctx, rows, (r) => r.id), ctx.period, ctx.today)
 }
 
 export function overdueBasisOf(features: unknown): OverdueBasis {
@@ -414,7 +434,8 @@ export function overdueBasisOf(features: unknown): OverdueBasis {
 async function loadReceivables(ctx: BossSummaryCtx): Promise<ReceivableFacts> {
   const basis = overdueBasisOf(ctx.features)
   const settings = await loadP3Settings(ctx.tenantId)
-  const rows = await buildReceivables(ctx.tenantId, { projectIds: null, status: "open", today: ctx.today, settings })
+  const projectIds = ctx.company ? await companyProjectIds(ctx.tenantId, ctx.company) : null
+  const rows = await buildReceivables(ctx.tenantId, { projectIds, status: "open", today: ctx.today, settings })
   return summarizeReceivables(
     rows.map((r) => ({
       unreceived: r.unreceived,
@@ -425,11 +446,11 @@ async function loadReceivables(ctx: BossSummaryCtx): Promise<ReceivableFacts> {
 
 async function loadMonthDisbursements(ctx: BossSummaryCtx): Promise<MonthDisbursementFacts> {
   const { from: monthFrom, to: monthTo } = monthRangeKeys(ctx.period)
-  const rows = await selectAllPages<{ id: string; amount: unknown }>(
+  const rows = onlyPaidBy(ctx, await selectAllPages<{ id: string; amount: unknown; paying_company_id?: string | null }>(
     (from, to) =>
       supabaseAdmin
         .from("disbursements")
-        .select("id, amount")
+        .select("id, amount, paying_company_id")
         .eq("tenant_id", ctx.tenantId)
         .eq("status", "paid")
         .gte("paid_on", monthFrom)
@@ -437,7 +458,7 @@ async function loadMonthDisbursements(ctx: BossSummaryCtx): Promise<MonthDisburs
         .order("id", { ascending: true })
         .range(from, to),
     "boss-summary (disbursements paid)",
-  )
+  ))
   return { count: rows.length, amount: sumMoney(rows.map((r) => r.amount)) }
 }
 
@@ -476,7 +497,7 @@ async function loadLateReportsPending(ctx: BossSummaryCtx): Promise<number> {
     if (isMissingTableError(res.error)) return 0 // 表未遷移：同 listLateReports 回 []
     throw new Error(`boss-summary (late_reports): ${res.error.message}`)
   }
-  const rows = res.data
+  const rows = await onlyStaff(ctx, res.data, (r) => r.employee_id)
   const locks = await loadLateReportLocks(ctx.tenantId, rows as unknown as LateReportRow[])
   return countBossDecidableLateReports(
     rows.map((r) => ({
@@ -578,6 +599,8 @@ export async function buildBossSummary(
     selfEmpId?: string | null
     /** 可看集團總覽（路由用 loadGroupOverviewAccess 判斷＝在職 platform_admin）；沒帶＝舊行為（HR／平台管理員）。 */
     groupFinancials?: boolean
+    /** 後台公司切換；沒帶＝全集團。 */
+    company?: CompanyScope | null
   },
   loaders: BossSummaryLoaders = defaultBossSummaryLoaders,
 ): Promise<BossSummary> {
@@ -596,6 +619,7 @@ export async function buildBossSummary(
     features: input.features,
     bossEmpId,
     selfEmpId: input.selfEmpId ? input.selfEmpId.toLowerCase() : null,
+    ...(input.company ? { company: input.company } : {}),
   }
 
   const [leave, disb, sheets, drafts, people, receivables, monthDisb, bonusPending, latePending] = await Promise.all([

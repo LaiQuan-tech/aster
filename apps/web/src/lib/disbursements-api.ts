@@ -380,7 +380,7 @@ export function listManualPaidPayments(params: Omit<DisbursementListParams, "sta
   )
 }
 
-export function getDisbursementSummary(params: { from?: string; to?: string } = {}) {
+export function getDisbursementSummary(params: { from?: string; to?: string; companyId?: string } = {}) {
   return apiFetch<DisbursementSummary>(`/disbursements/summary${buildQuery(params)}`)
 }
 

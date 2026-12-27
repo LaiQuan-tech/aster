@@ -6,6 +6,7 @@ import { isHrRole, resolveSelf } from "../middleware/scope.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, diffDaysKey, isDateKey, todayKey } from "../lib/tz.js"
 import { buildPunchOverview, type PunchOverview } from "../services/punch-overview.js"
+import { readCompanyScope } from "../services/company-scope.js"
 import { punchWeekFilename, punchWeekWorkbookBuffer } from "../lib/xlsx/punch-overview.js"
 
 /**
@@ -14,7 +15,7 @@ import { punchWeekFilename, punchWeekWorkbookBuffer } from "../lib/xlsx/punch-ov
  *   GET /attendance/punch-overview?date=YYYY-MM-DD            當日總覽（省略 date＝今天，租戶時區）
  *   GET /attendance/punch-overview?from=&to=                  週表（最多 31 天）
  *   GET /attendance/punch-overview/export.xlsx?from=&to=      週表下載
- *   共通篩選：deptId、employeeId。
+ *   共通篩選：deptId、employeeId、companyId（後台公司切換；不是本租戶的公司 → 400 invalid_company）。
  *
  * 權限沿用 GET /punch（原打卡紀錄頁的 API）：HR（hr_admin／platform_admin）看全公司、含 IP；
  * 其餘角色只看得到自己（不含 IP）；在本租戶沒有員工身分 → 403。所有查詢以 tenantId 綁定。
@@ -61,6 +62,9 @@ async function resolveOverview(req: Request, res: Response): Promise<Resolved> {
   // 太遠的未來沒有意義（也避免亂查）：最多查到今天後 31 天。
   if (to > addDaysKey(todayKey(tz), MAX_RANGE_DAYS)) return { ok: false, status: 400, body: { error: "range_in_future" } }
 
+  const company = await readCompanyScope(tenantId, req.query.companyId)
+  if (!company.ok) return { ok: false, status: 400, body: { error: "invalid_company" } }
+
   const overview = await buildPunchOverview({
     tenantId,
     from,
@@ -69,6 +73,7 @@ async function resolveOverview(req: Request, res: Response): Promise<Resolved> {
     employeeIds: isHr ? null : [self.id],
     deptId: q.deptId,
     employeeId: q.employeeId,
+    companyId: company.scope?.companyId,
     includeIp: isHr,
   })
   return { ok: true, overview, tz }

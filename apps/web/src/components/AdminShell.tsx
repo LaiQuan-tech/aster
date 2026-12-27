@@ -60,6 +60,8 @@ import { essLogout } from "@/components/EssShell";
 import { getLateReports } from "@/lib/late-reports-api";
 import { countPendingLateReports } from "@/lib/ess-badges";
 import { LATE_REPORTS_CHANGED_EVENT, periodOf } from "@/lib/late-reason";
+import { CompanyScopeBadge, CompanySwitcher } from "@/components/CompanySwitcher";
+import { isCompanyScopedPath, startCompanyScope, useCompanyScope, waitsForCompanyScope } from "@/lib/company-scope";
 
 /** 後台使用說明書（靜態站，aster-admin-guide 專案）。 */
 const ADMIN_GUIDE_URL = "https://aster-admin-guide.vercel.app"
@@ -422,6 +424,13 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const backLabel = resolved.parentPath ? backLabelFor(resolved.parentPath) : null;
   const closeDrawer = () => setDrawerPath(null);
 
+  // 公司切換（左下角）：只是檢視篩選。有套用的頁等名冊驗證完才畫，頁面拿到的公司一定存在。
+  useEffect(() => startCompanyScope(me.id), [me.id]);
+  const companyScope = useCompanyScope();
+  const showCompany = pathAllowed && !resolved.isDetail && isCompanyScopedPath(pathname);
+  const waitCompany = !companyScope.ready && waitsForCompanyScope(pathname);
+  const canManageCompanies = isAdminPathAllowed({ pathname: "/admin/companies", roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
+
   async function onLogout() {
     setLoggingOut(true);
     await essLogout(router);
@@ -468,6 +477,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
           </nav>
           <div className="border-t border-black/[0.06] px-4 py-4">
             {userCard}
+            <CompanySwitcher canManage={canManageCompanies} className="mt-3" />
             <Link
               href="/ess"
               className="mt-3 flex min-h-10 items-center justify-center rounded-xl border text-sm font-medium"
@@ -503,12 +513,15 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               >
                 <MenuIcon />
               </button>
-              <h1
-                className={`min-w-0 flex-1 truncate text-center text-base font-semibold ${isHome ? "" : "text-gray-800"}`}
-                style={isHome ? { color: "var(--brand)" } : undefined}
-              >
-                {isHome ? appName : pageTitle}
-              </h1>
+              <div className="flex min-w-0 flex-1 flex-col items-center">
+                <h1
+                  className={`max-w-full truncate text-center text-base font-semibold ${showCompany ? "leading-5" : ""} ${isHome ? "" : "text-gray-800"}`}
+                  style={isHome ? { color: "var(--brand)" } : undefined}
+                >
+                  {isHome ? appName : pageTitle}
+                </h1>
+                {showCompany && <CompanyScopeBadge className="!py-0 !text-[11px] leading-[18px]" />}
+              </div>
               <Link href="/ess" className="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium" style={BRAND_OUTLINE}>
                 員工端
               </Link>
@@ -550,7 +563,10 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                         <BackLink href={resolved.parentPath} label={backLabel} />
                       </div>
                     )}
-                    <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{pageTitle}</h1>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{pageTitle}</h1>
+                      {showCompany && <CompanyScopeBadge className="!text-sm" />}
+                    </div>
                     {pageDesc && <p className="mt-1 text-[15px] text-gray-500">{pageDesc}</p>}
                     {tabs.length >= 2 && (
                       <div className="mt-4">
@@ -565,7 +581,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     <BackLink href={resolved.parentPath} label={backLabel} />
                   </div>
                 )}
-                <main className="space-y-4 pb-24 md:space-y-6">{children}</main>
+                <main className="space-y-4 pb-24 md:space-y-6">{waitCompany ? <p className="text-sm text-gray-500">載入中…</p> : children}</main>
               </>
             )}
           </div>
@@ -605,6 +621,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
           </nav>
           <div className="mt-4 border-t border-gray-100 pt-4">
             <div className="min-w-0">{userCard}</div>
+            <CompanySwitcher inline canManage={canManageCompanies} onNavigate={closeDrawer} className="mt-4" />
             <Link
               href="/ess"
               onClick={closeDrawer}

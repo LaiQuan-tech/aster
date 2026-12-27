@@ -52,6 +52,8 @@ import {
 } from "@/lib/people-extras-api";
 import { isBulkInviteResult } from "@/lib/import-view";
 import { listCompanies, type Company } from "@/lib/projects-ext-api";
+import { setCompanyScope, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { companyOptions } from "@/lib/company-options";
 import {
   UNASSIGNED_FILTER,
@@ -343,7 +345,22 @@ export default function EmployeesPage() {
   const [shifts, setShifts] = useState<Shift[]>([]);
   // 員工所屬公司（2026-10-25）：編輯下拉、列表篩選、多選批次指派。
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [companyFilter, setCompanyFilter] = useState("");
+  // 公司篩選跟左下角的公司切換是同一個；「未指派」不是公司，只在看全集團時當頁內篩選。
+  const { companyId: scopeCompanyId } = useCompanyScope();
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const companyFilter = scopeCompanyId ?? (unassignedOnly ? UNASSIGNED_FILTER : "");
+  function setCompanyFilter(next: string) {
+    setUnassignedOnly(next === UNASSIGNED_FILTER);
+    setSelectedIds(new Set());
+    setCompanyScope(next && next !== UNASSIGNED_FILTER ? next : null);
+  }
+  // 從左下角切換時也一樣：清掉勾選，不會動到看不見的人。
+  useOnCompanyChange((id) => {
+    setSelectedIds(new Set());
+    if (id) setUnassignedOnly(false);
+  });
+  /** 新增員工的所屬公司；null＝沒動過，用目前切換的公司（停用的不帶）。 */
+  const [createCompany, setCreateCompany] = useState<string | null>(null);
   // 在職狀態篩選（2026-11-17 業主：已離職不要出現在列表，但要有地方查）。預設在職；寫入 ?status= 方便分享連結。
   const [statusFilter, setStatusFilterState] = useState<EmploymentStatusFilter>("active");
   const [searchText, setSearchText] = useState("");
@@ -464,6 +481,10 @@ export default function EmployeesPage() {
     [rows, companyFilter, statusFilter, searchText],
   );
   const visibleIds = useMemo(() => visibleRows.map((row) => row.id), [visibleRows]);
+  const unassignedCount = useMemo(() => filterByEmploymentStatus(filterByCompany(rows, UNASSIGNED_FILTER), statusFilter).length, [rows, statusFilter]);
+  const createCompanyId = createCompany ?? (companies.some((c) => c.id === scopeCompanyId && c.isActive !== false) ? (scopeCompanyId as string) : "");
+  /** 沒動過也沒切公司 → 不帶，照後端預設（只有一家時帶那家）；有選（含選「未指派」）→ 照選的。 */
+  const createCompanyBody = createCompany === null && !createCompanyId ? {} : { companyId: createCompanyId || null };
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
   // 批次動作只套用「畫面上看得到且已勾選」的人（換搜尋字／公司篩選後被藏起來的勾選不送）。
   const selectedVisibleIds = useMemo(() => visibleIds.filter((id) => selectedIds.has(id)), [visibleIds, selectedIds]);
@@ -549,6 +570,7 @@ export default function EmployeesPage() {
     setEmploymentType("regular");
     setHireDate("");
     setFromOffer(null);
+    setCreateCompany(null);
   }
 
   const suggestedEmpNo = useMemo(() => suggestEmpNo(rows.map((row) => row.emp_no)), [rows]);
@@ -595,6 +617,7 @@ export default function EmployeesPage() {
           empNo: empNoValue.trim() || undefined,
           employmentType,
           hireDate: hireDate || undefined,
+          ...createCompanyBody,
         });
         const historyNote = created.jobHistory === "failed" ? "。職務經歷「新進」沒有記錄成功，請到 My Data 手動新增" : "";
         setMessage(`已建立 ${name.trim()} 的帳號（配發初始密碼，首次登入會被要求改密碼）${historyNote}`);
@@ -610,7 +633,7 @@ export default function EmployeesPage() {
             hireDate: hireDate || undefined,
             role,
           }),
-          { singleCreate: true },
+          { singleCreate: true, ...createCompanyBody },
         );
         const row = res.rows[0];
         if (!row || row.action === "skipped") {
@@ -891,6 +914,15 @@ export default function EmployeesPage() {
                   {depts.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
                 </select>
               </div>
+              {companies.length > 0 && (
+                <div>
+                  <label className={labelCls} htmlFor="emp-create-company">所屬公司</label>
+                  <select id="emp-create-company" className={inputCls} value={createCompanyId} onChange={(event) => setCreateCompany(event.target.value)}>
+                    <option value="">{createCompany === null && companies.filter((c) => c.isActive !== false).length === 1 ? "自動帶入" : "未指派"}</option>
+                    {companyOptions(companies).map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className={labelCls}>身分類別</label>
                 <select className={inputCls} value={employmentType} onChange={(event) => setEmploymentType(event.target.value)}>
@@ -942,7 +974,7 @@ export default function EmployeesPage() {
                 value={companyFilter}
                 onChange={(event) => setCompanyFilter(event.target.value)}
               >
-                <option value="">全部公司</option>
+                <option value="">全集團</option>
                 <option value={UNASSIGNED_FILTER}>未指派</option>
                 {companies.map((company) => (
                   <option key={company.id} value={company.id}>
@@ -1015,6 +1047,7 @@ export default function EmployeesPage() {
             )}
           </div>
         )}
+        <CompanyHiddenNote className="mb-3">{unassignedCount > 0 && `另有 ${unassignedCount} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
         {batchError && <div className="mb-3"><ErrorText>{batchError}</ErrorText></div>}
         {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
         {loading ? (

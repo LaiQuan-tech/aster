@@ -26,11 +26,16 @@ const DECISION_OPTIONS: { value: LateDecisionFilter; label: string }[] = [
   { value: "exempt", label: "不影響全勤" },
 ];
 
-export function LateReportsView() {
+/** `staff`＝目前公司的員工（後台公司切換）；null＝全集團。 */
+export function LateReportsView({ staff }: { staff: ReadonlySet<string> | null }) {
   const [period, setPeriod] = useState(periodOf());
   const [decision, setDecision] = useState<LateDecisionFilter>("all");
   const [employeeId, setEmployeeId] = useState("");
-  const [reports, setReports] = useState<LateReport[]>([]);
+  const [allReports, setReports] = useState<LateReport[]>([]);
+  const reports = useMemo(() => (staff ? allReports.filter((r) => staff.has(r.employeeId)) : allReports), [allReports, staff]);
+  useEffect(() => {
+    if (employeeId && staff && staff.size > 0 && !staff.has(employeeId)) setEmployeeId("");
+  }, [employeeId, staff]);
   const [canDecide, setCanDecide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

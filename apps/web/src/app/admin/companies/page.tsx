@@ -9,6 +9,7 @@ import {
   humanizeCompanyError,
   type Company,
 } from "@/lib/projects-ext-api";
+import { refreshCompanyScope } from "@/lib/company-scope";
 
 /**
  * 我方公司主體名冊（模組五）。多數租戶只有一家，但集團型客戶可能用不同
@@ -115,6 +116,7 @@ export default function CompaniesPage() {
           isActive: r.isActive !== false,
         }));
       const res = await putCompanies(body);
+      void refreshCompanyScope();
       setRows(fromCompanies(res.companies));
       setDirty(false);
       setSavedAt(Date.now());
@@ -135,6 +137,7 @@ export default function CompaniesPage() {
     setSavedAt(null);
     try {
       await deleteCompany(r.id);
+      void refreshCompanyScope();
       await load();
     } catch (err) {
       const message = humanizeCompanyError(err, "刪除失敗");

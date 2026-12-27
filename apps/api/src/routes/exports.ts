@@ -8,6 +8,7 @@ import { resolveLetterhead } from "../lib/letterhead.js"
 import { mapLimit } from "../lib/map-limit.js"
 import { early } from "../lib/parallel.js"
 import { buildAttendanceWorkbook, workbookToBuffer, toRocYear } from "../lib/xlsx/index.js"
+import { companyEmployeeIds, readCompanyScope } from "../services/company-scope.js"
 import { getSheetView, listSheets, loadSheetLayoutContext, SheetError } from "../services/attendance-sheets.js"
 import { SHEET_TRANSITIONS, type SheetStatus, type SheetView } from "../services/attendance-sheet-types.js"
 
@@ -124,9 +125,17 @@ exportsRouter.get(
     const { period, status } = parsed.data
 
     try {
+      // 後台公司切換：只匯出這家公司的人；沒帶＝全員。
+      const company = await readCompanyScope(tenantId, req.query.companyId)
+      if (!company.ok) {
+        res.status(400).json({ error: "invalid_company" })
+        return
+      }
+      const scope = company.scope
+      const staff = scope ? await companyEmployeeIds(tenantId, scope.companyId) : null
       const self = await resolveSelf(tenantId, userId)
       const canSeeMoney = isHrRole(self?.role)
-      const items = await listSheets(tenantId, { period, status })
+      const items = (await listSheets(tenantId, { period, status })).filter((i) => !staff || staff.has(i.employeeId))
       const letterheadP = early(() => resolveLetterhead(tenantId))
       // 版型資料（規則、時區、薪資制度）整批讀一次，不逐張查。
       const layoutContext =
@@ -142,7 +151,7 @@ exportsRouter.get(
       const wb = await buildAttendanceWorkbook(views, letterhead)
       const buffer = await workbookToBuffer(wb)
 
-      sendXlsx(res, buffer, `${periodLabel(period)} 出勤統計表-全員.xlsx`)
+      sendXlsx(res, buffer, `${periodLabel(period)} 出勤統計表-${scope?.companies.find((c) => c.id === scope.companyId)?.name ?? "全員"}.xlsx`)
     } catch (err) {
       handleError(err, res, next)
     }

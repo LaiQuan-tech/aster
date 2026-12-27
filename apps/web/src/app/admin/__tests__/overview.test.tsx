@@ -134,7 +134,8 @@ describe("款項往來頁", () => {
     expect(t).not.toContain("2026 年全年沒有款項");
     // 名稱不明（重新整理後）也不會假裝沒選
     expect(view([row("a")], {}, {}, { projectId: "gone" })).toContain("專案：已選的專案");
-    expect(view([row("a")], {}, {}, { companyId: "b" })).toContain("公司：乙公司");
+    // 公司跟著左下角的公司切換，頁首已標示，不列進「已套用條件」。
+    expect(view([row("a")], {}, {}, { companyId: "b" })).not.toContain("公司：");
   });
 
   it("載入中不能匯出，也有給讀屏的文字；載入完可以匯出", () => {

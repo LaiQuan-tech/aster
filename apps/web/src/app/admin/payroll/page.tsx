@@ -24,6 +24,8 @@ import { Button, Card, ErrorText, Input, Segmented } from "@/components/admin-ui
 import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import { finalizePayslip, getEmployees, getPayslips, runPayroll, type Employee } from "@/lib/admin-api";
 import { sendPayslip, sendPayslipsBatch } from "@/lib/cash-payouts-api";
+import { companyStaffIds, useCompanyScope } from "@/lib/company-scope";
+import { CompanyHiddenNote, WholeGroupNote } from "@/components/CompanySwitcher";
 import { getMeCached } from "@/lib/ess-state";
 import { payrollGateText } from "@/lib/payroll-gate";
 import {
@@ -207,12 +209,22 @@ export default function PayrollMonthPage() {
   const rows = useMemo(() => data?.employees ?? [], [data]);
   // 搜尋框打字先更新輸入框，清單用 deferred 值稍後跟上（結果相同，只是不卡輸入）。
   const deferredKeyword = useDeferredValue(keyword);
-  const visible = useMemo(() => filterRoster(rows, filter, deferredKeyword), [rows, filter, deferredKeyword]);
-  const counts = useMemo(() => rosterCounts(rows), [rows]);
+  // 後台公司切換：只篩清單、合計卡、清冊與 CSV；執行／定案／寄送／鎖定與步驟進度一律全集團（用 rows／payslips）。
+  const { companyId, companyName } = useCompanyScope();
+  const staff = useMemo(() => companyStaffIds(employees, companyId), [employees, companyId]);
+  const companyRows = useMemo(() => (staff ? rows.filter((r) => staff.has(r.employeeId)) : rows), [rows, staff]);
+  const companySlips = useMemo(() => (staff ? payslips.filter((p) => staff.has(p.employee_id)) : payslips), [payslips, staff]);
+  const unassigned = useMemo(() => {
+    const assigned = new Set(employees.filter((e) => e.company_id).map((e) => e.id));
+    return rows.filter((r) => !assigned.has(r.employeeId)).length;
+  }, [employees, rows]);
+  const visible = useMemo(() => filterRoster(companyRows, filter, deferredKeyword), [companyRows, filter, deferredKeyword]);
+  const counts = useMemo(() => rosterCounts(companyRows), [companyRows]);
   const steps = useMemo(() => stepViews(rows, data?.status ?? null), [rows, data]);
   const blockers = useMemo(() => (data ? lockBlockersOf(rows) : null), [data, rows]);
-  const totals = useMemo(() => payslipTotalsOf(payslips), [payslips]);
-  const ledgerRows = useMemo(() => sortByEmpName(payslips, empName), [payslips, empName]);
+  const groupTotals = useMemo(() => payslipTotalsOf(payslips), [payslips]);
+  const totals = useMemo(() => payslipTotalsOf(companySlips), [companySlips]);
+  const ledgerRows = useMemo(() => sortByEmpName(companySlips, empName), [companySlips, empName]);
   const selected = rows.find((r) => r.employeeId === selectedId) ?? null;
   const selectedSlip = selected ? (payslips.find((p) => p.employee_id === selected.employeeId) ?? null) : null;
   const locked = data?.status === "closed";
@@ -278,7 +290,7 @@ export default function PayrollMonthPage() {
         setRunMsg({ ok: false, text: plan.text });
         return;
       }
-      if (!confirm(plan.text)) return;
+      if (!confirm(companyId ? `這會處理全集團，不只目前選的公司。\n\n${plan.text}` : plan.text)) return;
       // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
       const { succeeded, failed } = await finalizeBatchWithConfirm(
         plan.ids,
@@ -316,7 +328,7 @@ export default function PayrollMonthPage() {
   async function sendBatch() {
     const finalized = payslips.filter((p) => p.status === "finalized");
     if (finalized.length === 0) return;
-    if (!confirm(`確定把 ${period} 的 ${finalized.length} 張已定案薪資單寄給本人？`)) return;
+    if (!confirm(`確定把 ${period} ${companyId ? "全集團" : ""}的 ${finalized.length} 張已定案薪資單寄給本人？`)) return;
     setBusy(true);
     setSendMsg(null);
     try {
@@ -391,24 +403,25 @@ export default function PayrollMonthPage() {
           <Button onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
             執行薪資（全部）
           </Button>
-          <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || totals.draft === 0}>
-            全部定案（{totals.draft}）
+          <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
+            全部定案（{groupTotals.draft}）
           </Button>
           <Button
             variant="secondary"
             onClick={() => void sendBatch()}
-            disabled={busy || totals.finalized === 0}
+            disabled={busy || groupTotals.finalized === 0}
             title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
           >
-            批次寄送 Email（{totals.finalized}）
+            批次寄送 Email（{groupTotals.finalized}）
           </Button>
           <Button
             variant="secondary"
-            onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv`, `工資清冊_${period}.csv`).catch((e) => setError(e.message))}
+            onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
           >
             匯出工資清冊 CSV
           </Button>
         </div>
+        <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
         {runMsg && (
           <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
             {runMsg.text}
@@ -473,10 +486,11 @@ export default function PayrollMonthPage() {
             />
           </div>
 
+          <CompanyHiddenNote className="mb-3">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
           {loading && !data ? (
             <p className="text-sm text-gray-400">載入中…</p>
           ) : visible.length === 0 ? (
-            <p className="py-6 text-center text-sm text-gray-400">{rows.length === 0 ? `${period} 沒有在職員工` : "沒有符合條件的員工"}</p>
+            <p className="py-6 text-center text-sm text-gray-400">{companyRows.length === 0 ? (rows.length > 0 ? "這家公司沒有在職員工" : `${period} 沒有在職員工`) : "沒有符合條件的員工"}</p>
           ) : (
             <>
               {/* 手機：每人一張小卡 */}
@@ -569,15 +583,16 @@ export default function PayrollMonthPage() {
       </div>
 
       {/* 月結與發薪鎖定：全部就緒才能鎖；卡住的人點名字跳過去。重新開放與權限照舊；最近 12 個月收合。 */}
+      <WholeGroupNote>完成發薪並鎖定會處理全集團所有人，不只目前這家公司。</WholeGroupNote>
       <PeriodLockCard key={lockKey} period={period} blockers={blockers} onPickEmployee={pick} onChanged={afterChange} />
 
       {/* 前期更正：#payroll-adjustments 是重新開放對話框裡「前往前期更正」的錨點。 */}
       <PayrollAdjustmentsCard employees={employees} refreshKey={refreshKey} focus={adjFocus} />
 
       <details className="rounded-xl border border-gray-200 bg-white p-4 md:p-5" data-testid="payroll-ledger">
-        <summary className="cursor-pointer select-none text-sm font-medium text-gray-600">工資清冊明細（{payslips.length} 張，逐列應發／應扣／實發）</summary>
+        <summary className="cursor-pointer select-none text-sm font-medium text-gray-600">工資清冊明細（{companySlips.length} 張，逐列應發／應扣／實發）</summary>
         <div className="mt-3 min-w-0">
-          {payslips.length === 0 ? (
+          {companySlips.length === 0 ? (
             <p className="text-sm text-gray-400">{period} 沒有薪資單</p>
           ) : (
             <PayslipLedgerTable rows={ledgerRows} totals={totals} empName={empName} busy={busy} onFinalize={onLedgerFinalize} onSend={onLedgerSend} />

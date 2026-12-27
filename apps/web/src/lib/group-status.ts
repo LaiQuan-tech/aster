@@ -116,21 +116,20 @@ export interface Cashflow {
   outsideOpen: { count: number; amount: number };
 }
 
+const companyQuery = (companyId?: string | null) => (companyId ? `&companyId=${companyId}` : "");
 const periodQuery = (year: number, month: number | null) => `?year=${year}${month === null ? "" : `&month=${month}`}`;
 
-/** `pending`：要不要一起查待匯出（與期間無關，拿到一次就不用再查）。companyId 省略＝全集團。 */
-export function getGroupMoney(year: number, month: number | null, pending: boolean, companyId?: string): Promise<GroupMoney> {
-  return apiFetch<GroupMoney>(
-    `/dashboard/group-money${periodQuery(year, month)}${pending ? "&pending=1" : ""}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ""}`,
-  );
+/** `pending`：要不要一起查待匯出（與期間無關，拿到一次就不用再查）。以下三支的 `companyId`＝只看那家公司，省略＝全集團。 */
+export function getGroupMoney(year: number, month: number | null, pending: boolean, companyId?: string | null): Promise<GroupMoney> {
+  return apiFetch<GroupMoney>(`/dashboard/group-money${periodQuery(year, month)}${pending ? "&pending=1" : ""}${companyQuery(companyId)}`);
 }
 
-export function getGroupStatus(companyId?: string): Promise<GroupStatus> {
-  return apiFetch<GroupStatus>(`/dashboard/group-status${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ""}`);
+export function getGroupStatus(companyId?: string | null): Promise<GroupStatus> {
+  return apiFetch<GroupStatus>(`/dashboard/group-status${companyId ? `?companyId=${companyId}` : ""}`);
 }
 
-export function getCashflow(year: number, month: number | null): Promise<Cashflow> {
-  return apiFetch<Cashflow>(`/dashboard/cashflow${periodQuery(year, month)}`);
+export function getCashflow(year: number, month: number | null, companyId?: string | null): Promise<Cashflow> {
+  return apiFetch<Cashflow>(`/dashboard/cashflow${periodQuery(year, month)}${companyQuery(companyId)}`);
 }
 
 /* ------------------------------------------------------------- 款項 --- */

@@ -31,6 +31,7 @@ import {
   type ProjectLedger,
   type VendorRow,
 } from "@/lib/billing-disbursement";
+import { useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { columnHasData } from "@/lib/visible-columns";
 
 /** 兩張子表固定欄寬（colgroup 合計 1074px＝外框 1100 扣邊框與內距），所有專案上下對齊；1280 寬由 FitToWidth 縮放。 */
@@ -89,6 +90,15 @@ export default function LedgerView({
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
   const [panelError, setPanelError] = useState<string | null>(null);
+
+  // 換公司：勾選清空，不會付到看不見的單。正在送出的那一批照舊跑完並留著結果。
+  useOnCompanyChange(() => {
+    setSelected(new Set());
+    if (busy) return;
+    setPanelOpen(false);
+    setResults({});
+    setPanelError(null);
+  });
 
   const byId = useMemo(() => new Map(disbursements.map((d) => [d.id, d])), [disbursements]);
   const checks = useMemo(() => {
@@ -175,7 +185,8 @@ export default function LedgerView({
       for (const id of applied.succeeded) next[id] = { ok: true };
       for (const [id, reason] of Object.entries(applied.failures)) next[id] = { ok: false, reason };
       setResults(next);
-      setSelected(applied.remaining);
+      const done = new Set(applied.succeeded);
+      setSelected((cur) => new Set([...cur].filter((id) => !done.has(id))));
       // 不論成敗都重抓：有的單可能已寫成已放款但回報失敗（例如寫完之後的步驟出錯），畫面要以伺服器為準。
       await onPaid();
     } catch (err) {
@@ -370,6 +381,7 @@ function ProjectBlock({
   onToggle: (id: string) => void;
   onSelectProject: (ids: string[], on: boolean) => void;
 }) {
+  const { companyId } = useCompanyScope();
   const projectSelectable = [...new Set(p.vendorRows.filter((v) => v.state === "ready_to_pay" && v.disbursement).map((v) => v.disbursement!.id))];
   const allOn = projectSelectable.length > 0 && projectSelectable.every((id) => selected.has(id));
 
@@ -409,7 +421,7 @@ function ProjectBlock({
       <div className="px-3 pb-3 pt-2">
         <h4 className="mb-1 text-xs font-semibold text-gray-500">客戶請款</h4>
         {p.billings.length === 0 ? (
-          <p className="py-1 text-xs text-gray-400">沒有請款期別（或都已收完）</p>
+          <p className="py-1 text-xs text-gray-400">{companyId ? "這家公司沒有請款期別（或都已收完、屬於其他公司）" : "沒有請款期別（或都已收完）"}</p>
         ) : (
           <table className={TABLE_W}>
             <colgroup>

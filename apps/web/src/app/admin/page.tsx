@@ -15,6 +15,7 @@ import {
   type LinkOn,
 } from "@/lib/boss-dashboard";
 import { currentYearTaipei } from "@/lib/current-month";
+import { useCompanyScope } from "@/lib/company-scope";
 import { useEssState } from "@/lib/ess-state";
 import { useCompanyName, useOverview, useSummary, useTodayAttendance, useTodoSources } from "./_home-data";
 import { HeadlineGrid, Skeleton, TodoList } from "./_home-sections";
@@ -27,11 +28,12 @@ import { OverviewFigures, PeopleCard, PeriodPicker, peopleOf } from "./_overview
 // 全集團的數字在 /admin/group-overview（只有平台管理員）。
 
 export default function AdminOverview() {
-  // 公司切換上線後：companyId＝選到的公司，並以 key 重掛（見 _home-data.ts）。
-  return <CompanyHome />;
+  // 左下角選到的公司；切換時以 key 重掛，不留上一家的數字（見 _home-data.ts）。null＝全集團。
+  const { companyId, companies } = useCompanyScope();
+  return <CompanyHome key={companyId ?? "all"} companyId={companyId ?? undefined} wholeGroup={companyId === null && companies.length > 1} />;
 }
 
-function CompanyHome({ companyId }: { companyId?: string }) {
+function CompanyHome({ companyId, wholeGroup }: { companyId?: string; wholeGroup: boolean }) {
   const essState = useEssState();
   const router = useRouter();
   const role = essState.me?.role ?? null;
@@ -63,7 +65,7 @@ function CompanyHome({ companyId }: { companyId?: string }) {
 
   const tiles = viewer ? headlineTiles({ viewer, summary, money, pendingOut, linkOn, period }) : [];
   const people = peopleOf(summary);
-  const title = company.data ?? essState.branding?.appName ?? "公司總覽";
+  const title = wholeGroup ? "全集團" : company.data ?? essState.branding?.appName ?? "公司總覽";
 
   return (
     <div className="space-y-4">

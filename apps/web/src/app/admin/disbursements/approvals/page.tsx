@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, Segmented } from "@/components/admin-ui";
+import { belongsToCompany, useCompanyScope } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { getMeCached } from "@/lib/ess-state";
 import { readEnumParam } from "@/lib/boss-dashboard";
 import { stepCandidatesLine } from "@/lib/approval-view";
@@ -41,7 +43,10 @@ export default function DisbursementApprovalsPage() {
     if (readEnumParam<Scope>(window.location.search, "scope", ["all"])) setScope("all");
     setQueryReady(true);
   }, []);
-  const [rows, setRows] = useState<PendingDisbursementApproval[]>([]);
+  const [allRows, setRows] = useState<PendingDisbursementApproval[]>([]);
+  const company = useCompanyScope();
+  const rows = allRows.filter((r) => belongsToCompany(company, r.payingCompanyId));
+  const hidden = allRows.length - rows.length;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -140,6 +145,7 @@ export default function DisbursementApprovalsPage() {
         </div>
       </Card>
 
+      <CompanyHiddenNote>{hidden > 0 && `另有 ${hidden} 張是其他公司付款的，不在這裡。`}</CompanyHiddenNote>
       <ErrorText>{error}</ErrorText>
       {msg && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{msg}</p>}
 

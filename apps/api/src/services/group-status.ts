@@ -3,7 +3,8 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { overdueBasisOf } from "./boss-summary.js"
 import { buildRecentCashflow, loadOpenDisbursements, type CashflowRow } from "./cashflow.js"
-import { buildGroupModel, companyResolver, loadGroupOverviewData, summarizeGroupOverview, UNASSIGNED_COMPANY_NAME } from "./group-overview.js"
+import { companyEmployeeIds, inCompany, type CompanyScope } from "./company-scope.js"
+import { buildGroupModel, companyResolver, loadGroupOverviewData, summarizeGroupOverview, UNASSIGNED_COMPANY_NAME, type GroupOverviewData } from "./group-overview.js"
 import { netOf } from "./payslip-html.js"
 import { ANNUAL_PROJECT_COLS, buildAnnualRows, buildReceivables, loadP3Settings, loadProjectMoneyRows, type AnnualProjectRow, type AnnualRow } from "./project-application-store.js"
 import { loadTenantCompanies, type CompanyLite } from "./project-company.js"
@@ -24,6 +25,7 @@ import { buildPunchOverview, type OverviewDay, type PunchOverview } from "./punc
  *   • payroll     ＝最近兩期薪資單合計（只有合計，不回個人金額）；
  *   • recent      ＝最近 10 筆收付（cashflow.ts）。
  * 待辦、未收款總額與在職人數沿用 /dashboard/boss-summary，不在這裡重算。
+ * 帶 `scope`（後台公司切換，services/company-scope.ts）時每一塊只算那家公司；各公司加總（加上未歸屬）＝全集團。
  */
 
 export const ATTENTION_LIMIT = 5
@@ -107,7 +109,7 @@ export function attendanceStatus(overview: Pick<PunchOverview, "employees" | "st
   }
 }
 
-type SlipRow = { id: string; period: string; gross: string | number | null; status: string | null; breakdown: { net?: number } | null }
+type SlipRow = { id: string; employee_id?: string; period: string; gross: string | number | null; status: string | null; breakdown: { net?: number } | null }
 
 export type PayrollPeriod = { period: string; people: number; drafts: number; gross: number; net: number }
 
@@ -122,7 +124,7 @@ export function payrollPeriodOf(period: string, slips: readonly SlipRow[]): Payr
   }
 }
 
-async function loadPayroll(tenantId: string): Promise<{ latest: PayrollPeriod | null; previous: PayrollPeriod | null }> {
+async function loadPayroll(tenantId: string, scope: CompanyScope | null): Promise<{ latest: PayrollPeriod | null; previous: PayrollPeriod | null }> {
   const newest = async (before: string | null): Promise<string | null> => {
     let q = supabaseAdmin.from("payslips").select("period").eq("tenant_id", tenantId)
     if (before) q = q.lt("period", before)
@@ -130,26 +132,26 @@ async function loadPayroll(tenantId: string): Promise<{ latest: PayrollPeriod | 
     if (error) throw new Error(`group-status payslips: ${error.message}`)
     return ((data ?? []) as Array<{ period: string }>)[0]?.period ?? null
   }
-  const load = async (period: string | null) =>
-    period === null
-      ? null
-      : payrollPeriodOf(
-          period,
-          await selectAllPages<SlipRow>(
-            (from, to) =>
-              supabaseAdmin.from("payslips").select("id, period, gross, status, breakdown").eq("tenant_id", tenantId)
-                .eq("period", period).order("id", { ascending: true }).range(from, to),
-            "group-status payslips",
-          ),
-        )
+  const staff = scope ? await companyEmployeeIds(tenantId, scope.companyId) : null
+  const load = async (period: string | null) => {
+    if (period === null) return null
+    const slips = await selectAllPages<SlipRow>(
+      (from, to) =>
+        supabaseAdmin.from("payslips").select("id, employee_id, period, gross, status, breakdown").eq("tenant_id", tenantId)
+          .eq("period", period).order("id", { ascending: true }).range(from, to),
+      "group-status payslips",
+    )
+    return payrollPeriodOf(period, staff ? slips.filter((s) => !!s.employee_id && staff.has(s.employee_id)) : slips)
+  }
+  // 期別一律取全集團最近的兩期：看單一公司時也是同一期，各公司才加得回全集團。
   const period = await newest(null)
   if (!period) return { latest: null, previous: null }
   const [latest, previous] = await Promise.all([load(period), newest(period).then(load)])
   return { latest, previous }
 }
 
-async function loadProjects(tenantId: string, today: string, features: unknown, companies: Promise<CompanyLite[]>) {
-  const [settings, roster, projects] = await Promise.all([
+async function loadProjects(tenantId: string, today: string, features: unknown, companies: Promise<CompanyLite[]>, scope: CompanyScope | null) {
+  const [settings, roster, allProjects] = await Promise.all([
     loadP3Settings(tenantId),
     companies,
     selectAllPages<AnnualProjectRow & { company_id: string | null }>(
@@ -160,6 +162,8 @@ async function loadProjects(tenantId: string, today: string, features: unknown, 
       "group-status projects",
     ),
   ])
+  const mine = scope ? inCompany(scope) : null
+  const projects = mine ? allProjects.filter((p) => mine(p.company_id)) : allProjects
   const ids = new Set(projects.map((p) => p.id))
   if (ids.size === 0) return { active: 0, attention: [] }
   const money = await loadProjectMoneyRows(tenantId, projects)
@@ -179,8 +183,9 @@ async function loadProjects(tenantId: string, today: string, features: unknown, 
   return { active: projects.length, attention: pickAttention(rows, overdue, (id) => companyOf.get(id) ?? UNASSIGNED_COMPANY_NAME) }
 }
 
-async function loadPendingOut(tenantId: string) {
-  const rows = await loadOpenDisbursements(tenantId)
+async function loadPendingOut(tenantId: string, scope: CompanyScope | null) {
+  const mine = scope ? inCompany(scope) : () => true
+  const rows = (await loadOpenDisbursements(tenantId)).filter((r) => mine(r.paying_company_id))
   const of = (status: string) => {
     const hit = rows.filter((r) => r.status === status)
     return { count: hit.length, amount: hit.reduce((s, r) => s + disbursementGrossCents(r), 0) / 100 }
@@ -188,8 +193,23 @@ async function loadPendingOut(tenantId: string) {
   return { approved: of("approved"), pendingApproval: of("pending_approval") }
 }
 
-async function loadMoney(tenantId: string, year: number, month: number | null, today: string) {
-  const data = await loadGroupOverviewData(tenantId, year, today, { people: false })
+/** 只留這家公司的收付：收入看專案的公司，放款看付款公司，舊路徑付款沒填付款公司才看專案（同 buildGroupModel）。 */
+function onlyCompany(data: GroupOverviewData, scope: CompanyScope): GroupOverviewData {
+  const mine = inCompany(scope)
+  const projectCompany = new Map(data.projects.map((p) => [p.id, p.company_id]))
+  const ofProject = (id: string | null) => mine(id ? projectCompany.get(id) : null)
+  return {
+    ...data,
+    billings: data.billings.filter((b) => ofProject(b.project_id)),
+    undatedReceived: data.undatedReceived.filter((u) => ofProject(u.project_id)),
+    disbursements: data.disbursements.filter((d) => mine(d.paying_company_id)),
+    legacySubcontractPayments: data.legacySubcontractPayments?.filter((p) => (p.paying_company_id ? mine(p.paying_company_id) : ofProject(p.project_id))),
+  }
+}
+
+async function loadMoney(tenantId: string, year: number, month: number | null, today: string, scope: CompanyScope | null) {
+  const all = await loadGroupOverviewData(tenantId, year, today, { people: false })
+  const data = scope ? onlyCompany(all, scope) : all
   const { group, dataQuality } = summarizeGroupOverview(buildGroupModel(data), { month, excluded: new Set() })
   return {
     received: group.revenue,
@@ -200,8 +220,9 @@ async function loadMoney(tenantId: string, year: number, month: number | null, t
   }
 }
 
-async function loadAttendance(tenantId: string, today: string): Promise<AttendanceStatus> {
-  return attendanceStatus(await buildPunchOverview({ tenantId, from: today, to: today, employeeIds: null, includeIp: false }), today)
+async function loadAttendance(tenantId: string, today: string, scope: CompanyScope | null): Promise<AttendanceStatus> {
+  const overview = await buildPunchOverview({ tenantId, from: today, to: today, employeeIds: null, includeIp: false, ...(scope ? { companyId: scope.companyId } : {}) })
+  return attendanceStatus(overview, today)
 }
 
 async function settle<T>(part: string, run: () => Promise<T>): Promise<T | null> {
@@ -220,11 +241,11 @@ export type GroupMoney = {
   pendingOut?: Awaited<ReturnType<typeof loadPendingOut>> | null
 }
 
-export async function buildGroupMoney(input: { tenantId: string; year: number; month: number | null; today: string; pending: boolean }): Promise<GroupMoney> {
-  const { tenantId, year, month, today } = input
+export async function buildGroupMoney(input: { tenantId: string; year: number; month: number | null; today: string; pending: boolean; scope?: CompanyScope | null }): Promise<GroupMoney> {
+  const { tenantId, year, month, today, scope = null } = input
   const [money, pendingOut] = await Promise.all([
-    settle("money", () => loadMoney(tenantId, year, month, today)),
-    input.pending ? settle("pendingOut", () => loadPendingOut(tenantId)) : undefined,
+    settle("money", () => loadMoney(tenantId, year, month, today, scope)),
+    input.pending ? settle("pendingOut", () => loadPendingOut(tenantId, scope)) : undefined,
   ])
   return { period: { year, month }, money, ...(pendingOut === undefined ? {} : { pendingOut }) }
 }
@@ -239,16 +260,16 @@ export type GroupStatus = {
   recent: CashflowRow[] | null
 }
 
-export async function buildGroupStatus(input: { tenantId: string; today: string; features: unknown }): Promise<GroupStatus> {
-  const { tenantId, today, features } = input
+export async function buildGroupStatus(input: { tenantId: string; today: string; features: unknown; scope?: CompanyScope | null }): Promise<GroupStatus> {
+  const { tenantId, today, features, scope = null } = input
   // 公司名冊只讀一次，三個地方共用。
-  const companies = loadTenantCompanies(tenantId)
+  const companies = scope ? Promise.resolve(scope.companies) : loadTenantCompanies(tenantId)
   const [roster, projects, attendance, payroll, recent] = await Promise.all([
     settle("companies", () => companies),
-    settle("projects", () => loadProjects(tenantId, today, features, companies)),
-    settle("attendance", () => loadAttendance(tenantId, today)),
-    settle("payroll", () => loadPayroll(tenantId)),
-    settle("recent", () => buildRecentCashflow(tenantId, today, RECENT_LIMIT, companies)),
+    settle("projects", () => loadProjects(tenantId, today, features, companies, scope)),
+    settle("attendance", () => loadAttendance(tenantId, today, scope)),
+    settle("payroll", () => loadPayroll(tenantId, scope)),
+    settle("recent", () => buildRecentCashflow(tenantId, today, RECENT_LIMIT, companies, scope)),
   ])
   return { today, multiCompany: (roster ?? []).filter((c) => c.isActive).length > 1, projects, attendance, payroll, recent }
 }

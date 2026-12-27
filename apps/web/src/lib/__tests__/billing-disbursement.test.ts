@@ -281,3 +281,26 @@ describe("validateBatchPay／applyBatchPayResults：打勾放款送出前後", (
     expect(out.failures).toEqual({ "d-4": "原因:acceptance_required" });
   });
 });
+
+describe("buildLedger vendorRowFilter（後台公司切換）", () => {
+  it("各公司的應付相加＝不篩；篩完沒有任何列的專案不列", () => {
+    const base = {
+      receivables: [],
+      payables: [
+        payable({ subcontractPaymentId: "s1", payingCompanyId: "a" }),
+        payable({ subcontractPaymentId: "s2", installmentNo: 2, payingCompanyId: "b", netAmount: 700 }),
+        payable({ subcontractPaymentId: "s3", projectId: P2, projectCode: "T-002", projectName: "測試案乙", payingCompanyId: "b", netAmount: 30 }),
+      ],
+      disbursements: [],
+      acceptanceTracked: true,
+      includePaid: false,
+    };
+    const companyOf = new Map(base.payables.map((p) => [p.subcontractPaymentId, p.payingCompanyId]));
+    const run = (id?: string) => buildLedger({ ...base, vendorRowFilter: id ? (r) => companyOf.get(r.subcontractPaymentId ?? "") === id : undefined });
+    const amount = (l: ReturnType<typeof buildLedger>) => l.flatMap((p) => p.vendorRows).reduce((s, r) => s + r.netAmount, 0);
+    expect(run("a").map((p) => p.projectId)).toEqual([P1]);
+    expect(run("b")).toHaveLength(2);
+    expect(amount(run("a")) + amount(run("b"))).toBe(amount(run()));
+    expect(amount(run())).toBe(45730);
+  });
+});

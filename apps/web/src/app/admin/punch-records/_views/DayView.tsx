@@ -110,7 +110,7 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
       if (seq === reqSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date, filter.deptId, filter.employeeId]);
+  }, [date, filter.companyId, filter.deptId, filter.employeeId]);
 
   useEffect(() => {
     void load();

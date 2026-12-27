@@ -25,6 +25,8 @@ import {
   STATEMENT_STATUS_TILES,
   statusStats,
 } from "@/lib/attendance-statements-page";
+import { companyStaffIds, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
+import { CompanyHiddenNote, WholeGroupNote } from "@/components/CompanySwitcher";
 import { listPeriodCloses, type PeriodClose } from "@/lib/backup-api";
 import { periodStatusDetail, periodStatusLabel } from "@/lib/payroll-periods-api";
 import type { EmployeeStatements } from "@/lib/statements-api";
@@ -198,12 +200,26 @@ export default function AttendanceStatementsPage() {
     if (queryReady) void loadSheets();
   }, [loadSheets, queryReady]);
 
-  const roster = useMemo(() => buildRoster(employees, sheets), [employees, sheets]);
+  // 後台公司切換：清單、狀態張數與匯出只看這家公司的人；產生月表與月結進度仍是全集團。
+  const { companyId, companyName } = useCompanyScope();
+  const staff = useMemo(() => companyStaffIds(employees, companyId), [employees, companyId]);
+  const allRoster = useMemo(() => buildRoster(employees, sheets), [employees, sheets]);
+  const roster = useMemo(() => (staff ? allRoster.filter((r) => staff.has(r.employeeId)) : allRoster), [allRoster, staff]);
+  const companySheets = useMemo(() => (staff ? sheets.filter((s) => staff.has(s.employeeId)) : sheets), [sheets, staff]);
+  const unassigned = useMemo(() => {
+    const assigned = new Set(employees.filter((e) => e.company_id).map((e) => e.id));
+    return allRoster.filter((r) => !assigned.has(r.employeeId)).length;
+  }, [allRoster, employees]);
+  useOnCompanyChange((id) => {
+    const next = companyStaffIds(employees, id);
+    if (next && employeeId && !next.has(employeeId)) selectEmployee("");
+  });
   const visibleRoster = useMemo(
     () => filterRoster(roster, { status, dept, anomaly: onlyAnomaly, query: search }),
     [roster, status, dept, onlyAnomaly, search],
   );
-  const stats = useMemo(() => statusStats(sheets, dept), [sheets, dept]);
+  const stats = useMemo(() => statusStats(companySheets, dept), [companySheets, dept]);
+  const groupStats = useMemo(() => statusStats(sheets, dept), [sheets, dept]);
   const deptNameById = useMemo(() => new Map(departments.map((d) => [d.id, d.name])), [departments]);
   const selectedRow = roster.find((r) => r.employeeId === employeeId) ?? null;
   const selectedSheet = sheets.find((s) => s.employeeId === employeeId) ?? null;
@@ -289,7 +305,7 @@ export default function AttendanceStatementsPage() {
   async function onExportAll() {
     setError(null);
     try {
-      await exportAttendanceSheetsXlsx(period, `出勤月表_${period}.xlsx`);
+      await exportAttendanceSheetsXlsx(period, `出勤月表_${period}${companyName ? `_${companyName}` : ""}.xlsx`, companyId);
     } catch (err) {
       setError(friendlyError(err, "匯出失敗"));
     }
@@ -358,6 +374,9 @@ export default function AttendanceStatementsPage() {
           </div>
         </div>
 
+        <WholeGroupNote className="mt-2 sm:text-right">「產生月表」會處理全集團所有人；匯出只有這家公司。</WholeGroupNote>
+        <CompanyHiddenNote className="mt-2">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
+
         {/* 月結狀態（唯讀）。完成發薪並鎖定／重新開放統一在月結發薪頁。 */}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="period-close-badge">
           {periodClose ? (
@@ -379,7 +398,7 @@ export default function AttendanceStatementsPage() {
             <>
               <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">{periodStatusLabel("open")}</span>
               <span className="text-gray-500">
-                {period} 尚未月結 · {stats.byStatus.locked}/{stats.total} 張已鎖定
+                {period} 尚未月結 · {companyId ? "全集團 " : ""}{groupStats.byStatus.locked}/{groupStats.total} 張已鎖定
               </span>
             </>
           ) : null}

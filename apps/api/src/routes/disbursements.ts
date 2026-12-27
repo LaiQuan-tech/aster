@@ -34,6 +34,7 @@ import {
   submitDisbursement,
   withdrawDisbursement,
 } from "../services/disbursement-approval.js"
+import { readCompanyScope } from "../services/company-scope.js"
 import { BATCH_PAY_MAX_ITEMS, payDisbursementsBatch } from "../services/disbursement-batch-pay.js"
 import { disbursementsFilename, disbursementsWorkbookBuffer } from "../lib/xlsx/disbursements.js"
 
@@ -267,7 +268,7 @@ disbursementsRouter.get("/disbursements", ...guards, async (req: Request, res: R
   }
 })
 
-// ── GET /disbursements/summary?from=&to= — 老闆卡 ─────────────────────
+// ── GET /disbursements/summary?from=&to=&companyId= — 老闆卡 ─────────────────────
 disbursementsRouter.get("/disbursements/summary", ...guards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const parsed = parseListQuery(req.query)
@@ -276,7 +277,12 @@ disbursementsRouter.get("/disbursements/summary", ...guards, async (req: Request
     return
   }
   try {
-    res.status(200).json(await buildSummary(tenantId, { from: parsed.filters.from, to: parsed.filters.to }))
+    const company = await readCompanyScope(tenantId, req.query.companyId)
+    if (!company.ok) {
+      res.status(400).json({ error: "invalid_company" })
+      return
+    }
+    res.status(200).json(await buildSummary(tenantId, { from: parsed.filters.from, to: parsed.filters.to, scope: company.scope }))
   } catch (err) {
     handleError(err, res, next)
   }

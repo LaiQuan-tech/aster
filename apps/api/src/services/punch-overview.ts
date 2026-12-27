@@ -466,6 +466,8 @@ export interface BuildOverviewInput {
   employeeIds: string[] | null
   deptId?: string
   employeeId?: string
+  /** 後台公司切換：只看這家公司（employees.company_id；未指派的人不算）。 */
+  companyId?: string
   includeIp: boolean
   now?: Date
 }
@@ -489,6 +491,7 @@ export async function buildPunchOverview(input: BuildOverviewInput): Promise<Pun
     if (input.employeeIds) q = q.in("id", input.employeeIds.length ? input.employeeIds : ["00000000-0000-0000-0000-000000000000"])
     if (input.employeeId) q = q.eq("id", input.employeeId)
     if (input.deptId) q = q.eq("dept_id", input.deptId)
+    if (input.companyId) q = q.eq("company_id", input.companyId)
     return q.order("id", { ascending: true }).range(rFrom, rTo)
   }, "punch-overview (employees)")
   const employedInRange = (e: EmpRow): boolean => {

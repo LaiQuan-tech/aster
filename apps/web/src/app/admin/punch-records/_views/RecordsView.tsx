@@ -17,6 +17,7 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
+import { currentCompanyId, useCompanyScope } from "@/lib/company-scope";
 import { useEssState } from "@/lib/ess-state";
 import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
@@ -117,11 +118,14 @@ export function RecordsView({
 
   // 請求序號：日期／篩選連續改動時，慢回來的舊回應不能蓋掉新結果。
   const reqSeq = useRef(0);
+  const { companyId } = useCompanyScope();
   const load = useCallback(async () => {
+    void companyId; // 換公司就重抓
     const seq = ++reqSeq.current;
     setLoading(true);
     try {
       const res = await getPunchRecordsAdmin({
+        companyId: currentCompanyId() ?? undefined,
         employeeId: fEmp || undefined,
         deptId: fDept || undefined,
         type: fType || undefined,
@@ -138,7 +142,7 @@ export function RecordsView({
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
-  }, [fDept, fEmp, fFrom, fSource, fTo, fType]);
+  }, [companyId, fDept, fEmp, fFrom, fSource, fTo, fType]);
 
   // 第一次立刻載入；之後篩選／日期變動防抖 250ms（打日期時不會每個字發一支）。按「搜尋」、補登、批次匯入仍立即重抓。
   const firstLoad = useRef(true);

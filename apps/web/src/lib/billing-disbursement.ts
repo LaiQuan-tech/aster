@@ -216,6 +216,8 @@ export interface BuildLedgerInput {
   acceptanceTracked: boolean;
   /** 是否列出已放款的分攤列（「全部」模式）。 */
   includePaid: boolean;
+  /** 後台公司切換：只留這家公司的廠商付款列；省略＝全部。篩完兩邊都沒有列的專案不列。 */
+  vendorRowFilter?: (row: VendorRow) => boolean;
 }
 
 /**
@@ -317,7 +319,9 @@ export function buildLedger(input: BuildLedgerInput): ProjectLedger[] {
     });
   }
 
-  const out = [...projects.values()];
+  const keep = input.vendorRowFilter;
+  if (keep) for (const p of projects.values()) p.vendorRows = p.vendorRows.filter(keep);
+  const out = [...projects.values()].filter((p) => !keep || p.billings.length > 0 || p.vendorRows.length > 0);
   for (const p of out) {
     p.billings.sort((a, b) => a.installmentNo - b.installmentNo);
     p.vendorRows.sort(

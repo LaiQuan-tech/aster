@@ -3,6 +3,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import { BottomSheet, Button, Pill, Segmented, Textarea, useToast, type PillTone } from "@/components/ess-ui";
+import { companyStaffIds, useCompanyScope } from "@/lib/company-scope";
+import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
 import { apiErrorMessage, type ApiError } from "@/lib/api-client";
@@ -70,8 +72,13 @@ function empLabel(r: { employee_code?: string | null; employee_name?: string | n
 
 export function WorklogView() {
   const [sub, setSub] = useState<Sub>("logs");
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [allEmployees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [rosterError, setRosterError] = useState(false);
+  // 後台公司切換：三個子分頁都只看這家公司的人。
+  const { companyId } = useCompanyScope();
+  const staff = useMemo(() => companyStaffIds(allEmployees, companyId), [allEmployees, companyId]);
+  const employees = useMemo(() => (staff ? allEmployees.filter((e) => staff.has(e.id)) : allEmployees), [allEmployees, staff]);
 
   useEffect(() => {
     Promise.all([getEmployees(), getDepartments()])
@@ -79,7 +86,7 @@ export function WorklogView() {
         setEmployees(e.employees);
         setDepartments(d.departments);
       })
-      .catch(() => null);
+      .catch(() => setRosterError(true));
   }, []);
 
   return (
@@ -87,22 +94,30 @@ export function WorklogView() {
       <div className="max-w-md">
         <Segmented options={SUBS} value={sub} onChange={setSub} aria-label="工作日誌檢視" />
       </div>
-      {sub === "logs" && <LogsPanel employees={employees} departments={departments} />}
-      {sub === "plans" && <PlansPanel departments={departments} />}
-      {sub === "interviews" && <InterviewsPanel employees={employees} />}
+      <CompanyHiddenNote>未指派公司的人不在這裡。</CompanyHiddenNote>
+      {companyId && rosterError && <ErrorText>員工名冊讀不到，無法依公司篩選，請重新整理。</ErrorText>}
+      {sub === "logs" && <LogsPanel staff={staff} employees={employees} departments={departments} />}
+      {sub === "plans" && <PlansPanel staff={staff} departments={departments} />}
+      {sub === "interviews" && <InterviewsPanel staff={staff} employees={employees} />}
     </>
   );
 }
 
 /* --------------------------------------------------------------- 日誌 --- */
 
-function LogsPanel({ employees, departments }: { employees: Employee[]; departments: Department[] }) {
+type Staff = ReadonlySet<string> | null;
+
+function LogsPanel({ staff, employees, departments }: { staff: Staff; employees: Employee[]; departments: Department[] }) {
   const today = todayKey();
   const [from, setFrom] = useState(addDays(today, -13));
   const [to, setTo] = useState(today);
   const [deptId, setDeptId] = useState("");
   const [empId, setEmpId] = useState("");
-  const [rows, setRows] = useState<AdminWorklogRow[]>([]);
+  const [allRows, setRows] = useState<AdminWorklogRow[]>([]);
+  const rows = useMemo(() => (staff ? allRows.filter((r) => staff.has(r.employee_id)) : allRows), [allRows, staff]);
+  useEffect(() => {
+    if (empId && staff && staff.size > 0 && !staff.has(empId)) setEmpId("");
+  }, [empId, staff]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -292,10 +307,11 @@ function LogDetail({ log }: { log: WorkLog }) {
 
 /* ----------------------------------------------------------- 每週計畫 --- */
 
-function PlansPanel({ departments }: { departments: Department[] }) {
+function PlansPanel({ staff, departments }: { staff: Staff; departments: Department[] }) {
   const [week, setWeek] = useState(mondayOf(todayKey()));
   const [deptId, setDeptId] = useState("");
-  const [rows, setRows] = useState<AdminWorkPlanRow[]>([]);
+  const [allRows, setRows] = useState<AdminWorkPlanRow[]>([]);
+  const rows = useMemo(() => (staff ? allRows.filter((r) => staff.has(r.employee_id)) : allRows), [allRows, staff]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -489,9 +505,10 @@ function refDatesText(iv: WorklogInterview): string {
   return [...iv.ref_dates].sort().map(fmtDateWithWeekday).join("、");
 }
 
-function InterviewsPanel({ employees }: { employees: Employee[] }) {
+function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employee[] }) {
   const [status, setStatus] = useState<"" | WorklogInterview["status"]>("pending");
-  const [items, setItems] = useState<WorklogInterview[]>([]);
+  const [allItems, setItems] = useState<WorklogInterview[]>([]);
+  const items = useMemo(() => (staff ? allItems.filter((i) => staff.has(i.employee_id)) : allItems), [allItems, staff]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [editing, setEditing] = useState<WorklogInterview | null>(null);

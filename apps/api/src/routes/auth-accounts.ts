@@ -18,6 +18,8 @@ import { assertCanManageCredentials, isProtectedAccount, type PrivilegeCaller } 
 import { loadPeriodUnlockPolicy } from "../services/period-lock.js"
 import { revokeMcpAccessSafely } from "../services/mcp/revoke.js"
 import { PASSWORD_TOO_LONG_REASON, passwordTooLong, passwordTooLongRejection } from "../services/password-update-error.js"
+import { employeesHaveCompany } from "../lib/schema-compat.js"
+import { checkProjectCompany, loadTenantCompanies } from "../services/project-company.js"
 
 /**
  * A1 帳號與邀請信：
@@ -51,6 +53,8 @@ const bulkSchema = z.object({
   dryRun: z.boolean().optional(),
   /** 後台「新增員工」單筆表單：工號命中既有員工但姓名不同就擋下，不綁定。 */
   singleCreate: z.boolean().optional(),
+  /** 新建員工的所屬公司；沒帶＝照預設規則，null＝未指派。綁定既有員工時不改他原本的公司。 */
+  companyId: z.string().uuid().nullable().optional(),
 })
 
 const forgotSchema = z.object({ email: z.string().trim().email() })
@@ -132,6 +136,19 @@ authAccountsRouter.post(
       return
     }
     try {
+      const { companyId } = parsed.data
+      if (companyId !== undefined) {
+        if (!(await employeesHaveCompany())) {
+          res.status(409).json({ error: "schema_not_ready", detail: "employees.company_id (migration 0072)" })
+          return
+        }
+        const check = companyId ? checkProjectCompany(await loadTenantCompanies(tenantId), companyId) : null
+        if (check && !check.ok) {
+          const { ok: _ok, ...body } = check
+          res.status(400).json(body)
+          return
+        }
+      }
       // W5：批次建的新人也要進「待簽」名單。`bulkInviteFromCsv` 的 summary 沒有
       // 逐列的 employeeId（服務層屬別的 WP，不在本輪改動範圍），所以在這裡前後各
       // 取一次 id 集合取差集——比起讓服務層回傳新結構，這個作法完全不動共用碼。
@@ -141,6 +158,7 @@ authAccountsRouter.post(
         csv: parsed.data.csv,
         dryRun: parsed.data.dryRun,
         singleCreate: parsed.data.singleCreate,
+        companyId,
         actorEmpId: await actorEmpId(tenantId, req.auth?.userId),
         context: "POST /employees/bulk-invite",
       })
