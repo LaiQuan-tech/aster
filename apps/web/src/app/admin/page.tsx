@@ -53,7 +53,7 @@ function CompanyHome({ companyId, wholeGroup }: { companyId?: string; wholeGroup
 
   const [thisYear] = useState(() => currentYearTaipei());
   const { period, setPeriod, money, pendingOut, status } = useOverview(isGroupViewer, { year: thisYear, month: null }, companyId);
-  const attendance = useTodayAttendance(isHr);
+  const attendance = useTodayAttendance(isHr, companyId);
   const company = useCompanyName(companyId);
   const essOpen = !essState.essTabs || essState.essTabs.includes("approvals");
   const { mine, pendingLeave, loading: todoLoading } = useTodoSources({ viewer, navPending: essState.pendingApprovals, essOpen, summary, linkOn });
@@ -83,7 +83,7 @@ function CompanyHome({ companyId, wholeGroup }: { companyId?: string; wholeGroup
       </div>
 
       <TodoList
-        items={viewer ? todoItems({ summary, pendingLeave, linkOn, mine }) : []}
+        items={viewer ? todoItems({ summary, pendingLeave, linkOn, mine, oneCompany: companyId !== undefined }) : []}
         loading={todoLoading}
         incomplete={todoDataIncomplete({ summary, pendingLeave, mine })}
       />

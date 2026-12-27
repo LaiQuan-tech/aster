@@ -209,6 +209,16 @@ describe("待處理事項 todoItems", () => {
     expect(items.find((i) => i.key === "disbursements")?.text).toBe("放款單待你簽核・NT$ 12.3 萬");
   });
 
+  it("看單一公司時，不分公司的筆數標「（全集團）」；沒選公司不標", () => {
+    const of = (oneCompany: boolean) =>
+      todoItems({ summary: s(hrSummary()), pendingLeave: NONE, linkOn: HR_LINK, mine: mineOf(10, 2, 123_456), oneCompany });
+    const marked = of(true).filter((i) => `${i.text}${i.detail ?? ""}`.includes("（全集團）")).map((i) => i.key);
+    expect(marked).toContain("disbursements");
+    expect(marked).toContain("leave");
+    expect(marked).not.toContain("overdue");
+    expect(JSON.stringify(of(false))).not.toContain("全集團");
+  });
+
   it("全部為 0 → 空清單（畫面顯示「目前沒有要處理的事」）", () => {
     const zero = hrSummary({
       approvals: { leave: 0, disbursements: 0, disbursementAmount: 0, total: 0 },

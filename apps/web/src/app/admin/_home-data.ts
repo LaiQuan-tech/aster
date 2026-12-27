@@ -98,8 +98,8 @@ export function useOverview(on: boolean, initial: HomePeriod, companyId?: string
 }
 
 /** HR 的今天出缺勤：沿用打卡紀錄頁的 API（group-status 只給平台管理員）。 */
-export function useTodayAttendance(on: boolean): Load<AttendanceStatus> {
-  return useLoad(on, () => getPunchOverview({}).then(attendanceOf));
+export function useTodayAttendance(on: boolean, companyId?: string): Load<AttendanceStatus> {
+  return useLoad(on, () => getPunchOverview({}, { companyId }).then(attendanceOf));
 }
 
 /**

@@ -312,9 +312,11 @@ export interface MyApprovals {
  *   • 放款單：一律只列輪到自己簽的（別人的關卡 HR 也不能代簽）；
  *   • 獎金批次、遲到說明只給老闆與平台管理員（summary.bossTodo）。
  * boss-summary 404（舊 API）時假單退回 pendingLeave。
+ * oneCompany＝正在看單一公司：不分公司的筆數（獎金批次、輪到自己簽的單、加班另計）標「（全集團）」。
  */
-export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<number>; linkOn: LinkOn; mine: MyApprovals }): TodoItem[] {
+export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<number>; linkOn: LinkOn; mine: MyApprovals; oneCompany?: boolean }): TodoItem[] {
   const { summary, pendingLeave, linkOn, mine } = input;
+  const whole = input.oneCompany ? "（全集團）" : "";
   const s = summary.outdated ? null : summary.data;
   const items: TodoItem[] = [];
   /** href＝null：這個角色開不了，不列。 */
@@ -328,7 +330,7 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
 
   push(open(bossLinks.receivables), s?.receivables?.overdueCount, { key: "overdue", text: "逾期未收款", unit: "筆", tone: "danger" });
   const boss = s?.bossTodo;
-  push(open(bossLinks.bonusRuns) ?? bossLinks.essApprovals, boss?.bonusRunsPendingApproval, { key: "bonusRuns", text: "獎金批次待你核准", unit: "批", tone: "attention" });
+  push(open(bossLinks.bonusRuns) ?? bossLinks.essApprovals, boss?.bonusRunsPendingApproval, { key: "bonusRuns", text: `獎金批次待你核准${whole}`, unit: "批", tone: "attention" });
   push(open(bossLinks.lateReports) ?? bossLinks.essApprovals, boss?.lateReportsPending, { key: "lateReports", text: "遲到說明待你決定", unit: "筆", tone: "attention" });
 
   const att = s?.attendance;
@@ -339,15 +341,15 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
   const myRequests = mine.requests.data ?? 0;
   if (needsAttention(companyLeave) && linkOn(bossLinks.leaveApprovals)) {
     // 筆數還沒回來或讀不到都是 0 → 不寫，免得說成「0 張等你簽」。
-    const detail = myRequests > 0 ? { detail: `${fmtCount(myRequests)} 張等你簽` } : {};
+    const detail = myRequests > 0 ? { detail: `${fmtCount(myRequests)} 張等你簽${whole}` } : {};
     push(bossLinks.leaveApprovals, companyLeave, { key: "leave", text: "假單待簽核", ...detail, unit: "張", tone: "attention" });
   } else {
-    push(openOrEss(bossLinks.leaveApprovals), myRequests, { key: "leave", text: "假單待你簽核", unit: "張", tone: "attention" });
+    push(openOrEss(bossLinks.leaveApprovals), myRequests, { key: "leave", text: `假單待你簽核${whole}`, unit: "張", tone: "attention" });
   }
   const disb = mine.disbursements.data;
   push(openOrEss(bossLinks.disbursementApprovals), disb?.count, {
     key: "disbursements",
-    text: `放款單待你簽核${disb?.amount ? `・NT$ ${fmtWan(disb.amount)}` : ""}`,
+    text: `放款單待你簽核${whole}${disb?.amount ? `・NT$ ${fmtWan(disb.amount)}` : ""}`,
     unit: "張",
     tone: "attention",
   });
@@ -356,7 +358,7 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
   push(sheets, ot?.overCapPeople, { key: "overCap", text: "加班超過月上限", unit: "人", tone: "attention" });
   push(open(bossLinks.overtimeDrafts), ot?.draftCount, {
     key: "overtimeDrafts",
-    text: `加班另計待發放${ot?.draftAmount ? `・NT$ ${fmtWan(ot.draftAmount)}` : ""}${ot?.draftMissingAmount ? `（${fmtCount(ot.draftMissingAmount)} 筆未填金額）` : ""}`,
+    text: `加班另計待發放${whole}${ot?.draftAmount ? `・NT$ ${fmtWan(ot.draftAmount)}` : ""}${ot?.draftMissingAmount ? `（${fmtCount(ot.draftMissingAmount)} 筆未填金額）` : ""}`,
     unit: "筆",
     tone: "attention",
   });

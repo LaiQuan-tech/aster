@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { CompanyHiddenNote } from "@/components/CompanySwitcher";
-import { belongsToCompany, currentCompanyId, useCompanyScope } from "@/lib/company-scope";
+import { belongsToCompany, currentCompanyId, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { formatMoney3 as fmt } from "@/lib/money";
 import { buildFinanceOverview } from "@/lib/finance-overview";
 import { getReceivables, listProjectsExt, RECEIVABLE_STATE_LABELS, type ProjectListItem, type ReceivableRow } from "@/lib/projects-ext-api";
@@ -103,6 +103,8 @@ export default function FinanceOverviewPage() {
     }
   }, [companyId]);
 
+  // 換公司先清掉上一家的數字，讀取失敗時才不會混在一起。
+  useOnCompanyChange(() => { setReceivables([]); setApproved([]); });
   useEffect(() => { void load(); }, [load]);
 
   const payables = useMemo(() => allPayables.filter((p) => belongsToCompany(company, p.payingCompanyId || p.projectCompanyId)), [allPayables, company]);

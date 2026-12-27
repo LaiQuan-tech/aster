@@ -507,7 +507,7 @@ export default function PayrollMonthPage() {
             </Button>
           </div>
         </div>
-        <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
+        <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。異常提醒與沒有薪資設定的人數也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
         {runMsg && (
           <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
             {runMsg.text}
