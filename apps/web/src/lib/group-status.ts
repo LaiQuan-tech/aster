@@ -200,8 +200,8 @@ export function filterCashflow(rows: readonly CashflowRow[], f: CashflowFilters)
 export const hasCashflowFilter = (f: CashflowFilters): boolean => !!(f.dir || f.status || f.companyId || f.projectId || f.keyword.trim());
 
 /** 選中的那一項不在這個期間的選項裡 → 補在最前面，下拉才不會變成顯示「全部」。 */
-export function keepSelectedOption(options: Array<{ id: string; label: string }>, id: string, label: string): Array<{ id: string; label: string }> {
-  return !id || options.some((o) => o.id === id) ? options : [{ id, label: `${label}（這個期間沒有）` }, ...options];
+export function keepSelectedOption(options: Array<{ id: string; label: string }>, id: string, label: string, loaded = true): Array<{ id: string; label: string }> {
+  return !id || options.some((o) => o.id === id) ? options : [{ id, label: loaded ? `${label}（這個期間沒有）` : label }, ...options];
 }
 
 /**

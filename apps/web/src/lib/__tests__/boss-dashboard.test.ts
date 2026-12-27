@@ -121,7 +121,7 @@ describe("頂部大數字 headlineTiles", () => {
     expect(received).toMatchObject({ value: "1,234.6 萬", sub: "未稅，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=in&status=received" });
     expect(received.title).toContain("12,345,678 元");
     expect(paidOut).toMatchObject({ value: "400 萬", sub: "代扣前，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=out&status=paid" });
-    expect(recv).toMatchObject({ value: "250 萬", sub: "目前逾期 4 筆", subTone: "danger", tone: "normal", href: bossLinks.receivables });
+    expect(recv).toMatchObject({ value: "250 萬", sub: "目前逾期 4 筆，含關係企業", subTone: "danger", tone: "normal", href: bossLinks.receivables });
     expect(pendingOut).toMatchObject({ value: "35 萬", sub: "共 3 筆，1 筆待簽核，含關係企業", href: "/admin/cashflow?dir=out&status=payable" });
     // 只有逾期會標色
     expect(tiles.every((t) => t.tone === "normal")).toBe(true);
@@ -137,7 +137,7 @@ describe("頂部大數字 headlineTiles", () => {
     expect(tiles.map((t) => [t.value, t.sub])).toEqual([
       ["10", "未稅，不含關係企業"],
       ["0", "尚無支出紀錄"],
-      ["0", "目前沒有逾期"],
+      ["0", "目前沒有逾期，含關係企業"],
       ["0", "目前沒有"],
     ]);
     expect(tiles[2].subTone).toBe("normal");

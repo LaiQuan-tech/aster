@@ -303,7 +303,7 @@ export function headlineTiles(input: {
       loading: summary.loading,
       value: fmtWan(r?.unreceivedTotal),
       // 這格不隨首頁的年度／月份變，group 版要寫明「目前」。
-      sub: !r ? null : viewer !== "group" ? `逾期 ${fmtCount(r.overdueCount)} 筆` : r.overdueCount > 0 ? `目前逾期 ${fmtCount(r.overdueCount)} 筆` : "目前沒有逾期",
+      sub: !r ? null : viewer !== "group" ? `逾期 ${fmtCount(r.overdueCount)} 筆` : `${r.overdueCount > 0 ? `目前逾期 ${fmtCount(r.overdueCount)} 筆` : "目前沒有逾期"}，含關係企業`,
       title: r ? `${fmtMoney(r.unreceivedTotal)} 元` : undefined,
       href: href(bossLinks.receivables),
       ...(viewer === "group"

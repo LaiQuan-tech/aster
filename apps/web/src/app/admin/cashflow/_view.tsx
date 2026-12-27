@@ -64,11 +64,11 @@ export function CashflowView({
   const projectName = names.get(filters.projectId) ?? "已選的專案";
   const companyName = names.get(filters.companyId) ?? "已選的公司";
   const projects = useMemo(
-    () => keepSelectedOption(cashflowProjectOptions(data?.rows ?? []), filters.projectId, projectName),
+    () => keepSelectedOption(cashflowProjectOptions(data?.rows ?? []), filters.projectId, projectName, data !== null),
     [data, filters.projectId, projectName],
   );
   const multiCompany = (data?.companies.length ?? 0) > 1;
-  const companies = keepSelectedOption((data?.companies ?? []).map((c) => ({ id: c.id, label: c.name })), filters.companyId, companyName);
+  const companies = keepSelectedOption((data?.companies ?? []).map((c) => ({ id: c.id, label: c.name })), filters.companyId, companyName, data !== null);
   const undatedReceived = undatedReceivedOf(data?.rows ?? [], filters);
   const undated = rows.filter((r) => r.date === null).length;
   const shown = rows.slice(0, limit);
@@ -197,7 +197,8 @@ export function CashflowView({
           <p className="mt-1 text-xs leading-5 text-gray-500">
             只加總已收與已匯款；收入未稅、匯出為代扣前金額{sums.hasAffiliate ? "；關係企業往來不計入" : ""}
             {notCounted ? `。清單內另有${notCounted}，不在合計內` : ""}
-            {data.outsideOpen.count > 0 ? (
+            {/* 這個數字是全集團的，套了篩選就不顯示，免得被看成篩選後的未收款。 */}
+            {data.outsideOpen.count > 0 && !hasCashflowFilter(filters) ? (
               <>
                 。另有 {fmtCount(data.outsideOpen.count)} 筆其他期間請款的未收款（{fmtMoney(data.outsideOpen.amount)} 元）不在此期間，
                 <Link href="/admin/disbursements?view=receivables" className="underline">
