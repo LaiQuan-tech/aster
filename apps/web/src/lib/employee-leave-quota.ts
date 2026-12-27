@@ -124,7 +124,7 @@ function bucketLabel(b: LeaveBalance): string {
 
 /**
  * 預設要顯示的桶：期間包含參考日者（多個取起日最新，與扣假 resolveBalanceBucket 同規則）；
- * 沒有 → 起日最新的那一個；舊庫（沒有期間）→ 該年那一桶。
+ * 沒有 → 起日最新、有額度的那一個（只有記帳的舊年度不拿來改，回 null＝新年度尚未設定）；舊庫（沒有期間）→ 該年那一桶。
  */
 export function defaultQuotaBucket(buckets: readonly LeaveBalance[], refDate: string): LeaveBalance | null {
   if (buckets.length === 0) return null;
@@ -134,7 +134,7 @@ export function defaultQuotaBucket(buckets: readonly LeaveBalance[], refDate: st
     return buckets.find((b) => Number(b.year) === year) ?? buckets[0]!;
   }
   const sorted = [...withPeriod].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1));
-  return sorted.find((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string)) ?? sorted[0]!;
+  return sorted.find((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string)) ?? sorted.find((b) => num(b.entitled) + num(b.deferred) > 0) ?? null;
 }
 
 /** 參考日：今天在所選年度內＝今天；過去年度＝12/31；未來年度＝1/1（同後端 referenceDate）。 */
@@ -221,7 +221,7 @@ export type QuotaSavePlan =
 /**
  * 儲存計畫（不送 API）：
  *   • 有桶 → POST /leave-balances/adjustments（balanceId、差額＝新額度−原額度，原因前加「設定額度為 N 小時（原 M）」）；
- *   • 沒桶 → PUT /leave-balances（該年 1/1～12/31 曆年桶，note＝「手動設定額度：原因」）。
+ *   • 沒桶 → PUT /leave-balances（事假、病假類＝這個人的年度，其他＝該年 1/1～12/31，由後端決定；note＝「手動設定額度：原因」）。
  * 只改本期給假（entitled）；遞延與已用不動。
  */
 export function planQuotaSave(

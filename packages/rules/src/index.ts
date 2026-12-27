@@ -270,4 +270,5 @@ export {
   type EmploymentLifecycleFields,
   type EmploymentState,
 } from "./employment-lifecycle.js";
+export { calendarLeaveYear, leaveYearFor, usesLeaveYear, type LeaveYear, type LeaveYearOf } from "./leave-year.js";
 export { MIN_DATE_YEAR, implausibleDateMessage, rocDateToAd } from "./roc-date.js";

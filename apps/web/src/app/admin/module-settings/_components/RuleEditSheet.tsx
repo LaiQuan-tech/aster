@@ -267,8 +267,8 @@ function AnnualFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings })
         label="制度"
         value={form.basis}
         onChange={(v) => patch({ basis: v })}
-        options={[["anniversary", "到職日週年制（自動發放）"], ["calendar", "曆年制（不自動發放）"]]}
-        hint="法律以到職日起算；曆年制要另外和員工約定。"
+        options={[["anniversary", "到職日週年制（特休自動發放）"], ["calendar", "曆年制（特休不自動發放）"]]}
+        hint="法律以到職日起算；曆年制要另外和員工約定。事假、病假的年度額度跟著同一個制度。"
       />
     );
   }

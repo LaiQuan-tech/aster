@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { logger } from "../lib/logger.js"
+import { realignLeaveYears } from "../services/leave-year.js"
 import { AnnualLeaveError, grantAnnualLeave } from "../services/annual-leave.js"
 import { CalendarImportNotMigratedError, runHolidayImportJob } from "../services/holiday-import.js"
 import { runVehicleReminders } from "../services/vehicle-reminders.js"
@@ -114,6 +116,10 @@ internalCronRouter.post(
             ...(parsed.data.asOf ? { asOf: parsed.data.asOf } : {}),
             ...(parsed.data.dryRun === true ? { dryRun: true } : {}),
           })
+          // 到職日補填或更正後，事假、病假的記帳桶換到新的年度；失敗不影響特休給假。
+          if (parsed.data.dryRun !== true) {
+            await realignLeaveYears(tenantId).catch((err: unknown) => logger.error({ err, tenantId }, "leave year realign failed"))
+          }
           results.push({
             tenantId,
             ok: true,

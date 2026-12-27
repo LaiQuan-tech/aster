@@ -146,7 +146,8 @@ function pickEffective<T extends OverviewBalanceRow>(buckets: T[], refDate: stri
 export function effectiveCell(buckets: OverviewBalanceRow[], refDate: string, today: string): OverviewCell {
   const { picked, overlapCount } = pickEffective(buckets, refDate)
   const cell = summarizeBuckets(picked, today)
-  if (buckets.length > 0 && picked.length === 0) cell.noActivePeriod = true
+  // 只有記帳、沒有額度的桶過期＝新年度還沒請過，不用提醒。
+  if (picked.length === 0 && buckets.some((b) => num(b.entitled) + num(b.deferred) > 0)) cell.noActivePeriod = true
   if (overlapCount > 0) cell.overlapCount = overlapCount
   return cell
 }

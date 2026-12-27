@@ -4,7 +4,7 @@
  * 資料來自 API 在 GET /requests/pending-approvals、GET /requests（HR）請假列附的 `leaveBalance`
  * （apps/api/src/services/leave-balance-summary.ts）：判斷與送單／核准擋額度同一套。
  *   • 有額度 →「剩餘 X 小時（約 Y）· 簽核中 Z 小時」；本單（＋其他簽核中）核准後超過剩餘 → 紅字提醒。
- *   • 無額度 →「今年已請 X 小時（約 Y）」。
+ *   • 無額度 →「本年度已請 X 小時（約 Y）」。
  */
 import { formatLeaveDuration, formatLeaveRemaining } from "./leave-duration";
 import type { StatutoryCapKind } from "./statutory-leave-cap";
@@ -80,7 +80,7 @@ export interface LeaveBalanceSummaryView {
 /**
  * requestHours：本單時數（leave_requests.hours）。
  * leaveTypeName：本單假別名稱（API 的 leave_type_name，租戶假別設定為準）；有給就寫進文字，
- * 讓主管知道是哪個假別的累計（「今年已請病假 8 小時」「特休剩餘 40 小時」）。
+ * 讓主管知道是哪個假別的累計（「本年度已請病假 8 小時」「特休剩餘 40 小時」）。
  */
 export function leaveBalanceSummaryView(
   lb: LeaveBalanceSummary | null | undefined,
@@ -111,7 +111,7 @@ export function leaveBalanceSummaryView(
   }
   if (!lb.capped || lb.remainingHours == null) {
     const used = round2(num(lb.usedHours));
-    return { text: withEstimate(`今年已請${name ? name : ""} ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）${menstrualMergedNote(lb.menstrualMergedHours)}`), warning: unitWarn };
+    return { text: withEstimate(`本年度已請${name ? name : ""} ${used} 小時（約 ${formatLeaveDuration(used, hpd)}）${menstrualMergedNote(lb.menstrualMergedHours)}`), warning: unitWarn };
   }
   const remaining = round2(num(lb.remainingHours));
   const pending = round2(num(lb.pendingHours));
@@ -132,7 +132,7 @@ export function leaveBalanceSummaryView(
 }
 
 /**
- * 申請人「各假別」一覽（2026-11-17 業主：每張請假單都要看到這個人各假別今年已請多少、還剩多少）。
+ * 申請人「各假別」一覽（2026-11-17 業主：每張請假單都要看到這個人各假別本年度已請多少、還剩多少）。
  * 資料是 API 附的 `leaveBalancesByType`（apps/api/src/services/leave-balance-summary.ts，與擋額度、ESS 假別額度同一套算法）。
  */
 export interface LeaveTypeBalanceEntry {
@@ -160,7 +160,7 @@ export interface LeaveTypeBalanceItem {
   current: boolean;
   /**
    * 「已請 16 小時（約 2 天）／剩 40 小時（約 5 天）・簽核中 4 小時」；無額度「已請 12 小時（約 1 天 4 時）（無額度）」。
-   * 補休的已用是補休帳歷年累計（不是今年）→「累計已用」。
+   * 補休的已用是補休帳歷年累計（不是本年度）→「累計已用」。
    */
   text: string;
   /** 剩餘為負（超用）。 */

@@ -180,7 +180,7 @@ export function LeaveForm({
     totalHours > 0 &&
     !isWholeDayLeave({ hours: totalHours, segments: isRange ? list.segments : result.segments }, shiftWorkHours(defaultShift) || hoursPerDay || 8);
 
-  // 生理假（2026-11-17）：顯示本月／今年已用（已核准＋簽核中，GET /leave-balances/menstrual-usage）；
+  // 生理假（2026-11-17）：顯示本月／本年度已用（已核准＋簽核中，GET /leave-balances/menstrual-usage）；
   // 本單都在同一個月且加上去超過 1 日 → 紅字並停用送出（跨月的單交給 API 按月切開檢查）。讀不到就不顯示、不擋。
   const isMenstrual = isMenstrualLeaveType(selectedType);
   const [menstrualUsage, setMenstrualUsage] = useState<MenstrualUsage | null>(null);
@@ -569,7 +569,7 @@ export function LeaveForm({
         {parentalNotWhole && <SummaryLine tone="red">{PARENTAL_LEAVE_WHOLE_DAYS_MESSAGE}</SummaryLine>}
         {isMenstrual && menstrualUsage && (
           <SummaryLine>
-            本月已用 {formatLeaveDuration(menstrualUsage.monthUsedHours, menstrualUsage.hoursPerDay)}／1 日、今年已用{" "}
+            本月已用 {formatLeaveDuration(menstrualUsage.monthUsedHours, menstrualUsage.hoursPerDay)}／1 日、本年度（{menstrualUsage.yearStart.replaceAll("-", "/")}～{menstrualUsage.yearEnd.replaceAll("-", "/")}）已用{" "}
             {formatLeaveDuration(menstrualUsage.yearUsedHours, menstrualUsage.hoursPerDay)}／3 日（超過的部分併入病假計算）
           </SummaryLine>
         )}

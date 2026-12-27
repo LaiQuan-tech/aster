@@ -24,7 +24,7 @@ export type OvertimeBeyondCap = "settle_separately" | "warn" | "pay_in_month";
 export type RegularLeavePay = "statutory" | "max_rest_day";
 /** 國定假日出勤加發：做 1 給 8／max(做 1 給 8, 平日倍率 × 整段工時)。省略 = statutory。 */
 export type FixedHolidayPay = "statutory" | "max_weekday";
-/** 特休制度：到職日週年制／曆年制。 */
+/** 假別年度：到職日週年制／曆年制。 */
 export type AnnualLeaveBasis = "anniversary" | "calendar";
 
 export interface AnnualLeaveTier {

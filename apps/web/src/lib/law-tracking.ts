@@ -237,8 +237,8 @@ export function buildAnnualLeaveStandard(rules: RuleConfig): AnnualLeaveStandard
   return {
     basisText:
       policy.basis === "calendar"
-        ? `曆年制：每年 1 月 1 日到 12 月 31 日為一個年度。系統不會自動發放，由人資在「假別餘額」手動給假。1 日以 ${num(hours)} 小時計。`
-        : `週年制：每個人的年度從自己的到職日起算，滿年資當天由系統自動發放。1 日以 ${num(hours)} 小時計。`,
+        ? `曆年制：每年 1 月 1 日到 12 月 31 日為一個年度。系統不會自動發放，由人資在「假別餘額」手動給假；事假、病假的額度也照這個年度算。1 日以 ${num(hours)} 小時計。`
+        : `週年制：每個人的年度從自己的到職日起算，滿年資當天由系統自動發放；事假、家庭照顧假、病假、生理假的額度也從到職日起算（沒填到職日的人先照曆年）。1 日以 ${num(hours)} 小時計。`,
     tiers,
     incrementCompany: incrementText(policy.increment),
     incrementStatutory: incrementText(DEFAULT_ANNUAL_LEAVE_INCREMENT),

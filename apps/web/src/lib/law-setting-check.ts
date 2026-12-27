@@ -506,7 +506,7 @@ function annualLeaveRow(rules: RuleConfig): SettingCheckRow {
       status: "manual",
       statusText: "需人工確認",
       note: "年資表不低於法定。但曆年制時系統不會自動發特休，要由人資在「假別餘額」手動給；請確認每個人按到職日比例換算後，天數沒有少於法定。",
-      where: whereForm("特休制度"),
+      where: whereForm("假別年度"),
     };
   }
   return { ...base, company, status: "ok", statusText: "合格", note: "每一段年資的天數都不低於法定。如果之後把某個年資的天數改少，這裡會列出是哪一段年資不足。", where: null };

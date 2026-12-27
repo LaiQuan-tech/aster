@@ -57,8 +57,9 @@ describe("defaultQuotaBucket", () => {
     expect(defaultQuotaBucket([older, newer], "2026-03-01")?.id).toBe("b1");
     expect(defaultQuotaBucket([older, newer], "2026-11-17")?.id).toBe("b2");
   });
-  it("都不含 → 起日最新；沒有桶 → null", () => {
-    expect(defaultQuotaBucket([older], "2026-12-31")?.id).toBe("b1");
+  it("都不含 → 起日最新、有額度的；只有記帳的舊年度不拿來改；沒有桶 → null", () => {
+    expect(defaultQuotaBucket([{ ...older, entitled: 40 }], "2026-12-31")?.id).toBe("b1");
+    expect(defaultQuotaBucket([{ ...older, entitled: 0, deferred: 0 }], "2026-12-31")).toBeNull();
     expect(defaultQuotaBucket([], "2026-01-01")).toBeNull();
   });
 });

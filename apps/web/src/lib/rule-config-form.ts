@@ -604,7 +604,7 @@ const OPTION_LABELS: Record<string, string> = {
 
 /** 欄位名稱；兩張卡都有 basis，看值分辨。 */
 export function fieldLabel(key: string, value: unknown): string {
-  return value === "anniversary" || value === "calendar" ? "特休制度" : (FIELD_LABELS[key as AnyField] ?? key);
+  return value === "anniversary" || value === "calendar" ? "假別年度" : (FIELD_LABELS[key as AnyField] ?? key);
 }
 
 /** 表單值 → 給人看的字。 */

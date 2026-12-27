@@ -260,7 +260,7 @@ describe("規則參數頁：修改一項", () => {
     expect(propsOf(labeled(m, "修改平日加班")).disabled).toBeFalsy();
     expect(propsOf(area(m)).value).toBe("{改到一半");
     expect(m.text()).not.toContain("別人也改過");
-    await edit(m, "特休制度");
+    await edit(m, "假別年度");
     await type(under(m, "制度"), "calendar");
     await click(m, SAVE);
     expect(puts[1]!.body.leave).toEqual({ annualLeaveBasis: "calendar" });
@@ -482,7 +482,7 @@ describe("規則參數頁：修改一項", () => {
     expect(confirms).toEqual([]);
     await act(async () => { open(); await Promise.all(done); });
     expect(puts).toHaveLength(1);
-    await edit(m, "特休制度");
+    await edit(m, "假別年度");
     await type(under(m, "制度"), "calendar");
     await click(m, SAVE);
     expect(puts).toHaveLength(2);

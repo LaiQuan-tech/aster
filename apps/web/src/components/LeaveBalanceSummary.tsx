@@ -14,7 +14,7 @@ export function LeaveBalanceSummaryText({
 }: {
   balance: LeaveBalanceSummary | null | undefined;
   hours: number | string | null | undefined;
-  /** 本單假別名稱：寫進「今年已請{假別}」「{假別}剩餘」。 */
+  /** 本單假別名稱：寫進「本年度已請{假別}」「{假別}剩餘」。 */
   leaveTypeName?: string | null;
   className?: string;
 }) {
@@ -48,7 +48,7 @@ export function LeaveTypeBalanceList({
   if (items.length === 0) return null;
   return (
     <div className={className} data-testid="leave-type-balances">
-      {showHeading && <p className="text-gray-400">申請人各假別（今年）</p>}
+      {showHeading && <p className="text-gray-400">申請人各假別（本年度）</p>}
       <ul className={showHeading ? "mt-0.5 space-y-0.5" : "space-y-0.5"}>
         {items.map((item) => (
           <li

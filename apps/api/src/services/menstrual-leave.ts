@@ -28,7 +28,7 @@
  * 退回待簽核」時發生。之後若開放撤銷已核准，呼叫 reverseMenstrualSickMerge 即可（冪等）。
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { statutoryLeaveKindOf } from "@hr/rules"
+import { calendarLeaveYear, statutoryLeaveKindOf, type LeaveYearOf } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -36,6 +36,7 @@ import { localDateKey } from "../lib/tz.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
 import { loadDailyRegularHours } from "./daily-regular-hours.js"
+import { leaveYearForType, loadLeaveYear } from "./leave-year.js"
 import { resolveBalanceBucket, resolveHours, type BalanceBucket } from "./ledger.js"
 import { bucketCoversDate, bucketHasQuota, bucketRemaining, pendingHoursInBucket } from "./leave-balance-cap.js"
 
@@ -109,11 +110,15 @@ export function hoursByDate(req: LeaveRequestLike, tz: string): Map<string, numb
   return out
 }
 
-/** 依日期前綴（月 'YYYY-MM'＝7、年 'YYYY'＝4）加總。 */
-export function sumByPrefix(byDate: Map<string, number>, len: 4 | 7): Map<string, number> {
+/** 依月份（'YYYY-MM'）加總。 */
+export const sumByMonth = (byDate: Map<string, number>) => sumByKey(byDate, (d) => d.slice(0, 7))
+/** 依假別年度加總，鍵＝年度起日。 */
+export const sumByLeaveYear = (byDate: Map<string, number>, yearOf: LeaveYearOf) => sumByKey(byDate, (d) => yearOf(d).start)
+
+function sumByKey(byDate: Map<string, number>, keyOf: (d: string) => string): Map<string, number> {
   const out = new Map<string, number>()
   for (const [d, h] of byDate) {
-    const k = d.slice(0, len)
+    const k = keyOf(d)
     out.set(k, round2((out.get(k) ?? 0) + h))
   }
   return out
@@ -121,20 +126,21 @@ export function sumByPrefix(byDate: Map<string, number>, len: 4 | 7): Map<string
 
 /**
  * 本單（或一批簽核中單）逐日時數中，哪幾天的哪些時數會「併入病假」：
- * 依年分組、日期由早到晚吃掉該年剩下的 3 日門檻，吃不下的部分記在那一天。
- * yearUsedBefore＝各年（'YYYY'）在這批之前已算進去的生理假時數。
+ * 依假別年度分組、日期由早到晚吃掉該年度剩下的 3 日門檻，吃不下的部分記在那一天。
+ * yearUsedBefore＝各年度（鍵＝年度起日）在這批之前已算進去的生理假時數。
  * 併入的時數用「實際被併入那天」選病假桶（週年制期間在年中跨界時，才會記到正確的期間桶）。
  */
 export function mergedHoursByDate(
   yearUsedBefore: Map<string, number>,
   byDate: Map<string, number>,
   dayHours: number,
+  yearOf: LeaveYearOf = calendarLeaveYear,
 ): Map<string, number> {
   const out = new Map<string, number>()
   const threshold = MENSTRUAL_YEAR_THRESHOLD_DAYS * dayHours
   const used = new Map<string, number>()
   for (const d of Array.from(byDate.keys()).sort()) {
-    const year = d.slice(0, 4)
+    const year = yearOf(d).start
     const before = used.has(year) ? used.get(year)! : Math.max(0, yearUsedBefore.get(year) ?? 0)
     const h = Math.max(0, byDate.get(d) ?? 0)
     const room = Math.max(0, threshold - before)
@@ -323,13 +329,14 @@ interface Ctx {
   tz: string
   dayHours: number
   types: StatutoryTypes
+  yearOf: LeaveYearOf
 }
 
 async function contextFor(t: MenstrualTarget, supabase: SupabaseClient): Promise<Ctx | null> {
   const types = await loadStatutoryTypes(t.tenantId, supabase)
   if (!types.menstrualIds.has(t.leaveTypeId)) return null
-  const [tz, dayHours] = await Promise.all([getTenantTimezone(t.tenantId), loadDailyRegularHours(t.tenantId)])
-  return { tz, dayHours: dayHours > 0 ? dayHours : 8, types }
+  const [tz, dayHours, yearOf] = await Promise.all([getTenantTimezone(t.tenantId), loadDailyRegularHours(t.tenantId), loadLeaveYear(t.tenantId, t.employeeId, supabase)])
+  return { tz, dayHours: dayHours > 0 ? dayHours : 8, types, yearOf }
 }
 
 function thisByDate(t: MenstrualTarget, tz: string): Map<string, number> {
@@ -353,7 +360,7 @@ async function evaluate(
     statuses: ["approved", "pending"],
     excludeRequestId: t.requestId,
   }, supabase)
-  const monthly = evaluateMonthlyCap({ existingByMonth: sumByPrefix(existing, 7), thisByMonth: sumByPrefix(mine, 7), dayHours: ctx.dayHours })
+  const monthly = evaluateMonthlyCap({ existingByMonth: sumByMonth(existing), thisByMonth: sumByMonth(mine), dayHours: ctx.dayHours })
   if (monthly) return monthly
 
   const sickTypeId = ctx.types.sickTypeId
@@ -362,12 +369,12 @@ async function evaluate(
     opts.yearStatuses.length === 2
       ? existing
       : await menstrualHoursByDate(t.tenantId, t.employeeId, ctx.types.menstrualIds, ctx.tz, { statuses: opts.yearStatuses, excludeRequestId: t.requestId }, supabase)
-  const mergedDates = mergedHoursByDate(sumByPrefix(yearExisting, 4), mine, ctx.dayHours)
+  const mergedDates = mergedHoursByDate(sumByLeaveYear(yearExisting, ctx.yearOf), mine, ctx.dayHours, ctx.yearOf)
   // 送單：病假「簽核中」另含其他簽核中生理假單預估會併入的時數（以已核准為底、依日期先後吃門檻）。
   const otherPendingMerge = opts.includeSickPending
     ? await estimatePendingMerge(t.tenantId, t.employeeId, ctx, t.requestId, supabase)
     : null
-  for (const group of await groupByBucket(supabase, t, sickTypeId, mergedDates)) {
+  for (const group of await groupByBucket(supabase, t, sickTypeId, mergedDates, ctx.yearOf)) {
     const bucket = group.bucket
     if (!bucket || !bucketHasQuota(bucket)) continue
     const pending = opts.includeSickPending
@@ -401,20 +408,21 @@ interface BucketGroup {
 
 /**
  * 併入病假的逐日時數 → 依「那一天」所屬的病假桶分組（同 ledger.resolveBalanceBucket 選桶）。
- * 沒有桶的日期依年份分組（最終核准時一年建一個曆年記帳桶）。
+ * 沒有桶的日期依假別年度分組（最終核准時一個年度建一個記帳桶）。
  */
 async function groupByBucket(
   supabase: SupabaseClient,
   t: { tenantId: string; employeeId: string },
   sickTypeId: string,
   mergedDates: Map<string, number>,
+  yearOf: LeaveYearOf,
 ): Promise<BucketGroup[]> {
   const groups = new Map<string, BucketGroup>()
   for (const d of Array.from(mergedDates.keys()).sort()) {
     const h = mergedDates.get(d) ?? 0
     if (h <= EPS) continue
     const bucket = await resolveBalanceBucket(supabase, t.tenantId, t.employeeId, sickTypeId, d)
-    const k = bucket ? `b:${bucket.id}` : `y:${d.slice(0, 4)}`
+    const k = bucket ? `b:${bucket.id}` : `y:${yearOf(d).start}`
     const g = groups.get(k)
     if (g) g.hours = round2(g.hours + h)
     else groups.set(k, { bucket, hours: round2(h), firstDate: d })
@@ -438,6 +446,7 @@ export function estimatePendingMergeFrom(
   approvedYearUsed: Map<string, number>,
   pending: Array<{ byDate: Map<string, number>; merge: MergeEntry[] }>,
   dayHours: number,
+  yearOf: LeaveYearOf = calendarLeaveYear,
 ): PendingMergeEstimate {
   const plain = new Map<string, number>()
   const byBucket = new Map<string, number>()
@@ -445,12 +454,12 @@ export function estimatePendingMergeFrom(
   for (const p of pending) {
     if (p.merge.length > 0) {
       for (const e of p.merge) if (e.reversed) byBucket.set(e.bucketId, round2((byBucket.get(e.bucketId) ?? 0) + e.hours))
-      for (const [y, h] of sumByPrefix(p.byDate, 4)) base.set(y, round2((base.get(y) ?? 0) + h))
+      for (const [y, h] of sumByLeaveYear(p.byDate, yearOf)) base.set(y, round2((base.get(y) ?? 0) + h))
       continue
     }
     for (const [d, h] of p.byDate) plain.set(d, round2((plain.get(d) ?? 0) + h))
   }
-  return { byDate: plain.size > 0 ? mergedHoursByDate(base, plain, dayHours) : new Map(), byBucket }
+  return { byDate: plain.size > 0 ? mergedHoursByDate(base, plain, dayHours, yearOf) : new Map(), byBucket }
 }
 
 /** 預估併入裡落在某病假桶的時數。 */
@@ -488,7 +497,7 @@ async function estimatePendingMerge(
     .filter((r) => r.id !== excludeRequestId)
     .map((r) => ({ byDate: hoursByDate(r, ctx.tz), merge: parseMergeEntries(r.menstrual_sick_merge) }))
   if (pending.length === 0) return empty
-  return estimatePendingMergeFrom(sumByPrefix(approved, 4), pending, ctx.dayHours)
+  return estimatePendingMergeFrom(sumByLeaveYear(approved, ctx.yearOf), pending, ctx.dayHours, ctx.yearOf)
 }
 
 /**
@@ -502,8 +511,8 @@ export async function pendingMenstrualMergeInSickBucket(
 ): Promise<number> {
   const types = await loadStatutoryTypes(t.tenantId, supabase)
   if (!types.sickTypeId || types.sickTypeId !== t.leaveTypeId || types.menstrualIds.size === 0) return 0
-  const [tz, dayHours] = await Promise.all([getTenantTimezone(t.tenantId), loadDailyRegularHours(t.tenantId)])
-  const est = await estimatePendingMerge(t.tenantId, t.employeeId, { tz, dayHours: dayHours > 0 ? dayHours : 8, types }, undefined, supabase)
+  const [tz, dayHours, yearOf] = await Promise.all([getTenantTimezone(t.tenantId), loadDailyRegularHours(t.tenantId), loadLeaveYear(t.tenantId, t.employeeId, supabase)])
+  const est = await estimatePendingMerge(t.tenantId, t.employeeId, { tz, dayHours: dayHours > 0 ? dayHours : 8, types, yearOf }, undefined, supabase)
   return estimateInBucket(est, bucket)
 }
 
@@ -574,7 +583,7 @@ export async function debitQuotaBucketChecked(supabase: SupabaseClient, bucket: 
   throw new Error("menstrual sick debit: too many concurrent updates")
 }
 
-/** 病假沒有桶：照 ledger.debitLeaveBalance 的規則建 entitled=0 的曆年記帳桶，回 id。 */
+/** 病假沒有桶：照 ledger.debitLeaveBalance 的規則建 entitled=0 的記帳桶（照這個人的假別年度），回 id。 */
 export async function insertLedgerBucket(
   supabase: SupabaseClient,
   t: { tenantId: string; employeeId: string },
@@ -582,19 +591,19 @@ export async function insertLedgerBucket(
   dateKey: string,
   hours: number,
 ): Promise<string> {
-  const year = Number(dateKey.slice(0, 4))
+  const period = (await leaveYearForType(t.tenantId, t.employeeId, sickTypeId, supabase))(dateKey)
   const row: Record<string, unknown> = {
     tenant_id: t.tenantId,
     employee_id: t.employeeId,
     leave_type_id: sickTypeId,
-    year,
+    year: Number(period.start.slice(0, 4)),
     entitled: 0,
     used: hours,
     deferred: 0,
   }
   if (await leaveBalancesHavePeriod()) {
-    row.period_start = `${year}-01-01`
-    row.period_end = `${year}-12-31`
+    row.period_start = period.start
+    row.period_end = period.end
   }
   const { data, error } = await supabase.from("leave_balances").insert(row).select("id").single()
   if (error || !data) throw new Error(`menstrual sick bucket insert: ${error?.message}`)
@@ -625,7 +634,7 @@ export async function applyMenstrualOnFinalApproval(
     statuses: ["approved", "pending"],
     excludeRequestId: t.requestId,
   }, supabase)
-  const monthly = evaluateMonthlyCap({ existingByMonth: sumByPrefix(existing, 7), thisByMonth: sumByPrefix(mine, 7), dayHours: ctx.dayHours })
+  const monthly = evaluateMonthlyCap({ existingByMonth: sumByMonth(existing), thisByMonth: sumByMonth(mine), dayHours: ctx.dayHours })
   if (monthly) return { status: "blocked", violation: monthly }
 
   const sickTypeId = ctx.types.sickTypeId
@@ -658,7 +667,7 @@ export async function applyMenstrualOnFinalApproval(
     statuses: ["approved"],
     excludeRequestId: t.requestId,
   }, supabase)
-  const yearUsed = sumByPrefix(approvedOthers, 4)
+  const yearUsed = sumByLeaveYear(approvedOthers, ctx.yearOf)
   const entries: Array<{ bucketId: string; hours: number }> = []
   const rollback = async () => {
     for (const e of entries) {
@@ -671,7 +680,7 @@ export async function applyMenstrualOnFinalApproval(
   }
   try {
     // 併入的時數依「實際被併入那天」選病假桶（週年制期間跨界時，跨界前後分別記到各自的期間桶）。
-    for (const group of await groupByBucket(supabase, t, sickTypeId, mergedHoursByDate(yearUsed, mine, ctx.dayHours))) {
+    for (const group of await groupByBucket(supabase, t, sickTypeId, mergedHoursByDate(yearUsed, mine, ctx.dayHours, ctx.yearOf), ctx.yearOf)) {
       const mergedIntoSick = group.hours
       const bucket = group.bucket
       const year = group.firstDate.slice(0, 4)
@@ -902,11 +911,12 @@ export async function reverseMenstrualSickMerge(
 export interface MenstrualUsage {
   /** 'YYYY-MM' */
   month: string
-  /** 'YYYY' */
-  year: string
+  /** 年度起迄（到職日週年或曆年）。 */
+  yearStart: string
+  yearEnd: string
   /** 當月已核准＋簽核中（小時）。 */
   monthUsedHours: number
-  /** 當年已核准＋簽核中（小時）。 */
+  /** 本年度已核准＋簽核中（小時）。 */
   yearUsedHours: number
   monthCapHours: number
   yearThresholdHours: number
@@ -915,16 +925,17 @@ export interface MenstrualUsage {
 
 /** 某員某日（租戶時區）所在月份／年份的生理假用量（ESS 請假表單顯示）。 */
 export async function loadMenstrualUsage(tenantId: string, employeeId: string, dateKey: string): Promise<MenstrualUsage> {
-  const [types, tz, hpd] = await Promise.all([loadStatutoryTypes(tenantId), getTenantTimezone(tenantId), loadDailyRegularHours(tenantId)])
+  const [types, tz, hpd, yearOf] = await Promise.all([loadStatutoryTypes(tenantId), getTenantTimezone(tenantId), loadDailyRegularHours(tenantId), loadLeaveYear(tenantId, employeeId)])
   const dayHours = hpd > 0 ? hpd : 8
   const byDate = await menstrualHoursByDate(tenantId, employeeId, types.menstrualIds, tz, { statuses: ["approved", "pending"] })
   const month = dateKey.slice(0, 7)
-  const year = dateKey.slice(0, 4)
+  const year = yearOf(dateKey)
   return {
     month,
-    year,
-    monthUsedHours: sumByPrefix(byDate, 7).get(month) ?? 0,
-    yearUsedHours: sumByPrefix(byDate, 4).get(year) ?? 0,
+    yearStart: year.start,
+    yearEnd: year.end,
+    monthUsedHours: sumByMonth(byDate).get(month) ?? 0,
+    yearUsedHours: sumByLeaveYear(byDate, yearOf).get(year.start) ?? 0,
     monthCapHours: round2(MENSTRUAL_MONTHLY_CAP_DAYS * dayHours),
     yearThresholdHours: round2(MENSTRUAL_YEAR_THRESHOLD_DAYS * dayHours),
     hoursPerDay: dayHours,

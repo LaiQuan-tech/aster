@@ -30,19 +30,19 @@ describe("leaveBalanceSummaryView", () => {
     );
   });
 
-  it("無額度：今年已請", () => {
+  it("無額度：本年度已請", () => {
     expect(leaveBalanceSummaryView({ capped: false, source: null, remainingHours: null, pendingHours: 0, usedHours: 12, hoursPerDay: 8 }, 4)).toEqual({
-      text: "今年已請 12 小時（約 1 天 4 時）",
+      text: "本年度已請 12 小時（約 1 天 4 時）",
       warning: null,
     });
   });
 });
 
 describe("leaveBalanceSummaryView 帶假別名稱", () => {
-  it("無額度 → 今年已請{假別}", () => {
+  it("無額度 → 本年度已請{假別}", () => {
     expect(
       leaveBalanceSummaryView({ capped: false, source: null, remainingHours: null, pendingHours: 0, usedHours: 12, hoursPerDay: 8 }, 4, "病假")?.text,
-    ).toBe("今年已請病假 12 小時（約 1 天 4 時）");
+    ).toBe("本年度已請病假 12 小時（約 1 天 4 時）");
   });
   it("有額度 → {假別}剩餘", () => {
     expect(leaveBalanceSummaryView({ ...base, pendingHours: 0 }, 4, "特休")?.text).toBe("特休剩餘 16 小時（約 2 天）");

@@ -9,6 +9,7 @@
  * 行政院 2026-12-16 院臺勞字第 1151033284 號；細則／實施辦法＝勞動部 2026-12-23 勞動條 4 字第 1150149343、1150149340 號；
  * 請假扣薪基礎＝勞動條 2 字第 1140149454 號（2026-01-09）。查不到明文的項目寫在 unverified，畫面照樣列出。
  */
+import { calendarLeaveYear, type LeaveYearOf } from "./leave-year.js";
 
 const LAW_LEAVE_RULE = "勞工請假規則";
 const LAW_GENDER = "性別平等工作法";
@@ -39,7 +40,7 @@ export type StatutoryLeaveKind =
   | "parental"
   | "childcare_leave";
 
-/** 額度怎麼累計：year 曆年；event 每次事件（結婚、喪事、分娩、妊娠）；child 每名子女；as_needed 依實際需要。 */
+/** 額度怎麼累計：year 一個假別年度（leave-year.ts）；event 每次事件（結婚、喪事、分娩、妊娠）；child 每名子女；as_needed 依實際需要。 */
 export type StatutoryLeavePeriod = "year" | "event" | "child" | "as_needed" | "seniority";
 
 export interface StatutoryLeaveVersion {
@@ -878,7 +879,7 @@ export function splitsToPersonal(kind: StatutoryLeaveKind | null): kind is Statu
 
 /**
  * 本單逐日時數中，超過法定額度的部分（日期 → 小時）。依日期先後吃額度。
- *   • 曆年型（家庭照顧假、事假）：各年分開算；used 只看同一年。
+ *   • 年度型（家庭照顧假、事假）：各假別年度分開算；used 只看同一年度。
  *   • 事件型：used 由呼叫端先篩成同一次事件；額度依請假日選版。切點前已把舊額度請完的，切點後不再多給（過渡規定）。
  */
 export function overLimitHoursByDate(input: {
@@ -887,8 +888,10 @@ export function overLimitHoursByDate(input: {
   used: HoursByDate;
   hoursPerDay: number;
   factor?: number;
+  /** 假別年度；省略＝曆年。 */
+  yearOf?: LeaveYearOf;
 }): Map<string, number> {
-  const { kind, mine, used, hoursPerDay, factor = 1 } = input;
+  const { kind, mine, used, hoursPerDay, factor = 1, yearOf = calendarLeaveYear } = input;
   const byYear = statutoryLeaveVersion(kind, "9999-12-31").period === "year";
   const versions = statutoryLeaveDef(kind).versions;
   const out = new Map<string, number>();
@@ -914,8 +917,8 @@ export function overLimitHoursByDate(input: {
         }
       }
     }
-    // 額度內已用：同年（曆年型）或同一次事件（全部）；本單前面幾天只算「額度內」的部分。
-    const usedHours = byYear ? sum((d) => d.slice(0, 4) === date.slice(0, 4)) : sum(() => true);
+    // 額度內已用：同年度（年度型）或同一次事件（全部）；本單前面幾天只算「額度內」的部分。
+    const usedHours = byYear ? sum((d) => yearOf(d).start === yearOf(date).start) : sum(() => true);
     const over = round2(hours - Math.min(hours, Math.max(0, cap - usedHours)));
     if (over > EPS) out.set(date, over);
     taken.set(date, (taken.get(date) ?? 0) + round2(hours - over));
@@ -993,10 +996,10 @@ export interface SickPoolEntry {
 }
 
 /**
- * 病假＋住院＋安胎＋第 4 日起生理假，曆年合計超過 30 日半薪額度的時數（`日期|code` → 小時）。
+ * 病假＋住院＋安胎＋第 4 日起生理假，同一假別年度合計超過 30 日半薪額度的時數（`日期|code` → 小時）。
  * 依日期先後吃額度；生理假前 3 日不佔。生理假本身超過後仍維持半薪，所以不列在結果裡，但會佔掉額度。
  */
-export function sickPoolOverHours(entries: readonly SickPoolEntry[], hoursPerDay: number, factor = 1): Map<string, number> {
+export function sickPoolOverHours(entries: readonly SickPoolEntry[], hoursPerDay: number, factor = 1, yearOf: LeaveYearOf = calendarLeaveYear): Map<string, number> {
   const hpd = hoursPerDay > 0 ? hoursPerDay : 8;
   const cap = round2(statutoryLeaveVersion("sick", "9999-12-31").days! * hpd * factor);
   const menstrualFree = round2(statutoryLeaveVersion("menstrual", "9999-12-31").days! * hpd);
@@ -1005,7 +1008,7 @@ export function sickPoolOverHours(entries: readonly SickPoolEntry[], hoursPerDay
   const out = new Map<string, number>();
   const sorted = entries.filter((e) => inSickPool(e.kind) && e.hours > 0).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
   for (const e of sorted) {
-    const year = e.date.slice(0, 4);
+    const year = yearOf(e.date).start;
     let counted = e.hours;
     if (e.kind === "menstrual") {
       const before = menstrual.get(year) ?? 0;

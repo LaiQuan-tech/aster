@@ -13,6 +13,7 @@ import { attachPunchToLateReport, notifyLateReport, recordLateReport } from "./l
 import { supabaseAdmin } from "../lib/supabase.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
+import { leaveYearForType } from "./leave-year.js"
 
 /**
  * The fields of a leave_requests row the ledger effects need. Numerics arrive
@@ -544,6 +545,9 @@ const numOr0 = (v: unknown) => {
   return Number.isFinite(n) ? n : 0
 }
 
+/** 只記帳（沒有額度）、期間又不含這一天的桶＝別的年度的紀錄，不能拿來當這一天的桶。 */
+const outOfPeriodTracking = (r: Record<string, unknown>) => !!r.period_start && numOr0(r.entitled) + numOr0(r.deferred) === 0
+
 function toBucket(row: Record<string, unknown>): BalanceBucket {
   return {
     id: row.id as string,
@@ -564,7 +568,8 @@ export async function resolveBalanceBucket(
   leaveTypeId: string,
   startAtLocalDate: string,
 ): Promise<BalanceBucket | null> {
-  if (await leaveBalancesHavePeriod()) {
+  const havePeriod = await leaveBalancesHavePeriod()
+  if (havePeriod) {
     const { data, error } = await supabase
       .from("leave_balances")
       .select("id, used, entitled, deferred, year, period_start, period_end")
@@ -583,15 +588,14 @@ export async function resolveBalanceBucket(
   const year = Number(startAtLocalDate.slice(0, 4))
   const { data, error } = await supabase
     .from("leave_balances")
-    .select("id, used, entitled, deferred, year")
+    .select(havePeriod ? "id, used, entitled, deferred, year, period_start" : "id, used, entitled, deferred, year")
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
     .eq("leave_type_id", leaveTypeId)
     .eq("year", year)
     .order("created_at", { ascending: true })
-    .limit(1)
   if (error) throw new Error(`ledger resolveBalanceBucket (year): ${error.message}`)
-  const row = (data ?? [])[0] as Record<string, unknown> | undefined
+  const row = ((data ?? []) as unknown as Array<Record<string, unknown>>).find((r) => !outOfPeriodTracking(r))
   // 曆年退回：這一列的範圍就是該年 1/1～12/31（計算簽核中假單是否落在同一桶用）。
   return row ? { ...toBucket(row), periodStart: null, periodEnd: null, year } : null
 }
@@ -623,21 +627,20 @@ async function debitLeaveBalance(
     return bucket.id
   }
 
-  // 一個桶都沒有 → 建曆年桶（舊行為）。期間欄已套就順手補上，這一列之後才搬得動
-  // （年度給假的 migrate 認的就是 source='manual' 的曆年列）。
-  const year = Number(startDate.slice(0, 4))
+  // 一個桶都沒有 → 建記帳桶：事假、病假類照這個人的假別年度，其他假別照曆年。
+  const period = (await leaveYearForType(tenantId, req.employee_id, leaveTypeId, supabase))(startDate)
   const row: Record<string, unknown> = {
     tenant_id: tenantId,
     employee_id: req.employee_id,
     leave_type_id: leaveTypeId,
-    year,
+    year: Number(period.start.slice(0, 4)),
     entitled: 0,
     used: hours,
     deferred: 0,
   }
   if (await leaveBalancesHavePeriod()) {
-    row.period_start = `${year}-01-01`
-    row.period_end = `${year}-12-31`
+    row.period_start = period.start
+    row.period_end = period.end
   }
   const { data: inserted, error: insErr } = await supabase.from("leave_balances").insert(row).select("id").single()
   if (!insErr && inserted) return (inserted as { id: string }).id
@@ -654,7 +657,7 @@ async function debitLeaveBalance(
 }
 
 /**
- * 不限額假別最終核准時記「已請」：依實際請假日分年各記各的桶（跨年的單不會整張記在起日那一年），
+ * 不限額假別最終核准時記「已請」：依實際請假日分年度各記各的桶（跨年度的單不會整張記在起日那一年），
  * 扣掉已改記到事假的時數（splitByDate）。任何一筆寫入失敗 → 已寫的沖回後丟例外，呼叫端退回核准。
  */
 export async function debitUncappedLeave(
@@ -667,10 +670,12 @@ export async function debitUncappedLeave(
   const tz = await getTenantTimezone(tenantId)
   const { spreadLeaveHours } = await import("./leave-hours-by-date.js")
   const { loadDailyRegularHours } = await import("./daily-regular-hours.js")
+  const yearOf = await leaveYearForType(tenantId, req.employee_id, req.leave_type_id, supabase)
   const byYear = new Map<string, { date: string; hours: number }>()
   const add = (date: string, h: number) => {
-    const y = byYear.get(date.slice(0, 4))
-    byYear.set(date.slice(0, 4), { date: y && y.date < date ? y.date : date, hours: Math.round(((y?.hours ?? 0) + h) * 100) / 100 })
+    const key = yearOf(date).start
+    const y = byYear.get(key)
+    byYear.set(key, { date: y && y.date < date ? y.date : date, hours: Math.round(((y?.hours ?? 0) + h) * 100) / 100 })
   }
   for (const [date, h] of spreadLeaveHours(req, tz, await loadDailyRegularHours(tenantId))) add(date, h)
   for (const e of splitByDate) add(e.date, -e.hours)
