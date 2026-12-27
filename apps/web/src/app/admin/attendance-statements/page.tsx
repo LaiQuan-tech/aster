@@ -39,6 +39,8 @@ import { EmployeeStatementsPanel } from "../employees/_components/EmployeeStatem
 import { EmployeeRoster } from "./_components/EmployeeRoster";
 import type { SheetFocus } from "@/lib/sheet-focus";
 import { BatchAnomalyCard } from "./_components/BatchAnomalyCard";
+import PayrollMonthPage from "../payroll/page";
+import { getMeCached } from "@/lib/ess-state";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 
 /**
@@ -61,9 +63,9 @@ import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 /** 月結的唯一入口在月結發薪頁（HR 完成發薪並鎖定；老闆或老闆指定的人重新開放）。 */
 function PayrollLink() {
   return (
-    <Link href="/admin/payroll" className="text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
-      到月結發薪完成發薪／重新開放
-    </Link>
+    <a href="#payroll-section" className="text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
+      往下完成發薪／重新開放
+    </a>
   );
 }
 
@@ -107,6 +109,8 @@ export default function AttendanceStatementsPage() {
   const [barReload, setBarReload] = useState(0);
   const [autoApprove, setAutoApprove] = useState(true);
   const [showMore, setShowMore] = useState(false);
+  const [isHr, setIsHr] = useState(false);
+  useEffect(() => { getMeCached().then((me) => setIsHr(me.role === "hr_admin" || me.role === "platform_admin")).catch(() => setIsHr(false)); }, []);
 
   const [periodClose, setPeriodClose] = useState<PeriodClose | null>(null);
   const [periodCloseState, setPeriodCloseState] = useState<"loading" | "ready" | "error">("loading");
@@ -404,7 +408,7 @@ export default function AttendanceStatementsPage() {
           ) : nextStep === "manager" ? (
             <Link href="/admin/review" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>到審核中心（等主管 {todo.waitingManager} 張）</Link>
           ) : nextStep === "payroll" ? (
-            <Link href={`/admin/payroll?period=${period}`} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>去月結發薪鎖定</Link>
+            <a href="#payroll-section" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>往下結算發放鎖定</a>
           ) : null}
           <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="ml-auto rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
             更多 {showMore ? "▴" : "▾"}
@@ -572,6 +576,12 @@ export default function AttendanceStatementsPage() {
           )}
         </div>
       </div>
+      {isHr && (
+        <section id="payroll-section" className="space-y-3 print:hidden">
+          <h2 className="text-base font-semibold text-gray-900">薪資結算・發放鎖定</h2>
+          <PayrollMonthPage embeddedPeriod={period} />
+        </section>
+      )}
     </div>
   );
 }

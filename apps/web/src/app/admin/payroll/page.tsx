@@ -129,7 +129,7 @@ function Badges({ row }: { row: PeriodEmployeeRow }) {
   );
 }
 
-export default function PayrollMonthPage() {
+export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: string } = {}) {
   const [period, setPeriod] = useState(() => currentMonthTaipei());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [urlReady, setUrlReady] = useState(false);
@@ -154,8 +154,13 @@ export default function PayrollMonthPage() {
   const [lockKey, setLockKey] = useState(0);
   const [adjFocus, setAdjFocus] = useState<{ employeeId: string; period: string; nonce: number } | null>(null);
 
+  // 嵌入「發薪水」頁（2026-12-28 合併）：月份跟上方出勤確認同步，不讀寫網址。
+  useEffect(() => {
+    if (embeddedPeriod) { setPeriod(embeddedPeriod); setUrlReady(true); }
+  }, [embeddedPeriod]);
   // 網址 → 初始月份與員工（舊網址 /admin/payslips?period= 轉過來也吃得到）。
   useEffect(() => {
+    if (embeddedPeriod) return;
     const u = readUrl();
     if (u.employee) setSelectedId(u.employee);
     if (u.period) {
@@ -178,7 +183,7 @@ export default function PayrollMonthPage() {
     };
   }, []);
   useEffect(() => {
-    if (urlReady) writeUrl(period, selectedId);
+    if (urlReady && !embeddedPeriod) writeUrl(period, selectedId);
   }, [period, selectedId, urlReady]);
 
   useEffect(() => {
@@ -456,7 +461,7 @@ export default function PayrollMonthPage() {
       <Card>
         {/* 頂列：月份＋鎖定狀態＋下一步（主要動作只給一個）＋其他動作 */}
         <div className="flex flex-wrap items-end gap-3">
-          <label className="block text-xs font-medium text-gray-500">
+          {!embeddedPeriod && (<label className="block text-xs font-medium text-gray-500">
             發薪月份
             <Input
               type="month"
@@ -471,7 +476,7 @@ export default function PayrollMonthPage() {
               className="mt-1 w-40"
               data-testid="payroll-period"
             />
-          </label>
+          </label>)}
           <span
             className={`mb-1 rounded-full px-2.5 py-1 text-xs font-semibold ${locked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}
             data-testid="payroll-lock-badge"

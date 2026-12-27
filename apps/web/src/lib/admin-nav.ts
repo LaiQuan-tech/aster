@@ -299,16 +299,16 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "attendanceStatements",
-      label: "出勤統計表",
+      label: "發薪水",
       href: "/admin/attendance-statements",
       children: [
         {
           key: "statements",
-          label: "出勤統計表",
+          label: "發薪水",
           href: "/admin/attendance-statements",
-          title: "出勤統計表",
+          title: "發薪水",
           // 2026-11-09 原「出勤月表與月結」（/admin/attendance-sheets，key sheets）併入這頁；舊網址走 ADMIN_REDIRECTS。
-          desc: "依月份與部門看全員月表狀態、待確認項目與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
+          desc: "一頁完成發薪水：出勤確認（待確認批次、逐日出勤支出統計表）→薪資明細→結算執行、定案、寄薪資條、發放鎖定（2026-12-28 出勤統計表＋月結發薪合併）",
         },
         {
           // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
@@ -350,17 +350,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           hrOnly: true,
         },
       ],
-    },
-    {
-      // 2026-11-09「薪資資料與執行」＋「薪資單」合併成「月結發薪」（舊網址 /admin/payslips 轉址過來）；
-      // 員工薪資保險資料搬到員工內頁的「薪資與勞健保」區。
-      key: "payroll",
-      label: "月結發薪",
-      href: "/admin/payroll",
-      title: "月結發薪",
-      desc: "當月每位員工還有什麼沒就緒，逐一處理；執行薪資、核對定案、寄送薪資條，全部就緒才完成發薪並鎖定",
-      // 頁內 API（薪資執行、薪資單、月結鎖定）皆 HR 限定：會計預設與自訂範圍都不列、直開擋下。
-      hrOnly: true,
     },
     {
       key: "recruitment",
@@ -868,7 +857,9 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   // 2026-11-09「遲到說明」分頁併入打卡紀錄的「遲到說明」檢視（帶的 query 原樣保留）。
   { source: "/admin/late-reports", destination: "/admin/punch-records?view=late" },
   // 2026-11-09「薪資單」併入「月結發薪」（帶的 period 等 query 原樣保留；Next 轉址預設帶過去）。
-  { source: "/admin/payslips", destination: "/admin/payroll" },
+  { source: "/admin/payslips", destination: "/admin/attendance-statements" },
+  // 2026-12-28「月結發薪」併入「發薪水」一頁（出勤確認→結算→發放鎖定）；舊網址轉過來，query 原樣保留。
+  { source: "/admin/payroll", destination: "/admin/attendance-statements" },
   // 2026-11-09 稅務申報／三節獎金／加班超額另計／預支併入「費用與給付」的對應區塊（其他 query 原樣保留）。
   { source: "/admin/payroll-tax", destination: "/admin/expenses?section=tax" },
   { source: "/admin/festival-bonuses", destination: "/admin/expenses?section=festival" },
