@@ -62,7 +62,7 @@ export interface AccountTarget {
   role: string
 }
 
-export type PrivilegeCode = "not_boss" | "platform_admin_required"
+export type PrivilegeCode = "not_boss" | "platform_admin_required" | "last_admin"
 
 export const BOSS_SETTING_MESSAGE = "只有平台管理員（老闆）可以更換老闆設定"
 export const CREDENTIALS_MESSAGE = "只有平台管理員（老闆）可以重設老闆、HR 或平台管理員的密碼"
@@ -73,11 +73,12 @@ export const PLATFORM_ADMIN_ASSIGN_MESSAGE = "只有平台管理員可以指派�
 /** 權限不足：一律 403 `{ error: code, message }`（middleware/privilege-error.ts 轉成回應）。 */
 export class PrivilegeError extends Error {
   readonly code: PrivilegeCode
-  readonly httpStatus = 403
-  constructor(code: PrivilegeCode, message: string) {
+  readonly httpStatus: number
+  constructor(code: PrivilegeCode, message: string, httpStatus = 403) {
     super(message)
     this.name = "PrivilegeError"
     this.code = code
+    this.httpStatus = httpStatus
   }
   toBody(): { error: PrivilegeCode; message: string } {
     return { error: this.code, message: this.message }
@@ -250,5 +251,55 @@ export function assertCanAssignRole(caller: PrivilegeCaller | null, role: string
   if (normalizeRole(role) !== PLATFORM_ADMIN_ROLE) return
   if (!caller || !canAssignRole(caller, role)) {
     throw new PrivilegeError("platform_admin_required", PLATFORM_ADMIN_ASSIGN_MESSAGE)
+  }
+}
+
+/* ------------------------------------------------- 最後一位管理員防呆 --- */
+
+/** 後台管理員角色（能管理組織與權限）：hr_admin／platform_admin（會計不算）。 */
+export function isAdminRoleValue(role: string | null | undefined): boolean {
+  const r = canonicalRole(role ?? "")
+  return r === HR_ADMIN_ROLE || r === PLATFORM_ADMIN_ROLE
+}
+
+export const LAST_ADMIN_MESSAGE = "這是最後一位後台管理員，不能移除他的管理員權限或停用他；請先把另一位人員設為管理員"
+
+/**
+ * 這次變更會不會讓租戶沒有任何在職後台管理員（把自己鎖在外面）。純函式。
+ * activeAdminCount 含 target 本人（target 目前是在職管理員時）。
+ */
+export function wouldRemoveLastAdmin(input: {
+  targetRole: string | null | undefined
+  targetStatus?: string | null
+  activeAdminCount: number
+  newRole?: string | null
+  newStatus?: string | null
+}): boolean {
+  if (!isAdminRoleValue(input.targetRole) || !isActiveStatus(input.targetStatus)) return false
+  if (input.activeAdminCount > 1) return false
+  const roleRemoved = input.newRole !== undefined && input.newRole !== null && !isAdminRoleValue(input.newRole)
+  const deactivated = input.newStatus !== undefined && input.newStatus !== null && !isActiveStatus(input.newStatus)
+  return roleRemoved || deactivated
+}
+
+/** 變更後會沒有在職後台管理員就丟 PrivilegeError(409 last_admin)。會查一次本租戶在職管理員數。 */
+export async function assertNotLastAdmin(
+  tenantId: string,
+  target: { id: string; role: string | null; status?: string | null },
+  change: { newRole?: string | null; newStatus?: string | null },
+): Promise<void> {
+  if (!isAdminRoleValue(target.role) || !isActiveStatus(target.status)) return
+  const roleRemoved = change.newRole !== undefined && change.newRole !== null && !isAdminRoleValue(change.newRole)
+  const deactivated = change.newStatus !== undefined && change.newStatus !== null && !isActiveStatus(change.newStatus)
+  if (!roleRemoved && !deactivated) return
+  const { data, error } = await supabaseAdmin
+    .from("employees")
+    .select("id, role, status")
+    .eq("tenant_id", tenantId)
+    .in("role", [HR_ADMIN_ROLE, PLATFORM_ADMIN_ROLE])
+  if (error) throw new Error(`privileged-accounts (last admin): ${error.message}`)
+  const activeAdminCount = (data ?? []).filter((r) => isActiveStatus((r as { status?: string | null }).status)).length
+  if (wouldRemoveLastAdmin({ targetRole: target.role, targetStatus: target.status, activeAdminCount, ...change })) {
+    throw new PrivilegeError("last_admin", LAST_ADMIN_MESSAGE, 409)
   }
 }

@@ -6,6 +6,7 @@ import { requireFinance, requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { departmentsHaveManagerList } from "../lib/schema-compat.js"
 import { loadDepartments } from "../middleware/scope.js"
+import { departmentParentError } from "../services/department-parent.js"
 
 export const departmentsRouter = Router()
 
@@ -81,6 +82,14 @@ async function unknownManagerIds(tenantId: string, ids: string[]): Promise<strin
 /** 寫入用：manager_emp_id 永遠＝第 1 位（舊讀點相容）；manager_emp_ids 欄位已套用才寫。 */
 function managerPatch(ids: string[], multi: boolean): Record<string, unknown> {
   return multi ? { manager_emp_id: ids[0] ?? null, manager_emp_ids: ids } : { manager_emp_id: ids[0] ?? null }
+}
+
+
+async function checkParent(tenantId: string, deptId: string | null, parentId: string | null | undefined) {
+  if (!parentId) return null
+  const { data, error } = await supabaseAdmin.from("departments").select("id, parent_id").eq("tenant_id", tenantId)
+  if (error) throw new Error(`departments (parent check): ${error.message}`)
+  return departmentParentError((data ?? []) as { id: string; parent_id: string | null }[], deptId, parentId)
 }
 
 /**
@@ -252,6 +261,11 @@ departmentsRouter.post(
       return
     }
     try {
+      const parentErr = await checkParent(tenantId, null, parsed.data.parentId)
+      if (parentErr) {
+        res.status(400).json(parentErr)
+        return
+      }
       const managerIds = resolveManagerIds(parsed.data) ?? []
       const unknown = await unknownManagerIds(tenantId, managerIds)
       if (unknown.length > 0) {
@@ -300,6 +314,13 @@ departmentsRouter.patch(
     if (parsed.data.parentId !== undefined) patch.parent_id = parsed.data.parentId
 
     try {
+      if (parsed.data.parentId !== undefined) {
+        const parentErr = await checkParent(tenantId, String(id), parsed.data.parentId)
+        if (parentErr) {
+          res.status(parentErr.error === "department_cycle" ? 409 : 400).json(parentErr)
+          return
+        }
+      }
       const managerIds = resolveManagerIds(parsed.data)
       if (managerIds !== undefined) {
         const unknown = await unknownManagerIds(tenantId, managerIds)

@@ -21,6 +21,7 @@ import {
   assertCanChangeRole,
   assertCanChangeStatus,
   assertCanManageCredentials,
+  assertNotLastAdmin,
   canonicalRole,
   isPlatformAdminPromotion,
   type PrivilegeCaller,
@@ -699,6 +700,11 @@ employeesRouter.patch(
           { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
           parsed.data.status,
         )
+        await assertNotLastAdmin(
+          tenantId,
+          { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
+          { newStatus: parsed.data.status },
+        )
         // 改回在職：清掉舊離職日（留著會被當成已離職、不扣勞健保與勞退）；同時帶了新離職日就用新的。
         const oldEnd = (target.terminated_at as string | null)?.slice(0, 10) ?? null
         if (parsed.data.status === "active" && target.status && target.status !== "active" && oldEnd) {
@@ -710,7 +716,7 @@ employeesRouter.patch(
       if (parsed.data.role !== undefined) {
         const { data: target, error: targetErr } = await supabaseAdmin
           .from("employees")
-          .select("id, role")
+          .select("id, role, status")
           .eq("tenant_id", tenantId)
           .eq("id", id)
           .maybeSingle()
@@ -727,6 +733,11 @@ employeesRouter.patch(
           assertCanAssignRole(caller, parsed.data.role)
         }
         await assertCanChangeRole(tenantId, caller, { id: String(id), role: target.role as string }, parsed.data.role)
+        await assertNotLastAdmin(
+          tenantId,
+          { id: String(id), role: target.role as string, status: (target as { status?: string | null }).status ?? null },
+          { newRole: parsed.data.role, newStatus: parsed.data.status },
+        )
       }
       // 工號真的有變才查重複：既有的重複資料只改別的欄位（或只改大小寫）照樣能存。
       if (parsed.data.empNo) {
@@ -1031,6 +1042,11 @@ employeesRouter.post(
         await callerOf(req, tenantId),
         { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
         "inactive",
+      )
+      await assertNotLastAdmin(
+        tenantId,
+        { id: String(id), role: target.role as string, status: (target.status as string | null) ?? null },
+        { newStatus: "inactive" },
       )
       const hired = (target.hire_date as string | null)?.slice(0, 10) ?? ""
       const recorded = (target.terminated_at as string | null)?.slice(0, 10) ?? null
