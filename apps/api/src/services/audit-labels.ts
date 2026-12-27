@@ -25,6 +25,7 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   salary_adjustments: "薪資調整",
   payslips: "薪資單",
   payroll_adjustments: "薪資加減項（前期更正）",
+  annual_leave_settlements: "特休到期處理",
   employee_fixed_allowances: "員工固定津貼",
   insured_salary_changes: "投保薪資調整歷程",
   project_application_versions: "專案申請單版本",

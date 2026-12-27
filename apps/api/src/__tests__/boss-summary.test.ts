@@ -251,6 +251,7 @@ describe("buildBossSummary：失敗降級", () => {
     monthDisbursements: async () => ({ count: 4, amount: 300 }),
     bonusRunsPendingApproval: async () => 2,
     lateReportsPending: async () => 3,
+    leaveExpiry: async () => ({ expired: 1, upcoming: 2 }),
   }
   const base = { tenantId: TENANT_ID, role: "hr_admin", features: null, period: "2026-10", today: "2026-10-25" }
 
@@ -418,6 +419,7 @@ describe("依身分分版：scope.isBoss／scope.groupFinancials／bossTodo（20
     monthDisbursements: async () => ({ count: 0, amount: 0 }),
     bonusRunsPendingApproval: async () => 2,
     lateReportsPending: async () => 3,
+    leaveExpiry: async () => ({ expired: 0, upcoming: 0 }),
   }
   const BOSS = "AAAAAAAA-0000-4000-8000-0000000000B0" // 設定值大寫也要認得
   const features = { approval: { fallbackApproverEmpId: BOSS } }

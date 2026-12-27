@@ -8,6 +8,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { writeAuditLog } from "../services/audit.js"
 import { PERIOD_RE, assertPeriodOpen, getPeriodLockState } from "../services/period-lock.js"
+import { auditShape, createPayrollAdjustment, finalizedBlock, payslipStateAfter, restoreFailed } from "../services/payroll-adjustment-create.js"
 import {
   ADJUSTMENT_COLS,
   employeeAdjustmentNotes,
@@ -110,48 +111,6 @@ function relatedPeriodError(relatedPeriod: string | null | undefined, period: st
   return relatedPeriod && relatedPeriod > period ? "relatedPeriod 不能晚於薪資單所屬月份" : null
 }
 
-/** 改動這筆加減項被擋的原因：薪資單已定稿。已發薪鎖定由 assertPeriodOpen 丟 PeriodClosedError（全域處理成 409 period_closed）。 */
-async function finalizedBlock(tenantId: string, employeeId: string, period: string): Promise<{ error: "payslip_finalized"; period: string; message: string } | null> {
-  const { data, error } = await supabaseAdmin
-    .from("payslips")
-    .select("id")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .eq("period", period)
-    .eq("status", "finalized")
-    .maybeSingle()
-  if (error) throw new Error(`payroll-adjustments (finalized check): ${error.message}`)
-  return data
-    ? { error: "payslip_finalized", period, message: `${period} 的薪資單已定稿，不能再改加減項；如需更正請加在下個月的薪資` }
-    : null
-}
-
-/**
- * 「寫入之後發現剛好被定稿，要還原」這一步自己失敗了：不能回 409 假裝還原好了（資料其實還是改了、薪資單卻已定稿）。
- * 記 log（要人工確認這筆加減項與薪資單），回 500。
- */
-function restoreFailed(what: string, reason: string, ctx: Record<string, unknown>): Error {
-  logger.error({ ...ctx, reason }, `payroll-adjustments: ${what} failed to revert after payslip got finalized — needs manual check`)
-  return new Error(`${what}: 剛好被定稿，且無法自動還原（${reason}），請人工確認這筆加減項與薪資單`)
-}
-
-/** 異動後該員工該期的薪資單狀態（草稿是否已過期）。 */
-async function payslipStateAfter(tenantId: string, employeeId: string, period: string): Promise<PayslipAdjustState> {
-  const current = await loadAdjustmentsByEmployee(tenantId, period, [employeeId])
-  const states = await payslipAdjustStates(tenantId, period, [employeeId], current)
-  return states.get(employeeId) ?? { status: null, stale: false }
-}
-
-const auditShape = (row: AdjustmentView) => ({
-  employee_id: row.employeeId,
-  period: row.period,
-  label: row.label,
-  amount: row.amount,
-  taxable: row.taxable,
-  related_period: row.relatedPeriod,
-  note: row.note,
-})
-
 async function callerEmpId(req: Request, tenantId: string): Promise<string | null> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
@@ -253,78 +212,26 @@ payrollAdjustmentsRouter.post(
       return
     }
     try {
-      const { data: emp, error: empErr } = await supabaseAdmin
-        .from("employees")
-        .select("id")
-        .eq("tenant_id", tenantId)
-        .eq("id", body.employeeId)
-        .maybeSingle()
-      if (empErr) {
-        next(new Error(`POST /payroll-adjustments (employee): ${empErr.message}`))
-        return
-      }
-      if (!emp) {
-        res.status(400).json({ error: "invalid_employee", employeeIds: [body.employeeId] })
-        return
-      }
-      await assertPeriodOpen(tenantId, body.period)
-      const blocked = await finalizedBlock(tenantId, body.employeeId, body.period)
-      if (blocked) {
-        res.status(409).json(blocked)
-        return
-      }
-
-      const actorEmpId = await callerEmpId(req, tenantId)
-      const { data: created, error } = await supabaseAdmin
-        .from("payroll_adjustments")
-        .insert({
-          tenant_id: tenantId,
-          employee_id: body.employeeId,
-          period: body.period,
-          label: body.label,
-          amount: body.amount,
-          taxable: body.taxable ?? true,
-          related_period: body.relatedPeriod ?? null,
-          note: body.note ? body.note : null,
-          created_by_emp_id: actorEmpId,
-        })
-        .select(ADJUSTMENT_COLS)
-        .single()
-      if (error || !created) {
-        next(new Error(`POST /payroll-adjustments: ${error?.message}`))
-        return
-      }
-      const view = toAdjustmentView(created as unknown as AdjustmentRow)
-      // 寫入之後再查一次：剛好在檢查與寫入之間被定稿 → 把這筆還原（軟刪除）並回 409（見檔頭「與定稿同時發生」）。
-      const lateBlock = await finalizedBlock(tenantId, view.employeeId, view.period)
-      if (lateBlock) {
-        const now = new Date().toISOString()
-        const { error: undoErr } = await supabaseAdmin
-          .from("payroll_adjustments")
-          .update({ deleted_at: now, updated_at: now })
-          .eq("tenant_id", tenantId)
-          .eq("id", view.id)
-        if (undoErr) {
-          next(restoreFailed(`POST /payroll-adjustments (undo insert ${view.id})`, undoErr.message, { tenantId, adjustmentId: view.id }))
-          return
-        }
-        res.status(409).json(lateBlock)
-        return
-      }
-      await writeAuditLog({
+      const result = await createPayrollAdjustment({
         tenantId,
-        tableName: "payroll_adjustments",
-        recordId: view.id,
-        action: "INSERT",
-        newRow: auditShape(view),
-        actorEmpId,
+        employeeId: body.employeeId,
+        period: body.period,
+        label: body.label,
+        amount: body.amount,
+        taxable: body.taxable ?? true,
+        relatedPeriod: body.relatedPeriod ?? null,
+        note: body.note ? body.note : null,
+        actorEmpId: await callerEmpId(req, tenantId),
         context: "POST /payroll-adjustments — 新增薪資加減項（前期更正）",
       })
-      const warnings = (await employeeAdjustmentNotes(tenantId, [{ employeeId: view.employeeId, period: view.period }])).get(view.employeeId) ?? []
+      if (!result.ok) {
+        res.status(result.status).json(result.body)
+        return
+      }
       res.status(201).json({
-        adjustment: view,
-        payslip: await payslipStateAfter(tenantId, view.employeeId, view.period),
-        ...(warnings.length > 0 ? { warnings } : {}),
+        adjustment: result.view,
+        payslip: result.payslip,
+        ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
       })
     } catch (err) {
       next(err)

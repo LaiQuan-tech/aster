@@ -31,6 +31,8 @@ import { payrollRouter } from "./routes/payroll.js"
 import { payrollPeriodsRouter } from "./routes/payroll-periods.js"
 import { payrollAdjustmentsRouter } from "./routes/payroll-adjustments.js"
 import { leaveBalancesRouter } from "./routes/leave-balances.js"
+import { leaveExpiryRouter } from "./routes/leave-expiry.js"
+import { rejectImplausibleDates } from "./middleware/date-guard.js"
 import { leaveRegisterRouter } from "./routes/leave-register.js"
 import { compTimeRouter } from "./routes/comp-time.js"
 import { reportsRouter } from "./routes/reports.js"
@@ -144,6 +146,7 @@ app.use(
 // 413，到不了這裡），所以專案文件經 API 的 base64 上傳只收 ≤3MiB，更大的檔走簽名網址直傳 Storage
 // （見 project-documents.ts 的 BASE64_MAX_BYTES／MAX_BYTES）。
 app.use(express.json({ limit: "12mb" }))
+app.use(rejectImplausibleDates) // 民國年誤填防呆（middleware/date-guard.ts）
 
 // 稽核操作者情境：每個請求開一份 AsyncLocalStorage store（lib/request-context.ts），
 // 後續 middleware／handler 查到呼叫者 employee 時 setActor()，supabaseAdmin 的
@@ -217,6 +220,7 @@ app.use(payrollRouter)
 app.use(payrollPeriodsRouter) // /payroll-periods*（發薪鎖定：完成本月發薪／重新開放；2026-10-11）
 app.use(payrollAdjustmentsRouter) // /payroll-adjustments*（薪資一次性加減項＝前期更正：下月補發或扣回；2026-10-11）
 app.use(leaveBalancesRouter)
+app.use(leaveExpiryRouter) // /leave-expiry*（特休到期與未休折現；2026-12-27）
 app.use(leaveRegisterRouter)
 app.use(compTimeRouter)
 app.use(reportsRouter)

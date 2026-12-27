@@ -69,6 +69,8 @@ export interface BossSummary {
   monthDisbursements?: { count: number; amount: number } | null;
   /** 老闆專屬待辦（scope.isBoss＝老闆或 platform_admin 才有）；數字 null＝該子查詢失敗。舊 API 沒有此欄。 */
   bossTodo?: { bonusRunsPendingApproval: number | null; lateReportsPending: number | null } | null;
+  /** 特休已到期未處理、30 天內到期的筆數（只給 HR／平台管理員）；null＝沒權限或讀不到。舊 API 沒有此欄。 */
+  leaveExpiry?: { expired: number; upcoming: number } | null;
   /** 法規自動檢查停擺或逾期的一句提示（只給 HR／平台管理員）；正常＝null。舊 API 沒有此欄。 */
   lawWatchNotice?: string | null;
 }

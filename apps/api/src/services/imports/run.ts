@@ -1,3 +1,4 @@
+import { MIN_DATE_YEAR } from "@hr/rules"
 import { getTenantTimezone } from "../../lib/tenant-tz.js"
 import { zonedTimeToUtc } from "../../lib/tz.js"
 import { supabaseAdmin } from "../../lib/supabase.js"
@@ -89,6 +90,7 @@ export function parseDateInput(raw: string): { date: string; time?: string } | n
   const m = DATE_RE.exec(datePart)
   if (!m) return null
   const y = Number(m[1])
+  if (y < MIN_DATE_YEAR) return null // 民國年誤填（0115/11/02）
   const mo = Number(m[2])
   const d = Number(m[3])
   const probe = new Date(Date.UTC(y, mo - 1, d))

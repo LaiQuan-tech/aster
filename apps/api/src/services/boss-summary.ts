@@ -1,4 +1,5 @@
 import { accountantTabAllowed } from "@hr/rules"
+import { countLeaveExpiry } from "./annual-leave-expiry.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
@@ -519,6 +520,7 @@ export type BossSummaryLoaders = {
   monthDisbursements: (ctx: BossSummaryCtx) => Promise<MonthDisbursementFacts>
   bonusRunsPendingApproval: (ctx: BossSummaryCtx) => Promise<number>
   lateReportsPending: (ctx: BossSummaryCtx) => Promise<number>
+  leaveExpiry: (ctx: BossSummaryCtx) => Promise<{ expired: number; upcoming: number }>
 }
 
 export const defaultBossSummaryLoaders: BossSummaryLoaders = {
@@ -531,6 +533,7 @@ export const defaultBossSummaryLoaders: BossSummaryLoaders = {
   monthDisbursements: loadMonthDisbursements,
   bonusRunsPendingApproval: loadBonusRunsPendingApproval,
   lateReportsPending: loadLateReportsPending,
+  leaveExpiry: async (ctx) => countLeaveExpiry(ctx.tenantId, ctx.company ? await companyEmployeeIds(ctx.tenantId, ctx.company.companyId) : null),
 }
 
 /* ──────────────────────────────────────────────────────────────────
@@ -575,6 +578,8 @@ export type BossSummary = {
     /** 老闆還能決定的遲到說明筆數。 */
     lateReportsPending: number | null
   } | null
+  /** 特休到期未處理／30 天內到期的筆數（只給 HR／平台管理員）；其他角色或查詢失敗 → null。 */
+  leaveExpiry: { expired: number; upcoming: number } | null
 }
 
 async function settle<T>(label: string, run: () => Promise<T>): Promise<T | null> {
@@ -622,7 +627,7 @@ export async function buildBossSummary(
     ...(input.company ? { company: input.company } : {}),
   }
 
-  const [leave, disb, sheets, drafts, people, receivables, monthDisb, bonusPending, latePending] = await Promise.all([
+  const [leave, disb, sheets, drafts, people, receivables, monthDisb, bonusPending, latePending, leaveExpiry] = await Promise.all([
     scope.leaveApprovals ? settle("pendingLeave", () => loaders.pendingLeave(ctx)) : skip,
     scope.disbursementApprovals ? settle("pendingDisbursements", () => loaders.pendingDisbursements(ctx)) : skip,
     scope.attendance || scope.overtime ? settle("sheetFacts", () => loaders.sheetFacts(ctx)) : skip,
@@ -632,6 +637,7 @@ export async function buildBossSummary(
     scope.monthDisbursements ? settle("monthDisbursements", () => loaders.monthDisbursements(ctx)) : skip,
     isBoss ? settle("bonusRunsPendingApproval", () => loaders.bonusRunsPendingApproval(ctx)) : skip,
     isBoss ? settle("lateReportsPending", () => loaders.lateReportsPending(ctx)) : skip,
+    scope.leaveApprovals ? settle("leaveExpiry", () => loaders.leaveExpiry(ctx)) : skip,
   ])
 
   const visibleCounts = [leave, disb?.count ?? null].filter((n): n is number => n !== null)
@@ -662,5 +668,6 @@ export async function buildBossSummary(
     receivables: scope.receivables ? receivables : null,
     monthDisbursements: scope.monthDisbursements ? monthDisb : null,
     bossTodo: isBoss ? { bonusRunsPendingApproval: bonusPending, lateReportsPending: latePending } : null,
+    leaveExpiry,
   }
 }

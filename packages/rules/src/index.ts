@@ -266,3 +266,4 @@ export {
   type EmploymentLifecycleFields,
   type EmploymentState,
 } from "./employment-lifecycle.js";
+export { MIN_DATE_YEAR, implausibleDateMessage, rocDateToAd } from "./roc-date.js";

@@ -88,6 +88,7 @@ export const bossLinks = {
   disbursementApprovals: "/admin/disbursements/approvals",
   disbursements: "/admin/disbursements",
   receivables: "/admin/disbursements?view=receivables",
+  leaveExpiry: "/admin/leave-balances?tab=expiry",
   attendanceSheets: "/admin/attendance-statements",
   attendanceAnomalies: (period: string) => `/admin/attendance-statements?period=${encodeURIComponent(period)}&anomaly=1`,
   /** 待發加班另計是「所有月份」的草稿合計 → 另計頁開「未付款＋所有月份」。 */
@@ -282,7 +283,7 @@ export function headlineTiles(input: {
 /* ------------------------------------------------------ 待處理事項 --- */
 
 export interface TodoItem {
-  key: "overdue" | "lawWatch" | "bonusRuns" | "lateReports" | "compliance" | "leave" | "disbursements" | "overCap" | "overtimeDrafts" | "anomalies";
+  key: "overdue" | "lawWatch" | "bonusRuns" | "lateReports" | "compliance" | "leave" | "disbursements" | "overCap" | "overtimeDrafts" | "anomalies" | "leaveExpiry";
   text: string;
   /** 文字後面的淡色補充，例如「10 張等你簽」。 */
   detail?: string;
@@ -363,6 +364,13 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
     tone: "attention",
   });
   push(sheets, att?.anomalies, { key: "anomalies", text: "出勤異常", unit: "件", tone: "attention" });
+  const expiry = s?.leaveExpiry;
+  if (needsAttention(expiry?.expired)) {
+    const detail = needsAttention(expiry?.upcoming) ? { detail: `另有 ${fmtCount(expiry?.upcoming)} 筆 30 天內到期` } : {};
+    push(open(bossLinks.leaveExpiry), expiry?.expired, { key: "leaveExpiry", text: "特休已到期沒休完，待折現或處理", ...detail, unit: "筆", tone: "attention" });
+  } else {
+    push(open(bossLinks.leaveExpiry), expiry?.upcoming, { key: "leaveExpiry", text: "特休 30 天內到期還沒休完", unit: "筆", tone: "quiet" });
+  }
   if (s?.lawWatchNotice && linkOn(bossLinks.lawWatch)) {
     items.push({ key: "lawWatch", text: lawWatchText(s.lawWatchNotice), title: s.lawWatchNotice, count: "", href: bossLinks.lawWatch, tone: "quiet" });
   }
@@ -392,7 +400,7 @@ export function todoDataIncomplete(input: { summary: SummaryLoad; pendingLeave: 
   const sc = s.scope;
   return (
     (sc.receivables !== false && s.receivables == null) ||
-    (sc.leaveApprovals && s.approvals.leave === null) ||
+    (sc.leaveApprovals && (s.approvals.leave === null || s.leaveExpiry === null)) ||
     (sc.attendance && s.attendance === null) ||
     (sc.overtime && (s.overtime === null || s.overtime.overCapPeople === null || s.overtime.draftCount === null)) ||
     (sc.isBoss === true && (!s.bossTodo || s.bossTodo.bonusRunsPendingApproval === null || s.bossTodo.lateReportsPending === null))

@@ -66,6 +66,7 @@ export const ANNUAL_GRANT_SKIP_REASONS: Record<string, string> = {
   not_hired_yet: "到職日晚於基準日",
   under_six_months: "年資未滿 6 個月",
   already_granted: "本期已有餘額桶",
+  hire_date_implausible: "到職日年份不對，請到員工資料改正",
 };
 
 export function runAnnualGrant(body: AnnualGrantBody = {}) {

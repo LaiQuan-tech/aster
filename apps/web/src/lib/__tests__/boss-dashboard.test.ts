@@ -380,6 +380,15 @@ describe("依身分分版（2026-10-26：老闆／一般 HR／會計／平台管
     expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE }).some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
   });
 
+  it("特休到期：已到期的標色、即將到期當補充；只有即將到期時低調列出；0 筆不列；讀不到算不完整", () => {
+    const find = (leaveExpiry: { expired: number; upcoming: number } | null) =>
+      todoItems({ summary: s({ ...bossSum, leaveExpiry }), pendingLeave: NONE, linkOn: () => true, mine: MINE }).find((i) => i.key === "leaveExpiry");
+    expect(find({ expired: 2, upcoming: 1 })).toMatchObject({ count: "2 筆", tone: "attention", detail: "另有 1 筆 30 天內到期", href: "/admin/leave-balances?tab=expiry" });
+    expect(find({ expired: 0, upcoming: 1 })).toMatchObject({ count: "1 筆", tone: "quiet" });
+    expect(find({ expired: 0, upcoming: 0 })).toBeUndefined();
+    expect(todoDataIncomplete({ summary: s({ ...bossSum, leaveExpiry: null }), pendingLeave: NONE, mine: MINE })).toBe(true);
+  });
+
   it("老闆專屬待辦降級：某個數字 null → 那項不列、其他照列，清單標為不完整；bossTodo 整個 null 也算不完整", () => {
     const half = { ...bossSum, bossTodo: { bonusRunsPendingApproval: null, lateReportsPending: 4 } };
     const items = todoItems({ summary: s(half), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE });

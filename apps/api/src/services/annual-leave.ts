@@ -154,6 +154,9 @@ export class AnnualLeaveError extends Error {
   }
 }
 
+/** 年資上限 70 年；超過＝到職日填錯。 */
+const MAX_SENIORITY_MONTHS = 70 * 12
+
 export type AnnualGrantAction = "granted" | "migrated" | "skipped"
 
 export interface AnnualGrantEntry {
@@ -168,7 +171,7 @@ export interface AnnualGrantEntry {
   days: number
   entitledHours: number
   action: AnnualGrantAction
-  /** skip 原因：calendar_basis｜not_hired_yet｜under_six_months｜already_granted。 */
+  /** skip 原因：calendar_basis｜not_hired_yet｜under_six_months｜already_granted｜hire_date_implausible。 */
   reason?: string
   /** 命中／新增／搬遷的 leave_balances 列（dryRun 新增時為 null）。 */
   balanceId: string | null
@@ -340,6 +343,11 @@ export async function grantAnnualLeave(
     entry.periodStart = period.start
     entry.periodEnd = period.end
     entry.seniorityMonths = period.seniorityMonths
+    // 到職日填錯（例：民國年 0115）會算出不可能的年資：不發，等人資改正（2026-12-27）。
+    if (period.seniorityMonths > MAX_SENIORITY_MONTHS) {
+      result.skipped.push({ ...entry, reason: "hire_date_implausible" })
+      continue
+    }
     entry.days = annualLeaveDays(period.seniorityMonths, policy.table, policy.increment)
     entry.entitledHours = entitledHoursFor(entry.days, dailyRegularHours)
 

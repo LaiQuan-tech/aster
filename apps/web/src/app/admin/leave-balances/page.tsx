@@ -5,6 +5,7 @@ import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, PrimaryButton, ErrorText, Empty, Segmented, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { useSearchParams } from "next/navigation";
+import { LeaveExpiryPanel } from "./_expiry";
 import { LeaveOverviewPanel } from "./_overview";
 import {
   getDepartments,
@@ -44,6 +45,7 @@ const yearNow = new Date().getFullYear();
 // 2026-10-27：預設改為「剩餘總覽」（一人一列、欄＝假別）；舊的一桶一列表格保留為「餘額明細」，避免功能消失。
 const tabs = [
   { id: "overview", label: "剩餘總覽" },
+  { id: "expiry", label: "特休到期" },
   { id: "special", label: "特殊假確認" },
   { id: "query", label: "餘額明細" },
   { id: "register", label: "年度請假表" },
@@ -64,7 +66,7 @@ export default function LeaveBalancesPage() {
 
 function LeaveBalancesContent() {
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [activeTab, setActiveTab] = useState<TabId>(() => tabs.find((tab) => tab.id === searchParams?.get("tab"))?.id ?? "overview");
   const [departments, setDepartments] = useState<Department[]>([]);
   const [deptId, setDeptId] = useState("");
   const [nameQuery, setNameQuery] = useState("");
@@ -290,6 +292,7 @@ function LeaveBalancesContent() {
         className="w-full md:w-auto"
       />
 
+      {activeTab === "expiry" ? <LeaveExpiryPanel /> : (
       <Card>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div>
@@ -339,6 +342,7 @@ function LeaveBalancesContent() {
           )}
         </div>
       </Card>
+      )}
 
       {activeTab === "overview" && (
         <LeaveOverviewPanel year={year} departments={departments} deptId={deptId} q={nameQuery} />
