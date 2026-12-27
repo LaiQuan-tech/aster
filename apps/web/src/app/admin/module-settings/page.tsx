@@ -19,9 +19,9 @@ import {
   asExtConfig,
   getRuleConfigVersionsFull,
   isDefaultRuleVersion,
-  nextScheduledVersion,
   ruleVersionInForce,
   ruleVersionLabel,
+  scheduledVersions,
   type AnnualLeaveBasis,
   type OvertimeBasis,
   type OvertimeBeyondCap,
@@ -36,12 +36,16 @@ import {
   applyPensionForm,
   DEFAULT_ANNUAL_TIERS,
   fixedHolidayUsesLegalFloor,
+  editedKeys,
   hydrateAnnualLeaveForm,
   hydrateOvertimeForm,
   hydratePensionForm,
+  loadCard,
   pensionAdvancedError,
+  refreshCard,
   type AnnualLeaveForm,
   type AnnualTierRow,
+  type FormCard,
   type OvertimeParamsForm,
   type PensionForm,
   type TierFormRow,
@@ -177,11 +181,11 @@ function effectiveDateOf(mode: EffectiveMode, date: string): string {
   return m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, "0")}-01`;
 }
 
-/** 存檔成功後的提示文案；effectiveFrom 來自 saveRuleConfig 的回傳值。 */
+/** 存檔成功後的提示文案。選版以月為單位：生效日在本月，整個月就採用這一版。 */
 function describeSaveResult(version: number, effectiveFrom: string): string {
-  return effectiveFrom <= localTodayKey()
+  return effectiveFrom.slice(0, 7) <= localTodayKey().slice(0, 7)
     ? `已儲存第 ${version} 版，已立即生效`
-    : `已儲存第 ${version} 版，將於 ${effectiveFrom} 生效`;
+    : `已儲存第 ${version} 版，將於 ${effectiveFrom} 生效；在那之前照目前的版本，畫面顯示的也是目前生效的內容`;
 }
 
 function EffectiveDateFields({
@@ -235,9 +239,15 @@ function EffectiveDateFields({
 export default function ModuleSettingsPage() {
   const [panel, setPanel] = useState<Panel>("attendance");
   const [ruleConfig, setRuleConfig] = useState<RuleConfigResponse | null>(null);
-  const [otForm, setOtForm] = useState<OvertimeParamsForm | null>(null);
-  // 使用者改過的欄位：存檔只寫這些，其餘設定原樣保留（見 lib/rule-config-form）。
-  const [otTouched, setOtTouched] = useState<ReadonlySet<keyof OvertimeParamsForm>>(new Set());
+  // 每張規則卡記「目前填的」與「載入時的」，存檔只寫兩者不同的欄位（見 lib/rule-config-form）。
+  const [ot, setOt] = useState<FormCard<OvertimeParamsForm> | null>(null);
+  const [pension, setPension] = useState<FormCard<PensionForm> | null>(null);
+  const [annual, setAnnual] = useState<FormCard<AnnualLeaveForm> | null>(null);
+  const otForm = ot?.form ?? null;
+  const pensionForm = pension?.form ?? null;
+  const annualForm = annual?.form ?? null;
+  /** 表單目前載入的是哪一個已排定的版本；null＝目前生效的內容。 */
+  const [viewing, setViewing] = useState<RuleConfigVersionFull | null>(null);
   // 表單參數：stored＝目前存的值（null＝還沒載入）、formEdits＝這次改過的欄位。
   const [storedFormParams, setStoredFormParams] = useState<FormParametersValue | null>(null);
   const [formParamsError, setFormParamsError] = useState<string | null>(null);
@@ -245,6 +255,8 @@ export default function ModuleSettingsPage() {
   const [draft, setDraft] = useState("");
   /** 上次由系統帶入的 JSON；draft 與它相同＝使用者沒改過，存完其他卡片可以跟著更新。 */
   const [draftLoaded, setDraftLoaded] = useState("");
+  /** JSON 編輯框裡是哪一版的內容。 */
+  const [draftVersion, setDraftVersion] = useState<{ version: number; effectiveFrom: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [ruleVersions, setRuleVersions] = useState<RuleConfigVersionFull[] | null>(null);
@@ -257,12 +269,8 @@ export default function ModuleSettingsPage() {
   const [jsonEffectiveDate, setJsonEffectiveDate] = useState("");
   const [otEffectiveMode, setOtEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [otEffectiveDate, setOtEffectiveDate] = useState("");
-  const [pensionForm, setPensionForm] = useState<PensionForm | null>(null);
-  const [pensionTouched, setPensionTouched] = useState<ReadonlySet<keyof PensionForm>>(new Set());
   const [pensionEffectiveMode, setPensionEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [pensionEffectiveDate, setPensionEffectiveDate] = useState("");
-  const [annualForm, setAnnualForm] = useState<AnnualLeaveForm | null>(null);
-  const [annualTouched, setAnnualTouched] = useState<ReadonlySet<keyof AnnualLeaveForm>>(new Set());
   const [annualEffectiveMode, setAnnualEffectiveMode] = useState<EffectiveMode>("nextMonth");
   const [annualEffectiveDate, setAnnualEffectiveDate] = useState("");
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[] | null>(null);
@@ -277,16 +285,14 @@ export default function ModuleSettingsPage() {
 
   const requiresApproval = formEdits.myDataRequiresApproval ?? storedFormParams?.myDataRequiresApproval ?? false;
   const editableFields = formEdits.editableFields ?? storedFormParams?.editableFields;
-  const scheduled = ruleVersions ? nextScheduledVersion(ruleVersions, localTodayKey()) : null;
+  const scheduled = ruleVersions ? scheduledVersions(ruleVersions, localTodayKey()) : [];
 
   useEffect(() => {
     getRuleConfig()
       .then((res) => {
         setRuleConfig(res);
-        loadDraft(res.config);
-        setOtForm(hydrateOvertimeForm(res.config));
-        setPensionForm(hydratePensionForm(res.config));
-        setAnnualForm(hydrateAnnualLeaveForm(res.config));
+        loadDraft(res.config, res);
+        loadForms(res.config);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "載入模組設定失敗"));
     // 特休卡的「對應假別」下拉；拿不到就退回純文字輸入（見該卡）。
@@ -321,23 +327,74 @@ export default function ModuleSettingsPage() {
     void reloadRuleVersions();
   }, []);
 
-  /**
-   * 重新載入「現在實際生效」的規則狀態。存檔成功後改呼叫這個，不要用剛存的 config
-   * 手動兜一個 RuleConfigResponse——這次存檔若選的是未來生效（下個月或指定日期），
-   * 存檔當下真正生效的其實還是舊版本，直接把新版本標成「目前生效」會誤導畫面。
-   *
-   * （審查修正）刻意只更新 ruleConfig，不要跟著 setDraft／setOtForm：這兩個是
-   * 編輯器目前的內容，本來就等於「剛剛送出的那筆」。若存的是未來生效版，這裡拿
-   * 回來的 res.config 是還沒換版的舊內容，setDraft/setOtForm 進去等於把使用者
-   * 剛存的改動從畫面上悄悄復原——下次他再存一次，就會把這次的調整蓋掉重存成
-   * 舊值（相當於靜默遺失這次的修改）。
-   */
-  async function reloadRuleConfig() {
-    const res = await getRuleConfig();
-    setRuleConfig(res);
-    return res;
+  function loadForms(config: RuleConfig) {
+    setOt(loadCard(hydrateOvertimeForm(config)));
+    setPension(loadCard(hydratePensionForm(config)));
+    setAnnual(loadCard(hydrateAnnualLeaveForm(config)));
   }
 
+  /** 把整頁表單換成另一版的內容（null＝目前生效）；沒存的修改會丟掉，先問。 */
+  function viewVersionForms(v: RuleConfigVersionFull | null) {
+    const config = v ? v.config : ruleConfig?.config;
+    if (!config) return;
+    const dirty = [ot, pension, annual].some((c) => c && editedKeys<object>(c).length > 0);
+    if (dirty && !window.confirm("畫面上有還沒儲存的修改，換成另一版的內容會不見。要繼續嗎？")) return;
+    setError(null);
+    setMessage(null);
+    loadForms(config);
+    setViewing(v);
+    // 改已排定的版本，生效日跟著帶成那一版的日期。
+    if (v?.effectiveFrom) {
+      for (const [setMode, setDate] of [[setOtEffectiveMode, setOtEffectiveDate], [setPensionEffectiveMode, setPensionEffectiveDate], [setAnnualEffectiveMode, setAnnualEffectiveDate]] as const) {
+        setMode("custom");
+        setDate(v.effectiveFrom);
+      }
+    }
+  }
+
+  /**
+   * 存檔後：表單換回「現在實際生效」的內容，剛送出的修改不再算「改過」——下個月才生效的修改不會在下一次存檔時跟著立即生效。
+   * 不會弄丟剛存的修改：之後存檔都以要生效那個月的版本為底。其他卡片還沒存的修改保留。
+   */
+  async function reloadAfterSave(submitted: { ot?: OvertimeParamsForm; pension?: PensionForm; annual?: AnnualLeaveForm }) {
+    void reloadRuleVersions(); // 版本歷史非關鍵路徑，不 await。
+    let config: RuleConfig;
+    try {
+      const res = await getRuleConfig();
+      setRuleConfig(res);
+      config = res.config;
+    } catch {
+      // 讀不到實際生效的內容：不讓舊畫面繼續被編輯。
+      setOt(null);
+      setPension(null);
+      setAnnual(null);
+      setRuleConfig(null);
+      setError("已經儲存成功，但重新載入失敗。請重新整理頁面再繼續修改");
+      return;
+    }
+    setViewing(null);
+    setOt((prev) => prev && refreshCard(prev, hydrateOvertimeForm(config), submitted.ot));
+    setPension((prev) => prev && refreshCard(prev, hydratePensionForm(config), submitted.pension));
+    setAnnual((prev) => prev && refreshCard(prev, hydrateAnnualLeaveForm(config), submitted.annual));
+  }
+
+  /** 以要生效的月份找底稿；用比「該月實際採用版本」更早的日期存不會生效 → 擋下。 */
+  function baseVersionFor(versions: RuleConfigVersionFull[], date: string): RuleConfigVersionFull & { config: RuleConfig } {
+    const base = ruleVersionInForce(versions, date);
+    if (!base?.config) throw new Error("讀不到目前的規則，沒有儲存。請重新整理後再試");
+    if (base.effectiveFrom && base.effectiveFrom > date) {
+      throw new Error(`沒有儲存：${date.slice(0, 7)} 採用的是第 ${base.version} 版（生效日 ${base.effectiveFrom}），用更早的日期存不會有作用。請選「指定日期」${base.effectiveFrom}`);
+    }
+    return { ...base, config: base.config };
+  }
+
+  function savedMessage(versions: RuleConfigVersionFull[], res: { version: number; effectiveFrom: string }): string {
+    const later = scheduledVersions(versions, res.effectiveFrom)[0];
+    const note = later ? `。注意：第 ${later.version} 版已排定 ${later.effectiveFrom} 生效，那一版不含這次的修改，需要的話請再以該日期存一次` : "";
+    return describeSaveResult(res.version, res.effectiveFrom) + note;
+  }
+
+  /** 原始 JSON 是整份取代：要取代的那一版不是編輯框裡這一版時先問。 */
   async function onSave() {
     setError(null);
     setMessage(null);
@@ -346,29 +403,43 @@ export default function ModuleSettingsPage() {
       return;
     }
     try {
-      const parsed = JSON.parse(draft);
+      const parsed = JSON.parse(draft) as RuleConfig;
+      const versions = await getRuleConfigVersionsFull();
+      const base = baseVersionFor(versions, effectiveDateOf(jsonEffectiveMode, jsonEffectiveDate));
+      if (
+        draftVersion &&
+        base.version !== draftVersion.version &&
+        !window.confirm(`要生效的那個月採用的是第 ${base.version} 版，編輯框裡是從第 ${draftVersion.version} 版改的。存檔會整份取代，第 ${base.version} 版另外改過的內容會不見。要繼續嗎？`)
+      ) {
+        return;
+      }
       const res = await saveRuleConfig(parsed, toEffectiveOpts(jsonEffectiveMode, jsonEffectiveDate));
-      setMessage(describeSaveResult(res.version, res.effectiveFrom));
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions(); // 版本歷史表格同步補上剛存的這一版，不 await（非關鍵路徑）。
+      setMessage(savedMessage(versions, res));
+      loadDraft(parsed, res);
+      await reloadAfterSave({});
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(err instanceof SyntaxError ? "內容不是正確的 JSON 格式，沒有儲存" : err instanceof Error ? err.message : "儲存失敗");
     }
   }
 
-  function loadDraft(config: RuleConfig) {
+  function loadDraft(config: RuleConfig, from: { version: number; effectiveFrom: string | null }) {
     const text = JSON.stringify(withoutStatutoryRules(config), null, 2);
     setDraft(text);
     setDraftLoaded(text);
+    setDraftVersion({ version: from.version, effectiveFrom: from.effectiveFrom });
   }
 
   /**
    * 三張規則卡共用的存檔：後端只收完整的一份規則，所以以「要生效那個月實際採用的版本」為底，
    * 套上改過的欄位再整份存成新版——不用畫面載入當下的版本，才不會蓋掉已排定、還沒生效的修改。
    */
-  async function saveRuleCard(mode: EffectiveMode, date: string, apply: (base: RuleConfig) => RuleConfig, failText: string) {
+  async function saveRuleCard(
+    mode: EffectiveMode,
+    date: string,
+    apply: (base: RuleConfig) => RuleConfig,
+    submitted: Parameters<typeof reloadAfterSave>[0],
+    failText: string,
+  ) {
     setError(null);
     setMessage(null);
     if (mode === "custom" && !date) {
@@ -377,33 +448,24 @@ export default function ModuleSettingsPage() {
     }
     try {
       const versions = await getRuleConfigVersionsFull();
-      const base = ruleVersionInForce(versions, effectiveDateOf(mode, date))?.config;
-      if (!base) throw new Error("讀不到目前的規則，沒有儲存。請重新整理後再試");
+      const base = baseVersionFor(versions, effectiveDateOf(mode, date)).config;
       const next = apply(base);
       if (JSON.stringify(next) === JSON.stringify(base)) {
         setMessage("沒有要儲存的修改");
         return;
       }
       const res = await saveRuleConfig(next, toEffectiveOpts(mode, date));
-      const later = nextScheduledVersion(versions, res.effectiveFrom);
-      setMessage(
-        describeSaveResult(res.version, res.effectiveFrom) +
-          (later ? `。注意：第 ${later.version} 版已排定 ${later.effectiveFrom} 生效，那一版不含這次的修改，需要的話請再以該日期存一次` : ""),
-      );
+      setMessage(savedMessage(versions, res));
       // JSON 編輯框沒被改過才跟著更新；改到一半的內容不動。
-      if (draft === draftLoaded) loadDraft(next);
-      await reloadRuleConfig().catch(() => {
-        // 存檔已成功；重新整理「目前生效」狀態失敗不影響這次存檔結果。
-      });
-      void reloadRuleVersions(); // 版本歷史表格同步補上剛存的這一版，不 await（非關鍵路徑）。
+      if (draft === draftLoaded) loadDraft(next, res);
+      await reloadAfterSave(submitted);
     } catch (err) {
       setError(err instanceof Error ? err.message : failText);
     }
   }
 
   function patchOt(partial: Partial<OvertimeParamsForm>) {
-    setOtForm((prev) => prev && { ...prev, ...partial });
-    setOtTouched((prev) => new Set([...prev, ...(Object.keys(partial) as (keyof OvertimeParamsForm)[])]));
+    setOt((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
   }
 
   function setTierField(which: "weekdayTiers" | "restDayTiers", index: number, field: "uptoHours" | "multiplier", value: string) {
@@ -417,23 +479,21 @@ export default function ModuleSettingsPage() {
   }
 
   async function onSaveOvertimeParams() {
-    if (!otForm) return;
-    await saveRuleCard(otEffectiveMode, otEffectiveDate, (base) => applyOvertimeForm(base, otForm, otTouched), "儲存加班與計薪參數失敗");
+    if (!ot) return;
+    await saveRuleCard(otEffectiveMode, otEffectiveDate, (base) => applyOvertimeForm(base, ot), { ot: ot.form }, "儲存加班與計薪參數失敗");
   }
 
   function patchPension(partial: Partial<PensionForm>) {
-    setPensionForm((prev) => prev && { ...prev, ...partial });
-    setPensionTouched((prev) => new Set([...prev, ...(Object.keys(partial) as (keyof PensionForm)[])]));
+    setPension((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
   }
 
   async function onSavePensionRate() {
-    if (!pensionForm) return;
-    await saveRuleCard(pensionEffectiveMode, pensionEffectiveDate, (base) => applyPensionForm(base, pensionForm, pensionTouched), "儲存勞退與伙食費參數失敗");
+    if (!pension) return;
+    await saveRuleCard(pensionEffectiveMode, pensionEffectiveDate, (base) => applyPensionForm(base, pension), { pension: pension.form }, "儲存勞退與伙食費參數失敗");
   }
 
   function patchAnnual(partial: Partial<AnnualLeaveForm>) {
-    setAnnualForm((prev) => prev && { ...prev, ...partial });
-    setAnnualTouched((prev) => new Set([...prev, ...(Object.keys(partial) as (keyof AnnualLeaveForm)[])]));
+    setAnnual((prev) => prev && { ...prev, form: { ...prev.form, ...partial } });
   }
 
   function setAnnualTier(index: number, field: keyof AnnualTierRow, value: string) {
@@ -442,13 +502,13 @@ export default function ModuleSettingsPage() {
   }
 
   async function onSaveAnnualLeave() {
-    if (!annualForm) return;
-    if (!leaveTypes?.some((type) => type.code === annualForm.typeCode)) {
+    if (!annual) return;
+    if (!leaveTypes?.some((type) => type.code === annual.form.typeCode)) {
       setMessage(null);
       setError("請從清單選擇有效的特休假別");
       return;
     }
-    await saveRuleCard(annualEffectiveMode, annualEffectiveDate, (base) => applyAnnualLeaveForm(base, annualForm, annualTouched), "儲存特休設定失敗");
+    await saveRuleCard(annualEffectiveMode, annualEffectiveDate, (base) => applyAnnualLeaveForm(base, annual), { annual: annual.form }, "儲存特休設定失敗");
   }
 
   function toggleEditableField(field: string) {
@@ -473,13 +533,30 @@ export default function ModuleSettingsPage() {
   }
 
   const annualProblem =
-    annualForm && (["tiers", "afterMonths", "perYearDays", "maxDays"] as const).some((k) => annualTouched.has(k)) ? annualAdvancedError(annualForm) : null;
-  const pensionProblem =
-    pensionForm && (pensionTouched.has("employerRatePct") || pensionTouched.has("mealTaxFree")) ? pensionAdvancedError(pensionForm) : null;
-  const scheduledNote = scheduled && (
-    <p className="mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-      已排定第 {scheduled.version} 版於 {scheduled.effectiveFrom} 生效；下面顯示的是目前生效的內容。
-    </p>
+    annual && editedKeys(annual).some((k) => k !== "basis" && k !== "typeCode") ? annualAdvancedError(annual.form) : null;
+  const pensionProblem = pension && editedKeys(pension).some((k) => k !== "selfContribBase") ? pensionAdvancedError(pension.form) : null;
+  const scheduledNote = scheduled.length > 0 && (
+    <div className="mb-4 space-y-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+      <p>
+        {viewing
+          ? `下面顯示的是第 ${viewing.version} 版（${viewing.effectiveFrom} 生效）的內容，還沒生效。`
+          : `已排定${scheduled.map((v) => `第 ${v.version} 版於 ${v.effectiveFrom} 生效`).join("、")}；下面顯示的是目前生效的內容。`}
+      </p>
+      <p className="flex flex-wrap gap-3">
+        {scheduled
+          .filter((v) => v.version !== viewing?.version)
+          .map((v) => (
+            <button key={v.version} type="button" className="underline" onClick={() => viewVersionForms(v)}>
+              載入第 {v.version} 版的內容來改
+            </button>
+          ))}
+        {viewing && (
+          <button type="button" className="underline" onClick={() => viewVersionForms(null)}>
+            回到目前生效的內容
+          </button>
+        )}
+      </p>
+    </div>
   );
 
   return (
@@ -616,7 +693,7 @@ export default function ModuleSettingsPage() {
                       onChange={(e) => patchOt({ dailyCapMinutes: e.target.value })}
                     />
                     <p className="mt-1 text-xs text-gray-400">
-                      Excel：單日加班上限 240 分（4 小時）；引擎只回傳不裁切，供結算頁判異常
+                      留空＝240 分（4 小時）；引擎只回傳不裁切，供結算頁判異常
                     </p>
                   </div>
                   <div>
@@ -663,7 +740,7 @@ export default function ModuleSettingsPage() {
                       value={otForm.monthlyCapHours}
                       onChange={(e) => patchOt({ monthlyCapHours: e.target.value })}
                     />
-                    <p className="mt-1 text-xs text-gray-400">預設 40（法定上限 46）；送加班單超過即標記，月表核准時處理超額</p>
+                    <p className="mt-1 text-xs text-gray-400">留空＝40（法定上限 46）；送加班單超過即標記，月表核准時處理超額</p>
                   </div>
                   <div>
                     <label className={labelCls}>超過上限</label>
@@ -752,7 +829,7 @@ export default function ModuleSettingsPage() {
                       value={otForm.hourlyWageDivisor}
                       onChange={(e) => patchOt({ hourlyWageDivisor: e.target.value })}
                     />
-                    <p className="mt-1 text-xs text-gray-400">Excel：時薪 = 本薪 ÷ 240</p>
+                    <p className="mt-1 text-xs text-gray-400">時薪 = 本薪 ÷ 這個數字；留空＝240</p>
                   </div>
                 </div>
 
@@ -1211,7 +1288,8 @@ export default function ModuleSettingsPage() {
           {ruleConfig ? (
             <>
               <p className="mb-2 text-xs text-gray-500">
-                目前版本：{ruleConfig.version} {ruleConfig.isDefault ? "（預設值）" : ""}
+                目前生效：第 {ruleConfig.version} 版{ruleConfig.isDefault ? "（預設值）" : ""}
+                {draftVersion ? `；編輯框裡是第 ${draftVersion.version} 版${draftVersion.effectiveFrom ? `（生效日 ${draftVersion.effectiveFrom}）` : ""}的內容` : ""}
               </p>
               <textarea
                 value={draft}

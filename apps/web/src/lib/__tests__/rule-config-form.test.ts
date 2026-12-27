@@ -10,11 +10,14 @@ import {
   hydrateAnnualLeaveForm,
   hydrateOvertimeForm,
   hydratePensionForm,
+  loadCard,
+  refreshCard,
   type AnnualLeaveForm,
+  type FormCard,
   type OvertimeParamsForm,
   type PensionForm,
 } from "../rule-config-form";
-import { nextScheduledVersion, ruleVersionInForce, type RuleConfigExt, type RuleConfigVersionFull } from "../rule-config-api";
+import { ruleVersionInForce, scheduledVersions, type RuleConfigExt, type RuleConfigVersionFull } from "../rule-config-api";
 
 /** 全部假資料：涵蓋兩段／三段／四段、無 tiers、整條規則不存在、holidayPricing、minChargeHours、compTime 與表單沒有的鍵。 */
 const base = (over: Record<string, unknown>, rest: Record<string, unknown> = {}) => ({
@@ -67,8 +70,8 @@ const CONFIGS: Record<string, unknown> = {
 };
 
 const cfg = (name: string) => structuredClone(CONFIGS[name]) as RuleConfig;
-const none = new Set<never>();
-const allKeys = <F extends object>(f: F) => new Set(Object.keys(f) as (keyof F)[]);
+/** 載入 `loaded` 之後改了 patch 這幾欄。 */
+const card = <F extends object>(loaded: F, patch: Partial<F> = {}): FormCard<F> => ({ loaded, form: { ...loaded, ...patch } });
 
 /** 用計薪引擎實算一個月：平日加班、休息日、例假、國定假日各一天（含 3／9／11 小時），比整張薪資單。 */
 const DAYS: AttendanceDay[] = (
@@ -86,24 +89,19 @@ describe("載入 → 不改 → 存檔：規則不變", () => {
   it.each(Object.keys(CONFIGS))("%s", (name) => {
     const c = cfg(name);
     parseRuleConfig(c); // 夾具本身是合法設定
-    const ot = hydrateOvertimeForm(c);
-    const al = hydrateAnnualLeaveForm(c);
-    const pf = hydratePensionForm(c);
-    // 沒碰任何欄位；以及每一欄都點過、但最後值沒變——兩種都要一字不差。
-    for (const next of [
-      applyPensionForm(applyAnnualLeaveForm(applyOvertimeForm(c, ot, none), al, none), pf, none),
-      applyPensionForm(applyAnnualLeaveForm(applyOvertimeForm(c, ot, allKeys(ot)), al, allKeys(al)), pf, allKeys(pf)),
-    ]) {
-      expect(next).toEqual(CONFIGS[name]);
-      expect(JSON.stringify(next)).toBe(JSON.stringify(c)); // 頁面用這個判斷「沒有要儲存的修改」
-      expect(slip(next)).toEqual(slip(CONFIGS[name]));
-    }
+    const next = applyPensionForm(
+      applyAnnualLeaveForm(applyOvertimeForm(c, card(hydrateOvertimeForm(c))), card(hydrateAnnualLeaveForm(c))),
+      card(hydratePensionForm(c)),
+    );
+    expect(next).toEqual(CONFIGS[name]);
+    expect(JSON.stringify(next)).toBe(JSON.stringify(c)); // 頁面用這個判斷「沒有要儲存的修改」
+    expect(slip(next)).toEqual(slip(CONFIGS[name]));
     expect(c).toEqual(CONFIGS[name]); // 不改傳入物件
   });
 });
 
 const edit = (c: RuleConfig, patch: Partial<OvertimeParamsForm>): RuleConfigExt =>
-  applyOvertimeForm(c, { ...hydrateOvertimeForm(c), ...patch }, new Set(Object.keys(patch) as (keyof OvertimeParamsForm)[]));
+  applyOvertimeForm(c, card(hydrateOvertimeForm(c), patch));
 
 describe("只改一欄，其他原樣", () => {
   it.each(Object.keys(CONFIGS))("%s：改單日上限，除了那一個鍵都不變", (name) => {
@@ -165,9 +163,99 @@ describe("倍率表填錯要擋，不能補成 ×1", () => {
   });
 });
 
+describe("最後一段一定要無上限", () => {
+  const capped = cfg("四段、四個警示門檻、最後一段有上限");
+  /** 平日加班 11 小時那天的加班費（時薪 200）。 */
+  const pay = (c: unknown, overtimeMinutes: number) =>
+    computePayslip([{ ...DAYS[1]!, workedMinutes: 480 + overtimeMinutes, overtimeMinutes, lateMinutes: 0, nightMinutes: 0 }], { method: "hourly", baseSalary: 0, hourlyWage: 200 }, parseRuleConfig(c)).gross;
+  const threeTiers = base({ rules: [{ when: "weekday_ot", multiplier: 1.334, tiers: three }], dailyCapMinutes: 900 }) as RuleConfig;
+
+  it("引擎：最後一段有上限時，超過的時數是 0 元；清空最後一段會被擋下，不會存出這種設定", () => {
+    const cut = structuredClone(threeTiers);
+    cut.overtime.rules[0]!.tiers = three.slice(0, 2) as never;
+    expect(pay(cut, 660)).toBe(pay(cut, 480)); // 第 9～11 小時沒有錢——這就是要擋的原因
+    expect(pay(threeTiers, 660)).toBeGreaterThan(pay(threeTiers, 480));
+    const rows = hydrateOvertimeForm(threeTiers).weekdayTiers;
+    expect(() => edit(threeTiers, { weekdayTiers: [rows[0]!, rows[1]!, { uptoHours: "", multiplier: "" }] })).toThrow("超過 8 小時的加班沒有倍率");
+  });
+  it("照提示把最後一段上限留空：後面的時數有錢", () => {
+    const rows = hydrateOvertimeForm(threeTiers).weekdayTiers;
+    const next = edit(threeTiers, { weekdayTiers: [rows[0]!, { uptoHours: "", multiplier: "1.7" }, { uptoHours: "", multiplier: "" }] });
+    expect(pay(next, 660)).toBeGreaterThan(pay(next, 480));
+  });
+  it("既有的有上限設定沒碰就照樣保留", () => {
+    expect(edit(capped, { dailyCapMinutes: "200" }).overtime.rules).toEqual(capped.overtime.rules);
+  });
+});
+
+describe("已排定的未來版與現行版不同：只寫真的改過的欄", () => {
+  const now = base(
+    { rules: STATUTORY_OVERTIME_RULES, rounding: { unitMinutes: 30, mode: "floor", minimumMinutes: 30 }, mealBreak: { mode: "auto", afterMinutes: 180, deductMinutes: 30 } },
+    { payroll: { method: "monthly", dailyRegularHours: 8, payDay: { hourly: 10, monthly: 5 } }, leave: { annualLeaveIncrement: { afterMonths: 120, perYearDays: 1, maxDays: 30 } } },
+  ) as RuleConfig;
+  const later = base(
+    { rules: [{ when: "weekday_ot", multiplier: 1.334, tiers: three }, { when: "rest_day", multiplier: 1.334, tiers: three }], rounding: { unitMinutes: 15, mode: "round", minimumMinutes: 10 }, mealBreak: { mode: "opt_in", afterMinutes: 60, deductMinutes: 45 }, monthlyAlertHours: [10, 20, 30] },
+    { payroll: { method: "monthly", dailyRegularHours: 8, payDay: { hourly: 12, monthly: 7 } }, leave: { annualLeaveIncrement: { afterMonths: 132, perYearDays: 2, maxDays: 35 }, annualLeaveTable: [{ minMonths: 6, days: 4 }] } },
+  ) as RuleConfig;
+  const ot = (patch: Partial<OvertimeParamsForm>) => applyOvertimeForm(later, card(hydrateOvertimeForm(now), patch));
+  const al = (patch: Partial<AnnualLeaveForm>) => applyAnnualLeaveForm(later, card(hydrateAnnualLeaveForm(now), patch));
+
+  it("取整、晚餐、給付日期、特休遞增：同組其他欄維持未來版的值", () => {
+    expect(ot({ minimumMinutes: "20" }).overtime.rounding).toEqual({ unitMinutes: 15, mode: "round", minimumMinutes: 20 });
+    expect(ot({ mealDeductMinutes: "40" }).overtime.mealBreak).toEqual({ mode: "opt_in", afterMinutes: 60, deductMinutes: 40 });
+    expect(ot({ payDayMonthly: "6" }).payroll.payDay).toEqual({ hourly: 12, monthly: 6 });
+    expect(ot({ payDayMonthly: "" }).payroll.payDay).toEqual({ hourly: 12 });
+    expect(al({ maxDays: "32" }).leave?.annualLeaveIncrement).toEqual({ afterMonths: 132, perYearDays: 2, maxDays: 32 });
+  });
+  it("倍率表、年資表、警示門檻兩版不同：擋下；載入未來版後就能改", () => {
+    const rows = hydrateOvertimeForm(now).weekdayTiers.map((r, i) => (i === 1 ? { ...r, multiplier: "1.7" } : r));
+    expect(() => ot({ weekdayTiers: rows })).toThrow(/平日加班倍率.*不一樣/);
+    expect(() => ot({ monthlyAlertHours: ["30", "40", "46"] })).toThrow(/月加班警示門檻.*不一樣/);
+    expect(() => al({ tiers: [{ minMonths: "6", days: "5" }] })).toThrow(/年資對照表.*不一樣/);
+    const loaded = hydrateOvertimeForm(later);
+    const next = applyOvertimeForm(later, card(loaded, { weekdayTiers: loaded.weekdayTiers.map((r, i) => (i === 2 ? { ...r, multiplier: "3" } : r)) }));
+    expect(next.overtime.rules[0]?.tiers).toEqual([...three.slice(0, 2), { multiplier: 3 }]);
+  });
+  it("未來版已關閉晚餐扣除：只改分鐘不會偷偷重新打開", () => {
+    const off = structuredClone(later) as RuleConfigExt;
+    off.overtime.mealBreak = null;
+    expect(() => applyOvertimeForm(off, card(hydrateOvertimeForm(now), { mealDeductMinutes: "40" }))).toThrow("已經關閉晚餐扣除");
+  });
+});
+
+describe("分鐘數欄位：整數、不能留空，錯誤寫欄名", () => {
+  it.each([
+    ["unitMinutes", "取整單位（分）", ["", "0", "7.5"]],
+    ["minimumMinutes", "最低計入（分）", ["", "-1", "7.5"]],
+    ["mealAfterMinutes", "延長工時超過幾分鐘扣（門檻分）", ["", "-1", "7.5"]],
+    ["mealDeductMinutes", "扣除分鐘", ["", "-1", "7.5"]],
+    ["dailyCapMinutes", "單日加班上限（分）", ["0", "7.5"]],
+  ] as const)("%s", (key, label, bad) => {
+    const c = cfg("三段＋國定假日保底");
+    for (const text of bad) expect(() => edit(c, { [key]: text })).toThrow(`「${label}」要填`);
+    expect(() => parseRuleConfig(edit(c, { [key]: "20" }))).not.toThrow();
+  });
+  it("最低計入與晚餐可以明確填 0；單日上限留空＝拿掉設定（畫面有寫等於 240）", () => {
+    const c = cfg("三段＋國定假日保底");
+    expect(edit(c, { minimumMinutes: "0" }).overtime.rounding?.minimumMinutes).toBe(0);
+    expect(edit(c, { mealDeductMinutes: "0" }).overtime.mealBreak?.deductMinutes).toBe(0);
+    expect(edit(edit(c, { dailyCapMinutes: "200" }), { dailyCapMinutes: "" }).overtime).not.toHaveProperty("dailyCapMinutes");
+  });
+});
+
+describe("存檔後的表單狀態", () => {
+  it("送出的欄位換回生效值、不再算改過；送出後才打的字與別張卡的修改保留", () => {
+    const fresh = { a: "1", b: "1" };
+    const edited = { loaded: fresh, form: { a: "2", b: "1" } };
+    expect(refreshCard(edited, fresh, edited.form)).toEqual(loadCard(fresh));
+    expect(refreshCard(edited, fresh)).toEqual(edited);
+    expect(refreshCard({ loaded: fresh, form: { a: "2", b: "9" } }, fresh, edited.form)).toEqual({ loaded: fresh, form: { a: "1", b: "9" } });
+  });
+});
+
 describe("特休、勞退卡", () => {
-  const al = (c: RuleConfig, patch: Partial<AnnualLeaveForm>) => applyAnnualLeaveForm(c, { ...hydrateAnnualLeaveForm(c), ...patch }, new Set(Object.keys(patch) as (keyof AnnualLeaveForm)[]));
-  const pf = (c: RuleConfig, patch: Partial<PensionForm>) => applyPensionForm(c, { ...hydratePensionForm(c), ...patch }, new Set(Object.keys(patch) as (keyof PensionForm)[]));
+  const al = (c: RuleConfig, patch: Partial<AnnualLeaveForm>) => applyAnnualLeaveForm(c, card(hydrateAnnualLeaveForm(c), patch));
+  const pf = (c: RuleConfig, patch: Partial<PensionForm>) => applyPensionForm(c, card(hydratePensionForm(c), patch));
   const c = () => cfg("無 tiers、holidayPricing=rule、minChargeHours、compTime");
 
   it("只改制度：不把年資表寫死", () => {
@@ -199,7 +287,9 @@ describe("存檔底稿版本", () => {
     expect(ruleVersionInForce([], "2026-01-01")).toBeNull();
   });
   it("之後排定的版本", () => {
-    expect(nextScheduledVersion(rows, "2026-12-27")?.version).toBe(3);
-    expect(nextScheduledVersion(rows, "2027-02-01")).toBeNull();
+    expect(scheduledVersions(rows, "2026-12-27").map((r) => r.version)).toEqual([3, 4]);
+    expect(scheduledVersions(rows, "2027-02-01")).toEqual([]);
+    // 選版以月為單位：本月稍晚生效的這個月就採用了，不算「之後」。
+    expect(scheduledVersions([v(5, "2026-12-30"), ...rows], "2026-12-27").map((r) => r.version)).toEqual([3, 4]);
   });
 });

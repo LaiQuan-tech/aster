@@ -208,13 +208,17 @@ export function ruleVersionInForce(versions: readonly RuleConfigVersionFull[], d
   return versions.find((v) => isDefaultRuleVersion(v) && v.config) ?? null;
 }
 
-/** 生效日比 `date` 晚的版本裡最早的一筆（到那天會改用它）；沒有 → null。 */
-export function nextScheduledVersion(versions: readonly RuleConfigVersionFull[], date: string): RuleConfigVersionFull | null {
-  return (
-    versions
-      .filter((v) => !isDefaultRuleVersion(v) && effectiveOf(v) > date)
-      .sort((a, b) => effectiveOf(a).localeCompare(effectiveOf(b)) || b.version - a.version)[0] ?? null
-  );
+/**
+ * `date` 所屬月份之後，每個月會換上的版本（由近到遠；同月只留實際採用的那一筆）。
+ * 選版以月為單位：生效日在本月稍晚的版本，這個月就已經採用，不算「之後」。
+ */
+export function scheduledVersions(versions: readonly RuleConfigVersionFull[], date: string): RuleConfigVersionFull[] {
+  const months = new Set(versions.filter((v) => !isDefaultRuleVersion(v) && v.effectiveFrom).map((v) => v.effectiveFrom!.slice(0, 7)));
+  return [...months]
+    .filter((m) => m > date.slice(0, 7))
+    .sort()
+    .map((m) => ruleVersionInForce(versions, `${m}-01`))
+    .filter((v): v is RuleConfigVersionFull => v !== null && !isDefaultRuleVersion(v));
 }
 
 /* ---------------------------------------------------------- 版本比對 --- */

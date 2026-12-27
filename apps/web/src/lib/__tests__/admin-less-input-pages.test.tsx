@@ -166,4 +166,63 @@ describe("年度給假：搬舊曆年列", () => {
     expect(writes.length).toBeGreaterThan(0);
     expect(writes.every((w) => w.body.dryRun === true)).toBe(true);
   });
+
+  const setup = async (grant: (body: Record<string, unknown>) => unknown) => {
+    routes["/leave-types"] = () => ({ leaveTypes: [] });
+    routes["/requests"] = () => ({ requests: [] });
+    routes["/leave-balances"] = () => ({ balances: [], dailyRegularHours: 8 });
+    routes["/leave-balances/annual-grant"] = (_url, body) => grant(body);
+    const { default: Page } = await import("@/app/admin/leave-balances/page");
+    const m = await mount(<Page />);
+    await click(m, m.all((x) => x.nodeName === "BUTTON" && x.textContent.includes("給假"))[0]!.textContent.trim());
+    return m;
+  };
+  const result = (body: Record<string, unknown>, n = 1) => ({ asOf: body.asOf ?? "2026-12-27", dryRun: body.dryRun, basis: "anniversary", leaveTypeCode: "annual", dailyRegularHours: 8, granted: [], skipped: [], migrated: Array.from({ length: n }, () => ({})) });
+  const run = (m: Mounted) => m.all((n) => n.nodeName === "BUTTON" && n.textContent.trim() === "正式執行")[0]!;
+  const previewText = (m: Mounted) => m.all((n) => n.nodeName === "BUTTON" && n.textContent.trim().startsWith("預覽"))[0]!.textContent.trim();
+  const real = () => writes.filter((w) => w.body.dryRun === false).map((w) => w.body);
+
+  it("換日期、改搬遷選項都要重新預覽；正式執行沿用預覽的參數", async () => {
+    const m = await setup((body) => result(body));
+    const box = () => m.all((n) => n.nodeName === "INPUT" && (propsOf(n).type as unknown) === "checkbox")[0]!;
+    await click(m, previewText(m));
+    expect(propsOf(run(m)).disabled).toBe(false);
+    await change(labelled(m, "INPUT", "基準日"), { value: "2027-03-01" });
+    expect(propsOf(run(m)).disabled).toBe(true);
+    await click(m, previewText(m));
+    await change(box(), { checked: true });
+    expect(propsOf(run(m)).disabled).toBe(true);
+    await click(m, "正式執行"); // 就算繞過按鈕狀態也不會送
+    expect(real()).toEqual([]);
+    await click(m, previewText(m));
+    await click(m, "正式執行");
+    expect(real()).toEqual([{ asOf: "2027-03-01", migrate: true, dryRun: false }]);
+  });
+
+  it("沒選日期：執行沿用預覽回傳的日期，跨午夜也不會變", async () => {
+    const m = await setup((body) => result(body, 0));
+    await change(labelled(m, "INPUT", "基準日"), { value: "" });
+    await click(m, previewText(m));
+    await click(m, "正式執行");
+    expect(real()).toEqual([{ asOf: "2026-12-27", migrate: false, dryRun: false }]);
+  });
+
+  it("搬遷查詢未完成或失敗：不能執行；再查一次成功才放行", async () => {
+    let mode: "pending" | "fail" | "ok" = "pending";
+    const m = await setup((body) => {
+      if (body.migrate !== true || mode === "ok") return result(body);
+      if (mode === "fail") throw new Error("斷線");
+      return new Promise(() => {});
+    });
+    await click(m, previewText(m));
+    expect(propsOf(run(m)).disabled).toBe(true);
+    mode = "fail";
+    await change(labelled(m, "INPUT", "基準日"), { value: "2027-03-01" });
+    await click(m, previewText(m));
+    expect(m.text()).toContain("暫時不能正式執行");
+    expect(propsOf(run(m)).disabled).toBe(true);
+    mode = "ok";
+    await click(m, "再查一次");
+    expect(propsOf(run(m)).disabled).toBe(false);
+  });
 });

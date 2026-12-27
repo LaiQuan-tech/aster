@@ -99,8 +99,13 @@ function LeaveBalancesContent() {
   const [grantMigrate, setGrantMigrate] = useState(false);
   /** 還有幾列舊的曆年列可以搬；0＝不顯示那個選項。 */
   const [migratable, setMigratable] = useState(0);
+  /** 上面那個查詢的狀態；沒查完或失敗時不能正式執行（可能漏掉要搬的列）。 */
+  const [migrateCheck, setMigrateCheck] = useState<"loading" | "ok" | "error">("loading");
+  const [migrateRetry, setMigrateRetry] = useState(0);
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantPreview, setGrantPreview] = useState<AnnualGrantResult | null>(null);
+  /** 目前這份預覽用的參數；正式執行一律沿用，寫入的才會是核對過的那一份。 */
+  const [grantPreviewParams, setGrantPreviewParams] = useState<{ asOf: string; migrate: boolean } | null>(null);
   const [grantDone, setGrantDone] = useState<AnnualGrantResult | null>(null);
   const [grantError, setGrantError] = useState<string | null>(null);
 
@@ -214,32 +219,46 @@ function LeaveBalancesContent() {
     if (activeTab !== "grant") return;
     let stale = false;
     setMigratable(0);
+    setMigrateCheck("loading");
     runAnnualGrant({ asOf: grantAsOf || undefined, dryRun: true, migrate: true })
       .then((r) => {
-        if (!stale) setMigratable(r.migrated.length);
+        if (stale) return;
+        setMigratable(r.migrated.length);
+        setMigrateCheck("ok");
       })
-      .catch(() => null); // 查不到就不顯示；給假本身失敗時「預覽」會顯示原因
+      .catch(() => {
+        if (!stale) setMigrateCheck("error");
+      });
     return () => {
       stale = true;
     };
-  }, [activeTab, grantAsOf, grantDone]);
+  }, [activeTab, grantAsOf, grantDone, migrateRetry]);
+
+  /** 換了基準日或搬遷選項：舊的預覽不能再拿來執行。 */
+  function clearGrantResult() {
+    setGrantPreview(null);
+    setGrantPreviewParams(null);
+    setGrantDone(null);
+    setGrantError(null);
+  }
 
   /** dryRun=true 只算不寫；dryRun=false 才真的發放／搬遷。 */
   async function runGrant(dryRun: boolean) {
+    if (!dryRun && (!grantPreviewParams || migrateCheck !== "ok")) return;
     setGrantBusy(true);
-    setGrantError(null);
-    if (dryRun) setGrantDone(null);
+    if (dryRun) clearGrantResult();
+    else setGrantError(null);
     try {
-      const result = await runAnnualGrant({
-        asOf: grantAsOf || undefined,
-        dryRun,
-        migrate: grantMigrate && migratable > 0,
-      });
       if (dryRun) {
+        const migrate = grantMigrate && migratable > 0;
+        const result = await runAnnualGrant({ asOf: grantAsOf || undefined, dryRun, migrate });
         setGrantPreview(result);
+        setGrantPreviewParams({ asOf: result.asOf, migrate });
       } else {
+        const result = await runAnnualGrant({ ...grantPreviewParams!, dryRun });
+        clearGrantResult();
         setGrantDone(result);
-        setGrantPreview(null);
+        setGrantMigrate(false);
         await load();
       }
     } catch (err) {
@@ -507,11 +526,11 @@ function LeaveBalancesContent() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
               <div>
                 <label className={labelCls}>基準日</label>
-                <input type="date" className={inputCls} value={grantAsOf} onChange={(event) => setGrantAsOf(event.target.value)} />
+                <input type="date" className={inputCls} value={grantAsOf} disabled={grantBusy} onChange={(event) => { setGrantAsOf(event.target.value); clearGrantResult(); }} />
               </div>
               {migratable > 0 && (
                 <label className="flex items-end gap-2 pb-2 text-sm text-gray-600 sm:col-span-2">
-                  <input type="checkbox" checked={grantMigrate} onChange={(event) => setGrantMigrate(event.target.checked)} />
+                  <input type="checkbox" checked={grantMigrate} disabled={grantBusy} onChange={(event) => { setGrantMigrate(event.target.checked); clearGrantResult(); }} />
                   同時把 {migratable} 人舊的曆年列搬成週年期（上線一次性）
                 </label>
               )}
@@ -522,13 +541,19 @@ function LeaveBalancesContent() {
                 <button
                   type="button"
                   className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700 disabled:opacity-40"
-                  disabled={grantBusy || !grantPreview}
+                  disabled={grantBusy || !grantPreview || migrateCheck !== "ok"}
                   onClick={() => void runGrant(false)}
                 >
                   正式執行
                 </button>
               </div>
             </div>
+            {migrateCheck === "error" && (
+              <p className="mt-3 text-sm text-amber-700">
+                查不到有沒有舊的曆年列要搬，暫時不能正式執行。
+                <button type="button" className="ml-2 underline" onClick={() => setMigrateRetry((n) => n + 1)}>再查一次</button>
+              </p>
+            )}
             {grantError && <div className="mt-3"><ErrorText>{grantError}</ErrorText></div>}
             {grantShown && (
               <div className="mt-4">

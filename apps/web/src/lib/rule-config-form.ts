@@ -3,8 +3,9 @@
  *
  * 存檔原則：**只寫使用者真的改過的欄位**。表單顯示的是「缺值時的實際預設」，若整張表單寫回去，會把沒設定的鍵寫死、
  * 把沒填的倍率段變成 ×1、把表單沒有的鍵（overtime.holidayPricing、規則的 compTime…）洗掉——都會改到算錢的結果。
- * 所以 apply* 一律以「要套用的那一版」為底，`touched` 裡、且與底稿顯示值不同的欄位才覆蓋，其餘原樣保留。
- * 填錯（例：中間段沒填上限）丟 Error，訊息直接給畫面顯示；不猜、不補值。
+ * 所以 apply* 一律以「要套用的那一版」為底（可能是已排定的未來版，與畫面載入的現行版不同），只有「目前填的 ≠ 載入時」
+ * 的欄位才覆蓋，物件類（取整、晚餐、給付日期、特休遞增）也是逐欄合併。倍率表、年資表、警示門檻是整份的：
+ * 要套用的那一版與畫面載入的不同就擋下，不猜怎麼合。填錯也丟 Error，訊息直接給畫面顯示。
  */
 import type { OvertimeRoundingMode, OvertimeRule, OvertimeTier, OvertimeWhen, RuleConfig } from "./admin-api";
 import { parseEmployerRatePct, parseMealTaxFree } from "./fixed-allowances-api";
@@ -18,14 +19,44 @@ import {
   type RuleConfigExt,
 } from "./rule-config-api";
 
-/** 使用者改過的欄位（頁面在 onChange 時記錄；存檔後不清空，才能改生效日再存一次或改回原值）。 */
-export type Touched<F> = ReadonlySet<keyof F>;
+/** 一張卡的狀態：form＝目前填的、loaded＝載入時的內容；兩者不同的欄位就是使用者改過的。 */
+export interface FormCard<F> {
+  form: F;
+  loaded: F;
+}
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+export const loadCard = <F>(form: F): FormCard<F> => ({ form, loaded: form });
+
+export function editedKeys<F extends object>(card: FormCard<F>): (keyof F)[] {
+  return (Object.keys(card.form) as (keyof F)[]).filter((k) => !same(card.form[k], card.loaded[k]));
+}
+
+/**
+ * 存檔後換成最新的實際生效內容。`submitted`＝剛送出去的表單（別張卡存檔時不傳）：送出去的修改算完成、不再是「改過」；
+ * 送出之後才又打的字、以及別張卡還沒存的修改保留。
+ */
+export function refreshCard<F extends object>(card: FormCard<F>, fresh: F, submitted: F = card.loaded): FormCard<F> {
+  const out: FormCard<F> = { form: { ...fresh }, loaded: { ...fresh } };
+  for (const k of Object.keys(fresh) as (keyof F)[]) {
+    if (same(card.form[k], submitted[k])) continue;
+    out.form[k] = card.form[k];
+    out.loaded[k] = submitted[k];
+  }
+  return out;
+}
+
 /** 改過、而且與底稿顯示值不同才算要寫。 */
-function changedKeys<F extends object>(form: F, shown: F, touched: Touched<F>): (...keys: (keyof F)[]) => boolean {
-  return (...keys) => keys.some((k) => touched.has(k) && !same(form[k], shown[k]));
+function changedKeys<F extends object>(card: FormCard<F>, shown: F): (...keys: (keyof F)[]) => boolean {
+  return (...keys) => keys.some((k) => !same(card.form[k], card.loaded[k]) && !same(card.form[k], shown[k]));
+}
+
+/** 改過的整份表格：要套用的那一版與畫面載入時不同 → 擋下。 */
+function assertSameTable(loaded: unknown, shown: unknown, label: string): void {
+  if (!same(loaded, shown)) {
+    throw new Error(`沒有儲存：要套用的那一版裡，「${label}」和畫面載入的不一樣。請用上方的「載入」帶出那一版的內容再改；沒有這個按鈕就重新整理頁面`);
+  }
 }
 
 /** 值為 undefined 的鍵拿掉（＝不設定，走系統預設）。 */
@@ -41,11 +72,10 @@ function optionalPositive(text: string, label: string): number | undefined {
   return n;
 }
 
-/** 空白 → fallback；其餘必須是 0 以上的數字。 */
-function nonNegative(text: string, label: string, fallback: number): number {
-  if (text.trim() === "") return fallback;
+/** 必填的整數（後端這些欄位只收整數）；空白不猜。 */
+function integerAtLeast(min: number, text: string, label: string): number {
   const n = Number(text);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`「${label}」要填 0 以上的數字`);
+  if (text.trim() === "" || !Number.isInteger(n) || n < min) throw new Error(`「${label}」要填 ${min} 以上的整數${min === 0 ? "（不需要就填 0）" : ""}`);
   return n;
 }
 
@@ -134,6 +164,10 @@ export function buildTieredRule(when: OvertimeWhen, rows: readonly TierFormRow[]
     prev = uptoHours;
     tiers.push({ uptoHours, multiplier });
   }
+  // 最後一段有上限的話，超過的時數引擎不會計價（＝0 元）。
+  if (tiers.at(-1)!.uptoHours !== undefined) {
+    throw new Error(`「${label}」超過 ${prev} 小時的加班沒有倍率。請補上下一段，或把最後一段的上限留空（＝沒有上限）`);
+  }
   const head = tiers[0]!;
   // 有分段時引擎不看 multiplier，取第一段當代表值；本來就沒有分段、改完也只有一個無上限倍率 → 維持沒有分段。
   const base = { ...existing, when, multiplier: head.multiplier };
@@ -203,51 +237,60 @@ export function hydrateOvertimeForm(config: RuleConfig): OvertimeParamsForm {
   };
 }
 
-function payDayOf(hourly: string, monthly: string): { hourly?: number; monthly?: number } | undefined {
-  const day = (t: string, label: string) => {
-    if (t.trim() === "") return undefined;
-    const n = Number(t);
-    if (!Number.isInteger(n) || n < 1 || n > 31) throw new Error(`「${label}」要填 1～31`);
-    return n;
-  };
-  const out = compact({ hourly: day(hourly, "給付日期（時薪制）"), monthly: day(monthly, "給付日期（月薪制）") });
-  return Object.keys(out).length > 0 ? out : undefined;
+/** 給付日期：空白＝不顯示。 */
+function payDayValue(text: string, label: string): number | undefined {
+  if (text.trim() === "") return undefined;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1 || n > 31) throw new Error(`「${label}」要填 1～31`);
+  return n;
 }
 
 /** 把改過的加班與計薪欄位套到 `base`；沒改的一律原樣（沒有任何修改時結果與 base 完全相同）。 */
-export function applyOvertimeForm(base: RuleConfig, form: OvertimeParamsForm, touched: Touched<OvertimeParamsForm>): RuleConfigExt {
+export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParamsForm>): RuleConfigExt {
+  const { form, loaded } = card;
   const ext = asExtConfig(base);
-  const changed = changedKeys(form, hydrateOvertimeForm(base), touched);
+  const shown = hydrateOvertimeForm(base);
+  const changed = changedKeys(card, shown);
   const ot: RuleConfigExt["overtime"] = { ...ext.overtime };
   const pay: RuleConfigExt["payroll"] = { ...ext.payroll };
   const att: NonNullable<RuleConfigExt["attendance"]> = { ...ext.attendance };
   const ruleOf = (when: OvertimeWhen) => ot.rules.find((r) => r.when === when);
 
-  if (changed("weekdayTiers")) ot.rules = withRule(ot.rules, buildTieredRule("weekday_ot", form.weekdayTiers, ruleOf("weekday_ot"), "平日加班倍率"));
-  if (changed("restDayTiers")) ot.rules = withRule(ot.rules, buildTieredRule("rest_day", form.restDayTiers, ruleOf("rest_day"), "休息日加班倍率"));
+  for (const [key, when, label] of [["weekdayTiers", "weekday_ot", "平日加班倍率"], ["restDayTiers", "rest_day", "休息日加班倍率"]] as const) {
+    if (!changed(key)) continue;
+    assertSameTable(loaded[key], shown[key], label);
+    ot.rules = withRule(ot.rules, buildTieredRule(when, form[key], ruleOf(when), label));
+  }
   if (changed("fixedHolidayMinChargeHours")) {
-    const blank = form.fixedHolidayMinChargeHours.trim() === "";
-    const minChargeHours = blank ? undefined : nonNegative(form.fixedHolidayMinChargeHours, "國定假日做 1 給 8（小時）", 0);
+    const text = form.fixedHolidayMinChargeHours.trim();
+    const minChargeHours = text === "" ? undefined : Number(text);
+    if (minChargeHours !== undefined && !(minChargeHours >= 0)) throw new Error("「國定假日做 1 給 8（小時）」要填 0 以上的數字");
     ot.rules = withRule(ot.rules, compact({ multiplier: 1, ...ruleOf("fixed_holiday"), when: "fixed_holiday" as const, minChargeHours }));
   }
   if (changed("unitMinutes", "mode", "minimumMinutes")) {
+    // 起點是底稿目前的實際值，只換改過的欄位。
     ot.rounding = {
-      unitMinutes: optionalPositive(form.unitMinutes, "取整單位（分）") ?? 30,
-      mode: form.mode,
-      minimumMinutes: nonNegative(form.minimumMinutes, "最低計入（分）", 0),
+      unitMinutes: changed("unitMinutes") ? integerAtLeast(1, form.unitMinutes, "取整單位（分）") : Number(shown.unitMinutes),
+      mode: changed("mode") ? form.mode : shown.mode,
+      minimumMinutes: changed("minimumMinutes") ? integerAtLeast(0, form.minimumMinutes, "最低計入（分）") : Number(shown.minimumMinutes),
     };
   }
-  if (changed("mealBreakEnabled", "mealMode", "mealAfterMinutes", "mealDeductMinutes")) {
-    ot.mealBreak = form.mealBreakEnabled
-      ? {
-          mode: form.mealMode,
-          afterMinutes: nonNegative(form.mealAfterMinutes, "延長工時超過幾分鐘扣", 0),
-          deductMinutes: nonNegative(form.mealDeductMinutes, "扣除分鐘", 0),
-        }
-      : null;
+  const mealFields = changed("mealMode", "mealAfterMinutes", "mealDeductMinutes");
+  if (changed("mealBreakEnabled") && !form.mealBreakEnabled) {
+    ot.mealBreak = null;
+  } else if (form.mealBreakEnabled && (changed("mealBreakEnabled") || mealFields)) {
+    if (!shown.mealBreakEnabled && !changed("mealBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉晚餐扣除，改晚餐的分鐘不會有作用。請用上方的「載入」帶出那一版的內容再改");
+    // 重新啟用、或換扣除方式（畫面會一起換掉兩個分鐘數）→ 三欄照畫面；只改分鐘 → 只換那一欄。
+    const all = changed("mealBreakEnabled", "mealMode");
+    ot.mealBreak = {
+      mode: all ? form.mealMode : shown.mealMode,
+      afterMinutes: all || changed("mealAfterMinutes") ? integerAtLeast(0, form.mealAfterMinutes, "延長工時超過幾分鐘扣（門檻分）") : Number(shown.mealAfterMinutes),
+      deductMinutes: all || changed("mealDeductMinutes") ? integerAtLeast(0, form.mealDeductMinutes, "扣除分鐘") : Number(shown.mealDeductMinutes),
+    };
   }
-  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = optionalPositive(form.dailyCapMinutes, "單日加班上限（分）");
+  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerAtLeast(1, form.dailyCapMinutes, "單日加班上限（分）");
   if (changed("monthlyAlertHours")) {
+    assertSameTable(loaded.monthlyAlertHours, shown.monthlyAlertHours, "月加班警示門檻");
     ot.monthlyAlertHours = form.monthlyAlertHours.map((v) => optionalPositive(v, "月加班警示門檻")).filter((v): v is number => v !== undefined);
   }
   if (changed("basis")) ot.basis = form.basis;
@@ -261,15 +304,21 @@ export function applyOvertimeForm(base: RuleConfig, form: OvertimeParamsForm, to
 
   if (changed("hourlyLunchFullSpanOnly")) att.hourlyLunchDeductMode = form.hourlyLunchFullSpanOnly ? "full_span_only" : undefined;
   if (changed("hourlyIgnoreFlexStartCutoff")) att.hourlyIgnoreFlexStartCutoff = form.hourlyIgnoreFlexStartCutoff ? true : undefined;
-  if (changed("offDayBreakEnabled", "offDayBreakFrom")) {
-    att.offDayBreak = form.offDayBreakEnabled
-      ? { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom }
-      : null;
+  if (changed("offDayBreakEnabled") && !form.offDayBreakEnabled) {
+    att.offDayBreak = null;
+  } else if (form.offDayBreakEnabled && changed("offDayBreakEnabled", "offDayBreakFrom")) {
+    if (!shown.offDayBreakEnabled && !changed("offDayBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉假日出勤扣休息，改生效日不會有作用。請用上方的「載入」帶出那一版的內容再改");
+    att.offDayBreak = { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom };
   }
 
   if (changed("hourlyDailyRoundingEnabled")) pay.hourlyDailyRounding = form.hourlyDailyRoundingEnabled ? { unitMinutes: 30, mode: "floor" } : undefined;
   if (changed("excelCalcAppliesTo")) pay.excelCalcAppliesTo = form.excelCalcAppliesTo === "all" ? "all" : undefined;
-  if (changed("payDayHourly", "payDayMonthly")) pay.payDay = payDayOf(form.payDayHourly, form.payDayMonthly);
+  if (changed("payDayHourly", "payDayMonthly")) {
+    const payDay = { ...ext.payroll.payDay };
+    if (changed("payDayHourly")) payDay.hourly = payDayValue(form.payDayHourly, "給付日期（時薪制）");
+    if (changed("payDayMonthly")) payDay.monthly = payDayValue(form.payDayMonthly, "給付日期（月薪制）");
+    pay.payDay = Object.keys(compact(payDay)).length > 0 ? compact(payDay) : undefined;
+  }
   if (changed("hourlyWageDivisor")) pay.hourlyWageDivisor = optionalPositive(form.hourlyWageDivisor, "時薪除數");
   if (changed("requireApprovedSheet")) pay.requireApprovedSheet = form.requireApprovedSheet;
   if (changed("requireAnomalyAck")) pay.requireAnomalyAck = form.requireAnomalyAck;
@@ -346,9 +395,11 @@ export function annualAdvancedError(form: AnnualLeaveForm): string | null {
   return null;
 }
 
-export function applyAnnualLeaveForm(base: RuleConfig, form: AnnualLeaveForm, touched: Touched<AnnualLeaveForm>): RuleConfigExt {
+export function applyAnnualLeaveForm(base: RuleConfig, card: FormCard<AnnualLeaveForm>): RuleConfigExt {
+  const { form, loaded } = card;
   const ext = asExtConfig(base);
-  const changed = changedKeys(form, hydrateAnnualLeaveForm(base), touched);
+  const shown = hydrateAnnualLeaveForm(base);
+  const changed = changedKeys(card, shown);
   const leave = { ...ext.leave };
   const advanced = changed("tiers") || changed("afterMonths", "perYearDays", "maxDays");
   const problem = advanced ? annualAdvancedError(form) : null;
@@ -356,10 +407,12 @@ export function applyAnnualLeaveForm(base: RuleConfig, form: AnnualLeaveForm, to
   if (changed("typeCode") && !form.typeCode.trim()) throw new Error("請從清單選擇有效的特休假別");
   if (changed("basis")) leave.annualLeaveBasis = form.basis;
   if (changed("tiers")) {
+    assertSameTable(loaded.tiers, shown.tiers, "年資對照表");
     leave.annualLeaveTable = form.tiers.map((t) => ({ minMonths: Number(t.minMonths), days: Number(t.days) })).sort((a, b) => a.minMonths - b.minMonths);
   }
   if (changed("afterMonths", "perYearDays", "maxDays")) {
-    leave.annualLeaveIncrement = { afterMonths: Number(form.afterMonths), perYearDays: Number(form.perYearDays), maxDays: Number(form.maxDays) };
+    const pick = (k: "afterMonths" | "perYearDays" | "maxDays") => Number(changed(k) ? form[k] : shown[k]);
+    leave.annualLeaveIncrement = { afterMonths: pick("afterMonths"), perYearDays: pick("perYearDays"), maxDays: pick("maxDays") };
   }
   if (changed("typeCode")) leave.annualLeaveTypeCode = form.typeCode.trim();
   return compact({ ...ext, leave: ext.leave || Object.keys(leave).length > 0 ? leave : undefined });
@@ -394,9 +447,10 @@ export function pensionAdvancedError(form: PensionForm): string | null {
   return meal.ok ? null : meal.error;
 }
 
-export function applyPensionForm(base: RuleConfig, form: PensionForm, touched: Touched<PensionForm>): RuleConfigExt {
+export function applyPensionForm(base: RuleConfig, card: FormCard<PensionForm>): RuleConfigExt {
+  const { form } = card;
   const ext = asExtConfig(base);
-  const changed = changedKeys(form, hydratePensionForm(base), touched);
+  const changed = changedKeys(card, hydratePensionForm(base));
   const pension = { ...ext.pension };
   const allowance = { ...ext.allowance };
   if (changed("employerRatePct")) {
