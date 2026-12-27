@@ -55,7 +55,7 @@ export function SettingCheckContent({ result, error }: { result: SettingCheckRes
       <p className="mt-1 text-sm text-gray-500">把公司現在的規則設定逐項和法定標準比。這裡只供查看，不會更改任何設定。</p>
       {error ? (
         <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
-          公司設定讀取失敗，目前無法判斷有沒有低於法定的設定。請重新整理再試。（{error}）
+          公司設定讀取失敗，無法判斷有哪些設定需要調整。請重新整理再試。（{error}）
         </p>
       ) : !result ? (
         <div className="mt-3" aria-busy="true">

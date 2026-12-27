@@ -366,21 +366,105 @@ export function overtimeRateAtHour(rule: Pick<OvertimeRule, "multiplier" | "tier
   return rule.tiers[rule.tiers.length - 1]!.multiplier;
 }
 
-/** 倍率級距 → 「第 1～2 小時 ×1.334；第 3 小時起 ×1.666667」。 */
+/** 倍率規則裡和分段有關的部分（寬鬆型別：測試與比對會用不完整的規則）。 */
+export type TierRule = { multiplier: number; tiers?: readonly { uptoHours?: number; multiplier: number }[] };
+
+/** 加班時數的一段：超過 from 小時、到 to 小時為止（to＝null 沒有上限）。multiplier 0＝這一段引擎完全不付。 */
+export interface OvertimeSegment {
+  from: number;
+  to: number | null;
+  multiplier: number;
+}
+
+/**
+ * 倍率規則 → 依累計時數切出來的段，和引擎 priceOvertimeDay 同一個切法（uptoHours 是累計上限、額度已被前面用完的級距跳過）。
+ * 最後一級有上限時，超過的時數引擎不會付任何加班費：補一段 multiplier 0。
+ */
+export function overtimeSegments(rule: TierRule): OvertimeSegment[] {
+  if (!rule.tiers) return [{ from: 0, to: null, multiplier: rule.multiplier }];
+  const segs: OvertimeSegment[] = [];
+  let consumed = 0;
+  for (const tier of rule.tiers) {
+    if (tier.uptoHours === undefined) {
+      segs.push({ from: consumed, to: null, multiplier: tier.multiplier });
+      return segs;
+    }
+    if (tier.uptoHours <= consumed) continue;
+    segs.push({ from: consumed, to: tier.uptoHours, multiplier: tier.multiplier });
+    consumed = tier.uptoHours;
+  }
+  segs.push({ from: consumed, to: null, multiplier: 0 });
+  return segs;
+}
+
+/** 累計第 hours 小時（可帶小數）落在哪一段的倍率；與引擎一致。 */
+export function overtimeRateAt(rule: TierRule, hours: number): number {
+  for (const seg of overtimeSegments(rule)) if (seg.to === null || hours <= seg.to) return seg.multiplier;
+  return 0;
+}
+
+/** 加班倍率的法定值是分數（1⅓、1⅔、2⅔）；@hr/rules 存的是 Excel 小數寫法（1.334／1.666667／2.666667）→ 還原成最接近的三分之幾。 */
+export function exactRate(multiplier: number): number {
+  return Math.round(multiplier * 3) / 3;
+}
+
+/**
+ * 公司倍率低於法定的時數區間：把公司與法定兩邊的切點合併分段，每一段取中點比（切點不是整數小時也抓得到）。
+ * 法定值用 exactRate 還原成分數，容許小數第 6 位的捨入（1.333333 合格、1.33 不合格）。unpaid＝公司這一段完全不付。
+ */
+export function overtimeShortfalls(
+  rule: TierRule,
+  legal: TierRule,
+): { from: number; to: number | null; company: number; statutory: number; unpaid: boolean }[] {
+  const mine = overtimeSegments(rule);
+  const cuts = [...new Set([0, ...mine.flatMap((x) => (x.to === null ? [] : [x.to])), ...overtimeSegments(legal).flatMap((x) => (x.to === null ? [] : [x.to]))])].sort((x, y) => x - y);
+  const out: { from: number; to: number | null; company: number; statutory: number; unpaid: boolean }[] = [];
+  cuts.forEach((from, i) => {
+    const to = cuts[i + 1] ?? null;
+    const mid = to === null ? from + 1 : (from + to) / 2;
+    const company = overtimeRateAt(rule, mid);
+    const statutory = exactRate(overtimeRateAt(legal, mid));
+    if (company >= statutory - 1e-6) return;
+    const unpaid = mine.some((x) => x.multiplier === 0 && x.to === null && mid > x.from) && company === 0 && rule.tiers !== undefined && rule.tiers.every((t) => t.uptoHours !== undefined);
+    const prev = out[out.length - 1];
+    if (prev && prev.to === from && prev.company === company && prev.statutory === statutory) prev.to = to;
+    else out.push({ from, to, company, statutory, unpaid });
+  });
+  return out;
+}
+
+/**
+ * 各段 → 文字。切點都是整數小時：「第 1～2 小時 ×1.334；第 3 小時起 ×1.666667」；有非整數切點：照實際切點寫
+ * 「前 2.5 小時 ×…；超過 2.5 小時到 8.5 小時 ×…；超過 8.5 小時的部分 ×…」。不付的段寫「超過 N 小時的部分系統不算加班費」。
+ */
+export function overtimeSegmentsText(segs: readonly OvertimeSegment[], rateText: (multiplier: number) => string = num): string {
+  const whole = segs.every((x) => Number.isInteger(x.from) && (x.to === null || Number.isInteger(x.to)));
+  return segs
+    .map((x) => {
+      if (x.multiplier === 0 && x.to === null && x.from > 0) return `超過 ${num(x.from)} 小時的部分系統不算加班費`;
+      const range =
+        x.from === 0 && x.to === null
+          ? "每小時"
+          : whole
+            ? x.to === null
+              ? `第 ${num(x.from + 1)} 小時起`
+              : x.from + 1 >= x.to
+                ? `第 ${num(x.to)} 小時`
+                : `第 ${num(x.from + 1)}～${num(x.to)} 小時`
+            : x.from === 0
+              ? `前 ${num(x.to ?? 0)} 小時`
+              : x.to === null
+                ? `超過 ${num(x.from)} 小時的部分`
+                : `超過 ${num(x.from)} 小時到 ${num(x.to)} 小時`;
+      return `${range} ×${rateText(x.multiplier)}`;
+    })
+    .join("；");
+}
+
+/** 倍率級距 → 「第 1～2 小時 ×1.334；第 3 小時起 ×1.666667」（切點不是整數小時時照實際切點寫）。 */
 export function overtimeTiersText(rule: Pick<OvertimeRule, "multiplier" | "tiers" | "compTime" | "minChargeHours">): string {
   if (rule.compTime) return "不發加班費，改給補休";
-  const parts: string[] = [];
-  if (!rule.tiers || rule.tiers.length === 0) parts.push(`每小時 ×${num(rule.multiplier)}`);
-  else {
-    let start = 1;
-    for (const tier of rule.tiers) {
-      const end = tier.uptoHours;
-      const range = end === undefined ? `第 ${num(start)} 小時起` : start >= end ? `第 ${num(end)} 小時` : `第 ${num(start)}～${num(end)} 小時`;
-      parts.push(`${range} ×${num(tier.multiplier)}`);
-      if (end !== undefined) start = end + 1;
-    }
-  }
-  const text = parts.join("；");
+  const text = !rule.tiers || rule.tiers.length === 0 ? `每小時 ×${num(rule.multiplier)}` : overtimeSegmentsText(overtimeSegments(rule));
   return rule.minChargeHours && rule.minChargeHours > 0 ? `${text}；當天只要有出勤，至少算 ${num(rule.minChargeHours)} 小時` : text;
 }
 
@@ -529,11 +613,11 @@ function overtimeSection(rules: RuleConfig): StandardSection {
   rows.push({
     label: "加班的時薪基數",
     text:
-      typeof flat === "number" && flat > 0
-        ? `加班一律以固定時薪 ${money(flat)} 元計算（公司設定），不用月薪換算。`
+      typeof flat === "number"
+        ? `加班一律以固定時薪 ${money(flat)} 元計算（公司設定），不用月薪換算。${flat > 0 ? "" : "固定時薪不是正數，系統算出來的加班費會是 0 元或負數，請立刻確認。"}`
         : `月薪制：加班時薪 =（本薪 + 設定為「計入加班費」的固定津貼${includeBonus ? " + 當月實際發的全勤獎金" : ""}）÷ ${num(divisor)}。時薪制、日薪制用員工自己的時薪。`,
     examples:
-      typeof flat === "number" && flat > 0
+      typeof flat === "number"
         ? []
         : bonusInOt > 0
           ? [
@@ -542,7 +626,8 @@ function overtimeSection(rules: RuleConfig): StandardSection {
           : [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、沒有津貼 → ${money(EXAMPLE_BASE_SALARY)} ÷ ${num(divisor)} = 每小時 ${num(hourly)} 元`],
   });
 
-  const isFlat = typeof flat === "number" && flat > 0;
+  // 引擎只看「有沒有設」（priceOvertimeDay 的 flatHourly !== undefined），設成 0 也會蓋掉所有倍率。
+  const isFlat = typeof flat === "number";
   const regularLeaveMax = resolveRegularLeavePay(rules) === "max_rest_day";
   const fixedHolidayMax = resolveFixedHolidayPay(rules) === "max_weekday";
   for (const s of SCENARIOS) {
@@ -553,7 +638,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       continue;
     }
     const flatApplies = isFlat && !rule.compTime;
-    const below = !isFlat && !rule.compTime && legal ? Array.from({ length: 12 }, (_, i) => i + 1).some((h) => overtimeRateAtHour(rule, h) < overtimeRateAtHour(legal, h) - 1e-6) : false;
+    const below = !isFlat && !rule.compTime && legal ? overtimeShortfalls(rule, legal).length > 0 : false;
     // 固定時薪蓋掉所有倍率（引擎 priceOvertimeDay）；保底時數與轉補休仍照規則。
     const company = flatApplies
       ? `每小時固定 ${money(flat ?? 0)} 元，不乘倍率${rule.minChargeHours && rule.minChargeHours > 0 ? `；當天只要有出勤，至少算 ${num(rule.minChargeHours)} 小時` : ""}`
@@ -587,7 +672,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       ...(legal ? { statutory: overtimeTiersText(legal) } : {}),
       applied: higher ?? (flatApplies ? "照公司設定的固定時薪" : "照公司設定（上面那一行）"),
       ...(below ? { warn: "公司設定的倍率有低於法定的時段，請確認。" } : {}),
-      ...(flatApplies ? { warn: "固定時薪不乘倍率，是否不低於法定倍率換算的金額，請自行確認。" } : {}),
+      ...(flatApplies ? { warn: (flat ?? 0) > 0 ? "固定時薪不乘倍率，是否不低於法定倍率換算的金額，請自行確認。" : "固定加班時薪不是正數，系統算出來的加班費會是 0 元或負數，低於法定，請立刻確認。" } : {}),
       examples,
     });
   }

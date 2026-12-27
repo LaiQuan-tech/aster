@@ -20,10 +20,14 @@ import {
   STATUTORY_OVERTIME_MONTHLY_CAP_HOURS,
   STATUTORY_OVERTIME_RULES,
   applyOvertimePipeline,
+  DEFAULT_OFF_DAY_BREAK,
+  offDayBreakDeduction,
+  resolveOffDayBreak,
   resolveAnnualLeavePolicy,
   resolveHourlyWageDivisor,
   resolveOvertimeDailyCapMinutes,
   resolveOvertimeExcludeUnapproved,
+  resolveOvertimeIncludeAttendanceBonus,
   resolveOvertimeMealBreak,
   resolveOvertimeMonthlyCapHours,
   resolveOvertimeRounding,
@@ -34,7 +38,22 @@ import {
   type OvertimeWhen,
   type RuleConfig,
 } from "@hr/rules";
-import { buildLeaveStandards, seniorityText, type CompanyLeaveType } from "./law-tracking";
+import {
+  EXAMPLE_BASE_SALARY,
+  buildLeaveStandards,
+  exactRate,
+  fullAttendanceBonus,
+  leaveDeductionExample,
+  overtimePayExample,
+  overtimeSegments,
+  overtimeSegmentsText,
+  overtimeShortfalls,
+  seniorityText,
+  type CompanyLeaveType,
+  type OvertimeSegment,
+} from "./law-tracking";
+
+export { exactRate };
 
 /** @hr/rules 沒有的法定數字（只用來比對與顯示，不參與任何計算）。 */
 export const LEGAL = {
@@ -48,7 +67,7 @@ export const LEGAL = {
   quarterlyCapWithConsentHours: 138,
 } as const;
 
-/** fix＝低於法定，需要調整；manual＝系統判斷不了，需人工確認；auto＝設定低於法定但系統已自動照法定；ok＝合格。 */
+/** fix＝需要調整（低於法定、超過法定上限、法定假別停用或找不到）；manual＝系統判斷不了，需人工確認；auto＝設定低於法定但系統已自動照法定；ok＝合格。 */
 export type SettingStatus = "fix" | "manual" | "auto" | "ok";
 
 export interface SettingCheckRow {
@@ -78,144 +97,221 @@ export interface SettingCheckResult {
 }
 
 const RULES_PAGE = "/admin/module-settings";
+/** 表單上真的有的欄位（欄位名稱照「設定 → 規則參數」畫面逐字）。 */
 const whereForm = (hint: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint });
+/** 表單沒有、只能改原始 JSON 的。 */
 const whereJson = (what: string) => ({ label: "設定 → 規則參數", href: RULES_PAGE, hint: `表單沒有這一欄，要請工程人員在「原始 JSON」分頁改${what}` });
 const WHERE_LEAVE_TYPES = { label: "設定 → 假別", href: "/admin/leave-types" };
 
 const num = (n: number) => String(Math.round(n * 1_000_000) / 1_000_000);
 const money = (n: number) => Math.round(n).toLocaleString("zh-TW");
+const amount = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 const pct = (rate: number) => `${Math.round(rate * 1_000_000) / 10_000}%`;
+/** 分鐘 → 「4 小時」「4 小時 30 分」「30 分」。 */
+export function hoursMinutesText(minutes: number): string {
+  const total = Math.round(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return m === 0 ? `${h} 小時` : h === 0 ? `${m} 分` : `${h} 小時 ${m} 分`;
+}
 /** 比對用的容許誤差：只吸收浮點雜訊與小數第 6 位的四捨五入（1.333333 算合格、1.3333 與 1.33 不算）。 */
 const EPS = 1e-6;
 
-/** @hr/rules 的法定倍率（Excel 小數寫法）→ 法律上的分數值：1.334→4/3、1.666667→5/3、2.666667→8/3、1→1。 */
-export function exactRate(multiplier: number): number {
-  return Math.round(multiplier * 3) / 3;
-}
-
 const FRACTION_TEXT: Record<number, string> = { 3: "1", 4: "1⅓", 5: "1⅔", 6: "2", 7: "2⅓", 8: "2⅔" };
-const rateText = (exact: number) => FRACTION_TEXT[Math.round(exact * 3)] ?? num(exact);
+/** 已還原成分數的倍率 → 「1⅓」。 */
+const fractionText = (exact: number) => FRACTION_TEXT[Math.round(exact * 3)] ?? num(exact);
 
 type Rule = { multiplier: number; tiers?: { uptoHours?: number; multiplier: number }[]; compTime?: boolean; minChargeHours?: number };
 
-function rateAtHour(rule: Rule, hour: number): number {
-  if (!rule.tiers || rule.tiers.length === 0) return rule.multiplier;
-  for (const tier of rule.tiers) if (tier.uptoHours === undefined || hour <= tier.uptoHours) return tier.multiplier;
-  return rule.tiers[rule.tiers.length - 1]!.multiplier;
+/** 相鄰同倍率的段併成一段（文字比較短）。 */
+function mergeSegments(segs: readonly OvertimeSegment[]): OvertimeSegment[] {
+  const out: OvertimeSegment[] = [];
+  for (const seg of segs) {
+    const prev = out[out.length - 1];
+    if (prev && prev.multiplier === seg.multiplier) prev.to = seg.to;
+    else out.push({ ...seg });
+  }
+  return out;
 }
 
-/** 第 1～12 小時逐小時的倍率 → 合併成「第 1～2 小時 ×1.334；第 3～8 小時 ×1.666667…」。 */
-function hoursText(rate: (hour: number) => string): string {
-  const parts: string[] = [];
-  let start = 1;
-  for (let h = 2; h <= 13; h += 1) {
-    if (h === 13 || rate(h) !== rate(start)) {
-      const end = h - 1;
-      parts.push(`${h === 13 ? (start === 1 ? "每小時" : `第 ${start} 小時起`) : start === end ? `第 ${start} 小時` : `第 ${start}～${end} 小時`} ×${rate(start)}`);
-      start = h;
-    }
-  }
-  return parts.join("；");
-}
+const rangeText = (from: number, to: number | null) => (from === 0 ? `前 ${num(to ?? 0)} 小時` : to === null ? `超過 ${num(from)} 小時的部分` : `超過 ${num(from)} 小時到 ${num(to)} 小時的部分`);
 
 const SCENARIOS: { when: OvertimeWhen; item: string; law: string }[] = [
   { when: "weekday_ot", item: "加班倍率：平日加班", law: "勞基法第 24 條第 1 項" },
-  { when: "rest_day", item: "加班倍率：休息日出勤", law: "勞基法第 24 條第 2 項" },
+  { when: "rest_day", item: "加班倍率：休息日出勤", law: "勞基法第 24 條第 2 項（超過 8 小時的部分 ×2⅔ 依勞動部解釋）" },
   { when: "fixed_holiday", item: "加班倍率：國定假日出勤", law: "勞基法第 39 條（超過 8 小時的部分依第 24 條）" },
   { when: "regular_leave", item: "加班倍率：例假日出勤", law: "勞基法第 40 條（超過 8 小時的部分依第 24 條）" },
 ];
 
-function overtimeRateRows(rules: RuleConfig): SettingCheckRow[] {
+const FORM_TIERS = whereForm("「差勤參數」的「加班分段倍率」");
+const FORM_HOLIDAY_MIN = whereForm("「差勤參數」的「國定假日做 1 給 8（小時）」");
+
+function overtimeRateRow(rules: RuleConfig, s: (typeof SCENARIOS)[number]): SettingCheckRow {
   const flat = rules.payroll.overtimeFlatHourly;
-  const isFlat = typeof flat === "number" && flat > 0;
-  return SCENARIOS.map((s): SettingCheckRow => {
-    const legal = STATUTORY_OVERTIME_RULES.find((r) => r.when === s.when)! as Rule;
-    const legalMin = legal.minChargeHours ?? 0;
-    const statutory = `${hoursText((h) => rateText(exactRate(rateAtHour(legal, h))))}${legalMin > 0 ? `；只要出勤就至少加發 ${num(legalMin)} 小時（月薪以外另外加發）` : "（都是「以上」）"}`;
-    const base = { key: `ot-${s.when}`, item: s.item, statutory, law: s.law };
-    const rule = resolveOvertimeRule(rules, s.when) as Rule | undefined;
-    if (!rule) {
+  const legal = STATUTORY_OVERTIME_RULES.find((r) => r.when === s.when)! as Rule;
+  const legalMin = legal.minChargeHours ?? 0;
+  const statutory = `${overtimeSegmentsText(mergeSegments(overtimeSegments(legal).map((x) => ({ ...x, multiplier: exactRate(x.multiplier) }))), fractionText)}${
+    legalMin > 0 ? `；只要出勤就至少加發 ${num(legalMin)} 小時（月薪以外另外加發）` : "（都是「以上」）"
+  }${s.when === "regular_leave" ? "；並應事後補假一日" : ""}`;
+  const base = { key: `ot-${s.when}`, item: s.item, statutory, law: s.law };
+  // 表單只有平日、休息日的分段倍率，與「國定假日做 1 給 8（小時）」；國定假日的倍率與分段、例假規則、整條轉補休都只能改原始 JSON。
+  const whereRates = s.when === "weekday_ot" || s.when === "rest_day" ? FORM_TIERS : whereJson(s.when === "fixed_holiday" ? "國定假日的倍率與分段" : "例假日出勤的規則");
+  const rule = resolveOvertimeRule(rules, s.when) as Rule | undefined;
+  if (!rule) {
+    return { ...base, company: "沒有設定", status: "fix", statusText: "低於法定", note: "規則裡沒有這種出勤的倍率，系統遇到時不會算加班費。請補上倍率。", where: whereRates };
+  }
+  if (rule.compTime) {
+    return {
+      ...base,
+      company: "不發加班費，一律改給補休",
+      status: "manual",
+      statusText: "需人工確認",
+      note: "加班換補休要由員工自己選擇、雇主同意才可以（勞基法第 32 條之 1），不能由公司一律規定。請確認每一筆都是員工自願。",
+      where: whereJson("這種出勤「一律轉補休」的設定"),
+    };
+  }
+  // 引擎只看固定加班時薪「有沒有設」（是數字就蓋掉所有倍率），設成 0 也一樣。
+  if (typeof flat === "number") {
+    if (flat <= 0) {
       return {
         ...base,
-        company: "沒有設定",
+        company: `每小時固定 ${money(flat)} 元，不乘倍率`,
         status: "fix",
         statusText: "低於法定",
-        note: "規則裡沒有這種出勤的倍率，系統遇到時不會算加班費。請補上倍率。",
-        where: whereForm("「差勤參數」的加班倍率"),
-      };
-    }
-    if (rule.compTime) {
-      return {
-        ...base,
-        company: "不發加班費，一律改給補休",
-        status: "manual",
-        statusText: "需人工確認",
-        note: "加班換補休要由員工自己選擇、雇主同意才可以（勞基法第 32 條之 1），不能由公司一律規定。請確認每一筆都是員工自願。",
-        where: whereForm("「差勤參數」的加班倍率"),
-      };
-    }
-    if (isFlat) {
-      return {
-        ...base,
-        company: `每小時固定 ${money(flat!)} 元，不乘倍率`,
-        status: "manual",
-        statusText: "需人工確認",
-        note: "有設固定加班時薪時，系統不看倍率，沒辦法自動判斷夠不夠。請確認「固定時薪 ≥ 每位員工的時薪 × 法定倍率」；薪水較高的員工最容易不足。",
+        note: `規則裡有設「固定加班時薪」而且是 ${money(flat)} 元：系統不看倍率，算出來的加班費就是 ${flat === 0 ? "0 元" : "負數"}。請拿掉這個設定，或改成正確的金額。`,
         where: whereJson("固定加班時薪"),
       };
     }
-    const ruleMin = rule.minChargeHours ?? 0;
-    const company = `${hoursText((h) => num(rateAtHour(rule, h)))}${ruleMin > 0 ? `；只要出勤就至少算 ${num(ruleMin)} 小時` : ""}`;
-    const lowHours = Array.from({ length: 12 }, (_, i) => i + 1).filter((h) => rateAtHour(rule, h) < exactRate(rateAtHour(legal, h)) - EPS);
-    const lowMinCharge = legalMin > 0 && ruleMin < legalMin - EPS;
+    return {
+      ...base,
+      company: `每小時固定 ${money(flat)} 元，不乘倍率`,
+      status: "manual",
+      statusText: "需人工確認",
+      note: "有設固定加班時薪時，系統不看倍率，沒辦法自動判斷夠不夠。請確認「固定時薪 ≥ 每位員工的時薪 × 法定倍率」；薪水較高的員工最容易不足。",
+      where: whereJson("固定加班時薪"),
+    };
+  }
+  const ruleMin = rule.minChargeHours ?? 0;
+  const company = `${overtimeSegmentsText(mergeSegments(overtimeSegments(rule)))}${ruleMin > 0 ? `；只要出勤就至少算 ${num(ruleMin)} 小時` : ""}`;
+  const shortfalls = overtimeShortfalls(rule, legal);
+  const lowMinCharge = legalMin > 0 && ruleMin < legalMin - EPS;
+  if (shortfalls.length === 0 && !lowMinCharge) {
     // 國定假日採「照法定」計價時，引擎會把沒有分段的設定自動補到法定（倍率至少 1、至少 8 小時）：原始設定較低就講明。
     const raw = rules.overtime.rules.find((r) => r.when === s.when) as Rule | undefined;
-    const rawLower = raw !== undefined && raw !== rule && (raw.multiplier < rule.multiplier - EPS || (raw.minChargeHours ?? 0) < ruleMin - EPS);
-    if (lowHours.length === 0 && !lowMinCharge && rawLower) {
+    const rawLowRate = raw !== undefined && raw !== rule && raw.multiplier < rule.multiplier - EPS;
+    const rawLowMin = raw !== undefined && raw !== rule && (raw.minChargeHours ?? 0) < ruleMin - EPS;
+    if (rawLowRate || rawLowMin) {
       return {
         ...base,
         company: `設定是 ×${num(raw!.multiplier)}、至少算 ${num(raw!.minChargeHours ?? 0)} 小時`,
         status: "auto",
         statusText: "系統已自動照法定",
         note: `公司設定比法定低，系統算薪水時已經自動改用法定：${company}。員工不會少領。建議把設定改成和法定一致，畫面才不會讓人誤會。`,
-        where: whereForm("「差勤參數」的加班倍率"),
+        where: rawLowRate ? whereRates : FORM_HOLIDAY_MIN,
       };
     }
-    if (lowHours.length === 0 && !lowMinCharge) {
-      return { ...base, company, status: "ok", statusText: "合格", note: "每一段倍率都不低於法定。如果之後把倍率改小（例如 1.334 改成 1.33），每小時就會少付一點，這裡會變成「低於法定」。", where: null };
-    }
-    const first = lowHours[0];
-    const problems: string[] = [];
-    if (first !== undefined) {
-      const want = exactRate(rateAtHour(legal, first));
-      problems.push(`第 ${first} 小時公司是 ×${num(rateAtHour(rule, first))}，法定至少 ×${rateText(want)}${Number.isInteger(want) ? "" : `（約 ${want.toFixed(4)}）`}，每小時都會少付一點`);
-    }
-    if (lowMinCharge) problems.push(`法定只要出勤就至少加發 ${num(legalMin)} 小時，公司設定是 ${num(ruleMin)} 小時`);
-    return {
-      ...base,
-      company,
-      status: "fix",
-      statusText: "低於法定",
-      note: `${problems.join("；")}。請把倍率調到不低於法定（常見寫法 1.334／1.666667／2.666667）。`,
-      where: whereForm("「差勤參數」的加班倍率"),
-    };
+    return { ...base, company, status: "ok", statusText: "合格", note: "每一段倍率都不低於法定。如果之後把倍率改小（例如 1.334 改成 1.33），每小時就會少付一點，這裡會變成「低於法定」。", where: null };
+  }
+  // 差多少直接寫出來：以月薪 36,000 元換算的時薪為例。
+  const hourly = EXAMPLE_BASE_SALARY / resolveHourlyWageDivisor(rules);
+  const problems = shortfalls.slice(0, 3).map((x) => {
+    const want = `法定至少 ×${fractionText(x.statutory)}${Number.isInteger(x.statutory) ? "" : `（約 ${x.statutory.toFixed(4)}）`}`;
+    const gap = (x.statutory - x.company) * hourly;
+    const gapText = `以月薪 ${money(EXAMPLE_BASE_SALARY)} 元（時薪 ${num(hourly)} 元）為例，這一段每小時少付 ${gap < 0.01 ? "不到 0.01" : amount(Math.round(gap * 100) / 100)} 元`;
+    return x.unpaid
+      ? `超過 ${num(x.from)} 小時的部分系統不算加班費（倍率的最後一段設了上限），${want}；${gapText}`
+      : `${rangeText(x.from, x.to)}公司是 ×${num(x.company)}，${want}；${gapText}`;
   });
+  if (shortfalls.length > 3) problems.push(`另有 ${shortfalls.length - 3} 段也低於法定`);
+  if (lowMinCharge) problems.push(`法定只要出勤就至少加發 ${num(legalMin)} 小時，公司設定是 ${num(ruleMin)} 小時`);
+  const fix = shortfalls.some((x) => x.unpaid) ? "請把最後一段的上限拿掉，並把倍率調到不低於法定" : "請把倍率調到不低於法定";
+  return {
+    ...base,
+    company,
+    status: "fix",
+    statusText: "低於法定",
+    note: `${problems.join("。")}。${shortfalls.length > 0 ? `${fix}（常見寫法 1.334／1.666667／2.666667）。` : "請把時數調回法定。"}`,
+    where: shortfalls.length === 0 && s.when === "fixed_holiday" ? FORM_HOLIDAY_MIN : whereRates,
+  };
+}
+
+function overtimeRateRows(rules: RuleConfig): SettingCheckRow[] {
+  return SCENARIOS.map((s) => {
+    const row = overtimeRateRow(rules, s);
+    // 例假出勤依法要另外補假一日；系統只在月表標示，不會自動加進補休餘額。
+    return s.when === "regular_leave" ? { ...row, note: `${row.note}補假要由人資手動安排，系統只標示。` } : row;
+  });
+}
+
+/** 加班時薪有沒有算進全勤獎金／固定津貼。固定津貼是每位員工各自設定的，這裡讀不到，只在說明提醒。 */
+function overtimeBaseRow(rules: RuleConfig): SettingCheckRow {
+  const include = resolveOvertimeIncludeAttendanceBonus(rules);
+  const bonusBase = rules.attendance_bonus.base;
+  const allowanceNote = "固定津貼要不要算進加班費，是在每位員工的薪資資料逐項勾選，這張表讀不到；每月固定發的津貼請確認都有勾「計入加班費」。";
+  const base = {
+    key: "ot-wage-base",
+    item: "加班時薪有沒有算進全勤獎金、固定津貼",
+    statutory: "加班費要用「平日每小時工資額」算，每月固定發的經常性給與都要算進去",
+    law: "勞基法第 24 條、第 2 條第 3 款（工資的定義）",
+  };
+  if (typeof rules.payroll.overtimeFlatHourly === "number") {
+    return { ...base, company: "加班用固定時薪計算，不用月薪換算", status: "ok", statusText: "不適用", note: `有設固定加班時薪時，這一項不適用；夠不夠請看上面加班倍率各列。${allowanceNote}`, where: null };
+  }
+  if (bonusBase <= 0) {
+    return { ...base, company: "規則沒有設全勤獎金", status: "ok", statusText: "合格", note: `公司目前沒有在規則設定全勤獎金，沒有要不要計入的問題。${allowanceNote}`, where: null };
+  }
+  if (include) {
+    return { ...base, company: `全勤獎金（基準 ${money(bonusBase)} 元）有算進加班時薪`, status: "ok", statusText: "合格", note: `當月實際發的全勤獎金已經算進加班時薪。${allowanceNote}`, where: null };
+  }
+  const bonus = fullAttendanceBonus(rules);
+  const without = overtimePayExample(rules, "weekday_ot", 2);
+  const withBonus = overtimePayExample({ ...rules, overtime: { ...rules.overtime, includeAttendanceBonus: true } } as RuleConfig, "weekday_ot", 2);
+  const example =
+    without !== null && withBonus !== null && bonus > 0
+      ? `以月薪 ${money(EXAMPLE_BASE_SALARY)} 元、當月沒遲到領全勤獎金 ${money(bonus)} 元為例：平日加班 2 小時現在給 ${amount(without)} 元，算進全勤是 ${amount(withBonus)} 元，差 ${amount(Math.round((withBonus - without) * 100) / 100)} 元。`
+      : "";
+  return {
+    ...base,
+    company: `全勤獎金（基準 ${money(bonusBase)} 元）沒有算進加班時薪`,
+    status: "manual",
+    statusText: "需人工確認",
+    note: `全勤獎金如果是每個月固定會發的，法律上屬於工資，加班時薪應該要算進去；沒算進去加班費會偏低。${example}請確認公司的全勤獎金性質，需要的話把「全勤獎金計入加班費基數」打勾。${allowanceNote}`,
+    where: whereForm("「差勤參數」的「全勤獎金計入加班費基數」"),
+  };
 }
 
 function hourlyBaseRows(rules: RuleConfig): SettingCheckRow[] {
   const divisor = resolveHourlyWageDivisor(rules);
   const hours = rules.payroll.dailyRegularHours;
+  const legalDivisor = DEFAULT_HOURLY_WAGE_DIVISOR;
+  const divisorBase = {
+    key: "hourly-divisor",
+    item: "月薪換算時薪的除數",
+    company: `月薪 ÷ ${num(divisor)}`,
+    statutory: `月薪 ÷ ${legalDivisor}（30 日 × 8 小時）`,
+    law: "勞基法第 24 條「平日每小時工資額」；勞動部解釋月薪制以月薪 ÷ 30 ÷ 8 計算",
+  };
+  let divisorRow: SettingCheckRow;
+  if (divisor > legalDivisor + EPS) {
+    divisorRow = { ...divisorBase, status: "fix", statusText: "低於法定", note: `除數比 ${legalDivisor} 大，算出來的時薪比較低，加班費會跟著變少。請把「時薪除數」改回 ${legalDivisor}。`, where: whereForm("「差勤參數」的「時薪除數」") };
+  } else if (divisor < legalDivisor - EPS) {
+    // 除數小 → 時薪高：加班費多給，但請假扣款用同一個除數，會扣得比法定算法多。舉例由引擎實算（不含全勤，只看除數的影響）。
+    const plain = (d: number) => ({ ...rules, attendance_bonus: { ...rules.attendance_bonus, base: 0 }, payroll: { ...rules.payroll, hourlyWageDivisor: d } }) as RuleConfig;
+    const mine = leaveDeductionExample(plain(divisor), hours, 1);
+    const legal = leaveDeductionExample(plain(legalDivisor), hours, 1);
+    const example = mine !== null && legal !== null ? `以月薪 ${money(EXAMPLE_BASE_SALARY)} 元、請 1 日不給薪的假為例：現在扣 ${amount(mine)} 元，用 ${legalDivisor} 算是扣 ${amount(legal)} 元。` : "";
+    divisorRow = {
+      ...divisorBase,
+      status: "manual",
+      statusText: "需人工確認",
+      note: `除數比 ${legalDivisor} 小，時薪比較高：加班費對員工比較好，但請假扣款用的是同一個除數，會扣得比較多。${example}請確認這是公司要的算法；不確定就把「時薪除數」改回 ${legalDivisor}。`,
+      where: whereForm("「差勤參數」的「時薪除數」"),
+    };
+  } else {
+    divisorRow = { ...divisorBase, status: "ok", statusText: "合格", note: `除數超過 ${legalDivisor} 時薪會變低，加班費低於法定；低於 ${legalDivisor} 則請假會多扣。`, where: null };
+  }
   return [
-    {
-      key: "hourly-divisor",
-      item: "月薪換算時薪的除數",
-      company: `月薪 ÷ ${num(divisor)}`,
-      statutory: `月薪 ÷ ${DEFAULT_HOURLY_WAGE_DIVISOR}（30 日 × 8 小時）`,
-      ...(divisor > DEFAULT_HOURLY_WAGE_DIVISOR + EPS
-        ? { status: "fix" as const, statusText: "低於法定", note: `除數比 ${DEFAULT_HOURLY_WAGE_DIVISOR} 大，算出來的時薪比較低，加班費會跟著變少。請改回 ${DEFAULT_HOURLY_WAGE_DIVISOR}。`, where: whereForm("「差勤參數」的時薪除數") }
-        : { status: "ok" as const, statusText: divisor < DEFAULT_HOURLY_WAGE_DIVISOR - EPS ? "合格（比法定好）" : "合格", note: `除數越大時薪越低；超過 ${DEFAULT_HOURLY_WAGE_DIVISOR} 就會低於法定。`, where: null }),
-      law: "勞基法第 24 條「平日每小時工資額」；勞動部解釋月薪制以月薪 ÷ 30 ÷ 8 計算",
-    },
+    divisorRow,
     {
       key: "daily-regular-hours",
       item: "每日正常工時",
@@ -249,8 +345,8 @@ function roundingRow(rules: RuleConfig): SettingCheckRow {
     company,
     status: "fix",
     statusText: "低於法定",
-    note: `被捨掉的時間沒有算加班費：${samples.map((raw) => `加班 ${raw} 分鐘算 ${counted(raw)} 分鐘`).join("、")}。法律上加班要照實際時間給，員工事後可以要求補發。若公司決定沿用，請了解有補發風險；要改成照實際分鐘，把單位改成 1 分鐘、最低門檻改成 0。`,
-    where: whereForm("「差勤參數」的加班取整"),
+    note: `被捨掉的時間沒有算加班費：${samples.map((raw) => `加班 ${raw} 分鐘算 ${counted(raw)} 分鐘`).join("、")}。法律上加班要照實際時間給，員工事後可以要求補發。若公司決定沿用，請了解有補發風險；要改成照實際分鐘，把「取整單位（分）」改成 1、「最低計入（分）」改成 0。`,
+    where: whereForm("「差勤參數」的「取整單位（分）」「取整模式」「最低計入（分）」"),
   };
 }
 
@@ -259,7 +355,7 @@ function mealRow(rules: RuleConfig): SettingCheckRow {
   const base = { key: "ot-meal", item: "加班用餐扣除", statutory: "員工真的有休息的時間，才可以不算工時", law: "勞基法第 35 條（休息時間）；工作時間的認定依勞動部解釋" };
   if (!meal || meal.deductMinutes <= 0) return { ...base, company: "不扣", status: "ok", statusText: "合格", note: "沒有從加班時間扣用餐。", where: null };
   if (meal.mode === "opt_in") {
-    return { ...base, company: `員工勾選「有用公司晚餐」才扣 ${meal.deductMinutes} 分鐘`, status: "manual", statusText: "需人工確認", note: "由員工自己勾選才扣，比自動扣合理；但仍要員工真的有停下來休息才可以扣，邊吃邊做不能扣。", where: whereForm("「差勤參數」的加班用餐扣除") };
+    return { ...base, company: `員工勾選「有用公司晚餐」才扣 ${meal.deductMinutes} 分鐘`, status: "manual", statusText: "需人工確認", note: "由員工自己勾選才扣，比自動扣合理；但仍要員工真的有停下來休息才可以扣，邊吃邊做不能扣。", where: whereForm("「差勤參數」的「晚餐扣除方式」") };
   }
   return {
     ...base,
@@ -267,7 +363,7 @@ function mealRow(rules: RuleConfig): SettingCheckRow {
     status: "manual",
     statusText: "需人工確認",
     note: `系統不知道員工有沒有真的休息，只要加班超過 ${meal.afterMinutes} 分鐘就扣。員工真的有休息才可以扣；如果實際上沒有休息、邊吃邊做，這 ${meal.deductMinutes} 分鐘就是少付的加班費。可以改成「員工勾選才扣」或關閉。`,
-    where: whereForm("「差勤參數」的加班用餐扣除"),
+    where: whereForm("「差勤參數」的「晚餐扣除方式」"),
   };
 }
 
@@ -285,7 +381,7 @@ function capRows(rules: RuleConfig): SettingCheckRow[] {
           status: "fix" as const,
           statusText: "超過法定",
           note: `公司上限比法定的 ${legalCap} 小時高，員工加班超過 ${legalCap} 小時系統也不會當成超過上限。${consent}；${cap > LEGAL.monthlyCapWithConsentHours ? `公司設定連 ${LEGAL.monthlyCapWithConsentHours} 小時都超過，一定要調低。` : `如果公司沒有開過勞資會議同意，請調回 ${legalCap} 小時以下；有同意也請自行控管三個月的合計，系統不會檢查。`}`,
-          where: whereForm("「差勤參數」的每月加班上限"),
+          where: whereForm("「差勤參數」的「月加班上限（小時）」"),
         }
       : { status: "ok" as const, statusText: cap < legalCap - EPS ? "合格（比法定嚴格）" : "合格", note: `調到超過 ${legalCap} 小時就會超過法定。${consent}。`, where: null }),
     law: "勞基法第 32 條第 2 項",
@@ -296,14 +392,35 @@ function capRows(rules: RuleConfig): SettingCheckRow[] {
   const daily: SettingCheckRow = {
     key: "ot-daily-cap",
     item: "每日加班上限",
-    company: `單日加班上限 ${num(dailyCap / 60)} 小時（正常工時 ${num(regular)} 小時 + 加班 ${num(dailyCap / 60)} 小時 = 一天 ${num(total)} 小時）`,
+    company: `單日加班上限 ${hoursMinutesText(dailyCap)}（正常工時 ${hoursMinutesText(regular * 60)} + 加班 ${hoursMinutesText(dailyCap)} = 一天 ${hoursMinutesText(total * 60)}）`,
     statutory: `正常工時加加班，一天不得超過 ${LEGAL.dailyTotalHours} 小時`,
     ...(total > LEGAL.dailyTotalHours + EPS
-      ? { status: "fix" as const, statusText: "超過法定", note: `員工一天做超過 ${LEGAL.dailyTotalHours} 小時已經違法，但系統要到 ${num(total)} 小時才提醒。請把單日加班上限調到 ${num(Math.max(0, LEGAL.dailyTotalHours - regular))} 小時以下。這個上限只是提醒，不會少算加班費。`, where: whereForm("「差勤參數」的單日加班上限") }
+      ? { status: "fix" as const, statusText: "超過法定", note: `員工一天做超過 ${LEGAL.dailyTotalHours} 小時已經違法，但系統要到 ${hoursMinutesText(total * 60)}才提醒。請把「單日加班上限（分）」調到 ${Math.round(Math.max(0, LEGAL.dailyTotalHours - regular) * 60)} 分（${hoursMinutesText(Math.max(0, LEGAL.dailyTotalHours - regular) * 60)}）以下。這個上限只是提醒，不會少算加班費。`, where: whereForm("「差勤參數」的「單日加班上限（分）」") }
       : { status: "ok" as const, statusText: total < LEGAL.dailyTotalHours - EPS ? "合格（比法定嚴格）" : "合格", note: "這個上限只用來提醒，超過不會少算加班費。調高就會超過法定。", where: null }),
     law: "勞基法第 32 條第 2 項",
   };
   return [monthly, daily];
+}
+
+/** 休息日／例假／國定假日出勤自動扣休息。系統預設 2027-01-01 起每連續工作滿 4 小時扣最多 30 分；舉例跑引擎 offDayBreakDeduction。 */
+function offDayBreakRow(rules: RuleConfig, today: string): SettingCheckRow {
+  const setting = rules.attendance?.offDayBreak;
+  const rule = setting === undefined ? DEFAULT_OFF_DAY_BREAK : setting;
+  const base = { key: "off-day-break", item: "假日出勤自動扣休息", statutory: "繼續工作 4 小時至少要有 30 分鐘休息；員工真的有休息的時間，才可以不算工時", law: "勞基法第 35 條" };
+  const where = whereForm("「差勤參數」的「休息日／例假／國定假日出勤，連續工作滿 4 小時後扣休息」");
+  if (!rule || rule.breakMinutes <= 0) return { ...base, company: "不扣", status: "ok", statusText: "合格", note: "假日出勤照打卡時間算，不另外扣休息。", where: null };
+  const active = resolveOffDayBreak(rules, today) !== null;
+  const counted = (hours: number) => hours * 60 - offDayBreakDeduction([{ start: 0, end: hours * 3_600_000 }], [], rule);
+  const examples = [5, 8].map((h) => `連續做 ${h} 小時算 ${hoursMinutesText(counted(h))}`).join("、");
+  const what = `休息日、例假、國定假日出勤，連續工作滿 ${hoursMinutesText(rule.everyMinutes)}後，自動扣休息（每次最多 ${rule.breakMinutes} 分鐘）`;
+  return {
+    ...base,
+    company: `${active ? `${rule.effectiveFrom} 起已經在扣：` : `${rule.effectiveFrom} 起會開始扣：`}${what}${setting === undefined ? "（公司沒有另外設定，這是系統預設）" : ""}`,
+    status: "manual",
+    statusText: "需人工確認",
+    note: `${active ? "" : `現在還沒開始扣，${rule.effectiveFrom} 起的出勤才會扣。`}系統不知道員工有沒有真的休息：中間沒有打休息卡、也沒有分次打卡時，就當成有休息而扣掉（${examples}）。員工真的有休息才可以扣；實際上沒休息的話，被扣的時間就是少算的工時與加班費。請確認假日出勤的人真的有休息，否則把這個選項取消。`,
+    where,
+  };
 }
 
 function unapprovedRow(rules: RuleConfig): SettingCheckRow {
@@ -380,7 +497,7 @@ function annualLeaveRow(rules: RuleConfig): SettingCheckRow {
       status: "fix",
       statusText: "低於法定",
       note: `${list}${shortfalls.length > 6 ? `；另有 ${shortfalls.length - 6} 段年資也不足` : ""}。這些年資的員工，系統發的特休會比法律規定少。請把年資表調到不低於法定。`,
-      where: whereForm("「差勤參數」的特休年資表"),
+      where: whereForm("「差勤參數」特休區塊的「年資對照表」與遞增設定"),
     };
   }
   if (policy.basis === "calendar") {
@@ -390,7 +507,7 @@ function annualLeaveRow(rules: RuleConfig): SettingCheckRow {
       status: "manual",
       statusText: "需人工確認",
       note: "年資表不低於法定。但曆年制時系統不會自動發特休，要由人資在「假別餘額」手動給；請確認每個人按到職日比例換算後，天數沒有少於法定。",
-      where: whereForm("「差勤參數」的特休制度"),
+      where: whereForm("「差勤參數」特休區塊的「制度」"),
     };
   }
   return { ...base, company, status: "ok", statusText: "合格", note: "每一段年資的天數都不低於法定。如果之後把某個年資的天數改少，這裡會列出是哪一段年資不足。", where: null };
@@ -401,7 +518,7 @@ function pensionRow(rules: RuleConfig): SettingCheckRow {
   const applied = resolvePensionEmployerRate(rules);
   const base = { key: "pension-rate", item: "勞退公司提撥率", statutory: `至少 ${pct(PENSION_EMPLOYER_RATE_MIN)}`, law: "勞工退休金條例第 14 條第 1 項" };
   if (typeof raw === "number" && Number.isFinite(raw) && raw < PENSION_EMPLOYER_RATE_MIN - EPS) {
-    return { ...base, company: pct(raw), status: "auto", statusText: "系統已自動照法定", note: `設定值低於法定，系統實際用 ${pct(applied)} 計算。建議把設定改成 ${pct(PENSION_EMPLOYER_RATE_MIN)} 以上，避免誤會。`, where: whereForm("「勞健保」分頁的勞退提撥率") };
+    return { ...base, company: pct(raw), status: "auto", statusText: "系統已自動照法定", note: `設定值低於法定，系統實際用 ${pct(applied)} 計算。建議把設定改成 ${pct(PENSION_EMPLOYER_RATE_MIN)} 以上，避免誤會。`, where: whereForm("「勞健保」分頁的「雇主提撥率」") };
   }
   return { ...base, company: typeof raw === "number" ? pct(applied) : `${pct(applied)}（沒有另外設定）`, status: "ok", statusText: applied > PENSION_EMPLOYER_RATE_MIN + EPS ? "合格（比法定好）" : "合格", note: `系統不接受低於 ${pct(PENSION_EMPLOYER_RATE_MIN)} 的提撥率，設得再低也會用 ${pct(PENSION_EMPLOYER_RATE_MIN)} 計算。`, where: null };
 }
@@ -410,6 +527,22 @@ function leaveRows(leaveTypes: readonly CompanyLeaveType[], rules: RuleConfig, t
   const { statutory } = buildLeaveStandards({ leaveTypes, rules, today });
   const rows: SettingCheckRow[] = [];
   for (const s of statutory) {
+    // 今天已生效的法定假別，公司假別主檔裡找不到對應的（連停用的都沒有）→ 員工請不到。
+    // 對應方式沿用記假標準（代碼／名稱／指定的法定種類；公司只有一個泛用「喪假」時三種喪假都算有）。
+    if (!s.startsOn && !s.disabled && s.pay.length === 0) {
+      rows.push({
+        key: `leave-missing-${s.key}`,
+        item: `找不到法定假別：${s.name}`,
+        company: "找不到這個假別，員工請不到",
+        statutory: "法律規定員工可以請",
+        status: "fix",
+        statusText: "需要調整",
+        note: "公司的假別清單裡沒有對應這個法定假別的項目，員工需要時請不到。請到假別設定新增；如果公司其實有（只是名稱不同），請在那個假別指定它對應的法定假別。",
+        where: WHERE_LEAVE_TYPES,
+        law: "見「記假標準」該假別的說明",
+      });
+      continue;
+    }
     if (s.disabled) {
       rows.push({
         key: `leave-disabled-${s.key}`,
@@ -442,11 +575,11 @@ function leaveRows(leaveTypes: readonly CompanyLeaveType[], rules: RuleConfig, t
     rows.push({
       key: "leave-ok",
       item: "法定假別與請假扣薪比例",
-      company: "法定假別都沒有被停用；扣薪比例沒有比法定多扣的",
+      company: "法定假別都找得到、沒有被停用；扣薪比例沒有比法定多扣的",
       statutory: "法定假別都要能請；扣薪不得比法定多",
       status: "ok",
       statusText: "合格",
-      note: "停用法定假別，或把扣薪比例設得比法定多，這裡會逐項列出。各假別的細節見「記假標準」。",
+      note: "缺少或停用法定假別，或把扣薪比例設得比法定多，這裡會逐項列出。各假別的細節見「記假標準」。",
       where: null,
       law: "勞工請假規則、性別平等工作法、勞基法第 38、50 條",
     });
@@ -470,9 +603,11 @@ export function buildSettingChecks(input: {
   const { rules, leaveTypes, today, version } = input;
   const all = [
     ...overtimeRateRows(rules),
+    overtimeBaseRow(rules),
     ...hourlyBaseRows(rules),
     roundingRow(rules),
     mealRow(rules),
+    offDayBreakRow(rules, today),
     ...capRows(rules),
     unapprovedRow(rules),
     annualLeaveRow(rules),
@@ -490,7 +625,8 @@ export function buildSettingChecks(input: {
     rows,
     fixCount,
     manualCount,
-    summary: fixCount > 0 ? `目前有 ${fixCount} 項設定低於法定，需要確認。${manualText}` : `目前沒有低於法定的設定。${manualText}`,
+    // 「需要調整」包含低於法定、超過法定上限、被停用或找不到的法定假別。
+    summary: fixCount > 0 ? `目前有 ${fixCount} 項設定需要調整。${manualText}` : `目前沒有需要調整的設定。${manualText}`,
     notice: !version.isDefault
       ? null
       : version.version > 0
