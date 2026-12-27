@@ -124,6 +124,38 @@ describe("月表明細", () => {
     expect(fake.reads).not.toContain("salary_structures")
   })
 
+  it("紙本支出明細（expenseItems）：看得到金額的視圖與本人查自己的月表才帶；讀不到就不帶、不丟錯", async () => {
+    const claim = (id: string, amount: number, day: string, note: string, status: string, extra: Row = {}) => ({
+      id, tenant_id: TENANT_ID, employee_id: PEOPLE[0], category_id: null, nature: "reimbursement", amount: String(amount),
+      incurred_on: `${PERIOD}-${day}`, period: PERIOD, note, status, advance_id: null, ...extra,
+    })
+    fake.db.expense_claims = [
+      claim("x1", 300, "12", "停車費", "settled"),
+      claim("x2", 50, "05", "油資", "submitted"),
+      claim("x3", 999, "06", "被退回", "rejected"),
+      claim("x4", 500, "07", "定額補貼", "settled", { nature: "allowance" }),
+      claim("x5", 800, "08", "預支沖銷", "settled", { advance_id: "adv-1" }),
+      claim("x6", 70, "09", "別人的", "settled", { employee_id: PEOPLE[1] }),
+    ]
+    const sheet = await loadSheet(TENANT_ID, SHEET_OF(1))
+    const expected = [
+      { date: `${PERIOD}-05`, amount: 50, description: "油資", project: null, pending: true },
+      { date: `${PERIOD}-12`, amount: 300, description: "停車費", project: null, pending: false },
+    ]
+    expect((await sheetViewFromRow(TENANT_ID, sheet, { includeMoney: true })).expenseItems).toEqual(expected)
+    // 主管審核／會計（看不到金額）不帶、也不查報銷；本人查自己的月表（路由 includeExpenses）才帶。
+    fake.reads.length = 0
+    expect(await sheetViewFromRow(TENANT_ID, sheet, { includeMoney: false })).not.toHaveProperty("expenseItems")
+    expect(fake.reads).not.toContain("expense_claims")
+    expect((await sheetViewFromRow(TENANT_ID, sheet, { includeMoney: false, includeExpenses: true })).expenseItems).toEqual(expected)
+    const mine = await get(`/attendance-sheets/${SHEET_OF(1)}`, "u-hr")
+    expect(mine.body.sheet.expenseItems).toEqual(expected)
+    fake.injectError({ table: "expense_claims", action: "select", error: { message: "claims down" } })
+    const degraded = await sheetViewFromRow(TENANT_ID, sheet, { includeMoney: true })
+    expect(degraded).not.toHaveProperty("expenseItems")
+    expect(degraded.days.length).toBeGreaterThan(0)
+  })
+
   it("個人開關、薪資制度、身分類別讀不到 → 照公司規則，不丟錯", async () => {
     const sheet = await loadSheet(TENANT_ID, SHEET_OF(1))
     const normal = await sheetViewFromRow(TENANT_ID, sheet, { includeMoney: false })

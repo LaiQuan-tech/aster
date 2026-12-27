@@ -4,7 +4,7 @@ import { projectOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
-import { DinnerToggle, InlineTextCell } from "@/components/AttendanceSheetTable";
+import { DinnerToggle, InlineTextCell, PaperExpenseTable } from "@/components/AttendanceSheetTable";
 import { partitionSheetDays } from "@/lib/attendance-day-filter";
 import type { SheetDayPatch, SheetDayView, SheetView } from "@/lib/attendance-sheets-api";
 import { getMyWorklogProjects } from "@/lib/ess-api";
@@ -136,6 +136,8 @@ export function EssExcelSheetTable({
           </tbody>
         </table>
       </StickyTableScroll>
+      {/* 紙本下方支出明細（日期/金額/內容(單價含稅)/專案名稱）：本人自己的報銷；薪資列不在員工端顯示（薪資由薪資單呈現）。 */}
+      {sheet.expenseItems && <PaperExpenseTable items={sheet.expenseItems} />}
     </div>
   );
 }

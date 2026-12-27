@@ -601,7 +601,7 @@ export async function buildAttendanceWorkbook(
   return wb
 }
 
-/** 月表 → 出勤統計表的輸入（沒有報銷、投保資料：支出區顯示「—」）。 */
+/** 月表 → 出勤統計表的輸入（支出明細取月表帶的 expenseItems，沒帶＝「—」；沒有投保資料）。 */
 function statementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions, payMethod: string): StatementData {
   return {
     period: view.period,
@@ -610,7 +610,7 @@ function statementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions, 
     company: { name: opts.companyName, address: opts.address, phone: opts.phone, taxId: view.companyTaxId ?? undefined },
     attendance: view,
     money: view.money ? moneyFromPreview(view.money) : null,
-    expenses: null,
+    expenses: view.expenseItems ?? null,
     salary: null,
     leaveNames: {},
     mealNote: "",

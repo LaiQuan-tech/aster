@@ -72,7 +72,7 @@ describe("月薪 A:I 版 vs 舊 14 欄版（2026-06 fixture）", () => {
     expect(rates.some((x) => x?.startsWith("休息日"))).toBe(true)
     if (off.some((x) => x.dayType === "regular_leave")) expect(rates).toContain("例假（加發一日、補假）")
     expect(rates.every(Boolean)).toBe(true)
-    expect(cell(neu, H, 7)?.text).toBe("加給")
+    expect(cell(neu, H, 6)?.text).toBe("加給") // 紙本八欄：加給佔 G:H（沒有獎金欄）
   })
 
   it("金額：本薪、加班、實領與舊版同值", () => {

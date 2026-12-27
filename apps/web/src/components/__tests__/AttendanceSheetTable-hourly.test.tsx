@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AttendanceSheetTable, FULLTIME_COLUMNS, HOURLY_COLUMNS, dayActualMinutesTitle } from "../AttendanceSheetTable";
+import { EssExcelSheetTable } from "../EssExcelSheetTable";
 import { hourlyDayRemark, hourlyRateRows, hourlySegmentsOf, type SheetDayView, type SheetView } from "@/lib/attendance-sheets-api";
+import { HOURLY_PAPER_SUMMARY_COLUMNS, PAPER_EXPENSE_COLUMNS } from "@/lib/sheet-paper-summary";
 
 function day(date: string, partial: Partial<SheetDayView> = {}): SheetDayView {
   return {
@@ -89,6 +91,21 @@ function headers(html: string): string[] {
   return Array.from(thead.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)).map((m) => m[1].replace(/<[^>]+>/g, "").replace(/ⓘ/g, "").trim());
 }
 
+/** aria-label 區塊裡那張表的表頭／資料格文字（去標籤、&nbsp; 當空白）。 */
+function section(html: string, label: string): string {
+  const start = html.indexOf(`aria-label="${label}"`);
+  if (start < 0) return "";
+  const end = html.indexOf("</table>", start);
+  return html.slice(start, end);
+}
+const plain = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&nbsp;|\u00a0/g, "").trim();
+function tableHeaders(html: string, label: string): string[] {
+  return Array.from(section(html, label).matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)).map((m) => plain(m[1]));
+}
+function tableCells(html: string, label: string): string[] {
+  return Array.from(section(html, label).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)).map((m) => plain(m[1]));
+}
+
 describe("AttendanceSheetTable 時薪制版型", () => {
   it("時薪制：主欄照紙本順序（日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註），功能欄在右邊", () => {
     const html = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(true)} editable={false} showMoney />);
@@ -99,6 +116,63 @@ describe("AttendanceSheetTable 時薪制版型", () => {
     expect(html).toContain("9-10小時");
     expect(html).toContain("11-12小時");
     expect(html).toContain("×1.34");
+  });
+  it("時薪制下方照紙本：薪資列 姓名｜薪資｜勞保｜健保｜加班｜請假｜加給｜實領（沒有獎金欄），獎金併入加給並附註", () => {
+    const base = sheet(true);
+    const withMoney: SheetView = {
+      ...base,
+      companyTaxId: "12345678",
+      hourlyLayout: { ...base.hourlyLayout!, note: "上班超過8小時且加班滿30分鐘才算加班" },
+      money: {
+        ...base.money!,
+        base: 2200,
+        otPay: 134,
+        attendanceBonus: 500,
+        gross: 2834,
+        laborInsurance: 100,
+        healthInsurance: 50,
+        totalDeductions: 150,
+        net: 2684,
+        expenses: 0,
+        netPlusExpenses: 2684,
+      },
+      expenseItems: [
+        { date: "2026-11-05", amount: 50, description: "油資", project: "三重社宅" },
+        { date: "2026-11-12", amount: 300, description: "停車費", project: null, pending: true },
+      ],
+    };
+    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={withMoney} editable={false} showMoney />);
+    const paper = tableHeaders(html, "紙本薪資列");
+    expect(paper).toEqual([...HOURLY_PAPER_SUMMARY_COLUMNS]);
+    expect(paper).not.toContain("獎金");
+    expect(tableCells(html, "紙本薪資列")).toEqual(["測試員工乙", "2,200", "100", "50", "134", "—", "500", "2,684"]);
+    expect(html).toContain("加給含全勤獎金 500 元");
+    expect(html).toContain("（含待核銷 300）");
+    expect(html).toContain("3,034"); // 薪資+支出＝實領 2,684＋支出 350
+    expect(html).toContain("發票請打公司統編NO.12345678");
+    // 支出明細：日期｜金額｜內容(單價含稅)｜專案名稱＋小計
+    expect(tableHeaders(html, "支出明細")).toEqual([...PAPER_EXPENSE_COLUMNS]);
+    const expense = tableCells(html, "支出明細");
+    expect(expense.slice(0, 8)).toEqual(["11/5", "50", "油資", "三重社宅", "11/12", "300", "停車費（待核銷）", ""]);
+    expect(expense.slice(-4)).toEqual(["小計", "350", "", ""]);
+  });
+  it("看不到金額（主管審核 showMoney=false）：不畫紙本薪資列與支出明細；API 沒帶明細也不畫支出表", () => {
+    const withItems: SheetView = { ...sheet(true), expenseItems: [{ date: "2026-11-05", amount: 50, description: "油資", project: null }] };
+    const hidden = renderToStaticMarkup(<AttendanceSheetTable sheet={withItems} editable={false} showMoney={false} />);
+    expect(hidden).not.toContain("紙本薪資列");
+    expect(hidden).not.toContain("支出明細");
+    const noItems = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(true)} editable={false} showMoney />);
+    expect(noItems).toContain("紙本薪資列");
+    expect(noItems).not.toContain("支出明細");
+  });
+  it("員工端月表：主欄照紙本 9 欄，下方有支出明細（本人報銷）、沒有薪資列", () => {
+    const own: SheetView = { ...sheet(true), money: null, expenseItems: [{ date: "2026-11-05", amount: 50, description: "油資", project: "三重社宅" }] };
+    const html = renderToStaticMarkup(<EssExcelSheetTable sheet={own} editable={false} />);
+    expect(headers(html)).toEqual([...HOURLY_COLUMNS]);
+    expect(tableHeaders(html, "支出明細")).toEqual([...PAPER_EXPENSE_COLUMNS]);
+    expect(tableCells(html, "支出明細").slice(0, 4)).toEqual(["11/5", "50", "油資", "三重社宅"]);
+    expect(html).not.toContain("紙本薪資列");
+    expect(renderToStaticMarkup(<EssExcelSheetTable sheet={{ ...own, expenseItems: undefined }} editable={false} />)).not.toContain("支出明細");
   });
   it("費率列：時薪 × 倍率（200／268／333.33）", () => {
     expect(hourlyRateRows(sheet(true).hourlyLayout!, { hourlyWage: 200 })).toEqual([

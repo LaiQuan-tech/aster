@@ -33,11 +33,20 @@ import {
   type SheetAnomaly,
   type SheetDayPatch,
   type SheetDayView,
+  type SheetExpenseItem,
   type SheetHourlyLayout,
   type SheetMoney,
   type SheetTotals,
   type SheetView,
 } from "@/lib/attendance-sheets-api";
+import {
+  HOURLY_PAPER_SUMMARY_COLUMNS,
+  PAPER_EXPENSE_COLUMNS,
+  hourlyPaperSummary,
+  paperExpenseDate,
+  paperExpenseSummary,
+  paperExpenseTotals,
+} from "@/lib/sheet-paper-summary";
 import { NO_PUNCH_HINT, NO_PUNCH_LABEL } from "@/lib/sheet-no-punch";
 import { sheetDayRowId } from "@/lib/sheet-focus";
 
@@ -390,6 +399,14 @@ export function AttendanceSheetTable({
       {hourly && (
         <HourlyTotals layout={hourly} days={sheet.days} money={showMoney ? sheet.money : null} showMoney={showMoney} />
       )}
+
+      {/* 時薪／兼職紙本下方（張祐婷紙本）：薪資列（姓名/薪資/勞保/健保/加班/請假/加給/實領）＋支出／薪資+支出＋備註。 */}
+      {hourly && showMoney && sheet.money && (
+        <HourlyPaperSummary sheet={sheet} money={sheet.money} layout={hourly} />
+      )}
+
+      {/* 紙本支出明細（日期/金額/內容(單價含稅)/專案名稱）：後台看得到金額的視圖、API 有帶才畫（主管審核頁 showMoney=false 不畫）。 */}
+      {showMoney && sheet.expenseItems && <PaperExpenseTable items={sheet.expenseItems} />}
 
       {showMoney &&
         (sheet.money ? (
@@ -983,7 +1000,7 @@ type ColumnNotes = Record<string, string> | null;
 /**
  * 正職紙本下方薪資列（李瓊英紙本）：姓名/薪資/勞保/健保/請假/加班/津貼/實領，
  * 支出、薪資+支出與備註。津貼＝應發−本薪−加班費＋免稅津貼（與 Excel 小結同一口徑）。
- * 支出明細（日期/金額/內容(單價含稅)/專案名稱）在出勤統計表 Excel 版面下方。
+ * 支出明細（日期/金額/內容(單價含稅)/專案名稱）＝下方 PaperExpenseTable（API 有帶 expenseItems 才畫）。
  */
 function PaperSummary({ sheet, money: m }: { sheet: SheetView; money: SheetMoney }) {
   const base = m.salaryRaise ? m.salaryRaise.prevBase : m.base;
@@ -1029,6 +1046,101 @@ function PaperSummary({ sheet, money: m }: { sheet: SheetView; money: SheetMoney
       <p className="mt-1 text-xs text-gray-500">
         備註：加班半小時才算，每/天出勤補貼油資50{taxId ? `，發票請打公司統編NO.${taxId}` : "，發票請打公司統編"}。
       </p>
+    </div>
+  );
+}
+
+/**
+ * 時薪／兼職紙本下方薪資列（張祐婷紙本）：姓名/薪資/勞保/健保/加班/請假/加給/實領——紙本沒有「獎金」欄，
+ * 全勤獎金、給薪假工資併入「加給」並以附註說明；其他扣款（勞退自提、預支、遲到早退）也列附註，
+ * 薪資＋加班＋加給−勞保−健保−請假−其他扣款＝實領。資料列在 lib/sheet-paper-summary.ts（有單元測試），
+ * 與 Excel 出勤統計表（api hourly-attendance-statement）同一口徑。
+ */
+function HourlyPaperSummary({ sheet, money: m, layout }: { sheet: SheetView; money: SheetMoney; layout: SheetHourlyLayout }) {
+  const s = hourlyPaperSummary(m);
+  const values: string[] = [
+    sheet.employeeName,
+    moneyIfAvailable(s.base),
+    money(s.laborInsurance),
+    money(s.healthInsurance),
+    money(s.overtime),
+    s.leaveDeduction > 0 ? money(s.leaveDeduction) : "—",
+    moneyIfAvailable(s.allowance),
+    money(s.net),
+  ];
+  const expense = paperExpenseSummary(m, sheet.expenseItems);
+  const taxId = sheet.companyTaxId?.trim();
+  const remark = [layout.note, taxId ? `發票請打公司統編NO.${taxId}` : null].filter(Boolean).join("；");
+  return (
+    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm" aria-label="紙本薪資列">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] text-center text-sm">
+          <thead>
+            <tr className="bg-gray-50 text-xs font-medium text-gray-600">
+              {HOURLY_PAPER_SUMMARY_COLUMNS.map((label) => (
+                <th key={label} className="border border-gray-200 px-2 py-1.5">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="tabular-nums text-gray-900">
+              {HOURLY_PAPER_SUMMARY_COLUMNS.map((label, i) => (
+                <td key={label} className={`border border-gray-200 px-2 py-1.5 ${label === "實領" ? "font-bold text-red-600" : ""}`}>
+                  {values[i]}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {s.notes.length > 0 && <p className="mt-2 text-xs text-red-600">{s.notes.join("；")}</p>}
+      <p className="mt-2 text-sm tabular-nums text-gray-700">
+        支出：<span className="font-semibold text-red-600">{money(expense.expenses)}</span>
+        {expense.pending > 0 && <span className="ml-1 text-xs text-red-600">{`（含待核銷 ${money(expense.pending)}）`}</span>}
+        <span className="ml-6">薪資+支出：<span className="font-semibold text-red-600">{money(expense.netPlusExpenses)}</span></span>
+      </p>
+      {remark && <p className="mt-1 text-xs text-gray-500">備註：{remark}</p>}
+    </div>
+  );
+}
+
+/**
+ * 紙本支出明細：日期/金額/內容(單價含稅)/專案名稱＋小計（該月隨薪資給付的報銷；待核銷的在內容後標註）。
+ * 後台月表（正職、時薪版都在紙本薪資列下方）與員工端月表共用。至少列 3 列（照紙本空白列）。
+ */
+export function PaperExpenseTable({ items }: { items: SheetExpenseItem[] }) {
+  const { total } = paperExpenseTotals(items);
+  const rows: Array<SheetExpenseItem | null> = [...items, ...Array.from({ length: Math.max(0, 3 - items.length) }, () => null)];
+  const cell = "border border-gray-200 px-2 py-1.5";
+  return (
+    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm" aria-label="支出明細">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[480px] text-sm">
+          <thead>
+            <tr className="bg-gray-50 text-center text-xs font-medium text-gray-600">
+              {PAPER_EXPENSE_COLUMNS.map((label) => (
+                <th key={label} className={cell}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((e, i) => (
+              <tr key={i} className="text-gray-900">
+                <td className={`${cell} text-center tabular-nums`}>{e ? paperExpenseDate(e.date) : "\u00a0"}</td>
+                <td className={`${cell} text-center tabular-nums`}>{e ? money(e.amount) : ""}</td>
+                <td className={`${cell} text-left`}>{e ? `${e.description}${e.pending ? "（待核銷）" : ""}` : ""}</td>
+                <td className={`${cell} text-center`}>{e?.project ?? ""}</td>
+              </tr>
+            ))}
+            <tr className="text-gray-900">
+              <td className={`${cell} text-center`}>小計</td>
+              <td className={`${cell} text-center font-semibold tabular-nums`}>{money(total)}</td>
+              <td className={cell} />
+              <td className={cell} />
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

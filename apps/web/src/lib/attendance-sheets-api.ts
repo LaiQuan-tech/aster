@@ -269,6 +269,24 @@ export interface SheetView {
   layoutKind?: "fulltime" | "hourly";
   /** 公司統編（紙本備註用；看得到金額時帶）。 */
   companyTaxId?: string | null;
+  /**
+   * 紙本下方「支出明細」（日期｜金額｜內容(單價含稅)｜專案名稱）：該月隨薪資給付的報銷（已核銷＋待核銷）。
+   * 後台看得到金額的視圖與本人查自己的月表才有；舊版 API／讀取失敗＝沒有。
+   */
+  expenseItems?: SheetExpenseItem[];
+}
+
+/** 支出明細一列（手抄自 attendance-sheet-types.ts SheetExpenseItem）。 */
+export interface SheetExpenseItem {
+  /** 發生日 'YYYY-MM-DD'。 */
+  date: string;
+  amount: number;
+  /** 內容（報銷備註；沒有備註＝類別名稱）。 */
+  description: string;
+  /** 專案名稱（沒有＝null）。 */
+  project: string | null;
+  /** 已送出、HR 尚未月結核銷。 */
+  pending?: boolean;
 }
 
 /**

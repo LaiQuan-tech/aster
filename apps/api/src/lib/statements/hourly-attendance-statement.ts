@@ -14,7 +14,7 @@ import {
   type StatementDayInfo,
 } from "./attendance-statement.js"
 import { GridBuilder, MISSING_TEXT, STATEMENT_FONT, rocDate, rocPeriodShort, rocPeriodTitle, type CellInput, type StatementGrid } from "./grid.js"
-import { expenseTotals, type StatementData } from "./types.js"
+import { expenseTotals, type StatementData, type StatementMoney } from "./types.js"
 
 const HEADER_FILL = "#D6E3BC"
 const YELLOW = "#FFFF00"
@@ -80,6 +80,31 @@ export function hourlyStatementNote(data: Pick<StatementData, "rules" | "mealNot
   return [ot, data.mealNote, taxId ? `發票請打公司統編NO.${taxId}` : null].filter(Boolean).join("；")
 }
 
+/** 紙本薪資列的欄（標題、起始欄、合併欄數）：A–I 九欄格線放紙本八欄，「加給」佔 G:H。 */
+export const HOURLY_SUMMARY_COLUMNS: ReadonlyArray<readonly [label: string, col: number, span?: number]> = [
+  ["姓  名", 0],
+  ["薪  資", 1],
+  ["勞保", 2],
+  ["健保", 3],
+  ["加班", 4],
+  ["請假", 5],
+  ["加給", 6, 2],
+  ["實領", 8],
+]
+
+/**
+ * 「加給」附註：紙本沒有獎金欄，全勤獎金與時薪制給薪假工資併在加給裡，這裡說明其中金額。都沒有＝null。純函式。
+ * 例「加給含全勤獎金 1,000 元、給薪假 1,600 元（其中特休日出勤補足 800 元）」。
+ */
+export function hourlyAllowanceNote(money: Pick<StatementMoney, "attendanceBonus" | "hourlyLeavePay" | "ptoWorkTopUp">): string | null {
+  const fmt = (n: number) => Math.round(n).toLocaleString("en-US")
+  const parts: string[] = []
+  if (money.attendanceBonus) parts.push(`全勤獎金 ${fmt(money.attendanceBonus)} 元`)
+  if (money.hourlyLeavePay)
+    parts.push(`給薪假 ${fmt(money.hourlyLeavePay)} 元${money.ptoWorkTopUp ? `（其中特休日出勤補足 ${fmt(money.ptoWorkTopUp)} 元）` : ""}`)
+  return parts.length > 0 ? `加給含${parts.join("、")}` : null
+}
+
 /** 兼職（employees.employment_type）：與 services/employee-shifts.ts isPartTimeType 同一組值（這裡保持純函式、不引 DB 模組）。 */
 function isPartTime(type: string | null | undefined): boolean {
   return typeof type === "string" && ["parttime", "part_time", "part-time", "兼職"].includes(type.trim().toLowerCase())
@@ -109,7 +134,7 @@ export function excelInsuredLine(
  *
  *   列 1–3 抬頭；列 4「115年11月 出勤統計表-姓名」（合併 A:I）；列 5 表頭「日期｜星期｜起｜迄｜1-8｜9-10｜11-12｜金額｜備註」（2026-12-27 紙本 9 欄，凌晨加班併入備註）；
  *   逐日 31 列（只顯示有出勤／請假的日子，其餘隱藏）；總時數列＋費率三列（「1-8小時｜200」「9-10小時｜268」「11-12小時｜時薪×第 2 段倍率」，
- *   時薪 × 規則倍率）；到職日／薪資月份／給付日期；薪資列（姓名｜薪資｜勞保｜健保｜加班｜請假｜獎金｜加給｜實領）；
+ *   時薪 × 規則倍率）；到職日／薪資月份／給付日期；薪資列（姓名｜薪資｜勞保｜健保｜加班｜請假｜加給｜實領；紙本沒有獎金欄，獎金／給薪假併入加給並附註）；
  *   支出／薪資+支出；備註；支出明細（日期｜金額｜內容(單價含稅)｜專案名稱）＋小計。
  * 「1-8」＝@hr/rules hourlyRegularMinutesOfDay（與薪資引擎本俸同一支）；「9-10」「11-12」＝月表加班第 1／2 段
  *（＝引擎計價段）；第 3 段（超過 8 小時加班）寫在當天備註。逐日「金額」欄原檔空白，系統也不填。
@@ -280,47 +305,26 @@ export function buildHourlyAttendanceStatementGrid(data: StatementData): Stateme
 
   // 薪資列（費率列超過 3 列時往下推）
   const H = T + Math.max(3, rateRows.length)
-  ;(
-    [
-      ["姓  名", 0],
-      ["薪  資", 1],
-      ["勞保", 2],
-      ["健保", 3],
-      ["加班", 4],
-      ["請假", 5],
-      ["獎金", 6],
-      ["加給", 7],
-      ["實領", 8],
-    ] as Array<[string, number]>
-  ).forEach(([label, c]) => g.set(H, c, { value: label, ...center }))
+  // 紙本薪資列（2026-12-28 張祐婷紙本）：姓名｜薪資｜勞保｜健保｜加班｜請假｜加給｜實領——紙本沒有「獎金」欄。
+  // 全勤獎金、給薪假工資都併入「加給」（G:H 合併），附註列說明其中金額。
+  // 加給＝應發 − 本薪 − 加班 ＋ 免稅津貼 → 薪資＋加班＋加給 − 勞保 − 健保 − 請假 − 其他扣款＝實領。
+  HOURLY_SUMMARY_COLUMNS.forEach(([label, c, span]) => g.set(H, c, { value: label, ...center, ...(span ? { colSpan: span } : {}) }))
   g.set(H + 1, 0, { value: name, ...center })
   const raise = money?.salaryRaise
-  const bonus = money ? money.attendanceBonus : null
   g.set(H + 1, 1, moneyCell(raise ? raise.prevBase : (money?.base ?? null), { format: "intSp", ...center }))
   g.set(H + 1, 2, moneyCell(money?.laborInsurance ?? null, { format: "intSp", ...center }))
   g.set(H + 1, 3, moneyCell(money?.healthInsurance ?? null, { format: "intSp", ...center }))
   g.set(H + 1, 4, moneyCell(money?.overtimePay ?? null, { format: "intSp", ...center }))
   g.set(H + 1, 5, moneyCell(money ? money.leaveDeduction || null : null, { format: "intSp", ...center }))
-  g.set(H + 1, 6, moneyCell(bonus || null, { format: "intSp", ...center }))
-  // 給薪假（2026-12-15）：時薪制給薪假工資＋特休日出勤補足（引擎 hourlyLeavePay；已在應發），以前被併進「加給」。月薪／日薪沒有＝空白。
-  // 只有本期有給薪假工資才出這一格（月薪／日薪與沒有給薪假的時薪制版面與以前完全相同）。
-  const leavePay = money?.hourlyLeavePay ?? 0
-  // 紙本 9 欄：獎金與給薪假共用一格（有給薪假時表頭改「給薪假」，全勤獎金併入加給、附註說明），
-  // 加給＝應發 − 本薪 − 加班 − 該格金額，本薪＋加班＋獎金/給薪假＋加給−勞健保−請假−其他＝實領。
-  if (leavePay) {
-    g.set(H, 6, { value: "給薪假", ...center })
-    g.set(H + 1, 6, moneyCell(leavePay, { format: "intSp", ...center }))
-  }
-  const bonusCell = leavePay || (bonus ?? 0)
-  g.set(H + 1, 7, moneyCell(money ? round2(allowanceTotal(money) - bonusCell) || null : null, { format: "intSp", ...center }))
+  g.set(H + 1, 6, moneyCell(money ? allowanceTotal(money) || null : null, { format: "intSp", colSpan: 2, ...center }))
   g.set(H + 1, 8, moneyCell(money ? netPay(money) : null, { format: "intSp", bold: true, color: RED, ...center }))
   g.thinGrid(H, 0, H + 1, LAST)
 
   // 附註列：調薪差額、其他扣款、「1-8」合計與薪資單計薪工時不一致、投保薪資
   const notes = [
     salaryRaiseNote(raise),
-    // 「給薪假」格含特休日出勤補足時加註（2026-12-15 驗收 F）。
-    money?.ptoWorkTopUp ? `給薪假其中特休日出勤補足 ${Math.round(money.ptoWorkTopUp).toLocaleString("en-US")} 元` : null,
+    // 「加給」併入的全勤獎金／給薪假工資（含特休日出勤補足，2026-12-15 驗收 F）。
+    money ? hourlyAllowanceNote(money) : null,
     insuranceDaysRemark(money),
     money ? otherDeductionsNote(money) : null,
     money?.insuranceBorneByEmployer ? `勞健保自付額由公司負擔 ${Math.round(money.insuranceBorneByEmployer).toLocaleString("en-US")} 元` : null,

@@ -96,6 +96,7 @@ import { engineRejects } from "./salary-completeness.js"
 import { partialInsuranceOf } from "../lib/insurance-days.js"
 import { modernizeOtTierLabels, otTierLabelsFor, sheetColumnNotes } from "./attendance-sheet-notes.js"
 import { hourlyLayoutOf } from "./hourly-sheet-layout.js"
+import { loadStatementExpenses } from "./statement-expenses.js"
 
 /**
  * Attendance sheets — 亞斯特 P1 出勤月表 的月結流程核心（DB ↔ SheetView）。
@@ -2541,7 +2542,7 @@ async function composeLiveView(
 export async function getSheetView(
   tenantId: string,
   sheetId: string,
-  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext },
+  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext; includeExpenses?: boolean },
 ): Promise<SheetView> {
   const sheet = await loadSheet(tenantId, sheetId)
   return sheetViewFromRow(tenantId, sheet, opts)
@@ -2550,10 +2551,16 @@ export async function getSheetView(
 export async function sheetViewFromRow(
   tenantId: string,
   sheet: SheetRow,
-  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext },
+  opts: { includeMoney: boolean; hourlyLayout?: boolean; layoutContext?: SheetLayoutContext; includeExpenses?: boolean },
 ): Promise<SheetView> {
   // 批次匯出（layoutContext）不需要畫面過濾，不多查。
   const personal = startSheetPersonal(tenantId, sheet, { ...opts, sparse: !opts.layoutContext })
+  // 紙本下方「支出明細」：看得到金額的視圖一律帶；本人查自己的月表由路由指定（includeExpenses）。
+  // 主管審核／會計（看不到金額）不帶。讀取失敗＝不帶（顯示「—」），不拖垮月表。
+  const expensesP =
+    (opts.includeExpenses ?? opts.includeMoney)
+      ? early(() => loadStatementExpenses(tenantId, sheet.employee_id, sheet.period).catch(() => undefined))
+      : null
   const view = await sheetViewFromRowBase(tenantId, sheet, opts, personal)
   // Excel 出勤統計表版型（SheetView.hourlyLayout）：2026-12-11 業主「時薪、月薪統一用時薪版」→ 不分薪資制度、不分角色一律帶
   //（後台、員工端、會計、匯出同一份，驗收 2026-12-11 B #4）。薪資制度只在看得到金額時查（費率區第一列「時薪」或「本薪」），
@@ -2570,7 +2577,8 @@ export async function sheetViewFromRow(
   const employmentType = personal.employmentType ? await personal.employmentType.catch(() => null) : null
   const layoutKind = isPartTimeType(employmentType) || method === "hourly" ? ("hourly" as const) : ("fulltime" as const)
   const companyTaxId = opts.includeMoney ? await loadDefaultCompanyTaxId(tenantId).catch(() => "") : null
-  const withKind: SheetView = { ...out, layoutKind, companyTaxId: companyTaxId || null }
+  const expenseItems = expensesP ? await expensesP : undefined
+  const withKind: SheetView = { ...out, layoutKind, companyTaxId: companyTaxId || null, ...(expenseItems ? { expenseItems } : {}) }
   if (!personal.employmentType) return withKind
   const sparse = await isSparseOf(personal.employmentType, personal.method).catch(() => false)
   return sparse ? { ...withKind, sparseDays: true } : withKind

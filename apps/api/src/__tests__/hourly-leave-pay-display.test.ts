@@ -106,29 +106,35 @@ describe("出勤統計表（hourly-attendance-statement，員工端／xlsx）", 
     return buildHourlyAttendanceStatementGrid({ ...fakeStatementData(), money, rules })
   }
 
-  it("時薪制：表尾薪資列有「給薪假」3,200，薪資＋加班＋獎金＋給薪假＋加給＝gross（不再併進加給）", () => {
+  // 2026-12-28 張祐婷紙本：薪資列只有 姓名｜薪資｜勞保｜健保｜加班｜請假｜加給｜實領（沒有獎金／給薪假欄），
+  // 給薪假工資併入「加給」（G:H）、附註說明金額；薪資＋加班＋加給＝gross。
+  it("時薪制：表尾薪資列沒有「給薪假」「獎金」格，給薪假 3,200 併入加給並附註；薪資＋加班＋加給＝gross", () => {
     const g = build(hourlySlip, hourlyRules)
-    const H = at(g, "給薪假")!.row
-    expect(at(g, "給薪假")!.col).toBe(6)
+    expect(at(g, "給薪假")).toBeUndefined()
+    expect(at(g, "獎金")).toBeUndefined()
+    const H = at(g, "加給")!.row
+    expect(at(g, "加給")!.col).toBe(6)
     const v = (c: number) => Number(cell(g, H + 1, c)?.value ?? 0)
     expect(v(6)).toBe(3200)
-    expect(v(7)).toBe(0) // 加給：沒有夜間加給／補貼
-    expect(r2(v(1) + v(4) + v(6) + v(7))).toBe(hourlySlip.gross)
+    expect(r2(v(1) + v(4) + v(6))).toBe(hourlySlip.gross)
+    expect(g.cells.some((c) => typeof c.value === "string" && c.value.includes("加給含給薪假 3,200 元"))).toBe(true)
   })
 
-  it("F：有特休日出勤補足 → 表尾附註「給薪假其中特休日出勤補足 1,600 元」；月薪制沒有", () => {
+  it("F：有特休日出勤補足 → 表尾附註「其中特休日出勤補足 1,600 元」；月薪制沒有", () => {
     const has = (g: StatementGrid) => g.cells.some((c) => typeof c.value === "string" && c.value.includes("其中特休日出勤補足 1,600 元"))
     expect(has(build(hourlySlip, hourlyRules))).toBe(true)
     expect(build(monthlySlip, monthlyRules).cells.some((c) => typeof c.value === "string" && c.value.includes("特休日出勤補足"))).toBe(false)
   })
 
-  it("月薪制：沒有「給薪假」格（版面與以前相同），加給照舊", () => {
+  it("月薪制：同一版面（紙本八欄、沒有獎金格），加給照舊；沒有給薪假附註", () => {
     const g = build(monthlySlip, monthlyRules)
     expect(at(g, "給薪假")).toBeUndefined()
+    expect(at(g, "獎金")).toBeUndefined()
     const H = at(g, "加給")!.row
-    expect(cell(g, H, 6)?.value).toBe("獎金")
+    expect(at(g, "加給")!.col).toBe(6)
     const v = (c: number) => Number(cell(g, H + 1, c)?.value ?? 0)
-    expect(r2(v(1) + v(4) + v(6) + v(7))).toBe(monthlySlip.gross)
+    expect(r2(v(1) + v(4) + v(6))).toBe(monthlySlip.gross)
+    expect(g.cells.some((c) => typeof c.value === "string" && c.value.includes("加給含給薪假"))).toBe(false)
   })
 })
 

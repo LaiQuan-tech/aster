@@ -168,6 +168,19 @@ export interface SheetTotals {
   columnNotes?: Record<string, string>
 }
 
+/** 支出明細一列（與 lib/statements/types.ts StatementExpense 同形狀；本檔是 framework-free 合約，不引那個檔）。 */
+export interface SheetExpenseItem {
+  /** 發生日 'YYYY-MM-DD'。 */
+  date: string
+  amount: number
+  /** 內容（報銷備註；沒有備註＝類別名稱）。 */
+  description: string
+  /** 專案名稱（申請時選的專案；沒有＝null）。 */
+  project: string | null
+  /** 已送出、HR 尚未月結核銷。 */
+  pending?: boolean
+}
+
 /**
  * 時薪制員工的月表版型（2026-12-11 業主時薪 Excel：1-8｜9-10｜凌晨加班｜11-12）。只有薪資結構為時薪制、
  * 且呼叫端看得到金額（後台）時才帶；月薪制／舊版 API 沒有這欄。services/hourly-sheet-layout.ts 產生。
@@ -293,6 +306,11 @@ export interface SheetView {
   layoutKind?: "fulltime" | "hourly"
   /** 公司統編（紙本備註「發票請打公司統編NO.…」；看得到金額時帶，沒填＝null）。 */
   companyTaxId?: string | null
+  /**
+   * 紙本下方「支出明細」（日期｜金額｜內容(單價含稅)｜專案名稱）：該月隨薪資給付的報銷（已核銷＋已送出待核銷）。
+   * 即時讀取（核准快照不凍結）；看得到金額的視圖與本人查自己的月表才帶，讀取失敗／不該看＝不帶（畫面與 Excel 顯示「—」）。
+   */
+  expenseItems?: SheetExpenseItem[]
   totals: SheetTotals
   money: SheetMoney | null
   /**

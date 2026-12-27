@@ -323,7 +323,8 @@ attendanceSheetsRouter.get(
         }
       }
       // 一律不回 money，HR 看自己的也一樣（薪資由薪資單呈現；草稿月份的試算金額不給本人看）。員工端也不回表頭計算說明。
-      const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: false, hourlyLayout: true })
+      // 支出明細是本人自己的報銷（紙本下方「支出明細」），不是薪資試算 → 帶。
+      const view = await sheetViewFromRow(tenantId, sheet, { includeMoney: false, hourlyLayout: true, includeExpenses: true })
       res.status(200).json({ sheet: withoutColumnNotes(view), timezone: tz })
     } catch (err) {
       sendSheetError(res, err, next)

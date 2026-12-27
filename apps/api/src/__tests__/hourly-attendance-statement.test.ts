@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { computePayslip, parseRuleConfig, type AttendanceDay } from "@hr/rules"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
-import { buildAttendanceStatementGrid, buildLegacyAttendanceStatementGrid, statementRateRows } from "../lib/statements/attendance-statement.js"
-import { buildHourlyAttendanceStatementGrid, earlyMorningMinutes, hourlyStatementNote } from "../lib/statements/hourly-attendance-statement.js"
+import { allowanceTotal, buildAttendanceStatementGrid, buildLegacyAttendanceStatementGrid, netPay, statementRateRows } from "../lib/statements/attendance-statement.js"
+import {
+  HOURLY_SUMMARY_COLUMNS,
+  buildHourlyAttendanceStatementGrid,
+  earlyMorningMinutes,
+  hourlyAllowanceNote,
+  hourlyStatementNote,
+} from "../lib/statements/hourly-attendance-statement.js"
 import { maskMoney, type StatementGrid } from "../lib/statements/grid.js"
 import { buildStatementWorkbook } from "../lib/xlsx/statement-grid.js"
 import { buildAttendanceWorkbook } from "../lib/xlsx/attendance-sheet.js"
@@ -158,11 +164,53 @@ describe("時薪制出勤統計表版型", () => {
     expect(cell(g, T + 2, 8)?.text).toBe("單價 333，小計 167")
   })
 
-  it("薪資列：姓名｜薪資｜勞保｜健保｜加班｜請假｜獎金｜加給｜實領（紙本 9 欄）；油資不出現", () => {
-    expect(rowText(g, T + 3, 0, 8)).toEqual(["姓  名", "薪  資", "勞保", "健保", "加班", "請假", "獎金", "加給", "實領"])
+  it("薪資列照紙本八欄：姓名｜薪資｜勞保｜健保｜加班｜請假｜加給｜實領（沒有獎金欄，加給佔 G:H）；油資不出現", () => {
+    expect(rowText(g, T + 3, 0, 8)).toEqual(["姓  名", "薪  資", "勞保", "健保", "加班", "請假", "加給", "", "實領"])
+    expect(HOURLY_SUMMARY_COLUMNS.map(([label]) => label.replace(/\s/g, ""))).toEqual(["姓名", "薪資", "勞保", "健保", "加班", "請假", "加給", "實領"])
+    expect(cell(g, T + 3, 6)?.colSpan).toBe(2)
+    expect(cell(g, T + 4, 6)?.colSpan).toBe(2)
+    expect(g.cells.some((c) => c.row === T + 3 && c.text === "獎金")).toBe(false)
     expect(cell(g, T + 4, 1)?.value).toBe(payslip.base)
     expect(JSON.stringify(g)).not.toContain("油資")
     expect(hourlyStatementNote(d)).toContain("上班超過8小時且加班滿30分鐘才算加班")
+  })
+
+  it("對帳：薪資＋加班＋加給−勞保−健保−請假−其他扣款＝實領；獎金／給薪假併入加給並附註", () => {
+    const money = {
+      ...d.money!,
+      base: 7700,
+      overtimePay: 837,
+      attendanceBonus: 1000,
+      hourlyLeavePay: 1600,
+      ptoWorkTopUp: 800,
+      nightPay: 0,
+      allowances: 300,
+      fixedAllowancesTaxFree: 200,
+      gross: 7700 + 837 + 1000 + 1600 + 300,
+      laborInsurance: 266,
+      healthInsurance: 142,
+      leaveDeduction: 400,
+      pensionVoluntary: 120,
+      advance: 0,
+      lateEarlyDeduction: 50,
+      adjustmentDeductions: 0,
+      totalDeductions: 266 + 142 + 400 + 120 + 50,
+    }
+    const grid = buildHourlyAttendanceStatementGrid({ ...d, money })
+    const H = rowOf(grid, "姓  名")
+    const v = (c: number) => Number(cell(grid, H + 1, c)?.value ?? 0)
+    // 加給＝全勤 1,000＋給薪假 1,600＋補貼 300＋免稅津貼 200
+    expect(v(6)).toBe(3100)
+    expect(v(6)).toBe(allowanceTotal(money))
+    const other = money.totalDeductions - money.laborInsurance - money.healthInsurance - money.leaveDeduction
+    expect(other).toBe(170)
+    expect(v(1) + v(4) + v(6) - v(2) - v(3) - v(5) - other).toBe(v(8))
+    expect(v(8)).toBe(netPay(money))
+    const note = String(cell(grid, H + 2, 0)?.value ?? "")
+    expect(note).toContain("加給含全勤獎金 1,000 元、給薪假 1,600 元（其中特休日出勤補足 800 元）")
+    expect(note).toContain("其他扣款（勞退自提、遲到早退）−170")
+    expect(hourlyAllowanceNote({ attendanceBonus: 0, hourlyLeavePay: 0 })).toBeNull()
+    expect(hourlyAllowanceNote({ attendanceBonus: 500 })).toBe("加給含全勤獎金 500 元")
   })
 
   it("支出區：日期｜金額｜內容(單價含稅)｜專案名稱＋小計", () => {
