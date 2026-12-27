@@ -46,9 +46,9 @@ const yearNow = new Date().getFullYear();
 const tabs = [
   { id: "overview", label: "剩餘總覽" },
   { id: "expiry", label: "特休到期" },
-  { id: "special", label: "特殊假確認" },
+  { id: "special", label: "特殊假" },
   { id: "query", label: "餘額明細" },
-  { id: "register", label: "年度請假表" },
+  { id: "register", label: "請假表" },
   { id: "grant", label: "年度給假" },
 ] as const;
 
