@@ -180,6 +180,9 @@ export function getEmployeesWithProfile() {
 }
 
 /** Invite an employee: creates their Supabase Auth user + employees row. */
+/** 自動寫職務經歷的結果；failed＝員工資料已存好，但經歷沒記到、要手動補。 */
+export type JobHistoryOutcome = "recorded" | "exists" | "skipped" | "failed";
+
 export function inviteEmployee(body: {
   email: string;
   name: string;
@@ -190,7 +193,7 @@ export function inviteEmployee(body: {
   employmentType?: string;
   hireDate?: string;
 }) {
-  return apiFetch<{ employeeId: string; userId: string }>("/employees", {
+  return apiFetch<{ employeeId: string; userId: string; jobHistory?: JobHistoryOutcome }>("/employees", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -203,6 +206,8 @@ export function updateEmployee(
     role?: string;
     status?: string;
     deptId?: string | null;
+    /** 單位有變時自動記的「調部門」經歷生效日；省略＝今天。 */
+    deptEffectiveDate?: string;
     empNo?: string | null;
     employmentType?: string;
     hireDate?: string | null;
@@ -215,7 +220,7 @@ export function updateEmployee(
     companyId?: string | null;
   },
 ) {
-  return apiFetch<{ id: string }>(`/employees/${id}`, {
+  return apiFetch<{ id: string; jobHistory?: JobHistoryOutcome }>(`/employees/${id}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });

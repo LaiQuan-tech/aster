@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -32,6 +33,8 @@ import {
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employeeStatusNote, pickableEmployees } from "@/lib/employee-status";
+import { employeeDetailHref } from "@/lib/employee-edit";
+import { convertedEmployee, draftFromOffer, offerToEmployeeHref } from "@/lib/offer-to-employee";
 import { hasValue, joinPresent } from "@/lib/visible-columns";
 const REQ_STATUS_LABEL: Record<JobRequisition["status"], string> = {
   draft: "草稿",
@@ -324,6 +327,20 @@ export default function RecruitmentPage() {
     if (status === "accepted") await updateCandidate(offer.candidate_id, { status: "hired" });
     if (status === "declined") await updateCandidate(offer.candidate_id, { status: "rejected" });
     await load();
+  }
+
+  /** 已接受的錄用單：還沒建員工 →「轉為員工」（到員工頁預填，人資確認才建立）；已建立 → 連到那位員工。 */
+  function convertLink(offer: Offer) {
+    const candidate = cands.find((item) => item.id === offer.candidate_id);
+    if (!candidate) return null;
+    const existing = convertedEmployee(draftFromOffer(offer, candidate, null), employees);
+    return existing ? (
+      <Link href={employeeDetailHref(existing.id)} className="text-sm text-gray-500 hover:underline">已是員工</Link>
+    ) : (
+      <Link href={offerToEmployeeHref(offer.id)} className="text-sm font-medium hover:underline" style={{ color: "var(--brand)" }}>
+        轉為員工
+      </Link>
+    );
   }
 
   return (
@@ -648,9 +665,12 @@ export default function RecruitmentPage() {
                   <p className="font-medium text-gray-800">{candidateLabel(offer.candidate_id)} <span className="text-xs text-gray-500">核薪 {offer.salary ?? "—"}</span></p>
                   <p className="text-xs text-gray-500">到職 {offer.start_date ?? "未定"}{hasValue(offer.note) ? `｜${offer.note}` : ""}</p>
                 </div>
-                <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={offer.status} onChange={(event) => void setOfferStatus(offer, event.target.value as Offer["status"])}>
-                  {OFFER_STATUSES.map((status) => <option key={status} value={status}>{OFFER_LABEL[status]}</option>)}
-                </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  {offer.status === "accepted" && convertLink(offer)}
+                  <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={offer.status} onChange={(event) => void setOfferStatus(offer, event.target.value as Offer["status"])}>
+                    {OFFER_STATUSES.map((status) => <option key={status} value={status}>{OFFER_LABEL[status]}</option>)}
+                  </select>
+                </div>
               </li>
             ))}
           </ul>
