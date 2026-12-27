@@ -112,7 +112,7 @@ export function ItemsTable({ items, label = "", canSeeProfit = true }: { items: 
   const slotHeaders = ["經理", "組員1", "組員2", "組員3", "組員4", "支援"];
   return (
     <div className={sheet.frame}>
-      <table className="min-w-max border-collapse whitespace-nowrap text-[13px] leading-[1.4] text-gray-900">
+      <table className="w-max min-w-full border-collapse whitespace-nowrap text-[13px] leading-[1.4] text-gray-900">
         <thead>
           <tr className="bg-gray-50 text-center text-xs font-medium text-gray-600">
             <th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>序號</th><th className="border border-gray-200 px-2.5 py-2" rowSpan={2}>{label || "期別"}</th>
@@ -201,7 +201,7 @@ export function GrossProfitTable({ items }: { items: BonusRunPreview["items"] })
   return (
     <div>
       <div className={sheet.frame}>
-      <table className="min-w-max border-collapse whitespace-nowrap text-[13px] leading-[1.4] text-gray-900">
+      <table className="w-max min-w-full border-collapse whitespace-nowrap text-[13px] leading-[1.4] text-gray-900">
         <thead>
           <tr className="bg-gray-50 text-center text-xs font-medium text-gray-600">
             <th className={th}>專案</th>
