@@ -19,12 +19,20 @@ import {
   type TenantFeatures,
 } from "@/lib/admin-api";
 import { invalidateBranding } from "@/lib/ess-state";
+import { listCompanies } from "@/lib/projects-ext-api";
 
 /** 出勤統計表抬頭／備註欄位（tenants.branding jsonb，2026-12-11；API lib/letterhead.ts 讀）。 */
 /** 統編只收 0 碼（留空）或 8 碼（2026-12-11 驗收）。 */
 function taxIdInvalid(v: string | undefined): boolean {
   const t = (v ?? "").trim();
   return t.length > 0 && !/^\d{8}$/.test(t);
+}
+
+/** 報表目前用哪個統編：這裡有填用這裡的，沒填用預設公司主檔的（同 API lib/letterhead.ts）。 */
+function taxIdSourceText(taxId: string | undefined, company: { name: string; taxId: string } | null): string | null {
+  if ((taxId ?? "").trim()) return "報表使用這裡填的統編；清空就改用預設公司的統編。";
+  if (!company) return null;
+  return company.taxId ? `留空：報表目前使用預設公司「${company.name}」的統編 ${company.taxId}。` : "預設公司也沒有填統編，報表的統編會是空白。";
 }
 
 type Branding = BaseBranding & { address?: string; phone?: string; fax?: string; taxId?: string };
@@ -53,10 +61,18 @@ export default function CompanySpacePage() {
   const [links, setLinks] = useState<InternalLink[]>([]);
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
+  /** 預設公司主檔的統編：這裡沒填時報表用它。null＝還沒載到或載入失敗，不顯示說明。 */
+  const [defaultCompany, setDefaultCompany] = useState<{ name: string; taxId: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    listCompanies()
+      .then((r) => {
+        const company = r.companies.find((c) => c.isDefault);
+        setDefaultCompany({ name: company?.name ?? "", taxId: company?.taxId?.trim() ?? "" });
+      })
+      .catch(() => {});
     getBranding()
       .then((res) => {
         setBranding({ ...DEFAULT_BRANDING, ...(res.branding ?? {}) });
@@ -190,6 +206,7 @@ export default function CompanySpacePage() {
               value={branding.taxId ?? ""}
               onChange={(event) => setBranding({ ...branding, taxId: event.target.value.replace(/\D/g, "") })}
             />
+            <p className="mt-1 text-xs text-gray-500" data-testid="letterhead-tax-id">{taxIdSourceText(branding.taxId, defaultCompany)}</p>
             {taxIdInvalid(branding.taxId) && <p className="mt-1 text-xs text-red-600">統編要 8 位數字（或留空）</p>}
           </div>
         </div>

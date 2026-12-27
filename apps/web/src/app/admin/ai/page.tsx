@@ -9,6 +9,7 @@ import {
   type Department,
 } from "@/lib/admin-api";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { monthOfRange, monthRange } from "@/lib/month-range";
 import { TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 
 // 「今天」與「本月」都用台北日界（UTC 切片在每天 00:00–07:59 會差一天，1 日早上起訖會倒過來）。
@@ -21,6 +22,14 @@ export default function AdminAiPage() {
   const [to, setTo] = useState(today);
   const [period, setPeriod] = useState(month);
   const [deptId, setDeptId] = useState("");
+  /** 選一個月份：起迄與薪資年月一起帶入，之後仍可各自調整。 */
+  function pickMonth(value: string) {
+    const range = monthRange(value, today);
+    if (!range) return;
+    setFrom(range.from);
+    setTo(range.to);
+    setPeriod(value);
+  }
   const [departments, setDepartments] = useState<Department[]>([]);
   const [question, setQuestion] = useState("這個月有哪些出勤風險需要 HR 優先處理？");
   const [summary, setSummary] = useState("");
@@ -68,7 +77,11 @@ export default function AdminAiPage() {
       {error && <ErrorText>{error}</ErrorText>}
 
       <Card>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
+          <div>
+            <label className={labelCls} htmlFor="pick-month">月份（一次帶入右邊三格）</label>
+            <input id="pick-month" className={inputCls} type="month" value={monthOfRange(from, to, period, today)} onChange={(event) => pickMonth(event.target.value)} />
+          </div>
           <div>
             <label className={labelCls}>資料區間（起）</label>
             <input className={inputCls} type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
@@ -82,7 +95,7 @@ export default function AdminAiPage() {
             <input className={inputCls} type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
           </div>
           <div>
-            <label className={labelCls}>月報單位</label>
+            <label className={labelCls}>單位（只影響月報）</label>
             <select className={inputCls} value={deptId} onChange={(event) => setDeptId(event.target.value)}>
               <option value="">全部單位</option>
               {departments.map((department) => (
@@ -112,7 +125,7 @@ export default function AdminAiPage() {
         <Card>
           <div>
             <h2 className="text-base font-semibold text-gray-900">AI 資料問答</h2>
-            <p className="mt-1 text-sm text-gray-500">可詢問：遲到風險、加班偏高、請假趨勢、薪資總額、人力分布。</p>
+            <p className="mt-1 text-sm text-gray-500">可詢問：遲到風險、加班偏高、請假趨勢、薪資總額、人力分布。一律看全公司，不受上方單位影響。</p>
           </div>
           <textarea
             className={`${inputCls} mt-4 min-h-28`}

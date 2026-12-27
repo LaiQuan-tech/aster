@@ -28,6 +28,7 @@ import {
   listVendors, createVendor, updateVendor, deleteVendor, getVendorCardUrl, scanVendorCard,
   type Vendor, type VendorInput, type VendorRosterKind,
 } from "@/lib/company-api";
+import { existingValues } from "@/lib/roster-suggestions";
 import { VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS, vendorRosterKind } from "@/lib/roster-columns";
 import {
   NEW_ROSTER_ID, emptyVendorForm, rosterDetailHref, rosterFormDirty, vendorFormFrom, vendorFormToInput,
@@ -60,6 +61,16 @@ export default function VendorDetailPage() {
   const canSeeBank = canEdit;
 
   const [vendor, setVendor] = useState<Vendor | null>(null);
+  /** 名冊既有的類別、細目、付款方式：可直接選，也可以自己填。 */
+  const [roster, setRoster] = useState<Vendor[]>([]);
+  const suggestions = useMemo(
+    () => ({
+      category: existingValues(roster, (v) => v.category),
+      subCategory: existingValues(roster, (v) => v.subCategory),
+      paymentTerms: existingValues(roster, (v) => v.paymentTerms),
+    }),
+    [roster],
+  );
   const [baseline, setBaseline] = useState<VendorForm>(emptyVendorForm());
   const [form, setForm] = useState<VendorForm>(emptyVendorForm());
   const [loading, setLoading] = useState(!isNew);
@@ -81,10 +92,13 @@ export default function VendorDetailPage() {
     const f = emptyVendorForm(kindFromLocation());
     setBaseline(f);
     setForm(f);
+    // 建議清單載不到不影響新增，照樣可以自己填。
+    listVendors().then((r) => setRoster(r.vendors)).catch(() => {});
   }, [isNew]);
 
   const fetchVendor = useCallback(async () => {
     const r = await listVendors(undefined, { bankVerified: true });
+    setRoster(r.vendors);
     const found = r.vendors.find((v) => v.id === id) ?? null;
     setVendor(found);
     setNotFound(!found);
@@ -275,7 +289,7 @@ export default function VendorDetailPage() {
     }
   }
 
-  const F = (k: VendorTextKey, label: string, opts: { ph?: string; maxLength?: number; multiline?: boolean; wide?: boolean } = {}) => (
+  const F = (k: VendorTextKey, label: string, opts: { ph?: string; maxLength?: number; multiline?: boolean; wide?: boolean; options?: string[] } = {}) => (
     <div className={opts.wide ? "sm:col-span-2" : undefined}>
       <label className={labelCls} htmlFor={`vendor-${k}`}>{label}</label>
       {opts.multiline ? (
@@ -288,7 +302,10 @@ export default function VendorDetailPage() {
           maxLength={opts.maxLength}
         />
       ) : (
-        <input id={`vendor-${k}`} className={inputCls} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} placeholder={opts.ph} maxLength={opts.maxLength} />
+        <input id={`vendor-${k}`} className={inputCls} list={opts.options ? `vendor-${k}-options` : undefined} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} placeholder={opts.ph} maxLength={opts.maxLength} />
+      )}
+      {opts.options && (
+        <datalist id={`vendor-${k}-options`}>{opts.options.map((v) => <option key={v} value={v} />)}</datalist>
       )}
     </div>
   );
@@ -394,24 +411,26 @@ export default function VendorDetailPage() {
             </div>
             {F("shortName", "簡稱", { ph: "選填，最長 40 字", maxLength: 40 })}
             {F("seq", "序", { ph: "整數" })}
-            {F("category", "類別", { ph: "例：廠商、空調、電力", maxLength: 60 })}
-            {F("subCategory", "細目", { ph: "例：電線電纜、消防", maxLength: 60 })}
+            {F("category", "類別", { ph: "可選既有的，也可自己填", maxLength: 60, options: suggestions.category })}
+            {F("subCategory", "細目", { ph: "可選既有的，也可自己填", maxLength: 60, options: suggestions.subCategory })}
             {F("code", "編號", { maxLength: 40 })}
             {F("name", "公司名稱 *", { maxLength: 120, wide: true })}
             {F("phone", "TEL", { multiline: true, maxLength: 200 })}
             {F("fax", "FAX", { multiline: true, maxLength: 200 })}
-            {F("contactName", "承辦窗口", { multiline: true, maxLength: 300 })}
+            <div className="space-y-2">
+              {F("contactName", "承辦窗口", { multiline: true, maxLength: 300 })}
+              {F("title", "承辦窗口職稱", { ph: "列表會顯示在姓名後面", maxLength: 60 })}
+            </div>
             {F("mobile", "Mobil", { multiline: true, maxLength: 200 })}
             {F("email", "E-mail", { multiline: true, maxLength: 500 })}
             {F("address", "公司地址", { maxLength: 300 })}
             {F("taxId", "統編", { ph: "8 碼" })}
-            {F("paymentTerms", "付款方式", { ph: "例：現金、月結", maxLength: 100 })}
+            {F("paymentTerms", "付款方式", { ph: "例：現金、月結", maxLength: 100, options: suggestions.paymentTerms })}
             {F("website", "網址", { maxLength: 200 })}
             {F("note", "備註", { multiline: true, maxLength: 2000, wide: true })}
           </RosterSection>
 
           <RosterSection title="其他" hint="Excel 沒有的欄位。" disabled={locked}>
-            {F("title", "職稱", { maxLength: 60 })}
             {canSeeBank && (
               <>
                 {F("bankName", "銀行", { ph: "例：兆豐銀行" })}
