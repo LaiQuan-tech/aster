@@ -77,7 +77,7 @@ export interface PayslipTotals {
   sent: number;
 }
 
-/** 合計卡（應發／應扣／實發／雇主勞退／人事成本／草稿與張數）。 */
+/** 合計卡（應發／應扣／實發／雇主勞退／人事成本）＋草稿／已定案張數（按鈕用）。 */
 export function payslipTotalsOf(payslips: readonly PayslipRow[]): PayslipTotals {
   const t: PayslipTotals = { gross: 0, deductions: 0, expenses: 0, net: 0, employerPension: 0, laborCost: 0, draft: 0, finalized: 0, sent: 0 };
   for (const p of payslips) {

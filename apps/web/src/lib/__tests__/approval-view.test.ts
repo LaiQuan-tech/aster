@@ -25,7 +25,6 @@ import {
   requestAmountLines,
   requestAmountsOf,
   rowsForView,
-  statsOf,
   statusParamFor,
   vehicleBookingPeriod,
   vehicleBookingSummary,
@@ -389,15 +388,6 @@ describe("applyClientFilters（單位＋關鍵字，client 端）", () => {
     expect(applyClientFilters(ALL_ROWS, { deptId: "d-eng", keyword: "重複申請" }, LOOKUP)).toEqual([REJECTED]);
     expect(applyClientFilters(ALL_ROWS, { deptId: "d-mgmt", keyword: "重複申請" }, LOOKUP)).toEqual([]);
     expect(applyClientFilters(ALL_ROWS, {}, LOOKUP)).toEqual(ALL_ROWS);
-  });
-});
-
-/* --------------------------------------------------------------- stats --- */
-
-describe("statsOf", () => {
-  it("總數／簽核中／已核准／已駁回（cancelled 只計入總數）", () => {
-    expect(statsOf(ALL_ROWS)).toEqual({ total: 8, pending: 5, approved: 1, rejected: 1 });
-    expect(statsOf([])).toEqual({ total: 0, pending: 0, approved: 0, rejected: 0 });
   });
 });
 

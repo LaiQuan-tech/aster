@@ -169,11 +169,7 @@ export function ExpensesSection({
       {/* 兩種性質分開呈現 —— 這不是排版偏好，是稅務歸屬不同。 */}
       <Card>
         <h2 className="mb-4 text-sm font-medium text-gray-500">本期合計</h2>
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-lg border border-gray-200 p-4">
-            <div className="text-xs text-gray-500">待核銷筆數</div>
-            <div className="mt-1 text-2xl font-semibold">{review?.claimCount ?? 0}</div>
-          </div>
+        <div className="grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-gray-200 p-4">
             <div className="text-xs text-gray-500">實報實銷</div>
             <div className="mt-1 text-2xl font-semibold">
@@ -197,12 +193,9 @@ export function ExpensesSection({
       </Card>
 
       <Card>
-        <h2 className="mb-1 text-sm font-medium text-gray-500">
+        <h2 className="mb-4 text-sm font-medium text-gray-500">
           待確認項目{issueCount > 0 ? `（${issueCount}）` : ""}
         </h2>
-        <p className="mb-4 text-xs text-gray-500">
-          客戶要的是「不需逐筆事前審核」。這份清單就是讓那一次月結審核有意義的東西。
-        </p>
 
         {!review || issueCount === 0 ? (
           <Empty>本期沒有待確認項目。</Empty>

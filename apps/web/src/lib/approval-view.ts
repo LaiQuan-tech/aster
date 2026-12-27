@@ -374,26 +374,6 @@ export function applyClientFilters(
   });
 }
 
-/* ----------------------------------------------------------- stats ----- */
-
-export interface ApprovalStats {
-  total: number;
-  pending: number;
-  approved: number;
-  rejected: number;
-}
-
-/** 「全部」view 的四個統計方塊（總數／簽核中／已核准／已駁回；原 form-records 規則）。 */
-export function statsOf(rows: readonly LeaveRequest[]): ApprovalStats {
-  const stats: ApprovalStats = { total: rows.length, pending: 0, approved: 0, rejected: 0 };
-  for (const row of rows) {
-    if (row.status === "pending") stats.pending += 1;
-    else if (row.status === "approved") stats.approved += 1;
-    else if (row.status === "rejected") stats.rejected += 1;
-  }
-  return stats;
-}
-
 /* ------------------------------------------------------------- CSV ----- */
 
 export const CSV_HEADER: readonly string[] = [

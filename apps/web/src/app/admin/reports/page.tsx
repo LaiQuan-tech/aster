@@ -147,15 +147,6 @@ export default function ReportsPage() {
     };
   }, [attendance]);
 
-  const leaveTotals = useMemo(() => {
-    const rows = leave?.rows ?? [];
-    return {
-      forms: rows.reduce((sum, row) => sum + row.count, 0),
-      hours: rows.reduce((sum, row) => sum + row.hours, 0),
-      details: leave?.details.length ?? 0,
-    };
-  }, [leave]);
-
   const payrollTotals = useMemo(() => {
     const rows = payroll?.rows ?? [];
     return {
@@ -221,10 +212,7 @@ export default function ReportsPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-medium text-gray-800">出勤報表</h2>
-              <p className="mt-1 text-sm text-gray-500">工作、出勤、遲到、加班與夜間分鐘彙總。</p>
-            </div>
+            <h2 className="font-medium text-gray-800">出勤報表</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download(attendanceCsvPath(), `出勤報表_${from}_${to}.csv`, "attendance")} disabled={downloading === "attendance"}>
               {downloading === "attendance" ? "下載中…" : "CSV"}
             </button>
@@ -264,18 +252,10 @@ export default function ReportsPage() {
 
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-medium text-gray-800">請假 / 表單報表</h2>
-              <p className="mt-1 text-sm text-gray-500">依維護類型與狀態彙總，並預覽明細。</p>
-            </div>
+            <h2 className="font-medium text-gray-800">請假 / 表單報表</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download(`/reports/leave?from=${from}&to=${to}&format=csv`, `表單報表_${from}_${to}.csv`, "leave")} disabled={downloading === "leave"}>
               {downloading === "leave" ? "下載中…" : "CSV"}
             </button>
-          </div>
-          <div className="mb-4 grid grid-cols-3 gap-3">
-            <StatCard label="表單件數" value={`${leaveTotals.forms}`} />
-            <StatCard label="總時數" value={`${leaveTotals.hours}`} />
-            <StatCard label="明細筆數" value={`${leaveTotals.details}`} />
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -304,10 +284,7 @@ export default function ReportsPage() {
 
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-medium text-gray-800">薪資報表</h2>
-              <p className="mt-1 text-sm text-gray-500">薪資年月的本俸、加給與應發合計。</p>
-            </div>
+            <h2 className="font-medium text-gray-800">薪資報表</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download(`/reports/payroll?period=${period}&format=csv`, `薪資報表_${period}.csv`, "payroll")} disabled={downloading === "payroll"}>
               {downloading === "payroll" ? "下載中…" : "CSV"}
             </button>
@@ -343,21 +320,16 @@ export default function ReportsPage() {
 
         <Card>
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="font-medium text-gray-800">人力快照</h2>
-              <p className="mt-1 text-sm text-gray-500">員工總數、狀態、角色與單位分布。</p>
-            </div>
+            <h2 className="font-medium text-gray-800">人力快照</h2>
             <button className="text-sm font-medium text-[var(--brand)]" onClick={() => void download("/reports/headcount?format=csv", "人力快照.csv", "headcount")} disabled={downloading === "headcount"}>
               {downloading === "headcount" ? "下載中…" : "CSV"}
             </button>
           </div>
           {headcount ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-3">
-                <StatCard label="總人數" value={`${headcount.total}`} />
-                <StatCard label="狀態數" value={`${Object.keys(headcount.byStatus).length}`} />
-                <StatCard label="角色數" value={`${Object.keys(headcount.byRole).length}`} />
-              </div>
+              <p className="text-sm text-gray-600">
+                總人數 <span className="text-xl font-semibold text-slate-900">{headcount.total}</span>
+              </p>
               <div className="grid grid-cols-1 gap-3 text-sm text-gray-600 sm:grid-cols-3">
                 <div><span className="font-medium text-gray-800">狀態</span><br />{Object.entries(headcount.byStatus).map(([key, value]) => `${key} ${value}`).join(" / ") || "無"}</div>
                 <div><span className="font-medium text-gray-800">角色</span><br />{Object.entries(headcount.byRole).map(([key, value]) => `${key} ${value}`).join(" / ") || "無"}</div>
