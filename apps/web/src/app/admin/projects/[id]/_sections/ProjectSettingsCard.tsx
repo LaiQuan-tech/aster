@@ -3,7 +3,6 @@
 import { Card, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import type { Department, Employee } from "@/lib/admin-api";
 import type { ProjectDetail, UpdateProjectExtBody } from "@/lib/projects-ext-api";
-import { deptForLead } from "@/lib/project-form-links";
 import { parentProjectPatch } from "../../_components/project-application-form";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
@@ -83,10 +82,8 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
             disabled={!canEdit}
             title={lockedTitle}
             onChange={(id) => {
-              const deptOf = (empId: string | null) => emps.find((e) => e.id === empId)?.dept_id;
-              const current = project.deptId ?? "";
-              const deptId = deptForLead(current, deptOf(project.leadEmpId), deptOf(id));
-              void saveProjectField({ leadEmpId: id || null, ...(deptId !== current ? { deptId } : {}) });
+              const deptId = project.deptId ? null : emps.find((e) => e.id === id)?.dept_id;
+              void saveProjectField({ leadEmpId: id || null, ...(deptId ? { deptId } : {}) });
             }}
             emptyLabel="不指定"
           />

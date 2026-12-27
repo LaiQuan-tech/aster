@@ -80,9 +80,9 @@ export function withAllocations<S extends AmountFields>(s: S, allocations: S["al
   return manual || allocations.length === 0 ? next : { ...next, ...allocationTotals(allocations) };
 }
 
-/** 填發票號碼：從空白變成有號碼時自動勾「已取得發票」；之後人取消勾選就照人的，清掉號碼也不自動取消。 */
-export function withInvoiceNo<S extends { invoiceNo: string; hasInvoice: boolean }>(s: S, invoiceNo: string): S {
-  return { ...s, invoiceNo, hasInvoice: s.hasInvoice || (!s.invoiceNo.trim() && !!invoiceNo.trim()) };
+/** 填發票號碼：從空白變成有號碼時自動勾「已取得發票」；`unticked`＝人取消過 → 不再自動勾（清空重打也一樣）。清掉號碼不自動取消。 */
+export function withInvoiceNo<S extends { invoiceNo: string; hasInvoice: boolean }>(s: S, invoiceNo: string, unticked = false): S {
+  return { ...s, invoiceNo, hasInvoice: s.hasInvoice || (!unticked && !s.invoiceNo.trim() && !!invoiceNo.trim()) };
 }
 
 /* -------------------------------------------- 只登記在專案頁的已付期款 --- */

@@ -12,7 +12,7 @@ vi.mock("@/lib/projects-api", async (o) => ({ ...(await o<object>()), createCont
 vi.mock("@/lib/option-lists-api", async (o) => ({ ...(await o<object>()), useOptionList: () => ({ items: [], loading: false, error: null, reload() {} }) }))
 // 員工挑選器用到 setCustomValidity／portal，極小 DOM 沒有；換成一顆直接選 e1 的按鈕。
 vi.mock("@/components/EmployeeCombobox", () => ({
-  EmployeeCombobox: ({ onChange }: { onChange: (id: string) => void }) => <button data-pick-lead="" onClick={() => onChange("e1")}>選負責人</button>,
+  EmployeeCombobox: ({ onChange }: { onChange: (id: string) => void }) => <button data-pick-lead="" onClick={() => onChange((globalThis as { pickLead?: string }).pickLead ?? "e1")}>選負責人</button>,
 }))
 
 installMiniDom()
@@ -94,19 +94,21 @@ it("新增文件：打開就帶名稱、對方；換類型跟著換；每種類�
   await m.unmount()
 })
 
-const employees = [{ id: "e1", name: "測試員工", emp_no: null, dept_id: "d1" }] as never[]
+const employees = [{ id: "e1", name: "測試員工", emp_no: null, dept_id: "d1" }, { id: "e2", name: "測試員工二", emp_no: null, dept_id: "d2" }] as never[]
 const departments = [{ id: "d1", name: "測試部" }, { id: "d2", name: "另一部" }] as never[]
 
 it("專案設定：選負責人時部門空白才一起帶", async () => {
   const save = vi.fn(async () => {})
-  const pickLead = async (deptId: string | null) => {
-    const m = await mount(<ProjectSettingsCard project={{ ...project, deptId } as ProjectDetail} depts={departments} emps={employees} parentChoices={[]} canEdit saveProjectField={save} error={null} />)
+  const pickLead = async (deptId: string | null, leadEmpId: string | null = null) => {
+    const m = await mount(<ProjectSettingsCard project={{ ...project, deptId, leadEmpId } as ProjectDetail} depts={departments} emps={employees} parentChoices={[]} canEdit saveProjectField={save} error={null} />)
     await act(async () => void propsOf(m.all((n) => "data-pick-lead" in n.attrs)[0]!).onClick({}))
     await m.unmount()
   }
   await pickLead(null)
   expect(save).toHaveBeenLastCalledWith({ leadEmpId: "e1", deptId: "d1" })
   await pickLead("d2")
+  expect(save).toHaveBeenLastCalledWith({ leadEmpId: "e1" })
+  await pickLead("d2", "e2") // 仍是前一位負責人的部門也不動
   expect(save).toHaveBeenLastCalledWith({ leadEmpId: "e1" })
 })
 
@@ -122,6 +124,24 @@ it("新增專案：進階預設收起；改開案日歸屬年度跟著換；選�
   expect(m.all((n) => n.nodeName === "INPUT").map(propsOf).filter((p) => String(p.max) === "2100").map((p) => p.value)).toEqual(["2031"])
   await act(async () => void propsOf(m.all((n) => "data-pick-lead" in n.attrs)[0]!).onClick({}))
   expect(m.all((n) => n.nodeName === "SELECT").some((n) => propsOf(n).value as unknown === "d1")).toBe(true)
+  // 清空再填：年度與部門仍跟著換；人改過的不動。
+  const year = () => m.all((n) => n.nodeName === "INPUT").find((n) => String(propsOf(n).max) === "2100")!
+  await change(input(m, (l) => l === "開案日期"), "")
+  await change(input(m, (l) => l === "開案日期"), "2032-01-05")
+  expect(propsOf(year()).value).toBe("2032")
+  await change(year(), "2030")
+  await change(input(m, (l) => l === "開案日期"), "")
+  await change(input(m, (l) => l === "開案日期"), "2033-01-05")
+  expect(propsOf(year()).value).toBe("2030")
+  const pick = async (id: string) => {
+    ;(globalThis as { pickLead?: string }).pickLead = id
+    await act(async () => void propsOf(m.all((n) => "data-pick-lead" in n.attrs)[0]!).onClick({}))
+    delete (globalThis as { pickLead?: string }).pickLead
+  }
+  const deptIs = (id: string) => m.all((n) => n.nodeName === "SELECT").some((n) => (propsOf(n).value as unknown) === id)
+  await pick("")
+  await pick("e2")
+  expect(deptIs("d2")).toBe(true)
   const code = m.all((n) => n.attrs.placeholder === "留空由系統自動產生")[0]!
   await change(code, "T-1")
   expect(advanced.hasAttribute("open")).toBe(true)

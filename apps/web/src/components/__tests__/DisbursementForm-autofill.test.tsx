@@ -71,4 +71,63 @@ describe("DisbursementForm", () => {
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({ payingCompanyId: "c1", amount: 900, withheldAmount: 100 });
     await m.unmount();
   });
+
+  it("取消勾選過已取得發票：清空號碼重打也不再自動勾（載入時就沒勾的也一樣）", async () => {
+    const { m, onSubmit } = await open({ ...saved, invoiceNo: null });
+    await change(m, "發票號碼", "ZZ1");
+    const box = m.all((n) => n.nodeName === "INPUT").find((n) => (propsOf(n).type as unknown) === "checkbox")!;
+    await act(async () => void propsOf(box).onChange({ target: { checked: false } }));
+    await change(m, "發票號碼", "");
+    await change(m, "發票號碼", "ZZ2");
+    await click(m, "送出測試");
+    expect(onSubmit.mock.calls[0]![0]).toMatchObject({ hasInvoice: false, invoiceNo: "ZZ2" });
+    await m.unmount();
+    const again = await open(saved);
+    await change(again.m, "發票號碼", "");
+    await change(again.m, "發票號碼", "ZZ3");
+    await click(again.m, "送出測試");
+    expect(again.onSubmit.mock.calls[0]![0]).toMatchObject({ hasInvoice: false, invoiceNo: "ZZ3" });
+    await again.m.unmount();
+  });
+
+  const row = (id: string) => ({ key: id, projectId: "p1", subcontractId: "s1", subcontractPaymentId: id, vendorId: null, amount: "1000", withheldAmount: "100", note: "", fromPayable: true });
+  const draft = { payeeKind: "other", payeeName: "測試工作室", method: "transfer", amount: 900, withheldAmount: 100 };
+  const value = (m: Mounted, label: string) => propsOf(byLabel(m, label)).value as unknown;
+  const removeFirst = (m: Mounted) => act(async () => void propsOf(m.all((n) => n.nodeName === "BUTTON" && n.textContent === "移除")[0]!).onClick({}));
+  const selectWith = (m: Mounted, option: string) => m.all((n) => n.nodeName === "SELECT" && n.textContent.includes(option))[0]!;
+  const addPayable = async (m: Mounted, id: string) => {
+    await act(async () => void propsOf(selectWith(m, "選擇專案…")).onChange({ target: { value: "p1" } }));
+    await act(async () => void propsOf(selectWith(m, "選擇期款…")).onChange({ target: { value: id } }));
+    await click(m, "＋ 加入這筆期款");
+  };
+
+  it("移除期款：付款公司重算，沒有期款回預設公司、提示消失", async () => {
+    const { m } = await open({ ...draft, payingCompanyId: "", allocations: [row("pay-1"), row("pay-2")] }, [payable("pay-1", "c1"), payable("pay-2", "c2")]);
+    expect(m.text()).toContain("分屬不同公司");
+    await removeFirst(m);
+    expect(value(m, "付款公司")).toBe("c2");
+    expect(m.text()).toContain("依專案承接公司帶入");
+    await removeFirst(m);
+    expect(value(m, "付款公司")).toBe("c1");
+    expect(m.text()).not.toContain("依專案承接公司帶入");
+    await m.unmount();
+  });
+
+  it("加入抬頭不同的期款：收據抬頭留空、移除後恢復；人選過的不動", async () => {
+    const list = [payable("pay-1", "c2", { receiptIssuerCompanyId: "c1" }), payable("pay-2", "c2", { receiptIssuerCompanyId: "c2" })];
+    const initial = { ...draft, payingCompanyId: "c2", receiptIssuerCompanyId: "c1", allocations: [row("pay-1")] };
+    const { m } = await open(initial, list);
+    await addPayable(m, "pay-2");
+    expect(value(m, "收據抬頭")).toBe("");
+    await removeFirst(m);
+    expect(value(m, "收據抬頭")).toBe("c2");
+    await m.unmount();
+    const manual = await open(initial, list);
+    await change(manual.m, "收據抬頭", "c1");
+    await change(manual.m, "付款公司", "c1");
+    await addPayable(manual.m, "pay-2");
+    await removeFirst(manual.m);
+    expect([value(manual.m, "收據抬頭"), value(manual.m, "付款公司")]).toEqual(["c1", "c1"]);
+    await manual.m.unmount();
+  });
 });

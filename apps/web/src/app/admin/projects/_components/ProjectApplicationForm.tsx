@@ -124,6 +124,20 @@ export function ProjectApplicationForm({
     if (roleShareTouched.current) return;
     setDraft((current) => ({ ...current, sharePctByRole: roleSharePctDraftOf(roleShareDefaults) }));
   }, [roleShareDefaults]);
+  /** 最後一次有值的開案日與負責人部門：中途清空再填，仍認得出目前的值是自動帶的。 */
+  const lastOpenedOn = useRef("");
+  const lastLeadDeptId = useRef("");
+  function changeOpenedOn(openedOn: string) {
+    lastOpenedOn.current = draft.openedOn || lastOpenedOn.current;
+    const previous = lastOpenedOn.current;
+    setDraft((d) => ({ ...d, openedOn, fiscalYear: fiscalYearForOpenedOn(d.fiscalYear, previous, openedOn) }));
+  }
+  function changeLead(leadEmpId: string) {
+    const deptOf = (empId: string) => employees.find((e) => e.id === empId)?.dept_id;
+    lastLeadDeptId.current = deptOf(draft.leadEmpId) || lastLeadDeptId.current;
+    const previous = lastLeadDeptId.current;
+    setDraft((d) => ({ ...d, leadEmpId, deptId: deptForLead(d.deptId, previous, deptOf(leadEmpId)) }));
+  }
   const showRoleShare = canSeeBonus ?? canBonus;
   /** 「進階」：使用者自己開合；裡面有值時一定展開。 */
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -193,7 +207,7 @@ export function ProjectApplicationForm({
           <h2 className={sheet.title}>專案申請單</h2>
           <div className="grid grid-cols-[auto_12rem] items-center gap-2 text-sm">
             <span>開案日期</span>
-            <input className={inputCls} type="date" value={draft.openedOn} aria-label="開案日期" onChange={(event) => { const openedOn = event.target.value; setDraft((d) => ({ ...d, openedOn, fiscalYear: fiscalYearForOpenedOn(d.fiscalYear, d.openedOn, openedOn) })); }} />
+            <input className={inputCls} type="date" value={draft.openedOn} aria-label="開案日期" onChange={(event) => changeOpenedOn(event.target.value)} />
           </div>
         </div>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr]">
@@ -342,7 +356,7 @@ export function ProjectApplicationForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className={labelCls}>歸屬年度</label><input className={inputCls} type="number" min="1" max="2100" value={draft.fiscalYear} onChange={(event) => patch("fiscalYear", event.target.value)} placeholder={FISCAL_YEAR_HINT} /></div>
           <div><label className={labelCls}>案件類型</label><select className={inputCls} value={draft.kind} onChange={(event) => patch("kind", event.target.value as ProjectApplicationDraft["kind"])}>{PROJECT_KIND_ORDER.map((kind) => <option key={kind} value={kind}>{PROJECT_KIND_LABELS[kind]}</option>)}</select></div>
-          <div><label className={labelCls}>專案負責人</label><EmployeeCombobox options={employees.map((employee) => ({ id: employee.id, label: `${employee.name}${employee.emp_no ? `（${employee.emp_no}）` : ""}`, searchText: `${employee.emp_no ?? ""} ${employee.name}` }))} value={draft.leadEmpId} onChange={(id) => { const deptOf = (empId: string) => employees.find((e) => e.id === empId)?.dept_id; setDraft((d) => ({ ...d, leadEmpId: id, deptId: deptForLead(d.deptId, deptOf(d.leadEmpId), deptOf(id)) })); }} emptyLabel="不指定" ariaLabel="專案負責人" /></div>
+          <div><label className={labelCls}>專案負責人</label><EmployeeCombobox options={employees.map((employee) => ({ id: employee.id, label: `${employee.name}${employee.emp_no ? `（${employee.emp_no}）` : ""}`, searchText: `${employee.emp_no ?? ""} ${employee.name}` }))} value={draft.leadEmpId} onChange={changeLead} emptyLabel="不指定" ariaLabel="專案負責人" /></div>
           <div><label className={labelCls}>所屬部門</label><select className={inputCls} value={draft.deptId} onChange={(event) => patch("deptId", event.target.value)}><option value="">不指定</option>{departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></div>
           <div className="sm:col-span-2"><label className={labelCls}>說明</label><textarea className={inputCls} rows={3} value={draft.description} onChange={(event) => patch("description", event.target.value)} /></div>
         </div>

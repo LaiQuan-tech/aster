@@ -11,7 +11,7 @@ import {
 } from "@/lib/vendor-bank-accounts";
 import { companyOptions } from "@/lib/company-options";
 import {
-  PAYING_COMPANY_SOURCE_TEXT, allocationTotals, amountsFollowAllocations, suggestPayingCompany, withAllocations, withInvoiceNo,
+  PAYING_COMPANY_SOURCE_TEXT, allocationTotals, amountsFollowAllocations, suggestPayingCompany, suggestReceiptIssuer, withAllocations, withInvoiceNo,
 } from "@/lib/disbursement-autofill";
 import type { Company } from "@/lib/projects-ext-api";
 import {
@@ -266,6 +266,10 @@ export default function DisbursementForm({
   const [amountsManual, setAmountsManual] = useState(() => !amountsFollowAllocations(state));
   /** 付款公司被人選過，或是編輯既有單 → 加期款時不再自動換。 */
   const [companyManual, setCompanyManual] = useState(!!initial?.id);
+  /** 收據抬頭同付款公司：人選過或編輯既有單就不再自動換。 */
+  const [issuerManual, setIssuerManual] = useState(!!initial?.id);
+  /** 人取消過「已取得發票」（含載入時就是有號碼、沒勾）→ 之後改號碼都不再自動勾。 */
+  const [invoiceUnticked, setInvoiceUnticked] = useState(() => !state.hasInvoice && !!state.invoiceNo.trim());
   const [pickProjectId, setPickProjectId] = useState("");
   const [pickPaymentId, setPickPaymentId] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -368,8 +372,20 @@ export default function DisbursementForm({
   function patchRow(key: string, patch: Partial<AllocRowDraft>) {
     setAllocations((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
+  /** 期款增減後重算付款公司與收據抬頭；人選過的不動。 */
+  function refillCompanies(rows: readonly { subcontractPaymentId?: string | null }[]) {
+    const picked = payables.filter((p) => rows.some((r) => r.subcontractPaymentId === p.subcontractPaymentId));
+    if (!companyManual) set("payingCompanyId", suggestPayingCompany(picked, companies).companyId);
+    if (!issuerManual) set("receiptIssuerCompanyId", suggestReceiptIssuer(picked, companies));
+  }
+  function toggleHasInvoice(checked: boolean) {
+    if (!checked) setInvoiceUnticked(true);
+    set("hasInvoice", checked);
+  }
   function removeRow(key: string) {
+    const removed = state.allocations.find((r) => r.key === key);
     setAllocations((rows) => rows.filter((r) => r.key !== key));
+    if (removed?.subcontractPaymentId) refillCompanies(state.allocations.filter((r) => r.key !== key));
   }
   function addManualRow() {
     setAllocations((rows) => [...rows, emptyAllocRow()]);
@@ -378,7 +394,7 @@ export default function DisbursementForm({
     const p = availablePayablesForProject.find((x) => x.subcontractPaymentId === pickPaymentId);
     if (!p) return;
     setAllocations((rows) => [...rows, allocRowFromPayable(p)]);
-    if (!companyManual) set("payingCompanyId", suggestPayingCompany([...allocatedPayables, p], companies).companyId);
+    refillCompanies([...state.allocations, p]);
     setPickPaymentId("");
   }
 
@@ -547,13 +563,13 @@ export default function DisbursementForm({
         </div>
         <div>
           <label className="flex items-center gap-1.5 text-sm text-gray-700">
-            <input type="checkbox" checked={state.hasInvoice} onChange={(e) => set("hasInvoice", e.target.checked)} />
+            <input type="checkbox" checked={state.hasInvoice} onChange={(e) => toggleHasInvoice(e.target.checked)} />
             已取得發票／收據
           </label>
         </div>
         <div>
           <label className={labelCls}>發票號碼</label>
-          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value))} placeholder="例：AB12345678" />
+          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value, invoiceUnticked))} placeholder="例：AB12345678" />
         </div>
         <div>
           <label className={labelCls}>用途</label>
@@ -779,7 +795,7 @@ export default function DisbursementForm({
 
         <div>
           <label className={labelCls}>收據抬頭</label>
-          <select className={inputCls} value={state.receiptIssuerCompanyId} onChange={(e) => set("receiptIssuerCompanyId", e.target.value)}>
+          <select className={inputCls} value={state.receiptIssuerCompanyId} aria-label="收據抬頭" onChange={(e) => { setIssuerManual(true); set("receiptIssuerCompanyId", e.target.value); }}>
             <option value="">—</option>
             {companyOptions(companies, state.receiptIssuerCompanyId).map((o) => (
               <option key={o.id} value={o.id}>{o.label}</option>
@@ -792,13 +808,13 @@ export default function DisbursementForm({
         </div>
         <div>
           <label className="flex items-center gap-1.5 py-1.5 text-sm text-gray-700">
-            <input type="checkbox" checked={state.hasInvoice} onChange={(e) => set("hasInvoice", e.target.checked)} />
+            <input type="checkbox" checked={state.hasInvoice} onChange={(e) => toggleHasInvoice(e.target.checked)} />
             已取得發票／收據
           </label>
         </div>
         <div>
           <label className={labelCls}>發票號碼</label>
-          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value))} placeholder="例：AB12345678" />
+          <input className={inputCls} value={state.invoiceNo} aria-label="發票號碼" onChange={(e) => setState((s) => withInvoiceNo(s, e.target.value, invoiceUnticked))} placeholder="例：AB12345678" />
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>用途</label>

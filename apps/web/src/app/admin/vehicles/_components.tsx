@@ -213,10 +213,10 @@ export function VehicleFormSheet({
             <Field label="間隔（月）" htmlFor="vf-mmon">
               <Input id="vf-mmon" inputMode="numeric" value={draft.maintenanceIntervalMonths} placeholder="6" onChange={(e) => set({ maintenanceIntervalMonths: e.target.value })} />
             </Field>
-            <Field label="上次保養日" htmlFor="vf-lmon">
+            <Field label="上次保養日" htmlFor="vf-lmon" hint="改這裡不會更動已填的下次保養日；要重算請清空下次保養日">
               <Input id="vf-lmon" type="date" value={draft.lastMaintenanceOn} onChange={(e) => set({ lastMaintenanceOn: e.target.value })} />
             </Field>
-            <Field label="上次保養里程" htmlFor="vf-lmodo">
+            <Field label="上次保養里程" htmlFor="vf-lmodo" hint="要重算請清空下次保養里程">
               <Input id="vf-lmodo" inputMode="numeric" value={draft.lastMaintenanceOdometer} onChange={(e) => set({ lastMaintenanceOdometer: e.target.value })} />
             </Field>
             <Field label="下次保養日" htmlFor="vf-nmon" hint="留空＝依上次保養日＋間隔推算">

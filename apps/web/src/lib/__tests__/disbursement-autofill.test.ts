@@ -60,6 +60,7 @@ it("發票號碼：由空白變有值才自動勾；人取消後繼續打字不�
   expect(withInvoiceNo({ invoiceNo: "", hasInvoice: false }, "A").hasInvoice).toBe(true);
   expect(withInvoiceNo({ invoiceNo: "A", hasInvoice: false }, "AB").hasInvoice).toBe(false);
   expect(withInvoiceNo({ invoiceNo: "A", hasInvoice: true }, "").hasInvoice).toBe(true);
+  expect(withInvoiceNo({ invoiceNo: "", hasInvoice: false }, "A", true).hasInvoice).toBe(false);
   expect(withInvoiceNo({ invoiceNo: "", hasInvoice: false }, " ").hasInvoice).toBe(false);
 });
 
