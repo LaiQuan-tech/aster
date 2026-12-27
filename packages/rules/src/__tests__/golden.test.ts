@@ -379,6 +379,8 @@ describe("parseRuleConfig 防呆", () => {
 //
 // 這條是拿客戶「現在正在用」的 Excel 當基準,逐項釘死引擎輸出。任何加班分段、
 // 保費或實發金額的邏輯改動若偏離這些數字,即代表與客戶既有薪資表脫鉤。
+// 倍率保留來源表的舊值 (1.666667/2.666667);加班費總額無條件進位到元後,
+// 與來源表只差進位差 (<1 元,進位差額補進最大分段),下列預期值已註明。
 //
 // 來源表關鍵欄位:
 //   本薪 37,000 / 平日每小時工資額 154.1667 (= 37000 ÷ 30 ÷ 8)
@@ -437,30 +439,30 @@ describe("規則四 客戶實表回歸 (余裕哲 115-06)", () => {
     expect(tier2?.hours).toBe(15);
   });
 
-  it("加班費逐段金額與合計與來源表相同", () => {
+  it("加班費逐段金額與合計:來源表 12080.50 進位到 12081(差 0.50 補最大段)", () => {
     const slip = computePayslip(days, salary, rules);
     const tier1 = slip.overtimeSegments.find((s) => s.multiplier === 1.334)!;
     const tier2 = slip.overtimeSegments.find((s) => s.multiplier === 1.666667)!;
-    expect(tier1.amount).toBeCloseTo(8226.33, 2); // 40 × 205.6583
+    expect(tier1.amount).toBeCloseTo(8226.83, 2); // 40 × 205.6583 = 8226.33 + 進位差 0.50(最大段)
     expect(tier2.amount).toBeCloseTo(3854.17, 2); // 15 × 256.9445
-    expect(slip.overtimePay).toBeCloseTo(12080.5, 2);
+    expect(slip.overtimePay).toBe(12081); // ceil(8226.33 + 3854.17) = ceil(12080.50)
   });
 
-  it("應發 / 應扣 / 實發與來源表相同", () => {
+  it("應發 / 應扣 / 實發與來源表相同(加班費進位 +0.50)", () => {
     const slip = computePayslip(days, salary, rules);
     expect(slip.base).toBe(37000);
-    expect(slip.gross).toBeCloseTo(49080.5, 2); // 37000 + 12080.50
+    expect(slip.gross).toBe(49081); // 37000 + 12081(來源表 49080.50 進位差 +0.50)
     expect(slip.laborInsurance).toBe(955);
     expect(slip.healthInsurance).toBe(592);
     expect(slip.totalDeductions).toBe(1547);
-    expect(slip.net).toBeCloseTo(47533.5, 2); // 49080.50 − 1547
+    expect(slip.net).toBe(47534); // 49081 − 1547
   });
 
   it("代墊支出加在實發、不進應發 (代收代付非薪資所得)", () => {
     const slip = computePayslip(days, salary, rules, 1200);
-    expect(slip.gross).toBeCloseTo(49080.5, 2); // 應發不受影響
+    expect(slip.gross).toBe(49081); // 應發不受影響
     expect(slip.expenses).toBe(1200);
-    expect(slip.net).toBeCloseTo(48733.5, 2); // 47533.50 + 1200
+    expect(slip.net).toBe(48734); // 47534 + 1200
   });
 });
 
@@ -473,6 +475,7 @@ describe("規則四 客戶實表回歸 (余裕哲 115-06)", () => {
 //   固定假日  ×1,做 1 給 8 (minChargeHours 8)
 //   取整      30 分為單位無條件捨去,未滿 30 分不計;延長工時 > 180 分扣 30 分晚餐
 //   時薪      本薪 ÷ 240 (四捨五入到小數 4 位)
+//   倍率保留來源表舊值;加班費進位到元,與來源表只差進位差 (<1 元,補最大分段)。
 //   保費      勞保 12.5% × 20%、健保 5.17% × 30% (投保級距見各案例)
 // =========================================================================
 describe("規則五 亞斯特 115-06 五份出勤表", () => {
@@ -549,25 +552,25 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       expect(slip.hourlyWage).toBeCloseTo(154.1667, 4);
     });
 
-    it("分段時數 40h / 15h、加班費 12080.50 (與規則四明示時薪的結果一致)", () => {
+    it("分段時數 40h / 15h、加班費 12081 (來源表 12080.50 進位;與規則四一致)", () => {
       const slip = computePayslip(days, salary, rules);
       expect(segment(slip, 1.334)?.hours).toBe(40);
       expect(segment(slip, 1.666667)?.hours).toBe(15);
       expect(segment(slip, 2.666667)).toBeUndefined(); // 單日最多 5.5h,第三段不觸發
       // 註:時薪取到小數 4 位後,第一段單獨看會是 8226.34 (全精度為 8226.33),
-      // 兩段合計仍為 12080.50;若要分段金額也與 Excel 全精度一致,需改成不取整時薪。
-      expect(slip.overtimePay).toBeCloseTo(12080.5, 2);
+      // 兩段合計 12080.50 進位到 12081;若要分段金額也與 Excel 全精度一致,需改成不取整時薪。
+      expect(slip.overtimePay).toBe(12081);
     });
 
-    it("勞保 955、健保 592、實領 47533.50", () => {
+    it("勞保 955、健保 592、實領 47534 (來源表 47533.50 + 進位 0.50)", () => {
       const slip = computePayslip(days, salary, rules);
-      expect(slip.gross).toBeCloseTo(49080.5, 2);
+      expect(slip.gross).toBe(49081);
       expect(slip.laborInsurance).toBe(955);
       expect(slip.healthInsurance).toBe(592);
       expect(slip.leaveDeduction).toBe(0);
       expect(slip.lateEarlyDeduction).toBe(0);
       expect(slip.totalDeductions).toBe(1547);
-      expect(slip.net).toBeCloseTo(47533.5, 2);
+      expect(slip.net).toBe(47534);
       expect(linesSum(slip)).toBeCloseTo(slip.net, 2);
     });
   });
@@ -589,23 +592,23 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       nhiDependents: 0,
     };
 
-    it("時薪 208.3333;分段 27h / 10.5h → 7503.75 + 3645.83 = 11149.58", () => {
+    it("時薪 208.3333;分段 27h / 10.5h → 7504.17 + 3645.83 = 11150 (來源表 11149.58 進位,差 0.42 補最大段)", () => {
       const slip = computePayslip(days, salary, rules);
       expect(slip.hourlyWage).toBeCloseTo(208.3333, 4);
       expect(segment(slip, 1.334)?.hours).toBe(27);
       expect(segment(slip, 1.666667)?.hours).toBe(10.5);
-      expect(segment(slip, 1.334)?.amount).toBeCloseTo(7503.75, 2);
+      expect(segment(slip, 1.334)?.amount).toBeCloseTo(7504.17, 2); // 7503.75 + 進位差 0.42
       expect(segment(slip, 1.666667)?.amount).toBeCloseTo(3645.83, 2);
-      expect(slip.overtimePay).toBeCloseTo(11149.58, 2);
+      expect(slip.overtimePay).toBe(11150);
     });
 
-    it("勞保 1145、健保 785 → 實領 59219.58", () => {
+    it("勞保 1145、健保 785 → 實領 59220 (來源表 59219.58 + 進位 0.42)", () => {
       const slip = computePayslip(days, salary, rules);
       expect(slip.base).toBe(50000);
       expect(slip.laborInsurance).toBe(1145);
       expect(slip.healthInsurance).toBe(785);
       expect(slip.totalDeductions).toBe(1930);
-      expect(slip.net).toBeCloseTo(59219.58, 2);
+      expect(slip.net).toBe(59220); // 50000 + 11150 − 1930
       expect(linesSum(slip)).toBeCloseTo(slip.net, 2);
     });
   });
@@ -708,17 +711,17 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       pensionVoluntaryRate: 0.06,
     };
 
-    it("時薪 212.5;分段 12h / 17.5h → 3401.70 + 6197.92 = 9599.62", () => {
+    it("時薪 212.5;分段 12h / 17.5h → 3401.70 + 6198.30 = 9600 (來源表 9599.62 進位,差 0.38 補最大段)", () => {
       const slip = computePayslip(days, salary, rules);
       expect(slip.hourlyWage).toBe(212.5);
       expect(segment(slip, 1.334)?.hours).toBe(12);
       expect(segment(slip, 1.666667)?.hours).toBe(17.5);
       expect(segment(slip, 1.334)?.amount).toBeCloseTo(3401.7, 2);
-      expect(segment(slip, 1.666667)?.amount).toBeCloseTo(6197.92, 2);
-      expect(slip.overtimePay).toBeCloseTo(9599.62, 2);
+      expect(segment(slip, 1.666667)?.amount).toBeCloseTo(6198.3, 2); // 6197.92 + 進位差 0.38
+      expect(slip.overtimePay).toBe(9600);
     });
 
-    it("勞保 1145、健保 1644、自提 2748 → 實領 55062.62（客戶 Excel 以 45,800 為自提基數 → 勞退月提繳工資申報 45,800）", () => {
+    it("勞保 1145、健保 1644、自提 2748 → 實領 55063（來源表 55062.62 + 進位 0.38；客戶 Excel 以 45,800 為自提基數 → 勞退月提繳工資申報 45,800）", () => {
       // 2026-11-08 起自提改以「勞退月提繳工資」為基數（與雇主提撥同基數）。客戶 Excel 的自提 2748 = 45,800 × 6%，
       // 等於該員申報的提繳工資是 45,800 → 員工薪資資料「勞退月提繳工資」填 45800，數字與 Excel 一致。
       const slip = computePayslip(days, { ...salary, pensionWage: 45800 }, rules);
@@ -726,7 +729,7 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       expect(slip.healthInsurance).toBe(1644);
       expect(slip.pensionVoluntary).toBe(2748);
       expect(slip.totalDeductions).toBe(5537);
-      expect(slip.net).toBeCloseTo(55062.62, 2);
+      expect(slip.net).toBe(55063); // 51000 + 9600 − 5537
       expect(linesSum(slip)).toBeCloseTo(slip.net, 2);
     });
 
@@ -736,7 +739,7 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       expect(slip.pensionWageSource).toBe("auto");
       expect(slip.pensionVoluntary).toBe(3180);
       expect(slip.employerPension).toBe(3180);
-      expect(slip.net).toBeCloseTo(55062.62 - 432, 2);
+      expect(slip.net).toBe(55063 - 432);
     });
   });
 
@@ -941,7 +944,7 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
     it("未明示 hourlyWage → baseSalary ÷ hourlyWageDivisor (37000 ÷ 240 = 154.1667)", () => {
       const slip = computePayslip(oneDay, { method: "monthly", baseSalary: 37000 }, rules);
       expect(slip.hourlyWage).toBe(154.1667); // round4 後恰為 4 位小數
-      expect(slip.overtimePay).toBeCloseTo(2 * 154.1667 * 1.334, 2);
+      expect(slip.overtimePay).toBe(Math.ceil(2 * 154.1667 * 1.334)); // 411.32 進位 412
     });
 
     it("明示 hourlyWage 200 時優先用 200,不看 baseSalary", () => {
@@ -951,7 +954,7 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
         rules,
       );
       expect(slip.hourlyWage).toBe(200);
-      expect(slip.overtimePay).toBeCloseTo(2 * 200 * 1.334, 2);
+      expect(slip.overtimePay).toBe(Math.ceil(2 * 200 * 1.334)); // 533.60 進位 534
     });
 
     it("hourlyWage 給 0 視同未明示 (API 對沒填時薪的員工會傳 0)", () => {
@@ -1061,7 +1064,7 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
       ).toThrow();
     });
 
-    it("舊 config 餵給 computePayslip:明示時薪的余裕哲數字一字不差 (規則四)", () => {
+    it("舊 config 餵給 computePayslip:明示時薪的余裕哲數字同規則四 (舊倍率保留、加班費進位 +0.50)", () => {
       const DAILY_OT_HOURS = [
         2, 1.5, 1.5, 2, 1.5, 1, 2, 3, 2, 1.5, 1, 2, 2, 3, 3.5, 3, 5, 4.5, 2.5, 1, 5.5, 3, 1,
       ];
@@ -1072,10 +1075,10 @@ describe("規則五 亞斯特 115-06 五份出勤表", () => {
         legacy,
       );
       expect(slip.hourlyWage).toBe(37000 / 30 / 8);
-      expect(slip.overtimePay).toBeCloseTo(12080.5, 2);
+      expect(slip.overtimePay).toBe(12081);
       expect(slip.leaveDeduction).toBe(0);
       expect(slip.lateEarlyDeduction).toBe(0);
-      expect(slip.net).toBeCloseTo(49080.5, 2); // 無 insurance 設定 → 無保費
+      expect(slip.net).toBe(49081); // 無 insurance 設定 → 無保費
     });
   });
 });

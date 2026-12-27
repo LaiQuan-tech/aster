@@ -45,8 +45,8 @@ const monthly: SalaryStructure = { method: "monthly", baseSalary: 40000 };
 const fa = (over: Partial<FixedAllowanceInput> = {}): FixedAllowanceInput => ({
   name: "職務加給", amount: 3000, insurable: true, taxType: "taxable", ...over,
 });
-// 平日 2h×1.34 ＋ 休息日 2h×1.34＋2h×1.67 = 8.70 倍時；夜間 1h×0.2
-const otPay = (h: number) => Math.round(h * 8.7 * 100) / 100;
+// 平日 2h×1.34 ＋ 休息日 2h×1.34＋2h×1.67 = 8.70 倍時,加班費總額進位到元；夜間 1h×0.2
+const otPay = (h: number) => Math.ceil(Math.round(h * 8.7 * 100) / 100);
 const nightPay = (h: number) => Math.round(h * 0.2 * 100) / 100;
 
 describe("規則參數 overtime.includeAttendanceBonus", () => {

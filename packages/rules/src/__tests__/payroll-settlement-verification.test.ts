@@ -18,9 +18,10 @@ import {
  * 薪資結算正確性逐項驗證（2026-12-27，業主：「主要要確定系統結算的薪資是正確的」）。
  * 每個期望值都用官方倍率／級距／費率手算，不用引擎自己的公式自驗：
  *   • 本薪 48,000 → 基準時薪 48,000÷240＝200
- *   • 加班倍率（勞基法 §24/§36/§39）：平日 前2h×1.334、之後×1.666667；
- *     休息日 前2h×1.334、3–8h×1.666667、9h起×2.666667；
- *     例假／國定假日出勤加發一日（8h×1），超過 8h 前2h×1.334、之後×1.666667
+ *   • 加班倍率（勞基法 §24/§36/§39，會議拍板只多不少）：平日 前2h×1.334、之後×1.667；
+ *     休息日 前2h×1.334、3–8h×1.667、9h起×2.67；
+ *     例假／國定假日出勤加發一日（8h×1），超過 8h 前2h×1.334、之後×1.667；
+ *     加班費總額無條件進位到整數元
  *     （例假系統預設與休息日算法取高者，見 payroll-engine 檔頭）
  *   • 請假扣薪：事假全扣、病假半薪（勞工請假規則 §4/§7）、特休不扣（勞基法 §38）
  *   • 勞保（2026）：投保薪資上限 45,800；普通事故 11.5%＋就保 1%，勞工自付 20%，各自四捨五入
@@ -66,22 +67,22 @@ describe("逐項驗證：本薪與基準時薪", () => {
 });
 
 describe("逐項驗證：加班費率（平日／休息日／例假／國定假日）", () => {
-  it("平日加班 4h：2×200×1.334＋2×200×1.666667＝1,200.27", () => {
+  it("平日加班 4h：2×200×1.334＋2×200×1.667＝1,200.40 → 進位 1,201", () => {
     const b = slip([day({ workedMinutes: 720, overtimeMinutes: 240 })]);
-    expect(b.overtimePay).toBeCloseTo(1200.27, 2);
+    expect(b.overtimePay).toBe(1201);
   });
-  it("休息日出勤 10h：2×1.334＋6×1.666667＋2×2.666667（×200）＝3,600.27", () => {
+  it("休息日出勤 10h：2×1.334＋6×1.667＋2×2.67（×200）＝3,602", () => {
     const b = slip([day({ dayType: "rest_day", workedMinutes: 600, overtimeMinutes: 600 })]);
-    expect(b.overtimePay).toBeCloseTo(3600.27, 2);
+    expect(b.overtimePay).toBe(3602);
   });
-  it("例假出勤 8h：法定加發一日 1,600 與休息日算法 2,533.60 取高者（系統預設），並標需補假 1 天", () => {
+  it("例假出勤 8h：法定加發一日 1,600 與休息日算法 2,534 取高者（系統預設），並標需補假 1 天", () => {
     const b = slip([day({ dayType: "regular_leave", workedMinutes: 480, overtimeMinutes: 480, compDayOwed: 1 })]);
-    expect(b.overtimePay).toBeCloseTo(2533.6, 2);
+    expect(b.overtimePay).toBe(2534); // 200×(2×1.334＋6×1.667)
     expect(b.compDaysOwed).toBe(1);
   });
-  it("國定假日出勤 10h：8×200×1＋2×200×1.334＝2,133.60（做 1 給 8）", () => {
+  it("國定假日出勤 10h：8×200×1＋2×200×1.334＝2,133.60 → 進位 2,134（做 1 給 8）", () => {
     const b = slip([day({ dayType: "fixed_holiday", workedMinutes: 600, overtimeMinutes: 600 })]);
-    expect(b.overtimePay).toBeCloseTo(2133.6, 2);
+    expect(b.overtimePay).toBe(2134);
   });
   it("國定假日只做 1h 也給 8h：8×200＝1,600", () => {
     const b = slip([day({ dayType: "fixed_holiday", workedMinutes: 60, overtimeMinutes: 480 })]);
@@ -185,8 +186,8 @@ describe("逐項驗證：獎金入薪與整月對帳", () => {
       3000,
       [{ label: "季獎金", amount: 10000, taxable: true }],
     );
-    // 應發＝48,000＋加班 1,200.27＋全勤 2,000＋補貼 3,000＋獎金 10,000
-    expect(b.gross).toBeCloseTo(64200.27, 2);
+    // 應發＝48,000＋加班 1,201（1,200.40 進位）＋全勤 2,000＋補貼 3,000＋獎金 10,000
+    expect(b.gross).toBe(64201);
     // 應扣＝勞保 1,145＋健保（本人＋2 口）2,244＋病假扣 800＋自提 964
     expect(b.totalDeductions).toBe(1145 + 2244 + 800 + 964);
     expect(b.net).toBeCloseTo(b.gross - b.totalDeductions, 2);

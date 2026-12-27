@@ -13,8 +13,8 @@ const rulesWith = (m: number): RuleConfig =>
     attendance_bonus: { base: 0, tiers: [{ lateMinutesUpTo: null, deduct: 0 }] },
     overtime: {
       rules: [
-        { when: "weekday_ot", multiplier: 1.334, tiers: [{ uptoHours: 2, multiplier: 1.334 }, { uptoHours: 8, multiplier: 1.666667 }, { multiplier: 2.666667 }] },
-        { when: "rest_day", multiplier: 1.334, tiers: [{ uptoHours: 2, multiplier: 1.334 }, { uptoHours: 8, multiplier: 1.666667 }, { multiplier: 2.666667 }] },
+        { when: "weekday_ot", multiplier: 1.334, tiers: [{ uptoHours: 2, multiplier: 1.334 }, { uptoHours: 8, multiplier: 1.667 }, { multiplier: 2.67 }] },
+        { when: "rest_day", multiplier: 1.334, tiers: [{ uptoHours: 2, multiplier: 1.334 }, { uptoHours: 8, multiplier: 1.667 }, { multiplier: 2.67 }] },
         { when: "fixed_holiday", multiplier: m, minChargeHours: 8 },
       ],
       rounding: { unitMinutes: 30, mode: "floor", minimumMinutes: 30 },
@@ -42,7 +42,8 @@ const D3723D0 = {
 describe("時薪制國定假日：不比改版前少領（d3723d0 對照）", () => {
   it("倍率 1（正式設定）：1h／2h／3.5h／4h 至少加發一日 1600；6h 實際 ×2；9h／12h 8h×2＋平日分段", () => {
     const got = Object.fromEntries(HOURS.map((h) => [h, pay(h, 1)]));
-    expect(got).toEqual({ 1: 1600, 2: 1600, 3.5: 1600, 4: 1600, 6: 2400, 9: 3466.8, 12: 4400.27 });
+    // 9h:8h×2＋1h×1.334=3466.80 進位 3467;12h:3200＋2h×1.334＋2h×1.667(×200)=4400.40 進位 4401
+    expect(got).toEqual({ 1: 1600, 2: 1600, 3.5: 1600, 4: 1600, 6: 2400, 9: 3467, 12: 4401 });
     for (const h of HOURS) expect(got[h]).toBeGreaterThanOrEqual(D3723D0[1][h as keyof (typeof D3723D0)[1]]);
   });
 

@@ -25,7 +25,7 @@ const HEADER_FILL = "#D6E3BC"
 const YELLOW = "#FFFF00"
 /** 原 Excel 的加班倍率（平日前 2 小時、第 3 小時起）：表尾「加班費」每小時金額用。 */
 export const OT_RATE_FIRST = 1.334
-export const OT_RATE_NEXT = 1.666667
+export const OT_RATE_NEXT = 1.667
 
 function localHm(iso: string | null, tz: string): string | null {
   if (!iso) return null
@@ -90,7 +90,7 @@ export const FILL_HOLIDAY = "#F2DCDB"
 export const FILL_PTO = "#DAEEF3"
 export const FILL_WEEKEND = "#FDE9D9"
 const RED = "#FF0000"
-export const OT_RATE_THIRD = 2.666667
+export const OT_RATE_THIRD = 2.67
 
 /** 'YYYY-MM' 的第 i 天（1 起算）→ 'YYYY-MM-DD'；超過月底 → null。 */
 function dateOfMonth(period: string, i: number): string | null {
@@ -198,7 +198,7 @@ export function statementDays(data: StatementData): { infos: Array<StatementDayI
   return { infos, hiddenRows }
 }
 
-/** 倍率顯示：照規則存的值（最多 6 位小數、去掉尾零），例 1.334、1.34、1.666667。 */
+/** 倍率顯示：照規則存的值（最多 6 位小數、去掉尾零），例 1.334、1.34、1.667。 */
 export function rateText(m: number): string {
   return String(Math.round(m * 1e6) / 1e6)
 }
@@ -222,7 +222,7 @@ export function statementRateRows(data: Pick<StatementData, "rules">): Statement
  * 2026-11-09 業主：後台「出勤統計表」畫面要跟客戶 Excel 一模一樣。版面照原檔：
  *   列 1–3 抬頭（合併 A:N）；列 4「115年｜10月｜出勤表｜姓名」下框線；列 5 表頭（綠底）；
  *   列 6–36 整月 31 列（週末／國定假日沒有出勤的列隱藏、超過月底的列空白隱藏），週末／假日／特休底色；
- *   列 37 合計＋時薪；列 38–40 到職日、薪資月份、給付日期、加班時薪 ×1.334／×1.666667／×2.666667；
+ *   列 37 合計＋時薪；列 38–40 到職日、薪資月份、給付日期、加班時薪 ×1.334／×1.667／×2.67；
  *   列 41–42 小結（姓名、薪資、勞保、健保、請假、加班、加給、實領）；列 44 支出／薪資+支出；列 45 備註；列 47 投保薪資。
  *   E/F/G/K/L 為隱藏欄（時數、早退、加班總時數、超過8、國定假日）。
  * 不做（系統沒有來源）：跨檔累計（O–R 欄、各月育嬰假時數）、手寫說明（N37–N40、I43、列 46 加給歷程）、給付日期。

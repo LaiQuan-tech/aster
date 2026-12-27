@@ -2,6 +2,7 @@
  * 固定津貼／雇主勞退上線前的回歸情境 (2026-11-08)。
  * payroll-regression-pre-allowances.json 是用**改動前** (commit 925f80e) 的 payroll-engine 對這些情境算出來的輸出;
  * fixed-allowances.test.ts 斷言改動後「沒有固定津貼」時,除了新增的雇主勞退三個欄位以外,輸出逐欄完全相同。
+ * 加班費總額無條件進位到元後,快照的加班費/分段(最大段含進位差額)/gross/net 已同步進位(其餘欄位不變)。
  * ⚠️ 金額、日期都是假資料。
  */
 import type { AttendanceDay, PayrollAdjustment, SalaryStructure } from "../../types";

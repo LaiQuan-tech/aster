@@ -468,16 +468,16 @@ export const NEW_TENANT_OVERTIME_ROUNDING: OvertimeRounding = {
 };
 export const NEW_TENANT_OVERTIME_MEAL_BREAK: ResolvedOvertimeMealBreak = { ...DEFAULT_OPT_IN_MEAL_BREAK };
 
-/** 客戶 Excel 的加班倍率 (勞基法 §24 / §39 / §40)。 */
+/** 加班倍率 (勞基法 §24 / §39 / §40):會議拍板用 1.334／1.667／2.67,只多不少(逐字稿:少一塊就可舉證)。 */
 export const OT_RATE_FIRST_2H = 1.334;
-export const OT_RATE_NEXT = 1.666667;
-export const OT_RATE_REST_DAY_OVER_8H = 2.666667;
+export const OT_RATE_NEXT = 1.667;
+export const OT_RATE_REST_DAY_OVER_8H = 2.67;
 
 type OvertimeRule = RuleConfig["overtime"]["rules"][number];
 
 /**
  * 國定假日 / 特休出勤 / 例假共用的分段:前 8 小時 ×1 (加發一日,配 minChargeHours 8 =「做 1 給 8」),
- * 第 9–10 小時 ×1.334,之後 ×1.666667。
+ * 第 9–10 小時 ×1.334,之後 ×1.667。
  */
 const HOLIDAY_TIERS: NonNullable<OvertimeRule["tiers"]> = [
   { uptoHours: 8, multiplier: 1 },
@@ -498,9 +498,9 @@ export const DEFAULT_REGULAR_LEAVE_RULE: OvertimeRule = {
 
 /**
  * 法定倍率整套規則 (照客戶 Excel;新租戶 / 改版後正式租戶建議值):
- *   平日   ≤2h ×1.334、之後 ×1.666667
- *   休息日 ≤2h ×1.334、3–8h ×1.666667、9h 起 ×2.666667
- *   國定假日 做 1 給 8 (8h ×1),8h 後前 2h ×1.334、之後 ×1.666667
+ *   平日   ≤2h ×1.334、之後 ×1.667
+ *   休息日 ≤2h ×1.334、3–8h ×1.667、9h 起 ×2.67
+ *   國定假日 做 1 給 8 (8h ×1),8h 後前 2h ×1.334、之後 ×1.667
  *   例假   同國定假日 + 需補假 (compDayOwed)
  */
 export const STATUTORY_OVERTIME_RULES: OvertimeRule[] = [
@@ -541,7 +541,7 @@ export function resolveHolidayPricing(rules: RuleConfig): HolidayPricing {
 
 /**
  * 法定國定假日規則 (2026-12-11):設定沒有 tiers → 8 小時內 ×max(設定倍率, 1)、保底 max(設定, 8) 小時,
- * 第 9–10 小時 ×平日第 1 段、之後 ×平日第 2 段 (平日規則沒有 tiers 時用法定 1.334／1.666667)。
+ * 第 9–10 小時 ×平日第 1 段、之後 ×平日第 2 段 (平日規則沒有 tiers 時用法定 1.334／1.667)。
  * 設定有 tiers 或整條轉補休 → 照設定。
  */
 function legalFixedHolidayRule(found: OvertimeRule, rules: RuleConfig): OvertimeRule {

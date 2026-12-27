@@ -28,7 +28,7 @@ import type { StatementData, StatementMoney } from "./types.js"
  * 例假區塊只有該月真的有例假加發時才出現（原檔沒有例假列），插在國定假日之後，佔用原本的空白列，
  * 所以版面高度不變。
  *
- * 倍率欄照原檔顯示兩位小數（1.334 → 1.33），金額一律用系統算好的數字（引擎的 1.334／1.666667／2.666667），
+ * 倍率欄照原檔顯示兩位小數（1.334 → 1.33），金額一律用系統算好的數字（引擎的 1.334／1.667／2.67），
  * 不用顯示值重算。
  */
 
@@ -55,11 +55,11 @@ export interface OtBlock {
 }
 
 const BLOCK_DEFS: Record<OtBlockKey, { label: string; rows: Array<[string, number]> }> = {
-  weekday: { label: "平日加班", rows: [["2時以內", 1.334], ["3-8小時", 1.666667]] },
-  rest: { label: "休息日加班", rows: [["2時以內", 1.334], ["3-8小時", 1.666667], ["9-12小時", 2.666667]] },
-  holiday: { label: "國定假日", rows: [["做1給8", 1], ["加班2時內", 1.334], ["加班2時後", 1.666667]] },
-  regular: { label: "例假", rows: [["加發一日", 1], ["加班2時內", 1.334], ["加班2時後", 1.666667]] },
-  pto: { label: "特休", rows: [["做1給8", 1], ["加班2時內", 1.334], ["加班2時後", 1.666667]] },
+  weekday: { label: "平日加班", rows: [["2時以內", 1.334], ["3-8小時", 1.667]] },
+  rest: { label: "休息日加班", rows: [["2時以內", 1.334], ["3-8小時", 1.667], ["9-12小時", 2.67]] },
+  holiday: { label: "國定假日", rows: [["做1給8", 1], ["加班2時內", 1.334], ["加班2時後", 1.667]] },
+  regular: { label: "例假", rows: [["加發一日", 1], ["加班2時內", 1.334], ["加班2時後", 1.667]] },
+  pto: { label: "特休", rows: [["做1給8", 1], ["加班2時內", 1.334], ["加班2時後", 1.667]] },
 }
 
 /** 原檔區塊順序；例假插在國定假日之後（只有有例假加發時）。 */
@@ -72,7 +72,8 @@ const WHEN_TO_BLOCK: Record<OvertimeSegment["when"], OtBlockKey> = {
   regular_leave: "regular",
 }
 
-const MULT_EPS = 1e-4
+// 容忍舊設定存的 1.666667／2.666667 與新倍率 1.667／2.67 歸同一列(列間倍率差 >0.3,不會誤歸)。
+const MULT_EPS = 0.01
 
 function isPtoDay(day: SheetDayView): boolean {
   return (day.anomalies ?? []).some((a) => a.code === "pto_work")
@@ -101,7 +102,7 @@ export function attendanceOtHours(view: SheetView | null): Record<OtBlockKey, [n
             : "weekday"
     if (ot.pricing?.basis === "alternative" && key !== "weekday" && key !== "rest") {
       // 例假／國定假日選中休息日／平日分段（2026-12-10）：三欄是「前 2h／之後」的分段，不是「加發一日」——
-      // 對到本區塊的 ×1.334／×1.666667 兩列（與薪資單分段依倍率歸列一致）。
+      // 對到本區塊的 ×1.334／×1.667 兩列（與薪資單分段依倍率歸列一致）。
       out[key][1] += (ot.tier1 ?? 0) / 60
       out[key][2] += ((ot.tier2 ?? 0) + (ot.tier3 ?? 0)) / 60
       continue
@@ -116,11 +117,11 @@ export function attendanceOtHours(view: SheetView | null): Record<OtBlockKey, [n
 /**
  * 國定假日分段裡屬於「特休出勤」的比例（0–1）。
  *
- * 標準規則（國定假日分段 ≤8h ×1、9–10h ×1.334、之後 ×1.666667）下，月表逐日的級距（splitOvertimeTiers 用同一條
+ * 標準規則（國定假日分段 ≤8h ×1、9–10h ×1.334、之後 ×1.667）下，月表逐日的級距（splitOvertimeTiers 用同一條
  * 規則切）與引擎分段一一對應，同倍率的金額與時數成正比，依該級距的特休時數比例拆分是精確的。
  *
  * ⚠️ 限制：`overtime.fixedHolidayPay='max_weekday'` 時，引擎可能改用「平日加班規則 × 整段工時」計價（取高者），
- * 分段倍率變成 1.334／1.666667、時數也不再照國定假日級距切，月表級距與引擎分段對不上。此時：
+ * 分段倍率變成 1.334／1.667、時數也不再照國定假日級距切，月表級距與引擎分段對不上。此時：
  *   • 該級距在月表有時數 → 仍用該級距的比例（近似值）；
  *   • 該級距在月表沒有時數（分母 0）→ 退回用國定假日＋特休的「總時數」比例（近似值）。
  * 不論哪種，比例一律夾在 0–1：拆出來的特休與國定假日兩列都不會是負值，加總恆等於引擎的分段時數與金額

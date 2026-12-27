@@ -403,7 +403,7 @@ export function overtimeRateAt(rule: TierRule, hours: number): number {
   return 0;
 }
 
-/** 加班倍率的法定值是分數（1⅓、1⅔、2⅔）；@hr/rules 存的是 Excel 小數寫法（1.334／1.666667／2.666667）→ 還原成最接近的三分之幾。 */
+/** 加班倍率的法定值是分數（1⅓、1⅔、2⅔）；@hr/rules 存的是 Excel 小數寫法（1.334／1.667／2.67）→ 還原成最接近的三分之幾。 */
 export function exactRate(multiplier: number): number {
   return Math.round(multiplier * 3) / 3;
 }
@@ -434,7 +434,7 @@ export function overtimeShortfalls(
 }
 
 /**
- * 各段 → 文字。切點都是整數小時：「第 1～2 小時 ×1.334；第 3 小時起 ×1.666667」；有非整數切點：照實際切點寫
+ * 各段 → 文字。切點都是整數小時：「第 1～2 小時 ×1.334；第 3 小時起 ×1.667」；有非整數切點：照實際切點寫
  * 「前 2.5 小時 ×…；超過 2.5 小時到 8.5 小時 ×…；超過 8.5 小時的部分 ×…」。不付的段寫「超過 N 小時的部分系統不算加班費」。
  */
 export function overtimeSegmentsText(segs: readonly OvertimeSegment[], rateText: (multiplier: number) => string = num): string {
@@ -461,7 +461,7 @@ export function overtimeSegmentsText(segs: readonly OvertimeSegment[], rateText:
     .join("；");
 }
 
-/** 倍率級距 → 「第 1～2 小時 ×1.334；第 3 小時起 ×1.666667」（切點不是整數小時時照實際切點寫）。 */
+/** 倍率級距 → 「第 1～2 小時 ×1.334；第 3 小時起 ×1.667」（切點不是整數小時時照實際切點寫）。 */
 export function overtimeTiersText(rule: Pick<OvertimeRule, "multiplier" | "tiers" | "compTime" | "minChargeHours">): string {
   if (rule.compTime) return "不發加班費，改給補休";
   const text = !rule.tiers || rule.tiers.length === 0 ? `每小時 ×${num(rule.multiplier)}` : overtimeSegmentsText(overtimeSegments(rule));

@@ -6,7 +6,7 @@
  *   • 公司設定：GET /rule-config（現行生效的規則）經 @hr/rules 的 resolve* 取實際生效值；假別主檔 GET /leave-types。
  *   • 法定標準：@hr/rules 的 STATUTORY_OVERTIME_RULES、STATUTORY_OVERTIME_MONTHLY_CAP_HOURS、DEFAULT_ANNUAL_LEAVE_TABLE／
  *     DEFAULT_ANNUAL_LEAVE_INCREMENT、PENSION_EMPLOYER_RATE_MIN、DEFAULT_HOURLY_WAGE_DIVISOR、STATUTORY_LEAVES。
- *     加班倍率的法定值是分數（1⅓、1⅔、2⅔）；@hr/rules 存的是公司 Excel 的小數寫法（1.334／1.666667／2.666667，略高於分數），
+ *     加班倍率的法定值是分數（1⅓、1⅔、2⅔）；@hr/rules 存的是公司 Excel 的小數寫法（1.334／1.667／2.67，略高於分數），
  *     這裡把它還原成最接近的三分之幾再比（exactRate），所以 1.334 合格、1.33 低於法定。
  *   • 只有本檔下方 LEGAL 裡的四個數字是 @hr/rules 沒有的法定值（每日 12 小時、每日正常工時 8 小時、勞資會議同意後的 54／138 小時），
  *     各自註明法條。
@@ -229,7 +229,7 @@ function overtimeRateRow(rules: RuleConfig, s: (typeof SCENARIOS)[number]): Sett
     company,
     status: "fix",
     statusText: "要確認",
-    note: `${problems.join("。")}。${shortfalls.length > 0 ? `${fix}（常見寫法 1.334／1.666667／2.666667）。` : "請把時數調回法定。"}`,
+    note: `${problems.join("。")}。${shortfalls.length > 0 ? `${fix}（常見寫法 1.334／1.667／2.67）。` : "請把時數調回法定。"}`,
     where: shortfalls.length === 0 && s.when === "fixed_holiday" ? FORM_HOLIDAY_MIN : whereRates,
   };
 }

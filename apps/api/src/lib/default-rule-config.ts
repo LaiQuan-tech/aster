@@ -12,8 +12,8 @@ import {
  * RuleConfig (passes parseRuleConfig).
  *
  * 2026-10-17 一例一休改版（@hr/rules 的法定常數，新租戶建議值）：
- *   • 加班倍率 STATUTORY_OVERTIME_RULES：平日 ≤2h ×1.334、之後 ×1.666667；休息日 ≤2h ×1.334、3–8h ×1.666667、
- *     9h 起 ×2.666667；國定假日做 1 給 8（8h ×1）、8h 後 ×1.334／×1.666667；例假同國定假日＋需補假。
+ *   • 加班倍率 STATUTORY_OVERTIME_RULES：平日 ≤2h ×1.334、之後 ×1.667；休息日 ≤2h ×1.334、3–8h ×1.667、
+ *     9h 起 ×2.67；國定假日做 1 給 8（8h ×1）、8h 後 ×1.334／×1.667；例假同國定假日＋需補假。
  *   • 取整 NEW_TENANT_OVERTIME_ROUNDING：照分鐘（unit 1、無最低分鐘）。
  *   • 晚餐 NEW_TENANT_OVERTIME_MEAL_BREAK：員工勾選晚餐才扣 60 分（mode opt_in）。
  * ⚠️ 本系統建租戶時不寫 rule_configs，所以「沒存過規則」的既有租戶也會吃到這份預設。

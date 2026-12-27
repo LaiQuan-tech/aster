@@ -19,7 +19,7 @@ const base: RuleConfig = parseRuleConfig({
       {
         when: "weekday_ot",
         multiplier: 1.34,
-        tiers: [{ uptoHours: 2, multiplier: 1.34 }, { uptoHours: 8, multiplier: 1.666667 }, { multiplier: 2.666667 }],
+        tiers: [{ uptoHours: 2, multiplier: 1.34 }, { uptoHours: 8, multiplier: 1.667 }, { multiplier: 2.67 }],
       },
     ],
     rounding: { unitMinutes: 30, mode: "floor", minimumMinutes: 30 },
@@ -192,7 +192,7 @@ describe("國定假日照法定 (overtime.holidayPricing 省略 = legal,2026-12-
   it("月薪制：8h 內加發一日（保底 8h ×1）；超過 8h 依平日兩級；'rule' 照舊", () => {
     const monthly: SalaryStructure = { method: "monthly", baseSalary: 48000 }; // 時薪 200
     expect(computePayslip([holiday(240, 480)], monthly, prodLike).overtimePay).toBe(1600);
-    expect(computePayslip([holiday(660, 660)], monthly, prodLike).overtimePay).toBeCloseTo(1600 + 2 * 268 + 1 * 333.33, 1);
+    expect(computePayslip([holiday(660, 660)], monthly, prodLike).overtimePay).toBe(2470); // ceil(1600 + 2×268 + 333.4) = ceil(2469.4)
     const ruleMode = parseRuleConfig({ ...prodLike, overtime: { ...prodLike.overtime, holidayPricing: "rule" } });
     expect(computePayslip([holiday(660, 660)], monthly, ruleMode).overtimePay).toBe(2200);
   });

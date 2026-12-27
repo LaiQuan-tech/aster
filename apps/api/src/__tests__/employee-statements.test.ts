@@ -165,7 +165,7 @@ describe("出勤統計表格線", () => {
     expect(cellAt(grid, T + 1, 0)?.text).toBe("到職日：")
     expect(cellAt(grid, T + 1, 1)?.text).toBe("110.03.15")
     expect(cellAt(grid, T + 1, 7)?.text).toBe("115.6")
-    expect([1, 2, 3].map((i) => cellAt(grid, T + i, 12)?.text)).toEqual(["167", "208", "333"]) // 125 × 1.334／1.666667／2.666667
+    expect([1, 2, 3].map((i) => cellAt(grid, T + i, 12)?.text)).toEqual(["167", "208", "334"]) // 125 × 1.334／1.667／2.67
     // 小結
     expect(cellAt(grid, H, 8)).toMatchObject({ text: "加班", colSpan: 2 })
     expect(cellAt(grid, H, 10)).toMatchObject({ text: "加給", colSpan: 3 })

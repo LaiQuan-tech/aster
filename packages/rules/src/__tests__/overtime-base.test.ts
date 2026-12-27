@@ -61,9 +61,9 @@ describe("月薪制：加班時薪基數含計入的固定津貼", () => {
     const b = run(monthly, [fa()]);
     expect(b.hourlyWage).toBe(166.6667);
     expect(b.overtimeHourlyBase).toBe(179.1667);
-    // 平日 2h × 1.34 + 休息日 2h × 1.34 + 2h × 1.67
+    // 平日 2h × 1.34 + 休息日 2h × 1.34 + 2h × 1.67 = 1558.75,加班費進位到元
     const expected = 2 * 179.1667 * 1.34 + 2 * 179.1667 * 1.34 + 2 * 179.1667 * 1.67;
-    expect(b.overtimePay).toBeCloseTo(Math.round(expected * 100) / 100, 2);
+    expect(b.overtimePay).toBe(Math.ceil(Math.round(expected * 100) / 100)); // 1559
     expect(b.nightPay).toBeCloseTo(Math.round(1 * 179.1667 * 0.2 * 100) / 100, 2);
   });
 
@@ -113,8 +113,8 @@ describe("月薪制：加班時薪基數含計入的固定津貼", () => {
     const holiday = [d("2030-03-08", { dayType: "fixed_holiday", workedMinutes: 120, overtimeMinutes: 480 })];
     const before = computePayslip(holiday, monthly, rules);
     const after = computePayslip(holiday, monthly, rules, 0, 0, [], { fixedAllowances: [fa()], period: "2030-03" });
-    expect(before.overtimePay).toBeCloseTo(8 * 166.6667, 2);
-    expect(after.overtimePay).toBeCloseTo(8 * 179.1667, 2);
+    expect(before.overtimePay).toBe(Math.ceil(8 * 166.6667)); // 1333.33 進位 1334
+    expect(after.overtimePay).toBe(Math.ceil(8 * 179.1667)); // 1433.33 進位 1434
   });
 });
 

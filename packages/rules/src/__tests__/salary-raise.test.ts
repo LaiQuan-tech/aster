@@ -39,7 +39,7 @@ describe("computePayslip — 調薪中", () => {
     expect(slip.base).toBe(NEW);
     expect(slip.hourlyWage).toBe(200);
     expect(slip.leaveDeduction).toBe(1600); // 8h × 200
-    expect(slip.overtimePay).toBeCloseTo(2 * 200 * 1.334, 2);
+    expect(slip.overtimePay).toBe(Math.ceil(2 * 200 * 1.334)); // 533.60 進位 534
     const oldSlip = computePayslip(days, { method: "monthly", baseSalary: OLD, ...oldInsured }, rules());
     expect(slip.laborInsurance).toBe(oldSlip.laborInsurance);
     expect(slip.healthInsurance).toBe(oldSlip.healthInsurance);

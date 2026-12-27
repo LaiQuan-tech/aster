@@ -670,11 +670,21 @@ export function computePayslip(
       addSegment(when, seg.multiplier, seg.hours, seg.amount);
     }
   }
-  overtimePay = round(overtimePay);
+  // 只多不少(會議拍板):加班費總額無條件進位到整數元,絕不少給;進位差額補進金額最大的
+  // 分段,使分段加總與總額一致。先 round 到分消除浮點殘差,避免 250.0000001 誤進位。
+  overtimePay = Math.ceil(round(overtimePay));
   const overtimeSegments = [...segmentAcc.values()].map((s) => ({
     ...s,
     amount: round(s.amount),
   }));
+  if (overtimeSegments.length > 0) {
+    const segSum = round(overtimeSegments.reduce((acc, s) => acc + s.amount, 0));
+    const diff = round(overtimePay - segSum);
+    if (diff !== 0) {
+      const largest = overtimeSegments.reduce((a, b) => (b.amount > a.amount ? b : a));
+      largest.amount = round(largest.amount + diff);
+    }
+  }
 
   // --- 夜間加給 ----------------------------------------------------------
   const totalNightMinutes = days.reduce((acc, d) => acc + d.nightMinutes, 0);
