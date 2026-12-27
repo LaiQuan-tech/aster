@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
+import { chunk } from "../lib/select-all-pages.js"
 import { loadVehicleSettings, throwVehicleDbError, VehicleSchemaMissingError, type VehicleSettings } from "./vehicle-settings.js"
 import { publicAlert, type KeyedAlert, type VehicleAlert } from "./vehicle-reminders.js"
 
@@ -257,6 +258,8 @@ export interface VehicleBookingDto {
   status: string
   decidedAt: string | null
   cancelReason: string | null
+  /** 預約時填的備註（存在申請單 leave_requests.remark）。 */
+  remark: string | null
   tripId: string | null
   canCheckout: boolean
   canCancel: boolean
@@ -277,6 +280,7 @@ export function serializeBooking(
   ctx: {
     vehicle: Row | undefined
     employeeName: string | undefined
+    remark?: string | null
     tripId: string | null
     selfId: string
     isHr: boolean
@@ -310,6 +314,7 @@ export function serializeBooking(
     status: row.status,
     decidedAt: isoOf(row.decided_at),
     cancelReason: row.cancel_reason ?? null,
+    remark: ctx.remark ?? null,
     tripId: ctx.tripId,
     canCheckout,
     canCancel: live && !ctx.tripId && (mine || ctx.isHr),
@@ -317,7 +322,18 @@ export function serializeBooking(
   }
 }
 
-/** 一批預約列 → DTO（補車、姓名、tripId）。 */
+/** 申請單 id → 預約備註（空白不列）。分批查，避免 in() 撐爆網址長度。 */
+async function bookingRemarks(tenantId: string, requestIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  for (const ids of chunk(Array.from(new Set(requestIds)), 100)) {
+    const { data, error } = await supabaseAdmin.from("leave_requests").select("id, remark").eq("tenant_id", tenantId).in("id", ids)
+    if (error) throw new Error(`bookings (remarks): ${error.message}`)
+    for (const r of (data ?? []) as Array<{ id: string; remark: string | null }>) if (r.remark?.trim()) out.set(r.id, r.remark.trim())
+  }
+  return out
+}
+
+/** 一批預約列 → DTO（補車、姓名、備註、tripId）。 */
 export async function serializeBookings(
   tenantId: string,
   rows: Row[],
@@ -327,12 +343,16 @@ export async function serializeBookings(
   const settings = ctx.settings ?? (await loadVehicleSettings(tenantId))
   const vehicleIds = Array.from(new Set(rows.map((r) => r.vehicle_id as string)))
   const bookingIds = rows.map((r) => r.id as string)
-  const [{ data: vehicles, error: vErr }, { data: trips, error: tErr }, names] = await Promise.all([
+  const [{ data: vehicles, error: vErr }, { data: trips, error: tErr }, names, remarks] = await Promise.all([
     supabaseAdmin.from("vehicles").select("id, plate_no, model, status").eq("tenant_id", tenantId).in("id", vehicleIds),
     supabaseAdmin.from("vehicle_trips").select("id, booking_id").eq("tenant_id", tenantId).in("booking_id", bookingIds),
     employeeNames(
       tenantId,
       rows.map((r) => r.employee_id as string),
+    ),
+    bookingRemarks(
+      tenantId,
+      rows.map((r) => r.request_id as string | null).filter((id): id is string => !!id),
     ),
   ])
   throwVehicleDbError("bookings (vehicles)", vErr)
@@ -344,6 +364,7 @@ export async function serializeBookings(
     serializeBooking(r, {
       vehicle: vById.get(r.vehicle_id),
       employeeName: names.get(r.employee_id),
+      remark: remarks.get(r.request_id) ?? null,
       tripId: tripByBooking.get(r.id) ?? null,
       selfId: ctx.selfId,
       isHr: ctx.isHr,
