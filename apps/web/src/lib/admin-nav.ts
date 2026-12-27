@@ -1,7 +1,7 @@
 /**
  * 後台（/admin）導覽的單一來源（純函式、無 React；全部有 vitest）。
  *
- * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS），每區用分頁（ADMIN_TABS）
+ * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS；2026-12-27 再合併成 7 個），每區用分頁（ADMIN_TABS）
  * 切換，既有網址全部保留；7 個沒在用的模組（ADMIN_MODULES）預設不列在分頁列與首頁，
  * 「設定 → 進階功能」把 tenants.features.adminModules[key] 勾成 true 才出現，直開網址不擋
  * （AdminShell 用 tabsForSection(…, { includeTab }) 把它塞回分頁列並標「未啟用」）。
@@ -33,15 +33,16 @@
  *     直開由 isAdminPathAllowed 帶 canSeeGroupOverview 擋下；API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
+import { ACCOUNTANT_DEFAULT_SCOPE, LEGACY_TAB_ALIASES, accountantNavScope } from "@hr/rules";
 import { moduleValueEnabled } from "./ess-tabs";
+
+export { LEGACY_TAB_ALIASES };
 
 export type AdminSectionKey =
   | "home"
   | "finance"
-  | "approvals"
-  | "attendance"
-  | "payroll"
-  | "people"
+  | "attendanceApprovals"
+  | "peoplePayroll"
   | "announce"
   | "settings"
   | "system";
@@ -152,14 +153,15 @@ export interface ResolvedAdminRoute {
 
 /* --------------------------------------------------------------- 分區 --- */
 
-/** 9 個分區，順序＝側欄順序。 */
+/**
+ * 7 個分區，順序＝側欄順序。2026-12-27 業主：「假單與簽核」＋「出勤」合成「出勤與簽核」、「薪資與費用」＋「人員」合成
+ * 「人事與薪資」。網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來。
+ */
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "老闆數字與需要處理的事項" },
   { key: "finance", label: "專案與財務", icon: "finance", href: "/admin/projects", desc: "專案、請款放款、獎金與名冊" },
-  { key: "approvals", label: "假單與簽核", icon: "approvals", href: "/admin/approvals", desc: "簽核表單、假別餘額與月底核銷" },
-  { key: "attendance", label: "出勤", icon: "attendance", href: "/admin/punch-records", desc: "打卡紀錄與遲到說明、出勤統計表與月表簽核、值日" },
-  { key: "payroll", label: "薪資與費用", icon: "payroll", href: "/admin/payroll", desc: "月結發薪、費用與給付（報銷、預支、稅務、現金給付）" },
-  { key: "people", label: "人員", icon: "people", href: "/admin/employees", desc: "員工主檔與部門組織圖" },
+  { key: "attendanceApprovals", label: "出勤與簽核", icon: "attendanceApprovals", href: "/admin/approvals", desc: "簽假單、打卡與出勤統計、假別餘額" },
+  { key: "peoplePayroll", label: "人事與薪資", icon: "peoplePayroll", href: "/admin/employees", desc: "員工資料、每月發薪、報銷與部門" },
   { key: "announce", label: "公告與資訊", icon: "announce", href: "/admin/announcements", desc: "公告與公司資訊頁" },
   { key: "settings", label: "設定", icon: "settings", href: "/admin/leave-types", desc: "假別、班別、行事曆、規則參數與站台" },
   { key: "system", label: "系統", icon: "system", href: "/admin/reports", desc: "報表、稽核紀錄、備份與通知" },
@@ -271,7 +273,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       ],
     },
   ],
-  approvals: [
+  attendanceApprovals: [
     {
       key: "approvals",
       label: "簽核",
@@ -279,32 +281,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       title: "簽核",
       desc: "待簽核、簽核中與歷史表單：批次核准／駁回、催簽、代理簽核、變更簽核人、註銷與匯出",
     },
-    {
-      key: "balances",
-      label: "假別餘額",
-      href: "/admin/leave-balances",
-      title: "假別時數管理",
-      desc: "剩餘總覽（一人一列）、特殊假確認、餘額明細、年度給假；點員工進內頁可手動增減時數",
-      detail: { title: "員工假別明細" },
-    },
-    {
-      key: "settlement",
-      label: "月底核銷",
-      href: "/admin/leave-settlement",
-      title: "假單月底核銷",
-      desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
-    },
-    {
-      // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
-      key: "lawTracking",
-      label: "法規追蹤",
-      href: "/admin/law-tracking",
-      title: "法規追蹤",
-      desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
-      hrOnly: true,
-    },
-  ],
-  attendance: [
     {
       key: "punches",
       label: "打卡紀錄",
@@ -322,29 +298,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       desc: "依月份與部門看全員月表狀態、異常與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
     },
     {
-      key: "duty",
-      label: "值日／總機",
-      href: "/admin/duty-rosters",
-      title: "值日生／總機輪播排班",
-      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
-    },
-    {
-      key: "settlement",
-      label: "結算作業",
-      href: "/admin/attendance-settlement",
-      desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
-      module: "attendanceSettlement",
-    },
-    {
-      // 2026-11-17 業主：打卡紀錄維護最右邊新增「特殊假別」（颱風假等，有薪／無薪；API requireHrAdmin → hrOnly）。
-      key: "special",
-      label: "特殊假別",
-      href: "/admin/special-leave-days",
-      title: "特殊假別",
-      desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
-      hrOnly: true,
-    },
-    {
       // 2026-12-07 工作日誌＋每週計畫：頁面是打卡紀錄頁的 ?view=worklog 檢視（帶 query 的分頁，見 queryTabFor）。
       key: "worklog",
       label: "工作日誌",
@@ -353,8 +306,65 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       desc: "員工每日工作日誌、每週工作計畫與缺寫面談紀錄：看誰沒寫、安排面談並記錄結果",
       module: "worklog",
     },
+    {
+      key: "balances",
+      label: "假別餘額",
+      href: "/admin/leave-balances",
+      title: "假別時數管理",
+      desc: "剩餘總覽（一人一列）、特殊假確認、餘額明細、年度給假；點員工進內頁可手動增減時數",
+      detail: { title: "員工假別明細" },
+    },
+    {
+      key: "settlement",
+      label: "月底核銷",
+      href: "/admin/leave-settlement",
+      title: "假單月底核銷",
+      desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
+    },
+    {
+      // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
+      key: "attendanceSettlement",
+      label: "結算作業",
+      href: "/admin/attendance-settlement",
+      desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
+      module: "attendanceSettlement",
+    },
+    {
+      // 2026-11-17 業主新增「特殊假別」（颱風假等，有薪／無薪；API requireHrAdmin → hrOnly）。
+      key: "special",
+      label: "特殊假別",
+      href: "/admin/special-leave-days",
+      title: "特殊假別",
+      desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
+      hrOnly: true,
+    },
+    {
+      key: "duty",
+      label: "值日／總機",
+      href: "/admin/duty-rosters",
+      title: "值日生／總機輪播排班",
+      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
+    },
+    {
+      // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
+      key: "lawTracking",
+      label: "法規追蹤",
+      href: "/admin/law-tracking",
+      title: "法規追蹤",
+      desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
+      hrOnly: true,
+    },
   ],
-  payroll: [
+  peoplePayroll: [
+    {
+      key: "employees",
+      label: "員工",
+      href: "/admin/employees",
+      title: "員工主檔",
+      desc: "帳號、組織、到離職、My Data、學歷證照、工作經歷與年資",
+      // 2026-10-26 員工內頁 /admin/employees/[id]：列表按「編輯」改進內頁編輯（原本是列下方的行內表單）。
+      detail: { title: "員工資料" },
+    },
     {
       // 2026-11-09「薪資資料與執行」＋「薪資單」合併成「月結發薪」（舊網址 /admin/payslips 轉址過來）；
       // 員工薪資保險資料搬到員工內頁的「薪資」分頁。
@@ -374,17 +384,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       href: "/admin/expenses",
       title: "費用與給付",
       desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
-    },
-  ],
-  people: [
-    {
-      key: "employees",
-      label: "員工",
-      href: "/admin/employees",
-      title: "員工主檔",
-      desc: "帳號、組織、到離職、My Data、學歷證照、工作經歷與年資",
-      // 2026-10-26 員工內頁 /admin/employees/[id]：列表按「編輯」改進內頁編輯（原本是列下方的行內表單）。
-      detail: { title: "員工資料" },
     },
     {
       key: "departments",
@@ -542,7 +541,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "預約總覽",
           href: "/admin/vehicles/bookings",
           title: "公務車 · 預約總覽",
-          desc: "全公司的用車預約；簽核本身在「假單與簽核」（種類選「公務車預約」），這裡可代為取消並通知本人",
+          desc: "全公司的用車預約；簽核本身在「出勤與簽核」（種類選「公務車預約」），這裡可代為取消並通知本人",
         },
         {
           key: "trips",
@@ -640,14 +639,14 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
     label: "招募",
     desc: "職缺需求、職缺公告、人才庫、面試行事曆、錄用申請與通知狀態",
     href: "/admin/recruitment",
-    section: "people",
+    section: "peoplePayroll",
   },
   {
     key: "kpi",
     label: "績效考核",
     desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
     href: "/admin/kpi",
-    section: "people",
+    section: "peoplePayroll",
   },
   {
     key: "ai",
@@ -675,14 +674,14 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
     label: "專屬 Email 配發",
     desc: "每位員工一個公司網域信箱：配發、匯出給郵件供應商建立、回填狀態",
     href: "/admin/employee-mail",
-    section: "people",
+    section: "peoplePayroll",
   },
   {
     key: "attendanceSettlement",
     label: "結算作業",
     desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
     href: "/admin/attendance-settlement",
-    section: "attendance",
+    section: "attendanceApprovals",
   },
   {
     key: "vehicles",
@@ -696,7 +695,7 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
     label: "工作日誌",
     desc: "員工下班打卡時提醒寫工作日誌、週一提醒填每週計畫；缺寫連續逾 2 日自動建面談紀錄。關閉時後台與員工端的工作日誌一併隱藏",
     href: "/admin/punch-records?view=worklog",
-    section: "attendance",
+    section: "attendanceApprovals",
   },
 ];
 
@@ -930,33 +929,7 @@ export interface RoleNavConfig {
  * 獎金分潤／獎金批次）、出勤統計表（含月表簽核）、費用與給付（報銷、預支；**不含**月結發薪，稅務／現金給付區塊頁內隱藏）、
  * 員工基本資料、設定區的「選項清單」（2026-10-10）。tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf）。
  */
-export const ACCOUNTANT_DEFAULT_NAV: RoleNavConfig = {
-  sections: ["home", "finance", "attendance", "payroll", "people", "settings"],
-  tabs: {
-    finance: ["projects", "disbursements", "directory"],
-    attendance: ["statements"],
-    // 2026-11-09 報銷、預支併入「費用與給付」：會計看得到這一頁，HR 專屬區塊（稅務、現金給付）由頁內依權限隱藏。
-    payroll: ["expenses"],
-    people: ["employees"],
-    // 設定區只開「選項清單」：客戶分類的管理權限比照客戶名冊的寫入（API 是 requireFinance 層）。
-    settings: ["optionLists"],
-  },
-};
-
-/**
- * 已合併掉的舊分頁 key → 現在承接它的分頁 key。租戶自訂的會計範圍（tenants.features.roles.accountant）
- * 存的是分頁 key，合併後舊 key 要換成新 key，不然勾過舊分頁的會計會看不到合併後的頁。
- * 2026-10-27：receivables（請款與未收款）併入 disbursements（請款與放款）。
- * 2026-11-09：sheets（出勤月表與月結）併入 statements（出勤統計表）；advances（預支）併入 expenses（費用與給付）。
- *   payslips（薪資單）併入 payroll（月結發薪，HR 限定）、tax（稅務申報）與 cash（現金給付）併入 expenses 的 HR 專屬區塊，
- *   同 lateReports **刻意不設別名**：對應過去會把只勾過 HR 專屬功能的自訂角色放大成可見頁，舊 key 直接丟棄。
- * lateReports（遲到說明）併入打卡紀錄，但**刻意不設別名**：打卡紀錄是整頁打卡資料，把只勾遲到說明的自訂角色放大成它會越權，舊 key 直接丟棄。
- */
-export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
-  receivables: "disbursements",
-  sheets: "statements",
-  advances: "expenses",
-};
+export const ACCOUNTANT_DEFAULT_NAV = ACCOUNTANT_DEFAULT_SCOPE as RoleNavConfig;
 
 const SECTION_KEY_SET: ReadonlySet<string> = new Set<string>(ADMIN_SECTIONS.map((s) => s.key));
 
@@ -964,35 +937,18 @@ function isSectionKey(key: string): key is AdminSectionKey {
   return SECTION_KEY_SET.has(key);
 }
 
-/** 只收認得的分區 key（去重、補 home）；tabs 只收認得的分區且值是字串陣列。 */
-function sanitizeRoleNav(raw: { sections?: unknown; tabs?: unknown }, fallback: RoleNavConfig): RoleNavConfig {
-  const sections = new Set<AdminSectionKey>(["home"]);
-  if (Array.isArray(raw.sections)) {
-    for (const key of raw.sections) if (typeof key === "string" && isSectionKey(key)) sections.add(key);
-  } else {
-    for (const key of fallback.sections) sections.add(key);
-  }
-  const tabs: Partial<Record<AdminSectionKey, string[]>> = {};
-  if (raw.tabs && typeof raw.tabs === "object" && !Array.isArray(raw.tabs)) {
-    for (const [key, value] of Object.entries(raw.tabs as Record<string, unknown>)) {
-      if (!isSectionKey(key) || !Array.isArray(value)) continue;
-      const keys = value.filter((v): v is string => typeof v === "string").map((v) => LEGACY_TAB_ALIASES[v] ?? v);
-      tabs[key] = [...new Set(keys)];
-    }
-  }
-  return { sections: ADMIN_SECTIONS.map((s) => s.key).filter((k) => sections.has(k)), tabs };
-}
-
 /**
  * 角色 → 導覽範圍：hr_admin／platform_admin（與任何非會計角色）→ null（全部）；
  * accountant → tenants.features.roles.accountant（格式不對的部分退回預設）→ 沒設定＝ACCOUNTANT_DEFAULT_NAV。
+ * 讀法（含舊分區、舊分頁 key 的對照）在 @hr/rules 的 accountantNavScope，與 API 共用；這裡只留認得的分區並照側欄排序。
  */
 export function roleNavOf(role: string | null | undefined, features: Record<string, unknown> | null | undefined): RoleNavConfig | null {
   if (role !== "accountant") return null;
-  const roles = features?.roles;
-  const raw = roles && typeof roles === "object" && !Array.isArray(roles) ? (roles as Record<string, unknown>).accountant : null;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return ACCOUNTANT_DEFAULT_NAV;
-  return sanitizeRoleNav(raw as { sections?: unknown; tabs?: unknown }, ACCOUNTANT_DEFAULT_NAV);
+  const scope = accountantNavScope(features);
+  if (scope === ACCOUNTANT_DEFAULT_SCOPE) return ACCOUNTANT_DEFAULT_NAV;
+  const tabs: RoleNavConfig["tabs"] = {};
+  for (const [key, value] of Object.entries(scope.tabs)) if (isSectionKey(key)) tabs[key] = value;
+  return { sections: ADMIN_SECTIONS.map((s) => s.key).filter((key) => scope.sections.includes(key)), tabs };
 }
 
 /* ------------------------------------------------------ 分頁列與首頁 --- */
@@ -1097,7 +1053,7 @@ export function subTabsFor(section: AdminSectionKey, tab: string | null | undefi
 
 /**
  * 某角色可見的分區（順序照側欄）：null＝全部。有限縮時每個分區的 href 改成該角色
- * 在該區**第一個可見分頁**（會計的「薪資與費用」入口是 /admin/expenses 而不是 /admin/payroll）；
+ * 在該區**第一個可見分頁**（會計的「出勤與簽核」入口是 /admin/attendance-statements 而不是 /admin/approvals）；
  * 一個分頁都不剩的分區不列。home 永遠在。
  */
 export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modules?: AdminModulesConfig | null): AdminSection[] {

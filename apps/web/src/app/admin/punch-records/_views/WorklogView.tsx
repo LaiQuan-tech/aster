@@ -37,7 +37,7 @@ import {
 } from "@/lib/worklog-admin-api";
 
 /**
- * 出勤 › 工作日誌（/admin/punch-records?view=worklog，2026-12-07）。三個子分頁：
+ * 出勤與簽核 › 工作日誌（/admin/punch-records?view=worklog，2026-12-07）。三個子分頁：
  *   - 日誌：日期區間＋單位／員工篩選；表格列應寫日的員工、日期、已寫／未寫、摘要，點列展開完整內容；上方附每人缺寫天數。
  *   - 每週計畫：選週，列每人是否已交，可展開看專案列（含工作事項）與待辦。
  *   - 面談紀錄：狀態篩選；可設預約時間、標記完成、取消、寫備註（PATCH /worklog-interviews/:id）。

@@ -278,8 +278,8 @@ export const tenantSettingsSchema = z.object({
        * 角色可用範圍（W4 會計角色；2026-09-22 業主決策 3「範圍做成進階功能可勾選」）。
        * `accountant.sections`：後台可見分區 key 清單；`accountant.tabs`：分區 key →
        * 可見分頁 key 清單（分區沒列＝該區全部）。key 定義見 apps/web/src/lib/admin-nav.ts
-       * 的 ADMIN_SECTIONS／ADMIN_TABS（roleNavOf 只讀認得的 key）；沒設定時前端用
-       * ACCOUNTANT_DEFAULT_NAV。設定頁整鍵覆蓋。API 端守門不讀這裡（requireFinance／
+       * 的 ADMIN_SECTIONS／ADMIN_TABS；讀法（含側欄合併前的舊分區 key）在 @hr/rules accountantNavScope，沒設定時用
+       * ACCOUNTANT_DEFAULT_SCOPE。設定頁整鍵覆蓋。API 端守門不讀這裡（requireFinance／
        * canSeeBonus 是寫死的），這只影響導覽可見性。
        */
       roles: z

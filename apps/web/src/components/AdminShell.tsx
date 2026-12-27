@@ -3,10 +3,10 @@
 /**
  * 後台共用頁框（由 app/admin/layout.tsx 掛，包住所有 /admin 底下的頁面）。
  *
- * - 桌機（md+）：左側固定側欄只列該角色可見的分區（lib/admin-nav.ts 的 sectionsForRole，HR 是全部 9 個）；分區內的分頁
+ * - 桌機（md+）：左側固定側欄只列該角色可見的分區（lib/admin-nav.ts 的 sectionsForRole，HR 是全部 7 個）；分區內的分頁
  *   在內容區頂部以 tab 列切換，有 children 的分頁再多一列子分頁膠囊——全部依路由表渲染。
  * - 手機（<md）：頂列「漢堡／頁標題／員工端」＋橫捲 tab 列（＋子分頁列）；漢堡開 BottomSheet
- *   抽屜列 9 個分區，pathname 一變就自動關。
+ *   抽屜列 7 個分區，pathname 一變就自動關。
  * - 頁首（h1／desc／返回鍵）由這裡依路由表畫，頁面本身不再放 PageHeader；detail 頁
  *   （/admin/projects/[id] 等）的 h1 用 detail.title，動態標題由頁面的 DetailHeading 補。
  *   首頁（title ""）不畫頁首。
@@ -22,12 +22,13 @@
  *   導覽層守門，別把它當安全邊界。
  * - 共用資料（appName／features／待簽筆數）走 useEssState()（模組層快取，換頁不重打）；
  *   ToastProvider 在最外層，頁面用 useToast()。
- * - 出勤分區的「打卡紀錄」分頁徽章「尚未決定 N」（2026-11-09 遲到說明併入打卡紀錄）：只在出勤分區、且
+ * - 「出勤與簽核」的待簽筆數：側欄與「簽核」分頁都有。側欄那個只在點進去就是簽核頁時才畫（看不到簽核的角色不顯示）。
+ * - 「出勤與簽核」的「打卡紀錄」分頁徽章「尚未決定 N」（2026-11-09 遲到說明併入打卡紀錄）：只在這個分區、且
  *   GET /late-reports?period=本月&decision=undecided 回 canDecide（老闆）時顯示；N＝本月還能決定的筆數
  *   （排除自己的、已鎖定的，規則同 lib/ess-badges.ts）。決定後 late-bits 廣播 LATE_REPORTS_CHANGED_EVENT → 重抓。
  * - 保留 `admin-shell` class：globals.css 的手機表格 min-width 與列印隱藏 aside/header 都靠它。
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Me } from "@/lib/admin-api";
@@ -66,7 +67,7 @@ const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
 /* ------------------------------------------------------------- icons --- */
 
-/** 9 個分區的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
+/** 7 個分區的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
 export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
   home: (
     <>
@@ -82,27 +83,14 @@ export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
       <path d="M3 12h18" />
     </>
   ),
-  approvals: (
+  attendanceApprovals: (
     <>
       <rect x="5" y="4" width="14" height="17" rx="2" />
       <path d="M9 4V3h6v1" />
       <path d="M9 13l2 2 4-4" />
     </>
   ),
-  attendance: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </>
-  ),
-  payroll: (
-    <>
-      <rect x="3" y="6" width="18" height="12" rx="2" />
-      <circle cx="12" cy="12" r="2.5" />
-      <path d="M7 12h.01M17 12h.01" />
-    </>
-  ),
-  people: (
+  peoplePayroll: (
     <>
       <circle cx="9" cy="8" r="3.5" />
       <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
@@ -184,6 +172,9 @@ function Badge({ count, label, className = "" }: { count: number; label: string;
   );
 }
 
+/** 「出勤與簽核」分區的 href 是這頁＝這個角色看得到簽核（sectionsForRole 會把 href 換成第一個可見分頁）。 */
+const APPROVALS_HREF = "/admin/approvals";
+
 /** iOS tinted 按鈕：品牌色字＋12% 品牌色底（原本是品牌色外框；名稱沿用）。 */
 const BRAND_OUTLINE: CSSProperties = {
   borderColor: "transparent",
@@ -204,7 +195,7 @@ const SIDEBAR_ACTIVE: CSSProperties = {
  * `restricted`＝登入者是受限角色（會計，roleNav 不為 null）：HR 限定（hrOnly）的分頁同樣只會因為直開網址
  * 才出現在列上，標「僅限 HR／管理者」（不是「未開放給會計」——那暗示請 HR 勾選就能開）。
  */
-/** 本月老闆還能決定的遲到說明筆數（只在 enabled＝出勤分區時抓；不是老闆或失敗＝0）。 */
+/** 本月老闆還能決定的遲到說明筆數（只在 enabled＝分頁列有「打卡紀錄」時抓；不是老闆或失敗＝0）。 */
 function useMonthLateUndecided(enabled: boolean): number {
   const [count, setCount] = useState(0);
   useEffect(() => {
@@ -227,6 +218,43 @@ function useMonthLateUndecided(enabled: boolean): number {
   return enabled ? count : 0;
 }
 
+/** 分頁列放不下時：目前分頁捲進畫面，還有內容的那一側淡出，讓人知道可以左右滑。 */
+function useTabScroll(activeKey: string | null, tabCount: number) {
+  const ref = useRef<HTMLElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  useEffect(() => {
+    const nav = ref.current;
+    if (!nav) return;
+    const measure = () => {
+      const left = nav.scrollLeft > 4;
+      const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4;
+      setMore((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    const reveal = () => {
+      // 直接改 scrollLeft：scrollIntoView 會連整頁一起捲。
+      const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (active) {
+        const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+        nav.scrollLeft += offset - (nav.clientWidth - active.offsetWidth) / 2;
+      }
+      measure();
+    };
+    reveal();
+    nav.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    // 徽章的數字晚一點才載入，會把後面的分頁往右推。
+    for (const tab of nav.children) observer.observe(tab);
+    return () => {
+      nav.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, [activeKey, tabCount]);
+  const mask = `linear-gradient(to right, ${more.left ? "transparent, #000 40px" : "#000, #000"}, ${more.right ? "#000 calc(100% - 40px), transparent" : "#000"})`;
+  const style: CSSProperties | undefined = more.left || more.right ? { maskImage: mask, WebkitMaskImage: mask } : undefined;
+  return { ref, style };
+}
+
 function TabBar({
   tabs,
   activeKey,
@@ -240,11 +268,14 @@ function TabBar({
   modules: AdminModulesConfig;
   allowedTabKeys: ReadonlySet<string> | null;
   restricted: boolean;
-  /** 分頁 key → 徽章文字（例：punches →「尚未決定 3」）。 */
-  badges?: Readonly<Record<string, string>>;
+  /** 分頁 key → 徽章（例：punches →「尚未決定 3」）。 */
+  badges?: Readonly<Record<string, ReactNode>>;
 }) {
+  const { ref, style } = useTabScroll(activeKey, tabs.length);
   return (
     <nav
+      ref={ref}
+      style={style}
       aria-label="分區分頁"
       className="ios-segmented -mx-3 flex gap-0.5 overflow-x-auto px-3 md:mx-0 md:inline-flex md:max-w-full md:rounded-[10px] md:bg-black/[0.06] md:p-[3px]"
     >
@@ -263,9 +294,7 @@ function TabBar({
             }`}
           >
             {tab.label}
-            {badges?.[tab.key] && (
-              <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">{badges[tab.key]}</span>
-            )}
+            {badges?.[tab.key]}
             {disabled && (
               <Pill tone="gray" className="ml-1.5">
                 未啟用
@@ -361,8 +390,13 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
     : null;
   const subTabs = subTabsFor(resolved.section, resolved.tab);
-  const lateUndecided = useMonthLateUndecided(resolved.section === "attendance");
-  const tabBadges = lateUndecided > 0 ? { punches: `尚未決定 ${lateUndecided}` } : undefined;
+  const lateUndecided = useMonthLateUndecided(tabs.some((tab) => tab.key === "punches"));
+  const tabBadges: Record<string, ReactNode> = {
+    approvals: <Badge count={state.pendingApprovals} label="張待簽核" className="ml-1.5" />,
+    ...(lateUndecided > 0 && {
+      punches: <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">尚未決定 {lateUndecided}</span>,
+    }),
+  };
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
   const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
   const roleLabel = me.role === "accountant" ? "會計" : "此角色";
@@ -392,7 +426,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <ToastProvider>
       <div className="admin-shell min-h-dvh md:flex" style={brandStyle}>
-        {/* 桌機側欄：9 個分區 */}
+        {/* 桌機側欄：7 個分區 */}
         <aside className="ios-glass hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-black/[0.06]">
           <div className="px-5 pb-3 pt-5">
             <Link href="/admin" className="block truncate text-[17px] font-semibold leading-snug tracking-tight" style={{ color: "var(--brand)" }}>
@@ -414,7 +448,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                 >
                   <SectionIcon name={section.icon} className="h-5 w-5 shrink-0" />
                   <span className="truncate">{section.label}</span>
-                  {section.key === "approvals" && (
+                  {section.href === APPROVALS_HREF && (
                     <Badge count={state.pendingApprovals} label="張待簽核" className="ml-auto" />
                   )}
                 </Link>
@@ -526,7 +560,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
           </div>
         </div>
 
-        {/* 手機抽屜：9 個分區＋使用者卡＋員工端＋登出 */}
+        {/* 手機抽屜：7 個分區＋使用者卡＋員工端＋登出 */}
         <BottomSheet open={drawerOpen} onClose={closeDrawer} title="功能選單">
           <nav aria-label="後台分區">
             <ul className="ios-card divide-y divide-black/[0.08] overflow-hidden rounded-2xl bg-white">
@@ -545,7 +579,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                       <span className="min-w-0 flex-1">
                         <span className={`flex items-center text-base font-medium ${active ? "" : "text-gray-800"}`}>
                           {section.label}
-                          {section.key === "approvals" && (
+                          {section.href === APPROVALS_HREF && (
                             <Badge count={state.pendingApprovals} label="張待簽核" className="ml-1.5" />
                           )}
                         </span>

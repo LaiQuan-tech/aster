@@ -29,7 +29,7 @@ import {
  *
  * 2026-12-27 從 app/admin/settings/law-watch/page.tsx 原樣搬來，兩個入口共用：
  *   • 設定 → 法規更新：<LawWatchPanel />（行為不變）
- *   • 假單與簽核 → 法規追蹤 → 法規更新紀錄：<LawWatchPanel readOnly />——只查看，不出現「立即檢查」與「標為已處理」
+ *   • 出勤與簽核 → 法規追蹤 → 法規更新紀錄：<LawWatchPanel readOnly />——只查看，不出現「立即檢查」與「標為已處理」
  *     （這兩個會寫資料、可能寄通知）。
  */
 

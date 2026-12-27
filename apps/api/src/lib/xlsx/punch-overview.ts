@@ -4,7 +4,7 @@ import type { OverviewDay, PunchOverview } from "../../services/punch-overview.j
 import { localParts } from "../tz.js"
 
 /**
- * xlsx「打卡週表」（後台出勤 › 打卡紀錄 › 週表分頁的下載；純函式，不連 DB）。
+ * xlsx「打卡週表」（後台出勤與簽核 › 打卡紀錄 › 週表分頁的下載；純函式，不連 DB）。
  * 版面：列 1 標題、列 2 期間與說明、列 3 表頭（工號｜姓名｜單位｜各日期）、列 4 起一人一列。
  * 每格寫「上班–下班」，異常（遲到／早退／缺卡／未打卡）加淡色底與文字；休假日／請假寫文字。
  */
