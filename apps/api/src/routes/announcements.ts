@@ -4,7 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireHrAdmin } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { enqueue } from "../services/notify.js"
 import { writeAuditLog } from "../services/audit.js"
@@ -368,7 +368,7 @@ announcementsRouter.get(
   "/announcements/:id/acknowledgements",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
@@ -440,7 +440,7 @@ announcementsRouter.post(
   "/announcements/:id/acknowledgements/seed",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const id = req.params.id as string
@@ -533,7 +533,7 @@ announcementsRouter.post(
   "/announcements",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const parsed = createSchema.safeParse(req.body)
@@ -642,7 +642,7 @@ announcementsRouter.patch(
   "/announcements/:id",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const id = req.params.id as string
@@ -779,7 +779,7 @@ announcementsRouter.delete(
   "/announcements/:id",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const id = req.params.id as string
@@ -844,7 +844,7 @@ announcementsRouter.post(
   "/announcement-versions/:vid/sheets",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const vid = req.params.vid as string
@@ -941,7 +941,7 @@ announcementsRouter.get(
   "/announcement-versions/:vid/sheets",
   requireAuth,
   requireTenant,
-  requireHrAdmin,
+  requireCapability("general.announcements", "edit"),
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const vid = req.params.vid as string

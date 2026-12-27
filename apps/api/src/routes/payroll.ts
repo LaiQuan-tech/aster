@@ -362,7 +362,7 @@ payrollRouter.post(
           // 一次性加減項（前期更正）：課稅補發進 gross、扣回進應扣、不課稅補發只加實發（引擎檔頭）。
           adjustmentsByEmployee.get(sal.employee_id) ?? [],
           // 員工固定津貼（2026-11-08）：當月有效的自動帶入；應稅進 gross、伙食費 2,400 內免稅只加實發（引擎檔頭）。
-          { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [], period },
+          { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [], period, incomeTax: inputs.incomeTaxByEmployee?.get(sal.employee_id) },
         ]
         let breakdown: ReturnType<typeof computePayslip>
         try {

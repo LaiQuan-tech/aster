@@ -56,6 +56,7 @@ import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSu
 import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
+import { IncomeTaxCard } from "./_components/IncomeTaxCard";
 import { SalaryGapBatchCard } from "./_components/SalaryGapBatchCard";
 import { BatchAnomalyCard } from "../attendance-statements/_components/BatchAnomalyCard";
 import { MonthCloseFlowBar } from "@/components/MonthCloseFlowBar";
@@ -597,6 +598,7 @@ export default function PayrollMonthPage() {
         </div>
       )}
 
+      <IncomeTaxCard />
       {!locked && <BatchAnomalyCard period={period} refreshKey={refreshKey} onChanged={() => void afterChange()} onPickEmployee={pickFromAttention} />}
       {!locked && <SalaryGapBatchCard people={rows.filter((r) => r.salaryGap)} onChanged={() => void afterChange()} />}
 

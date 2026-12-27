@@ -257,6 +257,16 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       ],
     },
     {
+      // 2026-12-27 業主追加：公司組織表放進人資區獨立入口（兩步直達）。
+      // 原本埋在「員工 → 部門與組織圖」子分頁；現在人資區直接有「公司組織表」，
+      // 直達部門頁的組織圖區塊（?view=org）。舊網址 /admin/org-chart 轉址保留。
+      key: "orgChart",
+      label: "公司組織表",
+      href: "/admin/departments?view=org",
+      title: "公司組織表",
+      desc: "全公司部門與人員的組織圖；部門、主管與人員歸屬在這裡維護",
+    },
+    {
       key: "punchRecords",
       label: "打卡紀錄",
       href: "/admin/punch-records",
@@ -747,6 +757,15 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       ],
     },
     {
+      // 2026-12-27 業主追加：權限總覽——所有角色 × 功能矩陣，管理員在此調整（即時生效、留稽核）。
+      key: "permissions",
+      label: "權限總覽",
+      href: "/admin/permissions",
+      title: "權限總覽",
+      desc: "每個角色能看、能編輯、能審核什麼，一張表看清；管理員可直接調整，改完立即生效",
+      hrOnly: true,
+    },
+    {
       key: "ai",
       label: "AI 助理",
       href: "/admin/ai",
@@ -1115,7 +1134,18 @@ function isSectionKey(key: string): key is AdminSectionKey {
  * accountant → tenants.features.roles.accountant（格式不對的部分退回預設）→ 沒設定＝ACCOUNTANT_DEFAULT_NAV。
  * 讀法（含舊分區、舊分頁 key 的對照）在 @hr/rules 的 accountantNavScope，與 API 共用；這裡只留認得的分區並照側欄排序。
  */
+/** 總務行政預設範圍（2026-12-27）：只進總務區＋人資區的公司組織表（唯讀辨識人員），其餘不列。 */
+export const GENERAL_AFFAIRS_DEFAULT_NAV: RoleNavConfig = {
+  sections: ["home", "generalAffairs", "hr", "admin"],
+  tabs: {
+    generalAffairs: ["vehicles", "duty", "announceInfo"],
+    hr: ["orgChart"],
+    admin: [],
+  },
+};
+
 export function roleNavOf(role: string | null | undefined, features: Record<string, unknown> | null | undefined): RoleNavConfig | null {
+  if (role === "general_affairs") return GENERAL_AFFAIRS_DEFAULT_NAV;
   if (role !== "accountant") return null;
   const scope = accountantNavScope(features);
   if (scope === ACCOUNTANT_DEFAULT_SCOPE) return ACCOUNTANT_DEFAULT_NAV;

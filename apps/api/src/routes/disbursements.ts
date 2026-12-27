@@ -2,7 +2,8 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireFinance, requireHrAdmin } from "../middleware/role.js"
+import { requireHrAdmin } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
 import {
   DISBURSEMENT_METHODS,
@@ -225,7 +226,8 @@ function sendXlsx(res: Response, buffer: Buffer, filename: string): void {
   res.send(buffer)
 }
 
-const guards = [requireAuth, requireTenant, requireFinance] as const
+// 2026-12-27 權限矩陣：放款金額明細預設會計／老闆可編輯，HR 預設看不到（可在權限總覽調整）。
+const guards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "edit")] as const
 /** HR 專屬（變更簽核人／撤回送簽）。 */
 const hrGuards = [requireAuth, requireTenant, requireHrAdmin] as const
 /** 簽核動作：任何員工都可能是候選（主管不一定是會計）；能不能簽由關卡決定。 */

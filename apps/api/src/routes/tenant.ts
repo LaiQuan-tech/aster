@@ -205,6 +205,13 @@ export const tenantSettingsSchema = z.object({
       payroll: z
         .object({
           periodUnlockEmpIds: z.array(z.string().uuid()).max(50).optional(),
+          /** 所得稅代扣（2026-12-27：預設啟用查表，管理員可關閉；flat5＝未填免稅額申報表 5%）。 */
+          incomeTax: z
+            .object({
+              enabled: z.boolean().optional(),
+              method: z.enum(["table", "flat5"]).optional(),
+            })
+            .optional(),
         })
         .optional(),
       /** 工作日誌主動通知（2026-12-25）：沒設＝暫停；見 @hr/rules isWorklogNotificationsEnabled。 */

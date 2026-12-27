@@ -93,3 +93,32 @@ describe("健保費（本人 + 眷屬）", () => {
     expect([0, 1, 2, 3, 5].map((n) => nhiEmployeePremium(40_100, n, rate, share))).toEqual([622, 1244, 1866, 2488, 2488])
   })
 })
+
+import { salaryWithholdingByTable, withholdingTableFor, incomeTaxSettingsOf } from "../tw-tax.js"
+describe("薪資所得扣繳稅額表（查表，115/116 年度）", () => {
+  it("官方表值核對：無扶養 90,500 以下 0、90,501 起扣 2,020", () => {
+    expect(salaryWithholdingByTable(90500, 0, 2027)).toBe(0)
+    expect(salaryWithholdingByTable(90501, 0, 2027)).toBe(2020)
+    expect(salaryWithholdingByTable(91000, 0, 2027)).toBe(2020)
+    expect(salaryWithholdingByTable(91500, 0, 2027)).toBe(2050)
+    expect(salaryWithholdingByTable(92000, 0, 2027)).toBe(2070)
+    expect(salaryWithholdingByTable(100000, 0, 2027)).toBe(2470)
+  })
+  it("扶養人數越多起扣越高：100,000 扶養 1 人 2,050、2 人 0", () => {
+    expect(salaryWithholdingByTable(100000, 1, 2027)).toBe(2050)
+    expect(salaryWithholdingByTable(100000, 2, 2027)).toBe(0)
+    expect(salaryWithholdingByTable(99000, 1, 2027)).toBe(0)
+    expect(salaryWithholdingByTable(99500, 1, 2027)).toBe(2020)
+    expect(salaryWithholdingByTable(99501, 1, 2027)).toBe(2050)
+  })
+  it("115 與 116 年度金額相同；未公告年度用最新版", () => {
+    expect(salaryWithholdingByTable(120000, 0, 2026)).toBe(salaryWithholdingByTable(120000, 0, 2027))
+    expect(withholdingTableFor(2028).label).toBe("116年度")
+    expect(withholdingTableFor(2027).thresholdNoDependents).toBe(90501)
+  })
+  it("公司設定預設啟用查表，管理員可關閉", () => {
+    expect(incomeTaxSettingsOf(null)).toEqual({ enabled: true, method: "table" })
+    expect(incomeTaxSettingsOf({ payroll: { incomeTax: { enabled: false } } }).enabled).toBe(false)
+    expect(incomeTaxSettingsOf({ payroll: { incomeTax: { method: "flat5" } } }).method).toBe("flat5")
+  })
+})

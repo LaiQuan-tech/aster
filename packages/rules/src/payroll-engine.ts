@@ -58,7 +58,7 @@
  * → 兩者都 0。
  */
 
-import { nhiEmployeePremium } from "./tw-tax.js";
+import { nhiEmployeePremium, salaryWithholdingByTable, salaryWithholdingNoExemptionForm, withholdingTableFor } from "./tw-tax.js";
 import { MEAL_ALLOWANCE_TAX_FREE_MONTHLY, insurableFixedAllowanceTotal } from "./fixed-allowances.js";
 import { overtimeMinutesBeforeMinCharge } from "./worktime-engine.js";
 import {
@@ -977,6 +977,16 @@ export function computePayslip(
     rules.pension?.selfContribBase === "labor_insured" ? (insured ? insured.labor : salary.laborInsuredSalary) || pensionWage : pensionWage;
   const pensionVoluntary = pensionWage > 0 ? employerPensionOf(selfContribWage, salary.pensionVoluntaryRate ?? 0, pensionDays) : 0;
   const advance = round(salary.advance ?? 0);
+  // 所得稅代扣 (2026-12-27):以應發 gross 為全月給付總額;查表或未填申報表 5%。
+  // 勞工自願提繳退休金不計入薪資所得 (勞退條例 §14),扣繳基礎先減自提額。
+  const incomeTaxCfg = extras.incomeTax?.enabled ? extras.incomeTax : null;
+  const taxYear = extras.period && /^\d{4}-/.test(extras.period) ? Number(extras.period.slice(0, 4)) : new Date().getFullYear();
+  const taxableGross = Math.max(0, round(gross - pensionVoluntary));
+  const incomeTax = incomeTaxCfg
+    ? incomeTaxCfg.method === "flat5"
+      ? salaryWithholdingNoExemptionForm(taxableGross)
+      : salaryWithholdingByTable(taxableGross, incomeTaxCfg.dependents, taxYear)
+    : 0;
   const totalDeductions = round(
     laborInsurance +
       healthInsurance +
@@ -984,7 +994,8 @@ export function computePayslip(
       advance +
       leaveDeduction +
       lateEarlyDeduction +
-      adjustmentDeductions,
+      adjustmentDeductions +
+      incomeTax,
   );
 
   // 代墊支出是「代收代付」,不是薪資所得 → 不進 gross,直接加在實發。
@@ -999,6 +1010,7 @@ export function computePayslip(
   if (pensionVoluntary !== 0)
     lines.push({ label: pensionDays < 30 ? `勞工自願提繳退休金(提繳 ${pensionDays} 日)` : "勞工自願提繳退休金", amount: -pensionVoluntary });
   if (advance !== 0) lines.push({ label: "預支", amount: -advance });
+  if (incomeTax !== 0) lines.push({ label: "所得稅代扣", amount: -incomeTax });
   if (leaveDeduction !== 0) lines.push(...leaveLines);
   if (lateEarlyDeduction !== 0)
     lines.push({ label: "遲到早退扣款", amount: -lateEarlyDeduction });
@@ -1059,6 +1071,10 @@ export function computePayslip(
       : {}),
     ...(insuredSalaryMissing ? { insuredSalaryMissing: true as const } : {}),
     advance,
+    ...(incomeTax !== 0 ? { incomeTax } : {}),
+    ...(incomeTaxCfg
+      ? { incomeTaxInfo: { method: incomeTaxCfg.method, dependents: incomeTaxCfg.dependents, tableLabel: withholdingTableFor(taxYear).label, taxableGross } }
+      : {}),
     leaveDeduction,
     lateEarlyDeduction,
     totalDeductions,

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireFinance } from "../middleware/role.js"
+import { requireCapability } from "../middleware/capability.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { todayKey } from "../lib/tz.js"
@@ -32,7 +32,7 @@ export const disbursementReportsRouter = Router()
  */
 
 // W4：放款樞紐屬「專案與財務」，會計看得到（同 routes/disbursements.ts 的 requireFinance）。
-const guards = [requireAuth, requireTenant, requireFinance] as const
+const guards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "view")] as const
 
 function parseGroupBy(v: unknown): DisbursementPivotGroupBy | null {
   if (typeof v !== "string") return null

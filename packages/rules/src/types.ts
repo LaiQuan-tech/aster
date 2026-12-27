@@ -313,8 +313,14 @@ export interface PayslipFixedAllowanceLine {
 export interface PayrollExtras {
   /** 本期有效的固定津貼。預設無。 */
   fixedAllowances?: readonly FixedAllowanceInput[];
-  /** 計算月份 'YYYY-MM' (選勞退月提繳分級表的版本用);省略 = 規則裡最新的一組。 */
+  /** 計算月份 'YYYY-MM' (選勞退月提繳分級表／扣繳稅額表的版本用);省略 = 最新的一組。 */
   period?: string;
+  /**
+   * 所得稅代扣 (2026-12-27 業主決策:自動啟用、管理員可關閉)。
+   * 省略 = 不扣 (引擎舊行為;API 層依公司設定預設啟用後才傳入)。
+   * dependents = 配偶及受扶養親屬人數 (免稅額申報表);method table=查稅額表、flat5=未填申報表 5%。
+   */
+  incomeTax?: { enabled: boolean; method: "table" | "flat5"; dependents: number };
 }
 
 /** 薪資單逐項。amount 正為加項、負為扣項。 */

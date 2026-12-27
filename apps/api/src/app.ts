@@ -3,6 +3,7 @@ import cors from "cors"
 import { logger } from "./lib/logger.js"
 import { adminTenantsRouter } from "./routes/admin-tenants.js"
 import { tenantRouter } from "./routes/tenant.js"
+import { permissionsRouter } from "./routes/permissions.js"
 import { employeesRouter } from "./routes/employees.js"
 import { employeeStatementsRouter } from "./routes/employee-statements.js"
 import { authAccountsRouter } from "./routes/auth-accounts.js"
@@ -194,6 +195,7 @@ app.use(essTabGuard)
 // Feature routes.
 app.use(adminTenantsRouter)
 app.use(tenantRouter)
+app.use(permissionsRouter) // /permissions 權限總覽矩陣（2026-12-27）
 app.use(authAccountsRouter) // /employees/bulk-invite、/employees/:id/invite|send-reset、/auth/forgot-password、/me/password*
 app.use(employeesRouter)
 app.use(employeeStatementsRouter) // /employees/:id/statements、出勤統計表／薪資明細表 xlsx、/my/payslip-statement(s)

@@ -2495,6 +2495,7 @@ async function composeLiveView(
         computePayslip(policy.days, applyEmployeeSalaryPolicy(inputs.features, inputs.salary), policy.rules, inputs.expenses, inputs.allowances, inputs.adjustments, {
           fixedAllowances: inputs.fixedAllowances ?? [],
           period: sheet.period,
+          incomeTax: inputs.incomeTax,
         }),
         inputs.rules,
         { days: policy.days, rules: policy.rules },
