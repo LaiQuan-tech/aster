@@ -415,6 +415,47 @@ describe("PUT /rule-config：2025 年以前的月份保留既有費率", () => {
   })
 })
 
+describe("PUT /rule-config：底稿版號 baseVersion", () => {
+  const { insurance: _omit, ...config } = DEFAULT_RULE_CONFIG
+  const put = (over: object) => auth(request(server).put("/rule-config")).send({ ...config, effectiveFrom: "2027-01-01", ...over })
+  const rows = () => fake.db.rule_configs!
+  beforeEach(() => {
+    fake.db.rule_configs = [{ id: "r1", ...ruleRow(config) }]
+  })
+
+  it("兩人從同一版開始改：先存的成功，後存的 409、不寫入，也不停用別人的版本", async () => {
+    const first = await put({ baseVersion: 1 })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(first.body.version).toBe(2)
+    expect(rows().at(-1)!.config).not.toHaveProperty("baseVersion")
+    const second = await put({ baseVersion: 1 })
+    expect(second.status).toBe(409)
+    expect(second.body).toMatchObject({ error: "rule_config_changed", currentVersion: 2 })
+    expect(rows()).toHaveLength(2)
+    expect(rows().find((r) => r.version === 2)!.active).toBe(true)
+  })
+
+  it("沒帶、或帶 null → 照舊接著存；還沒存過規則 → 底稿版號 0", async () => {
+    expect((await put({})).body.version).toBe(2)
+    expect((await put({ baseVersion: null })).body.version).toBe(3)
+    fake.db.rule_configs = []
+    expect((await put({ baseVersion: 0 })).body.version).toBe(1)
+  })
+
+  it.each([["1"], [-1], [1.5]])("格式不對（%s）→ 400，不寫入", async (baseVersion) => {
+    const res = await put({ baseVersion })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe("invalid_base_version")
+    expect(rows()).toHaveLength(1)
+  })
+
+  it("權限不變：一般員工帶了也是 403", async () => {
+    fake.db.employees!.find((e) => e.id === HR)!.role = "employee"
+    expect((await put({ baseVersion: 1 })).status).toBe(403)
+    expect(rows()).toHaveLength(1)
+  })
+})
+
 describe("草稿輸入摘要", () => {
   it("小數加總的浮點尾數不同 → 摘要相同；差一分錢 → 不同", () => {
     const ref = (expenses: number, advance: number) =>

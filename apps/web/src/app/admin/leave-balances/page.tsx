@@ -99,8 +99,9 @@ function LeaveBalancesContent() {
   const [grantMigrate, setGrantMigrate] = useState(false);
   /** 還有幾列舊的曆年列可以搬；0＝不顯示那個選項。 */
   const [migratable, setMigratable] = useState(0);
-  /** 上面那個查詢的狀態；沒查完或失敗時不能正式執行（可能漏掉要搬的列）。 */
+  /** 上面那個查詢的狀態；沒查完或失敗時不能預覽也不能執行（可能漏掉要搬的列）。 */
   const [migrateCheck, setMigrateCheck] = useState<"loading" | "ok" | "error">("loading");
+  const [migrateError, setMigrateError] = useState("");
   const [migrateRetry, setMigrateRetry] = useState(0);
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantPreview, setGrantPreview] = useState<AnnualGrantResult | null>(null);
@@ -226,8 +227,10 @@ function LeaveBalancesContent() {
         setMigratable(r.migrated.length);
         setMigrateCheck("ok");
       })
-      .catch(() => {
-        if (!stale) setMigrateCheck("error");
+      .catch((err) => {
+        if (stale) return;
+        setMigrateError(err instanceof Error ? err.message : "查詢失敗");
+        setMigrateCheck("error");
       });
     return () => {
       stale = true;
@@ -244,7 +247,7 @@ function LeaveBalancesContent() {
 
   /** dryRun=true 只算不寫；dryRun=false 才真的發放／搬遷。 */
   async function runGrant(dryRun: boolean) {
-    if (!dryRun && (!grantPreviewParams || migrateCheck !== "ok")) return;
+    if (migrateCheck !== "ok" || (!dryRun && !grantPreviewParams)) return;
     setGrantBusy(true);
     if (dryRun) clearGrantResult();
     else setGrantError(null);
@@ -535,8 +538,8 @@ function LeaveBalancesContent() {
                 </label>
               )}
               <div className="flex items-end gap-2">
-                <PrimaryButton onClick={() => void runGrant(true)} disabled={grantBusy}>
-                  {grantBusy ? "處理中…" : "預覽"}
+                <PrimaryButton onClick={() => void runGrant(true)} disabled={grantBusy || migrateCheck !== "ok"}>
+                  {grantBusy ? "處理中…" : migrateCheck === "loading" ? "檢查中…" : "預覽"}
                 </PrimaryButton>
                 <button
                   type="button"
@@ -550,7 +553,7 @@ function LeaveBalancesContent() {
             </div>
             {migrateCheck === "error" && (
               <p className="mt-3 text-sm text-amber-700">
-                查不到有沒有舊的曆年列要搬，暫時不能正式執行。
+                查不到有沒有舊的曆年列要搬，暫時不能預覽與執行（{migrateError}）。
                 <button type="button" className="ml-2 underline" onClick={() => setMigrateRetry((n) => n + 1)}>再查一次</button>
               </p>
             )}

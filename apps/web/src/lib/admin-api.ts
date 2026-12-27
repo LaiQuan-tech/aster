@@ -1954,17 +1954,14 @@ export function withoutStatutoryRules<T extends object>(config: T): T {
 }
 
 /**
- * opts.effectiveFrom："now" = 立即生效（今天）、undefined/不傳 = 後端預設下個月1號、
- * "YYYY-MM-DD" = 指定生效日。
- * 不傳 opts 時序列化結果跟改動前完全一樣（JSON.stringify 會省略值為 undefined 的欄位），
- * 舊呼叫端（apps/web/src/app/admin/module-settings/page.tsx 的兩處 saveRuleConfig(...)）
- * 不用跟著改。
+ * opts.effectiveFrom："now" = 今天、undefined/不傳 = 後端預設下個月1號、"YYYY-MM-DD" = 指定生效日。
+ * opts.baseVersion：畫面載入時的最大版號；寫入時已有更新的版本 → 409 rule_config_changed。
  */
-export async function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?: string }) {
+export async function saveRuleConfig(config: RuleConfig, opts?: { effectiveFrom?: string; baseVersion?: number }) {
   try {
     return await apiFetch<{ id: string; version: number; effectiveFrom: string }>("/rule-config", {
       method: "PUT",
-      body: JSON.stringify({ ...withoutStatutoryRules(config), effectiveFrom: opts?.effectiveFrom }),
+      body: JSON.stringify({ ...withoutStatutoryRules(config), effectiveFrom: opts?.effectiveFrom, baseVersion: opts?.baseVersion }),
     });
   } finally {
     // 不論成敗都清（失敗也可能其實已寫入），下次出勤統計表重抓版本清單。

@@ -16,46 +16,89 @@ import {
   type OvertimeBasis,
   type OvertimeBeyondCap,
   type RegularLeavePay,
+  ruleVersionInForce,
   type RuleConfigExt,
+  type RuleConfigVersionFull,
 } from "./rule-config-api";
 
-/** 一張卡的狀態：form＝目前填的、loaded＝載入時的內容；兩者不同的欄位就是使用者改過的。 */
+/**
+ * 一張卡的狀態：form＝目前填的、loaded＝載入時的內容；兩者不同的欄位就是使用者改過的。
+ * touched＝重新載入時底下的值已經變了、但保留使用者填的值的欄位：之後就算改回原本的數字也算使用者的決定。
+ */
 export interface FormCard<F> {
   form: F;
   loaded: F;
+  touched?: (keyof F)[];
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export const loadCard = <F>(form: F): FormCard<F> => ({ form, loaded: form });
 
+const isEdited = <F extends object>(card: FormCard<F>, k: keyof F) => !same(card.form[k], card.loaded[k]) || !!card.touched?.includes(k);
+
 export function editedKeys<F extends object>(card: FormCard<F>): (keyof F)[] {
-  return (Object.keys(card.form) as (keyof F)[]).filter((k) => !same(card.form[k], card.loaded[k]));
+  return (Object.keys(card.form) as (keyof F)[]).filter((k) => isEdited(card, k));
 }
 
+/** 有沒有還沒存的修改（不分哪一張卡）。 */
+export const hasEdits = (card: { form: object; loaded: object; touched?: readonly unknown[] }) => !same(card.form, card.loaded) || !!card.touched?.length;
+
+/** 整份比對的欄位：重新載入後保留舊的載入值，別人也改過時存檔才擋得下來。 */
+const WHOLE_FIELDS = new Set(["weekdayTiers", "restDayTiers", "monthlyAlertHours", "tiers", "mealMode", "mealBreakEnabled"]);
+/** 改了晚餐的任何一欄，就連扣除方式一起保留：分鐘數是照當時的扣除方式填的。 */
+const MEAL_FIELDS = ["mealBreakEnabled", "mealMode", "mealAfterMinutes", "mealDeductMinutes"];
+
 /**
- * 存檔後換成最新的實際生效內容。`submitted`＝剛送出去的表單（別張卡存檔時不傳）：送出去的修改算完成、不再是「改過」；
- * 送出之後才又打的字、以及別張卡還沒存的修改保留。
+ * 重新讀到規則後更新表單：沒改過的欄位換成最新內容，還沒存的修改保留。
+ * `submitted`＝剛存成功的表單（別張卡存檔、或單純重新載入時不傳）：送出去的修改算完成，不再是「改過」。
+ * `changedByOthers`＝這段期間別人改過的欄位。
  */
-export function refreshCard<F extends object>(card: FormCard<F>, fresh: F, submitted: F = card.loaded): FormCard<F> {
+export function refreshCard<F extends object>(card: FormCard<F>, fresh: F, submitted?: F, changedByOthers: readonly (keyof F)[] = []): FormCard<F> {
+  const origin = submitted ?? card.loaded;
+  const keys = Object.keys(fresh) as (keyof F)[];
+  const kept = new Set(keys.filter((k) => (submitted ? !same(card.form[k], submitted[k]) : isEdited(card, k))));
+  const mealKept = keys.some((k) => kept.has(k) && MEAL_FIELDS.includes(k as string));
   const out: FormCard<F> = { form: { ...fresh }, loaded: { ...fresh } };
-  for (const k of Object.keys(fresh) as (keyof F)[]) {
-    if (same(card.form[k], submitted[k])) continue;
+  const touched: (keyof F)[] = [];
+  for (const k of keys) {
+    const whole = WHOLE_FIELDS.has(k as string);
+    if (!kept.has(k) && !(mealKept && whole && MEAL_FIELDS.includes(k as string))) continue;
     out.form[k] = card.form[k];
-    out.loaded[k] = submitted[k];
+    if (whole) out.loaded[k] = origin[k];
+    if (kept.has(k) && (card.touched?.includes(k) || changedByOthers.includes(k) || !same(fresh[k], origin[k]))) touched.push(k);
   }
-  return out;
+  return touched.length > 0 ? { ...out, touched } : out;
 }
 
 /** 改過、而且與底稿顯示值不同才算要寫。 */
 function changedKeys<F extends object>(card: FormCard<F>, shown: F): (...keys: (keyof F)[]) => boolean {
-  return (...keys) => keys.some((k) => !same(card.form[k], card.loaded[k]) && !same(card.form[k], shown[k]));
+  return (...keys) => keys.some((k) => isEdited(card, k) && !same(card.form[k], shown[k]));
+}
+
+/** `before` 之後別人存的版本改了哪些欄位；逐月比「原本採用的」與「現在採用的」。`own`＝自己存的版本。 */
+export function changesByOthers<F extends object>(
+  before: readonly RuleConfigVersionFull[],
+  after: readonly RuleConfigVersionFull[],
+  own: ReadonlySet<number>,
+  hydrate: (config: RuleConfig) => F,
+): { key: keyof F; value: F[keyof F]; month: string }[] {
+  const known = Math.max(0, ...before.map((v) => v.version));
+  const months = [...new Set(after.filter((v) => v.version > known && !own.has(v.version) && v.effectiveFrom).map((v) => v.effectiveFrom!.slice(0, 7)))].sort();
+  return months.flatMap((month) => {
+    const was = ruleVersionInForce(before, `${month}-01`)?.config;
+    const now = ruleVersionInForce(after, `${month}-01`)?.config;
+    if (!was || !now) return [];
+    const old = hydrate(was);
+    const fresh = hydrate(now);
+    return (Object.keys(fresh) as (keyof F)[]).filter((key) => !same(old[key], fresh[key])).map((key) => ({ key, value: fresh[key], month }));
+  });
 }
 
 /** 改過的整份表格：要套用的那一版與畫面載入時不同 → 擋下。 */
 function assertSameTable(loaded: unknown, shown: unknown, label: string): void {
   if (!same(loaded, shown)) {
-    throw new Error(`沒有儲存：要套用的那一版裡，「${label}」和畫面載入的不一樣。請用上方的「載入」帶出那一版的內容再改；沒有這個按鈕就重新整理頁面`);
+    throw new Error(`沒有儲存：要套用的那一版裡，「${label}」和畫面載入的不一樣。請用上方的「載入第 N 版的內容來改」帶出那一版再改；上方沒有那一版就重新整理頁面`);
   }
 }
 
@@ -72,10 +115,16 @@ function optionalPositive(text: string, label: string): number | undefined {
   return n;
 }
 
+/** 數字框裡是瀏覽器認不得的文字（value 會變成空字串）：記成這個，才不會被當成留空。 */
+export const BAD_NUMBER = "不是數字";
+
 /** 必填的整數（後端這些欄位只收整數）；空白不猜。 */
-function integerAtLeast(min: number, text: string, label: string): number {
+function integerIn(min: number, max: number, text: string, label: string): number {
   const n = Number(text);
-  if (text.trim() === "" || !Number.isInteger(n) || n < min) throw new Error(`「${label}」要填 ${min} 以上的整數${min === 0 ? "（不需要就填 0）" : ""}`);
+  if (text.trim() === "" || !Number.isInteger(n) || n < min || n > max) {
+    const range = max === Infinity ? `${min} 以上` : `${min}～${max}`;
+    throw new Error(`「${label}」要填 ${range} 的整數${min === 0 ? "（不需要就填 0）" : ""}`);
+  }
   return n;
 }
 
@@ -270,25 +319,34 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
   if (changed("unitMinutes", "mode", "minimumMinutes")) {
     // 起點是底稿目前的實際值，只換改過的欄位。
     ot.rounding = {
-      unitMinutes: changed("unitMinutes") ? integerAtLeast(1, form.unitMinutes, "取整單位（分）") : Number(shown.unitMinutes),
+      unitMinutes: changed("unitMinutes") ? integerIn(1, 240, form.unitMinutes, "取整單位（分）") : Number(shown.unitMinutes),
       mode: changed("mode") ? form.mode : shown.mode,
-      minimumMinutes: changed("minimumMinutes") ? integerAtLeast(0, form.minimumMinutes, "最低計入（分）") : Number(shown.minimumMinutes),
+      minimumMinutes: changed("minimumMinutes") ? integerIn(0, 240, form.minimumMinutes, "最低計入（分）") : Number(shown.minimumMinutes),
     };
   }
   const mealFields = changed("mealMode", "mealAfterMinutes", "mealDeductMinutes");
+  // 使用者自己把晚餐扣除打開：三欄一律照畫面，不管要套用的那一版原本是哪一種扣除方式。
+  const mealReEnabled = form.mealBreakEnabled && isEdited(card, "mealBreakEnabled");
   if (changed("mealBreakEnabled") && !form.mealBreakEnabled) {
     ot.mealBreak = null;
-  } else if (form.mealBreakEnabled && (changed("mealBreakEnabled") || mealFields)) {
-    if (!shown.mealBreakEnabled && !changed("mealBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉晚餐扣除，改晚餐的分鐘不會有作用。請用上方的「載入」帶出那一版的內容再改");
+  } else if (mealReEnabled ? !shown.mealBreakEnabled || (["mealMode", "mealAfterMinutes", "mealDeductMinutes"] as const).some((k) => form[k] !== shown[k]) : form.mealBreakEnabled && mealFields) {
+    if (!mealReEnabled) {
+      if (!shown.mealBreakEnabled) throw new Error("沒有儲存：要套用的那一版已經關閉晚餐扣除，改晚餐的分鐘不會有作用。請用上方的「載入」帶出那一版的內容再改");
+      // 兩種扣除方式的分鐘數意義不同，不能拿一種的分鐘套到另一種。
+      assertSameTable(loaded.mealMode, shown.mealMode, "晚餐扣除方式");
+    }
     // 重新啟用、或換扣除方式（畫面會一起換掉兩個分鐘數）→ 三欄照畫面；只改分鐘 → 只換那一欄。
-    const all = changed("mealBreakEnabled", "mealMode");
+    const all = mealReEnabled || changed("mealMode");
     ot.mealBreak = {
       mode: all ? form.mealMode : shown.mealMode,
-      afterMinutes: all || changed("mealAfterMinutes") ? integerAtLeast(0, form.mealAfterMinutes, "延長工時超過幾分鐘扣（門檻分）") : Number(shown.mealAfterMinutes),
-      deductMinutes: all || changed("mealDeductMinutes") ? integerAtLeast(0, form.mealDeductMinutes, "扣除分鐘") : Number(shown.mealDeductMinutes),
+      afterMinutes: all || changed("mealAfterMinutes") ? integerIn(0, Infinity, form.mealAfterMinutes, "延長工時超過幾分鐘扣（門檻分）") : Number(shown.mealAfterMinutes),
+      deductMinutes: all || changed("mealDeductMinutes") ? integerIn(0, 240, form.mealDeductMinutes, "扣除分鐘") : Number(shown.mealDeductMinutes),
     };
+    // 「有勾才扣」的門檻通常是 0，不受這條限制。
+    const { mode, afterMinutes, deductMinutes } = ot.mealBreak;
+    if (mode === "auto" && deductMinutes! > afterMinutes!) throw new Error(`「扣除分鐘」（${deductMinutes}）不能大於門檻（${afterMinutes} 分）`);
   }
-  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerAtLeast(1, form.dailyCapMinutes, "單日加班上限（分）");
+  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerIn(1, Infinity, form.dailyCapMinutes, "單日加班上限（分）");
   if (changed("monthlyAlertHours")) {
     assertSameTable(loaded.monthlyAlertHours, shown.monthlyAlertHours, "月加班警示門檻");
     ot.monthlyAlertHours = form.monthlyAlertHours.map((v) => optionalPositive(v, "月加班警示門檻")).filter((v): v is number => v !== undefined);
@@ -308,7 +366,8 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
     att.offDayBreak = null;
   } else if (form.offDayBreakEnabled && changed("offDayBreakEnabled", "offDayBreakFrom")) {
     if (!shown.offDayBreakEnabled && !changed("offDayBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉假日出勤扣休息，改生效日不會有作用。請用上方的「載入」帶出那一版的內容再改");
-    att.offDayBreak = { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom };
+    if (!form.offDayBreakFrom) throw new Error("假日出勤扣休息的「生效日」要填（不要扣就取消勾選）");
+    att.offDayBreak = { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom };
   }
 
   if (changed("hourlyDailyRoundingEnabled")) pay.hourlyDailyRounding = form.hourlyDailyRoundingEnabled ? { unitMinutes: 30, mode: "floor" } : undefined;
@@ -319,7 +378,7 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
     if (changed("payDayMonthly")) payDay.monthly = payDayValue(form.payDayMonthly, "給付日期（月薪制）");
     pay.payDay = Object.keys(compact(payDay)).length > 0 ? compact(payDay) : undefined;
   }
-  if (changed("hourlyWageDivisor")) pay.hourlyWageDivisor = optionalPositive(form.hourlyWageDivisor, "時薪除數");
+  if (changed("hourlyWageDivisor")) pay.hourlyWageDivisor = form.hourlyWageDivisor.trim() === "" ? undefined : integerIn(1, 744, form.hourlyWageDivisor, "時薪除數");
   if (changed("requireApprovedSheet")) pay.requireApprovedSheet = form.requireApprovedSheet;
   if (changed("requireAnomalyAck")) pay.requireAnomalyAck = form.requireAnomalyAck;
 
@@ -466,4 +525,98 @@ export function applyPensionForm(base: RuleConfig, card: FormCard<PensionForm>):
   }
   const keep = <T extends object>(before: T | undefined, after: T): T | undefined => (before || Object.keys(compact(after)).length > 0 ? compact(after) : undefined);
   return compact({ ...ext, pension: keep(ext.pension, pension), allowance: keep(ext.allowance, allowance) });
+}
+
+/* ------------------------------------------------------------ 畫面提示 --- */
+
+/** 倍率表本身會少算錢（中間有缺口、最後一段有上限）時的說明；沒有設定倍率、或沒問題＝null。 */
+export function tierTableProblem(rows: readonly TierFormRow[], label: string): string | null {
+  if (rows.every(isBlankTier)) return null;
+  try {
+    buildTieredRule("weekday_ot", rows, undefined, label);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : null;
+  }
+}
+
+/** 時薪除數改動超過原值的 ±50% → 確認文字；沒有設定＝240。 */
+export function divisorChangeWarning(before: RuleConfig, after: RuleConfig): string | null {
+  const from = before.payroll.hourlyWageDivisor ?? 240;
+  const to = after.payroll.hourlyWageDivisor ?? 240;
+  if (Math.abs(to - from) <= from * 0.5) return null;
+  return `時薪除數要從 ${from} 改成 ${to}，換算出的時薪會變成原本的 ${Math.round((from / to) * 100) / 100} 倍，影響加班費與扣款。確定要改嗎？`;
+}
+
+type AnyField = keyof OvertimeParamsForm | keyof AnnualLeaveForm | keyof PensionForm;
+const FIELD_LABELS: Record<AnyField, string> = {
+  unitMinutes: "取整單位（分）",
+  mode: "取整模式",
+  minimumMinutes: "最低計入（分）",
+  mealBreakEnabled: "啟用晚餐扣除",
+  mealMode: "晚餐扣除方式",
+  mealAfterMinutes: "延長工時超過幾分鐘扣（門檻分）",
+  mealDeductMinutes: "扣除分鐘",
+  dailyCapMinutes: "單日加班上限（分）",
+  monthlyAlertHours: "月加班警示門檻",
+  hourlyWageDivisor: "時薪除數",
+  fixedHolidayMinChargeHours: "國定假日做 1 給 8（小時）",
+  weekdayTiers: "平日加班倍率",
+  restDayTiers: "休息日加班倍率",
+  lateEarlyEnabled: "遲到早退扣款",
+  requireApprovedSheet: "結算薪資前須出勤表已核准",
+  requireAnomalyAck: "結算薪資前須異常已確認",
+  basis: "加班起算",
+  monthlyCapHours: "月加班上限（小時）",
+  beyondCap: "超過上限",
+  regularLeavePay: "例假出勤加發",
+  fixedHolidayPay: "國定假日出勤加發",
+  requirePreApproval: "加班須事前核准",
+  excludeUnapproved: "未核准的加班不計入薪資",
+  offDayBreakEnabled: "假日出勤扣休息",
+  offDayBreakFrom: "假日出勤扣休息的生效日",
+  includeAttendanceBonus: "全勤獎金計入加班費基數",
+  hourlyDailyRoundingEnabled: "本俸逐日取整",
+  excelCalcAppliesTo: "Excel 計算口徑套用範圍",
+  hourlyLunchFullSpanOnly: "午休跨過整段才扣",
+  hourlyIgnoreFlexStartCutoff: "彈性上班 08:00 前的打卡照實計入",
+  payDayHourly: "給付日期（時薪制）",
+  payDayMonthly: "給付日期（月薪制）",
+  tiers: "年資對照表",
+  afterMonths: "滿幾個月後逐年遞增",
+  perYearDays: "每滿一年加給（日）",
+  maxDays: "加給上限（日）",
+  typeCode: "對應假別",
+  employerRatePct: "雇主提撥率（%）",
+  selfContribBase: "勞工自提基數",
+  mealTaxFree: "伙食費每月免稅額（元）",
+};
+const OPTION_LABELS: Record<string, string> = {
+  "mode.floor": "無條件捨去", "mode.nearest": "四捨五入", "mode.ceil": "無條件進位",
+  "mealMode.auto": "自動扣", "mealMode.opt_in": "有用公司晚餐才扣",
+  "basis.regularHours": "法定 8 小時", "basis.shift": "班表淨工時", "basis.anniversary": "到職日週年制", "basis.calendar": "曆年制",
+  "beyondCap.settle_separately": "另行給付", "beyondCap.warn": "僅警示", "beyondCap.pay_in_month": "當月併發",
+  "regularLeavePay.max_rest_day": "取高者", "regularLeavePay.statutory": "只算法定",
+  "fixedHolidayPay.statutory": "做 1 給 8", "fixedHolidayPay.max_weekday": "取高者",
+  "excelCalcAppliesTo.hourly": "只有時薪制員工", "excelCalcAppliesTo.all": "全部員工",
+  "selfContribBase.pension_wage": "勞退月提繳工資", "selfContribBase.labor_insured": "勞保投保薪資",
+};
+
+/** 欄位名稱；兩張卡都有 basis，看值分辨。 */
+export function fieldLabel(key: string, value: unknown): string {
+  return value === "anniversary" || value === "calendar" ? "特休制度" : (FIELD_LABELS[key as AnyField] ?? key);
+}
+
+/** 表單值 → 給人看的字。 */
+export function fieldValueText(key: string, value: unknown): string {
+  if (typeof value === "boolean") return value ? "開啟" : "關閉";
+  if (Array.isArray(value)) {
+    const parts = value.map((v: string | TierFormRow | AnnualTierRow) => {
+      if (typeof v === "string") return v;
+      if ("multiplier" in v) return isBlankTier(v) ? "" : `${v.uptoHours ? `到 ${v.uptoHours} 小時` : "以上"} ×${v.multiplier}`;
+      return `滿 ${v.minMonths} 月 ${v.days} 日`;
+    });
+    return parts.filter(Boolean).join("、") || "留空";
+  }
+  return OPTION_LABELS[`${key}.${value}`] ?? (String(value ?? "") || "留空");
 }

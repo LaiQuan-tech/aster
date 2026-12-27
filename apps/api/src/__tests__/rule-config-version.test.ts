@@ -113,4 +113,19 @@ describe("insertRuleConfigVersion — 撞 23505 重取 max+1 重試", () => {
     expect(!r.ok && r.reason).toBe("conflict_exhausted")
     expect(!r.ok && r.attempts).toBe(1)
   })
+
+  it("帶底稿版號：相同才寫；不同 → stale 不寫；沒存過規則＝0", async () => {
+    const same = deps({ maxSequence: [3], insertOutcomes: ["ok"] })
+    expect((await insertRuleConfigVersion(same, undefined, 3)).ok).toBe(true)
+    const old = deps({ maxSequence: [4], insertOutcomes: ["ok"] })
+    expect(await insertRuleConfigVersion(old, undefined, 3)).toMatchObject({ ok: false, reason: "stale", currentVersion: 4 })
+    expect(old.versionsTried).toEqual([])
+    expect((await insertRuleConfigVersion(deps({ maxSequence: [null], insertOutcomes: ["ok"] }), undefined, 0)).ok).toBe(true)
+  })
+
+  it("帶底稿版號：讀完到寫入之間被搶先（撞唯一鍵）→ stale，不會用下一號蓋過去", async () => {
+    const d = deps({ maxSequence: [3, 4], insertOutcomes: ["conflict", "ok"] })
+    expect(await insertRuleConfigVersion(d, undefined, 3)).toMatchObject({ ok: false, reason: "stale", currentVersion: 4, attempts: 2 })
+    expect(d.versionsTried).toEqual([4])
+  })
 })

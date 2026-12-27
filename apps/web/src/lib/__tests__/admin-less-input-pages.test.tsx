@@ -214,15 +214,21 @@ describe("年度給假：搬舊曆年列", () => {
       if (mode === "fail") throw new Error("斷線");
       return new Promise(() => {});
     });
-    await click(m, previewText(m));
+    const button = (text: string) => m.all((n) => n.nodeName === "BUTTON" && n.textContent.trim() === text)[0]!;
+    const calls = () => writes.length;
+    expect(propsOf(button("檢查中…")).disabled).toBe(true);
+    const before = calls();
+    await click(m, "檢查中…"); // 繞過按鈕狀態也不會送
+    expect(calls()).toBe(before);
     expect(propsOf(run(m)).disabled).toBe(true);
     mode = "fail";
     await change(labelled(m, "INPUT", "基準日"), { value: "2027-03-01" });
-    await click(m, previewText(m));
-    expect(m.text()).toContain("暫時不能正式執行");
+    expect(m.text()).toContain("暫時不能預覽與執行（斷線）");
+    expect(propsOf(button("預覽")).disabled).toBe(true);
     expect(propsOf(run(m)).disabled).toBe(true);
     mode = "ok";
     await click(m, "再查一次");
+    await click(m, "預覽");
     expect(propsOf(run(m)).disabled).toBe(false);
   });
 });
