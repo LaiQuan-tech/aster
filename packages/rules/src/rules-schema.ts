@@ -719,6 +719,8 @@ export function resolveOffDayBreak(rules: RuleConfig, date: string): OffDayBreak
 export const DEFAULT_OVERTIME_BASIS: OvertimeBasis = "regularHours";
 /** 月加班上限 (小時);業主決策 2:預設 40,法定 46。 */
 export const DEFAULT_OVERTIME_MONTHLY_CAP_HOURS = 40;
+/** 法定每月延長工時上限 (小時;勞基法 §32 第 2 項)。只供畫面對照公司設定,引擎不讀。 */
+export const STATUTORY_OVERTIME_MONTHLY_CAP_HOURS = 46;
 export const DEFAULT_OVERTIME_BEYOND_CAP: OvertimeBeyondCap = "settle_separately";
 export const DEFAULT_ANNUAL_LEAVE_BASIS: AnnualLeaveBasis = "anniversary";
 /** 勞基法 §38 年資→特休天數 (以「日」計)。 */
