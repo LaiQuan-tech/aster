@@ -156,7 +156,7 @@ export function Pill({ tone, children, className }: { tone: PillTone; children: 
   return (
     <span
       className={cx(
-        "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium leading-5",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium leading-5 ring-1 ring-inset ring-black/[0.04]",
         PILL_TONE[tone],
         className,
       )}
@@ -172,6 +172,12 @@ export function Pill({ tone, children, className }: { tone: PillTone; children: 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center">
+      <span aria-hidden="true" className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--ios-fill)] text-gray-400">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="h-5 w-5">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+      </span>
       <p className="text-[17px] font-semibold text-gray-800">{title}</p>
       {hint && <p className="text-sm text-gray-500">{hint}</p>}
       {action && <div className="mt-3">{action}</div>}
@@ -223,7 +229,7 @@ export function Field({
 
 /** 表單控制項共用 class（focus ring 用品牌色；`aria-invalid="true"` 變紅框）。 */
 export const inputCls =
-  "block w-full rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-base text-gray-900 placeholder:text-gray-400 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[var(--brand)] disabled:bg-gray-50 disabled:text-gray-500 aria-[invalid=true]:border-red-400 aria-[invalid=true]:ring-red-300 sm:text-sm";
+  "block w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-base text-gray-900 placeholder:text-gray-400 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[var(--brand)] disabled:bg-gray-50 disabled:text-gray-500 aria-[invalid=true]:border-red-400 aria-[invalid=true]:ring-red-300 sm:text-sm";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
@@ -643,7 +649,7 @@ export function Skeleton({ lines = 3, className }: { lines?: number; className?:
       {Array.from({ length: Math.max(1, lines) }, (_, i) => (
         <div
           key={i}
-          className={cx("h-4 rounded-md bg-gray-200/80", lines > 1 && i === lines - 1 ? "w-2/3" : "w-full")}
+          className={cx("h-4 rounded-[6px] bg-gray-200/70", lines > 1 && i === lines - 1 ? "w-2/3" : "w-full")}
         />
       ))}
     </div>

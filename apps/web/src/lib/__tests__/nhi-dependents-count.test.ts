@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { healthMismatchNote, nhiCountErrorMessage, nhiCountSummary, nhiSaveNotices, parseNhiCountInput } from "../nhi-dependents-count";
+import { healthMismatchNote, nhiCountErrorMessage, nhiPerPerson, nhiPremiumText, nhiSaveNotices, parseNhiCountInput } from "../nhi-dependents-count";
 
 /** lib/nhi-dependents-count.ts：員工資料頁「健保眷屬人數（直接輸入）」的輸入解析與摘要字（2026-11-17）。假值。 */
 
@@ -18,13 +18,21 @@ describe("parseNhiCountInput", () => {
   });
 });
 
-describe("nhiCountSummary", () => {
-  it("依明細／以直接輸入為準；超過 3 人標示計費上限", () => {
-    expect(nhiCountSummary({ override: null, detailCount: 2, effective: 2 })).toBe("明細筆數 2／計算採用 2 人（依明細）");
-    expect(nhiCountSummary({ override: 1, detailCount: 2, effective: 1 })).toBe("明細筆數 2／計算採用 1 人（以直接輸入為準）");
-    expect(nhiCountSummary({ override: 5, detailCount: 0, effective: 5 })).toBe(
-      "明細筆數 0／計算採用 5 人（以直接輸入為準）（健保費計費上限 3 口）",
-    );
+describe("每月健保自付額（畫面試算，與薪資引擎同一支）", () => {
+  it("nhiPerPerson：空白用自動級距、有填用申報值並對到分級表、0＝不投保、算不出來＝null", () => {
+    expect(nhiPerPerson("", 38200, "2026-12")).toBe(592);
+    expect(nhiPerPerson("45800", 38200, "2026-12")).toBe(710);
+    expect(nhiPerPerson("45000", null, "2026-12")).toBe(710);
+    expect(nhiPerPerson("0", 38200, "2026-12")).toBe(0);
+    expect(nhiPerPerson("", null, "2026-12")).toBeNull();
+  });
+  it("nhiPremiumText：寫出總額與算法，最多收 3 位", () => {
+    expect(nhiPremiumText(592, 0)).toBe("每月健保自付 592 元（只有本人）。");
+    expect(nhiPremiumText(592, 2)).toBe("每月健保自付 1,776 元＝592 元 ×（本人＋2 位眷屬）。");
+    expect(nhiPremiumText(592, 5)).toContain("2,368 元＝592 元 ×（本人＋3 位眷屬），眷屬最多收 3 位");
+    expect(nhiPremiumText(592, 1, true)).toContain("由公司負擔，不從薪水扣");
+    expect(nhiPremiumText(0, 2)).toContain("不會扣");
+    expect(nhiPremiumText(null, 2)).toContain("先填好本薪");
   });
 });
 

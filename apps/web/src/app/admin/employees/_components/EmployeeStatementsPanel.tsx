@@ -242,7 +242,7 @@ export function EmployeeStatementsPanel({
       {data?.canSeeMoney && summary?.moneySource === null && summary.previewError === "salary_base_missing" && (
         <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden" role="alert" data-testid="salary-base-missing-note">
           {SALARY_BASE_MISSING_NOTE}。{" "}
-          {/* 一般 <a>：在員工內頁本身也要整頁換到「薪資」分頁（分頁只在載入時讀網址）。 */}
+          {/* 一般 <a>：在員工內頁本身也要整頁換到「薪資與勞健保」區（分頁只在載入時讀網址）。 */}
           <a href={salarySettingsHref(employeeId)} className="font-medium underline" data-testid="salary-settings-link">
             前往薪資設定
           </a>

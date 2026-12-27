@@ -32,7 +32,7 @@ export type { ButtonProps, ButtonSize, ButtonVariant, PillTone, IconName, ToastT
 
 export const inputCls = essInputCls;
 
-export const labelCls = "block text-sm font-medium text-gray-700 mb-1";
+export const labelCls = "mb-1.5 block text-[13px] font-medium text-gray-600";
 
 /** ess-ui Card 加上後台桌機版的圓角／內距；`overflow-hidden` 讓寬表格在手機橫捲不撐破卡片。 */
 export function Card({
@@ -81,5 +81,5 @@ export function PrimaryButton({
 export const ErrorText = InlineError;
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-gray-400">{children}</p>;
+  return <p className="px-4 py-6 text-center text-sm text-gray-500">{children}</p>;
 }

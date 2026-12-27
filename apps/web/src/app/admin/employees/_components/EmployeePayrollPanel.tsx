@@ -1,32 +1,29 @@
 "use client";
 
 /**
- * 員工內頁「薪資」分頁（2026-11-09 月結發薪合併）：原 /admin/payroll「員工薪資保險資料」卡整張搬過來——
+ * 員工資料頁的「薪資與勞健保」區（2026-11-09 自月結發薪搬來；2026-12-27 由獨立分頁併入員工資料，儲存鈕共用頁面底部那顆）：原 /admin/payroll「員工薪資保險資料」卡整張搬過來——
  * 計薪方式、本薪／日薪／時薪、勞健保投保級距、勞退自提率與月提繳工資、固定津貼、健保眷屬、所得稅扶養親屬。
  * 只給 HR／平台管理員（員工內頁的 canManage）；API 端守門不變。
  */
-import { Fragment, useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
-import { BottomSheet, Button, Card, ConfirmDialog, ErrorText, PrimaryButton } from "@/components/admin-ui";
+import { BottomSheet, Button, Card, ConfirmDialog, ErrorText } from "@/components/admin-ui";
 import {
   getSalaryStructure,
   putSalaryStructure,
-  getNhiDependents,
-  addNhiDependent,
-  deleteNhiDependent,
   getTaxDependents,
   addTaxDependent,
   deleteTaxDependent,
-  type NhiDependent,
   type TaxDependent,
 } from "@/lib/admin-api";
-import { buildNhiDependentBody, buildTaxDependentBody, dependentErrorMessage } from "@/lib/payroll-dependents";
+import { buildTaxDependentBody, dependentErrorMessage } from "@/lib/payroll-dependents";
 import { pensionWageHintText, pensionWageInputCheck, type FixedAllowanceSummary } from "@/lib/fixed-allowances-api";
 import { FixedAllowancesCard } from "../../payroll/_components/FixedAllowancesCard";
 import { salaryFormChanges, todayDateKey, type SalaryFormValues } from "@/lib/salary-history";
 import { SalaryHistorySection } from "./SalaryHistorySection";
 import { SalaryRaiseSection } from "./SalaryRaiseSection";
-import { NhiDependentsCountField } from "./NhiDependentsCountField";
+import { NhiDependentsCard, type NhiCardControl } from "./NhiDependentsCard";
+import { nhiPerPerson } from "@/lib/nhi-dependents-count";
 import { dangerLinkCls, Disclosure, formBoxCls, LinkButton, ListRow } from "./payroll-ui";
 import { taxDependentsHeadline } from "@/lib/payroll-panel-text";
 import { apiErrorMessage } from "@/lib/api-client";
@@ -92,7 +89,42 @@ function InsuredSalaryField({
   );
 }
 
-export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
+/** 頁面底部「儲存」「取消」操作薪資區用的把手（薪資區自己沒有儲存鈕）。 */
+export interface SalaryPanelControl {
+  /** 存薪資；本薪或投保有變會先跳出生效日視窗。回傳錯誤訊息，沒有錯誤（含等著填生效日）回 null。 */
+  submit: () => Promise<string | null>;
+  /** 放棄修改，重讀已存的資料。 */
+  reset: () => void;
+}
+
+const EMPTY_FORM: SalaryFormState = {
+  method: "monthly",
+  baseSalary: "",
+  dailyWage: "",
+  hourlyWage: "",
+  agreedHoursPerWeek: "",
+  laborGrade: "",
+  healthGrade: "",
+  pensionPct: "",
+  pensionWage: "",
+  pensionNewSystem: true,
+};
+
+const sameForm = (a: SalaryFormState, b: SalaryFormState) =>
+  (Object.keys(EMPTY_FORM) as (keyof SalaryFormState)[]).every((key) => a[key] === b[key]);
+
+export function EmployeePayrollPanel({
+  employeeId,
+  employerPays = false,
+  control,
+  onDirtyChange,
+}: {
+  employeeId: string;
+  /** 勞健保自付額由公司負擔（個人功能）。 */
+  employerPays?: boolean;
+  control?: { current: SalaryPanelControl | null };
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const empId = employeeId;
 
   // 員工薪資保險資料
@@ -129,6 +161,8 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [saving, setSaving] = useState(false);
   /** 剛讀進來的整份表單：決定哪些「這個計薪方式用不到」的欄位因為有值仍要顯示。 */
   const [loadedForm, setLoadedForm] = useState<SalaryFormState | null>(null);
+  /** 已存的內容：和畫面不同＝有未儲存的修改。 */
+  const [savedForm, setSavedForm] = useState<SalaryFormState>(EMPTY_FORM);
   // 「進階」：讀進來有已填的值、或切換計薪方式後有值被移進來 → 自動展開；只會自動開、不會自動收。
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedId = useId();
@@ -139,33 +173,34 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
   // 投保薪資留空時，API 回目前依法定級距會用的投保薪資。
   const [insuredHint, setInsuredHint] = useState<string | null>(null);
-  const [nhiDeps, setNhiDeps] = useState<NhiDependent[]>([]);
   const [taxDeps, setTaxDeps] = useState<TaxDependent[]>([]);
-  const [nhiName, setNhiName] = useState("");
-  const [nhiRelationship, setNhiRelationship] = useState("");
-  const [nhiIdNumber, setNhiIdNumber] = useState("");
-  const [nhiInsured, setNhiInsured] = useState(true);
   const [taxName, setTaxName] = useState("");
   const [taxRelationship, setTaxRelationship] = useState("");
   const [taxIdNumber, setTaxIdNumber] = useState("");
   const [taxBirthYear, setTaxBirthYear] = useState("");
   // 「＋ 新增」子表單預設收起（比照員工詳細資料的學歷／證照）。收合只是 hidden、不卸載，
   // 填到一半的欄位會保留；送出成功後照舊清空欄位但維持展開，方便連續新增。
-  const [showNhiForm, setShowNhiForm] = useState(false);
   const [showTaxForm, setShowTaxForm] = useState(false);
   // 兩個子表單各自的送出狀態與錯誤：錯誤顯示在各自面板裡（姓名空白的提示也走這裡）。改任何欄位、重新送出、
   // 換員工時清掉；送出中停用按鈕防連點。失敗時欄位原樣保留，方便修正後重送。
-  const [nhiSubmitting, setNhiSubmitting] = useState(false);
-  const [nhiError, setNhiError] = useState<string | null>(null);
   const [taxSubmitting, setTaxSubmitting] = useState(false);
   const [taxError, setTaxError] = useState<string | null>(null);
-  const nhiPanelId = useId();
   const taxPanelId = useId();
+  const nhiControl = useRef<NhiCardControl | null>(null);
+  const [nhiPending, setNhiPending] = useState(false);
+
+  /** 扶養親屬只重讀自己：重讀整份薪資會蓋掉上面還沒儲存的修改。 */
+  const loadTaxDeps = useCallback(async (id: string) => {
+    try {
+      setTaxDeps((await getTaxDependents(id))["income-tax-dependents"]);
+    } catch {
+      /* 只存查，讀不到就先留白 */
+    }
+  }, []);
 
   const loadEmployee = useCallback(async (id: string) => {
     setSalaryMsg(null);
     setInsuredHint(null);
-    setNhiDeps([]);
     setTaxDeps([]);
     setLoadState("loading");
     setLoadError(null);
@@ -175,6 +210,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       // 2026-11-17：一律先轉成表單字串（PostgREST numeric 可能回數字，直接放進 state 會讓存檔比對 .trim() 丟錯、按了沒反應）。
       const f = salaryFormFromStructure(salary);
       setLoadedForm(f);
+      setSavedForm(f);
       setAdvancedOpen(advancedFilledCount(f) > 0);
       setMethod(f.method);
       setBaseSalary(f.baseSalary);
@@ -197,6 +233,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setLoadError(noData ? null : apiErrorMessage(err, "請稍後再試"));
       setChangePrompt(null);
       setLoadedForm(null);
+      setSavedForm(EMPTY_FORM);
       setAdvancedOpen(false);
       setMethod("monthly");
       setBaseSalary("");
@@ -212,29 +249,27 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setLoadedWage(null);
       setLoadedValues({ baseSalary: "", laborGrade: "", healthGrade: "", pensionWage: "" });
     }
-    try {
-      const [nhi, tax] = await Promise.all([getNhiDependents(id), getTaxDependents(id)]);
-      setNhiDeps(nhi["nhi-dependents"]);
-      setTaxDeps(tax["income-tax-dependents"]);
-    } catch {
-      /* dependents lists are best-effort */
-    }
-  }, []);
+    await loadTaxDeps(id);
+  }, [loadTaxDeps]);
 
-  async function onSaveSalary(e: FormEvent) {
-    e.preventDefault();
-    if (!empId || saving || loadState !== "ready") return;
+  /** 底部「儲存」按下來走這裡；回傳要顯示的錯誤。 */
+  async function submitFromPage(): Promise<string | null> {
+    if (!empId || saving) return null;
     setSalaryMsg(null);
     setInsuredHint(null);
     try {
-      await submitSalaryForm();
+      // 填到一半的眷屬一起存；眷屬沒存成不擋薪資，錯誤一起回報。
+      const nhiFailed = nhiPending ? ((await nhiControl.current?.submit()) ?? null) : null;
+      const failed = formDirty ? await submitSalaryForm() : null;
+      return [nhiFailed && `眷屬沒有存成：${nhiFailed}`, failed && `薪資沒有存成：${failed}`].filter(Boolean).join("；") || null;
     } catch (err) {
-      // 2026-11-17：任何未預期的錯誤都要在按鈕旁顯示，不能按了沒反應。
-      setSalaryMsg(`儲存失敗：${err instanceof Error ? err.message : String(err)}`);
+      const msg = `儲存失敗：${err instanceof Error ? err.message : String(err)}`;
+      setSalaryMsg(msg);
+      return msg;
     }
   }
 
-  async function submitSalaryForm() {
+  async function submitSalaryForm(): Promise<string | null> {
     // 2026-11-17：月薪制本薪 > 0、時薪制時薪 > 0、按出勤天數制日薪 > 0 且有時薪／本薪基準（API 也會擋）。
     // 計薪方式與三個薪資欄位都沒改（例如舊資料不完整、這次只改勞健保／工時／勞退）→ 不檢查、也不送這四欄。
     const wageError = wageFieldsChanged(loadedWage, { method, baseSalary, dailyWage, hourlyWage })
@@ -242,13 +277,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       : null;
     if (wageError) {
       setSalaryMsg(wageError);
-      return;
+      return wageError;
     }
     const wageCheck = pensionWageInputCheck(pensionWage, allowanceSummary?.pension?.levels);
     if (wageCheck.error) {
       setSalaryMsg(wageCheck.error);
       setAdvancedOpen(true);
-      return;
+      return wageCheck.error;
     }
     // 本薪或投保三項有變 → 先問生效日（預設今天）與原因，確認後才存（存檔時 API 寫一筆調薪／投保調整紀錄）。
     const changes = salaryFormChanges(loadedValues, { baseSalary, laborGrade, healthGrade, pensionWage: pensionWage.trim() });
@@ -258,9 +293,9 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setChangeNote("");
       setChangeError(null);
       setChangePrompt(changes);
-      return;
+      return null;
     }
-    await saveSalary();
+    return saveSalary();
   }
 
   async function onConfirmChange() {
@@ -268,12 +303,13 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
       setChangeError("請填生效日");
       return;
     }
-    const ok = await saveSalary({ effectiveDate: changeDate, reason: changeReason.trim() || null, note: changeNote.trim() || null });
-    if (ok) setChangePrompt(null);
+    const failed = await saveSalary({ effectiveDate: changeDate, reason: changeReason.trim() || null, note: changeNote.trim() || null });
+    if (failed === null) setChangePrompt(null);
   }
 
-  async function saveSalary(change?: { effectiveDate: string; reason: string | null; note: string | null }): Promise<boolean> {
-    if (!empId || loadState !== "ready") return false;
+  /** 成功回 null，失敗回錯誤訊息。 */
+  async function saveSalary(change?: { effectiveDate: string; reason: string | null; note: string | null }): Promise<string | null> {
+    if (!empId || loadState !== "ready") return "薪資資料還沒讀到，請稍後再試";
     setSaving(true);
     try {
       // 投保薪資：空白＝自動（每月依法定級距算）、0＝不在本公司投保、有值＝申報值。
@@ -285,6 +321,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
           change,
         ),
       );
+      setSavedForm(form);
       setLoadedPension({ wage: pensionWage.trim(), newSystem: pensionNewSystem });
       setLoadedWage({ method, baseSalary, dailyWage, hourlyWage });
       setAllowanceReloadKey((n) => n + 1);
@@ -302,48 +339,16 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
           `投保薪資依法定級距（${s.effectiveFrom} 生效）自動計算：投保基數 ${s.base.toLocaleString("zh-TW")}　${parts.join("　")}。級距更新時會自動跟著換。`,
         );
       }
-      return true;
+      return null;
     } catch (err) {
       // API 的中文訊息（例如「月薪制的本薪必須大於 0」）優先，不顯示「[400] base_salary_required」。
       const msg = apiErrorMessage(err, "儲存失敗");
       setSalaryMsg(msg);
       if (change) setChangeError(msg);
-      return false;
+      return msg;
     } finally {
       setSaving(false);
     }
-  }
-
-  async function onAddNhi(e: FormEvent) {
-    e.preventDefault();
-    if (!empId || nhiSubmitting) return;
-    const built = buildNhiDependentBody(empId, {
-      name: nhiName,
-      relationship: nhiRelationship,
-      idNumber: nhiIdNumber,
-      insured: nhiInsured,
-    });
-    if (!built.ok) {
-      setNhiError(built.error);
-      return;
-    }
-    setNhiError(null);
-    setNhiSubmitting(true);
-    try {
-      await addNhiDependent(built.body);
-    } catch (err) {
-      // 面板若在送出途中被收起，錯誤掛在 hidden 的面板裡就看不到，所以失敗時順手展開。
-      setNhiError(dependentErrorMessage(err, "新增健保眷屬"));
-      setShowNhiForm(true);
-      setNhiSubmitting(false);
-      return;
-    }
-    setNhiName("");
-    setNhiRelationship("");
-    setNhiIdNumber("");
-    setNhiInsured(true);
-    await loadEmployee(empId);
-    setNhiSubmitting(false);
   }
 
   async function onAddTax(e: FormEvent) {
@@ -373,13 +378,12 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     setTaxRelationship("");
     setTaxIdNumber("");
     setTaxBirthYear("");
-    await loadEmployee(empId);
+    await loadTaxDeps(empId);
     setTaxSubmitting(false);
   }
 
   useEffect(() => {
     // 換員工時清掉上一位的新增錯誤。
-    setNhiError(null);
     setTaxError(null);
     void loadEmployee(empId);
   }, [empId, loadEmployee]);
@@ -396,6 +400,22 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     pensionWage,
     pensionNewSystem,
   };
+  const formDirty = loadState === "ready" && !sameForm(form, savedForm);
+  const dirty = formDirty || nhiPending;
+  useEffect(() => void onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!control) return;
+    control.current = {
+      submit: submitFromPage,
+      reset: () => {
+        nhiControl.current?.reset();
+        if (formDirty) void loadEmployee(empId);
+      },
+    };
+    return () => {
+      control.current = null;
+    };
+  });
   const layout = salaryFieldLayout(form, loadedForm);
   const advancedFilled = advancedFilledCount(form);
   const basisNote = insuredBasisNote(form);
@@ -415,7 +435,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
     setTaxDeleting(true);
     try {
       await deleteTaxDependent(taxToDelete.id);
-      await loadEmployee(empId);
+      await loadTaxDeps(empId);
     } catch (err) {
       setTaxListError(dependentErrorMessage(err, "刪除扶養親屬"));
     } finally {
@@ -513,7 +533,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
 
   return (
     <Card>
-      <h2 className="mb-4 text-sm font-medium text-gray-500">員工薪資保險資料</h2>
+      <h2 className="mb-4 text-base font-semibold text-gray-900">薪資與勞健保</h2>
       <>
         {loadState === "error" && (
           <div className="space-y-2" data-testid="salary-load-error">
@@ -521,7 +541,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
             <Button type="button" onClick={() => void loadEmployee(empId)}>重試</Button>
           </div>
         )}
-        <form onSubmit={onSaveSalary} className="space-y-3" hidden={loadState === "error"}>
+        <div className="space-y-3" hidden={loadState === "error"}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className={labelCls}>計薪方式</label>
@@ -583,7 +603,6 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton type="submit" disabled={saving || loadState !== "ready"}>{saving ? "儲存中…" : loadState === "loading" ? "讀取中…" : "儲存薪資資料"}</PrimaryButton>
             {salaryMsg && (
               <span
                 role={salaryMsg.startsWith("已儲存") ? "status" : "alert"}
@@ -597,7 +616,7 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
           {insuredHint && (
             <p className="rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-800">{insuredHint}</p>
           )}
-        </form>
+        </div>
 
         <BottomSheet
           open={changePrompt !== null}
@@ -641,6 +660,24 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
 
         {/* 2026-11-17 下半部精簡：每區一行，有資料／點開才展開（payroll-ui.tsx）。 */}
         <div className="mt-6 divide-y divide-gray-100 border-t border-gray-100">
+          <NhiDependentsCard
+            key={`nhi-${empId}`}
+            employeeId={empId}
+            perPerson={
+              loadState !== "ready" || (healthGrade.trim() === "" && !allowanceSummary)
+                ? undefined
+                : nhiPerPerson(healthGrade, allowanceSummary?.pension?.autoHealthInsured, todayDateKey().slice(0, 7))
+            }
+            premiumNote={
+              healthGrade.trim() === "" && (baseSalary !== savedForm.baseSalary || hourlyWage !== savedForm.hourlyWage || method !== savedForm.method)
+                ? "薪資改了還沒儲存，存檔後會更新。"
+                : null
+            }
+            control={nhiControl}
+            onPendingChange={setNhiPending}
+            employerPays={employerPays}
+          />
+
           {/* 2026-11-08 員工固定津貼：每月執行薪資時自動帶入；合計提示用上方表單目前的本薪與勞保級距。 */}
           <FixedAllowancesCard
             employeeId={empId}
@@ -664,61 +701,6 @@ export function EmployeePayrollPanel({ employeeId }: { employeeId: string }) {
 
           {/* 2026-11-10 調薪歷程＋勞健保調整歷程 → 合併成可收合的「歷程紀錄」 */}
           <SalaryHistorySection employeeId={empId} reloadKey={historyReloadKey} />
-
-          {/* 健保眷屬：一行人數（點修改才輸入）；明細收合，新增在明細裡。 */}
-          <NhiDependentsCountField
-            key={`nhi-${empId}`}
-            employeeId={empId}
-            detailCount={nhiDeps.length}
-            reloadKey={nhiDeps.filter((d) => d.insured).map((d) => d.id).join(",")}
-          >
-            <div className="mt-1">
-              <Disclosure
-                title={`明細 ${nhiDeps.length} 筆`}
-                actions={
-                  <LinkButton onClick={() => setShowNhiForm((open) => !open)} aria-expanded={showNhiForm} aria-controls={nhiPanelId}>
-                    {showNhiForm ? "收合" : "＋新增"}
-                  </LinkButton>
-                }
-              >
-                {/* hidden 掛在不帶 display 類別的外層 div（form 本身是 grid，直接掛會被蓋掉）。 */}
-                <div id={nhiPanelId} hidden={!showNhiForm}>
-                  {/* form 的 onChange 會收到底下所有欄位冒泡上來的變更：改任何一欄就清掉錯誤。 */}
-                  <form onSubmit={onAddNhi} onChange={() => setNhiError(null)} className={`${formBoxCls} grid grid-cols-1 gap-2 sm:grid-cols-2`}>
-                    <input className={inputCls} value={nhiName} onChange={(event) => setNhiName(event.target.value)} placeholder="眷屬姓名" />
-                    <input className={inputCls} value={nhiRelationship} onChange={(event) => setNhiRelationship(event.target.value)} placeholder="關係" />
-                    <input className={inputCls} value={nhiIdNumber} onChange={(event) => setNhiIdNumber(event.target.value)} placeholder="身分證字號" />
-                    <label className="flex items-center gap-2 text-sm text-gray-600">
-                      <input type="checkbox" checked={nhiInsured} onChange={(event) => setNhiInsured(event.target.checked)} />
-                      投保中
-                    </label>
-                    <div className="sm:col-span-2">
-                      <Button size="sm" type="submit" loading={nhiSubmitting}>
-                        新增健保眷屬
-                      </Button>
-                    </div>
-                    {nhiError && <ErrorText className="sm:col-span-2">{nhiError}</ErrorText>}
-                  </form>
-                </div>
-                {nhiDeps.length > 0 && (
-                  <ul className="divide-y divide-gray-100">
-                    {nhiDeps.map((d) => (
-                      <ListRow
-                        key={d.id}
-                        main={d.name}
-                        meta={[d.relationship, d.id_number ?? "無證號", d.insured ? "投保中" : "未投保"].filter(hasValue).join("｜")}
-                        actions={
-                          <button type="button" onClick={() => deleteNhiDependent(d.id).then(() => loadEmployee(empId))} className={dangerLinkCls}>
-                            刪除
-                          </button>
-                        }
-                      />
-                    ))}
-                  </ul>
-                )}
-              </Disclosure>
-            </div>
-          </NhiDependentsCountField>
 
           {/* 所得稅扶養親屬：收合成一行，新增在展開後。只存查：薪資扣繳不讀這份名單。 */}
           <section className="py-3" data-testid="tax-dependents">

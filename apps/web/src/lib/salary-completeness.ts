@@ -1,5 +1,5 @@
 /**
- * 薪資設定完整度（2026-11-17）：員工「薪資」分頁存檔前的前端檢查、名單標籤。
+ * 薪資設定完整度（2026-11-17）：員工「薪資與勞健保」區存檔前的前端檢查、名單標籤。
  * 與 API 的 apps/api/src/services/salary-completeness.ts 是同一份規則（API 存檔會再擋一次）；
  * 兩邊一致由 src/lib/__tests__/salary-completeness.test.ts 對照。
  */
@@ -73,7 +73,7 @@ export function salaryStructureIssue(s: SalaryCompletenessInput): SalaryStructur
 // 畫面用（web 專用）
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 員工內頁「薪資」分頁（補本薪／時薪的地方）。 */
+/** 員工內頁「薪資與勞健保」區（補本薪／時薪的地方）。 */
 export function salarySettingsHref(employeeId: string): string {
   return `/admin/employees/${encodeURIComponent(employeeId)}?tab=salary`
 }
@@ -112,7 +112,7 @@ export function incompleteSalarySummary(
     return (
       `以下 ${rows.length} 位員工薪資設定缺本薪／時薪` +
       (skipped > 0 ? `，其中 ${skipped} 位執行薪資時將被跳過` : "") +
-      "；請先到員工的「薪資」分頁補上再執行薪資。"
+      "；請先到員工資料的「薪資與勞健保」補上再執行薪資。"
     )
   }
   return `${rows.length} 位員工薪資設定不完整（缺本薪／時薪），出勤統計表無法試算金額` + (skipped > 0 ? `、${skipped} 位執行薪資時會被跳過` : "") + "。"

@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Disclosure, InfoTip, ListRow, SectionRow } from "../payroll-ui";
-import { NhiDependentsCountField } from "../NhiDependentsCountField";
 import { EmployeePayrollPanel, InsuredLeaveHint } from "../EmployeePayrollPanel";
 
 describe("payroll-ui", () => {
@@ -44,18 +43,6 @@ describe("payroll-ui", () => {
     expect(html).toContain("flex-wrap");
     expect(html).toContain("應稅｜計入投保");
   });
-  it("NhiDependentsCountField：主畫面一行＋修改連結，人數輸入預設收起；明細放在 children", () => {
-    const html = renderToStaticMarkup(
-      <NhiDependentsCountField employeeId="00000000-0000-4000-8000-000000000001" detailCount={2} reloadKey="a,b">
-        <span>明細 2 筆</span>
-      </NhiDependentsCountField>,
-    );
-    expect(html).toContain("健保眷屬：明細 2 筆");
-    expect(html).toContain(">修改<");
-    expect(html).toMatch(/hidden=""[^>]*><form/);
-    expect(html.toLowerCase()).toContain("novalidate");
-    expect(html).toContain("明細 2 筆");
-  });
   it("薪資表單：沒有約定每週工天數；空白的月薪表單不露出日薪，投保與勞退收在進階", () => {
     const html = renderToStaticMarkup(<EmployeePayrollPanel employeeId="00000000-0000-4000-8000-000000000001" />);
     expect(html).not.toContain("約定每週工天數");
@@ -64,5 +51,7 @@ describe("payroll-ui", () => {
     expect(html).toMatch(/aria-expanded="false"[^>]*>進階：勞健保投保薪資、勞退月提繳（都留空，系統自動計算）/);
     expect(html).toContain("僅存查，不影響扣繳");
     expect(html).not.toContain("停用扶養");
+    // 儲存只有頁面底部那一顆
+    expect(html).not.toContain("儲存薪資資料");
   });
 });

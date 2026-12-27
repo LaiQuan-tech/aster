@@ -116,6 +116,55 @@ export function excelWidthToPx(width: number): number {
 }
 
 /**
+ * 容器比欄寬加總寬時，多出來的寬度怎麼分（權重）：工程名稱、備註、客戶是文字欄，
+ * 變寬直接少折行，分最多；金額欄分一點（數字靠右、等寬，不怕寬）；其餘欄只分一點點，
+ * 免得超寬螢幕上備註一欄被拉到誇張。index 對照 REGISTER_FIXED_HEADERS。
+ */
+function registerGrowWeight(column: RegisterColumn): number {
+  if (column.index === 5) return 4 // 工程名稱
+  if (column.index === 16) return 3 // 備註
+  if (column.index === 4) return 2 // 客戶
+  return column.money ? 0.5 : 0.25
+}
+
+/**
+ * 畫面上每一欄的實際 px 寬：以 excelWidthToPx 為最小寬，容器更寬時把多餘寬度
+ * 依權重分給各欄，讓表格填滿容器、右側不留空白；容器較窄（或還沒量到，傳 0）
+ * 就維持最小寬，由外框橫向捲動。
+ *
+ * 為什麼要自己分、不能只給 table `width: 100%`：table-fixed 下表格比欄寬加總寬時，
+ * 瀏覽器會自行按比例攤多餘寬度，凍結欄的實際寬度就跟 col 寬不一致，
+ * sticky 的 left 位移（依欄寬累加）會錯位、凍結欄之間出現縫或重疊。
+ * 這裡回傳的寬度加總恆等於 max(欄寬加總, 容器寬)，col 寬、table 寬、凍結位移
+ * 三者同源，瀏覽器沒有多餘寬度可攤，凍結對齊不會破。
+ */
+export function registerColumnWidthsPx(columns: readonly RegisterColumn[], containerWidthPx: number): number[] {
+  const base = columns.map((c) => excelWidthToPx(c.width))
+  const baseTotal = base.reduce((sum, w) => sum + w, 0)
+  // 向下取整：寧可差不到 1px，也不要表格比容器寬 1px 而冒出橫向捲軸。
+  const target = Math.floor(containerWidthPx)
+  if (!Number.isFinite(target) || target <= baseTotal) return base
+  const extra = target - baseTotal
+  const weights = columns.map(registerGrowWeight)
+  const weightTotal = weights.reduce((sum, w) => sum + w, 0)
+  const widths = base.map((w, i) => w + Math.floor((extra * weights[i]) / weightTotal))
+  // 取整剩下的幾 px 全給權重最大的欄（工程名稱），加總才會剛好等於容器寬。
+  const remainder = target - widths.reduce((sum, w) => sum + w, 0)
+  if (remainder > 0 && widths.length > 0) {
+    widths[weights.indexOf(Math.max(...weights))] += remainder
+  }
+  return widths
+}
+
+/** 凍結欄的 sticky left 位移：前面各欄實際寬的累加（寬度用 registerColumnWidthsPx 的結果）。 */
+export function registerFrozenLeftPx(widthsPx: readonly number[], frozenCount: number): number[] {
+  return widthsPx.slice(0, frozenCount).reduce<number[]>((acc, _w, i) => {
+    acc.push(i === 0 ? 0 : acc[i - 1] + widthsPx[i - 1])
+    return acc
+  }, [])
+}
+
+/**
  * 原檔金額格式 `_-* #,##0_-;\-* #,##0_-;_-* "-"??_-;_-@_-`：千分位、負數前置減號、0 顯示「-」。
  * null（沒有金額）顯示空白，跟 Excel 空儲存格一樣。
  */

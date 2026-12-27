@@ -67,6 +67,8 @@ import { listCompanies, type Company } from "@/lib/projects-ext-api";
 import { isHrRole } from "@/lib/roles";
 import { useSession } from "@/lib/use-session";
 import { useEmployeeAccountActions } from "../_components/useEmployeeAccountActions";
+import type { LeavePanelControl } from "../_components/EmployeeLeavePanel";
+import type { SalaryPanelControl } from "../_components/EmployeePayrollPanel";
 import type { StatementTab } from "../_components/EmployeeStatementsPanel";
 
 // 三個分頁面板只在切到該分頁時才需要，改成按需載入，首載不揹這三份程式碼。
@@ -93,16 +95,16 @@ const UNSAVED_PROMPT = "這位員工的資料還沒儲存，確定要離開嗎�
 /**
  * 內頁分頁（2026-10-27）：員工資料｜出勤統計表｜薪資明細表（薪資明細表只有 HR／平台管理員看得到）。
  * 2026-11-09：加「薪資」分頁（原 /admin/payroll 的員工薪資保險資料卡），同樣只給 HR／平台管理員。
- * 2026-11-17：最右邊加「休假」分頁（各假別額度設定），同樣只給 HR／平台管理員。
+ * 2026-12-27：「薪資」「休假」分頁都併入「員工資料」，共用頁面底部一顆「儲存」；舊連結 ?tab=salary／?tab=leave 會開員工資料並捲到該區。
  */
-type DetailTab = "profile" | "salary" | "leave" | StatementTab;
+type DetailTab = "profile" | StatementTab;
 
 const isStatementTab = (t: DetailTab): t is StatementTab => t === "attendance" || t === "payslip";
 
 function tabFromLocation(): DetailTab {
   if (typeof window === "undefined") return "profile";
   const t = new URLSearchParams(window.location.search).get("tab");
-  return t === "attendance" || t === "payslip" || t === "salary" || t === "leave" ? t : "profile";
+  return t === "attendance" || t === "payslip" ? t : "profile";
 }
 
 type DetailEmployee = EmployeeWithProfile & EditableEmployee;
@@ -252,6 +254,29 @@ export default function EmployeeDetailPage() {
     window.history.replaceState(window.history.state, "", url.toString());
   }, []);
 
+  // 員工資料看過就保持掛載：薪資區填到一半切去別的分頁再回來，內容還在。
+  const [profileOpened, setProfileOpened] = useState(false);
+  useEffect(() => {
+    if (tab === "profile" && tabFromLocation() === "profile") setProfileOpened(true);
+  }, [tab]);
+  // 舊連結 ?tab=salary／?tab=leave：員工資料載好後捲到那一區。上方區塊陸續長高，所以多對幾次位置，使用者一動就停。
+  const scrollToSection = useCallback(() => {
+    const target = new URLSearchParams(window.location.search).get("tab");
+    if (target !== "salary" && target !== "leave") return undefined;
+    const go = () => document.getElementById(target)?.scrollIntoView({ block: "start" });
+    const timers = [50, 400, 1000, 2000].map((ms) => window.setTimeout(go, ms));
+    const stop = () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      ["wheel", "touchstart", "keydown", "mousedown"].forEach((name) => window.removeEventListener(name, stop));
+    };
+    ["wheel", "touchstart", "keydown", "mousedown"].forEach((name) => window.addEventListener(name, stop, { passive: true }));
+    return stop;
+  }, []);
+  const salaryControl = useRef<SalaryPanelControl | null>(null);
+  const [salaryDirty, setSalaryDirty] = useState(false);
+  const leaveControl = useRef<LeavePanelControl | null>(null);
+  const [leaveDirty, setLeaveDirty] = useState(false);
+
   const [employee, setEmployee] = useState<DetailEmployee | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -316,10 +341,20 @@ export default function EmployeeDetailPage() {
     };
   }, [fetchEmployee]);
 
-  const dirty = useMemo(
+  const ready = employee !== null && form !== null;
+  useEffect(() => (ready && canManage ? scrollToSection() : undefined), [ready, canManage, scrollToSection]);
+
+  const profileDirty = useMemo(
     () => (employee && form ? hasUnsavedChanges(employee, form, personal) : false),
     [employee, form, personal],
   );
+  const dirty = profileDirty || salaryDirty || leaveDirty;
+  // 手動改回原值、或補存成功後，舊的錯誤就不用再掛著（存檔途中變乾淨不算，那時的訊息要留）。
+  const savingRef = useRef(false);
+  savingRef.current = saving;
+  useEffect(() => {
+    if (!dirty && !savingRef.current) setSaveError(null);
+  }, [dirty]);
 
   // 未儲存就離開：關分頁／重新整理走 beforeunload；站內連結（側欄、返回鍵）在 capture 階段攔下來先問。
   useEffect(() => {
@@ -423,28 +458,48 @@ export default function EmployeeDetailPage() {
     setPersonal(personalFormFrom(employee));
     setDeptDate(todayTaipei());
     setSaveError(null);
+    if (salaryDirty) salaryControl.current?.reset();
+    if (leaveDirty) leaveControl.current?.reset();
   }
 
+  /**
+   * 底部那顆「儲存」：依序存員工資料、休假、薪資與眷屬（本薪或投保有變會再問生效日，所以排最後）。
+   * 三區各存各的：一區沒存成不擋其他區，錯誤合在一起寫。
+   */
   async function save() {
-    if (!employee || !form || saving || !canManage) return;
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    const errors: string[] = [];
+    if (profileDirty || !dirty) errors.push((await saveProfile()) ?? "");
+    if (leaveDirty) {
+      const failed = (await leaveControl.current?.submit()) ?? null;
+      if (failed) errors.push(failed);
+      else toast.show("休假額度已儲存", "success");
+    }
+    if (salaryDirty) errors.push((await salaryControl.current?.submit()) ?? "");
+    const message = errors.filter(Boolean).join("；");
+    if (message) setSaveError(message);
+    setSaving(false);
+  }
+
+  /** 回傳要顯示的錯誤；都存成回 null。 */
+  async function saveProfile(): Promise<string | null> {
+    if (!employee || !form || !canManage) return null;
     const invalid = validateEmployeeForm(form);
     if (invalid) {
-      setSaveError(invalid);
-      return;
+      return invalid;
     }
     const patch = employeePatch(employee, form);
     const personalPatch = personalChanges(employee, personal);
     if (Object.keys(patch).length === 0 && Object.keys(personalPatch).length === 0) {
       toast.show("沒有需要儲存的變更", "info");
-      return;
+      return null;
     }
     const deptChanged = patch.deptId !== undefined;
     if (deptChanged && !deptDate) {
-      setSaveError("請填調部門生效日");
-      return;
+      return "請填調部門生效日";
     }
-    setSaving(true);
-    setSaveError(null);
     let historyFailed = false;
     let historyExists = false;
     try {
@@ -454,9 +509,7 @@ export default function EmployeeDetailPage() {
         historyExists = res.jobHistory === "exists";
       }
     } catch (err) {
-      setSaveError(describeEmployeeError(err, "更新失敗"));
-      setSaving(false);
-      return;
+      return `員工資料沒有存成：${describeEmployeeError(err, "更新失敗")}`;
     }
     let personalError: string | null = null;
     if (Object.keys(personalPatch).length > 0) {
@@ -467,19 +520,19 @@ export default function EmployeeDetailPage() {
         personalError = err instanceof Error ? err.message : "更新失敗";
       }
     }
+    let reloadError: string | null = null;
     try {
       await fetchEmployee(personalError === null);
     } catch (err) {
-      setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
+      reloadError = err instanceof Error ? `員工資料已儲存，但重新載入失敗：${err.message}` : "員工資料已儲存，但重新載入失敗";
     }
     if (personalError) {
-      setSaveError(`員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`);
-    } else if (historyFailed) {
-      setSaveError(`員工資料已儲存。${JOB_HISTORY_FAILED}`);
-    } else {
-      toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : "已儲存", "success");
+      return `員工資料已儲存，但生日／身分證／戶籍地／匯款帳號沒有存成：${personalError}${historyFailed ? `。${JOB_HISTORY_FAILED}` : historyExists ? `。${JOB_HISTORY_EXISTS}` : ""}`;
     }
-    setSaving(false);
+    if (historyFailed) return `員工資料已儲存。${JOB_HISTORY_FAILED}`;
+    if (reloadError) return reloadError;
+    toast.show(historyExists ? `已儲存。${JOB_HISTORY_EXISTS}` : salaryDirty || leaveDirty ? "員工資料已儲存" : "已儲存", "success");
+    return null;
   }
 
   if (loading && !employee) return <Empty>載入中…</Empty>;
@@ -543,13 +596,13 @@ export default function EmployeeDetailPage() {
         </div>
       </Card>
 
-      {/* 分頁：員工資料｜出勤統計表｜薪資｜薪資明細表｜休假（會計看不到薪資、薪資明細表與休假） */}
+      {/* 分頁：員工資料｜出勤統計表｜薪資明細表（會計看不到薪資明細表，員工資料裡也沒有薪資與休假區） */}
       <div role="tablist" aria-label="員工內頁分頁" className="flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-white p-1 print:hidden">
         {(
           [
             ["profile", "員工資料"],
             ["attendance", "出勤統計表"],
-            ...(canManage ? ([["salary", "薪資"], ["payslip", "薪資明細表"], ["leave", "休假"]] as const) : []),
+            ...(canManage ? ([["payslip", "薪資明細表"]] as const) : []),
           ] as ReadonlyArray<readonly [DetailTab, string]>
         ).map(([key, label]) => (
           <button
@@ -573,22 +626,8 @@ export default function EmployeeDetailPage() {
         </div>
       )}
 
-      {tab === "salary" &&
-        (canManage ? (
-          <EmployeePayrollPanel key={employee.id} employeeId={employee.id} />
-        ) : (
-          <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500">薪資資料只有 HR 與平台管理員可以查看。</p>
-        ))}
-
-      {tab === "leave" &&
-        (canManage ? (
-          <EmployeeLeavePanel employeeId={employee.id} />
-        ) : (
-          <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500">假別額度只有 HR 與平台管理員可以設定。</p>
-        ))}
-
-      {tab === "profile" && (
-      <>
+      {(profileOpened || tab === "profile") && (
+      <div hidden={tab !== "profile"} className="space-y-4 md:space-y-6">
       {actions.panels}
 
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
@@ -759,6 +798,27 @@ export default function EmployeeDetailPage() {
             </Section>
           </div>
 
+      </div>
+
+      {canManage && (
+        <div id="salary" className="scroll-mt-4">
+          <EmployeePayrollPanel
+            key={employee.id}
+            employeeId={employee.id}
+            employerPays={form.employerPaysInsurance}
+            control={salaryControl}
+            onDirtyChange={setSalaryDirty}
+          />
+        </div>
+      )}
+
+      {canManage && (
+        <div id="leave" className="scroll-mt-4">
+          <EmployeeLeavePanel key={employee.id} employeeId={employee.id} control={leaveControl} onDirtyChange={setLeaveDirty} />
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
           <Section title="薪轉帳戶" disabled={locked}>
             <Row label="銀行代碼" htmlFor="emp-bank-code" hint="打代碼或從清單選，會自動帶出銀行名稱。">
               <datalist id="emp-bank-codes">
@@ -874,7 +934,7 @@ export default function EmployeeDetailPage() {
               <Toggle
                 id="emp-employment-insurance-exempt"
                 label="不適用就業保險"
-                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、一般外籍移工、2026 年底以前年滿 65 歲者（2027 年起不再看年齡，請重新檢視這個開關）。已領勞保老年給付者請改到「薪資」分頁，把勞保設為不在本公司投保。"
+                hint="勞保費只扣普通事故、不扣就業保險。適用對象例如：雇主、一般外籍移工、2026 年底以前年滿 65 歲者（2027 年起不再看年齡，請重新檢視這個開關）。已領勞保老年給付者請到上面的「薪資與勞健保」，把勞保設為不在本公司投保。"
                 checked={form.employmentInsuranceExempt}
                 onChange={(checked) => set("employmentInsuranceExempt", checked)}
               />
@@ -936,7 +996,7 @@ export default function EmployeeDetailPage() {
           </div>
         </div>
       )}
-      </>
+      </div>
       )}
     </>
   );

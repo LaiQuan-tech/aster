@@ -133,7 +133,7 @@ describe("首頁：各角色看到的內容", () => {
     expect(t.indexOf("待處理事項")).toBeLessThan(t.indexOf("公司總覽"));
     for (const block of ["已收款", "已匯出", "未收款", "待匯出", "專案　進行中 2 案", "人員與今天出缺勤", "最近一期發薪", "最近款項"]) expect(t).toContain(block);
     expect(html).toMatch(/href="\/admin\/group-overview\?year=\d{4}"[^>]*>集團總覽</);
-    expect(sidebar(html).slice(0, 3)).toEqual(["首頁", "集團總覽", "專案與財務"]);
+    expect(sidebar(html).slice(0, 3)).toEqual(["首頁", "集團總覽", "審核中心"]);
     expect(activeItem(html)).toBe("首頁");
     expect(t).not.toMatch(/集團狀況|看明細|需要你處理/);
     expect(h.attendanceOn).toEqual([false]);
@@ -158,14 +158,14 @@ describe("首頁：各角色看到的內容", () => {
     expect(h.attendanceOn).toEqual([true]);
   });
 
-  it("會計（兼主管）：只有自己能處理的；輪到自己的假單連員工端；沒有人員、出缺勤", () => {
+  it("會計（兼主管）：只有自己能處理的；輪到自己的假單連審核中心；沒有人員、出缺勤", () => {
     const html = show("accountant");
     const t = text(html);
-    expect(todos(html)).toEqual([HR_TODOS[0], HR_TODOS[1], "假單待你簽核 /ess/approvals", HR_TODOS[3], HR_TODOS[6]]);
+    expect(todos(html)).toEqual([HR_TODOS[0], HR_TODOS[1], "假單待你簽核 /admin/approvals", HR_TODOS[3], HR_TODOS[6]]);
     expect(t).toContain("|本月放款支出|");
     expect(t).toContain("|未收款|");
     expect(t).not.toMatch(/在職|出缺勤|集團總覽|已收款|發薪|最近款項/);
-    expect(sidebar(html)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "設定"]);
+    expect(sidebar(html)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
     expect([h.overviewOn, h.attendanceOn]).toEqual([[false], [false]]);
   });
 

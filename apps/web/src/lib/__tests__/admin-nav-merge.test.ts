@@ -186,7 +186,7 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
         finance: ["disbursements", "directory", "expenses"],
         projects: ["projects"],
         hr: ["statements", "employees"],
-        admin: [], // 正式站勾的選項清單頁已移除，換算後管理區只剩個人頁 AI 連接
+        admin: ["aiAccess"], // 正式站勾的選項清單頁已移除，換算後管理區只剩個人頁 AI 連接
       },
     });
   });

@@ -7,7 +7,7 @@ import { incompleteSalarySummary, salarySettingsHref } from "@/lib/salary-comple
 /**
  * 「薪資設定不完整」提示（2026-11-17）：員工列表（可展開名單）與月結發薪頁（執行薪資前，預設展開）共用。
  * 只給 HR／平台管理員／會計（呼叫端判斷角色；API 也是 requireFinance，其他角色 403 → 不顯示）。
- * 會計看得到名單但進不了員工「薪資」分頁 → `linkable=false` 只顯示姓名。
+ * 會計看得到名單但進不了員工「薪資與勞健保」區 → `linkable=false` 只顯示姓名。
  * 名單為空、讀取失敗 → 什麼都不畫（提示不該擋主畫面）。
  */
 export function IncompleteSalaryNotice({
@@ -21,7 +21,7 @@ export function IncompleteSalaryNotice({
   reloadKey?: number;
   /** 薪資月份（YYYY-MM）：只列該月仍在職的人；省略＝當月。 */
   period?: string;
-  /** 名字連到員工「薪資」分頁（只有 HR／平台管理員進得去）。 */
+  /** 名字連到員工「薪資與勞健保」區（只有 HR／平台管理員進得去）。 */
   linkable?: boolean;
 }) {
   const [rows, setRows] = useState<IncompleteSalaryEntry[] | null>(null);

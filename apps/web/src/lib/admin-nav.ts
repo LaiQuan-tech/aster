@@ -369,7 +369,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       // 2026-11-09「薪資資料與執行」＋「薪資單」合併成「月結發薪」（舊網址 /admin/payslips 轉址過來）；
-      // 員工薪資保險資料搬到員工內頁的「薪資」分頁。
+      // 員工薪資保險資料搬到員工內頁的「薪資與勞健保」區。
       key: "payroll",
       label: "月結發薪",
       href: "/admin/payroll",

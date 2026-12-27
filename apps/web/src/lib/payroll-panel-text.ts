@@ -22,30 +22,7 @@ export function countText(n: number, empty = "無紀錄"): string {
   return n === 0 ? empty : `${n} 筆`;
 }
 
-/**
- * 健保眷屬一行：「健保眷屬：2 人（依明細）」「健保眷屬：5 人（計費 3 人・直接輸入）」。
- * 還沒讀到人數（null）→「健保眷屬：明細 N 筆」。
- */
-export function nhiHeadline(
-  data: { effective: number; billable: number; override: number | null } | null,
-  detailCount: number,
-): string {
-  if (!data) return `健保眷屬：明細 ${detailCount} 筆`;
-  const source = data.override != null ? "直接輸入" : "依明細";
-  const billing = data.billable !== data.effective ? `計費 ${data.billable} 人・` : "";
-  return `健保眷屬：${data.effective} 人（${billing}${source}）`;
-}
-
 /** 扶養親屬一行：扣繳不看這份名單（扣繳人數另外設定），標明只是存查。 */
 export function taxDependentsHeadline(count: number): string {
   return `扶養親屬：${count} 人（僅存查，不影響扣繳）`;
-}
-
-/**
- * 健保眷屬「人數」與「明細」對不起來時的提示，並說明計算用哪一個；一致回 null。
- * detailCount＝明細中「投保中」的筆數。只提示，不改任何值。
- */
-export function nhiMismatchNote(data: { override: number | null; detailCount: number } | null): string | null {
-  if (!data || data.override === null || data.override === data.detailCount) return null;
-  return `直接輸入 ${data.override} 人，但明細「投保中」是 ${data.detailCount} 筆，兩邊不同。健保費用直接輸入的 ${data.override} 人計算；要改用明細，請按「修改」把人數清空。`;
 }

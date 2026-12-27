@@ -3,9 +3,12 @@ import {
   MASKED,
   REGISTER_FIXED_HEADERS,
   REGISTER_FROZEN_COLUMNS,
+  excelWidthToPx,
   formatRegisterMoney,
   frozenRegisterColumnCount,
+  registerColumnWidthsPx,
   registerColumns,
+  registerFrozenLeftPx,
   registerRowCells,
   visibleRegisterColumns,
   type ProjectRegisterCells,
@@ -62,6 +65,45 @@ describe("專案列表＝專案申請單總表欄位", () => {
         "專案單號", "合約編號", "日期", "客戶", "工程名稱",
       ]);
     }
+  });
+
+  it("容器比欄寬加總寬：多餘寬度分給各欄填滿容器（隱藏／顯示 I:N 都一樣），文字欄分最多", () => {
+    for (const showHidden of [false, true]) {
+      const cols = visibleRegisterColumns([], showHidden);
+      const base = cols.map((c) => excelWidthToPx(c.width));
+      const baseTotal = base.reduce((s, w) => s + w, 0);
+      const widths = registerColumnWidthsPx(cols, baseTotal + 600);
+      // 加總剛好等於容器寬：表格填滿、右側無空白，瀏覽器也沒有多餘寬度可攤（凍結不錯位）。
+      expect(widths.reduce((s, w) => s + w, 0)).toBe(baseTotal + 600);
+      // 每欄至少原寬；工程名稱拿最多，其次備註、客戶，都比金額欄多。
+      const gain = (header: string) => widths[cols.findIndex((c) => c.header === header)] - base[cols.findIndex((c) => c.header === header)];
+      widths.forEach((w, i) => expect(w).toBeGreaterThanOrEqual(base[i]));
+      expect(gain("工程名稱")).toBeGreaterThan(gain("備註"));
+      expect(gain("備註")).toBeGreaterThan(gain("客戶"));
+      expect(gain("客戶")).toBeGreaterThan(gain("金額"));
+      expect(gain("金額")).toBeGreaterThan(0);
+    }
+    // 容器寬帶小數：向下取整，不讓表格比容器寬而冒出橫向捲軸。
+    const cols = visibleRegisterColumns([], false);
+    expect(registerColumnWidthsPx(cols, 1600.9).reduce((s, w) => s + w, 0)).toBe(1600);
+  });
+
+  it("容器較窄或還沒量到：維持原欄寬加總（橫向捲動），不縮欄", () => {
+    for (const showHidden of [false, true]) {
+      const cols = visibleRegisterColumns([], showHidden);
+      const base = cols.map((c) => excelWidthToPx(c.width));
+      expect(registerColumnWidthsPx(cols, 390)).toEqual(base);
+      expect(registerColumnWidthsPx(cols, 0)).toEqual(base);
+    }
+  });
+
+  it("凍結欄 left 位移＝前面各欄實際寬累加（撐開後用撐開的寬算，不錯位）", () => {
+    const cols = visibleRegisterColumns([], false);
+    const widths = registerColumnWidthsPx(cols, 1600);
+    const left = registerFrozenLeftPx(widths, frozenRegisterColumnCount(cols));
+    expect(left).toEqual([0, widths[0], widths[0] + widths[1], widths[0] + widths[1] + widths[2], widths[0] + widths[1] + widths[2] + widths[3]]);
+    // 最後一欄凍結欄的右緣＝五欄凍結寬加總，捲動時與後面欄位無縫接上。
+    expect(left[4] + widths[4]).toBe(widths.slice(0, 5).reduce((s, w) => s + w, 0));
   });
 
   it("金額格式同原檔會計格式：千分位、0 顯示「-」、空值空白", () => {

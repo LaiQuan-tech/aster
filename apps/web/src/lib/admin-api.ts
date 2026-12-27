@@ -1600,6 +1600,10 @@ export function addNhiDependent(body: {
   });
 }
 
+export function updateNhiDependent(id: string, body: { insured: boolean }) {
+  return apiFetch<{ id: string }>(`/nhi-dependents/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
 export function deleteNhiDependent(id: string) {
   return apiFetch<{ id: string }>(`/nhi-dependents/${id}`, { method: "DELETE" });
 }
