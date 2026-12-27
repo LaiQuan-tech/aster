@@ -1514,10 +1514,23 @@ export function runPayroll(period: string, employeeId?: string) {
   return apiFetch<{
     generated: number;
     skipped: string[];
-    /** 略過原因（finalized／hourly_wage_missing＝缺本薪時薪／sheet_not_approved）；舊 API 沒有。 */
+    /**
+     * 略過原因（finalized／hourly_wage_missing＝缺本薪時薪／sheet_not_approved；整批執行時還有
+     * anomalies_unacknowledged＝異常未說明／beyond_cap_sheet_not_approved＝超額另計衝突）；舊 API 沒有。
+     */
     skippedDetails?: Array<{ employeeId: string; reason: string }>;
     warnings?: PayrollRunWarning[];
     autoInsuredSalary?: AutoInsuredSalary[];
+    /** 併進薪資單的一次性加減項筆數。 */
+    adjustmentCount?: number;
+    /** 適用勞退新制卻算不出提繳工資的人。 */
+    missingPensionWage?: string[];
+    /** 算不出投保薪資的人。 */
+    missingInsuredSalary?: string[];
+    /** 底薪＋計入投保的固定津貼高於勞保級距的人（系統不自動改級距）。 */
+    insuredSalaryReview?: Array<{ employeeId: string; total: number; laborInsuredSalary: number | null }>;
+    /** 法定數值待公告／尚未內建該年度。 */
+    statutoryWarnings?: string[];
   }>(`/payroll/run`, {
     method: "POST",
     body: JSON.stringify({ period, employeeId }),

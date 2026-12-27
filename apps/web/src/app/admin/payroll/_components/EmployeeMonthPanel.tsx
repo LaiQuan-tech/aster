@@ -30,6 +30,7 @@ import { getLateReports, type LateReport } from "@/lib/late-reports-api";
 import { listLeaveSettlements, settleLeaveRequests, summarizeSkipped, friendlySettlementError, type SettlementItem } from "@/lib/leave-settlement-api";
 import { finalizeWithConfirm } from "@/lib/payroll-finalize-batch";
 import { payrollGateText } from "@/lib/payroll-gate";
+import { noPayslipText } from "@/lib/payroll-attention";
 import { BLOCKER_LABEL, rosterLabel, type PeriodEmployeeRow } from "@/lib/payroll-month-api";
 import { errorMessageOf } from "@/lib/period-closed";
 import { SheetReviewBar } from "@/app/admin/attendance-statements/_components/SheetReviewBar";
@@ -192,7 +193,15 @@ export function EmployeeMonthPanel({
     try {
       const result = await runPayroll(period, employeeId);
       const warnings = (result.warnings ?? []).map((w) => w.message);
-      setNotice(`已重算 ${period} 薪資單` + (result.skipped.length > 0 ? "（已定案，略過）" : "") + (warnings.length > 0 ? `；提醒：${warnings.join("；")}` : ""));
+      // 沒有產生薪資單時不能說「已重算」：缺薪資設定、已定案或月表未核准。
+      if (result.generated === 0) {
+        const reason = result.skippedDetails?.[0]?.reason;
+        if (reason === "finalized") setNotice("這張薪資單已定案，沒有重算");
+        else setError(reason === "sheet_not_approved" ? "沒有重算：出勤月表還沒核准" : "沒有重算：還沒有薪資設定，或缺本薪／時薪");
+        onChanged();
+        return;
+      }
+      setNotice(`已重算 ${period} 薪資單` + (warnings.length > 0 ? `；提醒：${warnings.join("；")}` : ""));
       onChanged();
     } catch (err) {
       // 已結算 409 period_closed、月表未說明的異常 409 anomalies_unacknowledged 等閘門訊息。
@@ -387,7 +396,7 @@ export function EmployeeMonthPanel({
 
       <Section title="薪資單" tone={payslipTone}>
         {!payslip ? (
-          <p className="text-xs text-gray-500">{row.payslip.required ? "尚未產生薪資單：按「重算此人」或上方「執行薪資（全部）」。" : "這位不需要薪資單（沒有薪資結構或本月非在職）。"}</p>
+          <p className="text-xs text-gray-500">{noPayslipText(row)}</p>
         ) : (
           <>
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
