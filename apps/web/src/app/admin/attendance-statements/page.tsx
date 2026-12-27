@@ -106,6 +106,7 @@ export default function AttendanceStatementsPage() {
   const [statementReload, setStatementReload] = useState(0);
   const [barReload, setBarReload] = useState(0);
   const [autoApprove, setAutoApprove] = useState(true);
+  const [showMore, setShowMore] = useState(false);
 
   const [periodClose, setPeriodClose] = useState<PeriodClose | null>(null);
   const [periodCloseState, setPeriodCloseState] = useState<"loading" | "ready" | "error">("loading");
@@ -377,101 +378,46 @@ export default function AttendanceStatementsPage() {
   return (
     <div className="space-y-4">
       <Card className="print:hidden">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-500">月份</label>
-            <MonthPicker
-              value={period}
-              onChange={(p) => {
-                periodFromUrl.current = true;
-                setMessage(null);
-                setPeriod(p);
-              }}
-              disabled={loading}
-            />
-          </div>
-          <div className="min-w-0">
-            <label className="mb-1 block text-xs font-medium text-gray-500" htmlFor="statement-dept">
-              部門
-            </label>
-            <SearchableSelect id="statement-dept" options={departmentOptionsOf(departments)} value={dept} onChange={setDept} placeholder="輸入部門名稱搜尋" emptyLabel="全部部門" ariaLabel="部門" inputClassName={`${selectCls} max-w-full`} />
-          </div>
-          <div className="flex flex-wrap gap-2 sm:ml-auto">
-            <button
-              type="button"
-              onClick={() => void onGenerate()}
-              disabled={busy}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
-            >
-              產生月表
+        {/* 一行主操作（2026-12-28 業主：上方太複雜）：月份＋部門＋待處理數字＋下一步一顆按鈕＋更多。
+            產生月表／匯出／批次代送／狀態篩選／月結狀態全收進「更多」，不重複顯示。 */}
+        <div className="flex flex-wrap items-center gap-2" data-testid="next-step">
+          <MonthPicker
+            value={period}
+            onChange={(p) => { periodFromUrl.current = true; setMessage(null); setPeriod(p); }}
+            disabled={loading}
+          />
+          <SearchableSelect id="statement-dept" options={departmentOptionsOf(departments)} value={dept} onChange={setDept} placeholder="全部部門" emptyLabel="全部部門" ariaLabel="部門" inputClassName={`${selectCls} max-w-[10rem]`} />
+          {todo.people > 0 && (
+            <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(todo.anomalyPeople > 0); }} className="text-sm text-gray-700" title="點看待確認的人">
+              待處理：<span className={todo.anomalyPeople > 0 ? "font-semibold text-red-700" : ""}>異常 {todo.anomalyPeople} 人</span>
+              {"・"}待核准 {todo.waitingApprove} 張{"・"}未送出 {todo.notSubmitted + todo.noSheet} 人{"・"}已完成 {todo.done}／{todo.people}
             </button>
-            <button
-              type="button"
-              onClick={() => void onExportAll()}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700"
-            >
-              匯出 Excel
-            </button>
-          </div>
+          )}
+          {periodClose?.status === "closed" ? (
+            <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700">已月結鎖定</span>
+          ) : nextStep === "generate" ? (
+            <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }}>產生月表</button>
+          ) : nextStep === "batch" ? (
+            <button type="button" onClick={() => void onBatchApprove()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} data-testid="batch-approve">一鍵核准 {todo.cleanReadyIds.length} 張無異常</button>
+          ) : nextStep === "anomaly" ? (
+            <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>只看待確認（{stats.anyAnomaly} 張）</button>
+          ) : nextStep === "manager" ? (
+            <Link href="/admin/review" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>到審核中心（等主管 {todo.waitingManager} 張）</Link>
+          ) : nextStep === "payroll" ? (
+            <Link href={`/admin/payroll?period=${period}`} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>去月結發薪鎖定</Link>
+          ) : null}
+          <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="ml-auto rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
+            更多 {showMore ? "▴" : "▾"}
+          </button>
         </div>
 
-        <WholeGroupNote className="mt-2 sm:text-right">「產生月表」會處理全集團所有人；匯出只有這家公司。</WholeGroupNote>
-        <CompanyHiddenNote className="mt-2">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
-
-        {/* 需要處理什麼：一進來先看這四個數字，下一步只給一顆按鈕。批次與總覽在這頁，逐筆審核在審核中心。 */}
-        {todo.people > 0 && (
-          <>
-            <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="需要處理什麼">
-              <span className="text-sm font-semibold text-gray-900">待處理</span>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className={`rounded-full px-3 py-1.5 text-sm ${todo.anomalyPeople>0?"bg-red-50 font-semibold text-red-700":"bg-gray-100 text-gray-600"}`}>異常 {todo.anomalyPeople} 人</button>
-              <button type="button" onClick={() => { setStatus("manager_reviewed"); setOnlyAnomaly(false); }} className="rounded-full bg-gray-100 px-3 py-1.5 text-sm text-gray-700">待核准 {todo.waitingApprove} 張（無異常 {todo.cleanReadyIds.length}）</button>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(true); }} className="rounded-full bg-gray-100 px-3 py-1.5 text-sm text-gray-700">未送出 {todo.notSubmitted + todo.noSheet} 人{todo.waitingManager>0?`・待主管 ${todo.waitingManager}`:""}</button>
-              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); setTodoOnly(false); }} className="rounded-full bg-green-50 px-3 py-1.5 text-sm text-green-700">已完成 {todo.done}／{todo.people} 人</button>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl border border-gray-100 px-3 py-2" data-testid="next-step">
-              <span className="text-sm text-gray-700">
-                下一步：
-                {periodClose?.status === "closed"
-                  ? "這個月已月結鎖定，不用再處理"
-                  : nextStep === "generate"
-                    ? "這個月還沒產生月表"
-                    : nextStep === "batch"
-                      ? `一鍵核准 ${todo.cleanReadyIds.length} 張無異常的，有異常的再逐筆看`
-                      : nextStep === "anomaly"
-                        ? "逐筆看異常，確認後在右邊核准或退回"
-                        : nextStep === "manager"
-                          ? `${todo.waitingManager} 張等主管審，逐筆審核在審核中心`
-                          : nextStep === "chase"
-                            ? `等 ${todo.notSubmitted + todo.noSheet} 人送出（可在清單點人代送出）`
-                            : "月表都核准了，去月結發薪完成發薪並鎖定"}
-              </span>
-              {nextStep === "generate" && (
-                <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }}>
-                  產生月表
-                </button>
-              )}
-              {nextStep === "batch" && (
-                <button type="button" onClick={() => void onBatchApprove()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} data-testid="batch-approve">
-                  一鍵核准 {todo.cleanReadyIds.length} 張
-                </button>
-              )}
-              {nextStep === "anomaly" && (
-                <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>
-                  只看待確認（{stats.anyAnomaly} 張）
-                </button>
-              )}
-              {nextStep === "manager" && (
-                <Link href="/admin/review" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>
-                  到審核中心
-                </Link>
-              )}
-              {nextStep === "payroll" && (
-                <Link href={`/admin/payroll?period=${period}`} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>
-                  去月結發薪鎖定
-                </Link>
-              )}
+        {showMore && (
+          <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50">產生月表</button>
+              <button type="button" onClick={() => void onExportAll()} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700">匯出 Excel</button>
               {(todo.notSubmitted > 0 || (autoApprove && todo.waitingApprove > 0)) && periodClose?.status !== "closed" && (
-                <span className="flex flex-wrap items-center gap-2">
+                <>
                   <label className="flex items-center gap-1 text-xs text-gray-600">
                     <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
                     無異常自動核准
@@ -479,42 +425,41 @@ export default function AttendanceStatementsPage() {
                   <button type="button" onClick={() => void onBatchSubmit()} disabled={busy} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50" data-testid="batch-submit">
                     批次代送未送出（{todo.notSubmitted}）
                   </button>
-                </span>
+                </>
               )}
-              <Link href="/admin/review" className="ml-auto text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
-                逐筆審核在審核中心 →
-              </Link>
+              <Link href="/admin/review" className="text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>逐筆審核在審核中心 →</Link>
             </div>
-          </>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="依狀態篩選">
+              <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(false); }} aria-pressed={status === "" && !onlyAnomaly} className={`rounded-full px-2.5 py-1 text-xs ${status === "" && !onlyAnomaly ? "bg-gray-900 font-medium text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+                全部 {stats.total}
+              </button>
+              {STATEMENT_STATUS_TILES.map((st) => (
+                <button key={st} type="button" onClick={() => { setStatus(status === st ? "" : st); setOnlyAnomaly(false); }} aria-pressed={status === st} className={`rounded-full px-2.5 py-1 text-xs ${status === st ? "bg-gray-900 font-medium text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+                  {SHEET_STATUS_LABEL[st]} {stats.byStatus[st]}
+                </button>
+              ))}
+              {onlyAnomaly && (
+                <button type="button" onClick={() => setOnlyAnomaly(false)} className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700">只看待確認 {stats.anyAnomaly} ✕</button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="period-close-badge">
+              {periodClose ? (
+                <>
+                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${periodClose.status === "closed" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>{periodStatusLabel(periodClose.status)}</span>
+                  <span className="text-gray-600">{periodStatusDetail(periodClose)}{periodClose.status === "closed" ? ` · ${periodClose.lockedCount}/${periodClose.sheetCount} 張已鎖定` : ""}{periodClose.note ? ` · ${periodClose.note}` : ""}</span>
+                </>
+              ) : periodCloseState === "ready" ? (
+                <>
+                  <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">{periodStatusLabel("open")}</span>
+                  <span className="text-gray-500">{period} 尚未月結 · {companyId ? "全集團 " : ""}{groupStats.byStatus.locked}/{groupStats.total} 張已鎖定</span>
+                </>
+              ) : null}
+              <PayrollLink />
+            </div>
+            <WholeGroupNote>「產生月表」會處理全集團所有人；匯出只有這家公司。</WholeGroupNote>
+            <CompanyHiddenNote>{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
+          </div>
         )}
-
-        {/* 月結狀態（唯讀）。完成發薪並鎖定／重新開放統一在月結發薪頁。 */}
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="period-close-badge">
-          {periodClose ? (
-            <>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  periodClose.status === "closed" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"
-                }`}
-              >
-                {periodStatusLabel(periodClose.status)}
-              </span>
-              <span className="text-gray-600">
-                {periodStatusDetail(periodClose)}
-                {periodClose.status === "closed" ? ` · ${periodClose.lockedCount}/${periodClose.sheetCount} 張已鎖定` : ""}
-                {periodClose.note ? ` · ${periodClose.note}` : ""}
-              </span>
-            </>
-          ) : periodCloseState === "ready" ? (
-            <>
-              <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">{periodStatusLabel("open")}</span>
-              <span className="text-gray-500">
-                {period} 尚未月結 · {companyId ? "全集團 " : ""}{groupStats.byStatus.locked}/{groupStats.total} 張已鎖定
-              </span>
-            </>
-          ) : null}
-          <PayrollLink />
-        </div>
 
         {message && <p className="mt-2 text-sm text-green-600">{message}</p>}
         {error && (
@@ -522,33 +467,6 @@ export default function AttendanceStatementsPage() {
             <ErrorText>{error}</ErrorText>
           </div>
         )}
-
-        <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="依狀態篩選">
-          <button
-            type="button"
-            onClick={() => { setStatus(""); setOnlyAnomaly(false); }}
-            aria-pressed={status === "" && !onlyAnomaly}
-            className={`rounded-full px-2.5 py-1 text-xs ${status === "" && !onlyAnomaly ? "bg-gray-900 font-medium text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-          >
-            全部 {stats.total}
-          </button>
-          {STATEMENT_STATUS_TILES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => { setStatus(status === s ? "" : s); setOnlyAnomaly(false); }}
-              aria-pressed={status === s}
-              className={`rounded-full px-2.5 py-1 text-xs ${status === s ? "bg-gray-900 font-medium text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-            >
-              {SHEET_STATUS_LABEL[s]} {stats.byStatus[s]}
-            </button>
-          ))}
-          {onlyAnomaly && (
-            <button type="button" onClick={() => setOnlyAnomaly(false)} className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700">
-              只看待確認 {stats.anyAnomaly} ✕
-            </button>
-          )}
-        </div>
       </Card>
 
       <BatchAnomalyCard period={period} refreshKey={barReload + statementReload} onChanged={onSheetChanged} onPickEmployee={(id) => selectEmployee(id, "anomalies-error")} />
