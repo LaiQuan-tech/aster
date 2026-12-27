@@ -26,3 +26,21 @@ describe("薪資設定貼上匯入", () => {
     expect(unmatched).toEqual(["王小明"]);
   });
 });
+
+import { ANOMALY_CODE_LABEL, DEFAULT_BATCH_ACK, DEFAULT_CHECKED_CODES, FALLBACK_BATCH_ACK } from "../month-close-flow";
+
+describe("待確認批次預填說明", () => {
+  it("每個已知類別都有預填理由，勾選後按鈕可用", () => {
+    for (const code of Object.keys(ANOMALY_CODE_LABEL)) {
+      expect(DEFAULT_BATCH_ACK[code]?.trim().length, code).toBeGreaterThan(0);
+    }
+    expect(FALLBACK_BATCH_ACK.trim().length).toBeGreaterThan(0);
+  });
+  it("只有加班類預設全勾，其餘預設不勾", () => {
+    expect([...DEFAULT_CHECKED_CODES].sort()).toEqual([
+      "monthly_ot_threshold",
+      "overtime_beyond_cap_unapproved",
+      "overtime_unapproved",
+    ]);
+  });
+});

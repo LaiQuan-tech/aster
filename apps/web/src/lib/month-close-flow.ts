@@ -37,12 +37,35 @@ export const ANOMALY_CODE_LABEL: Record<string, string> = {
   monthly_ot_over_46h: "月加班超過 46 小時",
 };
 
-/** 批次填說明的預設句（管理員可改；確認視窗會再唸一次範圍）。 */
+/**
+ * 批次填說明的預設句（管理員可改；確認視窗會再唸一次範圍）。
+ * 2026-12-28：所有類別都預填常用理由，勾選後按鈕直接可用，
+ * 不再因說明空白被鎖住（使用者回報「勾起來但不能處理」）。
+ */
 export const DEFAULT_BATCH_ACK: Record<string, string> = {
   overtime_unapproved: "加班屬實，批次確認（未事先送加班單）",
   overtime_beyond_cap_unapproved: "超上限加班屬實，批次確認，超額另行給付",
   monthly_ot_threshold: "已知悉本月加班累計，批次確認",
+  missing_in: "已核對，忘打上班卡，批次確認",
+  missing_out: "已核對，忘打下班卡，批次確認",
+  unpaired_punch: "已核對打卡紀錄，批次確認",
+  absent_scheduled: "已核對當日狀況，批次確認",
+  leave_overlap_work: "已核對請假與出勤，批次確認",
+  seven_day_rule: "已知悉連續出勤，批次確認，安排補休",
+  regular_leave_work: "例假出勤屬實，批次確認，另給補休",
+  daily_over_12h: "已知悉單日工時超過 12 小時，批次確認",
+  monthly_ot_over_46h: "已知悉月加班超過 46 小時，批次確認",
 };
+
+/** 沒列到的代碼用的通用預填句。 */
+export const FALLBACK_BATCH_ACK = "已核對，批次確認";
+
+/** 預設全勾的代碼（加班類）；其餘類別預設不勾，管理員勾了才處理。 */
+export const DEFAULT_CHECKED_CODES = new Set([
+  "overtime_unapproved",
+  "overtime_beyond_cap_unapproved",
+  "monthly_ot_threshold",
+]);
 
 /* ------------------------------------------------- 薪資設定批次補齊：貼上匯入 --- */
 

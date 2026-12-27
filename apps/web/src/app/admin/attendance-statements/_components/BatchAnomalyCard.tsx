@@ -8,7 +8,7 @@ import {
   getAnomalyGroups,
   type AnomalyGroup,
 } from "@/lib/attendance-sheets-api";
-import { ANOMALY_CODE_LABEL, DEFAULT_BATCH_ACK } from "@/lib/month-close-flow";
+import { ANOMALY_CODE_LABEL, DEFAULT_BATCH_ACK, DEFAULT_CHECKED_CODES, FALLBACK_BATCH_ACK } from "@/lib/month-close-flow";
 
 /**
  * 待確認同類批次處理（2026-12-27；2026-12-28 擴大）：所有類別明細每筆都有
@@ -49,7 +49,7 @@ export function BatchAnomalyCard({
       // 舊版 API 沒有 defaultChecked 時，用有預設說明句的代碼判斷。
       const initial = new Set<string>();
       for (const g of res.groups) {
-        const defaultChecked = g.defaultChecked ?? g.code in DEFAULT_BATCH_ACK;
+        const defaultChecked = g.defaultChecked ?? DEFAULT_CHECKED_CODES.has(g.code);
         if (!defaultChecked) continue;
         for (const i of g.items) initial.add(keyOf(g.code, i.sheetId, i.date));
       }
@@ -89,7 +89,7 @@ export function BatchAnomalyCard({
   }
 
   async function runBatch(group: AnomalyGroup) {
-    const ack = (acks[group.code] ?? DEFAULT_BATCH_ACK[group.code] ?? "").trim();
+    const ack = (acks[group.code] ?? DEFAULT_BATCH_ACK[group.code] ?? FALLBACK_BATCH_ACK).trim();
     const items = group.items.filter((i) => checked.has(keyOf(group.code, i.sheetId, i.date)));
     if (!ack || items.length === 0 || busyCode) return;
     const people = new Set(items.map((i) => i.employeeId)).size;
@@ -140,7 +140,7 @@ export function BatchAnomalyCard({
             const checkedCount = g.items.filter((i) => checked.has(keyOf(g.code, i.sheetId, i.date))).length;
             const allChecked = g.items.length > 0 && checkedCount === g.items.length;
             const open = expanded.has(g.code);
-            const ackValue = acks[g.code] ?? DEFAULT_BATCH_ACK[g.code] ?? "";
+            const ackValue = acks[g.code] ?? DEFAULT_BATCH_ACK[g.code] ?? FALLBACK_BATCH_ACK;
             const label = ANOMALY_CODE_LABEL[g.code] ?? g.message;
             return (
               <div key={g.code} className="rounded-xl border border-gray-100 p-3">
@@ -169,7 +169,7 @@ export function BatchAnomalyCard({
                     value={ackValue}
                     onChange={(e) => setAcks((prev) => ({ ...prev, [g.code]: e.target.value }))}
                     aria-label={`${label} 批次說明`}
-                    placeholder={checkedCount === 0 ? "先展開明細勾選項目，再填說明" : "填寫這批的說明（必填）"}
+                    placeholder="說明（已預填，可直接按右邊按鈕；也可改成自己的話）"
                     className="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-gray-400 focus:outline-none"
                     maxLength={250}
                   />
@@ -184,6 +184,12 @@ export function BatchAnomalyCard({
                     {busyCode === g.code ? "處理中…" : `一次填 ${checkedCount} 項`}
                   </button>
                 </div>
+                {checkedCount > 0 && ackValue.trim().length === 0 && (
+                  <p className="mt-1 text-xs font-medium text-red-600">說明被清空了，補一句說明（或重新整理回復預填）就能按。</p>
+                )}
+                {checkedCount === 0 && (
+                  <p className="mt-1 text-xs text-gray-400">展開明細勾選項目後，按鈕就會亮起來；說明已預填不用自己打。</p>
+                )}
                 {open && (
                   <div className="mt-2">
                     <label className="flex cursor-pointer items-center gap-2 border-b border-gray-100 py-1.5 text-sm font-medium text-gray-700">
