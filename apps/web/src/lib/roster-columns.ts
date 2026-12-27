@@ -75,8 +75,19 @@ const text = (v: unknown): string => {
   return String(v).trim();
 };
 
+/** 承辦窗口併職稱：「王小明（經理）」。多行窗口接在第一位後面；職稱已寫在窗口裡就不重複。 */
+export function contactWithTitle(contactName: string | null | undefined, title: string | null | undefined): string {
+  const name = text(contactName);
+  const job = text(title);
+  if (!job || name.includes(job)) return name;
+  if (!name) return job;
+  const [first, ...rest] = name.split("\n");
+  return [`${first.trimEnd()}（${job}）`, ...rest].join("\n");
+}
+
 /** 廠商列表某欄的顯示字（沒填＝空字串，畫面自己決定顯示「—」）。 */
 export function vendorCellText(v: Vendor, key: VendorColumnKey): string {
+  if (key === "contactName") return contactWithTitle(v.contactName, v.title);
   return text(v[key]);
 }
 

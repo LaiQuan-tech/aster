@@ -1,7 +1,7 @@
 "use client";
 
 import { BOUND_SUBCONTRACT_LOCKED_NOTE, useCanManageBoundSubcontracts } from "@/lib/use-bound-subcontract-permission";
-import { useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Button, PrimaryButton } from "@/components/admin-ui";
 import { ClientCombo } from "@/components/ClientCombo";
 import { QuickNewClientForm } from "@/components/QuickNewClientForm";
@@ -19,6 +19,7 @@ import { PROJECT_NO_MAX } from "@/lib/project-no";
 import type { Vendor } from "@/lib/company-api";
 import { companyOptions } from "@/lib/company-options";
 import { createContract, switchContractToQuotation, updateContract, type Contract } from "@/lib/projects-api";
+import { OTHER_EXPENSES_NOTE, clientTermsOf, scopeAmountHint, termsForNewClient } from "@/lib/project-form-links";
 import {
   INVOICE_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -430,6 +431,22 @@ export function ApplicationSheet({
 
   // 客戶資料格：草稿裡選的客戶（還沒存也即時顯示它的名冊資料）。
   const client: Client | null = resolveSheetClient(clients, project, draft.clientId);
+  /** 上一個選過的客戶：清空再選別家時，仍認得出付款條件是「舊客戶的預設」。 */
+  const lastClientRef = useRef<Client | null>(client);
+  useEffect(() => {
+    if (client) lastClientRef.current = client;
+  }, [client]);
+  /** 換客戶：清掉改原客戶名冊用的欄位修改；付款條件空白或仍是舊客戶預設的換成新客戶的（換回原客戶＝專案已存的值）。 */
+  const pickClient = (id: string, picked: Client | null) => {
+    const previous = clientTermsOf(client ?? lastClientRef.current);
+    const next = id === (project.clientId ?? "") ? project : picked;
+    setDraft((d) => ({
+      ...d,
+      ...(id && id !== d.clientId && next ? termsForNewClient(d, previous, clientTermsOf(next)) : {}),
+      clientId: id,
+      clientEdits: {},
+    }));
+  };
   const plan = useMemo(
     () =>
       applicationSheetPlan(
@@ -698,6 +715,8 @@ export function ApplicationSheet({
     setDraft((d) => ({ ...d, designScope: d.designScope.map((r, i) => (i === idx ? { ...r, ...next } : r)) }));
   }
 
+  const scopeHint = canFinance ? scopeAmountHint(draft.designScope.map((r) => r.amount), draft.amountUntaxed ?? money?.amountUntaxed) : null;
+
   function renderField(field: SheetField): ReactNode {
     switch (field) {
       case "siteAddress":
@@ -734,6 +753,7 @@ export function ApplicationSheet({
               ＋ 新增一列
             </button>
             <DesignDisciplineDatalist id="sheet-discipline-suggestions" />
+            {scopeHint && <p className="text-xs text-amber-700 print:hidden" data-testid="scope-amount-hint">{scopeHint}</p>}
           </div>
         );
       case "clientName":
@@ -745,7 +765,7 @@ export function ApplicationSheet({
                 clients={clientChoices}
                 clientId={draft.clientId || null}
                 onRefresh={refreshClients}
-                onChange={(id) => setDraft((d) => ({ ...d, clientId: id ?? "", clientEdits: {} }))}
+                onChange={(id) => pickClient(id ?? "", id ? resolveSheetClient(clientChoices, project, id) : null)}
                 onCreateNew={canEditClients ? (name) => setNewClientName(name) : undefined}
               />
               <button
@@ -768,8 +788,8 @@ export function ApplicationSheet({
                 initialName={newClientName}
                 onCreate={createSheetClient}
                 onPicked={(picked) => {
-                  // 換客戶＝清掉改原客戶名冊用的欄位修改；儲存申請單時才寫回專案。
-                  setDraft((d) => ({ ...d, clientId: picked.id, clientEdits: {} }));
+                  // 儲存申請單時才寫回專案。
+                  pickClient(picked.id, picked);
                   setNewClientName(null);
                 }}
               />
@@ -1744,6 +1764,7 @@ export function ApplicationSheet({
           </div>,
         ])}
       </div>
+      {editable && <p className="border-t border-gray-200 bg-white px-2 py-1 text-right text-xs text-gray-500 print:hidden">{OTHER_EXPENSES_NOTE}</p>}
     </div>,
   );
 

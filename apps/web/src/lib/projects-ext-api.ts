@@ -658,6 +658,8 @@ export interface Subcontract {
   discipline: string | null
   vendorId?: string | null
   vendorName: string | null
+  /** 廠商在名冊改名、且還有期款沒付清時的現名（唯讀，只加註用，不送回）。 */
+  vendorCurrentName?: string | null
   contact: string | null
   item: string | null
   /** 必填，後端 zod 不接受 null／undefined——空白就送 0。 */
@@ -1307,6 +1309,8 @@ export interface ReceivableRow {
   installmentNo: number
   kind: BillingKind
   milestone: string | null
+  /** 預計收款日（付款階段的「預計日」）；只供顯示。舊版 API 沒回＝缺席。 */
+  plannedOn?: string | null
   percentage: number | null
   amount: number | null
   billedOn: string | null

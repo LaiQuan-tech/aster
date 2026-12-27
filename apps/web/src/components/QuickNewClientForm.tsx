@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { PrimaryButton, inputCls } from "@/components/admin-ui";
 import { matchClientByText } from "@/components/ClientCombo";
+import { clientsWithTaxId } from "@/lib/roster-suggestions";
 import { optionChoices, useOptionList } from "@/lib/option-lists-api";
 import type { Client, ClientCategory, ClientInput } from "@/lib/projects-ext-api";
 
@@ -64,6 +65,7 @@ export function QuickNewClientForm({
   const [error, setError] = useState<string | null>(null);
   const categories = useOptionList("client_category");
   const body = quickNewClientBody(fields);
+  const sameTaxId = clientsWithTaxId(clients, fields.taxId);
   const set = <K extends keyof QuickNewClientFields>(k: K, v: QuickNewClientFields[K]) => setFields((f) => ({ ...f, [k]: v }));
 
   async function submit() {
@@ -99,6 +101,14 @@ export function QuickNewClientForm({
         <input aria-label="新客戶電話" className={inputCls} value={fields.phone} onChange={(e) => set("phone", e.target.value)} placeholder="電話" />
         <PrimaryButton type="button" onClick={() => void submit()} disabled={busy || !body}>{busy ? "建立中…" : "建立並選用"}</PrimaryButton>
       </div>
+      {sameTaxId.length > 0 && (
+        <p className="mt-1 text-xs text-amber-700">
+          名冊已有相同統編的客戶，點名稱直接選用：
+          {sameTaxId.map((c) => (
+            <button key={c.id} type="button" className="mr-2 underline" onClick={() => onPicked(c, false)}>{c.name}</button>
+          ))}
+        </p>
+      )}
       {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
     </div>
   );

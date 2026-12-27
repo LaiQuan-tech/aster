@@ -19,6 +19,7 @@ import {
   type PayrollReport,
 } from "@/lib/admin-api";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { monthOfRange, monthRange } from "@/lib/month-range";
 
 // 「今天」與「本月」都用台北日界（UTC 切片在每天 00:00–07:59 會差一天，1 日早上起訖會倒過來）。
 const today = todayKey(TAIPEI_TZ);
@@ -75,6 +76,14 @@ export default function ReportsPage() {
   const [to, setTo] = useState(today);
   const [period, setPeriod] = useState(month);
   const [deptId, setDeptId] = useState("");
+  /** 選一個月份：起迄與薪資年月一起帶入，之後仍可各自調整。 */
+  function pickMonth(value: string) {
+    const range = monthRange(value, today);
+    if (!range) return;
+    setFrom(range.from);
+    setTo(range.to);
+    setPeriod(value);
+  }
   const [departments, setDepartments] = useState<Department[]>([]);
   const [attendance, setAttendance] = useState<AttendanceReport | null>(null);
   const [leave, setLeave] = useState<LeaveReport | null>(null);
@@ -184,7 +193,11 @@ export default function ReportsPage() {
             </button>
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
+          <div>
+            <label className={labelCls} htmlFor="pick-month">月份（一次帶入右邊三格）</label>
+            <input id="pick-month" className={inputCls} type="month" value={monthOfRange(from, to, period, today)} onChange={(event) => pickMonth(event.target.value)} />
+          </div>
           <div>
             <label className={labelCls}>資料區間（起）</label>
             <input type="date" className={inputCls} value={from} onChange={(event) => setFrom(event.target.value)} />

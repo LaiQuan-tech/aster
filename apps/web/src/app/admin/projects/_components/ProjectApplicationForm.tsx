@@ -29,6 +29,7 @@ import {
   PROJECT_NO_MAX,
   addProjectApplicationBilling,
   emptyProjectApplicationDraft,
+  hasAdvancedValues,
   removeProjectApplicationBilling,
   projectApplicationAmounts,
   projectApplicationErrors,
@@ -44,6 +45,7 @@ import {
 import { RoleSharePctInputs, RoleShareReadOnlyBadge } from "./RoleSharePctCard";
 import { STAGE_HEADER_HINTS } from "@/lib/project-application-sheet";
 import { roleSharePctDraftOf, type RoleSharePct } from "@/lib/project-share-calculation";
+import { OTHER_EXPENSES_NOTE, deptForLead, fiscalYearForOpenedOn, scopeAmountHint } from "@/lib/project-form-links";
 import { sheet } from "@/lib/sheet-styles";
 import {
   CLOSING_DAY_PLACEHOLDER,
@@ -122,7 +124,23 @@ export function ProjectApplicationForm({
     if (roleShareTouched.current) return;
     setDraft((current) => ({ ...current, sharePctByRole: roleSharePctDraftOf(roleShareDefaults) }));
   }, [roleShareDefaults]);
+  /** 最後一次有值的開案日與負責人部門：中途清空再填，仍認得出目前的值是自動帶的。 */
+  const lastOpenedOn = useRef("");
+  const lastLeadDeptId = useRef("");
+  function changeOpenedOn(openedOn: string) {
+    lastOpenedOn.current = draft.openedOn || lastOpenedOn.current;
+    const previous = lastOpenedOn.current;
+    setDraft((d) => ({ ...d, openedOn, fiscalYear: fiscalYearForOpenedOn(d.fiscalYear, previous, openedOn) }));
+  }
+  function changeLead(leadEmpId: string) {
+    const deptOf = (empId: string) => employees.find((e) => e.id === empId)?.dept_id;
+    lastLeadDeptId.current = deptOf(draft.leadEmpId) || lastLeadDeptId.current;
+    const previous = lastLeadDeptId.current;
+    setDraft((d) => ({ ...d, leadEmpId, deptId: deptForLead(d.deptId, previous, deptOf(leadEmpId)) }));
+  }
   const showRoleShare = canSeeBonus ?? canBonus;
+  /** 「進階」：使用者自己開合；裡面有值時一定展開。 */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [formErrors, setFormErrors] = useState<string[]>([]);
   /** 「＋ 新增客戶」表單：null＝收起；字串＝展開並預填的名稱（共用 QuickNewClientForm，既有專案申請單也用同一個）。 */
   const [newClientName, setNewClientName] = useState<string | null>(null);
@@ -144,6 +162,7 @@ export function ProjectApplicationForm({
   const companyChoices = companyOptions(selectableCompanies, null, { markDefault: true });
   const amounts = useMemo(() => projectApplicationAmounts(draft, vatRate), [draft, vatRate]);
   const schedule = useMemo(() => projectApplicationSchedule(draft), [draft]);
+  const scopeHint = canFinance ? scopeAmountHint(draft.designScope.map((row) => row.amount), draft.contractAmount) : null;
   const warnings = useMemo(() => (canFinance ? projectApplicationWarnings(draft) : []), [draft, canFinance]);
   const visibility = projectApplicationVisibility({ canFinance, canBonus });
 
@@ -188,17 +207,13 @@ export function ProjectApplicationForm({
           <h2 className={sheet.title}>專案申請單</h2>
           <div className="grid grid-cols-[auto_12rem] items-center gap-2 text-sm">
             <span>開案日期</span>
-            <input className={inputCls} type="date" value={draft.openedOn} onChange={(event) => patch("openedOn", event.target.value)} />
+            <input className={inputCls} type="date" value={draft.openedOn} aria-label="開案日期" onChange={(event) => changeOpenedOn(event.target.value)} />
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr]">
           <div className="sm:col-span-2 lg:col-span-1">
             <label className={labelCls}>工程名稱 *</label>
             <input className={inputCls} value={draft.name} onChange={(event) => patch("name", event.target.value)} placeholder="請輸入工程名稱" />
-          </div>
-          <div>
-            <label className={labelCls}>專案序號</label>
-            <input className={inputCls} value={draft.code} onChange={(event) => patch("code", event.target.value)} placeholder="留空由系統自動產生" />
           </div>
           <div>
             <label className={labelCls} htmlFor="project-no">合約編號</label>
@@ -208,15 +223,9 @@ export function ProjectApplicationForm({
       </div>
 
       <Section title="專案明細">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className={labelCls}>設計地點</label>
-            <input className={inputCls} value={draft.siteAddress} onChange={(event) => patch("siteAddress", event.target.value)} />
-          </div>
-          <div>
-            <label className={labelCls}>設計面積</label>
-            <div className="flex items-center gap-2"><input className={inputCls} type="number" min="0" step="any" value={draft.siteAreaM2} onChange={(event) => patch("siteAreaM2", event.target.value)} /><span className="shrink-0 text-sm text-slate-500">{SITE_AREA_UNIT}</span></div>
-          </div>
+        <div>
+          <label className={labelCls}>設計地點</label>
+          <input className={inputCls} value={draft.siteAddress} onChange={(event) => patch("siteAddress", event.target.value)} />
         </div>
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
@@ -237,6 +246,7 @@ export function ProjectApplicationForm({
             ))}
           </div>
           <DesignDisciplineDatalist id="project-discipline-options" />
+          {scopeHint ? <p className="mt-2 text-xs text-amber-700" data-testid="scope-amount-hint">{scopeHint}</p> : null}
         </div>
       </Section>
 
@@ -321,10 +331,6 @@ export function ProjectApplicationForm({
             <p className="text-xs text-slate-500">期數不限：新增的期別排在技師公會代墊之前，期別自動編號；移除後其餘期別重新編號。完全沒填的新增列建立時會略過。</p>
             <Button type="button" variant="secondary" size="sm" onClick={() => setDraft((current) => addProjectApplicationBilling(current))}>＋ 新增一期</Button>
           </div>
-          <div className="mt-3 max-w-md">
-            <label className={labelCls} htmlFor="new-project-guild-repayment">審迄還款（技師公會代墊）</label>
-            <input id="new-project-guild-repayment" className={inputCls} maxLength={GUILD_REPAYMENT_NOTE_MAX} value={draft.guildRepaymentNote} placeholder={GUILD_REPAYMENT_NOTE_PLACEHOLDER} onChange={(event) => patch("guildRepaymentNote", event.target.value)} />
-          </div>
           {warnings.length > 0 ? <ul className="mt-3 list-disc space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 pl-7 text-sm text-amber-800" data-testid="new-project-warnings">{warnings.map((message) => <li key={message}>{message}</li>)}</ul> : null}
         </Section>
       ) : null}
@@ -342,7 +348,7 @@ export function ProjectApplicationForm({
       <Section title="發包與費用摘要">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">上方金額會同步建立各科別的正式發包資料；需要分期付款時，請於建案後在「專案明細」設定付款期程。</div>
-          {visibility.showFinanceFields ? <div><label className={labelCls}>其他支出（差旅、規費等）</label><MoneyInput className={inputCls} value={draft.otherExpenses} onValueChange={(v) => patch("otherExpenses", v)} /></div> : null}
+          {visibility.showFinanceFields ? <div><label className={labelCls}>其他支出（差旅、規費等）</label><MoneyInput className={inputCls} value={draft.otherExpenses} onValueChange={(v) => patch("otherExpenses", v)} /><p className="mt-1 text-xs text-slate-500">{OTHER_EXPENSES_NOTE}</p></div> : null}
         </div>
       </Section>
 
@@ -350,14 +356,39 @@ export function ProjectApplicationForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className={labelCls}>歸屬年度</label><input className={inputCls} type="number" min="1" max="2100" value={draft.fiscalYear} onChange={(event) => patch("fiscalYear", event.target.value)} placeholder={FISCAL_YEAR_HINT} /></div>
           <div><label className={labelCls}>案件類型</label><select className={inputCls} value={draft.kind} onChange={(event) => patch("kind", event.target.value as ProjectApplicationDraft["kind"])}>{PROJECT_KIND_ORDER.map((kind) => <option key={kind} value={kind}>{PROJECT_KIND_LABELS[kind]}</option>)}</select></div>
-          {draft.kind !== "main" ? <div><label className={labelCls}>母案</label><select className={inputCls} value={draft.parentProjectId} onChange={(event) => patch("parentProjectId", event.target.value)}><option value="">先不選（之後可在專案明細補）</option>{mainProjects.map((project) => <option key={project.id} value={project.id}>{project.code ? `${project.code}　` : ""}{project.name}</option>)}</select></div> : null}
+          <div><label className={labelCls}>專案負責人</label><EmployeeCombobox options={employees.map((employee) => ({ id: employee.id, label: `${employee.name}${employee.emp_no ? `（${employee.emp_no}）` : ""}`, searchText: `${employee.emp_no ?? ""} ${employee.name}` }))} value={draft.leadEmpId} onChange={changeLead} emptyLabel="不指定" ariaLabel="專案負責人" /></div>
           <div><label className={labelCls}>所屬部門</label><select className={inputCls} value={draft.deptId} onChange={(event) => patch("deptId", event.target.value)}><option value="">不指定</option>{departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></div>
-          <div><label className={labelCls}>專案負責人</label><EmployeeCombobox options={employees.map((employee) => ({ id: employee.id, label: `${employee.name}${employee.emp_no ? `（${employee.emp_no}）` : ""}`, searchText: `${employee.emp_no ?? ""} ${employee.name}` }))} value={draft.leadEmpId} onChange={(id) => patch("leadEmpId", id)} emptyLabel="不指定" ariaLabel="專案負責人" /></div>
-          {/* 2026-10-27 分潤簡化：「指定金額」模式停用，新專案一律百分比（draft.shareMode 固定 pool_pct），不再顯示模式下拉。 */}
-          {draft.shareMode === "pool_pct" && visibility.showBonusFields ? <div><label className={labelCls}>獎金池總額</label><MoneyInput className={inputCls} value={draft.bonusPool} onValueChange={(v) => patch("bonusPool", v)} /></div> : null}
           <div className="sm:col-span-2"><label className={labelCls}>說明</label><textarea className={inputCls} rows={3} value={draft.description} onChange={(event) => patch("description", event.target.value)} /></div>
         </div>
       </Section>
+
+      <details
+        className="overflow-hidden rounded-lg border border-gray-200"
+        open={advancedOpen || hasAdvancedValues(draft)}
+        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+        data-testid="new-project-advanced"
+      >
+        <summary className="cursor-pointer bg-gray-50 px-4 py-2 text-sm font-semibold text-gray-900">進階<span className="ml-2 text-xs font-normal text-slate-500">專案序號、設計面積、母案等，用不到可以不填</span></summary>
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>專案序號</label>
+            <input className={inputCls} value={draft.code} onChange={(event) => patch("code", event.target.value)} placeholder="留空由系統自動產生" />
+          </div>
+          <div>
+            <label className={labelCls}>設計面積</label>
+            <div className="flex items-center gap-2"><input className={inputCls} type="number" min="0" step="any" value={draft.siteAreaM2} onChange={(event) => patch("siteAreaM2", event.target.value)} /><span className="shrink-0 text-sm text-slate-500">{SITE_AREA_UNIT}</span></div>
+          </div>
+          {draft.kind !== "main" ? <div><label className={labelCls}>母案</label><select className={inputCls} value={draft.parentProjectId} onChange={(event) => patch("parentProjectId", event.target.value)}><option value="">先不選（之後可在專案明細補）</option>{mainProjects.map((project) => <option key={project.id} value={project.id}>{project.code ? `${project.code}　` : ""}{project.name}</option>)}</select></div> : null}
+          {visibility.showFinanceFields ? (
+            <div>
+              <label className={labelCls} htmlFor="new-project-guild-repayment">審迄還款（技師公會代墊）</label>
+              <input id="new-project-guild-repayment" className={inputCls} maxLength={GUILD_REPAYMENT_NOTE_MAX} value={draft.guildRepaymentNote} placeholder={GUILD_REPAYMENT_NOTE_PLACEHOLDER} onChange={(event) => patch("guildRepaymentNote", event.target.value)} />
+            </div>
+          ) : null}
+          {/* 2026-10-27 分潤簡化：「指定金額」模式停用，新專案一律百分比（draft.shareMode 固定 pool_pct），不再顯示模式下拉。 */}
+          {draft.shareMode === "pool_pct" && visibility.showBonusFields ? <div><label className={labelCls}>獎金池總額</label><MoneyInput className={inputCls} value={draft.bonusPool} onValueChange={(v) => patch("bonusPool", v)} /><p className="mt-1 text-xs text-slate-500">只有本案沒設獎金比例時才用得到。</p></div> : null}
+        </div>
+      </details>
 
       {showRoleShare ? (
         <Section title="各角色分潤趴數">

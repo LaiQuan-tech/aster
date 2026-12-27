@@ -100,3 +100,25 @@ describe("SubcontractsCard migration 未套用", () => {
     expect(html).toMatch(/<option value="firm" disabled="">事務所（資料庫未更新）<\/option>/)
   })
 })
+
+describe("期款的放款單捷徑", () => {
+  const pay = (id: string, over: object) => ({ id, installmentNo: 1, percentage: 50, amount: 500, effectiveAmount: 500, paidOn: null, disbursementId: null, disbursementNo: null, ...over })
+  const view = (payments: object[], canOpenDisbursement: boolean) => {
+    const noop = () => {}
+    return renderToStaticMarkup(
+      <SubcontractsCard
+        projectId="p1" subDraft={[row({})]} setSubDraft={noop} originalSubIds={[]} setOriginalSubIds={noop} savingSubs={false} setSavingSubs={noop}
+        subsSavedAt={null} setSubsSavedAt={noop} expandedSub="s1" setExpandedSub={noop}
+        paymentsDraft={{ s1: payments as never }} setPaymentsDraft={noop} originalPayments={{ s1: payments as never }} setOriginalPayments={noop}
+        savingPayments={null} setSavingPayments={noop} companies={[]} canOpenDisbursement={canOpenDisbursement} error={null} setError={noop} load={async () => {}}
+      />,
+    )
+  }
+  it("未付的可開放款單；已手動填放款日的標示只登記在專案頁；沒有放款權限不顯示捷徑", () => {
+    expect(view([pay("a", {})], true)).toContain("開放款單")
+    expect(view([pay("a", {})], false)).not.toContain("開放款單")
+    const paid = view([pay("a", { paidOn: "2026-12-01" })], true)
+    expect(paid).toContain("只登記在專案頁")
+    expect(paid).not.toContain("開放款單")
+  })
+})

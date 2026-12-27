@@ -18,6 +18,7 @@ import {
 import { useOptionList } from "@/lib/option-lists-api";
 import { SUBCONTRACT_DISCIPLINE_LIST_KEY, subcontractDisciplineOptions } from "@/lib/subcontract-discipline-options";
 import { acceptSubcontractPayment } from "@/lib/disbursements-api";
+import { openDisbursementHref } from "@/lib/disbursement-autofill";
 import {
   SUBCONTRACT_KIND_OPTIONS,
   THRESHOLD_TIP,
@@ -53,6 +54,8 @@ interface SubcontractsCardProps {
   firmSupported?: boolean;
   /** 舊階段鎖定：不能移除下包（新增與金額在申請單，也已唯讀）；期款驗收與放款照常。 */
   projectLocked?: boolean;
+  /** 能進「請款與放款」頁的人（會計／HR／平台管理員）才顯示「開放款單」捷徑。 */
+  canOpenDisbursement?: boolean;
   error: string | null;
   setError: Setter<string | null>;
   load: () => Promise<void>;
@@ -95,6 +98,7 @@ export function SubcontractsCard({
   companies,
   firmSupported = true,
   projectLocked = false,
+  canOpenDisbursement = false,
   error,
   setError,
   load,
@@ -270,6 +274,7 @@ export function SubcontractsCard({
                     <td className="py-1.5 pr-2 text-gray-700">
                       {/* 單位、項目、金額只讀：改在上方申請單「發包單位」。 */}
                       {row.vendorName || <span className="text-gray-300">（未填單位）</span>}
+                      {row.vendorCurrentName && <span className="block text-xs text-gray-500">現名：{row.vendorCurrentName}</span>}
                       {row.item && <span className="block text-xs text-gray-400">{row.item}</span>}
                     </td>
                     <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(row.amount)}</td>
@@ -436,6 +441,10 @@ export function SubcontractsCard({
                                         <Link href={`/admin/disbursements/${p.disbursementId}`} className="hover:underline" style={{ color: "var(--brand)" }}>
                                           {p.disbursementNo}
                                         </Link>
+                                      ) : originallyPaid ? (
+                                        <span className="whitespace-nowrap text-amber-700" title="直接在這裡填了放款日，沒有放款單；放款頁的本月／本年放款不含這筆，會另外提示。">只登記在專案頁</span>
+                                      ) : canOpenDisbursement && p.id && !p.paidOn && (p.effectiveAmount ?? p.amount ?? 0) > 0 ? (
+                                        <Link href={openDisbursementHref(p.id)} target="_blank" className="whitespace-nowrap hover:underline" style={{ color: "var(--brand)" }}>開放款單</Link>
                                       ) : (
                                         <span className="text-gray-300">—</span>
                                       )}

@@ -575,7 +575,7 @@ export default function EmployeeDetailPage() {
 
       {tab === "salary" &&
         (canManage ? (
-          <EmployeePayrollPanel employeeId={employee.id} />
+          <EmployeePayrollPanel key={employee.id} employeeId={employee.id} />
         ) : (
           <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500">薪資資料只有 HR 與平台管理員可以查看。</p>
         ))}

@@ -169,7 +169,8 @@ export function emptyProjectApplicationDraft(
     projectNo: "",
     companyId: "",
     openedOn,
-    fiscalYear: "",
+    // 跟著開案日；改開案日時由 fiscalYearForOpenedOn 一起換。
+    fiscalYear: openedOn.slice(0, 4),
     description: "",
     clientId: "",
     kind: "main",
@@ -350,6 +351,11 @@ export function projectApplicationErrors(draft: ProjectApplicationDraft): string
   // 合計與銷售金額不一致不擋（2026-12-10，同編輯頁）：尾差由最後一個未指定金額的一般期款吸收；
   // 沒有可吸收的期別（每期都指定金額）時照存，由 projectApplicationWarnings 提醒。
   return errors;
+}
+
+/** 收進「進階」的欄位有任何一格有值（或要選母案的案型）→ 進階區自動展開，免得有資料卻看不到。 */
+export function hasAdvancedValues(draft: ProjectApplicationDraft): boolean {
+  return draft.kind !== "main" || [draft.code, draft.siteAreaM2, draft.guildRepaymentNote, draft.bonusPool].some((v) => v.trim() !== "");
 }
 
 /** 審迄還款字數上限（同編輯頁 GUILD_REPAYMENT_NOTE_MAX、API zod）。 */

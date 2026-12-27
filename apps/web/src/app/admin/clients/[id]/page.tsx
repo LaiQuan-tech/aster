@@ -24,6 +24,7 @@ import {
   INVOICE_TYPE_LABELS, PAYMENT_METHOD_LABELS,
   type Client, type InvoiceType, type PaymentMethod, type ClientCategory,
 } from "@/lib/projects-ext-api";
+import { clientsWithTaxId, existingValues } from "@/lib/roster-suggestions";
 import { optionChoices, optionLabel, useOptionList } from "@/lib/option-lists-api";
 import { humanizeAffiliateError } from "@/lib/affiliate";
 import {
@@ -44,6 +45,8 @@ export default function ClientDetailPage() {
   const canDelete = canSetAffiliate;
 
   const [client, setClient] = useState<Client | null>(null);
+  /** 整份客戶名冊：區域建議值、統編重複提示用。 */
+  const [roster, setRoster] = useState<Client[]>([]);
   const [baseline, setBaseline] = useState<ClientForm>(emptyClientForm());
   const [form, setForm] = useState<ClientForm>(emptyClientForm());
   const [loading, setLoading] = useState(!isNew);
@@ -54,6 +57,7 @@ export default function ClientDetailPage() {
 
   const fetchClient = useCallback(async () => {
     const r = await listClients();
+    setRoster(r.clients);
     const found = r.clients.find((c) => c.id === id) ?? null;
     setClient(found);
     setNotFound(!found);
@@ -65,7 +69,11 @@ export default function ClientDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (isNew) return;
+    if (isNew) {
+      // 載不到只是少了建議與重複提示，不影響新增。
+      listClients().then((r) => setRoster(r.clients)).catch(() => {});
+      return;
+    }
     let active = true;
     setLoading(true);
     fetchClient()
@@ -80,6 +88,8 @@ export default function ClientDetailPage() {
     };
   }, [fetchClient, isNew]);
 
+  const regions = useMemo(() => existingValues(roster, (c) => c.region), [roster]);
+  const sameTaxId = useMemo(() => clientsWithTaxId(roster, form.taxId, isNew ? null : id), [roster, form.taxId, isNew, id]);
   const dirty = useMemo(() => rosterFormDirty(form, baseline), [form, baseline]);
   const { leave } = useUnsavedChangesGuard(dirty, UNSAVED_PROMPT);
 
@@ -137,7 +147,7 @@ export default function ClientDetailPage() {
     }
   }
 
-  const F = (k: ClientTextKey, label: string, opts: { ph?: string; maxLength?: number; multiline?: boolean; wide?: boolean } = {}) => (
+  const F = (k: ClientTextKey, label: string, opts: { ph?: string; maxLength?: number; multiline?: boolean; wide?: boolean; options?: string[] } = {}) => (
     <div className={opts.wide ? "sm:col-span-2" : undefined}>
       <label className={labelCls} htmlFor={`client-${k}`}>{label}</label>
       {opts.multiline ? (
@@ -150,7 +160,10 @@ export default function ClientDetailPage() {
           maxLength={opts.maxLength}
         />
       ) : (
-        <input id={`client-${k}`} className={inputCls} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} placeholder={opts.ph} maxLength={opts.maxLength} />
+        <input id={`client-${k}`} className={inputCls} list={opts.options ? `client-${k}-options` : undefined} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} placeholder={opts.ph} maxLength={opts.maxLength} />
+      )}
+      {opts.options && (
+        <datalist id={`client-${k}-options`}>{opts.options.map((v) => <option key={v} value={v} />)}</datalist>
       )}
     </div>
   );
@@ -202,7 +215,7 @@ export default function ClientDetailPage() {
 
       <RosterSection title="基本資料" hint="欄位順序＝業主 Excel「客戶資料」。" disabled={saving}>
         {F("shortName", "簡稱", { ph: "選填，最長 40 字", maxLength: 40 })}
-        {F("region", "區域", { ph: "例：台北市", maxLength: 40 })}
+        {F("region", "區域", { ph: "可選既有的，也可自己填", maxLength: 40, options: regions })}
         {F("code", "編號", { maxLength: 40 })}
         {F("name", "公司名稱 *", { maxLength: 200, wide: true })}
         {F("phone", "TEL", { multiline: true, maxLength: 200 })}
@@ -211,7 +224,18 @@ export default function ClientDetailPage() {
         {F("contactPhone", "Mobil", { multiline: true, maxLength: 200 })}
         {F("email", "e-mail", { multiline: true, maxLength: 500 })}
         {F("invoiceAddress", "公司地址", { ph: "也是開立發票用的地址", maxLength: 300 })}
-        {F("taxId", "統編", { ph: "8 碼" })}
+        <div>
+          {F("taxId", "統編", { ph: "8 碼" })}
+          {sameTaxId.length > 0 && (
+            <p className="mt-1 text-xs text-amber-700" data-testid="same-tax-id">
+              名冊已有相同統編的客戶：
+              {sameTaxId.map((c) => (
+                <Link key={c.id} href={rosterDetailHref("clients", c.id)} className="mr-2 underline">{c.name}</Link>
+              ))}
+              （點名稱前往，不用重複建檔）
+            </p>
+          )}
+        </div>
         <div>
           <label className={labelCls} htmlFor="client-paymentMethod">收款方式</label>
           <select id="client-paymentMethod" className={inputCls} value={form.paymentMethod} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value as PaymentMethod | "" }))}>

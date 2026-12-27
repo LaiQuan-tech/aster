@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "./supabase.js"
+import { logger } from "./logger.js"
 import { getTenantTimezone } from "./tenant-tz.js"
 import { loadDailyRegularHours } from "../services/daily-regular-hours.js"
 
@@ -33,11 +34,21 @@ export interface Letterhead {
   address: string
   /** 電話傳真整行（「T:… F:…」）。 */
   phone: string
-  /** 公司統編（備註「發票請打公司統編NO.…」）；沒設定＝""。 */
+  /** 公司統編（備註「發票請打公司統編NO.…」）；公司空間沒填就用預設公司主檔的，都沒有＝""。 */
   taxId: string
   tz: string
   /** 1 天 ＝ 幾小時（規則 payroll.dailyRegularHours）：彙總區「請假合計(天時)」的換算基準，讀不到＝8。 */
   hoursPerDay: number
+}
+
+/** 預設公司主檔（公司主體頁）的統編；沒有預設公司、沒填或查不到都回 ""（抬頭少一行，不擋報表）。 */
+export async function loadDefaultCompanyTaxId(tenantId: string): Promise<string> {
+  const { data, error } = await supabaseAdmin.from("companies").select("tax_id").eq("tenant_id", tenantId).eq("is_default", true).limit(1).maybeSingle()
+  if (error) {
+    logger.warn({ err: error.message, tenantId }, "letterhead: default company tax id")
+    return ""
+  }
+  return ((data?.tax_id as string | null | undefined) ?? "").trim()
 }
 
 export async function resolveLetterhead(tenantId: string): Promise<Letterhead> {
@@ -52,7 +63,7 @@ export async function resolveLetterhead(tenantId: string): Promise<Letterhead> {
     companyName: tenantRes.data?.name || branding.appName || DEFAULT_COMPANY_NAME,
     address: branding.address || DEFAULT_ADDRESS,
     phone: phoneFaxLine(branding.phone, branding.fax),
-    taxId: (branding.taxId ?? "").trim(),
+    taxId: (branding.taxId ?? "").trim() || (await loadDefaultCompanyTaxId(tenantId)),
     tz,
     hoursPerDay,
   }

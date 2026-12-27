@@ -7,6 +7,7 @@
  * 以及 HR 的 `change-approver`／`withdraw`；「複製匯款資訊」的純函式已抽到
  * `lib/remittance.ts`（廠商頁也在用），這裡只 re-export 方便既有呼叫端。
  */
+import { DISBURSEMENT_STATUS_LABELS as SHARED_STATUS_LABELS } from "../../../../packages/rules/src/disbursement-status"
 import { apiFetch, apiDownload } from "./api-client"
 
 export { buildRemittanceText, copyText, formatBankLine, type RemittanceInfo } from "./remittance"
@@ -262,6 +263,8 @@ export interface Payable {
   /** 可用來預填建單表單的預設值。 */
   payingCompanyId?: string | null
   receiptIssuerCompanyId?: string | null
+  /** 專案承接公司；期款沒填放款公司時用它帶入。舊版 API 沒回＝缺席。 */
+  projectCompanyId?: string | null
   /** 收款進度%的分子／分母，可做 tooltip。 */
   projectReceivedTotal?: number
   projectAmountUntaxed?: number | null
@@ -569,13 +572,8 @@ export function exportDisbursementsXlsx(params: DisbursementListParams = {}, fil
 }
 
 /* -------------------------------------------------------------------- 顯示 -- */
-export const DISBURSEMENT_STATUS_LABELS: Record<DisbursementStatus, string> = {
-  draft: "草稿",
-  pending_approval: "待簽核",
-  approved: "已核准",
-  paid: "已匯款",
-  void: "作廢",
-}
+/** 與放款紀錄 Excel 共用同一份（packages/rules）。 */
+export const DISBURSEMENT_STATUS_LABELS: Record<DisbursementStatus, string> = SHARED_STATUS_LABELS
 
 /** 列表／明細的狀態色（草稿與待簽核都是「還沒付錢」，但待簽核不能再改）。 */
 export const DISBURSEMENT_STATUS_TONE: Record<DisbursementStatus, string> = {

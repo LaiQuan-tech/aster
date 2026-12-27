@@ -441,7 +441,10 @@ function ProjectBlock({
                       <span className="ml-1 inline-block whitespace-nowrap rounded bg-purple-50 px-1 text-[10px] text-purple-700">{BILLING_KIND_LABELS.guild_advance}</span>
                     )}
                   </td>
-                  <td className="truncate py-1 pr-2 text-gray-600" title={b.milestone ?? undefined}>{b.milestone ?? ""}</td>
+                  <td className="py-1 pr-2 text-gray-600">
+                    <div className="truncate" title={b.milestone ?? undefined}>{b.milestone ?? ""}</div>
+                    {b.plannedOn && !b.receivedOn && <div className="text-xs tabular-nums text-gray-400">預計 {b.plannedOn}</div>}
+                  </td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-500">{b.percentage ?? "—"}</td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-800">{fmtMoney(b.amount)}</td>
                   <td className="py-1 pr-2 tabular-nums text-gray-500">{b.billedOn ?? "—"}</td>

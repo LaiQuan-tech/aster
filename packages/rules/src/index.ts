@@ -249,3 +249,4 @@ export {
   accountantTabAllowed,
   type AccountantNavScope,
 } from "./admin-role-nav.js";
+export { DISBURSEMENT_STATUS_LABELS } from "./disbursement-status.js";

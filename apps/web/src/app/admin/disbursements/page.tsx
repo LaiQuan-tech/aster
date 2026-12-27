@@ -1,12 +1,13 @@
 "use client";
 
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card, Empty, ErrorText, Segmented, inputCls } from "@/components/admin-ui";
 import { listVendors, type Vendor } from "@/lib/company-api";
 import { defaultActiveCompanyId } from "@/lib/company-options";
+import { suggestPayingCompany, suggestReceiptIssuer, summarizeManualPaid, type ManualPaidTotals } from "@/lib/disbursement-autofill";
 import { getReceivables, listCompanies, type Company, type ReceivablesResponse } from "@/lib/projects-ext-api";
 import { listProjects } from "@/lib/projects-api";
 import DisbursementForm, { allocRowFromPayable, type DisbursementFormInitial, type ProjectOption } from "@/components/DisbursementForm";
@@ -16,6 +17,7 @@ import {
   getPayables,
   humanizeDisbursementError,
   listDisbursements,
+  listManualPaidPayments,
   DISBURSEMENT_METHOD_LABELS,
   type Disbursement,
   type DisbursementInput,
@@ -68,6 +70,8 @@ function BillingDisbursementsPage() {
   const [scope, setScope] = useState<"open" | "all">("open");
 
   const [summary, setSummary] = useState<DisbursementSummary | null>(null);
+  /** 只登記在專案頁（沒有放款單）的已付期款；抓不到就不顯示提示，不影響整頁。 */
+  const [manualPaid, setManualPaid] = useState<ManualPaidTotals | null>(null);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
@@ -93,6 +97,7 @@ function BillingDisbursementsPage() {
     setLoading(true);
     setError(null);
     try {
+      const manualP = listManualPaidPayments().catch(() => null);
       const [s, v, c, p, pay, list, rec] = await Promise.all([
         getDisbursementSummary(),
         listVendors(undefined, { bankVerified: true }),
@@ -112,6 +117,7 @@ function BillingDisbursementsPage() {
       setDisbursements(list.disbursements);
       setOpenReceivables(rec);
       setAllReceivables(null);
+      void manualP.then((manual) => setManualPaid(manual ? summarizeManualPaid(manual.items, pay.today) : null));
     } catch (err) {
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
@@ -180,8 +186,6 @@ function BillingDisbursementsPage() {
 
   function openCreateFromGroup(group: PayableGroupView, chosen: Payable[]) {
     const vendor = group.vendorId ? vendors.find((v) => v.id === group.vendorId) : undefined;
-    // 新放款單的付款公司預設選啟用的預設公司（已停用的公司不會被當預設）。
-    const defaultCompanyId = defaultActiveCompanyId(companies);
     setFormInitial({
       // 沒有 vendorId（名冊沒建檔的廠商）就不能存成 payeeKind:'vendor'（後端會回
       // invalid_vendor），改預設「其他」，逼使用者在表單裡自己選一個真廠商或確認用其他收款方。
@@ -193,7 +197,9 @@ function BillingDisbursementsPage() {
       payeeBankAccount: vendor?.bankAccount ?? null,
       // 銀行代碼一併帶（漏帶會送 null，舊版後端當成與名冊不符 400 payee_bank_mismatch）。
       payeeBankCode: vendor?.bankCode ?? null,
-      payingCompanyId: defaultCompanyId || null,
+      // 期款填的放款公司 → 專案承接公司 → 預設公司（停用的跳過）；各期不同就留空讓人選。
+      payingCompanyId: suggestPayingCompany(chosen, companies).companyId || null,
+      receiptIssuerCompanyId: suggestReceiptIssuer(chosen, companies) || null,
       amount: chosen.reduce((s, r) => s + r.netAmount, 0),
       withheldAmount: chosen.reduce((s, r) => s + r.withheldAmount, 0),
       allocations: chosen.map(allocRowFromPayable),
@@ -203,6 +209,26 @@ function BillingDisbursementsPage() {
     setAcceptanceBlocked(false);
     setFormOpen(true);
   }
+
+  /** 專案頁「開放款單」帶 ?pay=期款 id 進來：資料載好後直接開好表單（只做一次，網址同時清掉）。 */
+  const payParam = searchParams.get("pay");
+  useEffect(() => {
+    if (!payParam || loading || !summary) return;
+    const row = payables.find((p) => p.subcontractPaymentId === payParam);
+    const linked = activeDisbursements.find((d) => d.allocations.some((a) => a.subcontractPaymentId === payParam));
+    if (linked) setError(`這期款項已經在放款單 ${linked.disbursementNo} 上，不用再開。`);
+    else if (!row) setError("找不到這期未付款項，可能已經付款或金額是 0。");
+    else openCreateFromGroup({ key: row.vendorId ?? "", vendorId: row.vendorId, vendorName: row.vendorName ?? "未指定廠商", rows: [row] }, [row]);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("pay");
+    router.replace(params.size > 0 ? `${pathname}?${params.toString()}` : pathname, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看網址參數與資料是否載好
+  }, [payParam, loading, summary]);
+
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (formOpen) formRef.current?.scrollIntoView?.({ block: "start" });
+  }, [formOpen]);
 
   function openCreateBlank() {
     setFormInitial({ payeeKind: "vendor", payingCompanyId: defaultActiveCompanyId(companies) || null, status: "draft", allocations: [] });
@@ -243,8 +269,8 @@ function BillingDisbursementsPage() {
           <Stat label="逾期" value={unreceived ? `${unreceived.overdueCount} 期` : "—"} tone="text-amber-600" />
           <Stat label="應付未付" value={fmtMoney(summary?.unpaidPayableTotal)} tone="text-amber-600" />
           <Stat label="可放款（已核准）" value={fmtMoney(readyToPay.total)} tone="text-emerald-700" hint={`${readyToPay.count} 張`} />
-          <Stat label="本月放款" value={fmtMoney(summary?.monthTotal)} />
-          <Stat label="本年放款" value={fmtMoney(summary?.yearTotal)} />
+          <Stat label="本月放款" value={fmtMoney(summary?.monthTotal)} hint={manualPaidHint(manualPaid?.monthCount, manualPaid?.monthTotal)} />
+          <Stat label="本年放款" value={fmtMoney(summary?.yearTotal)} hint={manualPaidHint(manualPaid?.yearCount, manualPaid?.yearTotal)} />
           <Stat label="本年代扣" value={fmtMoney(summary?.yearWithheldTotal)} tone="text-gray-700" />
         </div>
       </Card>
@@ -308,6 +334,7 @@ function BillingDisbursementsPage() {
       )}
 
       {formOpen && (
+        <div ref={formRef}>
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-gray-700">新增匯款</h2>
@@ -332,9 +359,15 @@ function BillingDisbursementsPage() {
             }}
           />
         </Card>
+        </div>
       )}
     </>
   );
+}
+
+/** 卡片只算放款單；直接在專案頁填放款日的另外提示，兩邊數字才對得起來。 */
+function manualPaidHint(count: number | undefined, total: number | undefined): string | undefined {
+  return count ? `另有 ${count} 筆 ${fmtMoney(total ?? 0)} 元只登記在專案頁` : undefined;
 }
 
 function Stat({ label, value, tone = "text-gray-900", hint }: { label: string; value: string; tone?: string; hint?: string }) {
