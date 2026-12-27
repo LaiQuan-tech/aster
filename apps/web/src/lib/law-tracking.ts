@@ -56,6 +56,7 @@ import {
   statutoryTwFor,
   type AnnualLeaveIncrement,
   type AnnualLeaveTier,
+  resolveAttendanceDeduction,
   type AttendanceDay,
   type OvertimeWhen,
   type RuleConfig,
@@ -432,6 +433,33 @@ export function overtimePayExample(rules: RuleConfig, when: OvertimeWhen, hours:
   }
 }
 
+/** 當月完全沒遲到時實際發的全勤獎金（與引擎同一算法：基準 − 遲到 0 分鐘落在的級距扣款）。 */
+export function fullAttendanceBonus(rules: RuleConfig): number {
+  const bonus = rules.attendance_bonus;
+  return Math.max(0, bonus.base - resolveAttendanceDeduction(0, bonus.tiers));
+}
+
+/**
+ * 用計薪引擎實算「月薪制、本薪 baseSalary、沒有津貼、當月沒遲到，請扣薪比例 deductRate 的假 hours 小時」扣多少。
+ * 帶 wageBase: "monthly_total"（現行月表的口徑：時薪含當月實發全勤獎金）。算不出來 → null。
+ */
+export function leaveDeductionExample(rules: RuleConfig, hours: number, deductRate: number, baseSalary = EXAMPLE_BASE_SALARY): number | null {
+  try {
+    const day: AttendanceDay = {
+      date: "2026-01-05",
+      workedMinutes: 0,
+      lateMinutes: 0,
+      overtimeMinutes: 0,
+      nightMinutes: 0,
+      dayType: "workday",
+      leaves: [{ code: "example", minutes: Math.round(hours * 60), deductRate, wageBase: "monthly_total" }],
+    };
+    return computePayslip([day], { method: "monthly", baseSalary }, rules).leaveDeduction;
+  } catch {
+    return null;
+  }
+}
+
 /** 全勤的遲到級距 → 「5 分鐘以內不扣」「6～15 分鐘扣 500 元」「超過 15 分鐘扣 2,000 元」（與引擎同樣由前往後取第一個符合的級距）。 */
 export function attendanceTiersText(tiers: RuleConfig["attendance_bonus"]["tiers"]): string[] {
   const parts: string[] = [];
@@ -445,6 +473,10 @@ export function attendanceTiersText(tiers: RuleConfig["attendance_bonus"]["tiers
     parts.push(prev === null ? `${tier.lateMinutesUpTo} 分鐘以內${what}` : `${prev + 1}～${tier.lateMinutesUpTo} 分鐘${what}`);
     prev = tier.lateMinutesUpTo;
   }
+  // 最後一級不是「其餘」：引擎對超過最後一級的遲到不扣（resolveAttendanceDeduction 回 0），要講出來。
+  const last = tiers[tiers.length - 1];
+  if (!last) parts.push("不論遲到幾分鐘都不扣");
+  else if (last.lateMinutesUpTo !== null) parts.push(`超過 ${last.lateMinutesUpTo} 分鐘不扣`);
   return parts;
 }
 
@@ -457,7 +489,9 @@ function overtimeSection(rules: RuleConfig): StandardSection {
   const beyond = resolveOvertimeBeyondCap(rules);
   const includeBonus = resolveOvertimeIncludeAttendanceBonus(rules);
   const flat = rules.payroll.overtimeFlatHourly;
-  const hourly = round4(EXAMPLE_BASE_SALARY / divisor);
+  // 全勤獎金計入加班時薪時，舉例用「當月沒遲到、領到全勤」的時薪（與下方各舉例跑引擎的結果同一個基數）。
+  const bonusInOt = includeBonus ? fullAttendanceBonus(rules) : 0;
+  const hourly = round4((EXAMPLE_BASE_SALARY + bonusInOt) / divisor);
   const rows: StandardRow[] = [];
 
   rows.push({
@@ -498,7 +532,14 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       typeof flat === "number" && flat > 0
         ? `加班一律以固定時薪 ${money(flat)} 元計算（公司設定），不用月薪換算。`
         : `月薪制：加班時薪 =（本薪 + 設定為「計入加班費」的固定津貼${includeBonus ? " + 當月實際發的全勤獎金" : ""}）÷ ${num(divisor)}。時薪制、日薪制用員工自己的時薪。`,
-    examples: typeof flat === "number" && flat > 0 ? [] : [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、沒有津貼 → ${money(EXAMPLE_BASE_SALARY)} ÷ ${num(divisor)} = 每小時 ${num(hourly)} 元`],
+    examples:
+      typeof flat === "number" && flat > 0
+        ? []
+        : bonusInOt > 0
+          ? [
+              `本薪 ${money(EXAMPLE_BASE_SALARY)} 元、沒有津貼、當月沒遲到領全勤獎金 ${money(bonusInOt)} 元 →（${money(EXAMPLE_BASE_SALARY)} + ${money(bonusInOt)}）÷ ${num(divisor)} = 每小時 ${num(hourly)} 元`,
+            ]
+          : [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、沒有津貼 → ${money(EXAMPLE_BASE_SALARY)} ÷ ${num(divisor)} = 每小時 ${num(hourly)} 元`],
   });
 
   const isFlat = typeof flat === "number" && flat > 0;
@@ -536,7 +577,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       for (const hours of s.when === "weekday_ot" ? [2] : s.when === "regular_leave" ? [4, 8] : [8]) {
         const pay = overtimePayExample(rules, s.when, hours);
         if (pay === null) continue;
-        examples.push(`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、${s.when === "weekday_ot" ? "平日加班" : "當天出勤"} ${hours} 小時 → ${s.extra ? "另外加發" : "加班費"} ${amount(pay)} 元`);
+        examples.push(`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、${bonusInOt > 0 && !flatApplies ? `含全勤獎金 ${money(bonusInOt)} 元（當月沒遲到）、時薪 ${num(hourly)} 元、` : ""}${s.when === "weekday_ot" ? "平日加班" : "當天出勤"} ${hours} 小時 → ${s.extra ? "另外加發" : "加班費"} ${amount(pay)} 元`);
       }
     }
     rows.push({
@@ -622,6 +663,25 @@ function leaveDeductionSection(rules: RuleConfig): StandardSection {
   const hourly = round4(EXAMPLE_BASE_SALARY / divisor);
   const bonus = rules.attendance_bonus;
   const tiers = attendanceTiersText(bonus.tiers);
+  // 規則有設全勤獎金時，月薪制請假用的時薪含當月實發全勤：舉例改由引擎實算（當月沒遲到）。
+  const bonusNet = bonus.base > 0 ? fullAttendanceBonus(rules) : 0;
+  const leaveHourly = round4((EXAMPLE_BASE_SALARY + bonusNet) / divisor);
+  const leaveExamples =
+    bonus.base > 0
+      ? ([
+          ["不給薪", 1],
+          ["半薪", 0.5],
+        ] as const).flatMap(([name, rate]) => {
+          const deducted = leaveDeductionExample(rules, hours, rate);
+          if (deducted === null) return [];
+          const wage = bonusNet > 0 ? `當月沒遲到領全勤獎金 ${money(bonusNet)} 元、` : `當月全勤獎金 0 元、`;
+          const formula = bonusNet > 0 ? `時薪（${money(EXAMPLE_BASE_SALARY)} + ${money(bonusNet)}）÷ ${num(divisor)} = ${num(leaveHourly)} 元；` : "";
+          return [`本薪 ${money(EXAMPLE_BASE_SALARY)} 元、${wage}請${name}的假 1 日 → ${formula}${num(leaveHourly)} × ${num(hours)} × ${num(rate)} = 扣 ${amount(deducted)} 元`];
+        })
+      : [
+          `本薪 ${money(EXAMPLE_BASE_SALARY)} 元、請不給薪的假 1 日 → ${num(hourly)} × ${num(hours)} × 1 = 扣 ${money(hourly * hours)} 元`,
+          `本薪 ${money(EXAMPLE_BASE_SALARY)} 元、請半薪的假 1 日 → ${num(hourly)} × ${num(hours)} × 0.5 = 扣 ${money(hourly * hours * 0.5)} 元`,
+        ];
   return {
     key: "leave",
     title: "請假怎麼扣薪",
@@ -629,10 +689,7 @@ function leaveDeductionSection(rules: RuleConfig): StandardSection {
       {
         label: "計算方式",
         text: "請假扣款 = 請假時數 × 時薪 × 該假別的扣薪比例。全薪假不扣、半薪假扣一半、不給薪的假全扣；各假別的比例見「記假標準」。",
-        examples: [
-          `本薪 ${money(EXAMPLE_BASE_SALARY)} 元、請不給薪的假 1 日 → ${num(hourly)} × ${num(hours)} × 1 = 扣 ${money(hourly * hours)} 元`,
-          `本薪 ${money(EXAMPLE_BASE_SALARY)} 元、請半薪的假 1 日 → ${num(hourly)} × ${num(hours)} × 0.5 = 扣 ${money(hourly * hours * 0.5)} 元`,
-        ],
+        examples: leaveExamples,
       },
       {
         label: "月薪制請假用的時薪",
@@ -648,7 +705,10 @@ function leaveDeductionSection(rules: RuleConfig): StandardSection {
       },
       {
         label: "全勤獎金",
-        text: `規則設定的全勤獎金基準是 ${money(bonus.base)} 元。依當月遲到累計分鐘扣：${tiers.join("；")}。老闆核定「不影響全勤」的遲到不計入累計。全勤獎金只看遲到，不因請假而扣。`,
+        text:
+          bonus.base > 0
+            ? `規則設定的全勤獎金基準是 ${money(bonus.base)} 元。依當月遲到累計分鐘扣：${tiers.join("；")}。老闆核定「不影響全勤」的遲到不計入累計。全勤獎金只看遲到，不因請假而扣。`
+            : "公司目前沒有在規則設定全勤獎金。（這裡只看規則設定；個別員工薪資資料裡若另外有全勤名目的津貼，不在這一項的範圍。）",
       },
       {
         label: "遲到、早退",
