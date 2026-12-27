@@ -8,6 +8,7 @@
  */
 import {
   inSickPool,
+  leaveYearFor,
   leavePortions,
   sickPoolOverHours,
   statutoryLeaveDef,
@@ -18,6 +19,7 @@ import {
   type LeavePayContext,
   type SickPoolEntry,
   type StatutoryLeaveKind,
+  type AnnualLeaveBasis,
 } from "@hr/rules"
 import { early } from "../lib/parallel.js"
 import { isMissingColumnError } from "../lib/schema-compat.js"
@@ -46,7 +48,7 @@ export interface LeavePayRaw {
   hireDateUnavailable: boolean
   /** 員工 → code → 本期產假類請假所屬「整段」的起日（分多張單時往前接到第一張）。 */
   startsByEmployee: Map<string, Map<string, string>>
-  /** 員工 → 本年度（到本期末）併入病假額度的已核准假單。 */
+  /** 員工 → 去年 1/1 起（到本期末）併入病假額度的已核准假單；依假別年度分組在 sickPoolOverHours。 */
   sickByEmployee: Map<string, Array<{ code: string; kind: StatutoryLeaveKind; row: SickRow }>>
 }
 
@@ -97,7 +99,7 @@ export async function loadLeavePayRaw(tenantId: string, period: string, scopeIds
         .in("leave_type_id", [...typeById.keys()])
         .in("employee_id", scopeIds)
         .lt("start_at", `${next}T00:00:00+08:00`)
-        // 前一年起：產假可能跨年、分多張單，要往前找到整段的起日；病假額度只取本年（下面 pool 判斷）。
+        // 前一年起：產假可能跨年、分多張單，要往前找到整段的起日；病假額度依假別年度分組（最早從去年的到職日起）。
         .gte("end_at", `${Number(period.slice(0, 4)) - 1}-01-01T00:00:00+08:00`)
         .order("id", { ascending: true })
         .range(from, to),
@@ -108,14 +110,12 @@ export async function loadLeavePayRaw(tenantId: string, period: string, scopeIds
 
   const { data: reqData, error: reqErr } = await requestsP
   if (reqErr) throw new Error(`loadPayrollInputs (leave requests of the year): ${reqErr.message}`)
-  const yearStart = `${period.slice(0, 4)}-01-01`
   const episodes = new Map<string, Array<{ code: string; kind: StatutoryLeaveKind; start: string; end: string }>>()
   for (const r of reqData ?? []) {
     const type = typeById.get(r.leave_type_id)
     if (!type) continue
     const end = localDateKey(r.end_at, DEFAULT_TIMEZONE)
     if (inSickPool(type.kind)) {
-      if (end < yearStart) continue
       const list = raw.sickByEmployee.get(r.employee_id) ?? []
       list.push({ ...type, row: r })
       raw.sickByEmployee.set(r.employee_id, list)
@@ -156,18 +156,19 @@ export function hireDateMissingOf(raw: LeavePayRaw): string[] {
 export function leavePayContextFor(
   raw: LeavePayRaw,
   employeeId: string,
-  opts: { companyRateByCode: Map<string, number>; hoursPerDay: number; agreedHoursPerWeek?: number | null },
+  opts: { companyRateByCode: Map<string, number>; hoursPerDay: number; agreedHoursPerWeek?: number | null; annualLeaveBasis?: AnnualLeaveBasis },
 ): LeavePayContext {
   const entries: SickPoolEntry[] = []
   for (const { code, kind, row } of raw.sickByEmployee.get(employeeId) ?? []) {
     for (const [date, hours] of spreadLeaveHours(row, DEFAULT_TIMEZONE, opts.hoursPerDay)) entries.push({ date, code, kind, hours })
   }
+  const hireDate = raw.hireDateByEmployee.get(employeeId) ?? null
   return {
     kindByCode: raw.kindByCode,
     companyRateByCode: opts.companyRateByCode,
-    hireDate: raw.hireDateByEmployee.get(employeeId) ?? null,
+    hireDate,
     leaveStartByCode: raw.startsByEmployee.get(employeeId),
-    sickOver: sickPoolOverHours(entries, opts.hoursPerDay, partTimeFactor(opts.agreedHoursPerWeek)),
+    sickOver: sickPoolOverHours(entries, opts.hoursPerDay, partTimeFactor(opts.agreedHoursPerWeek), leaveYearFor(opts.annualLeaveBasis === "calendar" ? null : hireDate)),
   }
 }
 

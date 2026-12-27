@@ -26,6 +26,7 @@ import {
   sortLeaveTypes,
   type LeaveOverview,
 } from "../services/leave-overview.js"
+import { leaveYearForType } from "../services/leave-year.js"
 import { loadMenstrualUsage, menstrualMergedByBucket } from "../services/menstrual-leave.js"
 import { loadParentalNonCompliantCounts } from "../services/full-day-hours.js"
 import { statutoryCapKindOf } from "../services/statutory-leave-cap.js"
@@ -186,7 +187,7 @@ const menstrualUsageQuerySchema = z.object({
 
 /**
  * GET /leave-balances/menstrual-usage?date= — 本人生理假用量（ESS 請假表單選生理假時顯示
- * 「本月已用 X／1 日、今年已用 Y／3 日」）。一律只回自己（已核准＋簽核中）。
+ * 「本月已用 X／1 日、本年度已用 Y／3 日」）。一律只回自己（已核准＋簽核中）。
  */
 leaveBalancesRouter.get(
   "/leave-balances/menstrual-usage",
@@ -222,7 +223,7 @@ leaveBalancesRouter.get(
  * PUT /leave-balances — HR admin sets an employee's entitlement bucket.
  *
  * 找列的鍵是**期間起日**（唯一鍵 `(tenant_id, employee_id, leave_type_id, period_start)`），
- * 不再是 `year`；body 沒帶 periodStart 就等於舊行為（該年 1/1～12/31）。
+ * 不再是 `year`；body 沒帶 periodStart：事假、病假類用這個人的假別年度，其他假別用該年 1/1～12/31。
  * 既有的 `used` 一律保留（HR 設的是額度，不是把已用歸零），所以不用 upsert，
  * 自己判斷 update / insert。`year` 一律跟著 period_start 的年份走（DB 的不變式）。
  */
@@ -240,12 +241,18 @@ leaveBalancesRouter.put(
     }
     const { employeeId, leaveTypeId, year, entitled, deferred, note } = parsed.data
 
-    const periodStart = parsed.data.periodStart ?? `${year}-01-01`
-    const periodEnd =
-      parsed.data.periodEnd ??
-      (parsed.data.periodStart
-        ? addDaysKey(addMonthsKey(parsed.data.periodStart, 12), -1)
-        : `${year}-12-31`)
+    let defaults: { start: string; end: string }
+    try {
+      // 沒指定期間：事假、病假類用這個人在那一年的假別年度，其他假別用曆年。
+      defaults = parsed.data.periodStart
+        ? { start: parsed.data.periodStart, end: addDaysKey(addMonthsKey(parsed.data.periodStart, 12), -1) }
+        : (await leaveYearForType(tenantId, employeeId, leaveTypeId))(referenceDate(year, todayKey(DEFAULT_TIMEZONE)))
+    } catch (err) {
+      next(err)
+      return
+    }
+    const periodStart = defaults.start
+    const periodEnd = parsed.data.periodEnd ?? defaults.end
     if (periodEnd < periodStart) {
       res.status(400).json({ error: "invalid_period", message: "periodEnd 必須不早於 periodStart" })
       return

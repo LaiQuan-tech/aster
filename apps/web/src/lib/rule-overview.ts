@@ -348,7 +348,7 @@ export function buildRuleOverview(input: {
   const annualCheck = checks.get("annual-leave")!;
   const annualDays = row("annual-leave");
   const calendar = policy.basis === "calendar";
-  // 曆年制的「要確認」算在「特休制度」那一列；天數本身沒有不足。
+  // 曆年制的「要確認」算在「假別年度」那一列；天數本身沒有不足。
   if (annualCheck.status === "manual") Object.assign(annualDays, { status: "ok", statusText: "符合", fillable: false, detail: { ...annualDays.detail, note: "每一段年資的天數都不低於法定。" } });
   const annualType = leaveTypes?.find((t) => t.code === policy.typeCode && !t.disabledAt);
   const typeMissing = leaveTypes !== null && !annualType;
@@ -496,13 +496,13 @@ export function buildRuleOverview(input: {
         annualDays,
         extra({
           key: "annual-basis",
-          item: "特休制度",
+          item: "假別年度",
           company: calendar ? "曆年制，人資手動給" : "週年制，自動發放",
           statutory: "從到職日起算",
           status: calendar ? "manual" : "ok",
           edit: "annualBasis",
           law: "勞基法第 38 條",
-          note: calendar ? "曆年制要另外和員工約定，而且系統不會自動發特休，要由人資在「假別餘額」手動給；請確認每個人按到職日比例換算後，天數沒有少於法定。" : "每位員工到職滿週年那天，系統自動發當期天數。",
+          note: calendar ? "曆年制要另外和員工約定，而且系統不會自動發特休，要由人資在「假別餘額」手動給；請確認每個人按到職日比例換算後，天數沒有少於法定。" : "每位員工到職滿週年那天，系統自動發當期特休；事假、病假的年度額度也從到職日起算。",
         }),
         extra({
           key: "annual-type",

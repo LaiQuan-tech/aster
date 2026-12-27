@@ -57,8 +57,9 @@ describe("defaultQuotaBucket", () => {
     expect(defaultQuotaBucket([older, newer], "2026-03-01")?.id).toBe("b1");
     expect(defaultQuotaBucket([older, newer], "2026-11-17")?.id).toBe("b2");
   });
-  it("都不含 → 起日最新；沒有桶 → null", () => {
-    expect(defaultQuotaBucket([older], "2026-12-31")?.id).toBe("b1");
+  it("都不含 → 起日最新、有額度的；只有記帳的舊年度不拿來改；沒有桶 → null", () => {
+    expect(defaultQuotaBucket([{ ...older, entitled: 40 }], "2026-12-31")?.id).toBe("b1");
+    expect(defaultQuotaBucket([{ ...older, entitled: 0, deferred: 0 }], "2026-12-31")).toBeNull();
     expect(defaultQuotaBucket([], "2026-01-01")).toBeNull();
   });
 });
@@ -156,7 +157,7 @@ describe("提示文字", () => {
     expect(unlimitedLabel({ ...SICK, statutoryKind: "sick" })).toContain("30 日");
     expect(unlimitedLabel({ code: "comp_time", name: "補休" })).toContain("補休帳");
     // 2026-12-08 事假改為法定 14 日（只提示不擋）；一般假別仍是不限額。
-    expect(unlimitedLabel(PERSONAL)).toBe("依法：全年 14 日（含家庭照顧假），超過只提示不擋");
+    expect(unlimitedLabel(PERSONAL)).toBe("依法：一年內 14 日（含家庭照顧假），超過只提示不擋");
     expect(unlimitedLabel({ code: "official", name: "公假" })).toBe("不限額");
   });
 

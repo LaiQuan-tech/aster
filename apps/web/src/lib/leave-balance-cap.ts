@@ -142,7 +142,7 @@ export function statutoryKindMissingWarning(
 /**
  * 生理假錯誤（400 送單／409 核准，或批次核准的一項）→ 人話；不是生理假錯誤 → null。
  *   menstrual_monthly_cap：「生理假每月以 1 日為限（2026-11 已請 4 小時，本單 8 小時）」
- *   menstrual_exceeds_sick_balance：「生理假全年超過 3 日的部分併入病假計算：本單併入 4 小時，病假剩餘 0 小時，無法送出」
+ *   menstrual_exceeds_sick_balance：「生理假一年內超過 3 日的部分併入病假計算：本單併入 4 小時，病假剩餘 0 小時，無法送出」
  */
 export function menstrualErrorFromBody(body: unknown, verb: "送出" | "核准", hoursPerDay?: number): string | null {
   if (!body || typeof body !== "object") return null;
@@ -162,7 +162,7 @@ export function menstrualErrorFromBody(body: unknown, verb: "送出" | "核准",
   if (b.error === MENSTRUAL_EXCEEDS_SICK_BALANCE_CODE) {
     const merged = numOrNull(pick("mergedHours"));
     const available = numOrNull(pick("availableHours"));
-    const head = "生理假全年超過 3 日的部分併入病假計算";
+    const head = "生理假一年內超過 3 日的部分併入病假計算";
     if (merged !== null && available !== null) return `${head}：本單併入 ${fmt(merged)}，病假剩餘 ${fmt(available)}，無法${verb}`;
     return `${head}，病假剩餘不足，無法${verb}`;
   }

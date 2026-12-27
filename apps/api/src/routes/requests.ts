@@ -1081,7 +1081,7 @@ requestsRouter.post(
           return
         }
         // 生理假（2026-11-17，services/menstrual-leave.ts）：當月（已核准＋簽核中＋本單）> 1 日 → 400 menstrual_monthly_cap；
-        // 全年超過 3 日併入病假的部分 > 病假剩餘（病假有額度時）→ 400 menstrual_exceeds_sick_balance。不是生理假 → 不檢查。
+        // 一年內超過 3 日併入病假的部分 > 病假剩餘（病假有額度時）→ 400 menstrual_exceeds_sick_balance。不是生理假 → 不檢查。
         let menstrual: MenstrualViolation | null = null
         try {
           menstrual = await checkMenstrualForCreate({ tenantId, employeeId: self.id, leaveTypeId, startAt, endAt, hours, segments: segments ?? null })

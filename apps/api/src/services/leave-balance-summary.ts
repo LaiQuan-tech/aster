@@ -36,7 +36,7 @@
  * 只是顯示與提示，送單／核准不擋（leave-balance-cap 只看 leave_balances 的額度桶，這裡不影響它）。
  * 育嬰假本單非整日（以班別整天工時判斷，services/full-day-hours.ts）→ unitNonCompliant=true（簽核卡標「單位不合規（應以日計）」）。
  */
-import { statutoryLeaveKindOf, suggestStatutoryKind } from "@hr/rules"
+import { calendarLeaveYear, statutoryLeaveKindOf, suggestStatutoryKind, usesLeaveYear } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -54,6 +54,7 @@ import {
   type StatutoryCapKind,
 } from "./statutory-leave-cap.js"
 import { loadFullDayHours } from "./full-day-hours.js"
+import { loadLeaveYears } from "./leave-year.js"
 import {
   estimatePendingMergeFrom,
   hoursByDate,
@@ -62,7 +63,7 @@ import {
   menstrualMergedByBucket,
   parseMergeEntries,
   pickStatutoryTypes,
-  sumByPrefix,
+  sumByLeaveYear,
   type PendingMergeEstimate,
 } from "./menstrual-leave.js"
 
@@ -163,10 +164,12 @@ export function pickBucket(buckets: BucketRow[], dateKey: string, havePeriod: bo
     const covering = buckets
       .filter((b) => b.periodStart && b.periodEnd && b.periodStart <= dateKey && dateKey <= b.periodEnd)
       .sort((a, b) => (a.periodStart! < b.periodStart! ? 1 : a.periodStart! > b.periodStart! ? -1 : 0))
-    if (covering[0]) return covering[0]
+    const picked = covering.find((b) => b.entitled + b.deferred > 0) ?? covering[0]
+    if (picked) return picked
   }
   const year = Number(dateKey.slice(0, 4))
-  const sameYear = buckets.filter((b) => b.year === year).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
+  // 沒有額度、期間又不含這一天的記帳桶是別的年度的紀錄，不拿來用（同 ledger.resolveBalanceBucket）。
+  const sameYear = buckets.filter((b) => b.year === year && !(havePeriod && b.periodStart && b.entitled + b.deferred === 0)).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
   return sameYear[0] ? { ...sameYear[0], periodStart: null, periodEnd: null, year } : null
 }
 
@@ -203,9 +206,10 @@ export async function loadLeaveBalanceDetails(
 
   const employeeIds = Array.from(new Set(targets.map((r) => r.employee_id)))
 
-  const [tz, hoursPerDay, havePeriod, haveStatutory, haveMerge] = await Promise.all([
+  const [tz, hoursPerDay, years, havePeriod, haveStatutory, haveMerge] = await Promise.all([
     getTenantTimezone(tenantId),
     loadDailyRegularHours(tenantId),
+    loadLeaveYears(tenantId, employeeIds),
     leaveBalancesHavePeriod(),
     leaveTypesHaveStatutoryKind(),
     leaveRequestsHaveMenstrualMerge(),
@@ -254,6 +258,7 @@ export async function loadLeaveBalanceDetails(
   const { menstrualIds, sickTypeId } = pickStatutoryTypes(
     [...typeRows].sort((a, b) => ((a.created_at ?? "") < (b.created_at ?? "") ? -1 : (a.created_at ?? "") > (b.created_at ?? "") ? 1 : 0)),
   )
+  const leaveYearIds = new Set(typeRows.filter((t) => usesLeaveYear(statutoryLeaveKindOf(t))).map((t) => t.id))
   const sensitiveIds = new Set(typeRows.filter((t) => isSensitiveLeave(t)).map((t) => t.id))
   const menstrualTargets = targets.filter((r) => menstrualIds.has(r.leave_type_id))
   // 法定額度假別（事假／家庭照顧假／育嬰假／婚假）。事假與家庭照顧假共用事假 14 日（pool）。
@@ -320,6 +325,12 @@ export async function loadLeaveBalanceDetails(
     }
   }
   const dayHours = hoursPerDay > 0 ? hoursPerDay : 8
+  const yearFor = (employeeId: string) => years.get(employeeId) ?? calendarLeaveYear
+  /** 這兩天在這個假別是不是同一個年度：事假、病假類照假別年度，其他照曆年。 */
+  const sameLeaveYear = (employeeId: string, leaveTypeId: string, a: string, b: string) => {
+    const yearOf = leaveYearIds.has(leaveTypeId) ? yearFor(employeeId) : calendarLeaveYear
+    return yearOf(a).start === yearOf(b).start
+  }
   /**
    * 本單（生理假）＋其他簽核中生理假預估併入病假（同 menstrual-leave.estimatePendingMergeFrom：已有併入紀錄的單
    * 只算標 reversed、再核准會補回的部分）；others＝其他簽核中、mine＝本單自己那份（本單排最後吃門檻）。
@@ -337,12 +348,13 @@ export async function loadLeaveBalanceDetails(
         others.push({ byDate: hoursByDate(p, tz), merge: parseMergeEntries(p.menstrual_sick_merge) })
       }
     }
-    const used = sumByPrefix(approved, 4)
-    for (const o of others) for (const [y, h] of sumByPrefix(o.byDate, 4)) used.set(y, round2((used.get(y) ?? 0) + h))
+    const yearOf = yearFor(r.employee_id)
+    const used = sumByLeaveYear(approved, yearOf)
+    for (const o of others) for (const [y, h] of sumByLeaveYear(o.byDate, yearOf)) used.set(y, round2((used.get(y) ?? 0) + h))
     const mineByDate = hoursByDate({ hours: r.hours ?? null, start_at: r.start_at, end_at: r.end_at, segments: r.segments }, tz)
     return {
-      others: estimatePendingMergeFrom(sumByPrefix(approved, 4), others, dayHours),
-      mine: estimatePendingMergeFrom(used, [{ byDate: mineByDate, merge: parseMergeEntries(self?.menstrual_sick_merge) }], dayHours),
+      others: estimatePendingMergeFrom(sumByLeaveYear(approved, yearOf), others, dayHours, yearOf),
+      mine: estimatePendingMergeFrom(used, [{ byDate: mineByDate, merge: parseMergeEntries(self?.menstrual_sick_merge) }], dayHours, yearOf),
     }
   }
   const estTotal = (e: PendingMergeEstimate) =>
@@ -352,14 +364,14 @@ export async function loadLeaveBalanceDetails(
     return merged > 0 ? { ...s, menstrualMergedHours: round2(merged) } : s
   }
 
-  /** 法定額度用：某員某假別 dateKey 所屬桶的已請＋同曆年簽核中（排除 excludeId）。 */
+  /** 法定額度用：某員某假別 dateKey 所屬桶的已請＋同年度簽核中（排除 excludeId）。 */
   const usedPendingYear = (employeeId: string, leaveTypeId: string, dateKey: string, excludeId: string | null) => {
     const bucket = pickBucket(bucketsByKey.get(key(employeeId, leaveTypeId)) ?? [], dateKey, havePeriod)
     let pending = 0
     for (const p of pendingByKey.get(key(employeeId, leaveTypeId)) ?? []) {
       if (p.id === excludeId) continue
-      // 跨年的單依實際請假日分年算。
-      for (const [d, h] of hoursByDate(p, tz)) if (d.slice(0, 4) === dateKey.slice(0, 4)) pending += h
+      // 跨年度的單依實際請假日分年度算。
+      for (const [d, h] of hoursByDate(p, tz)) if (sameLeaveYear(employeeId, leaveTypeId, d, dateKey)) pending += h
     }
     return { used: bucket?.used ?? 0, pending }
   }
@@ -431,7 +443,7 @@ export async function loadLeaveBalanceDetails(
       if (p.id === excludeId) continue
       if (source !== "comp") {
         const pKey = localDateKey(p.start_at, tz)
-        if (bucket ? !bucketCovers(bucket, pKey) : pKey.slice(0, 4) !== dateKey.slice(0, 4)) continue
+        if (bucket ? !bucketCovers(bucket, pKey) : !sameLeaveYear(employeeId, leaveTypeId, pKey, dateKey)) continue
       }
       pending += resolveHours(p)
     }
@@ -481,7 +493,7 @@ export async function loadLeaveBalanceDetails(
         sickBucket = pickBucket(bucketsByKey.get(key(r.employee_id, sickTypeId)) ?? [], dateKey, havePeriod)
         for (const part of [est.others, est.mine]) {
           for (const [d, h] of part.byDate) {
-            if (sickBucket ? bucketCovers(sickBucket, d) : d.slice(0, 4) === dateKey.slice(0, 4)) sickPendingMerge += h
+            if (sickBucket ? bucketCovers(sickBucket, d) : sameLeaveYear(r.employee_id, sickTypeId, d, dateKey)) sickPendingMerge += h
           }
           if (sickBucket) sickPendingMerge += part.byBucket.get(sickBucket.id) ?? 0
         }

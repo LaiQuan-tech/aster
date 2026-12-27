@@ -13,6 +13,7 @@ import {
   type PayrollAdjustment,
   type RuleConfig,
   type SalaryStructure,
+  resolveAnnualLeavePolicy,
 } from "@hr/rules"
 import { fetchAllPages } from "../lib/select-all-pages.js"
 import { early } from "../lib/parallel.js"
@@ -610,6 +611,7 @@ export async function loadPayrollInputs(
             companyRateByCode: deductRateByCode,
             hoursPerDay: rules.payroll.dailyRegularHours,
             agreedHoursPerWeek: Number(salaryByEmployee.get(id)?.agreed_hours_per_week ?? 0),
+            annualLeaveBasis: resolveAnnualLeavePolicy(rules).basis,
           }),
         ]),
       )

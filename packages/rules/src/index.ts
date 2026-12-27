@@ -276,6 +276,7 @@ export {
   type EmploymentLifecycleFields,
   type EmploymentState,
 } from "./employment-lifecycle.js";
+export { calendarLeaveYear, leaveYearFor, usesLeaveYear, type LeaveYear, type LeaveYearOf } from "./leave-year.js";
 export { MIN_DATE_YEAR, implausibleDateMessage, rocDateToAd } from "./roc-date.js";
 // 2026-12-27 角色權限單一來源（總務行政、會計／HR 範圍、權限總覽矩陣）
 export {
