@@ -30,10 +30,20 @@ export const employees = pgTable(
     name: text("name").notNull(),
     deptId: uuid("dept_id").references(() => departments.id),
     employmentType: text("employment_type").notNull().default("regular"),
+    // 到職日。NULL＝舊資料沒填（視為一直在職）。未來日期＝未到職（pre_hire）。
     hireDate: date("hire_date"),
     role: text("role").notNull().default("employee"),
+    /**
+     * 帳號／權限開關，'active' | 'inactive'（sql/0203 CHECK；寫入端收斂同義字）。
+     * ⚠️ 不是「在不在職」：inactive 只收回管理／簽核權限、不停用登入，
+     * 且與離職日獨立組合（交接期先停用、已排定離職仍 active 都合法）。
+     * 生命週期階段（未到職／在職／已排定離職／已停用／已離職）由
+     * hire_date＋terminated_at＋status 推導（@hr/rules deriveEmploymentState），
+     * 不要另存欄位。系統沒有試用期欄位／狀態。
+     */
     status: text("status").notNull().default("active"),
-    // 離職日 — set when the employee is deactivated; drives Dashboard 離職 counts.
+    // 離職日（最後上班日）— 停用時寫入，也可由 HR 先填未來日期排定離職；
+    // drives Dashboard 離職 counts 與勞健保／勞退在職日數。
     terminatedAt: date("terminated_at"),
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     /**

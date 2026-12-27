@@ -9,7 +9,7 @@
  *   待簽核、出勤異常已經在待處理事項裡，不再另外放一格。
  * 每塊各自降級：讀不到就說讀不到，不擋其他塊、不顯示成 0。
  */
-import { ADMIN_TABS, GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
+import { GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
 import type { BossSummary } from "./dashboard-api";
 import { fmtMoney, yearOptions } from "./group-overview";
 import type { PendingOut, PeriodMoney } from "./group-status";
@@ -408,8 +408,8 @@ export function todoDataIncomplete(input: { summary: SummaryLoad; pendingLeave: 
 export function homeLinkModuleEnabled(href: string, modules: AdminModulesConfig | null | undefined): boolean {
   const resolved = resolveAdminPath(href);
   if (resolved.route.exact || resolved.tab === null) return true;
-  const tab = ADMIN_TABS[resolved.section].find((t) => t.key === resolved.tab);
-  return isModuleEnabled(modules, tab?.module);
+  // module 可能掛在子分頁上（工作日誌、專屬 Email…），路由表已把 child 的 module 帶出來。
+  return isModuleEnabled(modules, resolved.module);
 }
 
 /* -------------------------------------------- 下游頁面讀網址篩選（首頁帶過去的） --- */

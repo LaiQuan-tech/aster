@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * 設定 → 進階功能：
- *   1. 7 個預設隱藏的後台模組（lib/admin-nav.ts 的 ADMIN_MODULES）在這裡勾回。存在
+ * 管理 → 站台設定 → 進階功能：
+ *   1. 預設隱藏的後台模組（lib/admin-nav.ts 的 ADMIN_MODULES）在這裡勾回。存在
  *      tenants.features.adminModules（key → boolean），勾選即存：先樂觀更新，再 PUT
  *      /api/tenant/settings（永遠送完整 map，後端對 adminModules 是整鍵覆蓋不是深合併），
  *      成功後 invalidateBranding() 讓 AdminShell 的分頁列同頁反映；失敗回滾＋錯誤 toast。
@@ -280,10 +280,11 @@ export default function AdvancedFeaturesPage() {
       <Card title="會計可用範圍">
         <p className="-mt-1 mb-3 text-sm text-gray-500">
           會計（員工角色設為「會計」的同仁）在後台看得到哪些分區與分頁。預設是
-          專案與財務（不含獎金分潤）、出勤與簽核的「出勤統計表」、人事與薪資的「員工」和「費用與給付」。
+          審核中心、會計區（不含款項往來）、專案區的「專案」、人資區的「員工」和「出勤統計表」；管理區只剩個人頁「AI 連接」。
+          有子分頁的項目逐頁勾選（例如只勾「員工」不會開放部門與組織圖）。
           <span className="block text-xs text-gray-400">
             這裡只管看不看得見；薪資、獎金與租戶設定的資料在 API 端就擋住了，勾回來也只會看到「無權限」。
-            月結發薪、特殊假別、法規追蹤等 HR 限定的頁面不在清單內；獎金分潤勾了也只會看到空白頁，內容只有 HR／管理者看得到。
+            月結發薪、特殊假別、法規、未核准加班等 HR 限定的頁面不在清單內；獎金分潤勾了也只會看到空白頁，內容只有 HR／管理者看得到。
           </span>
         </p>
         {loading || !roleNav ? (
@@ -310,10 +311,10 @@ export default function AdvancedFeaturesPage() {
                     <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
                       <span className="font-medium text-gray-800">{section.label}</span>
                       <span className="mt-0.5 block text-sm text-gray-500">{section.desc}</span>
-                      {section.key === "peoplePayroll" && (
+                      {section.key === "hr" && (
                         <span className="mt-0.5 block text-xs text-amber-700">員工頁含身分證號與匯款帳號，確定需要再開放。</span>
                       )}
-                      {on && !tabs.some((t) => allowed.includes(t.key)) && (
+                      {on && !tabs.some((t) => allowed.includes(t.key) || (t.parentKey !== undefined && allowed.includes(t.parentKey))) && (
                         <span className="mt-0.5 block text-sm font-medium text-amber-700">請勾選要開放的頁</span>
                       )}
                     </label>
@@ -322,17 +323,19 @@ export default function AdvancedFeaturesPage() {
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 pl-7">
                       {tabs.map((tab) => {
                         const tabId = `role-nav-tab-${section.key}-${tab.key}`;
+                        // 存的是父項 key＝整個群組都開；逐頁勾選存葉 key（nextRoleTabs 會展開父項）。
+                        const checked = allowed.includes(tab.key) || (tab.parentKey !== undefined && allowed.includes(tab.parentKey));
                         return (
                           <label key={tab.key} htmlFor={tabId} className="flex cursor-pointer items-center gap-1.5 text-sm text-gray-600">
                             <input
                               id={tabId}
                               type="checkbox"
-                              checked={allowed.includes(tab.key)}
+                              checked={checked}
                               disabled={savingRoleNav}
                               onChange={(e) => toggleRoleTab(section.key, tab.key, e.target.checked)}
                               className="h-3.5 w-3.5 rounded border-gray-300 accent-[var(--brand)] disabled:opacity-60"
                             />
-                            {tab.label}
+                            {tab.parentLabel && tab.parentLabel !== tab.label ? `${tab.parentLabel}／${tab.label}` : tab.label}
                           </label>
                         );
                       })}

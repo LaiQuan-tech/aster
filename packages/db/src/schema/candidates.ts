@@ -5,7 +5,8 @@ import { jobRequisitions } from "./job-requisitions"
 /**
  * Candidates — 人才庫 (Recruitment talent pool). Optionally linked to a
  * requisition. `status` tracks the pipeline: new|screening|interviewing|offered|
- * hired|rejected.
+ * hired|rejected. offered/hired 是 offers.status 的投影（offer 送出/接受時由
+ * API 同步、只往前推，見 @hr/rules candidateStatusAfterOffer），不要手動改那兩態。
  */
 export const candidates = pgTable("candidates", {
   id: uuid("id").primaryKey().defaultRandom(),

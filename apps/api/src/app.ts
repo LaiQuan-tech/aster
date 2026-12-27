@@ -58,6 +58,7 @@ import { applicationVersionsRouter } from "./routes/application-versions.js"
 import { billingSharesRouter } from "./routes/billing-shares.js"
 import { billingsRouter } from "./routes/billings.js"
 import { projectsAnnualRouter } from "./routes/projects-annual.js"
+import { projectBoardRouter } from "./routes/project-board.js"
 import { subcontractsRouter } from "./routes/subcontracts.js"
 import { clientsRouter } from "./routes/clients.js"
 import { companiesRouter } from "./routes/companies.js"
@@ -236,6 +237,7 @@ app.use(internalJobsRouter)
 app.use(personalNotesRouter)
 app.use(preferencesRouter)
 app.use(projectsAnnualRouter) // /projects/annual、/projects/receivables 要在 /projects/:id 之前
+app.use(projectBoardRouter) // /projects/board、/projects/statuses* 同上，要在 /projects/:id 之前
 app.use(projectsRouter)
 app.use(projectDuplicateRouter) // /projects/:id/duplicate、/projects/:id/lineage（C2 複製專案）
 app.use(projectDocumentsRouter)

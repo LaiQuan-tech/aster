@@ -340,6 +340,13 @@ export default function AdminProjectsPage() {
       <Card>
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <h2 className="text-sm font-semibold text-gray-700">所有專案</h2>
+          {/* 列表／看板切換（2026-12-27 Trello 式看板，欄位可自訂） */}
+          <nav className="flex overflow-hidden rounded-lg border border-gray-200 text-sm">
+            <span className="bg-gray-100 px-3 py-1 font-medium text-gray-800">列表</span>
+            <Link href="/admin/projects/board" className="px-3 py-1 text-gray-600 hover:bg-gray-50">
+              看板
+            </Link>
+          </nav>
           <select
             className="rounded-lg border border-gray-200 px-2 py-1 text-sm"
             value={statusFilter}

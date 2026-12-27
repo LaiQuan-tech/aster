@@ -50,6 +50,11 @@ describe("isEmployeeActive", () => {
   it("離職日帶時間也只看日期", () => {
     expect(isEmployeeActive(emp("Q", { terminated_at: `${TODAY}T00:00:00Z` }), TODAY)).toBe(true);
   });
+  it("上一段任職的殘留離職日（早於到職日）不算離職——再任後沒清掉的舊資料", () => {
+    const rehired = emp("R", { hire_date: "2026-06-01", terminated_at: "2025-12-31" });
+    expect(isEmployeeActive(rehired, TODAY)).toBe(true);
+    expect(terminatedLabel(rehired, TODAY)).toBeNull();
+  });
 });
 
 describe("terminatedLabel / employeeStatusNote", () => {

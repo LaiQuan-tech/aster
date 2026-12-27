@@ -4,6 +4,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { candidateStatusAfterOffer } from "@hr/rules"
 
 export const recruitmentRouter = Router()
 
@@ -27,6 +28,8 @@ function hrCrud<C extends z.ZodTypeAny, U extends z.ZodTypeAny>(opts: {
   toPatch: (d: z.infer<U>) => Record<string, unknown>
   listFilters?: Record<string, string>
   orderBy?: string
+  /** POST/PATCH 成功後呼叫（投影同步用；失敗只記 log，不推翻已寫入的列）。 */
+  afterWrite?: (tenantId: string, id: string) => Promise<void>
 }) {
   const { segment, table, cols, create, update, toRow, toPatch } = opts
   const order = opts.orderBy ?? "created_at"
@@ -78,6 +81,11 @@ function hrCrud<C extends z.ZodTypeAny, U extends z.ZodTypeAny>(opts: {
           next(new Error(`POST /${segment}: ${error?.message}`))
           return
         }
+        if (opts.afterWrite) {
+          await opts.afterWrite(tenantId, data.id as string).catch((err: unknown) =>
+            console.error(`POST /${segment} afterWrite: ${err instanceof Error ? err.message : String(err)}`),
+          )
+        }
         res.status(201).json({ id: data.id })
       } catch (err) {
         next(err)
@@ -118,6 +126,11 @@ function hrCrud<C extends z.ZodTypeAny, U extends z.ZodTypeAny>(opts: {
         if (!data) {
           res.status(404).json({ error: "not_found" })
           return
+        }
+        if (opts.afterWrite) {
+          await opts.afterWrite(tenantId, data.id as string).catch((err: unknown) =>
+            console.error(`PATCH /${segment} afterWrite: ${err instanceof Error ? err.message : String(err)}`),
+          )
         }
         res.status(200).json({ id: data.id })
       } catch (err) {
@@ -331,6 +344,38 @@ hrCrud({
     if (d.status !== undefined) p.status = d.status
     if (d.note !== undefined) p.note = d.note
     return p
+  },
+  // 單一真相：offers.status 是事實，candidates.status 是投影（2026-12-27 簡化）。
+  // offer 送出→候選人 offered、接受→hired，只往前推（@hr/rules
+  // candidateStatusAfterOffer）；HR 不必再手動改兩處、兩處也不會不一致。
+  afterWrite: async (tenantId, offerId) => {
+    const { data: offer, error: offerErr } = await supabaseAdmin
+      .from("offers")
+      .select("candidate_id, status")
+      .eq("tenant_id", tenantId)
+      .eq("id", offerId)
+      .maybeSingle()
+    if (offerErr) throw new Error(offerErr.message)
+    if (!offer) return
+    const { data: candidate, error: candErr } = await supabaseAdmin
+      .from("candidates")
+      .select("id, status")
+      .eq("tenant_id", tenantId)
+      .eq("id", offer.candidate_id as string)
+      .maybeSingle()
+    if (candErr) throw new Error(candErr.message)
+    if (!candidate) return
+    const next = candidateStatusAfterOffer(
+      candidate.status as string | null,
+      offer.status as string | null,
+    )
+    if (!next) return
+    const { error } = await supabaseAdmin
+      .from("candidates")
+      .update({ status: next })
+      .eq("tenant_id", tenantId)
+      .eq("id", candidate.id as string)
+    if (error) throw new Error(error.message)
   },
 })
 

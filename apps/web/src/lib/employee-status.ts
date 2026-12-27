@@ -13,7 +13,16 @@
  *   - 「查歷史」的下拉（出勤、打卡、薪資、請假紀錄、稽核…）→ `employedInPeriod(list, from, to, keepIds)`：
  *     預設在職，另加該期間內仍在職（離職日 ≥ 期間起日）的離職者。
  *   - 薪資計算、跑薪資等邏輯不使用本檔（離職當月仍要算）。
+ *
+ * 2026-12-27 簡化：階段推導的實作移到 @hr/rules employment-lifecycle，
+ * 與後端 GET /employees 的 employment_state 共用同一口徑；本檔只留
+ * 列表／下拉的篩選組合。唯一行為差異：terminated_at 早於 hire_date
+ * （上一段任職殘留、再任後沒清掉）不再把人判成已離職，與薪資／停用端點一致。
  */
+import { deriveEmploymentState, isEmployeeActiveOn } from "@hr/rules";
+
+export { deriveEmploymentState };
+export type { EmploymentState } from "@hr/rules";
 
 export type EmployeeStatusFields = {
   id: string;
@@ -31,12 +40,9 @@ function day(value: string | null | undefined): string | null {
   return value ? value.slice(0, 10) : null;
 }
 
-/** 是否在職（今天）。 */
+/** 是否在職（今天）：在職／已排定離職（含離職當天）／未到職都算。 */
 export function isEmployeeActive(employee: Omit<EmployeeStatusFields, "id">, today: string = todayTaipei()): boolean {
-  const status = employee.status ?? "active";
-  if (status !== "" && status !== "active") return false;
-  const term = day(employee.terminated_at);
-  return !term || term >= today;
+  return isEmployeeActiveOn(employee, today);
 }
 
 /** 離職標籤：「已離職（2026-10-31）」；沒有離職日的停用帳號 →「已離職（停用）」。在職回 null。 */

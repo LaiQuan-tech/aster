@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { ACCOUNTANT_DEFAULT_NAV, ADMIN_MODULES, ADMIN_SECTIONS, isAdminPathAllowed, isModuleEnabled, nextRoleTabs, roleNavOf, sectionsForRole, tabsForSection, toggleRoleSection, type AdminModulesConfig, type RoleNavConfig } from "../admin-nav";
 
 /**
- * 2026-12-27 側欄合併（出勤與簽核、人事與薪資）前後對照：會計看得到的分頁與可直開的網址必須完全相同。
+ * 2026-12-27 側欄合併（角色分區＋子分頁群組）前後對照：會計看得到的**頁面**（葉頁 href）與
+ * 可直開的網址必須完全相同（新增的老闆總覽與審核中心明示排除）。
  * BEFORE 是合併前（b1a276e9）的分區與分頁，**凍結不更新**；before*() 是當時 admin-nav.ts 的讀法。
+ * 當時已有子分頁的分頁（請款與放款、名冊、知識庫、公務車）以 LEAF_HREFS 展開成葉頁比對。
  */
 type OldTab = { key: string; href: string; module?: string; hrOnly?: boolean; personal?: boolean };
 const BEFORE: Record<string, OldTab[]> = {
@@ -70,8 +72,24 @@ function beforeTabs(saved: Saved | null, modules: AdminModulesConfig): OldTab[] 
 }
 const featuresOf = (saved: Saved | null) => (saved ? { roles: { accountant: saved } } : {});
 const navOf = (saved: Saved | null) => roleNavOf("accountant", featuresOf(saved)) as RoleNavConfig;
+const LEAF_HREFS: Record<string, string[]> = {
+  disbursements: ["/admin/disbursements", "/admin/disbursements/approvals", "/admin/disbursements/pivot"],
+  directory: ["/admin/clients", "/admin/vendors", "/admin/companies"],
+  knowledge: ["/admin/knowledge", "/admin/knowledge/ask"],
+  vehicles: ["/admin/vehicles", "/admin/vehicles/bookings", "/admin/vehicles/trips", "/admin/vehicles/settings"],
+  approvals: ["/admin/approvals"],
+};
+const leafHrefsOf = (tab: OldTab): string[] => LEAF_HREFS[tab.key] ?? [tab.href];
+/** 現在看得到的葉頁（子分頁 href 去掉 ?status=all 這類檢視參數；工作日誌的 ?view=worklog 是頁面本身，保留）。 */
 const visible = (roleNav: RoleNavConfig, modules: AdminModulesConfig) =>
-  sectionsForRole(roleNav, modules).flatMap((s) => tabsForSection(s.key, modules, { roleNav }).map((t) => t.href)).sort();
+  sectionsForRole(roleNav, modules)
+    .flatMap((s) =>
+      tabsForSection(s.key, modules, { roleNav }).flatMap((t) =>
+        t.children && t.children.length > 0 ? t.children.map((c) => c.href) : [t.href],
+      ),
+    )
+    .map((href) => href.replace("?status=all", ""))
+    .sort();
 
 const PRODUCTION: Saved = {
   sections: ["home", "finance", "attendance", "payroll", "people", "settings"],
@@ -107,11 +125,20 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
       for (const modules of MODULES) {
         const before = beforeTabs(saved, modules);
         const roleNav = navOf(saved);
-        // 2026-12-27 新增「老闆總覽」/admin/finance（會計預設可見）：凍結對照只排除這一頁，其餘仍須完全相同。
-        expect(visible(roleNav, modules).filter((h) => h !== "/admin/finance")).toEqual(before.map((t) => t.href).sort());
+        // 2026-12-27 新增「老闆總覽」/admin/finance 與審核中心（會計預設可見）：凍結對照只排除這幾頁，其餘仍須完全相同。
+        // 遲到說明子分頁（?view=late）是打卡紀錄的既有檢視：有打卡紀錄就會列，不算多開一頁。
+        const added = ["/admin/finance", "/admin/review", "/admin/punch-records?view=late", "/admin/projects/board"];
+        const expected = before.flatMap(leafHrefsOf);
+        // 預設範圍新開審核中心，簽核紀錄（/admin/approvals）跟著進來；自訂設定沒有審核中心就不會多。
+        if (saved === null) expected.push("/admin/approvals");
+        expect(visible(roleNav, modules).filter((h) => !added.includes(h))).toEqual(expected.sort());
         // 直開只看 pathname：工作日誌與打卡紀錄同一頁，跟著打卡紀錄走（合併前就是這樣）。
         for (const { href } of ALL_BEFORE.filter((t) => t.key !== "worklog")) {
-          const allowedBefore = href === "/admin/settings/ai-access" || before.some((t) => t.href === href);
+          const allowedBefore =
+            href === "/admin/settings/ai-access" ||
+            before.some((t) => t.href === href) ||
+            // 預設範圍新開審核中心：簽核紀錄頁跟著開（自訂設定不變）
+            (saved === null && href === "/admin/approvals");
           expect(isAdminPathAllowed({ pathname: href, roleNav, modules }), href).toBe(allowedBefore);
           expect(isAdminPathAllowed({ pathname: `${href}/x1`, roleNav, modules }), `${href}/x1`).toBe(allowedBefore);
         }
@@ -123,63 +150,108 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
 
   it("設定頁只動一個分頁時，存回去的範圍只差那一個", () => {
     const nav = navOf({ sections: ["attendance"] });
-    const saved = { sections: nav.sections, tabs: { ...nav.tabs, attendanceApprovals: nextRoleTabs("attendanceApprovals", nav.tabs.attendanceApprovals, "duty", false) } };
+    const saved = { sections: nav.sections, tabs: { ...nav.tabs, hr: nextRoleTabs("hr", nav.tabs.hr, "duty", false) } };
     expect(visible(navOf(saved), {})).toEqual(visible(nav, {}).filter((href) => href !== "/admin/duty-rosters"));
   });
 
   it("新舊 key 混在一起：以新的為準，殘留的舊 key 不會加分頁", () => {
-    const nav = navOf({ sections: ["attendanceApprovals", "approvals"], tabs: { attendanceApprovals: ["statements"] } });
-    expect(tabsForSection("attendanceApprovals", null, { roleNav: nav }).map((t) => t.key)).toEqual(["statements"]);
+    const nav = navOf({ sections: ["hr", "approvals"], tabs: { hr: ["statements"] } });
+    expect(tabsForSection("hr", null, { roleNav: nav }).map((t) => t.key)).toEqual(["attendanceStatements"]);
     expect(navOf({ sections: ["constructor", "__proto__"] }).sections).toEqual(["home"]);
   });
 
   it("新舊 key 混在一起：不會比舊 key 的範圍寬；沒列在 sections 的分區 tabs 不算數", () => {
     const tabs = (saved: Saved) => navOf(saved).tabs;
-    expect(tabs({ sections: ["attendance"], tabs: { attendance: ["statements"], attendanceApprovals: ["approvals", "balances"] } })).toEqual({ attendanceApprovals: ["statements"] });
-    expect(tabs({ sections: ["attendance", "attendanceApprovals"], tabs: { attendance: ["statements"] } })).toEqual({ attendanceApprovals: ["statements"] });
-    expect(tabs({ sections: ["payroll", "peoplePayroll"], tabs: { payroll: ["expenses"] } })).toEqual({ peoplePayroll: ["expenses"] });
-    expect(tabs({ sections: ["finance"], tabs: { peoplePayroll: ["employees"], system: ["reports"] } })).toEqual({});
+    expect(tabs({ sections: ["attendance"], tabs: { attendance: ["statements"], hr: ["approvals", "balances"] } })).toEqual({ hr: ["statements"] });
+    expect(tabs({ sections: ["attendance", "hr"], tabs: { attendance: ["statements"] } })).toEqual({ hr: ["statements"] });
+    expect(tabs({ sections: ["payroll", "peoplePayroll"], tabs: { payroll: ["expenses"] } })).toEqual({
+      finance: ["expenses"],
+      hr: ["employees", "departments", "recruitment", "kpi", "employeeMail"],
+    });
+    expect(tabs({ sections: ["finance"], tabs: { peoplePayroll: ["employees"], system: ["reports"] } })).toEqual({
+      projects: ["projects", "bonus"], // finance 整區開放時專案與獎金分潤本來就在區內
+    });
     // 沒有 sections＝舊的預設分區（不含假單與簽核），再取新清單的交集
     expect(tabs({ tabs: { peoplePayroll: ["departments"], attendanceApprovals: ["approvals", "statements"] } })).toEqual({
-      peoplePayroll: ["departments"],
-      attendanceApprovals: ["statements"],
+      hr: ["statements", "departments"],
+      admin: ["leaveTypes", "shifts", "calendar", "rules", "essTabs", "aiAccess", "vehicles", "advanced"], // site／optionLists 頁已移除，對照不列
+      projects: ["projects", "bonus"],
     });
   });
 
   it("正式站目前的設定換算後的結果固定", () => {
     expect(navOf(PRODUCTION)).toEqual({
-      sections: ["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"],
-      tabs: { finance: ["projects", "disbursements", "directory"], attendanceApprovals: ["statements"], peoplePayroll: ["expenses", "employees"], settings: ["aiAccess"] },
+      sections: ["home", "finance", "projects", "hr", "admin"],
+      tabs: {
+        finance: ["disbursements", "directory", "expenses"],
+        projects: ["projects"],
+        hr: ["statements", "employees"],
+        admin: [], // 正式站勾的選項清單頁已移除，換算後管理區只剩個人頁 AI 連接
+      },
     });
   });
 
   it("設定頁取消再勾回整個分區：一頁都不開（web 與 API 一致），逐項勾才開", () => {
-    const off = toggleRoleSection(ACCOUNTANT_DEFAULT_NAV, "peoplePayroll", false);
-    expect(off.sections).not.toContain("peoplePayroll");
-    expect(off.tabs).not.toHaveProperty("peoplePayroll");
+    const off = toggleRoleSection(ACCOUNTANT_DEFAULT_NAV, "hr", false);
+    expect(off.sections).not.toContain("hr");
+    expect(off.tabs).not.toHaveProperty("hr");
     let nav = navOf(off);
-    for (const key of ["peoplePayroll", "attendanceApprovals"] as const) nav = toggleRoleSection(toggleRoleSection(nav, key, false), key, true);
+    for (const key of ["hr", "finance"] as const) nav = toggleRoleSection(toggleRoleSection(nav, key, false), key, true);
     const reread = navOf(nav);
-    expect(reread.sections).toEqual(expect.arrayContaining(["attendanceApprovals", "peoplePayroll"]));
-    expect(sectionsForRole(reread, ALL_ON).map((s) => s.key)).toEqual(["home", "finance", "settings"]);
+    expect(reread.sections).toEqual(expect.arrayContaining(["hr", "finance"]));
+    expect(sectionsForRole(reread, ALL_ON).map((s) => s.key)).toEqual(["home", "review", "projects", "admin"]);
     for (const { key, href } of [...BEFORE.approvals, ...BEFORE.attendance, ...BEFORE.payroll, ...BEFORE.people]) {
-      expect(isAdminPathAllowed({ pathname: href, roleNav: reread, modules: ALL_ON }), href).toBe(false);
-      for (const section of ["attendanceApprovals", "peoplePayroll"]) expect(accountantTabAllowed(featuresOf(nav), section, key), key).toBe(false);
+      // 簽核紀錄在審核中心（沒被取消），其餘人資／費用頁都關了
+      if (href !== "/admin/approvals") {
+        expect(isAdminPathAllowed({ pathname: href, roleNav: reread, modules: ALL_ON }), href).toBe(false);
+      }
+      for (const section of ["hr", "finance"]) expect(accountantTabAllowed(featuresOf(nav), section, key), key).toBe(false);
     }
-    const one = navOf({ sections: reread.sections, tabs: { ...reread.tabs, peoplePayroll: nextRoleTabs("peoplePayroll", reread.tabs.peoplePayroll, "expenses", true) } });
-    expect(tabsForSection("peoplePayroll", ALL_ON, { roleNav: one }).map((t) => t.key)).toEqual(["expenses"]);
+    const one = navOf({ sections: reread.sections, tabs: { ...reread.tabs, finance: nextRoleTabs("finance", reread.tabs.finance, "expenses", true) } });
+    expect(tabsForSection("finance", ALL_ON, { roleNav: one }).map((t) => t.key)).toEqual(["expenses"]);
   });
 
-  it("會計的側欄入口：出勤與簽核進出勤統計表、人事與薪資進員工；只看得到費用與給付的進費用與給付", () => {
-    const hrefs = (nav: RoleNavConfig) => Object.fromEntries(sectionsForRole(nav).map((s) => [s.label, s.href]));
-    expect(hrefs(ACCOUNTANT_DEFAULT_NAV)).toMatchObject({ 出勤與簽核: "/admin/attendance-statements", 人事與薪資: "/admin/employees" });
-    expect(hrefs(navOf({ sections: ["payroll"] }))).toEqual({ 首頁: "/admin", 人事與薪資: "/admin/expenses" });
+  it("會計的側欄入口：審核中心置頂、會計區在人資區前面；人資區進員工、管理區進 AI 連接", () => {
+    const sections = sectionsForRole(ACCOUNTANT_DEFAULT_NAV);
+    expect(sections.map((s) => s.label)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
+    expect(Object.fromEntries(sections.map((s) => [s.label, s.href]))).toMatchObject({
+      審核中心: "/admin/review",
+      人資: "/admin/employees",
+      管理: "/admin/settings/ai-access",
+    });
+    const payrollOnly = sectionsForRole(navOf({ sections: ["payroll"] }));
+    expect(Object.fromEntries(payrollOnly.map((s) => [s.label, s.href]))).toEqual({ 首頁: "/admin", 會計: "/admin/expenses" });
   });
 });
 
-it("HR／平台管理員：合併前的每一頁都還在，也沒有多", () => {
-  const now = ADMIN_SECTIONS.flatMap((s) => tabsForSection(s.key, ALL_ON, { roleNav: null }).map((t) => t.href));
-  const others = ["announce", "system"].flatMap((key) => tabsForSection(key as "announce" | "system", ALL_ON).map((t) => t.href));
-  // 2026-12-27 新增老闆總覽一頁，明示列入；其餘不得多頁。
-  expect([...now].sort()).toEqual([...ALL_BEFORE.map((t) => t.href), ...others, "/admin/finance"].sort());
+it("HR／平台管理員：合併前的每一頁都還在，也沒有多（新增老闆總覽、審核中心、遲到檢視明示列入）", () => {
+  const now = ADMIN_SECTIONS.flatMap((s) =>
+    tabsForSection(s.key, ALL_ON, { roleNav: null }).flatMap((t) =>
+      t.children && t.children.length > 0 ? t.children.map((c) => c.href) : [t.href],
+    ),
+  );
+  const others = [
+    // 當時公告／系統分區的頁（BEFORE 只凍結財務與人事相關分區）
+    "/admin/announcements",
+    "/admin/company-info",
+    "/admin/knowledge",
+    "/admin/knowledge/ask",
+    "/admin/reports",
+    "/admin/reports/unapproved-overtime",
+    "/admin/dashboard",
+    "/admin/audit-logs",
+    "/admin/backups",
+    "/admin/notifications",
+    "/admin/ai",
+  ];
+  const expected = [
+    ...ALL_BEFORE.flatMap(leafHrefsOf),
+    ...others,
+    "/admin/finance", // 老闆總覽（2026-12-27 新增）
+    "/admin/review", // 審核中心（2026-12-27 新增）
+    "/admin/approvals?status=all", // 簽核紀錄子分頁（原簽核頁，href 帶檢視參數）
+    "/admin/punch-records?view=late", // 遲到說明子分頁（原打卡紀錄檢視）
+    "/admin/projects/board", // 專案看板（2026-12-27 新增）
+  ].filter((href) => href !== "/admin/approvals");
+  expect([...now].sort()).toEqual(expected.sort());
 });

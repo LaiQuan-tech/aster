@@ -1,3 +1,4 @@
+import { isActiveEmployeeStatus } from "@hr/rules"
 import { getRequestContext, markActorInactive } from "./request-context.js"
 
 /**
@@ -20,9 +21,13 @@ import { getRequestContext, markActorInactive } from "./request-context.js"
 
 export const INACTIVE_EFFECTIVE_ROLE = "employee"
 
-/** status 是不是在職。缺值（舊資料／測試假資料沒帶欄位）視為在職——DB 欄位 NOT NULL DEFAULT 'active'。 */
+/**
+ * status（帳號／權限開關）是不是 active。缺值（舊資料／測試假資料沒帶欄位）視為
+ * active——DB 欄位 NOT NULL DEFAULT 'active'。實作在 @hr/rules
+ * employment-lifecycle，與顯示端的階段推導共用同一份定義。
+ */
 export function isActiveStatus(status: string | null | undefined): boolean {
-  return (status ?? "active") === "active"
+  return isActiveEmployeeStatus(status)
 }
 
 /** 有效角色：在職＝原角色；非在職＝employee。 */

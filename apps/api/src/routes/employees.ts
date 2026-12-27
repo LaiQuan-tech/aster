@@ -36,6 +36,7 @@ import { checkProjectCompany, loadTenantCompanies } from "../services/project-co
 import { recordDeptChange, recordHire, type JobHistoryOutcome } from "../services/job-history-auto.js"
 import { empNoTakenBody, isEmpNoTaken, normalizeEmpNo } from "../services/emp-no.js"
 import { companyInsertPatch, defaultCompanyIdForNewEmployee } from "../services/employee-company.js"
+import { canonicalEmployeeStatus, deriveEmploymentState } from "@hr/rules"
 
 export const employeesRouter = Router()
 
@@ -58,7 +59,22 @@ const updateSchema = z
     // 單位有變時自動記的「調部門」職務經歷生效日；省略＝今天（公司時區）。只跟 deptId 一起用，不存在員工列上。
     deptEffectiveDate: z.string().refine(isRealDateKey, "YYYY-MM-DD").optional(),
     role: z.string().trim().min(1).optional(),
-    status: z.string().trim().min(1).optional(),
+    // status＝帳號／權限開關，只認 active/inactive（舊同義字 terminated 等收斂成
+    // inactive，見 @hr/rules canonicalEmployeeStatus）；認不得的值擋下，
+    // 不要存進去變成「打錯字就默默停用權限」的怪狀態。在職階段由日期推導，不存。
+    status: z
+      .string()
+      .trim()
+      .min(1)
+      .transform((v, ctx) => {
+        const canonical = canonicalEmployeeStatus(v)
+        if (!canonical) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "status must be active or inactive" })
+          return z.NEVER
+        }
+        return canonical
+      })
+      .optional(),
     name: z.string().trim().min(1).optional(),
     empNo: z.string().trim().min(1).nullable().optional(),
     employmentType: z.string().trim().min(1).optional(),
@@ -348,10 +364,23 @@ employeesRouter.get(
       const companyName = new Map(
         companiesP ? (await companiesP).map((c) => [c.id, c.name] as const) : [],
       )
+      // employment_state：由 status＋到職日＋離職日推導的生命週期階段
+      // （pre_hire/active/leaving/deactivated/terminated，@hr/rules
+      // deriveEmploymentState），不存 DB；純新增欄位，舊前端忽略即可。
+      // 時區讀不到就用預設台北，不要讓列表掛掉。
+      const today = todayKey(await getTenantTimezone(tenantId).catch(() => "Asia/Taipei"))
       const rows: Array<Record<string, unknown>> = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((row) => {
         const companyId = (row.company_id as string | null | undefined) ?? null
         return {
           ...row,
+          employment_state: deriveEmploymentState(
+            {
+              status: (row.status as string | null | undefined) ?? null,
+              hire_date: (row.hire_date as string | null | undefined) ?? null,
+              terminated_at: (row.terminated_at as string | null | undefined) ?? null,
+            },
+            today,
+          ),
           default_shift_id: (row.default_shift_id as string | null | undefined) ?? null,
           features: canSeePayFeatures ? normalizeEmployeeFeatures(row.features) : withoutPayFeatures(normalizeEmployeeFeatures(row.features)),
           // 未套 0072 → 一律 null；存的 id 不在本租戶名冊（理論上不會發生）→ 名稱 null。

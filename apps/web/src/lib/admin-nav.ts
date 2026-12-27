@@ -1,9 +1,9 @@
 /**
  * 後台（/admin）導覽的單一來源（純函式、無 React；全部有 vitest）。
  *
- * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS；2026-12-27 再合併成 7 個），每區用分頁（ADMIN_TABS）
+ * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS；2026-12-27 改角色分區 6 個：首頁／審核中心／人資／會計／專案／管理），每區用分頁（ADMIN_TABS）
  * 切換，既有網址全部保留；7 個沒在用的模組（ADMIN_MODULES）預設不列在分頁列與首頁，
- * 「設定 → 進階功能」把 tenants.features.adminModules[key] 勾成 true 才出現，直開網址不擋
+ * 「管理 → 站台設定 → 進階功能」把 tenants.features.adminModules[key] 勾成 true 才出現，直開網址不擋
  * （AdminShell 用 tabsForSection(…, { includeTab }) 把它塞回分頁列並標「未啟用」）。
  *
  * 這個檔案負責：
@@ -11,18 +11,23 @@
  *     （key 與 href 是其他工作包的依賴，**不要改名**）。
  *   - `ADMIN_ROUTES`：由分頁攤平的路由表；`resolveAdminPath()` 依 pathname 決定分區、分頁、
  *     頁首標題／說明、內容寬度、是否 detail 頁（動態子路徑）與返回鍵目標。
- *   - `tabsForSection()`／`subTabsFor()`：AdminShell 分頁列。
+ *   - `tabsForSection()`／`subTabsFor()`：AdminShell 分頁列。2026-12-27 選單合併：有 children 的
+ *     tab 左欄只列父項一列，子分頁在頁面頂部頁籤列（桌機＋手機）；tabsForSection 回傳的父項
+ *     children 已逐 child 守門（module／hrOnly／personal／groupOverview／groupFinancials／會計範圍），
+ *     父項可見＝至少一 child 可見，父項 href＝第一個可見 child。會計範圍的 tabs 清單可存父項 key
+ *     （整個群組）或子分頁 key（只開那一頁）；舊分頁 key 保留成子分頁 key，不因合併擴權。
+ *   - `searchAdminNav()`：側欄搜尋只搜葉頁（子分頁直達），同名同址去重。
  *   - `adminModulesOf()`／`isModuleEnabled()`：隱藏模組開關的讀法。
  *   - `ADMIN_REDIRECTS`：舊網址轉址；apps/web/next.config.ts 維持同一份（單元測試對照）。
  *   - 角色導覽（2026-09-23 W4 會計角色）：`RoleNavConfig`／`ACCOUNTANT_DEFAULT_NAV`／
  *     `roleNavOf(role, features)`／`sectionsForRole()`／`tabsForSection(…, { roleNav })`——
- *     會計只看得到「專案與財務／出勤統計表／費用與給付／員工」，以及「設定」裡的「AI 連接」
- *     （2026-10-10：客戶分類的管理權限比照客戶名冊的寫入，會計也能管），範圍可由
- *     tenants.features.roles.accountant 覆蓋（設定 → 進階功能）。這只是導覽可見性，
+ *     會計預設看審核中心、會計區（不含款項往來）、專案區的專案、人資區的員工與出勤統計表；
+ *     管理區只剩個人頁「AI 連接」（2026-12-27 選項清單頁移除、改各表單就地維護，站台頁一併移除），
+ *     範圍可由 tenants.features.roles.accountant 覆蓋（管理 → 進階功能）。這只是導覽可見性，
  *     真正的守門在 API（requireFinance／canSeeBonus）。
  *   - `isAdminPathAllowed({ pathname, roleNav, modules })`（2026-09-23 驗收修正）：直開網址時
  *     這個角色能不能看這一頁；AdminShell 不渲染未開放的頁、首頁卡片依它隱藏。HR 一律 true。
- *   - `AdminTab.hrOnly`（2026-10-11 集團總覽起；集團總覽 2026-10-27 已移到首頁、獎金分潤同日改為頁內區塊守門，目前帶這個旗標的是月結發薪與未核准加班報表）：只給 HR／平台管理員的分頁。帶了 roleNav（會計）就一律不列，
+ *   - `AdminTab.hrOnly`（2026-10-11 集團總覽起；集團總覽 2026-10-27 已移到首頁、獎金分潤同日改為頁內區塊守門，目前帶這個旗標的是月結發薪、特殊假別、法規與未核准加班等子分頁）：只給 HR／平台管理員的分頁。帶了 roleNav（會計）就一律不列，
  *     即使租戶自訂的會計範圍沒限縮該分區的分頁；直開網址同樣走 isAdminPathAllowed 擋掉。
  *   - `AdminTab.groupFinancials`（2026-10-26 老闆與一般 HR 分開）：集團財務頁的旗標（原用於集團總覽，之後是獎金分潤；2026-10-27 集團總覽移到首頁、獎金分潤總表改在頁內區塊守門，目前沒有分頁帶這個旗標，機制保留）。只有 /me.canSeeGroupFinancials
  *     （老闆／platform_admin／被授權的 HR）才列、直開才放行——tabsForSection／isAdminPathAllowed 帶
@@ -38,14 +43,7 @@ import { moduleValueEnabled } from "./ess-tabs";
 
 export { LEGACY_TAB_ALIASES };
 
-export type AdminSectionKey =
-  | "home"
-  | "finance"
-  | "attendanceApprovals"
-  | "peoplePayroll"
-  | "announce"
-  | "settings"
-  | "system";
+export type AdminSectionKey = "home" | "review" | "hr" | "finance" | "projects" | "admin";
 
 export type AdminModuleKey =
   | "recruitment"
@@ -91,6 +89,16 @@ export interface AdminSubTab {
   desc?: string;
   /** 內容區用 max-w-4xl（表單型頁面）取代 max-w-7xl。 */
   narrow?: boolean;
+  /** 隱藏模組子分頁（工作日誌、結算作業…）：features.adminModules[module] === true 才列。省略＝跟父項走。 */
+  module?: AdminModuleKey;
+  /** 只給 HR／平台管理員的子分頁（特殊假別、法規…）：帶了 roleNav 就不列、直開擋下。省略＝跟父項走。 */
+  hrOnly?: boolean;
+  /** 集團財務子分頁：只給 /me.canSeeGroupFinancials。省略＝跟父項走。 */
+  groupFinancials?: boolean;
+  /** 集團收支子分頁：只給在職平台管理員（/me.canSeeGroupOverview）。省略＝跟父項走。 */
+  groupOverview?: boolean;
+  /** 個人設定子分頁：任何能進後台的角色都列、直開都放行。省略＝跟父項走。 */
+  personal?: boolean;
   detail?: AdminDetailDef;
 }
 
@@ -132,6 +140,11 @@ export interface AdminRoute {
   desc?: string;
   narrow?: boolean;
   module?: AdminModuleKey;
+  /** 子分頁／分頁旗標（child 優先、省略跟父項）：isHrOnlyAdminPath 等逐頁守門用。 */
+  hrOnly?: boolean;
+  groupFinancials?: boolean;
+  groupOverview?: boolean;
+  personal?: boolean;
   detail?: AdminDetailDef;
   /** 返回目標。detail 頁省略＝去掉最後一段（批次明細 /admin/bonus-runs/[id] 回 /admin/bonus-sheet）；非 detail 頁有設才有返回鍵。 */
   parent?: string;
@@ -157,17 +170,19 @@ export interface ResolvedAdminRoute {
 /* --------------------------------------------------------------- 分區 --- */
 
 /**
- * 7 個分區，順序＝側欄順序。2026-12-27 業主：「假單與簽核」＋「出勤」合成「出勤與簽核」、「薪資與費用」＋「人員」合成
- * 「人事與薪資」。網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來。
+ * 5 個角色分區，順序＝側欄順序（會計的側欄把「會計」排在「人資」前面，見 sectionsForRole）：
+ * 首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／人資／會計（記帳放款）／專案（案子狀態＋團隊分潤）／管理（設定＋系統）。
+ * 網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來，不擴權。
+ * 可見範圍沿用既有權限：會計只看得到會計範圍內的分區與子分頁（人資區只開員工、出勤統計表），
+ * HR／平台管理員看全部（款項往來等 groupOverview 頁仍只給平台管理員）。
  */
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "待處理事項與公司總覽" },
-  { key: "finance", label: "專案與財務", icon: "finance", href: "/admin/finance", desc: "老闆總覽、專案、請款放款、獎金與名冊" },
-  { key: "attendanceApprovals", label: "出勤與簽核", icon: "attendanceApprovals", href: "/admin/approvals", desc: "簽假單、打卡與出勤統計、假別餘額" },
-  { key: "peoplePayroll", label: "人事與薪資", icon: "peoplePayroll", href: "/admin/employees", desc: "員工資料、每月發薪、報銷與部門" },
-  { key: "announce", label: "公告與資訊", icon: "announce", href: "/admin/announcements", desc: "公告與公司資訊頁" },
-  { key: "settings", label: "設定", icon: "settings", href: "/admin/leave-types", desc: "假別、班別、行事曆、規則參數與站台" },
-  { key: "system", label: "系統", icon: "system", href: "/admin/reports", desc: "報表、稽核紀錄、備份與通知" },
+  { key: "review", label: "審核中心", icon: "review", href: "/admin/review", desc: "待我處理的審核，一頁看清" },
+  { key: "hr", label: "人資", icon: "hr", href: "/admin/employees", desc: "員工、組織圖、出勤、薪資、招募、考核與公告" },
+  { key: "finance", label: "會計", icon: "finance", href: "/admin/finance", desc: "老闆總覽、請款放款、費用與名冊" },
+  { key: "projects", label: "專案", icon: "projects", href: "/admin/projects", desc: "每個案子的狀態與團隊分潤" },
+  { key: "admin", label: "管理", icon: "admin", href: "/admin/leave-types", desc: "出勤規則、站台設定、報表與系統維運" },
 ];
 
 /* --------------------------------------------------------------- 分頁 --- */
@@ -178,6 +193,251 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
  */
 export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> = {
   home: [],
+  review: [
+    {
+      // 2026-12-27 統一審核中心：表單簽核、放款、遲到決定等待我處理的都收在這裡（頁面 /admin/review）；
+      // 原簽核頁保留為「簽核紀錄」子分頁（?status=all 看全部表單），舊網址 /admin/approvals 不變。
+      key: "review",
+      label: "審核中心",
+      href: "/admin/review",
+      title: "審核中心",
+      desc: "待我處理的審核一頁看清：表單簽核、放款、遲到決定、出勤月表與其他待核准事項",
+      children: [
+        {
+          key: "reviewAll",
+          label: "全部審核",
+          href: "/admin/review",
+          title: "審核中心",
+          desc: "待我處理的審核一頁看清：表單簽核、放款、遲到決定、出勤月表與其他待核准事項",
+        },
+        {
+          key: "approvals",
+          label: "簽核紀錄",
+          href: "/admin/approvals?status=all",
+          title: "簽核紀錄",
+          desc: "待簽核、簽核中與歷史表單：批次核准／駁回、催簽、代理簽核、變更簽核人、註銷與匯出",
+        },
+      ],
+    },
+  ],
+  hr: [
+    {
+      key: "employeeRecords",
+      label: "員工",
+      href: "/admin/employees",
+      children: [
+        {
+          key: "employees",
+          label: "員工",
+          href: "/admin/employees",
+          title: "員工主檔",
+          desc: "帳號、組織、到離職、My Data、學歷證照、工作經歷與年資",
+          // 2026-10-26 員工內頁 /admin/employees/[id]：列表按「編輯」改進內頁編輯（原本是列下方的行內表單）。
+          detail: { title: "員工資料" },
+        },
+        {
+          key: "departments",
+          label: "部門與組織圖",
+          href: "/admin/departments",
+          desc: "維護單位名稱、上層單位與主管；右側同步顯示組織圖",
+        },
+        {
+          key: "employeeMail",
+          label: "專屬 Email",
+          href: "/admin/employee-mail",
+          title: "專屬 Email 配發",
+          desc: "每位員工一個公司網域信箱：配發、匯出給郵件供應商建立、回填狀態",
+          module: "employeeMail",
+        },
+      ],
+    },
+    {
+      key: "punchRecords",
+      label: "打卡紀錄",
+      href: "/admin/punch-records",
+      children: [
+        {
+          key: "punches",
+          label: "打卡紀錄",
+          href: "/admin/punch-records",
+          title: "打卡紀錄維護",
+          // 2026-11-09 原「遲到說明」分頁（/admin/late-reports，key lateReports）併入成「遲到說明」檢視；舊網址走 ADMIN_REDIRECTS。
+          desc: "查詢全公司打卡並進行補登；當日總覽看遲到原因與全勤決定，「遲到說明」檢視逐筆決定是否影響全勤",
+        },
+        {
+          key: "late",
+          label: "遲到說明",
+          href: "/admin/punch-records?view=late",
+          title: "遲到說明",
+          desc: "逐筆決定遲到是否影響全勤；待決定的也收在審核中心",
+        },
+        {
+          // 2026-12-07 工作日誌＋每週計畫：打卡紀錄頁的 ?view=worklog 檢視（帶 query 的子分頁，見 queryNavFor）。
+          key: "worklog",
+          label: "工作日誌",
+          href: "/admin/punch-records?view=worklog",
+          title: "工作日誌",
+          desc: "員工每日工作日誌、每週工作計畫與缺寫面談紀錄：看誰沒寫、安排面談並記錄結果",
+          module: "worklog",
+        },
+      ],
+    },
+    {
+      key: "attendanceStatements",
+      label: "出勤統計表",
+      href: "/admin/attendance-statements",
+      children: [
+        {
+          key: "statements",
+          label: "出勤統計表",
+          href: "/admin/attendance-statements",
+          title: "出勤統計表",
+          // 2026-11-09 原「出勤月表與月結」（/admin/attendance-sheets，key sheets）併入這頁；舊網址走 ADMIN_REDIRECTS。
+          desc: "依月份與部門看全員月表狀態、異常與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
+        },
+        {
+          // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
+          key: "attendanceSettlement",
+          label: "結算作業",
+          href: "/admin/attendance-settlement",
+          desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
+          module: "attendanceSettlement",
+        },
+      ],
+    },
+    {
+      key: "leave",
+      label: "假別管理",
+      href: "/admin/leave-balances",
+      children: [
+        {
+          key: "balances",
+          label: "假別餘額",
+          href: "/admin/leave-balances",
+          title: "假別時數管理",
+          desc: "剩餘總覽（一人一列）、特殊假確認、餘額明細、年度給假；點員工進內頁可手動增減時數",
+          detail: { title: "員工假別明細" },
+        },
+        {
+          key: "settlement",
+          label: "月底核銷",
+          href: "/admin/leave-settlement",
+          title: "假單月底核銷",
+          desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
+        },
+        {
+          // 2026-11-17 業主新增「特殊假別」（颱風假等，有薪／無薪；API requireHrAdmin → hrOnly）。
+          key: "special",
+          label: "特殊假別",
+          href: "/admin/special-leave-days",
+          title: "特殊假別",
+          desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
+          hrOnly: true,
+        },
+      ],
+    },
+    {
+      key: "duty",
+      label: "值日／總機",
+      href: "/admin/duty-rosters",
+      title: "值日生／總機輪播排班",
+      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
+    },
+    {
+      key: "law",
+      label: "法規",
+      href: "/admin/law-tracking",
+      children: [
+        {
+          // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
+          key: "lawTracking",
+          label: "法規追蹤",
+          href: "/admin/law-tracking",
+          title: "法規追蹤",
+          desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
+          hrOnly: true,
+        },
+        {
+          // 2026-12-24 法規更新監測（API requireHrAdmin → hrOnly）。唯讀提醒，不改費率或計薪。2026-12-27 從設定移到人資「法規」底下，網址不變。
+          key: "lawWatch",
+          label: "法規更新",
+          href: "/admin/settings/law-watch",
+          desc: "系統定期查官方法規網站，有變動會通知；只作提醒，不會自動改費率、假別或計薪",
+          hrOnly: true,
+        },
+      ],
+    },
+    {
+      // 2026-11-09「薪資資料與執行」＋「薪資單」合併成「月結發薪」（舊網址 /admin/payslips 轉址過來）；
+      // 員工薪資保險資料搬到員工內頁的「薪資」分頁。
+      key: "payroll",
+      label: "月結發薪",
+      href: "/admin/payroll",
+      title: "月結發薪",
+      desc: "當月每位員工還有什麼沒就緒，逐一處理；執行薪資、核對定案、寄送薪資條，全部就緒才完成發薪並鎖定",
+      // 頁內 API（薪資執行、薪資單、月結鎖定）皆 HR 限定：會計預設與自訂範圍都不列、直開擋下。
+      hrOnly: true,
+    },
+    {
+      key: "recruitment",
+      label: "招募",
+      href: "/admin/recruitment",
+      desc: "職缺需求、職缺公告、人才庫、面試行事曆、錄用申請與通知狀態",
+      module: "recruitment",
+    },
+    {
+      key: "kpi",
+      label: "績效考核",
+      href: "/admin/kpi",
+      desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
+      module: "kpi",
+    },
+    {
+      key: "announceInfo",
+      label: "公告與資訊",
+      href: "/admin/announcements",
+      children: [
+        {
+          key: "announcements",
+          label: "公告",
+          href: "/admin/announcements",
+          title: "公佈欄",
+          desc: "發佈內部公告",
+          detail: { title: "公告版本與簽收" },
+        },
+        {
+          key: "companyInfo",
+          label: "公司資訊頁",
+          href: "/admin/company-info",
+          title: "公司福利 / 職安資訊",
+          desc: "長期有效的說明頁：員工在員工端「公司資訊」讀取。公告類請用公告。",
+        },
+      ],
+    },
+    {
+      key: "knowledge",
+      label: "知識庫",
+      href: "/admin/knowledge",
+      desc: "把 SOP、規章、合約範本、專案文件放進來，用意思找、不用記關鍵字；AI 問答只依文件回答",
+      module: "knowledge",
+      children: [
+        {
+          key: "docs",
+          label: "文件庫",
+          href: "/admin/knowledge",
+          title: "文件庫 · 語意搜尋",
+          desc: "把 SOP、規章、合約範本、專案文件放進來，用意思找、不用記關鍵字",
+        },
+        {
+          key: "ask",
+          label: "AI 問答",
+          href: "/admin/knowledge/ask",
+          title: "AI 文件問答",
+          desc: "只依知識庫裡的文件回答，每句附引用；文件裡沒有的會直說",
+        },
+      ],
+    },
+  ],
   finance: [
     {
       // 2026-12-27 業主：「讓老闆一進來就可以知道，哪個專案的進度，以及有哪些錢要去
@@ -187,14 +447,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       href: "/admin/finance",
       title: "老闆總覽",
       desc: "專案進度、待請款、待付廠商與團隊，一頁看清；待審核放款在這裡核准或退回",
-    },
-    {
-      key: "projects",
-      label: "專案",
-      href: "/admin/projects",
-      title: "專案與成員分潤",
-      desc: "建立專案、指派成員與分潤比例／金額，並上傳專案文件。組員彼此看不到分潤，負責人與部門主管可見全部。",
-      detail: { title: "專案明細" },
     },
     {
       // 2026-10-27 業主：「請款與未收款」併入「放款」→ 一個分頁「請款與放款」。分頁 key 沿用 disbursements
@@ -241,16 +493,14 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       groupOverview: true,
     },
     {
-      // 2026-10-27 業主：「獎金季發放」併入「獎金分潤」，只留這一個分頁（key 沿用 bonus，會計可用範圍的既有設定照舊）。
-      // 頁面分區塊各自守門（app/admin/bonus-sheet/page.tsx）：儀表板＋發放批次＝HR（API requireHrAdmin）；
-      // 專案獎金總表＝看得到集團財務的 HR／平台管理員（API requireGroupFinancials），看不到的人整塊不畫。
-      // 分頁顯示條件＝兩者聯集（＝原「獎金季發放」的條件），所以這裡不帶 hrOnly／groupFinancials。
-      // 批次明細仍是 /admin/bonus-runs/[id]（ADMIN_ROUTES 的 pattern 路由，歸在這個分頁底下）。
-      key: "bonus",
-      label: "獎金分潤",
-      href: "/admin/bonus-sheet",
-      title: "獎金分潤",
-      desc: "上方是季發放儀表板與發放批次（試算、送審、核准、發放、匯出）；下方是專案獎金總表（管理檢視／公司格式，公司格式的期別就是發放批次）",
+      // 2026-11-09「稅務申報／現金給付（三節獎金、加班超額另計）／報銷／預支」合併成「費用與給付」；
+      // 舊網址轉到 ?section=tax／festival／overtime／advances（ADMIN_REDIRECTS）。HR 專屬區塊由頁內依權限隱藏。
+      // 2026-12-27 角色分區：從人事移到會計區（記帳放款），網址與 key 不變。
+      key: "expenses",
+      label: "費用與給付",
+      href: "/admin/expenses",
+      title: "費用與給付",
+      desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
     },
     {
       key: "directory",
@@ -285,229 +535,101 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       ],
     },
   ],
-  attendanceApprovals: [
+  projects: [
     {
-      key: "approvals",
-      label: "簽核",
-      href: "/admin/approvals",
-      title: "簽核",
-      desc: "待簽核、簽核中與歷史表單：批次核准／駁回、催簽、代理簽核、變更簽核人、註銷與匯出",
-    },
-    {
-      key: "punches",
-      label: "打卡紀錄",
-      href: "/admin/punch-records",
-      title: "打卡紀錄維護",
-      // 2026-11-09 原「遲到說明」分頁（/admin/late-reports，key lateReports）併入成「遲到說明」檢視；舊網址走 ADMIN_REDIRECTS。
-      desc: "查詢全公司打卡並進行補登；當日總覽看遲到原因與全勤決定，「遲到說明」檢視逐筆決定是否影響全勤",
-    },
-    {
-      key: "statements",
-      label: "出勤統計表",
-      href: "/admin/attendance-statements",
-      title: "出勤統計表",
-      // 2026-11-09 原「出勤月表與月結」（/admin/attendance-sheets，key sheets）併入這頁；舊網址走 ADMIN_REDIRECTS。
-      desc: "依月份與部門看全員月表狀態、異常與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
-    },
-    {
-      // 2026-12-07 工作日誌＋每週計畫：頁面是打卡紀錄頁的 ?view=worklog 檢視（帶 query 的分頁，見 queryTabFor）。
-      key: "worklog",
-      label: "工作日誌",
-      href: "/admin/punch-records?view=worklog",
-      title: "工作日誌",
-      desc: "員工每日工作日誌、每週工作計畫與缺寫面談紀錄：看誰沒寫、安排面談並記錄結果",
-      module: "worklog",
-    },
-    {
-      key: "balances",
-      label: "假別餘額",
-      href: "/admin/leave-balances",
-      title: "假別時數管理",
-      desc: "剩餘總覽（一人一列）、特殊假確認、餘額明細、年度給假；點員工進內頁可手動增減時數",
-      detail: { title: "員工假別明細" },
-    },
-    {
-      key: "settlement",
-      label: "月底核銷",
-      href: "/admin/leave-settlement",
-      title: "假單月底核銷",
-      desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
-    },
-    {
-      // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
-      key: "attendanceSettlement",
-      label: "結算作業",
-      href: "/admin/attendance-settlement",
-      desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
-      module: "attendanceSettlement",
-    },
-    {
-      // 2026-11-17 業主新增「特殊假別」（颱風假等，有薪／無薪；API requireHrAdmin → hrOnly）。
-      key: "special",
-      label: "特殊假別",
-      href: "/admin/special-leave-days",
-      title: "特殊假別",
-      desc: "颱風假、停班等特定日期設為有薪或無薪：當天不算曠職、遲到早退，不影響全勤；無薪依時薪扣當日工時",
-      hrOnly: true,
-    },
-    {
-      key: "duty",
-      label: "值日／總機",
-      href: "/admin/duty-rosters",
-      title: "值日生／總機輪播排班",
-      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
-    },
-    {
-      // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
-      key: "lawTracking",
-      label: "法規追蹤",
-      href: "/admin/law-tracking",
-      title: "法規追蹤",
-      desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
-      hrOnly: true,
-    },
-  ],
-  peoplePayroll: [
-    {
-      key: "employees",
-      label: "員工",
-      href: "/admin/employees",
-      title: "員工主檔",
-      desc: "帳號、組織、到離職、My Data、學歷證照、工作經歷與年資",
-      // 2026-10-26 員工內頁 /admin/employees/[id]：列表按「編輯」改進內頁編輯（原本是列下方的行內表單）。
-      detail: { title: "員工資料" },
-    },
-    {
-      // 2026-11-09「薪資資料與執行」＋「薪資單」合併成「月結發薪」（舊網址 /admin/payslips 轉址過來）；
-      // 員工薪資保險資料搬到員工內頁的「薪資」分頁。
-      key: "payroll",
-      label: "月結發薪",
-      href: "/admin/payroll",
-      title: "月結發薪",
-      desc: "當月每位員工還有什麼沒就緒，逐一處理；執行薪資、核對定案、寄送薪資條，全部就緒才完成發薪並鎖定",
-      // 頁內 API（薪資執行、薪資單、月結鎖定）皆 HR 限定：會計預設與自訂範圍都不列、直開擋下。
-      hrOnly: true,
-    },
-    {
-      // 2026-11-09「稅務申報／現金給付（三節獎金、加班超額另計）／報銷／預支」合併成「費用與給付」；
-      // 舊網址轉到 ?section=tax／festival／overtime／advances（ADMIN_REDIRECTS）。HR 專屬區塊由頁內依權限隱藏。
-      key: "expenses",
-      label: "費用與給付",
-      href: "/admin/expenses",
-      title: "費用與給付",
-      desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
-    },
-    {
-      key: "departments",
-      label: "部門與組織圖",
-      href: "/admin/departments",
-      desc: "維護單位名稱、上層單位與主管；右側同步顯示組織圖",
-    },
-    {
-      key: "recruitment",
-      label: "招募",
-      href: "/admin/recruitment",
-      desc: "職缺需求、職缺公告、人才庫、面試行事曆、錄用申請與通知狀態",
-      module: "recruitment",
-    },
-    {
-      key: "kpi",
-      label: "績效考核",
-      href: "/admin/kpi",
-      desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
-      module: "kpi",
-    },
-    {
-      key: "employeeMail",
-      label: "專屬 Email",
-      href: "/admin/employee-mail",
-      title: "專屬 Email 配發",
-      desc: "每位員工一個公司網域信箱：配發、匯出給郵件供應商建立、回填狀態",
-      module: "employeeMail",
-    },
-  ],
-  announce: [
-    {
-      key: "announcements",
-      label: "公告",
-      href: "/admin/announcements",
-      title: "公佈欄",
-      desc: "發佈內部公告",
-      detail: { title: "公告版本與簽收" },
-    },
-    {
-      key: "companyInfo",
-      label: "公司資訊頁",
-      href: "/admin/company-info",
-      title: "公司福利 / 職安資訊",
-      desc: "長期有效的說明頁：員工在員工端「公司資訊」讀取。公告類請用公告。",
-    },
-    {
-      key: "knowledge",
-      label: "知識庫",
-      href: "/admin/knowledge",
-      desc: "把 SOP、規章、合約範本、專案文件放進來，用意思找、不用記關鍵字；AI 問答只依文件回答",
-      module: "knowledge",
+      key: "projects",
+      label: "專案",
+      href: "/admin/projects",
+      title: "專案與成員分潤",
+      desc: "建立專案、指派成員與分潤比例／金額，並上傳專案文件。組員彼此看不到分潤，負責人與部門主管可見全部。",
       children: [
         {
-          key: "docs",
-          label: "文件庫",
-          href: "/admin/knowledge",
-          title: "文件庫 · 語意搜尋",
-          desc: "把 SOP、規章、合約範本、專案文件放進來，用意思找、不用記關鍵字",
+          key: "projectList",
+          label: "專案列表",
+          href: "/admin/projects",
+          title: "專案與成員分潤",
+          desc: "建立專案、指派成員與分潤比例／金額，並上傳專案文件。組員彼此看不到分潤，負責人與部門主管可見全部。",
+          detail: { title: "專案明細" },
         },
         {
-          key: "ask",
-          label: "AI 問答",
-          href: "/admin/knowledge/ask",
-          title: "AI 文件問答",
-          desc: "只依知識庫裡的文件回答，每句附引用；文件裡沒有的會直說",
+          key: "board",
+          label: "專案看板",
+          href: "/admin/projects/board",
+          title: "專案看板",
+          desc: "每個案子的狀態一眼看清：拖曳卡片換欄，點卡片進專案明細分配團隊分潤",
         },
       ],
     },
+    {
+      // 2026-10-27 業主：「獎金季發放」併入「獎金分潤」，只留這一個分頁（key 沿用 bonus，會計可用範圍的既有設定照舊）。
+      // 頁面分區塊各自守門（app/admin/bonus-sheet/page.tsx）：儀表板＋發放批次＝HR（API requireHrAdmin）；
+      // 專案獎金總表＝看得到集團財務的 HR／平台管理員（API requireGroupFinancials），看不到的人整塊不畫。
+      // 分頁顯示條件＝兩者聯集（＝原「獎金季發放」的條件），所以這裡不帶 hrOnly／groupFinancials。
+      // 批次明細仍是 /admin/bonus-runs/[id]（ADMIN_ROUTES 的 pattern 路由，歸在這個分頁底下）。
+      key: "bonus",
+      label: "獎金分潤",
+      href: "/admin/bonus-sheet",
+      title: "獎金分潤",
+      desc: "上方是季發放儀表板與發放批次（試算、送審、核准、發放、匯出）；下方是專案獎金總表（管理檢視／公司格式，公司格式的期別就是發放批次）",
+    },
   ],
-  settings: [
+  admin: [
     {
-      key: "leaveTypes",
-      label: "假別與簽核流程",
+      key: "attendanceRules",
+      label: "出勤規則",
       href: "/admin/leave-types",
-      desc: "維護假別並設定各申請類別的簽核者",
+      children: [
+        {
+          key: "leaveTypes",
+          label: "假別與簽核流程",
+          href: "/admin/leave-types",
+          desc: "維護假別並設定各申請類別的簽核者",
+        },
+        {
+          key: "shifts",
+          label: "班別",
+          href: "/admin/shifts",
+          desc: "設定上下班時間",
+          narrow: true,
+        },
+        {
+          key: "calendar",
+          label: "行事曆",
+          href: "/admin/calendar",
+          title: "行事曆 / 假日表",
+          desc: "維護年度工作日曆：一般工作日、例假日、國定假日；沒有覆寫的日期預設週六日為例假日、其餘為工作日",
+        },
+        {
+          key: "rules",
+          label: "規則參數",
+          href: "/admin/module-settings",
+          title: "規則參數",
+          desc: "加班、特休、勞健保費率、規則版本與表單參數",
+        },
+      ],
     },
     {
-      key: "shifts",
-      label: "班別",
-      href: "/admin/shifts",
-      desc: "設定上下班時間",
-      narrow: true,
-    },
-    {
-      key: "calendar",
-      label: "行事曆",
-      href: "/admin/calendar",
-      title: "行事曆 / 假日表",
-      desc: "維護年度工作日曆：一般工作日、例假日、國定假日；沒有覆寫的日期預設週六日為例假日、其餘為工作日",
-    },
-    {
-      key: "rules",
-      label: "規則參數",
-      href: "/admin/module-settings",
-      title: "規則參數",
-      desc: "加班、特休、勞健保費率、規則版本與表單參數",
-    },
-    {
-      // 2026-12-24 法規更新監測（API requireHrAdmin → hrOnly）。唯讀提醒，不改費率或計薪。
-      key: "lawWatch",
-      label: "法規更新",
-      href: "/admin/settings/law-watch",
-      desc: "系統定期查官方法規網站，有變動會通知；只作提醒，不會自動改費率、假別或計薪",
-      hrOnly: true,
-    },
-    {
-      key: "essTabs",
-      label: "員工端功能開放",
+      // 2026-12-27 業主：「站台與內部連結」與「選項清單」頁移除（選項改各表單欄位旁就地維護），
+      // 站台設定群組只剩員工端功能開放與進階功能；舊網址轉址見 ADMIN_REDIRECTS。
+      key: "siteSettings",
+      label: "站台設定",
       href: "/admin/module-settings/ess-tabs",
-      desc: "依身分類別限縮員工端可見／可進入的分頁；未勾＝該類別看不到，直接打網址也會被擋。打卡首頁與公告一律開放。",
-      narrow: true,
+      children: [
+        {
+          key: "essTabs",
+          label: "員工端功能開放",
+          href: "/admin/module-settings/ess-tabs",
+          desc: "依身分類別限縮員工端可見／可進入的分頁；未勾＝該類別看不到，直接打網址也會被擋。打卡首頁與公告一律開放。",
+          narrow: true,
+        },
+        {
+          key: "advanced",
+          label: "進階功能",
+          href: "/admin/settings/advanced",
+          desc: "以下模組預設不在導覽列；勾選後出現在對應分區，子分頁在頁面頂部切換，未勾選仍可直接輸入網址開啟",
+          narrow: true,
+        },
+      ],
     },
     {
       key: "aiAccess",
@@ -519,7 +641,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       personal: true,
     },
     {
-      // 2026-11-05 公務車管理：沒有「行政／總務」分區，業主指示放在模組設定（規則參數／進階功能）所在的「設定」分區。
+      // 2026-11-05 公務車管理：放在管理區（原設定分區）。
       // 模組關閉時分頁不列；/admin/vehicles* 頁面本身也由 app/admin/vehicles/layout.tsx 擋下（比其他隱藏模組嚴格）。
       key: "vehicles",
       label: "公務車",
@@ -539,7 +661,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "預約總覽",
           href: "/admin/vehicles/bookings",
           title: "公務車 · 預約總覽",
-          desc: "全公司的用車預約；簽核本身在「出勤與簽核」（種類選「公務車預約」），這裡可代為取消並通知本人",
+          desc: "全公司的用車預約；簽核本身在審核中心（種類選「公務車預約」），這裡可代為取消並通知本人",
         },
         {
           key: "trips",
@@ -560,55 +682,60 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       ],
     },
     {
-      key: "advanced",
-      label: "進階功能",
-      href: "/admin/settings/advanced",
-      desc: "以下模組預設不在導覽列；勾選後出現在對應分區的分頁列，未勾選仍可直接輸入網址開啟",
-      narrow: true,
-    },
-  ],
-  system: [
-    {
-      key: "reports",
-      label: "報表中心",
+      key: "reportCenter",
+      label: "報表",
       href: "/admin/reports",
-      desc: "出勤、請假/表單、薪資與人力快照報表：可篩選、可預覽表格、可下載 CSV。",
+      children: [
+        {
+          key: "reports",
+          label: "報表中心",
+          href: "/admin/reports",
+          desc: "出勤、請假/表單、薪資與人力快照報表：可篩選、可預覽表格、可下載 CSV。",
+        },
+        {
+          // 2026-11 加班事前核准制：有加班分鐘、卻沒有已核准加班單的日子（GET /reports/unapproved-overtime）。
+          // 權限同其他 HR 報表（API requireHrAdmin）→ hrOnly：會計即使自訂範圍含管理區也不列、直開擋下。
+          key: "unapprovedOvertime",
+          label: "未核准加班",
+          href: "/admin/reports/unapproved-overtime",
+          title: "未核准加班報表",
+          desc: "有加班分鐘、但沒有事前核准加班單的日子（休息日／國定假日／例假／平日），依月份列出每位員工；可展開看每天明細、匯出 CSV。",
+          hrOnly: true,
+        },
+        {
+          key: "dashboard",
+          label: "人力分析",
+          href: "/admin/dashboard",
+          desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存。",
+          module: "dashboard",
+        },
+      ],
     },
     {
-      // 2026-11 加班事前核准制：有加班分鐘、卻沒有已核准加班單的日子（GET /reports/unapproved-overtime）。
-      // 權限同其他 HR 報表（API requireHrAdmin）→ hrOnly：會計即使自訂範圍含系統分區也不列、直開擋下。
-      key: "unapprovedOvertime",
-      label: "未核准加班",
-      href: "/admin/reports/unapproved-overtime",
-      title: "未核准加班報表",
-      desc: "有加班分鐘、但沒有事前核准加班單的日子（休息日／國定假日／例假／平日），依月份列出每位員工；可展開看每天明細、匯出 CSV。",
-      hrOnly: true,
-    },
-    {
-      key: "dashboard",
-      label: "人力分析",
-      href: "/admin/dashboard",
-      desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存。",
-      module: "dashboard",
-    },
-    {
-      key: "audit",
-      label: "稽核紀錄",
+      key: "systemOps",
+      label: "系統維運",
       href: "/admin/audit-logs",
-      desc: "誰在什麼時候改了什麼。由資料庫層自動記錄，任何人（含系統管理員）都無法修改或刪除。",
-    },
-    {
-      key: "backups",
-      label: "備份快照",
-      href: "/admin/backups",
-      title: "資料快照備份",
-      desc: "每月 1 日 06:00 自動把上個月的全系統資料（人事／出勤／薪資／專案／放款／稽核 log）快照進私有儲存空間，作為 Final 版備查；也可隨時手動產生。",
-    },
-    {
-      key: "notifications",
-      label: "通知中心",
-      href: "/admin/notifications",
-      desc: "全租戶通知佇列、未讀狀態與提醒追蹤。",
+      children: [
+        {
+          key: "audit",
+          label: "稽核紀錄",
+          href: "/admin/audit-logs",
+          desc: "誰在什麼時候改了什麼。由資料庫層自動記錄，任何人（含系統管理員）都無法修改或刪除。",
+        },
+        {
+          key: "backups",
+          label: "備份快照",
+          href: "/admin/backups",
+          title: "資料快照備份",
+          desc: "每月 1 日 06:00 自動把上個月的全系統資料（人事／出勤／薪資／專案／放款／稽核 log）快照進私有儲存空間，作為 Final 版備查；也可隨時手動產生。",
+        },
+        {
+          key: "notifications",
+          label: "通知中心",
+          href: "/admin/notifications",
+          desc: "全租戶通知佇列、未讀狀態與提醒追蹤。",
+        },
+      ],
     },
     {
       key: "ai",
@@ -637,63 +764,63 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
     label: "招募",
     desc: "職缺需求、職缺公告、人才庫、面試行事曆、錄用申請與通知狀態",
     href: "/admin/recruitment",
-    section: "peoplePayroll",
+    section: "hr",
   },
   {
     key: "kpi",
     label: "績效考核",
     desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
     href: "/admin/kpi",
-    section: "peoplePayroll",
+    section: "hr",
   },
   {
     key: "ai",
     label: "AI 助理",
     desc: "Gemini 依同租戶報表、偵測與通知資料產生月報摘要，也可用自然語言詢問 HR 資料",
     href: "/admin/ai",
-    section: "system",
+    section: "admin",
   },
   {
     key: "knowledge",
     label: "知識庫",
     desc: "文件庫（語意搜尋）與 AI 文件問答",
     href: "/admin/knowledge",
-    section: "announce",
+    section: "hr",
   },
   {
     key: "dashboard",
     label: "人力分析",
     desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存",
     href: "/admin/dashboard",
-    section: "system",
+    section: "admin",
   },
   {
     key: "employeeMail",
     label: "專屬 Email 配發",
     desc: "每位員工一個公司網域信箱：配發、匯出給郵件供應商建立、回填狀態",
     href: "/admin/employee-mail",
-    section: "peoplePayroll",
+    section: "hr",
   },
   {
     key: "attendanceSettlement",
     label: "結算作業",
     desc: "依薪資年月、資料類型、結算狀態與截止日完成設定、全數拋轉與下載",
     href: "/admin/attendance-settlement",
-    section: "attendanceApprovals",
+    section: "hr",
   },
   {
     key: "vehicles",
     label: "公務車",
     desc: "車輛主檔、預約、取還車紀錄、保養與到期提醒；關閉時後台與員工端的公務車頁面一併隱藏",
     href: "/admin/vehicles",
-    section: "settings",
+    section: "admin",
   },
   {
     key: "worklog",
     label: "工作日誌",
     desc: "員工下班打卡時提醒寫工作日誌、週一提醒填每週計畫；缺寫連續逾 2 日自動建面談紀錄。關閉時後台與員工端的工作日誌一併隱藏",
     href: "/admin/punch-records?view=worklog",
-    section: "attendanceApprovals",
+    section: "hr",
   },
 ];
 
@@ -757,25 +884,46 @@ export const GROUP_OVERVIEW_PATH = "/admin/group-overview";
 const HOME_ROUTE: AdminRoute = { prefix: "/admin", exact: true, section: "home", tab: null, title: "" };
 
 function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
-  const base = { section, tab: tab.key, ...(tab.module ? { module: tab.module } : {}) };
   if (tab.children && tab.children.length > 0) {
-    return tab.children.map<AdminRoute>((child) => ({
-      ...base,
-      prefix: child.href,
-      sub: child.key,
-      title: child.title ?? child.label,
-      ...(child.desc !== undefined ? { desc: child.desc } : {}),
-      ...((child.narrow ?? tab.narrow) ? { narrow: true } : {}),
-      ...(child.detail ? { detail: child.detail } : {}),
-    }));
+    return tab.children.map<AdminRoute>((child) => {
+      const module = child.module ?? tab.module;
+      const hrOnly = child.hrOnly ?? tab.hrOnly;
+      const groupFinancials = child.groupFinancials ?? tab.groupFinancials;
+      const groupOverview = child.groupOverview ?? tab.groupOverview;
+      const personal = child.personal ?? tab.personal;
+      return {
+        section,
+        tab: tab.key,
+        // 帶 query 的子分頁（遲到 ?view=late、工作日誌 ?view=worklog、簽核紀錄 ?status=all）：
+        // 路由前綴只比 pathname，同路徑多條路由時 resolveAdminPath 取第一條（主檢視），
+        // 目前檢視是哪個子分頁由 queryNavFor 依 query 判定。
+        prefix: normalizeAdminPath(child.href),
+        sub: child.key,
+        title: child.title ?? child.label,
+        ...(child.desc !== undefined ? { desc: child.desc } : {}),
+        ...((child.narrow ?? tab.narrow) ? { narrow: true } : {}),
+        ...(module ? { module } : {}),
+        ...(hrOnly ? { hrOnly: true } : {}),
+        ...(groupFinancials ? { groupFinancials: true } : {}),
+        ...(groupOverview ? { groupOverview: true } : {}),
+        ...(personal ? { personal: true } : {}),
+        ...(child.detail ? { detail: child.detail } : {}),
+      };
+    });
   }
   return [
     {
-      ...base,
-      prefix: tab.href,
+      section,
+      tab: tab.key,
+      prefix: normalizeAdminPath(tab.href),
       title: tab.title ?? tab.label,
       ...(tab.desc !== undefined ? { desc: tab.desc } : {}),
       ...(tab.narrow ? { narrow: true } : {}),
+      ...(tab.module ? { module: tab.module } : {}),
+      ...(tab.hrOnly ? { hrOnly: true } : {}),
+      ...(tab.groupFinancials ? { groupFinancials: true } : {}),
+      ...(tab.groupOverview ? { groupOverview: true } : {}),
+      ...(tab.personal ? { personal: true } : {}),
       ...(tab.detail ? { detail: tab.detail } : {}),
     },
   ];
@@ -799,8 +947,9 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
   {
     pattern: /^\/admin\/projects\/[^/]+\/application$/,
     prefix: "/admin/projects",
-    section: "finance",
+    section: "projects",
     tab: "projects",
+    sub: "projectList",
     title: "專案申請單",
     detail: { title: "專案申請單" },
   },
@@ -808,7 +957,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     // 獎金批次明細（2026-10-27 併入「獎金分潤」）：網址保留，導覽與返回鍵歸在獎金分潤底下。
     pattern: /^\/admin\/bonus-runs\/[^/]+$/,
     prefix: "/admin/bonus-runs",
-    section: "finance",
+    section: "projects",
     tab: "bonus",
     title: "獎金批次",
     detail: { title: "獎金批次" },
@@ -861,25 +1010,37 @@ export function resolveAdminPath(pathname: string): ResolvedAdminRoute {
 }
 
 /**
- * 帶 query 的分頁（href 含「?」，例如工作日誌 /admin/punch-records?view=worklog）：pathname 相同、
- * 而且 href 的每個 query 參數都與目前網址相符時，回傳那個分頁；否則 null（照 resolveAdminPath 的結果）。
- * AdminShell 用它決定分頁列哪個亮、頁首標題與說明。路由表本身只比 pathname，所以這類分頁的路由永遠解析成同路徑的主分頁。
+ * 帶 query 的子分頁／分頁（href 含「?」，例如遲到說明 /admin/punch-records?view=late）：
+ * pathname 相同、而且 href 的每個 query 參數都與目前網址相符時，回傳那個 tab 與子分頁；
+ * 否則 null（照 resolveAdminPath 的結果）。AdminShell 用它決定子分頁列哪個亮、頁首標題與說明。
+ * 路由表本身只比 pathname，所以這類子分頁的路由永遠解析成同路徑的主檢視。
  */
-export function queryTabFor(section: AdminSectionKey, pathname: string, search: string | URLSearchParams | null | undefined): AdminTab | null {
+export function queryNavFor(
+  section: AdminSectionKey,
+  pathname: string,
+  search: string | URLSearchParams | null | undefined,
+): { tab: AdminTab; sub: AdminSubTab | null } | null {
   const path = normalizeAdminPath(pathname);
   const current = search instanceof URLSearchParams ? search : new URLSearchParams(search ?? "");
-  for (const tab of ADMIN_TABS[section] ?? []) {
-    const q = tab.href.indexOf("?");
-    if (q < 0) continue;
-    if (normalizeAdminPath(tab.href.slice(0, q)) !== path) continue;
-    const want = new URLSearchParams(tab.href.slice(q + 1));
+  const matches = (href: string): boolean => {
+    const q = href.indexOf("?");
+    if (q < 0 || normalizeAdminPath(href.slice(0, q)) !== path) return false;
     let ok = true;
-    want.forEach((value, key) => {
+    new URLSearchParams(href.slice(q + 1)).forEach((value, key) => {
       if (current.get(key) !== value) ok = false;
     });
-    if (ok) return tab;
+    return ok;
+  };
+  for (const tab of ADMIN_TABS[section] ?? []) {
+    for (const child of tab.children ?? []) if (matches(child.href)) return { tab, sub: child };
+    if (matches(tab.href)) return { tab, sub: null };
   }
   return null;
+}
+
+/** queryNavFor 的舊介面：只回 tab（工作日誌曾是帶 query 的分頁，現在是子分頁，一樣找得到）。 */
+export function queryTabFor(section: AdminSectionKey, pathname: string, search: string | URLSearchParams | null | undefined): AdminTab | null {
+  return queryNavFor(section, pathname, search)?.tab ?? null;
 }
 
 /** pathname 所屬分區（未知路徑＝首頁）。 */
@@ -926,9 +1087,11 @@ export interface RoleNavConfig {
 }
 
 /**
- * 會計預設範圍（業主決策 3）：專案與財務（發票／請款／入帳／放款／複委託付款；**不含**
- * 獎金分潤／獎金批次）、出勤統計表（含月表簽核）、費用與給付（報銷、預支；**不含**月結發薪，稅務／現金給付區塊頁內隱藏）、
- * 員工基本資料；設定區只剩個人頁「AI 連接」。tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf）。
+ * 會計預設範圍（業主決策 3＋2026-12-27 角色分區）：審核中心（要審放款／月表／報銷）、
+ * 會計區老闆總覽／請款放款／費用與給付／名冊（不含款項往來）、專案區的專案（不含獎金分潤）、
+ * 人資區只開員工與出勤統計表兩個子分頁（不放大成整個群組）；管理區一頁都不開，只剩個人頁
+ * 「AI 連接」（personal，任何角色都有；選項清單頁 2026-12-27 移除、改就地維護）。
+ * tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf，舊分區 key 由 @hr/rules 對照，不擴權）。
  */
 export const ACCOUNTANT_DEFAULT_NAV = ACCOUNTANT_DEFAULT_SCOPE as RoleNavConfig;
 
@@ -949,44 +1112,116 @@ export function roleNavOf(role: string | null | undefined, features: Record<stri
   if (scope === ACCOUNTANT_DEFAULT_SCOPE) return ACCOUNTANT_DEFAULT_NAV;
   const tabs: RoleNavConfig["tabs"] = {};
   for (const [key, value] of Object.entries(scope.tabs)) if (isSectionKey(key)) tabs[key] = value;
-  return { sections: ADMIN_SECTIONS.map((s) => s.key).filter((key) => scope.sections.includes(key)), tabs };
+  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "admin"];
+  return { sections: order.filter((key) => scope.sections.includes(key)), tabs };
 }
 
 /* ------------------------------------------------------ 分頁列與首頁 --- */
 
+export interface TabsForSectionOpts {
+  /** 目前所在分頁 key：強制保留（直開隱藏模組／未開放網址時列上看得到自己，AdminShell 標「未啟用」／「未開放」）。 */
+  includeTab?: string | null;
+  /** 目前所在子分頁 key：跟 includeTab 一起強制保留那個子分頁（其餘子分頁照常守門）。 */
+  includeSub?: string | null;
+  roleNav?: RoleNavConfig | null;
+  /** false＝看不到集團財務（剔除 groupFinancials 分頁／子分頁）；省略＝不判斷（相容舊呼叫端）。 */
+  canSeeGroupFinancials?: boolean;
+  /** false＝不是平台管理員（剔除 groupOverview 分頁／子分頁）；省略＝不判斷。 */
+  canSeeGroupOverview?: boolean;
+}
+
+interface NavGate {
+  allowedSet: ReadonlySet<string> | null;
+  restricted: boolean;
+  modules: AdminModulesConfig | null | undefined;
+  canSeeGroupFinancials?: boolean;
+  canSeeGroupOverview?: boolean;
+}
+
+function gateOf(section: AdminSectionKey, modules: AdminModulesConfig | null | undefined, opts?: TabsForSectionOpts): NavGate {
+  const allowed = opts?.roleNav?.tabs[section];
+  return {
+    allowedSet: allowed ? new Set(allowed) : null,
+    restricted: !!opts?.roleNav,
+    modules,
+    canSeeGroupFinancials: opts?.canSeeGroupFinancials,
+    canSeeGroupOverview: opts?.canSeeGroupOverview,
+  };
+}
+
+/** 旗標守門（module／hrOnly／groupFinancials／groupOverview）：child 旗標省略時跟父項走。 */
+function flagsVisible(
+  gate: NavGate,
+  flags: { module?: AdminModuleKey; hrOnly?: boolean; groupFinancials?: boolean; groupOverview?: boolean },
+): boolean {
+  // 集團收支頁對其他人連直開網址（includeTab）都不列：這一頁沒有「請管理者開放」這回事。
+  if (gate.canSeeGroupOverview === false && flags.groupOverview) return false;
+  if (!isModuleEnabled(gate.modules, flags.module)) return false;
+  if (gate.restricted && flags.hrOnly) return false;
+  if (gate.canSeeGroupFinancials === false && flags.groupFinancials) return false;
+  return true;
+}
+
+function childVisible(gate: NavGate, tab: AdminTab, child: AdminSubTab): boolean {
+  const flags = {
+    module: child.module ?? tab.module,
+    hrOnly: child.hrOnly ?? tab.hrOnly,
+    groupFinancials: child.groupFinancials ?? tab.groupFinancials,
+    groupOverview: child.groupOverview ?? tab.groupOverview,
+  };
+  if (!flagsVisible(gate, flags)) return false;
+  if (!gate.allowedSet) return true;
+  if ((child.personal ?? tab.personal) === true) return true;
+  // 會計範圍存父項 key＝整個群組；存子分頁 key＝只開那一頁（舊分頁 key 就是子分頁 key，不擴權）。
+  return gate.allowedSet.has(tab.key) || gate.allowedSet.has(child.key);
+}
+
+function leafVisible(gate: NavGate, tab: AdminTab): boolean {
+  if (!flagsVisible(gate, tab)) return false;
+  if (!gate.allowedSet) return true;
+  return gate.allowedSet.has(tab.key) || tab.personal === true;
+}
+
 /**
- * 分區的可見分頁：module 未啟用的剔除；`roleNav` 有列這個分區時只留清單內的分頁；
- * `hrOnly` 的分頁只要帶了 `roleNav`（＝受限角色，目前是會計）就剔除；
- * `includeTab`（目前所在分頁 key）強制保留，讓直開隱藏模組／未開放給該角色的網址時
- * 分頁列仍看得到自己（AdminShell 會標「未啟用」／「未開放」）。順序照表。
+ * 分區的可見分頁（左欄／手機分頁列只列父項一列）：
+ *   - 有 children 的 tab：children 逐一守門（module／hrOnly／personal／groupOverview／
+ *     groupFinancials／會計範圍的父項或子分頁 key），父項可見＝至少一 child 可見，
+ *     回傳的父項 children 只剩可見的、href 改成第一個可見 child（點父項直達那頁）。
+ *   - 葉分頁照舊：module 未啟用、hrOnly 遇受限角色、會計範圍沒列 → 剔除。
+ *   - `includeTab`／`includeSub`（目前所在頁）強制保留，讓直開隱藏模組／未開放給該角色的
+ *     網址時列上仍看得到自己（AdminShell 會標「未啟用」／「未開放」）；groupOverview 例外，
+ *     對非平台管理員連強制保留都不列。順序照表。
  */
 export function tabsForSection(
   section: AdminSectionKey,
   modules: AdminModulesConfig | null | undefined,
-  opts?: {
-    includeTab?: string | null;
-    roleNav?: RoleNavConfig | null;
-    /** false＝看不到集團財務（剔除 groupFinancials 分頁）；省略＝不判斷（相容舊呼叫端）。 */
-    canSeeGroupFinancials?: boolean;
-    /** false＝不是平台管理員（剔除 groupOverview 分頁）；省略＝不判斷。 */
-    canSeeGroupOverview?: boolean;
-  },
+  opts?: TabsForSectionOpts,
 ): AdminTab[] {
+  const gate = gateOf(section, modules, opts);
   const keep = opts?.includeTab ?? null;
-  const allowed = opts?.roleNav?.tabs[section];
-  const allowedSet = allowed ? new Set(allowed) : null;
-  const restricted = !!opts?.roleNav;
-  const noGroupFinancials = opts?.canSeeGroupFinancials === false;
-  return ADMIN_TABS[section].filter(
-    (tab) =>
-      // 集團收支頁對其他人連直開網址（includeTab）都不列：這一頁沒有「請管理者開放」這回事。
-      !(opts?.canSeeGroupOverview === false && tab.groupOverview) &&
-      (tab.key === keep ||
-        (isModuleEnabled(modules, tab.module) &&
-          (!allowedSet || allowedSet.has(tab.key) || tab.personal === true) &&
-          !(restricted && tab.hrOnly) &&
-          !(noGroupFinancials && tab.groupFinancials))),
-  );
+  const keepSub = opts?.includeSub ?? null;
+  const out: AdminTab[] = [];
+  for (const tab of ADMIN_TABS[section]) {
+    if (tab.children && tab.children.length > 0) {
+      const visible = tab.children.filter(
+        (child) =>
+          !(gate.canSeeGroupOverview === false && (child.groupOverview ?? tab.groupOverview)) &&
+          (childVisible(gate, tab, child) || (tab.key === keep && child.key === keepSub)),
+      );
+      if (visible.length > 0) {
+        out.push({ ...tab, href: visible[0].href, children: visible });
+      } else if (tab.key === keep && !(gate.canSeeGroupOverview === false && tab.groupOverview)) {
+        out.push(tab);
+      }
+      continue;
+    }
+    if (tab.key === keep) {
+      if (!(gate.canSeeGroupOverview === false && tab.groupOverview)) out.push(tab);
+    } else if (leafVisible(gate, tab)) {
+      out.push(tab);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1001,8 +1236,8 @@ export function canSeeGroupFinancialsOf(me: { role: string; canSeeGroupFinancial
 
 /** 這個網址是不是只給在職 platform_admin 的集團頁（集團總覽明細、款項往來）。 */
 export function isGroupOverviewAdminPath(pathname: string): boolean {
-  const { route, section, tab } = resolveAdminPath(pathname);
-  return route.prefix === GROUP_OVERVIEW_PATH || ADMIN_TABS[section].find((t) => t.key === tab)?.groupOverview === true;
+  const { route } = resolveAdminPath(pathname);
+  return route.prefix === GROUP_OVERVIEW_PATH || route.groupOverview === true;
 }
 
 /**
@@ -1013,27 +1248,50 @@ export function canSeeGroupOverviewOf(me: { role: string; canSeeGroupOverview?: 
   return me?.role === "platform_admin" && me.canSeeGroupOverview !== false;
 }
 
-/** 這個網址是不是集團財務頁（分頁帶 groupFinancials；detail／子路徑跟著父分頁走）。 */
+/** 這個網址是不是集團財務頁（分頁／子分頁帶 groupFinancials；detail／子路徑跟著走）。 */
 export function isGroupFinancialsAdminPath(pathname: string): boolean {
   const resolved = resolveAdminPath(normalizeAdminPath(pathname));
   if (resolved.route.exact || resolved.tab === null) return false;
-  return ADMIN_TABS[resolved.section].find((tab) => tab.key === resolved.tab)?.groupFinancials === true;
+  return resolved.route.groupFinancials === true;
+}
+
+/** 「會計可用範圍」設定列出來給人勾的一頁（葉分頁或子分頁；父項只當分組標籤）。 */
+export interface ConfigurableRoleTab {
+  key: string;
+  label: string;
+  href: string;
+  /** 所屬父項（子分頁才有）；勾選狀態要連父項 key 一起看（存父項＝整個群組都開）。 */
+  parentKey?: string;
+  parentLabel?: string;
 }
 
 /**
- * 「會計可用範圍」設定（設定 → 進階功能）列出來給人勾的分頁：**排除 `hrOnly`**（月結發薪、特殊假別、法規追蹤等）。
- * hrOnly 的分頁只要帶了 roleNav 就一律不列、直開網址也不放行（見 tabsForSection／isAdminPathAllowed），
- * 勾了也無效，列出來只會誤導人以為能開放給會計。順序照表。
+ * 「會計可用範圍」設定（管理 → 站台設定 → 進階功能）列出來給人勾的頁：逐頁（葉分頁＋子分頁），
+ * **排除 `hrOnly`**（月結發薪、特殊假別、法規、未核准加班、款項往來）。hrOnly 的頁只要帶了
+ * roleNav 就一律不列、直開網址也不放行（見 tabsForSection／isAdminPathAllowed），勾了也無效，
+ * 列出來只會誤導人以為能開放給會計。順序照表。
  */
-export function configurableTabsForRole(section: AdminSectionKey): AdminTab[] {
-  return ADMIN_TABS[section].filter((tab) => !tab.hrOnly);
+export function configurableTabsForRole(section: AdminSectionKey): ConfigurableRoleTab[] {
+  const out: ConfigurableRoleTab[] = [];
+  for (const tab of ADMIN_TABS[section]) {
+    if (tab.children && tab.children.length > 0) {
+      for (const child of tab.children) {
+        if (child.hrOnly ?? tab.hrOnly) continue;
+        out.push({ key: child.key, label: child.label, href: child.href, parentKey: tab.key, parentLabel: tab.label });
+      }
+    } else if (!tab.hrOnly) {
+      out.push({ key: tab.key, label: tab.label, href: tab.href });
+    }
+  }
+  return out;
 }
 
 /**
- * 「會計可用範圍」勾／取消單一分頁後，該分區存起來的分頁清單（照表順序）：
- *   • 只算可勾選的分頁（configurableTabsForRole，排除 hrOnly）；
- *   • `current` 是這個分區目前存的清單，undefined＝沒有 tabs 鍵＝該區全部分頁，先展開成完整清單再加減；
- *   • 清單裡殘留的 hrOnly 或不認得的 key 順手丟掉；勾一個不可勾選的 key（例如 bonusSheet）不會加進去。
+ * 「會計可用範圍」勾／取消一頁（或整個父項）後，該分區存起來的 key 清單（照表順序，一律存葉 key）：
+ *   • 只算可勾選的頁（configurableTabsForRole，排除 hrOnly）；
+ *   • `current` 是這個分區目前存的清單，undefined＝沒有 tabs 鍵＝該區全部，先展開成完整清單再加減；
+ *     存的是父項 key 先展開成它的子分頁，取消其中一頁才不會把整個群組關掉；
+ *   • 清單裡殘留的 hrOnly 或不認得的 key 順手丟掉；勾一個不可勾選的 key 不會加進去。
  */
 export function nextRoleTabs(
   section: AdminSectionKey,
@@ -1041,15 +1299,24 @@ export function nextRoleTabs(
   tabKey: string,
   enabled: boolean,
 ): string[] {
-  const all = configurableTabsForRole(section).map((tab) => tab.key);
-  // 已合併掉的舊 key（例如 receivables）先換成承接它的分頁，存回去時才不會被當成不認得的 key 丟掉。
-  const base = current ? current.map((key) => LEGACY_TAB_ALIASES[key] ?? key) : all;
-  return enabled ? all.filter((key) => base.includes(key) || key === tabKey) : all.filter((key) => base.includes(key) && key !== tabKey);
+  const leaves = configurableTabsForRole(section);
+  const all = leaves.map((leaf) => leaf.key);
+  const expand = (key: string): string[] => {
+    const aliased = LEGACY_TAB_ALIASES[key] ?? key;
+    if (all.includes(aliased)) return [aliased];
+    return leaves.filter((leaf) => leaf.parentKey === aliased).map((leaf) => leaf.key);
+  };
+  const base = new Set((current ?? all).flatMap(expand));
+  for (const key of expand(tabKey)) {
+    if (enabled) base.add(key);
+    else base.delete(key);
+  }
+  return all.filter((key) => base.has(key));
 }
 
 /**
  * 「會計可用範圍」勾／取消整個分區。勾回來存成空清單＝一頁都還沒開，由人逐項勾：
- * 分區合併後一區涵蓋很多頁，不列 tabs（＝全部分頁）會一次開放簽核、員工資料等。
+ * 角色分區一區涵蓋很多頁，不列 tabs（＝全部分頁）會一次開放員工資料、薪資等。
  */
 export function toggleRoleSection(nav: RoleNavConfig, key: AdminSectionKey, enabled: boolean): RoleNavConfig {
   const tabs = { ...nav.tabs };
@@ -1058,28 +1325,43 @@ export function toggleRoleSection(nav: RoleNavConfig, key: AdminSectionKey, enab
   return { sections: enabled ? [...new Set([...nav.sections, key])] : nav.sections.filter((k) => k !== key), tabs };
 }
 
-/** 某分頁的子分頁（沒有 children／找不到 → []）。 */
-export function subTabsFor(section: AdminSectionKey, tab: string | null | undefined): AdminSubTab[] {
+/**
+ * 某分頁的子分頁（頁面頂部頁籤列）。帶 opts（modules／roleNav／旗標）時逐 child 守門，
+ * 只回可見的（includeSub 強制保留目前那個）；沒帶 opts 回全部（測試與靜態查詢用）。
+ * 沒有 children／找不到 → []。
+ */
+export function subTabsFor(
+  section: AdminSectionKey,
+  tab: string | null | undefined,
+  modules?: AdminModulesConfig | null,
+  opts?: TabsForSectionOpts,
+): AdminSubTab[] {
   if (!tab) return [];
-  return [...(ADMIN_TABS[section].find((candidate) => candidate.key === tab)?.children ?? [])];
+  const found = ADMIN_TABS[section].find((candidate) => candidate.key === tab);
+  if (!found?.children) return [];
+  if (modules === undefined && opts === undefined) return [...found.children];
+  return tabsForSection(section, modules ?? null, { ...opts, includeTab: tab }).find((t) => t.key === tab)?.children ?? [];
 }
 
 /**
- * 某角色可見的分區（順序照側欄）：null＝全部。有限縮時每個分區的 href 改成該角色
- * 在該區**第一個可見分頁**（會計的「出勤與簽核」入口是 /admin/attendance-statements 而不是 /admin/approvals）；
+ * 某角色可見的分區（順序照側欄）：null＝全部（HR／平台管理員，人資區在會計區前面）。
+ * 有限縮（會計）時會計區排到人資區前面，每個分區的 href 改成該角色在該區**第一個可見分頁**
+ * （會計的人資區入口是 /admin/employees、管理區入口是 /admin/settings/ai-access）；
  * 一個分頁都不剩的分區不列。home 永遠在。
  */
 export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modules?: AdminModulesConfig | null): AdminSection[] {
   if (!roleNav) return [...ADMIN_SECTIONS];
   const allowed = new Set<AdminSectionKey>(["home", ...roleNav.sections]);
+  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "admin"];
   const out: AdminSection[] = [];
-  for (const section of ADMIN_SECTIONS) {
-    if (!allowed.has(section.key)) continue;
-    if (section.key === "home") {
+  for (const key of order) {
+    const section = ADMIN_SECTIONS.find((s) => s.key === key);
+    if (!section || !allowed.has(key)) continue;
+    if (key === "home") {
       out.push(section);
       continue;
     }
-    const first = tabsForSection(section.key, modules ?? null, { roleNav })[0];
+    const first = tabsForSection(key, modules ?? null, { roleNav })[0];
     if (!first) continue;
     out.push(first.href === section.href ? section : { ...section, href: first.href });
   }
@@ -1106,17 +1388,60 @@ export function activeNavKey(pathname: string): AdminNavItem["key"] {
   return route.prefix === GROUP_OVERVIEW_PATH ? "groupOverview" : section;
 }
 
+/** 側欄搜尋的一筆結果（葉頁直達）。 */
+export interface AdminNavSearchItem {
+  sectionLabel: string;
+  /** 所屬父項名稱（子分頁才有）；搜尋比對與副標都用它。 */
+  parentLabel?: string;
+  label: string;
+  href: string;
+}
+
+/**
+ * 側欄搜尋：只搜葉頁（葉分頁＋子分頁，父項不另外列——搜父項名稱會命中它的子分頁，
+ * 副標顯示「分區／父項」），同名同址去重（例如父項與第一個子分頁同名同址只出現一次）。
+ * 傳入的 tabs 應該已經是該角色可見的（tabsForSection 的結果，children 已守門）。
+ */
+export function searchAdminNav(
+  query: string,
+  sections: ReadonlyArray<{ label: string; tabs: readonly AdminTab[] }>,
+): AdminNavSearchItem[] {
+  const q = query.trim();
+  if (!q) return [];
+  const seen = new Set<string>();
+  const out: AdminNavSearchItem[] = [];
+  const push = (item: AdminNavSearchItem) => {
+    const dedupeKey = `${item.label}\n${item.href}`;
+    if (seen.has(dedupeKey)) return;
+    if (!item.label.includes(q) && !item.parentLabel?.includes(q) && !item.sectionLabel.includes(q)) return;
+    seen.add(dedupeKey);
+    out.push(item);
+  };
+  for (const section of sections) {
+    for (const tab of section.tabs) {
+      if (tab.children && tab.children.length > 0) {
+        for (const child of tab.children) {
+          push({ sectionLabel: section.label, parentLabel: tab.label, label: child.label, href: child.href });
+        }
+      } else {
+        push({ sectionLabel: section.label, label: tab.label, href: tab.href });
+      }
+    }
+  }
+  return out;
+}
+
 /* ---------------------------------------------------------- 路徑守門 --- */
 
 /**
- * 這個網址是不是「HR 限定頁」：解析到的分頁帶 `hrOnly`（detail／子路徑跟著父分頁走）。
+ * 這個網址是不是「HR 限定頁」：解析到的分頁／子分頁帶 `hrOnly`（detail／子路徑跟著走）。
  * 未知路徑、首頁 → false。用來決定直開被擋時要說「此頁僅限 HR／管理者」，而不是「此頁未開放給會計」
  * （後者暗示可以請 HR 在「進階功能」開放，但 HR 限定頁開不了）。
  */
 export function isHrOnlyAdminPath(pathname: string): boolean {
   const resolved = resolveAdminPath(normalizeAdminPath(pathname));
   if (resolved.route.exact || resolved.tab === null) return false;
-  return ADMIN_TABS[resolved.section].find((tab) => tab.key === resolved.tab)?.hrOnly === true;
+  return resolved.route.hrOnly === true;
 }
 
 /** 直開被擋時整頁顯示的標題與說明。HR 限定頁一律是「此頁僅限 HR／管理者」；其餘是「此頁未開放給{角色}」。 */
@@ -1148,20 +1473,17 @@ export function offLimitsCopy(opts: {
 }
 
 /**
- * 這個角色能不能開這個後台網址（2026-09-23 正式站驗收：會計直開 /admin/bonus-runs 只得到
- * 403 toast＋空殼頁、直開 /admin/payroll 整頁照常渲染）。AdminShell 對回 false 的路徑不渲染
- * children、改畫「此頁未開放給會計」；首頁的老闆看板卡片也用它決定要不要畫。
- *
- *   - `roleNav` 為 null（HR／平台管理員與其他非會計角色）→ 一律 true：隱藏模組「直接輸入
- *     網址可開」是既有行為，不擋 HR。
- *   - `/admin` 首頁永遠 true。
- *   - 其餘路徑先用 resolveAdminPath 對回所屬分區／分頁（detail 頁 /admin/projects/[id]、
- *     pattern 路由 /admin/projects/[id]/application 都跟著父分頁走），分區要在 roleNav.sections、
- *     分頁要在 tabsForSection(…, { roleNav }) 的可見清單（分區沒列 tabs＝該區全部分頁，
- *     module 開關照舊套用）。等於分頁 href、或以 `href + "/"` 開頭的子路徑都算該分頁。
+ * 這個角色能不能開這個後台網址。AdminShell 對回 false 的路徑不渲染 children、改畫
+ * 「此頁未開放給會計」；首頁的卡片也用它決定要不要畫。逐 child 守門：
+ *   - `roleNav` 為 null（HR／平台管理員）→ 一律 true（groupOverview／groupFinancials 旗標除外）：
+ *     隱藏模組「直接輸入網址可開」是既有行為，不擋 HR。
+ *   - `/admin` 首頁永遠 true；personal 頁（AI 連接）任何角色都 true。
+ *   - 其餘先解析所屬分區／分頁／子分頁（detail 與 pattern 路由跟著父分頁走；帶 query 的
+ *     子分頁如 ?view=worklog 依 query 判定，pathname 可帶 query 傳入），分區要在
+ *     roleNav.sections，該子分頁（或葉分頁）要在 tabsForSection 的可見清單裡。
+ *     同路徑多個子分頁（打卡／遲到／工作日誌）沒帶 query 時，任一可見就放行（同一頁）。
  *   - 找不到路由的未知路徑 → false。
- *
- * 這只是導覽層的守門（少掉 403 toast 與空殼頁），真正的防線仍在 API（requireFinance／requireHrAdmin）。
+ * 這只是導覽層的守門，真正的防線仍在 API（requireFinance／requireHrAdmin）。
  */
 export function isAdminPathAllowed(opts: {
   pathname: string;
@@ -1169,7 +1491,7 @@ export function isAdminPathAllowed(opts: {
   modules?: AdminModulesConfig | null;
   /** false＝看不到集團財務：集團財務頁一律不放行（HR 也一樣）；省略＝不判斷（相容舊呼叫端）。 */
   canSeeGroupFinancials?: boolean;
-  /** false＝看不到集團總覽：明細頁不放行（HR 也一樣）；省略＝不判斷。 */
+  /** false＝不是平台管理員：集團總覽明細頁不放行（HR 也一樣）；省略＝不判斷。 */
   canSeeGroupOverview?: boolean;
 }): boolean {
   const { roleNav } = opts;
@@ -1181,7 +1503,18 @@ export function isAdminPathAllowed(opts: {
   const resolved = resolveAdminPath(path);
   // 未知路徑會退回首頁路由（exact），但 path 不是 /admin → 不放行。
   if (resolved.route.exact || resolved.tab === null) return false;
-  if (ADMIN_TABS[resolved.section].find((tab) => tab.key === resolved.tab)?.personal === true) return true;
+  if (resolved.route.personal === true) return true;
   if (!roleNav.sections.includes(resolved.section)) return false;
-  return tabsForSection(resolved.section, opts.modules ?? null, { roleNav }).some((tab) => tab.key === resolved.tab);
+  const visibleTab = tabsForSection(resolved.section, opts.modules ?? null, { roleNav }).find((tab) => tab.key === resolved.tab);
+  if (!visibleTab) return false;
+  if (!visibleTab.children || visibleTab.children.length === 0) return true;
+  const query = opts.pathname.includes("?") ? opts.pathname.slice(opts.pathname.indexOf("?") + 1) : "";
+  const querySub = query ? queryNavFor(resolved.section, path, query)?.sub : null;
+  if (querySub) return visibleTab.children.some((child) => child.key === querySub.key);
+  // 同路徑的子分頁（打卡紀錄三檢視）：沒帶 query 分不出是哪個檢視，任一可見就放行。
+  const samePathSubs = (ADMIN_TABS[resolved.section].find((tab) => tab.key === resolved.tab)?.children ?? [])
+    .filter((child) => normalizeAdminPath(child.href) === resolved.route.prefix)
+    .map((child) => child.key);
+  if (samePathSubs.length > 1) return visibleTab.children.some((child) => samePathSubs.includes(child.key));
+  return visibleTab.children.some((child) => child.key === resolved.sub);
 }

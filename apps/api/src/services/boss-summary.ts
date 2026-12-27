@@ -20,7 +20,7 @@ import { lateReportLockedReason, loadLateReportLocks, type LateReportRow } from 
  * ── 角色裁切（bossSummaryScope）────────────────────────────────────────
  *   • hr_admin／platform_admin：全部（本月放款支出除外，見下）。
  *   • accountant：比照後台導覽（@hr/rules accountantNavScope，與 web 同一份：tenants.features.roles.accountant 覆蓋，
- *     沒設＝ACCOUNTANT_DEFAULT_SCOPE）——放款待簽核看「財務 → 放款」分頁、出勤異常／合規警示看「出勤與簽核 → 出勤統計表」分頁。
+ *     沒設＝ACCOUNTANT_DEFAULT_SCOPE）——放款待簽核看「財務 → 放款」分頁、出勤異常／合規警示看「人資 → 出勤統計表」分頁。
  *     未收款看「財務 → 請款與未收款」分頁、專案示警看「財務 → 報表」分頁（示警是它的子分頁）、本月放款支出跟放款分頁走。
  *     假單待簽（HR 全租戶口徑）、加班超額另計（薪資級，API 本身 requireHrAdmin）、人事（/dashboard/headcount
  *     requireHrAdmin）一律不給。
@@ -123,7 +123,7 @@ export function bossSummaryScope(role: string | null | undefined, features: unkn
     return {
       leaveApprovals: false,
       disbursementApprovals: disbursementsTab,
-      attendance: accountantTabAllowed(features, "attendanceApprovals", "statements"),
+      attendance: accountantTabAllowed(features, "hr", "statements"),
       overtime: false,
       people: false,
       // 未收款在「請款與放款」頁（2026-10-27 合併），可見性跟著該分頁走。

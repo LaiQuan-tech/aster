@@ -47,7 +47,7 @@ describe("法規更新頁的顯示規則", () => {
   });
 
   it("分頁只給 HR／平台管理員；通知點下去到這一頁", () => {
-    expect(resolveAdminPath("/admin/settings/law-watch")).toMatchObject({ section: "settings", tab: "lawWatch", title: "法規更新" });
+    expect(resolveAdminPath("/admin/settings/law-watch")).toMatchObject({ section: "hr", tab: "law", sub: "lawWatch", title: "法規更新" });
     expect(isAdminPathAllowed({ pathname: "/admin/settings/law-watch", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/settings/law-watch", roleNav: null })).toBe(true);
     for (const type of ["law_watch_change", "law_watch_failed", "law_watch_annual"]) {

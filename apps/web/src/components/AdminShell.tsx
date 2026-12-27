@@ -3,12 +3,14 @@
 /**
  * 後台共用頁框（由 app/admin/layout.tsx 掛，包住所有 /admin 底下的頁面）。
  *
- * - 桌機（md+）：左側固定側欄列該角色可見的分區（lib/admin-nav.ts 的 navItemsFor，HR 是全部 7 個，平台管理員再加「集團總覽」），
- *   每個分區可折疊展開子選項（＝原內容區頂部的分頁，2026-12-27 業主指定移入左選單）；目前所在分區自動展開、
- *   目前分頁高亮，有 children 的分頁在展開時再列一層子分頁。折疊狀態存 localStorage。
- *   內容區頂部不再畫分頁列（與左選單重複）；手機版保留頂部橫捲分頁列（抽屜只有分區，靠分頁列切換）。
- * - 手機（<md）：頂列「漢堡／頁標題／員工端」＋橫捲 tab 列（＋子分頁列）；漢堡開 BottomSheet
- *   抽屜列同一份清單，pathname 一變就自動關。
+ * - 桌機（md+）：左側固定側欄列該角色可見的角色分區（首頁／審核中心／人資／會計／專案／管理，
+ *   lib/admin-nav.ts 的 navItemsFor；平台管理員在首頁後面多一項「集團總覽」，會計的側欄會計區
+ *   排在人資區前面），每個分區可折疊展開父項分頁（有 children 的 tab 只列父項一列，
+ *   2026-12-27 選單合併）；目前所在分區自動展開、目前父項高亮。子分頁在內容區頂部頁籤列
+ *   切換（桌機＋手機都有）。折疊狀態存 localStorage。左下角公司切換（CompanySwitcher）
+ *   是檢視篩選，套用的頁面標公司徽章、等公司名冊驗證完才畫。
+ * - 手機（<md）：頂列「漢堡／頁標題／員工端」＋橫捲父項分頁列＋子分頁頁籤列；漢堡開 BottomSheet
+ *   抽屜列與側欄同一份清單（公司切換也在抽屜裡），pathname 一變就自動關。
  * - 頁首（h1／desc／返回鍵）由這裡依路由表畫，頁面本身不再放 PageHeader；detail 頁
  *   （/admin/projects/[id] 等）的 h1 用 detail.title，動態標題由頁面的 DetailHeading 補。
  *   首頁（title ""）不畫頁首。
@@ -16,7 +18,7 @@
  *   塞回列上並標「未啟用」。
  * - 角色範圍（W4，2026-09-23）：會計（employees.role='accountant'）的側欄只列開放的分區、
  *   分頁列只列開放的分頁（lib/admin-nav.ts 的 roleNavOf／sectionsForRole／tabsForSection；
- *   範圍可在「設定 → 進階功能 → 會計可用範圍」調整）。直開未開放的網址（2026-09-23 驗收修正）：
+ *   範圍可在「管理 → 站台設定 → 進階功能 → 會計可用範圍」調整）。直開未開放的網址（2026-09-23 驗收修正）：
  *   isAdminPathAllowed 回 false 就不渲染 children，改畫整頁「此頁未開放給會計」（HR 限定頁，例如獎金分潤，
  *   改說「此頁僅限 HR／管理者」，見 offLimitsCopy）＋回首頁——以前照常
  *   渲染該頁，結果是 403 toast＋空殼頁（bonus-runs）或整頁正常（payroll）。HR／平台管理員不受影響
@@ -24,10 +26,11 @@
  *   導覽層守門，別把它當安全邊界。
  * - 共用資料（appName／features／待簽筆數）走 useEssState()（模組層快取，換頁不重打）；
  *   ToastProvider 在最外層，頁面用 useToast()。
- * - 「出勤與簽核」的待簽筆數：側欄與「簽核」分頁都有。側欄那個只在點進去就是簽核頁時才畫（看不到簽核的角色不顯示）。
- * - 「出勤與簽核」的「打卡紀錄」分頁徽章「尚未決定 N」（2026-11-09 遲到說明併入打卡紀錄）：只在這個分區、且
- *   GET /late-reports?period=本月&decision=undecided 回 canDecide（老闆）時顯示；N＝本月還能決定的筆數
- *   （排除自己的、已鎖定的，規則同 lib/ess-badges.ts）。決定後 late-bits 廣播 LATE_REPORTS_CHANGED_EVENT → 重抓。
+ * - 審核中心徽章（分區列＋父項分頁）＝待我處理總數：表單待簽（ess-state pendingApprovals）＋
+ *   放款輪到我（GET /disbursements/pending-approvals 計 mine）＋遲到未決定（GET /late-reports
+ *   ?decision=undecided，canDecide 才計、排除自己與已鎖定）。後兩支 allSettled 平行抓、失敗該項 0，
+ *   模組層快取 30 秒（換頁不重打；遲到決定廣播 LATE_REPORTS_CHANGED_EVENT 時清快取重抓）。
+ *   原打卡紀錄「尚未決定」徽章已移除，避免與審核中心重複計數。
  * - 保留 `admin-shell` class：globals.css 的手機表格 min-width 與列印隱藏 aside/header 都靠它。
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -45,7 +48,8 @@ import {
   isModuleEnabled,
   navItemsFor,
   offLimitsCopy,
-  queryTabFor,
+  queryNavFor,
+  searchAdminNav,
   resolveAdminPath,
   roleNavOf,
   subTabsFor,
@@ -60,8 +64,9 @@ import {
 import { BottomSheet, Button, Icon, Pill, ToastProvider } from "@/components/ess-ui";
 import { essLogout } from "@/components/EssShell";
 import { getLateReports } from "@/lib/late-reports-api";
+import { getPendingDisbursementApprovals } from "@/lib/disbursements-api";
 import { countPendingLateReports } from "@/lib/ess-badges";
-import { LATE_REPORTS_CHANGED_EVENT, periodOf } from "@/lib/late-reason";
+import { LATE_REPORTS_CHANGED_EVENT } from "@/lib/late-reason";
 import { CompanyScopeBadge, CompanySwitcher } from "@/components/CompanySwitcher";
 import { isCompanyScopedPath, startCompanyScope, useCompanyScope, waitsForCompanyScope } from "@/lib/company-scope";
 
@@ -72,7 +77,7 @@ const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
 /* ------------------------------------------------------------- icons --- */
 
-/** 側欄各項的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
+/** 側欄各項（6 個角色分區＋集團總覽）的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
 export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
   home: (
     <>
@@ -96,14 +101,13 @@ export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
       <path d="M3 12h18" />
     </>
   ),
-  attendanceApprovals: (
+  review: (
     <>
-      <rect x="5" y="4" width="14" height="17" rx="2" />
-      <path d="M9 4V3h6v1" />
-      <path d="M9 13l2 2 4-4" />
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 12.5l2.5 2.5 4.5-5" />
     </>
   ),
-  peoplePayroll: (
+  hr: (
     <>
       <circle cx="9" cy="8" r="3.5" />
       <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
@@ -111,25 +115,19 @@ export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
       <path d="M21.5 20a6.5 6.5 0 0 0-4.5-6.2" />
     </>
   ),
-  announce: (
+  projects: (
     <>
-      <path d="M3 10v4a1 1 0 0 0 1 1h3l6 4V5L7 9H4a1 1 0 0 0-1 1z" />
-      <path d="M17 9a4 4 0 0 1 0 6" />
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <path d="M3 13h18" />
     </>
   ),
-  settings: (
+  admin: (
     <>
       <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2" />
       <circle cx="16" cy="6" r="2" />
       <circle cx="8" cy="12" r="2" />
       <circle cx="16" cy="18" r="2" />
-    </>
-  ),
-  system: (
-    <>
-      <ellipse cx="12" cy="5" rx="8" ry="3" />
-      <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
-      <path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
     </>
   ),
 };
@@ -197,9 +195,6 @@ function Badge({ count, label, className = "" }: { count: number; label: string;
   );
 }
 
-/** 「出勤與簽核」分區的 href 是這頁＝這個角色看得到簽核（sectionsForRole 會把 href 換成第一個可見分頁）。 */
-const APPROVALS_HREF = "/admin/approvals";
-
 /** iOS tinted 按鈕：品牌色字＋12% 品牌色底（原本是品牌色外框；名稱沿用）。 */
 const BRAND_OUTLINE: CSSProperties = {
   borderColor: "transparent",
@@ -220,27 +215,93 @@ const SIDEBAR_ACTIVE: CSSProperties = {
  * `restricted`＝登入者是受限角色（會計，roleNav 不為 null）：HR 限定（hrOnly）的分頁同樣只會因為直開網址
  * 才出現在列上，標「僅限 HR／管理者」（不是「未開放給會計」——那暗示請 HR 勾選就能開）。
  */
-/** 本月老闆還能決定的遲到說明筆數（只在 enabled＝分頁列有「打卡紀錄」時抓；不是老闆或失敗＝0）。 */
-function useMonthLateUndecided(enabled: boolean): number {
-  const [count, setCount] = useState(0);
+/**
+ * 審核中心徽章的另外兩項（放款輪到我＋遲到未決定）：allSettled 平行抓、失敗該項 0。
+ * 模組層快取 30 秒＋in-flight 去重，換頁不重打；key 帶登入者 id，換帳號不串數字。
+ * 遲到決定後 late-bits 廣播 LATE_REPORTS_CHANGED_EVENT → 清快取重抓。
+ */
+const REVIEW_BADGE_TTL_MS = 30_000;
+let reviewBadgeCache: { meId: string; at: number; extra: number } | null = null;
+let reviewBadgeInflight: Promise<number> | null = null;
+
+function fetchReviewBadgeExtra(meId: string): Promise<number> {
+  if (reviewBadgeCache && reviewBadgeCache.meId === meId && Date.now() - reviewBadgeCache.at < REVIEW_BADGE_TTL_MS) {
+    return Promise.resolve(reviewBadgeCache.extra);
+  }
+  if (!reviewBadgeInflight) {
+    reviewBadgeInflight = Promise.allSettled([
+      getPendingDisbursementApprovals(),
+      getLateReports({ decision: "undecided" }),
+    ]).then(([disbursements, late]) => {
+      const mine =
+        disbursements.status === "fulfilled"
+          ? disbursements.value.disbursements.filter((d) => d.mine).length
+          : 0;
+      const undecided =
+        late.status === "fulfilled" ? countPendingLateReports(late.value, meId) : 0;
+      const extra = mine + undecided;
+      reviewBadgeCache = { meId, at: Date.now(), extra };
+      reviewBadgeInflight = null;
+      return extra;
+    });
+  }
+  return reviewBadgeInflight;
+}
+
+function useReviewBadgeExtra(enabled: boolean, meId: string, pathname: string): number {
+  const [extra, setExtra] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     const load = () => {
-      getLateReports({ period: periodOf(), decision: "undecided" })
-        .then((res) => {
-          if (!cancelled) setCount(countPendingLateReports({ ...res, lateReports: res.lateReports.filter((r) => !r.own) }, null));
-        })
-        .catch(() => !cancelled && setCount(0));
+      void fetchReviewBadgeExtra(meId).then((value) => {
+        if (!cancelled) setExtra(value);
+      });
     };
     load();
-    window.addEventListener(LATE_REPORTS_CHANGED_EVENT, load);
+    const onLateChanged = () => {
+      reviewBadgeCache = null;
+      load();
+    };
+    window.addEventListener(LATE_REPORTS_CHANGED_EVENT, onLateChanged);
     return () => {
       cancelled = true;
-      window.removeEventListener(LATE_REPORTS_CHANGED_EVENT, load);
+      window.removeEventListener(LATE_REPORTS_CHANGED_EVENT, onLateChanged);
     };
-  }, [enabled]);
-  return enabled ? count : 0;
+    // pathname 變了才有機會重查快取是否過期；快取沒過期 fetchReviewBadgeExtra 直接回快取、不打 API。
+  }, [enabled, meId, pathname]);
+  return enabled ? extra : 0;
+}
+
+/**
+ * 父項分頁的狀態標籤（未啟用／僅限 HR／未開放給會計）：看父項本身，也看目前所在的子分頁
+ * （直開未開放的子分頁時父項要標出來）；父項平常可見（有可見子分頁）時不標未開放。
+ */
+function tabStatusPill(
+  tab: AdminTab,
+  opts: {
+    modules: AdminModulesConfig;
+    allowedTabKeys: ReadonlySet<string> | null;
+    restricted: boolean;
+    activeSub: AdminSubTab | null;
+  },
+): ReactNode {
+  const sub = opts.activeSub;
+  const disabled =
+    !isModuleEnabled(opts.modules, tab.module) ||
+    (sub !== null && !isModuleEnabled(opts.modules, sub.module ?? tab.module));
+  if (disabled) return <Pill tone="gray" className="ml-1.5">未啟用</Pill>;
+  const hrOnly = opts.restricted && (tab.hrOnly === true || sub?.hrOnly === true);
+  if (hrOnly) return <Pill tone="gray" className="ml-1.5">僅限 HR／管理者</Pill>;
+  const allowed = opts.allowedTabKeys;
+  const offLimits =
+    !!allowed &&
+    tab.personal !== true &&
+    sub?.personal !== true &&
+    !allowed.has(tab.key) &&
+    !(tab.children ?? []).some((child) => allowed.has(child.key));
+  if (offLimits) return <Pill tone="gray" className="ml-1.5">未開放給會計</Pill>;
+  return null;
 }
 
 /** 分頁列放不下時：目前分頁捲進畫面，還有內容的那一側淡出，讓人知道可以左右滑。 */
@@ -283,6 +344,7 @@ function useTabScroll(activeKey: string | null, tabCount: number) {
 function TabBar({
   tabs,
   activeKey,
+  activeSub,
   modules,
   allowedTabKeys,
   restricted,
@@ -290,10 +352,12 @@ function TabBar({
 }: {
   tabs: AdminTab[];
   activeKey: string | null;
+  /** 目前所在子分頁（狀態標籤用）；只有 active 的父項會看它。 */
+  activeSub: AdminSubTab | null;
   modules: AdminModulesConfig;
   allowedTabKeys: ReadonlySet<string> | null;
   restricted: boolean;
-  /** 分頁 key → 徽章（例：punches →「尚未決定 3」）。 */
+  /** 分頁 key → 徽章（例：review → 待處理總數）。 */
   badges?: Readonly<Record<string, ReactNode>>;
 }) {
   const { ref, style } = useTabScroll(activeKey, tabs.length);
@@ -306,9 +370,6 @@ function TabBar({
     >
       {tabs.map((tab) => {
         const active = tab.key === activeKey;
-        const disabled = !isModuleEnabled(modules, tab.module);
-        const hrOnly = !disabled && restricted && tab.hrOnly === true;
-        const offLimits = !disabled && !hrOnly && !!allowedTabKeys && !allowedTabKeys.has(tab.key);
         return (
           <Link
             key={tab.key}
@@ -320,21 +381,7 @@ function TabBar({
           >
             {tab.label}
             {badges?.[tab.key]}
-            {disabled && (
-              <Pill tone="gray" className="ml-1.5">
-                未啟用
-              </Pill>
-            )}
-            {hrOnly && (
-              <Pill tone="gray" className="ml-1.5">
-                僅限 HR／管理者
-              </Pill>
-            )}
-            {offLimits && (
-              <Pill tone="gray" className="ml-1.5">
-                未開放給會計
-              </Pill>
-            )}
+            {tabStatusPill(tab, { modules, allowedTabKeys, restricted, activeSub: active ? activeSub : null })}
           </Link>
         );
       })}
@@ -342,17 +389,41 @@ function TabBar({
   );
 }
 
-function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: string | null }) {
+/** 子分頁頁籤列（桌機在頁首下方、手機在頂列下方）：只列該角色可見的子分頁，直開未開放的那個會標出來。 */
+function SubTabBar({
+  subTabs,
+  activeKey,
+  parentTab,
+  modules,
+  allowedTabKeys,
+  restricted,
+}: {
+  subTabs: AdminSubTab[];
+  activeKey: string | null;
+  parentTab: AdminTab | null;
+  modules: AdminModulesConfig;
+  allowedTabKeys: ReadonlySet<string> | null;
+  restricted: boolean;
+}) {
   return (
     <nav aria-label="子分頁" className="mt-3 flex flex-wrap gap-2">
       {subTabs.map((sub) => {
         const active = sub.key === activeKey;
+        const disabled = !isModuleEnabled(modules, sub.module ?? parentTab?.module);
+        const hrOnly = !disabled && restricted && (sub.hrOnly ?? parentTab?.hrOnly) === true;
+        const offLimits =
+          !disabled &&
+          !hrOnly &&
+          !!allowedTabKeys &&
+          (sub.personal ?? parentTab?.personal) !== true &&
+          !(parentTab && allowedTabKeys.has(parentTab.key)) &&
+          !allowedTabKeys.has(sub.key);
         return (
           <Link
             key={sub.key}
             href={sub.href}
             aria-current={active ? "page" : undefined}
-            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs transition-colors ${
+            className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 text-xs transition-colors ${
               active
                 ? "font-semibold"
                 : "bg-white font-medium text-gray-600 shadow-[0_0_0_1px_rgba(0,0,0,0.06)] hover:bg-gray-100 hover:text-gray-900"
@@ -360,6 +431,9 @@ function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: 
             style={active ? SIDEBAR_ACTIVE : undefined}
           >
             {sub.label}
+            {disabled && <Pill tone="gray" className="ml-1.5">未啟用</Pill>}
+            {hrOnly && <Pill tone="gray" className="ml-1.5">僅限 HR／管理者</Pill>}
+            {offLimits && <Pill tone="gray" className="ml-1.5">未開放給會計</Pill>}
           </Link>
         );
       })}
@@ -396,13 +470,19 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const resolved = resolveAdminPath(pathname);
-  // 帶 query 的分頁（工作日誌 /admin/punch-records?view=worklog，2026-12-07）：分頁列亮它、頁首用它的標題與說明。
+  // 帶 query 的子分頁（遲到 ?view=late、工作日誌 ?view=worklog）：子分頁列亮它、頁首用它的標題與說明。
   // AdminShell 只在 AdminGate 拿到 /me 之後才渲染（不會在預渲染時呼叫），不需另包 Suspense。
   const searchParams = useSearchParams();
-  const queryTab = queryTabFor(resolved.section, pathname, searchParams?.toString() ?? "");
-  const activeTabKey = queryTab?.key ?? resolved.tab;
-  const pageTitle = queryTab ? (queryTab.title ?? queryTab.label) : resolved.title;
-  const pageDesc = queryTab ? queryTab.desc : resolved.desc;
+  const queryNav = queryNavFor(resolved.section, pathname, searchParams?.toString() ?? "");
+  const activeTabKey = queryNav?.tab.key ?? resolved.tab;
+  const activeSubKey = queryNav?.sub?.key ?? resolved.sub;
+  const activeSub: AdminSubTab | null =
+    queryNav?.sub ??
+    (activeTabKey
+      ? (ADMIN_TABS[resolved.section].find((t) => t.key === activeTabKey)?.children?.find((c) => c.key === activeSubKey) ?? null)
+      : null);
+  const pageTitle = queryNav?.sub ? (queryNav.sub.title ?? queryNav.sub.label) : resolved.title;
+  const pageDesc = queryNav?.sub ? queryNav.sub.desc : resolved.desc;
   const modules = adminModulesOf(state.features);
   // W4：角色範圍。roleNav 為 null＝不限縮（HR／平台管理員與其他角色）。
   const roleNav = roleNavOf(me.role, state.features);
@@ -410,22 +490,34 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const navItems: AdminNavItem[] = navItemsFor(roleNav, modules, canSeeGroupOverview);
   const activeNav = activeNavKey(pathname);
   // 集團財務頁（獎金分潤）只給老闆／platform_admin／授權 HR（/me.canSeeGroupFinancials，2026-10-26）。
-  // 集團總覽 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview）：側欄不列、直開也擋。
+  // 集團總覽 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview）：側欄第二項，非平台管理員不列、直開也擋。
   const canSeeGroupFinancials = canSeeGroupFinancialsOf(me);
-  const tabs = tabsForSection(resolved.section, modules, { includeTab: activeTabKey, roleNav, canSeeGroupFinancials, canSeeGroupOverview });
+  const tabs = tabsForSection(resolved.section, modules, {
+    includeTab: activeTabKey,
+    includeSub: activeSubKey,
+    roleNav,
+    canSeeGroupFinancials,
+    canSeeGroupOverview,
+  });
   const allowedTabKeys = roleNav?.tabs[resolved.section]
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
     : null;
-  const subTabs = subTabsFor(resolved.section, resolved.tab);
-  const lateUndecided = useMonthLateUndecided(tabs.some((tab) => tab.key === "punches"));
+  const activeTab = tabs.find((tab) => tab.key === activeTabKey) ?? null;
+  const subTabs = subTabsFor(resolved.section, activeTabKey, modules, {
+    includeSub: activeSubKey,
+    roleNav,
+    canSeeGroupFinancials,
+    canSeeGroupOverview,
+  });
+  // 審核中心徽章＝待我處理總數（表單待簽＋放款輪到我＋遲到未決定）；看不到審核中心就不抓。
+  const reviewVisible = navItems.some((section) => section.key === "review");
+  const reviewBadgeExtra = useReviewBadgeExtra(reviewVisible, me.id, pathname);
+  const reviewBadgeCount = state.pendingApprovals + reviewBadgeExtra;
   const tabBadges: Record<string, ReactNode> = {
-    approvals: <Badge count={state.pendingApprovals} label="張待簽核" className="ml-1.5" />,
-    ...(lateUndecided > 0 && {
-      punches: <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">尚未決定 {lateUndecided}</span>,
-    }),
+    review: <Badge count={reviewBadgeCount} label="件待處理" className="ml-1.5" />,
   };
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
-  const pathAllowed = isAdminPathAllowed({ pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview });
+  const pathAllowed = isAdminPathAllowed({ pathname: searchParams?.toString() ? `${pathname}?${searchParams.toString()}` : pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview });
   const roleLabel = me.role === "accountant" ? "會計" : "此角色";
   // 直開被擋的整頁說明：HR 限定頁（獎金分潤）說「此頁僅限 HR／管理者」，其餘說「此頁未開放給{角色}」。
   const offLimits = offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });
@@ -450,18 +542,20 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   useEffect(() => {
     setOpenSections((prev) => (prev.has(resolved.section) ? prev : new Set([...prev, resolved.section])));
   }, [resolved.section]);
-  // 兩步到達輔助：側欄搜尋框跨分區篩子選項（打字＋點結果＝兩步），不用先想它在哪個大選項底下。
+  // 兩步到達輔助：側欄搜尋框跨分區搜葉頁（子分頁直達、同名同址去重），不用先想它在哪個大選項底下。
   const [navQuery, setNavQuery] = useState("");
   const navMatches = navQuery.trim()
-    ? navItems.flatMap((section) =>
-        section.key === "home" || section.key === "groupOverview"
-          ? [{ sectionLabel: "", label: section.label, href: section.href }].filter((item) => item.label.includes(navQuery.trim()))
-          : tabsForSection(section.key, modules, { roleNav, canSeeGroupFinancials, canSeeGroupOverview })
-              .flatMap((tab) => [
-                { sectionLabel: section.label, label: tab.label, href: tab.href },
-                ...(tab.children ?? []).map((sub) => ({ sectionLabel: `${section.label}／${tab.label}`, label: sub.label, href: sub.href })),
-              ])
-              .filter((item) => item.label.includes(navQuery.trim()) || item.sectionLabel.includes(navQuery.trim())),
+    ? searchAdminNav(
+        navQuery,
+        navItems.map((section) =>
+          section.key === "home" || section.key === "groupOverview"
+            ? // 首頁與集團總覽沒有分頁列：搜尋結果直接列它們自己（集團總覽只有平台管理員的清單裡有）。
+              { label: "", tabs: [{ key: section.key, label: section.label, href: section.href }] }
+            : {
+                label: section.label,
+                tabs: tabsForSection(section.key, modules, { roleNav, canSeeGroupFinancials, canSeeGroupOverview }),
+              },
+        ),
       )
     : null;
   const toggleSection = (key: string) => {
@@ -497,7 +591,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <ToastProvider>
       <div className="admin-shell min-h-dvh md:flex" style={brandStyle}>
-        {/* 桌機側欄 */}
+        {/* 桌機側欄：角色分區＋集團總覽，父項一列 */}
         <aside className="ios-glass hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-black/[0.06]">
           <div className="px-5 pb-3 pt-5">
             <Link href="/admin" className="block truncate text-[17px] font-semibold leading-snug tracking-tight" style={{ color: "var(--brand)" }}>
@@ -524,7 +618,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     <li key={item.href + item.label}>
                       <Link href={item.href} onClick={() => setNavQuery("")} className="block rounded-[8px] px-3 py-2 transition-colors hover:bg-gray-100">
                         <span className="block truncate text-sm font-medium text-gray-800">{item.label}</span>
-                        <span className="block truncate text-xs text-gray-400">{item.sectionLabel}</span>
+                        <span className="block truncate text-xs text-gray-400">{item.parentLabel ? `${item.sectionLabel}／${item.parentLabel}` : item.sectionLabel}</span>
                       </Link>
                     </li>
                   ))}
@@ -534,11 +628,14 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               const active = section.key === activeNav;
               const sectionTabs = section.key === "home" || section.key === "groupOverview" ? [] : tabsForSection(section.key, modules, {
                 includeTab: active ? activeTabKey : null,
+                includeSub: active ? activeSubKey : null,
                 roleNav,
                 canSeeGroupFinancials,
                 canSeeGroupOverview,
               });
-              const open = openSections.has(section.key) && sectionTabs.length > 0;
+              // 審核中心只有一個父項、跟分區同名：分區列本身就是入口，不再展開一列重複的。
+              const expandable = sectionTabs.length > 0 && !(sectionTabs.length === 1 && sectionTabs[0].label === section.label);
+              const open = openSections.has(section.key) && expandable;
               const sectionAllowed = section.key !== "groupOverview" && roleNav?.tabs[section.key] ? new Set<string>(roleNav.tabs[section.key] as string[]) : null;
               return (
                 <div key={section.key}>
@@ -551,16 +648,16 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     <Link
                       href={section.href}
                       aria-current={active && !activeTabKey ? "page" : undefined}
-                      onClick={() => { if (sectionTabs.length > 0 && !openSections.has(section.key)) toggleSection(section.key); }}
+                      onClick={() => { if (expandable && !openSections.has(section.key)) toggleSection(section.key); }}
                       className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
                     >
                       <SectionIcon name={section.icon} className="h-5 w-5 shrink-0" />
                       <span className="truncate">{section.label}</span>
-                      {section.href === APPROVALS_HREF && (
-                        <Badge count={state.pendingApprovals} label="張待簽核" className="ml-auto" />
+                      {section.key === "review" && (
+                        <Badge count={reviewBadgeCount} label="件待處理" className="ml-auto" />
                       )}
                     </Link>
-                    {sectionTabs.length > 0 && (
+                    {expandable && (
                       <button
                         type="button"
                         onClick={() => toggleSection(section.key)}
@@ -576,14 +673,11 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     <ul className="mb-1 ml-[1.65rem] space-y-0.5 border-l border-black/[0.07] pl-2 pt-0.5" aria-label={`${section.label}子選項`}>
                       {sectionTabs.map((tab) => {
                         const tabActive = active && tab.key === activeTabKey;
-                        const disabled = !isModuleEnabled(modules, tab.module);
-                        const hrOnly = !disabled && roleNav !== null && tab.hrOnly === true;
-                        const offLimits = !disabled && !hrOnly && !!sectionAllowed && !sectionAllowed.has(tab.key);
                         return (
                           <li key={tab.key}>
                             <Link
                               href={tab.href}
-                              aria-current={tabActive && !resolved.sub ? "page" : undefined}
+                              aria-current={tabActive ? "page" : undefined}
                               className={`flex min-h-9 items-center rounded-[8px] px-2.5 py-1.5 text-sm transition-colors ${
                                 tabActive ? "font-semibold" : "font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900"
                               }`}
@@ -591,32 +685,13 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                             >
                               <span className="truncate">{tab.label}</span>
                               {tabBadges[tab.key]}
-                              {disabled && <Pill tone="gray" className="ml-1.5">未啟用</Pill>}
-                              {hrOnly && <Pill tone="gray" className="ml-1.5">僅限 HR／管理者</Pill>}
-                              {offLimits && <Pill tone="gray" className="ml-1.5">未開放給會計</Pill>}
+                              {tabStatusPill(tab, {
+                                modules,
+                                allowedTabKeys: sectionAllowed,
+                                restricted: roleNav !== null,
+                                activeSub: tabActive ? activeSub : null,
+                              })}
                             </Link>
-                            {/* 兩下原則：子分頁直接攤平列出，展開大選項後點子分頁即直達，不需先點分頁再點子分頁。 */}
-                            {(tab.children?.length ?? 0) > 0 && (
-                              <ul className="ml-3 space-y-0.5 border-l border-black/[0.07] pl-2 pt-0.5" aria-label={`${tab.label}子分頁`}>
-                                {tab.children!.map((sub) => {
-                                  const subActive = sub.key === resolved.sub;
-                                  return (
-                                    <li key={sub.key}>
-                                      <Link
-                                        href={sub.href}
-                                        aria-current={subActive ? "page" : undefined}
-                                        className={`flex min-h-8 items-center rounded-[8px] px-2.5 py-1 text-[13px] transition-colors ${
-                                          subActive ? "font-semibold" : "font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-900"
-                                        }`}
-                                        style={subActive ? SIDEBAR_ACTIVE : undefined}
-                                      >
-                                        <span className="truncate">{sub.label}</span>
-                                      </Link>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            )}
                           </li>
                         );
                       })}
@@ -652,7 +727,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
         </aside>
 
         <div className="min-w-0 flex-1">
-          {/* 手機頂列：漢堡／標題／員工端 ＋ 分頁列 ＋ 子分頁列 */}
+          {/* 手機頂列：漢堡／標題／員工端 ＋ 父項分頁列 ＋ 子分頁頁籤列 */}
           <header className="ios-glass no-print sticky top-0 z-40 border-b border-black/[0.06] md:hidden">
             <div className="flex h-12 items-center gap-2 px-2">
               <button
@@ -679,12 +754,12 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
             </div>
             {tabs.length >= 2 && (
               <div className="px-3 pb-2">
-                <TabBar tabs={tabs} activeKey={activeTabKey} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
+                <TabBar tabs={tabs} activeKey={activeTabKey} activeSub={activeSub} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
               </div>
             )}
             {subTabs.length > 0 && (
               <div className="px-3 pb-2">
-                <SubTabBar subTabs={subTabs} activeKey={resolved.sub} />
+                <SubTabBar subTabs={subTabs} activeKey={activeSubKey} parentTab={activeTab} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} />
               </div>
             )}
           </header>
@@ -719,7 +794,10 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                       {showCompany && <CompanyScopeBadge className="!text-sm" />}
                     </div>
                     {pageDesc && <p className="mt-1 text-[15px] text-gray-500">{pageDesc}</p>}
-                    {/* 分頁／子分頁已移入左選單子選項（2026-12-27），桌機頁首不再重複畫分頁列；手機版保留頂部分頁列。 */}
+                    {/* 父項在左選單一列；子分頁頁籤列在頁首下方（桌機＋手機都有，2026-12-27 選單合併）。 */}
+                    {subTabs.length > 0 && (
+                      <SubTabBar subTabs={subTabs} activeKey={activeSubKey} parentTab={activeTab} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} />
+                    )}
                   </header>
                 )}
                 {resolved.parentPath && backLabel !== null && (
@@ -733,7 +811,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
           </div>
         </div>
 
-        {/* 手機抽屜：與側欄同一份清單＋使用者卡＋員工端＋登出 */}
+        {/* 手機抽屜：與側欄同一份清單（角色分區＋集團總覽）＋公司切換＋使用者卡＋員工端＋登出 */}
         <BottomSheet open={drawerOpen} onClose={closeDrawer} title="功能選單">
           <nav aria-label="後台分區">
             <ul className="ios-card divide-y divide-black/[0.08] overflow-hidden rounded-2xl bg-white">
@@ -752,8 +830,8 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                       <span className="min-w-0 flex-1">
                         <span className={`flex items-center text-base font-medium ${active ? "" : "text-gray-800"}`}>
                           {section.label}
-                          {section.href === APPROVALS_HREF && (
-                            <Badge count={state.pendingApprovals} label="張待簽核" className="ml-1.5" />
+                          {section.key === "review" && (
+                            <Badge count={reviewBadgeCount} label="件待處理" className="ml-1.5" />
                           )}
                         </span>
                         <span className="block truncate text-[13px] text-gray-500">{section.desc}</span>
