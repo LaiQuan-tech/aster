@@ -2,7 +2,6 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import {
   bonusSupplementaryPremium,
-  otherIncomeSupplementaryPremium,
   salaryWithholdingFixedRate,
   nhiEmployeePremium,
 } from "@hr/rules"
@@ -24,6 +23,15 @@ import {
   resolveNhiDependents,
 } from "../services/nhi-dependents-count.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { assertPeriodOpen } from "../services/period-lock.js"
+import {
+  NEI_STATUTORY_WARNING,
+  neiCols,
+  neiHasOverride,
+  resolveNeiAmounts,
+  toNeiView,
+  type NeiRow,
+} from "../services/non-employee-income.js"
 import { todayKey } from "../lib/tz.js"
 
 export const payrollTaxRouter = Router()
@@ -714,7 +722,13 @@ payrollTaxRouter.post(
   },
 )
 
-/* ---- 非員工所得 non-employee-income (建立時自動算補充保費) ---- */
+/* ---- 非員工所得 non-employee-income ----
+ * 扣繳稅額、補充保費由系統算，人資可以改（services/non-employee-income.ts；sql/0213）：
+ *   GET   /non-employee-income        每列同時帶最終數字與系統數字（calculated_*）、扣繳率、手改原因
+ *   POST  /non-employee-income        taxWithheld／supplementaryPremium 省略＝用系統算的；填了且不同＝手改（要附 overrideReason）
+ *   PATCH /non-employee-income/:id    改內容與金額；taxWithheld／supplementaryPremium 傳 null＝還原成系統數字
+ * 給付日所在月份已完成發薪（period-lock）就不能改。申報匯出讀最終數字。
+ */
 payrollTaxRouter.get(
   "/non-employee-income",
   requireAuth,
@@ -725,28 +739,37 @@ payrollTaxRouter.get(
     try {
       const { data, error } = await supabaseAdmin
         .from("non_employee_income")
-        .select(
-          "id, tenant_id, payee_name, id_number, income_type, amount, tax_withheld, supplementary_premium, pay_date, note, created_at",
-        )
+        .select(await neiCols())
         .eq("tenant_id", tenantId)
         .order("created_at", { ascending: false })
       if (error) return next(new Error(`GET /non-employee-income: ${error.message}`))
-      res.status(200).json({ "non-employee-income": data ?? [] })
+      res.status(200).json({
+        "non-employee-income": ((data ?? []) as unknown as NeiRow[]).map(toNeiView),
+        /** 可以修改、可以手改扣繳與補充保費（sql/0213 已套用）。 */
+        editable: await neiHasOverride(),
+      })
     } catch (err) {
       next(err)
     }
   },
 )
 
+const neiMoney = z.number().nonnegative().max(999_999_999)
 const neiSchema = z.object({
   payeeName: z.string().trim().min(1),
   idNumber: optStr,
   incomeType: optStr,
-  amount: z.number().nonnegative(),
+  amount: neiMoney,
   withholdRate: z.number().min(0).max(1).optional(),
+  taxWithheld: neiMoney.nullish(),
+  supplementaryPremium: neiMoney.nullish(),
+  overrideReason: z.string().trim().max(300).nullish(),
   payDate: z.string().regex(dateRe).nullish(),
   note: optStr,
 })
+const neiPatchSchema = neiSchema.partial().refine((b) => Object.values(b).some((v) => v !== undefined), "至少要有一個欄位")
+const NEI_MIGRATION_MESSAGE = "修改非員工所得、手動改扣繳稅額與補充保費尚未啟用（資料庫更新 0213 未套用）"
+
 payrollTaxRouter.post(
   "/non-employee-income",
   requireAuth,
@@ -760,11 +783,19 @@ payrollTaxRouter.post(
       return
     }
     const d = parsed.data
-    // Auto-compute: withholding at the given rate (default 0) + 2nd-gen NHI
-    // supplementary premium on the payment (≥ NT$20,000 threshold).
-    const taxWithheld = Math.round(d.amount * (d.withholdRate ?? 0))
-    const supplementaryPremium = otherIncomeSupplementaryPremium(d.amount)
     try {
+      // 系統算：扣繳＝金額 × 扣繳率（預設 0）；補充保費＝單筆達門檻（NT$20,000）才計。人資填的數字不同＝手改。
+      const amounts = resolveNeiAmounts(null, { ...d, withholdRate: d.withholdRate ?? 0, taxWithheld: d.taxWithheld ?? undefined, supplementaryPremium: d.supplementaryPremium ?? undefined })
+      if (!amounts.ok) {
+        res.status(400).json({ error: amounts.error, message: amounts.message })
+        return
+      }
+      const split = await neiHasOverride()
+      if (amounts.overridden && !split) {
+        res.status(409).json({ error: "migration_required", message: NEI_MIGRATION_MESSAGE })
+        return
+      }
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
       const { data, error } = await supabaseAdmin
         .from("non_employee_income")
         .insert({
@@ -773,10 +804,19 @@ payrollTaxRouter.post(
           id_number: d.idNumber ?? null,
           income_type: d.incomeType ?? null,
           amount: d.amount,
-          tax_withheld: taxWithheld,
-          supplementary_premium: supplementaryPremium,
+          tax_withheld: amounts.tax,
+          supplementary_premium: amounts.premium,
           pay_date: d.payDate ?? null,
           note: d.note ?? null,
+          ...(split
+            ? {
+                calculated_tax_withheld: amounts.calcTax,
+                calculated_supplementary_premium: amounts.calcPremium,
+                withhold_rate: amounts.rate,
+                override_reason: amounts.reason,
+                ...(amounts.overridden ? { overridden_by_emp_id: self?.id ?? null, overridden_at: new Date().toISOString() } : {}),
+              }
+            : {}),
         })
         .select("id")
         .single()
@@ -784,7 +824,103 @@ payrollTaxRouter.post(
         next(new Error(`POST /non-employee-income: ${error?.message}`))
         return
       }
-      res.status(201).json({ id: data.id, taxWithheld, supplementaryPremium })
+      res.status(201).json({
+        id: data.id,
+        taxWithheld: amounts.tax,
+        supplementaryPremium: amounts.premium,
+        calculatedTaxWithheld: amounts.calcTax,
+        calculatedSupplementaryPremium: amounts.calcPremium,
+        warnings: amounts.overridden ? [NEI_STATUTORY_WARNING] : [],
+      })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+payrollTaxRouter.patch(
+  "/non-employee-income/:id",
+  requireAuth,
+  requireTenant,
+  requireHrAdmin,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const id = z.string().uuid().safeParse(req.params.id)
+    const parsed = neiPatchSchema.safeParse(req.body)
+    if (!id.success || !parsed.success) {
+      res.status(400).json({ error: "invalid_body", ...(parsed.success ? {} : { details: parsed.error.flatten() }) })
+      return
+    }
+    const d = parsed.data
+    try {
+      if (!(await neiHasOverride())) {
+        res.status(409).json({ error: "migration_required", message: NEI_MIGRATION_MESSAGE })
+        return
+      }
+      const { data: found, error: readErr } = await supabaseAdmin
+        .from("non_employee_income")
+        .select(await neiCols())
+        .eq("tenant_id", tenantId)
+        .eq("id", id.data)
+        .maybeSingle()
+      if (readErr) throw new Error(`PATCH /non-employee-income (read): ${readErr.message}`)
+      const row = found as unknown as NeiRow | null
+      if (!row) {
+        res.status(404).json({ error: "not_found", message: "找不到這筆非員工所得，請重新整理" })
+        return
+      }
+      const amounts = resolveNeiAmounts(row, d)
+      if (!amounts.ok) {
+        res.status(400).json({ error: amounts.error, message: amounts.message })
+        return
+      }
+      // 給付日所在月份已完成發薪就鎖住：原本的月份、改到的月份都要是開放的。
+      const payDate = d.payDate === undefined ? row.pay_date : d.payDate
+      const months = [row.pay_date, payDate].filter((v): v is string => !!v)
+      if (months.length > 0) await assertPeriodOpen(tenantId, months)
+
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      const now = new Date().toISOString()
+      const wasOverridden = !!row.override_reason
+      const patch: Record<string, unknown> = {
+        ...(d.payeeName !== undefined ? { payee_name: d.payeeName } : {}),
+        ...(d.idNumber !== undefined ? { id_number: d.idNumber ?? null } : {}),
+        ...(d.incomeType !== undefined ? { income_type: d.incomeType ?? null } : {}),
+        ...(d.payDate !== undefined ? { pay_date: d.payDate ?? null } : {}),
+        ...(d.note !== undefined ? { note: d.note ?? null } : {}),
+        amount: amounts.amount,
+        tax_withheld: amounts.tax,
+        supplementary_premium: amounts.premium,
+        calculated_tax_withheld: amounts.calcTax,
+        calculated_supplementary_premium: amounts.calcPremium,
+        withhold_rate: amounts.rate,
+        override_reason: amounts.reason,
+        ...(amounts.overridden || wasOverridden ? { overridden_by_emp_id: self?.id ?? null, overridden_at: now } : {}),
+        updated_at: now,
+      }
+      const { data: saved, error } = await supabaseAdmin
+        .from("non_employee_income")
+        .update(patch)
+        .eq("tenant_id", tenantId)
+        .eq("id", id.data)
+        .select(await neiCols())
+        .maybeSingle()
+      if (error) throw new Error(`PATCH /non-employee-income: ${error.message}`)
+      if (!saved) {
+        res.status(404).json({ error: "not_found", message: "找不到這筆非員工所得，請重新整理" })
+        return
+      }
+      await writeAuditLog({
+        tenantId,
+        tableName: "non_employee_income",
+        recordId: id.data,
+        action: "UPDATE",
+        oldRow: { amount: row.amount, tax_withheld: row.tax_withheld, supplementary_premium: row.supplementary_premium, pay_date: row.pay_date, override_reason: row.override_reason ?? null },
+        newRow: { amount: amounts.amount, tax_withheld: amounts.tax, supplementary_premium: amounts.premium, calculated_tax_withheld: amounts.calcTax, calculated_supplementary_premium: amounts.calcPremium, pay_date: payDate, override_reason: amounts.reason },
+        actorEmpId: self?.id ?? null,
+        context: amounts.overridden ? "PATCH /non-employee-income — 人工修改扣繳稅額／補充保費" : wasOverridden ? "PATCH /non-employee-income — 還原成系統算的數字" : "PATCH /non-employee-income — 修改非員工所得",
+      })
+      res.status(200).json({ "non-employee-income": toNeiView(saved as unknown as NeiRow), warnings: amounts.overridden ? [NEI_STATUTORY_WARNING] : [] })
     } catch (err) {
       next(err)
     }

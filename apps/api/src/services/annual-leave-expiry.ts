@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { overtimeBaseAllowanceTotal, resolveAnnualLeavePolicy } from "@hr/rules"
 import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
-import { tablesExist } from "../lib/schema-compat.js"
+import { columnsExist, tablesExist } from "../lib/schema-compat.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, diffDaysKey, localDateKey, todayKey } from "../lib/tz.js"
@@ -32,6 +32,12 @@ const MAX_MONTHS_AHEAD = 12
 const TABLE = "annual_leave_settlements"
 const SETTLEMENT_COLS =
   "id, employee_id, balance_id, period_start, period_end, due_date, action, hours, daily_wage, amount, payroll_period, adjustment_id, deferred_balance_id, note, created_at"
+/** 手動改金額的欄位（sql/0211）。還沒套用時折現照舊，只是不能改金額。 */
+const OVERRIDE_COLS = "calculated_amount, override_reason, overridden_by_emp_id, overridden_at"
+export const settlementsHaveOverride = () => columnsExist(TABLE, OVERRIDE_COLS)
+const settlementCols = async () => ((await settlementsHaveOverride()) ? `${SETTLEMENT_COLS}, ${OVERRIDE_COLS}` : SETTLEMENT_COLS)
+/** 改成低於系統試算時的提醒（不擋）。 */
+export const BELOW_STATUTORY_WARNING = "低於系統依勞基法第 38 條算出的金額，請確認"
 
 export type ExpiryAction = "payout" | "defer" | "dismiss"
 
@@ -79,6 +85,9 @@ interface SettlementRow {
   deferred_balance_id: string | null
   note: string | null
   created_at: string
+  calculated_amount?: string | number | null
+  override_reason?: string | null
+  overridden_at?: string | null
 }
 
 export interface ExpiryItem {
@@ -121,6 +130,14 @@ export interface SettledItem {
   action: ExpiryAction
   hours: number
   amount: number | null
+  /** 系統試算的折現金額；null＝當時沒有薪資資料，金額是人工填的。 */
+  calculatedAmount: number | null
+  /** 人工改金額的原因；null＝沒改過，金額就是系統算的。 */
+  overrideReason: string | null
+  /** 折現金額低於系統試算（提醒用，不擋）。 */
+  belowCalculated: boolean
+  /** 可以在這裡改折現金額（已啟用手動改金額，且是折現）。 */
+  canEditAmount: boolean
   payrollPeriod: string | null
   note: string | null
   createdAt: string
@@ -254,6 +271,7 @@ async function loadCore(tenantId: string) {
   const { rules, leaveTypeId } = await annualLeaveTypeId(tenantId, today)
   const base = { tz, today, rules, leaveTypeId, balances: [] as BalanceRow[], employees: new Map<string, EmployeeRow>(), settlements: [] as SettlementRow[], states: new Map<string, SettlementState>() }
   if (!leaveTypeId || !(await leaveBalancesHavePeriod())) return base
+  const cols = await settlementCols()
 
   const [balances, employees, settlements] = await Promise.all([
     fetchAllPages<BalanceRow>(
@@ -274,7 +292,7 @@ async function loadCore(tenantId: string) {
     ),
     fetchAllPages<SettlementRow>(
       (from, to) =>
-        supabaseAdmin.from(TABLE).select(SETTLEMENT_COLS).eq("tenant_id", tenantId).is("cancelled_at", null).order("id", { ascending: true }).range(from, to),
+        supabaseAdmin.from(TABLE).select(cols).eq("tenant_id", tenantId).is("cancelled_at", null).order("id", { ascending: true }).range(from, to),
       "leave-expiry settlements",
     ),
   ])
@@ -386,12 +404,13 @@ async function toItems(tenantId: string, core: Core, rows: OpenBucket[]): Promis
   )
 }
 
-export async function listLeaveExpiry(tenantId: string): Promise<{ today: string; dailyRegularHours: number; items: ExpiryItem[]; settled: SettledItem[] }> {
+export async function listLeaveExpiry(tenantId: string): Promise<{ today: string; dailyRegularHours: number; amountEditable: boolean; items: ExpiryItem[]; settled: SettledItem[] }> {
   await assertTable()
   const core = await loadCore(tenantId)
   const items = await toItems(tenantId, core, openBuckets(core))
   items.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || (a.empNo ?? "").localeCompare(b.empNo ?? ""))
   const balanceById = new Map(core.balances.map((b) => [b.id, b]))
+  const canOverride = await settlementsHaveOverride()
   const settled = core.settlements
     .filter((s) => core.states.get(s.id)?.status === "live")
     .map((s): SettledItem => {
@@ -413,6 +432,8 @@ export async function listLeaveExpiry(tenantId: string): Promise<{ today: string
         action: s.action,
         hours: num(s.hours),
         amount: s.amount === null ? null : num(s.amount),
+        ...overrideView(s),
+        canEditAmount: canOverride && s.action === "payout" && !!s.adjustment_id,
         payrollPeriod: s.payroll_period,
         note: s.note,
         createdAt: s.created_at,
@@ -420,7 +441,15 @@ export async function listLeaveExpiry(tenantId: string): Promise<{ today: string
       }
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  return { today: core.today, dailyRegularHours: core.rules.payroll.dailyRegularHours, items, settled }
+  return { today: core.today, dailyRegularHours: core.rules.payroll.dailyRegularHours, amountEditable: canOverride, items, settled }
+}
+
+/** 系統數字與手改原因。舊資料（兩欄都空）＝沒改過，系統數字就是 amount。 */
+function overrideView(s: SettlementRow): Pick<SettledItem, "calculatedAmount" | "overrideReason" | "belowCalculated"> {
+  const reason = s.override_reason?.trim() || null
+  const amount = s.amount === null ? null : num(s.amount)
+  const calculated = s.calculated_amount != null ? num(s.calculated_amount) : reason ? null : amount
+  return { calculatedAmount: s.action === "payout" ? calculated : null, overrideReason: reason, belowCalculated: s.action === "payout" && amount !== null && calculated !== null && amount < calculated }
 }
 
 async function assertTable() {
@@ -436,6 +465,10 @@ export interface SettleInput {
   /** 畫面上看到的剩餘時數與金額；和現在算出來的不同就擋下，避免確認到舊數字。 */
   expectedHours: number
   expectedAmount: number | null
+  /** 人資改成的折現金額（和系統試算不同才算手改）；沒有薪資資料時用它人工填。expectedAmount 仍是畫面上的系統數字。 */
+  overrideAmount?: number | null
+  /** 改金額的原因（手改時必填）。 */
+  overrideReason?: string | null
   payrollPeriod?: string
   note?: string | null
   actorEmpId: string | null
@@ -527,13 +560,23 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
   }
   let nextBalanceId: string | null = null
   const adjustmentId = randomUUID()
+  // 手改：有填金額、且和系統試算不同（系統算不出來時填的任何金額都算）。
+  const manual = action === "payout" && input.overrideAmount != null && input.overrideAmount !== item!.amount
+  const overrideReason = manual ? input.overrideReason?.trim() || null : null
+  const finalAmount = manual ? input.overrideAmount! : item!.amount
+  const hasOverrideCols = await settlementsHaveOverride()
   if (action === "payout") {
-    if (item!.amount === null) throw new LeaveExpiryError(409, "wage_missing", `算不出一日工資：${item!.wageNote}，請先到員工資料補上`)
+    if (manual && !hasOverrideCols) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0211 未套用），目前只能用系統試算的金額")
+    if (manual && !overrideReason) throw new LeaveExpiryError(400, "override_reason_required", "改了折現金額，請寫明原因")
+    if (finalAmount === null) throw new LeaveExpiryError(409, "wage_missing", `算不出一日工資：${item!.wageNote}。請先到員工資料補上，或直接填折現金額與原因`)
     if (!input.payrollPeriod) throw new LeaveExpiryError(400, "period_required", "請選擇放進哪個月的薪資")
     if (input.payrollPeriod < item!.dueDate.slice(0, 7)) throw new LeaveExpiryError(400, "invalid_period", "薪資月份不能早於特休到期的月份")
     if (input.payrollPeriod > shiftPeriod(item!.suggestedPeriod, MAX_MONTHS_AHEAD)) throw new LeaveExpiryError(400, "invalid_period", `薪資月份最多選到 ${MAX_MONTHS_AHEAD} 個月後，請確認年份`)
     await assertPeriodOpen(tenantId, input.payrollPeriod)
-    Object.assign(row, { amount: item!.amount, payroll_period: input.payrollPeriod, adjustment_id: adjustmentId })
+    Object.assign(row, { amount: finalAmount, payroll_period: input.payrollPeriod, adjustment_id: adjustmentId })
+    if (hasOverrideCols) {
+      Object.assign(row, { calculated_amount: item!.amount, override_reason: overrideReason }, manual ? { overridden_by_emp_id: actorEmpId, overridden_at: new Date().toISOString() } : {})
+    }
   } else if (action === "defer") {
     const next = nextBucketOf(core, bucket.balance)
     if (!item!.canDefer) {
@@ -570,15 +613,15 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
         employeeId: item!.employeeId,
         period: input.payrollPeriod!,
         label: `特休未休折現 ${days} 日（${item!.periodStart}～${item!.dueDate}）`,
-        amount: item!.amount!,
+        amount: finalAmount!,
         taxable: true,
         relatedPeriod: null,
-        note,
+        note: manual ? [note, overrideNote(item!.amount, overrideReason!)].filter(Boolean).join("；") : note,
         actorEmpId,
         context: "POST /leave-expiry — 特休未休折現",
       })
       if (!result.ok) throw new LeaveExpiryError(result.status, result.body.error, result.body.message ?? "沒有放進薪資")
-      warnings = result.warnings
+      warnings = [...(manual && item!.amount !== null && finalAmount! < item!.amount ? [BELOW_STATUTORY_WARNING] : []), ...result.warnings]
       payslipStale = result.payslip.stale
     } else if (action === "defer") {
       if ((await addDeferred(tenantId, nextBalanceId!, item!.remainingHours)) !== "ok") throw conflict()
@@ -590,6 +633,80 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
   }
   await writeAuditLog({ tenantId, tableName: TABLE, recordId: id, action: "INSERT", newRow: row, actorEmpId, context: "POST /leave-expiry — 特休到期處理" })
   return { id, warnings, payslipStale }
+}
+
+const fmtMoney = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 })
+/** 寫在薪資加減項備註裡，讓薪資頁也看得出這個數字是人改的。 */
+const overrideNote = (calculated: number | null, reason: string) =>
+  `人工調整金額（系統試算 ${calculated === null ? "無，沒有薪資資料" : `${fmtMoney(calculated)} 元`}）：${reason}`
+
+export interface AmendInput {
+  tenantId: string
+  id: string
+  /** 改成多少；null＝還原成系統試算的金額。 */
+  amount: number | null
+  reason?: string | null
+  actorEmpId: string | null
+}
+
+/**
+ * 處理之後再改折現金額（或還原成系統數字）：同時改薪資裡那筆加減項。
+ * 薪資月份已發薪鎖定、薪資單已定稿就不能改（沿用薪資加減項的鎖）。系統試算的數字留在 calculated_amount，不會被蓋掉。
+ */
+export async function amendLeaveSettlementAmount(input: AmendInput): Promise<{ id: string; amount: number; calculatedAmount: number | null; warnings: string[] }> {
+  await assertTable()
+  const { tenantId, id, actorEmpId } = input
+  if (!(await settlementsHaveOverride())) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0211 未套用）")
+  const { data, error } = await supabaseAdmin.from(TABLE).select(await settlementCols()).eq("tenant_id", tenantId).eq("id", id).is("cancelled_at", null).maybeSingle()
+  if (error) throw new Error(`leave-expiry (amend read): ${error.message}`)
+  const row = data as unknown as SettlementRow | null
+  if (!row) throw new LeaveExpiryError(404, "not_found", "找不到這筆紀錄，可能已經取消，請重新整理")
+  if (row.action !== "payout" || !row.adjustment_id || !row.payroll_period) throw new LeaveExpiryError(409, "not_payout", "只有折現的紀錄可以改金額")
+  const { calculatedAmount } = overrideView(row)
+  const reason = input.reason?.trim() || null
+  const restoring = input.amount === null || input.amount === calculatedAmount
+  if (input.amount === null && calculatedAmount === null) throw new LeaveExpiryError(409, "no_calculated_amount", "這筆當時沒有薪資資料，系統沒有算出金額，無法還原；請直接填金額")
+  if (!restoring && !reason) throw new LeaveExpiryError(400, "override_reason_required", "改了折現金額，請寫明原因")
+  const amount = restoring ? calculatedAmount! : input.amount!
+  const before = num(row.amount)
+
+  await assertPeriodOpen(tenantId, row.payroll_period)
+  const blocked = await finalizedBlock(tenantId, row.employee_id, row.payroll_period)
+  if (blocked) throw new LeaveExpiryError(409, blocked.error, `${row.payroll_period} 的薪資單已定稿，不能再改金額；要更正請在下個月用薪資加減項調整`)
+
+  const setAdjustment = (value: number, note: string | null) =>
+    supabaseAdmin.from("payroll_adjustments").update({ amount: value, note, updated_at: new Date().toISOString() }).eq("tenant_id", tenantId).eq("id", row.adjustment_id!).is("deleted_at", null).select("id")
+  const adjNote = (r: string | null, calc: number | null) => [row.note, r ? overrideNote(calc, r) : null].filter(Boolean).join("；") || null
+  const { data: changed, error: adjErr } = await setAdjustment(amount, adjNote(restoring ? null : reason, calculatedAmount))
+  if (adjErr) throw new Error(`leave-expiry (amend adjustment): ${adjErr.message}`)
+  if (((changed ?? []) as unknown[]).length === 0) throw new LeaveExpiryError(409, "adjustment_missing", "薪資裡的這筆折現已經被刪掉了，請重新整理後重新處理")
+  // 改的同時剛好被定稿 → 改回去，不留下「薪資單定稿了、數字卻又變了」。
+  const late = await finalizedBlock(tenantId, row.employee_id, row.payroll_period)
+  if (late) {
+    const { error: backErr } = await setAdjustment(before, adjNote(row.override_reason ?? null, calculatedAmount))
+    if (backErr) throw new Error(`leave-expiry (amend revert ${row.adjustment_id}): ${backErr.message}`)
+    throw new LeaveExpiryError(409, late.error, late.message)
+  }
+  const patch = {
+    amount,
+    calculated_amount: calculatedAmount,
+    override_reason: restoring ? null : reason,
+    overridden_by_emp_id: actorEmpId,
+    overridden_at: new Date().toISOString(),
+  }
+  const { error: upErr } = await supabaseAdmin.from(TABLE).update(patch).eq("tenant_id", tenantId).eq("id", id).is("cancelled_at", null)
+  if (upErr) throw new Error(`leave-expiry (amend): ${upErr.message}`)
+  await writeAuditLog({
+    tenantId,
+    tableName: TABLE,
+    recordId: id,
+    action: "UPDATE",
+    oldRow: { amount: before, calculated_amount: calculatedAmount, override_reason: row.override_reason ?? null },
+    newRow: patch,
+    actorEmpId,
+    context: restoring ? "PATCH /leave-expiry/settlements — 折現金額還原成系統試算" : "PATCH /leave-expiry/settlements — 人工修改折現金額",
+  })
+  return { id, amount, calculatedAmount, warnings: calculatedAmount !== null && amount < calculatedAmount ? [BELOW_STATUTORY_WARNING] : [] }
 }
 
 /** 取消處理：折現 → 刪掉那筆薪資加減項（已定稿或已發薪不行）；延期 → 收回加到下一年度的時數（已用掉不行）。 */

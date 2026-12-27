@@ -4,13 +4,15 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { LeaveExpiryError, listLeaveExpiry, settleLeaveExpiry, undoLeaveSettlement } from "../services/annual-leave-expiry.js"
+import { amendLeaveSettlementAmount, LeaveExpiryError, listLeaveExpiry, settleLeaveExpiry, undoLeaveSettlement } from "../services/annual-leave-expiry.js"
 import { PERIOD_RE } from "../services/period-lock.js"
 
 /**
  * 特休到期與未休折現（HR 專用；規則見 services/annual-leave-expiry.ts）。
  *   GET    /leave-expiry                    30 天內到期、已到期未處理的名單與試算，加上處理過的紀錄
- *   POST   /leave-expiry/:balanceId         { action: payout|defer|dismiss, expectedHours, expectedAmount, payrollPeriod?, note? }
+ *   POST   /leave-expiry/:balanceId         { action: payout|defer|dismiss, expectedHours, expectedAmount, overrideAmount?, overrideReason?, payrollPeriod?, note? }
+ *                                           expectedAmount＝畫面上的系統試算（只用來防畫面過期）；overrideAmount＝人資改成的金額（要附 overrideReason）
+ *   PATCH  /leave-expiry/settlements/:id    { amount: number|null, reason? } 處理後再改折現金額；amount=null＝還原成系統試算
  *   DELETE /leave-expiry/settlements/:id    取消處理
  */
 export const leaveExpiryRouter = Router()
@@ -20,8 +22,14 @@ const settleSchema = z.object({
   action: z.enum(["payout", "defer", "dismiss"]),
   expectedHours: z.number().positive(),
   expectedAmount: z.number().nullable(),
+  overrideAmount: z.number().positive().max(99_999_999).nullish(),
+  overrideReason: z.string().trim().max(300).nullish(),
   payrollPeriod: z.string().regex(PERIOD_RE).optional(),
   note: z.string().trim().max(300).nullish(),
+})
+const amendSchema = z.object({
+  amount: z.number().positive().max(99_999_999).nullable(),
+  reason: z.string().trim().max(300).nullish(),
 })
 
 const hr = [requireAuth, requireTenant, requireHrAdmin] as const
@@ -49,6 +57,20 @@ leaveExpiryRouter.post(
       return
     }
     res.status(201).json(await settleLeaveExpiry({ tenantId, balanceId: id.data, ...body.data, actorEmpId: await actorOf(req, tenantId) }))
+  }),
+)
+
+leaveExpiryRouter.patch(
+  "/leave-expiry/settlements/:id",
+  ...hr,
+  handle(async (req, res, tenantId) => {
+    const id = uuid.safeParse(req.params.id)
+    const body = amendSchema.safeParse(req.body)
+    if (!id.success || !body.success) {
+      res.status(400).json({ error: "invalid_body", ...(body.success ? {} : { details: body.error.flatten() }) })
+      return
+    }
+    res.json(await amendLeaveSettlementAmount({ tenantId, id: id.data, ...body.data, actorEmpId: await actorOf(req, tenantId) }))
   }),
 )
 

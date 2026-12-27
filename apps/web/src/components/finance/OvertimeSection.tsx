@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { MonthPicker } from "@/components/MonthPicker";
-import { apiDownload } from "@/lib/api-client";
+import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import { readEnumParam, readFlagParam, readPeriodParam } from "@/lib/boss-dashboard";
 import { getEmployees, type Employee } from "@/lib/admin-api";
 import { isVoidedBeyondCapDraft } from "@/lib/overtime-void";
@@ -21,6 +21,7 @@ import {
   getOvertimeSettlements,
   minutesLabel,
   money,
+  overtimeAmountEdit,
   overtimeSettlementExportPath,
   patchOvertimeSettlement,
   payOvertimeSettlement,
@@ -80,6 +81,8 @@ export function OvertimeSection({
   const allMonthsAvailable = !!filterEmpId || statusFilter === "draft";
   const showAllMonths = allMonthsAvailable && allMonths;
   const [rows, setRows] = useState<OvertimeSettlement[]>([]);
+  // 系統金額與手改金額分開存（資料庫更新 0212 套用後 API 才回 true）；false＝畫面照舊只有一個金額。
+  const [overrideEnabled, setOverrideEnabled] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -108,6 +111,7 @@ export function OvertimeSection({
         ...(filterEmpId ? { employeeId: filterEmpId } : {}),
       });
       setRows(res.settlements);
+      setOverrideEnabled(!!res.overrideEnabled);
       setError(null);
     } catch (err) {
       setRows([]);
@@ -150,7 +154,7 @@ export function OvertimeSection({
 
   async function onSaveRow(
     row: OvertimeSettlement,
-    patch: { amount?: number | null; channel?: OvertimeChannel; note?: string | null },
+    patch: { amount?: number | null; overrideReason?: string; channel?: OvertimeChannel; note?: string | null },
   ) {
     try {
       const res = await patchOvertimeSettlement(row.id, patch);
@@ -158,7 +162,7 @@ export function OvertimeSection({
       setError(null);
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
       void load();
     }
   }
@@ -282,6 +286,7 @@ export function OvertimeSection({
         <p className="mb-4 text-xs text-gray-400">
           月加班超過上限的分鐘不計入薪資單的加班費，核准出勤月表時自動列在這裡。
           逐筆決定給付方式（現金／補休／併入薪資）與金額，付款後整列凍結、不能再改。
+          {overrideEnabled && " 金額是系統依月表算的，可以直接改（要寫原因）；之後月表重開、重新核准只會更新系統算的數字，你改的金額會留著。"}
         </p>
 
         <div className="mb-4 grid grid-cols-2 gap-3">
@@ -322,6 +327,7 @@ export function OvertimeSection({
                     row={r}
                     label={showAllMonths ? `${r.period}　${empLabel(r)}` : empLabel(r)}
                     busy={busy}
+                    overrideEnabled={overrideEnabled}
                     onSave={onSaveRow}
                     onPay={onPay}
                   />
@@ -414,15 +420,18 @@ function SettlementRow({
   row,
   label,
   busy,
+  overrideEnabled,
   onSave,
   onPay,
 }: {
   row: OvertimeSettlement;
   label: string;
   busy: boolean;
+  /** 系統金額與手改金額分開存（只對月表自動產生的列有意義）。 */
+  overrideEnabled: boolean;
   onSave: (
     row: OvertimeSettlement,
-    patch: { amount?: number | null; channel?: OvertimeChannel; note?: string | null },
+    patch: { amount?: number | null; overrideReason?: string; channel?: OvertimeChannel; note?: string | null },
   ) => Promise<void>;
   onPay: (row: OvertimeSettlement, paidOn: string) => Promise<void>;
 }) {
@@ -431,11 +440,17 @@ function SettlementRow({
   const [amount, setAmount] = useState(row.amount === null ? "" : String(row.amount));
   const [note, setNote] = useState(row.note ?? "");
   const [paidOn, setPaidOn] = useState(todayKey());
+  const [reason, setReason] = useState(row.override_reason ?? "");
+  // 月表自動產生的列：系統金額與手改金額分開顯示，改金額要寫原因、按儲存（不是離開輸入框就存）。
+  const split = overrideEnabled && row.source === "beyond_cap";
+  const overridden = split && row.override_amount != null;
+  const edit = overtimeAmountEdit(row, amount, reason);
 
   useEffect(() => {
     setAmount(row.amount === null ? "" : String(row.amount));
     setNote(row.note ?? "");
-  }, [row.amount, row.note]);
+    setReason(row.override_reason ?? "");
+  }, [row.amount, row.note, row.override_reason]);
 
   return (
     <tr className="border-b border-gray-50">
@@ -461,7 +476,60 @@ function SettlementRow({
       </td>
       <td className="py-2 pr-3 text-right">
         {paid ? (
-          <span className="font-semibold text-emerald-700">{money(row.amount)}</span>
+          <>
+            <span className="font-semibold text-emerald-700">{money(row.amount)}</span>
+            {overridden && (
+              <div className="mt-0.5 text-xs text-gray-500">
+                系統算 {money(row.calculated_amount)} → 改為 {money(row.override_amount)}
+                {row.override_reason ? `（原因：${row.override_reason}）` : ""}
+              </div>
+            )}
+          </>
+        ) : split && voided ? (
+          <div className="text-xs text-gray-500">
+            月表重新核准後重算
+            {overridden && <div>你改的金額 {money(row.override_amount)} 已保留，重新核准後自動帶回</div>}
+          </div>
+        ) : split ? (
+          <div className="flex flex-col items-end gap-1">
+            <MoneyInput
+              allowDecimal
+              value={amount}
+              onValueChange={(v) => setAmount(v)}
+              aria-label="金額"
+              className="w-28 rounded-md border border-gray-300 px-2 py-1 text-right text-sm focus:border-gray-400 focus:outline-none"
+            />
+            <div className="text-xs text-gray-500">
+              {row.calculated_amount == null
+                ? "系統算不出來（缺薪資資料），請填金額並寫原因"
+                : edit.manual
+                  ? `系統算 ${money(row.calculated_amount)} → 改為 ${money(Number(amount))}`
+                  : `系統算 ${money(row.calculated_amount)}`}
+            </div>
+            {overridden && !edit.dirty && row.override_reason && <div className="text-xs text-gray-500">原因：{row.override_reason}</div>}
+            {edit.manual && (edit.dirty || !row.override_reason) && (
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="改金額的原因（必填）"
+                aria-label="改金額的原因"
+                maxLength={300}
+                className="w-44 rounded-md border border-gray-300 px-2 py-1 text-sm focus:border-gray-400 focus:outline-none"
+              />
+            )}
+            <div className="flex gap-2 text-xs">
+              {edit.dirty && (
+                <button type="button" disabled={!edit.canSave} onClick={() => void onSave(row, edit.patch)} className="font-medium disabled:opacity-50" style={{ color: "var(--brand)" }}>
+                  {edit.manual ? "儲存金額" : "儲存（用系統金額）"}
+                </button>
+              )}
+              {overridden && row.calculated_amount != null && (
+                <button type="button" onClick={() => void onSave(row, { amount: null })} className="text-gray-600 underline underline-offset-2">
+                  還原成系統金額
+                </button>
+              )}
+            </div>
+          </div>
         ) : (
           <MoneyInput
             value={amount}

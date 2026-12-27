@@ -169,6 +169,12 @@ export interface OvertimeSettlement {
   status: string;
   paid_on: string | null;
   note: string | null;
+  /** 系統算的金額（月表自動產生的列才有）。舊版 API 不回＝undefined。 */
+  calculated_amount?: number | null;
+  /** 人資手改的金額；null＝沒改，照系統金額。 */
+  override_amount?: number | null;
+  override_reason?: string | null;
+  overridden_at?: string | null;
   /** WP1 的列表端點一併帶出姓名／工號（沒帶時頁面退回顯示 id 前 8 碼）。 */
   employee_name?: string | null;
   emp_no?: string | null;
@@ -180,13 +186,40 @@ export function getOvertimeSettlements(params: { period?: string; status?: strin
   if (params.status) qs.set("status", params.status);
   if (params.employeeId) qs.set("employeeId", params.employeeId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  return apiFetch<{ settlements: OvertimeSettlement[] }>(`/overtime-settlements${suffix}`);
+  return apiFetch<{ settlements: OvertimeSettlement[]; overrideEnabled?: boolean }>(`/overtime-settlements${suffix}`);
 }
 
-/** 只有 draft 可改（金額／通道／備註）。 */
+/**
+ * 月表自動產生的列，金額輸入框現在的狀態（系統金額與手改金額分開存之後才用得到）。
+ *   input＝輸入框的字（空白＝沒填）。
+ *   dirty      和已存的金額不同，還沒存
+ *   manual     填的數字和系統金額不同＝手改 → 要寫原因
+ *   canSave    可以按儲存
+ *   patch      要送給 API 的內容（回到系統金額就送 amount: null＝還原）
+ */
+export function overtimeAmountEdit(
+  row: Pick<OvertimeSettlement, "amount" | "calculated_amount" | "override_amount" | "override_reason">,
+  input: string,
+  reason: string,
+): { dirty: boolean; manual: boolean; canSave: boolean; patch: { amount: number | null; overrideReason?: string } } {
+  const system = row.calculated_amount ?? null;
+  const next = input.trim() === "" ? null : Number(input);
+  const valid = next === null || (Number.isFinite(next) && next >= 0);
+  const manual = valid && next !== null && next !== system;
+  const reasonChanged = manual && reason.trim() !== (row.override_reason ?? "");
+  const dirty = next !== row.amount || (row.override_amount != null && reasonChanged);
+  return {
+    dirty,
+    manual,
+    canSave: valid && dirty && (!manual || reason.trim() !== ""),
+    patch: manual ? { amount: next, overrideReason: reason.trim() } : { amount: null },
+  };
+}
+
+/** 只有 draft 可改（金額／通道／備註）。月表自動產生的列改金額要附 overrideReason；amount: null＝還原成系統金額。 */
 export function patchOvertimeSettlement(
   id: string,
-  body: { amount?: number | null; channel?: OvertimeChannel; minutes?: number; note?: string | null },
+  body: { amount?: number | null; overrideReason?: string; channel?: OvertimeChannel; minutes?: number; note?: string | null },
 ) {
   return apiFetch<{ settlement: OvertimeSettlement }>(`/overtime-settlements/${id}`, {
     method: "PATCH",

@@ -6,11 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // 純測試：supabase 換成記憶體版（helpers/fake-supabase.ts），不連任何 DB。
 vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase.js")).fakeSupabaseModule())
 
+import { resetColumnProbeCache } from "../lib/schema-compat.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { rejectImplausibleDates } from "../middleware/date-guard.js"
 import { periodClosedErrorHandler } from "../middleware/period-closed.js"
 import { leaveExpiryRouter } from "../routes/leave-expiry.js"
-import { countLeaveExpiry, dueDateOf, payoutAmount, remainingOf } from "../services/annual-leave-expiry.js"
+import { BELOW_STATUTORY_WARNING, countLeaveExpiry, dueDateOf, payoutAmount, remainingOf, settlementsHaveOverride } from "../services/annual-leave-expiry.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /** 特休到期與未休折現。⚠️ 識別碼、名稱、金額都是假值（repo 公開）。今天固定為 2026-12-27。 */
@@ -41,7 +42,7 @@ const EMP = id(3)
 const TYPE = id(50)
 const OLD = id(60) // 2025-11-01～2026-10-31，剩 56h
 const NEXT = id(61) // 2026-11-01～2027-10-31
-const api = (method: "get" | "post" | "delete", path: string, user = "u-hr") => request(server)[method](path).set("Authorization", `Bearer ${user}`)
+const api = (method: "get" | "post" | "delete" | "patch", path: string, user = "u-hr") => request(server)[method](path).set("Authorization", `Bearer ${user}`)
 const list = async () => (await api("get", "/leave-expiry")).body
 const settle = (body: Row, balance = OLD) => api("post", `/leave-expiry/${balance}`).send({ expectedHours: 56, expectedAmount: 10500, ...body })
 const adjustments = () => (fake.db.payroll_adjustments ?? []).filter((r) => r.deleted_at == null)
@@ -53,6 +54,7 @@ const person = (over: Row): Row => ({ tenant_id: TENANT_ID, role: "employee", em
 
 beforeEach(() => {
   fake.reset()
+  resetColumnProbeCache()
   clearTenantTimezoneCache()
   fake.db.tenants = [{ id: TENANT_ID, timezone: "Asia/Taipei", features: {} }]
   fake.db.employees = [
@@ -273,6 +275,130 @@ describe("處理", () => {
     expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).status).toBe(500)
     expect(live()).toHaveLength(0)
     expect((await list()).items).toHaveLength(1)
+  })
+})
+
+describe("人工修改折現金額（sql/0211）", () => {
+  const [EMP3, OLD3] = [id(4), id(62)]
+  const amend = (sid: string, body: Row, user = "u-hr") => api("patch", `/leave-expiry/settlements/${sid}`, user).send(body)
+  const settlementOf = (balanceId: string) => live().find((r) => r.balance_id === balanceId)!
+  /** 第二位員工：同樣剩 56 小時、本薪 45,000（系統試算 10,500）。 */
+  const addSecondEmployee = () => {
+    fake.db.employees!.push(person({ id: EMP3, user_id: "u-3", name: "員工丙" }))
+    fake.db.leave_balances!.push(balance({ id: OLD3, employee_id: EMP3, period_start: "2025-11-01", period_end: "2026-10-31", used: 24 }))
+    fake.db.salary_structures!.push({ id: id(75), tenant_id: TENANT_ID, employee_id: EMP3, method: "monthly", base_salary: 45000 })
+  }
+
+  it("多人待處理：只改指定那一筆；必填原因；系統數字與手改數字都留著；重試不重複發放；之後調薪不會蓋掉", async () => {
+    addSecondEmployee()
+    // 沒寫原因 → 擋下，什麼都不寫
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 12000 }, OLD3)).body.error).toBe("override_reason_required")
+    expect(adjustments()).toHaveLength(0)
+    expect(live()).toHaveLength(0)
+    const res = await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 12000, overrideReason: "勞資協議加發" }, OLD3)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(adjustments()).toHaveLength(1)
+    expect(adjustments()[0]).toMatchObject({ employee_id: EMP3, amount: 12000, note: "人工調整金額（系統試算 10,500 元）：勞資協議加發" })
+    expect(settlementOf(OLD3)).toMatchObject({ employee_id: EMP3, amount: 12000, calculated_amount: 10500, override_reason: "勞資協議加發", overridden_by_emp_id: HR })
+    // 重試（同一筆再送一次）→ 擋下，薪資裡仍只有一筆
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 12000, overrideReason: "勞資協議加發" }, OLD3)).body.error).toBe("already_settled")
+    expect(adjustments()).toHaveLength(1)
+    // 另一位還在待處理、金額仍是系統試算
+    let body = await list()
+    expect(body.items.map((i: Row) => [i.balanceId, i.amount])).toEqual([[OLD, 10500]])
+    expect(body.settled).toHaveLength(1)
+    expect(body.settled[0]).toMatchObject({ employeeId: EMP3, amount: 12000, calculatedAmount: 10500, overrideReason: "勞資協議加發", belowCalculated: false, canEditAmount: true, changed: false })
+    // 之後調薪（系統若重算會是別的數字）→ 已處理的手改金額與當時的系統數字都不變
+    fake.db.salary_structures!.at(-1)!.base_salary = 90000
+    body = await list()
+    expect(body.settled[0]).toMatchObject({ amount: 12000, calculatedAmount: 10500, changed: false })
+    expect(adjustments()[0]!.amount).toBe(12000)
+    // 另一位照系統金額處理：不需要原因，也不算手改
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).status).toBe(201)
+    expect(settlementOf(OLD)).toMatchObject({ amount: 10500, calculated_amount: 10500, override_reason: null })
+    expect(adjustments().map((a) => [a.employee_id, a.amount]).sort()).toEqual([[EMP, 10500], [EMP3, 12000]].sort())
+  })
+
+  it("填的金額和系統試算一樣 → 不算手改、不用原因；低於系統試算 → 可以存，但回提醒", async () => {
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 10500 })).status).toBe(201)
+    expect(settlementOf(OLD)).toMatchObject({ amount: 10500, override_reason: null })
+    await api("delete", `/leave-expiry/settlements/${settlementOf(OLD).id}`)
+    const low = await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 9000, overrideReason: "已另外付過一部分" })
+    expect(low.status).toBe(201)
+    expect(low.body.warnings).toContain(BELOW_STATUTORY_WARNING)
+    expect((await list()).settled[0]).toMatchObject({ amount: 9000, calculatedAmount: 10500, belowCalculated: true })
+  })
+
+  it("沒有薪資資料：不填金額擋下；人工填金額＋原因可以折現（多人時只動那一筆）", async () => {
+    addSecondEmployee()
+    fake.db.salary_structures!.at(-1)!.base_salary = null
+    expect((await list()).items.find((i: Row) => i.balanceId === OLD3)).toMatchObject({ amount: null })
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", expectedAmount: null }, OLD3)).body.error).toBe("wage_missing")
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", expectedAmount: null, overrideAmount: 8000 }, OLD3)).body.error).toBe("override_reason_required")
+    const res = await settle({ action: "payout", payrollPeriod: "2026-12", expectedAmount: null, overrideAmount: 8000, overrideReason: "薪資資料尚未建檔，依合約日薪計" }, OLD3)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(adjustments().map((a) => [a.employee_id, a.amount])).toEqual([[EMP3, 8000]])
+    expect(settlementOf(OLD3)).toMatchObject({ amount: 8000, calculated_amount: null, override_reason: "薪資資料尚未建檔，依合約日薪計" })
+    const body = await list()
+    expect(body.settled[0]).toMatchObject({ amount: 8000, calculatedAmount: null, belowCalculated: false })
+    expect(body.items.map((i: Row) => i.balanceId)).toEqual([OLD])
+    // 系統沒算出數字 → 沒得還原
+    expect((await amend(res.body.id, { amount: null })).body.error).toBe("no_calculated_amount")
+  })
+
+  it("處理後再改金額：薪資加減項一起改、系統數字保留；可還原；員工 403；只動指定那一筆", async () => {
+    addSecondEmployee()
+    const mine = await settle({ action: "payout", payrollPeriod: "2026-12" })
+    const other = await settle({ action: "payout", payrollPeriod: "2026-12" }, OLD3)
+    const amountOf = (emp: string) => adjustments().find((a) => a.employee_id === emp)!.amount
+    expect((await amend(mine.body.id, { amount: 9000, reason: "x" }, "u-staff")).status).toBe(403)
+    expect((await amend(mine.body.id, { amount: 9000 })).body.error).toBe("override_reason_required")
+    const res = await amend(mine.body.id, { amount: 9000, reason: "已先預付 1,500" })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body).toMatchObject({ amount: 9000, calculatedAmount: 10500, warnings: [BELOW_STATUTORY_WARNING] })
+    expect([amountOf(EMP), amountOf(EMP3)]).toEqual([9000, 10500])
+    expect(settlementOf(OLD)).toMatchObject({ amount: 9000, calculated_amount: 10500, override_reason: "已先預付 1,500", overridden_by_emp_id: HR })
+    expect(settlementOf(OLD3)).toMatchObject({ amount: 10500, id: other.body.id })
+    expect((await list()).settled.find((r: Row) => r.id === mine.body.id)).toMatchObject({ amount: 9000, calculatedAmount: 10500, belowCalculated: true, changed: false })
+    // 一鍵還原
+    const back = await amend(mine.body.id, { amount: null })
+    expect(back.body).toMatchObject({ amount: 10500, warnings: [] })
+    expect(amountOf(EMP)).toBe(10500)
+    expect(settlementOf(OLD)).toMatchObject({ amount: 10500, calculated_amount: 10500, override_reason: null })
+    expect(adjustments()).toHaveLength(2)
+  })
+
+  it("薪資單已定稿、該月已發薪鎖定 → 不能改金額，數字不動", async () => {
+    const paid = await settle({ action: "payout", payrollPeriod: "2026-12" })
+    fake.db.payslips = [{ id: id(72), tenant_id: TENANT_ID, employee_id: EMP, period: "2026-12", status: "finalized" }]
+    const res = await amend(paid.body.id, { amount: 9000, reason: "想改" })
+    expect([res.status, res.body.error]).toEqual([409, "payslip_finalized"])
+    fake.db.payslips = []
+    fake.db.period_closes = [{ id: id(73), tenant_id: TENANT_ID, period: "2026-12", status: "closed" }]
+    const locked = await amend(paid.body.id, { amount: 9000, reason: "想改" })
+    expect([locked.status, locked.body.error]).toEqual([409, "period_closed"])
+    expect(adjustments()[0]!.amount).toBe(10500)
+    expect(live()[0]).toMatchObject({ amount: 10500 })
+    // 不是折現的紀錄不能改金額
+    fake.db.period_closes = []
+    await api("delete", `/leave-expiry/settlements/${paid.body.id}`)
+    const dismissed = await settle({ action: "dismiss", note: "已另外付過" })
+    expect((await amend(dismissed.body.id, { amount: 9000, reason: "想改" })).body.error).toBe("not_payout")
+  })
+
+  it("資料庫欄位還沒套用（0211 未跑）：照系統金額折現照常、清單照常；改金額回尚未啟用", async () => {
+    fake.injectError({ table: "annual_leave_settlements", action: "select", error: { message: "column annual_leave_settlements.calculated_amount does not exist", code: "42703" } })
+    expect(await settlementsHaveOverride()).toBe(false)
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", overrideAmount: 12000, overrideReason: "加發" })).body.error).toBe("migration_required")
+    expect(live()).toHaveLength(0)
+    const res = await settle({ action: "payout", payrollPeriod: "2026-12" })
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    const inserted = fake.writes.find((w) => w.table === "annual_leave_settlements" && w.action === "insert")!.payload as Row
+    expect(Object.keys(inserted)).not.toContain("calculated_amount")
+    expect(Object.keys(inserted)).not.toContain("override_reason")
+    expect((await list()).settled[0]).toMatchObject({ amount: 10500, calculatedAmount: 10500, overrideReason: null, canEditAmount: false })
+    expect((await amend(res.body.id, { amount: 9000, reason: "想改" })).body.error).toBe("migration_required")
+    expect(adjustments()[0]!.amount).toBe(10500)
   })
 })
 

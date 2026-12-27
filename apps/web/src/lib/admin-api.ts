@@ -1201,6 +1201,14 @@ export interface NonEmployeeIncome {
   pay_date: string | null;
   note: string | null;
   created_at: string;
+  /** 系統算的扣繳稅額／補充保費（最終數字在 tax_withheld／supplementary_premium）。舊版 API 不回＝undefined。 */
+  calculated_tax_withheld?: number;
+  calculated_supplementary_premium?: number;
+  /** 扣繳率（0～1）。 */
+  withhold_rate?: number;
+  /** 人工改扣繳或補充保費的原因；null＝沒改過。 */
+  override_reason?: string | null;
+  overridden_at?: string | null;
 }
 
 export interface SalaryAdjustment {
@@ -1218,22 +1226,37 @@ export function getSalaryAdjustments(employeeId?: string) {
 }
 
 export function getNonEmployeeIncome() {
-  return apiFetch<{ "non-employee-income": NonEmployeeIncome[] }>("/non-employee-income");
+  /** editable＝可以修改、可以手改扣繳與補充保費（資料庫更新 0213 已套用）；舊版 API 不回＝不行。 */
+  return apiFetch<{ "non-employee-income": NonEmployeeIncome[]; editable?: boolean }>("/non-employee-income");
 }
 
-export function createNonEmployeeIncome(body: {
+export interface NonEmployeeIncomeBody {
   payeeName: string;
-  idNumber?: string;
-  incomeType?: string;
+  idNumber?: string | null;
+  incomeType?: string | null;
   amount: number;
   withholdRate?: number;
-  payDate?: string;
-  note?: string;
-}) {
-  return apiFetch<{ id: string; taxWithheld: number; supplementaryPremium: number }>(
+  /** 省略＝用系統算的；數字＝改成這個數（和系統不同要附 overrideReason）；null（只有修改時）＝還原成系統算的。 */
+  taxWithheld?: number | null;
+  supplementaryPremium?: number | null;
+  overrideReason?: string;
+  payDate?: string | null;
+  note?: string | null;
+}
+
+export function createNonEmployeeIncome(body: NonEmployeeIncomeBody) {
+  return apiFetch<{ id: string; taxWithheld: number; supplementaryPremium: number; warnings?: string[] }>(
     "/non-employee-income",
     { method: "POST", body: JSON.stringify(body) },
   );
+}
+
+/** 修改非員工所得（金額、扣繳稅額、補充保費與原因）；給付日那個月已完成發薪就不能改。 */
+export function patchNonEmployeeIncome(id: string, body: Partial<NonEmployeeIncomeBody>) {
+  return apiFetch<{ "non-employee-income": NonEmployeeIncome; warnings: string[] }>(`/non-employee-income/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
 }
 
 export type TaxComputeBody =

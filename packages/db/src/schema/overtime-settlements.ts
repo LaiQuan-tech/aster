@@ -39,7 +39,15 @@ export const overtimeSettlements = pgTable(
     source: text("source").notNull().default("beyond_cap"),
     /** 超額（另計）分鐘。 */
     minutes: integer("minutes").notNull().default(0),
+    /** 最終金額＝override_amount ?? calculated_amount（月表重開作廢期間歸 0）；報表、匯出讀這一欄。 */
     amount: numeric("amount", { precision: 14, scale: 2 }),
+    /** 系統依月表算的金額（sql/0212）；月表重開、重新核准只更新這一欄。 */
+    calculatedAmount: numeric("calculated_amount", { precision: 14, scale: 2 }),
+    /** 人資手改的金額；null＝沒改。必須配 override_reason（CHECK 見 sql/0212）。 */
+    overrideAmount: numeric("override_amount", { precision: 14, scale: 2 }),
+    overrideReason: text("override_reason"),
+    overriddenByEmpId: uuid("overridden_by_emp_id"),
+    overriddenAt: timestamp("overridden_at", { withTimezone: true }),
     /** 'cash'｜'comp_time'｜'payroll'。合法值見 sql/0040。 */
     channel: text("channel").notNull().default("cash"),
     /** 'draft'｜'paid'。合法值見 sql/0040；paid 後凍結。 */

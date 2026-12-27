@@ -19,7 +19,14 @@ export const annualLeaveSettlements = pgTable(
     action: text("action").notNull(),
     hours: numeric("hours", { precision: 8, scale: 2 }).notNull(),
     dailyWage: numeric("daily_wage", { precision: 12, scale: 4 }),
+    /** 最終折現金額（放進薪資的數字）。 */
     amount: numeric("amount", { precision: 12, scale: 2 }),
+    /** 系統依勞基法 §38 試算的金額（sql/0211）；沒有薪資資料算不出來時為 null。舊資料為 null＝沒改過。 */
+    calculatedAmount: numeric("calculated_amount", { precision: 12, scale: 2 }),
+    /** 人工改金額的原因；null＝沒改過。 */
+    overrideReason: text("override_reason"),
+    overriddenByEmpId: uuid("overridden_by_emp_id"),
+    overriddenAt: timestamp("overridden_at", { withTimezone: true }),
     payrollPeriod: text("payroll_period"),
     /** 對應的 payroll_adjustments.id（折現才有；軟參照）。 */
     adjustmentId: uuid("adjustment_id"),

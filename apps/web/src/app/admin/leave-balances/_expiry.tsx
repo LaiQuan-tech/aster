@@ -2,12 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BottomSheet, Button, Card, ConfirmDialog, Empty, ErrorText, Pill, inputCls, labelCls } from "@/components/admin-ui";
+import { MoneyInput } from "@/components/MoneyInput";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { apiErrorMessage } from "@/lib/api-client";
 import { formatLeaveDuration } from "@/lib/leave-duration";
 import {
+  BELOW_STATUTORY_WARNING,
+  amendLeaveSettlement,
+  amountEdit,
   dueText,
   getLeaveExpiry,
+  overrideText,
   payoutBlock,
   settleLeaveExpiry,
   settledText,
@@ -28,6 +33,7 @@ export function LeaveExpiryPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [active, setActive] = useState<ExpiryItem | null>(null);
   const [undoing, setUndoing] = useState<SettledItem | null>(null);
+  const [amending, setAmending] = useState<SettledItem | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -67,7 +73,10 @@ export function LeaveExpiryPanel() {
       {message && <p role="status" className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">{message}</p>}
       <Card>
         <h2 className="text-base font-semibold text-gray-900">沒休完的特休</h2>
-        <p className="mt-1 text-sm text-gray-500">列出已到期和 30 天內到期的特休。到期後選擇折現，金額會放進你選的那個月薪資。</p>
+        <p className="mt-1 text-sm text-gray-500">
+          列出已到期和 30 天內到期的特休。到期後選擇折現，金額會放進你選的那個月薪資。
+          {data.amountEditable && "折現金額是系統試算的，按「處理」時可以改成別的數字（要寫原因）。"}
+        </p>
         {data.items.length === 0 ? (
           <Empty>目前沒有到期未休的特休</Empty>
         ) : (
@@ -127,10 +136,19 @@ export function LeaveExpiryPanel() {
                 <span className="text-gray-500">{s.periodStart}～{s.periodEnd}</span>
                 <span className="text-gray-700">{settledText(s, data.dailyRegularHours)}</span>
                 {s.note && <span className="text-gray-500">{s.note}</span>}
+                {overrideText(s) && <span className="basis-full text-gray-700">{overrideText(s)}</span>}
+                {s.belowCalculated && <Pill tone="amber">{BELOW_STATUTORY_WARNING}</Pill>}
                 {s.changed && <Pill tone="amber">處理後時數或金額又被改過，請核對</Pill>}
-                <button type="button" className="ml-auto text-sm text-gray-500 underline-offset-2 hover:underline" onClick={() => { setMessage(null); setUndoing(s); }}>
-                  取消處理
-                </button>
+                <span className="ml-auto flex gap-3">
+                  {s.canEditAmount && (
+                    <button type="button" className="text-sm text-gray-500 underline-offset-2 hover:underline" onClick={() => { setMessage(null); setAmending(s); }}>
+                      改金額
+                    </button>
+                  )}
+                  <button type="button" className="text-sm text-gray-500 underline-offset-2 hover:underline" onClick={() => { setMessage(null); setUndoing(s); }}>
+                    取消處理
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
@@ -140,10 +158,22 @@ export function LeaveExpiryPanel() {
       {active && (
         <SettleSheet
           item={active}
+          editable={!!data.amountEditable}
           time={time}
           onClose={() => setActive(null)}
           onDone={(text) => {
             setActive(null);
+            setMessage(text);
+            void load();
+          }}
+        />
+      )}
+      {amending && (
+        <AmendSheet
+          row={amending}
+          onClose={() => setAmending(null)}
+          onDone={(text) => {
+            setAmending(null);
             setMessage(text);
             void load();
           }}
@@ -162,16 +192,101 @@ export function LeaveExpiryPanel() {
   );
 }
 
-function SettleSheet({ item, time, onClose, onDone }: { item: ExpiryItem; time: (h: number) => string; onClose: () => void; onDone: (message: string) => void }) {
-  const noPayout = payoutBlock(item);
+/** 金額輸入＋「系統算 X → 改為 Y」＋還原＋原因＋低於法定提醒（折現當下與事後改金額共用）。 */
+export function AmountFields({
+  system,
+  systemNote,
+  amount,
+  reason,
+  onAmount,
+  onReason,
+}: {
+  system: number | null;
+  systemNote?: string;
+  amount: string;
+  reason: string;
+  onAmount: (v: string) => void;
+  onReason: (v: string) => void;
+}) {
+  const edit = amountEdit(system, amount, reason);
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className={labelCls} htmlFor="expiry-amount">折現金額（元）</label>
+        <MoneyInput id="expiry-amount" fieldStyle value={amount} onValueChange={onAmount} placeholder={system === null ? "請填金額" : undefined} />
+        <p className="mt-1 text-sm text-gray-500">
+          {system === null ? `系統算不出來${systemNote ? `（${systemNote}）` : ""}，請直接填金額並寫原因。` : edit.changed ? `系統算 ${money(system)} 元 → 改為 ${money(edit.amount)} 元` : `系統算 ${money(system)} 元。要發不同的金額可以直接改。`}
+          {edit.changed && system !== null && (
+            <button type="button" className="ml-2 text-sm text-gray-700 underline underline-offset-2" onClick={() => { onAmount(String(system)); onReason(""); }}>
+              還原成系統金額
+            </button>
+          )}
+        </p>
+        {edit.below && <p role="alert" className="mt-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{BELOW_STATUTORY_WARNING}</p>}
+      </div>
+      {edit.changed && (
+        <div>
+          <label className={labelCls} htmlFor="expiry-override-reason">改金額的原因（必填）</label>
+          <input id="expiry-override-reason" className={inputCls} maxLength={300} value={reason} onChange={(e) => onReason(e.target.value)} placeholder="例如：勞資協議、已先預付一部分" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 處理之後再改折現金額，或還原成系統試算。 */
+function AmendSheet({ row, onClose, onDone }: { row: SettledItem; onClose: () => void; onDone: (message: string) => void }) {
+  const system = row.calculatedAmount ?? null;
+  const [amount, setAmount] = useState(row.amount === null ? "" : String(row.amount));
+  const [reason, setReason] = useState(row.overrideReason ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const edit = amountEdit(system, amount, reason);
+  const same = edit.amount === row.amount && (!edit.changed || reason.trim() === (row.overrideReason ?? ""));
+
+  const submit = async () => {
+    if (edit.error || edit.amount === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await amendLeaveSettlement(row.id, edit.changed ? { amount: edit.amount, reason: reason.trim() } : { amount: null });
+      const done = edit.changed ? `${row.name} 的折現金額已改為 ${money(result.amount)} 元` : `${row.name} 的折現金額已還原成系統算的 ${money(result.amount)} 元`;
+      onDone([done, `${row.payrollPeriod} 的薪資如果已經算過，請重新執行薪資`, ...result.warnings].join("；"));
+    } catch (err) {
+      setError(apiErrorMessage(err, "修改失敗"));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <BottomSheet open onClose={onClose} title={`${row.name}：改折現金額`}>
+      <div className="space-y-4">
+        <p className="text-sm text-gray-500">會一起改 {row.payrollPeriod} 薪資裡的這筆折現。薪資單已定稿或該月已完成發薪就不能改。</p>
+        <AmountFields system={system} amount={amount} reason={reason} onAmount={setAmount} onReason={setReason} />
+        {error && <ErrorText>{error}</ErrorText>}
+        {edit.error && amount !== "" && <p className="text-sm text-gray-500">{edit.error}</p>}
+        <Button className="w-full" onClick={() => void submit()} disabled={busy || !!edit.error || edit.amount === null || same}>
+          {busy ? "儲存中…" : "儲存"}
+        </Button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+function SettleSheet({ item, editable, time, onClose, onDone }: { item: ExpiryItem; editable: boolean; time: (h: number) => string; onClose: () => void; onDone: (message: string) => void }) {
+  const noPayout = payoutBlock(item, editable);
   const [action, setAction] = useState<ExpiryAction | "">(noPayout ? "" : "payout");
   const [period, setPeriod] = useState(item.suggestedPeriod);
   const [note, setNote] = useState("");
+  const [amount, setAmount] = useState(item.amount === null ? "" : String(item.amount));
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const edit = amountEdit(item.amount, editable ? amount : "", reason);
+  const amountError = action === "payout" && editable ? edit.error : null;
 
   const options: { value: ExpiryAction; label: string; hint: string; disabled?: boolean }[] = [
-    { value: "payout", label: `折現 ${money(item.amount)} 元`, hint: noPayout ?? "放進薪資，發薪時一起付", disabled: !!noPayout },
+    { value: "payout", label: item.amount === null ? "折現（自己填金額）" : `折現 ${money(editable && edit.amount !== null ? edit.amount : item.amount)} 元`, hint: noPayout ?? "放進薪資，發薪時一起付", disabled: !!noPayout },
     ...(item.canDefer && !item.blockedReason ? [{ value: "defer" as const, label: "延到下一年度", hint: "要先跟員工談好；只能延一次，再沒休完就要折現" }] : []),
     { value: "dismiss", label: "不用折現", hint: "例如上線前已經休完、已經另外付過" },
   ];
@@ -181,7 +296,12 @@ function SettleSheet({ item, time, onClose, onDone }: { item: ExpiryItem; time: 
     setBusy(true);
     setError(null);
     try {
-      const result = await settleLeaveExpiry(item, { action, ...(action === "payout" ? { payrollPeriod: period } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
+      const result = await settleLeaveExpiry(item, {
+        action,
+        ...(action === "payout" ? { payrollPeriod: period } : {}),
+        ...(action === "payout" && editable && edit.changed && edit.amount !== null ? { overrideAmount: edit.amount, overrideReason: reason.trim() } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
       const done = action === "payout" ? `${item.name} 的特休折現已放進 ${period} 薪資` : action === "defer" ? `${item.name} 的特休已延到下一年度` : `${item.name} 已標記不用折現`;
       onDone([done, ...(result.payslipStale ? ["這個月的薪資單已經算過，請重新執行薪資"] : []), ...result.warnings].join("；"));
     } catch (err) {
@@ -205,6 +325,9 @@ function SettleSheet({ item, time, onClose, onDone }: { item: ExpiryItem; time: 
             </label>
           ))}
         </fieldset>
+        {action === "payout" && editable && (
+          <AmountFields system={item.amount} systemNote={item.wageNote} amount={amount} reason={reason} onAmount={setAmount} onReason={setReason} />
+        )}
         {action === "payout" && (
           <div>
             <label className={labelCls} htmlFor="expiry-period">放進哪個月的薪資</label>
@@ -216,7 +339,7 @@ function SettleSheet({ item, time, onClose, onDone }: { item: ExpiryItem; time: 
           <input id="expiry-note" className={inputCls} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
         {error && <ErrorText>{error}</ErrorText>}
-        <Button className="w-full" onClick={() => void submit()} disabled={busy || !action || (action === "payout" && !period) || (action === "dismiss" && !note.trim())}>
+        <Button className="w-full" onClick={() => void submit()} disabled={busy || !action || (action === "payout" && !period) || !!amountError || (action === "dismiss" && !note.trim())}>
           {busy ? "處理中…" : "確定"}
         </Button>
       </div>

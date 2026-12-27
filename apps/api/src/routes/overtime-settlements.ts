@@ -10,6 +10,9 @@ import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, monthRangeKeys, todayKey } from "../lib/tz.js"
 import { loadRuleConfigFor } from "../services/payroll-inputs.js"
 import { capMinutesFor, otMinutesInPeriod } from "../services/overtime-cap.js"
+import { OT_OVERRIDE_COLS, overtimeSettlementsHaveOverride, systemAmountOf } from "../services/overtime-override.js"
+import { isVoidedBeyondCapDraft } from "../services/overtime-void.js"
+import { writeAuditLog } from "../services/audit.js"
 import { resolveOvertimeMonthlyAlertHours } from "@hr/rules"
 import {
   overtimeSettlementsFilename,
@@ -29,6 +32,9 @@ import {
  *   GET  /overtime-settlements/export.xlsx?period= HR（period 省略＝全部期別）
  *   POST /overtime-settlements                     HR（source='manual' 手動補一筆）
  *   PATCH /overtime-settlements/:id                HR（僅 draft 可改）
+ *         金額（sql/0212 之後）：月表自動產生的列，系統金額與手改金額分開存——
+ *         `amount: 數字` ＝手改（要附 `overrideReason`）；`amount: null` ＝還原成系統金額。
+ *         之後月表重開／重新核准只更新系統金額，手改的保留（services/overtime-override.ts）。
  *   POST /overtime-settlements/:id/pay             HR（draft → paid，之後整列凍結）
  *
  * 守門一律 `requireHrAdmin`：這是「另行給付」的帳，只有老闆與 HR 看得到，
@@ -46,8 +52,10 @@ const periodRe = /^\d{4}-(0[1-9]|1[0-2])$/
 const dateRe = /^\d{4}-\d{2}-\d{2}$/
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const SELECT_COLS =
+const BASE_COLS =
   "id, tenant_id, employee_id, period, source, minutes, amount, channel, status, paid_on, sheet_id, note, created_by_emp_id, paid_by_emp_id, created_at, updated_at"
+/** sql/0212 套用後多帶系統金額／手改金額欄位；還沒套用就只讀舊欄位。 */
+const selectCols = async () => ((await overtimeSettlementsHaveOverride()) ? `${BASE_COLS}, ${OT_OVERRIDE_COLS}` : BASE_COLS)
 
 const CHANNELS = ["cash", "comp_time", "payroll"] as const
 
@@ -72,11 +80,13 @@ const patchBody = z
   .object({
     minutes: z.number().int().min(0).optional(),
     amount: z.number().min(0).nullish(),
+    /** 手改金額的原因（月表自動產生的列改金額時必填）。 */
+    overrideReason: z.string().trim().max(300).nullish(),
     channel: z.enum(CHANNELS).optional(),
     note: z.string().trim().max(2000).nullish(),
   })
   .refine(
-    (b) => b.minutes !== undefined || b.amount !== undefined || b.channel !== undefined || b.note !== undefined,
+    (b) => b.minutes !== undefined || b.amount !== undefined || b.channel !== undefined || b.note !== undefined || b.overrideReason != null,
     "至少要有一個欄位",
   )
 
@@ -84,6 +94,7 @@ const payBody = z.object({
   paidOn: z.string().regex(dateRe, "paidOn must be YYYY-MM-DD").optional(),
   channel: z.enum(CHANNELS).optional(),
   amount: z.number().min(0).nullish(),
+  overrideReason: z.string().trim().max(300).nullish(),
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -107,6 +118,11 @@ interface SettlementRow {
   paid_by_emp_id: string | null
   created_at: string
   updated_at: string
+  calculated_amount?: string | number | null
+  override_amount?: string | number | null
+  override_reason?: string | null
+  overridden_by_emp_id?: string | null
+  overridden_at?: string | null
 }
 
 /**
@@ -128,9 +144,17 @@ export interface SerializedSettlement {
   note: string | null
   created_at: string
   updated_at: string
+  /** 系統算的金額（月表自動產生的列才有；舊資料沒分開存時＝現有金額）。 */
+  calculated_amount: number | null
+  /** 人資手改的金額；null＝沒改，照系統金額。 */
+  override_amount: number | null
+  override_reason: string | null
+  overridden_at: string | null
   employee_name: string | null
   emp_no: string | null
 }
+
+const numOrNull = (v: unknown): number | null => (v == null || v === "" ? null : Number(v))
 
 function serialize(row: SettlementRow, emp?: { name: string; empNo: string | null }): SerializedSettlement {
   return {
@@ -147,6 +171,10 @@ function serialize(row: SettlementRow, emp?: { name: string; empNo: string | nul
     note: row.note,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    calculated_amount: row.source === "beyond_cap" ? systemAmountOf(row) : null,
+    override_amount: numOrNull(row.override_amount),
+    override_reason: row.override_reason ?? null,
+    overridden_at: row.overridden_at ?? null,
     employee_name: emp?.name ?? null,
     emp_no: emp?.empNo ?? null,
   }
@@ -190,7 +218,7 @@ function sendXlsx(res: Response, buffer: Buffer, filename: string): void {
 async function loadRow(tenantId: string, id: string): Promise<SettlementRow | null> {
   const { data, error } = await supabaseAdmin
     .from("overtime_settlements")
-    .select(SELECT_COLS)
+    .select(await selectCols())
     .eq("tenant_id", tenantId)
     .eq("id", id)
     .maybeSingle()
@@ -199,6 +227,63 @@ async function loadRow(tenantId: string, id: string): Promise<SettlementRow | nu
 }
 
 const hrGuards = [requireAuth, requireTenant, requireHrAdmin] as const
+
+type AmountChange =
+  | { ok: true; patch: Record<string, unknown>; audit: string | null }
+  | { ok: false; status: 400 | 409; body: { error: string; message: string } }
+
+/**
+ * 改金額要寫進哪些欄位（PATCH 與標記付款共用）。`amount`：undefined＝這次沒動金額；null＝清掉／還原成系統金額；數字＝改成這個數。
+ *
+ *   • sql/0212 還沒套用，或 source='manual'（人資自己補登的數字，沒有系統金額）→ 照舊直接寫 amount。
+ *   • 月表自動產生的列（source='beyond_cap'）：
+ *       數字且和系統金額不同 → 手改：寫 override_amount＋override_reason（必填）＋誰、何時；系統金額留在 calculated_amount
+ *       null 或和系統金額相同 → 還原：清掉手改，amount 回到系統金額
+ *       月表重開作廢中的列不能改金額（重新核准後才有東西可改，避免和薪資重複給付）
+ *   • 只改原因（不動金額）：這一列本來就有手改才行。
+ */
+async function amountChange(row: SettlementRow, amount: number | null | undefined, reasonInput: string | null | undefined, actorEmpId: string | null): Promise<AmountChange> {
+  const reason = reasonInput?.trim() || null
+  const split = (await overtimeSettlementsHaveOverride()) && row.source === "beyond_cap"
+  if (!split) return { ok: true, patch: amount === undefined ? {} : { amount: amount ?? null }, audit: null }
+  const hasOverride = numOrNull(row.override_amount) !== null
+  if (amount === undefined) {
+    if (reason === null || !hasOverride) return { ok: true, patch: {}, audit: null }
+    return { ok: true, patch: { override_reason: reason }, audit: "修改手改金額的原因" }
+  }
+  if (isVoidedBeyondCapDraft(row)) {
+    return { ok: false, status: 409, body: { error: "settlement_voided", message: "月表已重開，這筆暫時作廢；重新核准月表後才能改金額" } }
+  }
+  const system = systemAmountOf(row)
+  const stamp = { overridden_by_emp_id: actorEmpId, overridden_at: new Date().toISOString() }
+  if (amount === null || amount === system) {
+    return {
+      ok: true,
+      patch: { amount: system, calculated_amount: system, override_amount: null, override_reason: null, ...(hasOverride ? stamp : {}) },
+      audit: hasOverride ? "金額還原成系統算的數字" : null,
+    }
+  }
+  const finalReason = reason ?? (hasOverride ? (row.override_reason?.trim() || null) : null)
+  if (!finalReason) return { ok: false, status: 400, body: { error: "override_reason_required", message: "改了系統算的金額，請寫明原因" } }
+  return {
+    ok: true,
+    patch: { amount, calculated_amount: system, override_amount: amount, override_reason: finalReason, ...stamp },
+    audit: "人工修改加班另計金額",
+  }
+}
+
+async function auditAmount(tenantId: string, row: SettlementRow, patch: Record<string, unknown>, actorEmpId: string | null, context: string): Promise<void> {
+  await writeAuditLog({
+    tenantId,
+    tableName: "overtime_settlements",
+    recordId: row.id,
+    action: "UPDATE",
+    oldRow: { amount: row.amount, calculated_amount: row.calculated_amount ?? null, override_amount: row.override_amount ?? null, override_reason: row.override_reason ?? null },
+    newRow: { amount: patch.amount, calculated_amount: patch.calculated_amount, override_amount: patch.override_amount, override_reason: patch.override_reason },
+    actorEmpId,
+    context: `加班超額另計（${row.period}）：${context}`,
+  })
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /my/overtime-cap?period= — 本人本月加班累計 / 上限 / 超額
@@ -290,7 +375,7 @@ overtimeSettlementsRouter.get(
     try {
       let query = supabaseAdmin
         .from("overtime_settlements")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .eq("tenant_id", tenantId)
         .order("period", { ascending: false })
         .order("created_at", { ascending: true })
@@ -329,7 +414,7 @@ overtimeSettlementsRouter.get(
     try {
       let query = supabaseAdmin
         .from("overtime_settlements")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .eq("tenant_id", tenantId)
         .order("period", { ascending: false })
         .order("created_at", { ascending: true })
@@ -347,6 +432,8 @@ overtimeSettlementsRouter.get(
       // `settlements` 是 WP7 頁面唯一會讀的鍵；`totals` 是附加的彙總（可忽略）。
       res.status(200).json({
         settlements,
+        /** 系統金額與手改金額已分開存（sql/0212 已套用）；false＝畫面照舊只有一個金額。 */
+        overrideEnabled: await overtimeSettlementsHaveOverride(),
         totals: {
           count: settlements.length,
           minutes: settlements.reduce((acc, r) => acc + r.minutes, 0),
@@ -404,7 +491,7 @@ overtimeSettlementsRouter.post(
           note: body.note ?? null,
           created_by_emp_id: self?.id ?? null,
         })
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .single()
       if (error) {
         if (notMigrated(error, res)) return
@@ -450,9 +537,19 @@ overtimeSettlementsRouter.patch(
       }
       const patch: Record<string, unknown> = {}
       if (parsed.data.minutes !== undefined) patch.minutes = parsed.data.minutes
-      if (parsed.data.amount !== undefined) patch.amount = parsed.data.amount ?? null
       if (parsed.data.channel !== undefined) patch.channel = parsed.data.channel
       if (parsed.data.note !== undefined) patch.note = parsed.data.note ?? null
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      const amountPatch = await amountChange(row, parsed.data.amount, parsed.data.overrideReason, self?.id ?? null)
+      if (!amountPatch.ok) {
+        res.status(amountPatch.status).json(amountPatch.body)
+        return
+      }
+      Object.assign(patch, amountPatch.patch)
+      if (Object.keys(patch).length === 0) {
+        res.status(400).json({ error: "invalid_body", message: "沒有要修改的內容" })
+        return
+      }
 
       const { data, error } = await supabaseAdmin
         .from("overtime_settlements")
@@ -460,13 +557,14 @@ overtimeSettlementsRouter.patch(
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .eq("status", "draft")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .maybeSingle()
       if (error) throw new Error(`overtime-settlements (patch): ${error.message}`)
       if (!data) {
         res.status(409).json({ error: "settlement_paid" })
         return
       }
+      if (amountPatch.audit) await auditAmount(tenantId, row, patch, self?.id ?? null, amountPatch.audit)
       const emps = await loadEmployees(tenantId, [row.employee_id])
       res.status(200).json({ settlement: serialize(data as unknown as SettlementRow, emps.get(row.employee_id)) })
     } catch (err) {
@@ -514,7 +612,15 @@ overtimeSettlementsRouter.post(
         paid_by_emp_id: self?.id ?? null,
       }
       if (parsed.data.channel !== undefined) patch.channel = parsed.data.channel
-      if (parsed.data.amount !== undefined) patch.amount = parsed.data.amount ?? null
+      // 付款時順手帶的金額：和現在的一樣就不動；不一樣＝改金額，規則同 PATCH（月表自動產生的列要寫原因）。
+      const current = row.amount == null || row.amount === "" ? null : Number(row.amount)
+      const payAmount = parsed.data.amount === undefined || (parsed.data.amount ?? null) === current ? undefined : parsed.data.amount
+      const amountPatch = await amountChange(row, payAmount, parsed.data.overrideReason, self?.id ?? null)
+      if (!amountPatch.ok) {
+        res.status(amountPatch.status).json(amountPatch.body)
+        return
+      }
+      Object.assign(patch, amountPatch.patch)
 
       const { data, error } = await supabaseAdmin
         .from("overtime_settlements")
@@ -522,13 +628,14 @@ overtimeSettlementsRouter.post(
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .eq("status", "draft")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .maybeSingle()
       if (error) throw new Error(`overtime-settlements (pay): ${error.message}`)
       if (!data) {
         res.status(409).json({ error: "settlement_paid" })
         return
       }
+      if (amountPatch.audit) await auditAmount(tenantId, row, patch, self?.id ?? null, amountPatch.audit)
       const emps = await loadEmployees(tenantId, [row.employee_id])
       res.status(200).json({ settlement: serialize(data as unknown as SettlementRow, emps.get(row.employee_id)) })
     } catch (err) {
