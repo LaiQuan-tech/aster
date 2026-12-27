@@ -27,35 +27,47 @@ const LATER = config({ allowance: { mealTaxFreeMonthly: 2000 } });
 let puts: { path: string; body: Record<string, unknown> }[] = [];
 let features: Record<string, unknown> = {};
 type Row = { version: number; effectiveFrom: string; config: unknown };
-/** 假後端：存檔會多一版；GET 回最早那版（之後的都還沒生效），除非存「立即」。 */
+/** 假後端：與正式一樣以整個月選版、檢查底稿版號。 */
 let rows: Row[] = [];
-let current: Row;
 let configFails = false;
+let confirms: string[] = [];
+let answer = true;
+let versionsFail = false;
+const month = (n = 0) => {
+  const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const total = Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1 + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+};
+const inForce = () => [...rows].filter((r) => r.effectiveFrom.slice(0, 7) <= month()).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.version - a.version)[0]!;
+const maxVersion = () => Math.max(...rows.map((r) => r.version));
 
 beforeEach(() => {
   puts = [];
   features = {};
   rows = [{ version: 1, effectiveFrom: "2020-01-01", config: NOW }, { version: 2, effectiveFrom: "2098-05-01", config: LATER }];
-  current = rows[0]!;
   configFails = false;
+  versionsFail = false;
+  confirms = [];
+  answer = true;
   h.fetch.mockReset().mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
     if (init?.method === "PUT") {
       const body = JSON.parse(init.body!);
       puts.push({ path, body });
       if (path === "/rule-config") {
-        const { effectiveFrom, ...saved } = body;
-        const row = { version: rows.length + 1, effectiveFrom: effectiveFrom === "now" ? today() : (effectiveFrom ?? "2090-01-01"), config: saved };
+        const { effectiveFrom, baseVersion, ...saved } = body;
+        if (baseVersion !== maxVersion()) throw Object.assign(new Error("[409] rule_config_changed"), { status: 409, code: "rule_config_changed" });
+        const row = { version: maxVersion() + 1, effectiveFrom, config: saved };
         rows.push(row);
-        if (effectiveFrom === "now") current = row;
         return { id: "r", version: row.version, effectiveFrom: row.effectiveFrom };
       }
       return { branding: null, features: { ...features, ...body.features } };
     }
     if (path === "/rule-config") {
       if (configFails) throw new Error("斷線");
-      return { ...current, isDefault: false };
+      return { ...inForce(), isDefault: false };
     }
     if (path.startsWith("/rule-config/versions")) {
+      if (versionsFail) throw new Error("斷線");
       return rows.map((r) => ({ createdAt: null, active: false, configValid: true, isDefault: false, ...r }));
     }
     if (path.startsWith("/leave-types")) return { leaveTypes: [{ id: "t", code: "annual", name: "特休", paid: true, deduct_rate: null }] };
@@ -64,16 +76,24 @@ beforeEach(() => {
   });
 });
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
 const type = (n: ReturnType<typeof field>, value: string) => act(async () => { propsOf(n).onChange!({ target: { value } }); });
 const pick = (m: Mounted, group: string, text: string) => {
   const radio = m.all((n) => n.nodeName === "INPUT" && (propsOf(n).name as unknown) === group && !!n.parentNode?.textContent.includes(text))[0]!;
   return act(async () => { propsOf(radio).onChange!({ target: { checked: true, value: "on" } }); });
 };
 const TIER2 = "加班分段倍率 · 平日延長工時 第 2 段倍率";
+const show = async () => {
+  const m = await mount(<Page />);
+  (window as { confirm: unknown }).confirm = (text: string) => { confirms.push(text); return answer; };
+  return m;
+};
+const pickMonth = async (m: Mounted, value: string) => {
+  await pick(m, "ot-effective-mode", "指定月份");
+  await act(async () => { propsOf(m.all((n) => n.nodeName === "SELECT" && n.getAttribute("aria-label") === "採用月份")[0]!).onChange!({ target: { value } }); });
+};
+const checked = (m: Mounted, group: string) => m.all((n) => n.nodeName === "INPUT" && (propsOf(n).name as unknown) === group && !!propsOf(n).checked)[0]!.parentNode!.textContent;
+const SAVE_OT = "儲存加班與計薪參數";
+const RELOAD = "重新載入（保留還沒儲存的修改）";
 const tier2Of = (body: Record<string, unknown>) => (body as unknown as typeof NOW).overtime.rules[0]!.tiers![1]!.multiplier;
 const button = (m: Mounted, text: string) => m.all((n) => n.nodeName === "BUTTON" && n.textContent === text)[0]!;
 const click = (m: Mounted, text: string) => act(async () => { await propsOf(button(m, text)).onClick!({}); });
@@ -81,7 +101,7 @@ const field = (m: Mounted, label: string) => m.all((n) => n.nodeName === "INPUT"
 
 describe("規則參數頁", () => {
   it("年度狀態卡已拿掉；沒改就按儲存不會存新版", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     expect(m.text()).not.toContain("年度狀態與差勤參數");
     await click(m, "儲存加班與計薪參數");
     await click(m, "儲存特休設定");
@@ -90,32 +110,32 @@ describe("規則參數頁", () => {
   });
 
   it("改平日第二段倍率：只差那一個數字；提醒已排定的下一版不含這次修改", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await act(async () => { propsOf(field(m, "加班分段倍率 · 平日延長工時 第 2 段倍率")).onChange!({ target: { value: "1.7" } }); });
     await click(m, "儲存加班與計薪參數");
     const expected = structuredClone(NOW);
     expected.overtime.rules[0]!.tiers![1]!.multiplier = 1.7;
-    expect(puts).toEqual([{ path: "/rule-config", body: expected }]);
-    expect(m.text()).toContain("第 2 版已排定 2098-05-01 生效");
+    expect(puts).toEqual([{ path: "/rule-config", body: { ...expected, effectiveFrom: `${month(1)}-01`, baseVersion: 2 } }]);
+    expect(m.text()).toContain("第 2 版已排定 2098-05 起採用");
   });
 
   it("下個月才生效的修改：存完畫面回到目前生效的值，下一次存「立即」不會把它一起帶上", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await type(field(m, TIER2), "1.7");
     await click(m, "儲存加班與計薪參數");
     expect(m.text()).toContain("畫面顯示的也是目前生效的內容");
     expect(propsOf(field(m, TIER2)).value).toBe("1.666667");
-    expect(m.text()).toContain("第 3 版於 2090-01-01 生效");
+    expect(m.text()).toContain(`第 3 版 ${month(1)} 起採用`);
     await type(field(m, "加班分段倍率 · 休息日出勤 第 1 段倍率"), "1.8");
-    await pick(m, "ot-effective-mode", "立即");
+    await pick(m, "ot-effective-mode", "本月");
     await click(m, "儲存加班與計薪參數");
-    expect(puts[1]!.body.effectiveFrom).toBe("now");
+    expect(puts[1]!.body.effectiveFrom).toBe(`${month()}-01`);
     expect(tier2Of(puts[1]!.body)).toBe(1.666667);
     expect((puts[1]!.body as unknown as typeof NOW).overtime.rules[1]!.multiplier).toBe(1.8);
   });
 
   it("存檔成功但重新載入失敗：不讓舊畫面繼續改", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await type(field(m, TIER2), "1.7");
     configFails = true;
     await click(m, "儲存加班與計薪參數");
@@ -127,8 +147,7 @@ describe("規則參數頁", () => {
     const changed = structuredClone(LATER);
     changed.overtime.rules[0]!.tiers![1]!.multiplier = 2;
     rows[1]!.config = changed;
-    vi.stubGlobal("window", Object.assign(globalThis.window ?? {}, { confirm: () => true }));
-    const m = await mount(<Page />);
+    const m = await show();
     await type(field(m, TIER2), "1.7");
     await click(m, "載入第 2 版的內容來改");
     expect(propsOf(field(m, TIER2)).value).toBe("2");
@@ -141,7 +160,7 @@ describe("規則參數頁", () => {
   });
 
   it("原始 JSON：存完編輯框與標示同步成剛存的那一版，並提醒已排定的下一版", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await click(m, "進階");
     const area = () => m.all((n) => n.nodeName === "TEXTAREA")[0]!;
     const edited = structuredClone(NOW);
@@ -151,11 +170,11 @@ describe("規則參數頁", () => {
     expect(tier2Of(puts[0]!.body)).toBe(1.9);
     expect(propsOf(area()).value).toBe(JSON.stringify(edited, null, 2));
     expect(m.text()).toContain("編輯框裡是第 3 版");
-    expect(m.text()).toContain("第 2 版已排定 2098-05-01 生效");
+    expect(m.text()).toContain("第 2 版已排定 2098-05 起採用");
   });
 
   it("表單存檔後，原始 JSON 也跟著更新", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await type(field(m, TIER2), "1.7");
     await click(m, "儲存加班與計薪參數");
     await click(m, "進階");
@@ -163,8 +182,155 @@ describe("規則參數頁", () => {
     expect(tier2Of(JSON.parse(propsOf(area).value as unknown as string))).toBe(1.7);
   });
 
+  it("指定月份：送該月 1 日；本月：說明整個月都會採用；存完月份回到預設", async () => {
+    const m = await show();
+    await type(field(m, TIER2), "1.7");
+    await pickMonth(m, month(3));
+    await click(m, SAVE_OT);
+    expect(puts[0]!.body.effectiveFrom).toBe(`${month(3)}-01`);
+    expect(m.text()).toContain(`已儲存第 3 版，${month(3)} 起採用`);
+    expect(checked(m, "ot-effective-mode")).toContain("下個月");
+    await type(field(m, TIER2), "1.8");
+    await pick(m, "ot-effective-mode", "本月");
+    await click(m, SAVE_OT);
+    expect(m.text()).toContain(`已儲存第 4 版，本月（${month()}）整個月都會採用`);
+    expect(propsOf(field(m, TIER2)).value).toBe("1.8");
+  });
+
+  it("早於本月、沒選月份：儲存函式就擋下，不送出", async () => {
+    const m = await show();
+    await type(field(m, TIER2), "1.7");
+    await pickMonth(m, month(-1));
+    await click(m, SAVE_OT);
+    expect(m.text()).toContain(`沒有儲存：${month(-1)} 已經過了`);
+    await pickMonth(m, "");
+    await click(m, SAVE_OT);
+    expect(m.text()).toContain("請選擇從哪個月開始採用");
+    expect(puts).toEqual([]);
+  });
+
+  it("同月已有較晚生效日的版本：取消就不存；確定就存成同一天，而且真的被採用", async () => {
+    rows[1]!.effectiveFrom = `${month()}-28`;
+    const m = await show();
+    await type(field(m, TIER2), "1.7");
+    await pick(m, "ot-effective-mode", "本月");
+    answer = false;
+    await click(m, SAVE_OT);
+    expect(confirms[0]).toContain("已有第 2 版");
+    expect(puts).toEqual([]);
+    expect(m.text()).toContain("沒有儲存");
+    answer = true;
+    await click(m, SAVE_OT);
+    expect(puts[0]!.body.effectiveFrom).toBe(`${month()}-28`);
+    expect(m.text()).toContain(`已儲存第 3 版，本月（${month()}）整個月都會採用`);
+  });
+
+  it("成功訊息看實際採用的版本，不看送出的日期", async () => {
+    const m = await show();
+    const orig = h.fetch.getMockImplementation()!;
+    h.fetch.mockImplementation(async (p: string, i?: { method?: string; body?: string }) => {
+      const res = await orig(p, i);
+      if (i?.method === "PUT") rows.push({ version: 9, effectiveFrom: `${month()}-28`, config: NOW }); // 剛存完別人又存了
+      return res;
+    });
+    await type(field(m, TIER2), "1.7");
+    await pick(m, "ot-effective-mode", "本月");
+    await click(m, SAVE_OT);
+    expect(m.text()).toContain(`${month()} 實際採用的是第 9 版`);
+    expect(m.text()).not.toContain("整個月都會採用。");
+  });
+
+  it("儲存中：全頁的規則儲存鈕都停用，同一輪連點、點別張卡都只送一次；存完可以再存", async () => {
+    const m = await show();
+    const orig = h.fetch.getMockImplementation()!;
+    let open = () => {};
+    const gate = new Promise<void>((r) => { open = r; });
+    h.fetch.mockImplementation(async (p: string, i?: { method?: string; body?: string }) => { if (i?.method === "PUT") await gate; return orig(p, i); });
+    await type(field(m, TIER2), "1.7");
+    const basis = m.all((n) => n.nodeName === "SELECT" && (propsOf(n).value as unknown) === "anniversary")[0]!;
+    await act(async () => { propsOf(basis).onChange!({ target: { value: "calendar" } }); });
+    const a = propsOf(button(m, SAVE_OT)).onClick!;
+    const b = propsOf(button(m, "儲存特休設定")).onClick!;
+    let done: unknown[] = [];
+    await act(async () => { done = [a({}), a({}), b({})]; });
+    for (const text of [SAVE_OT, "儲存特休設定"]) expect(propsOf(button(m, text)).disabled).toBe(true);
+    await click(m, "勞健保");
+    expect(propsOf(button(m, "儲存勞退與伙食費參數")).disabled).toBe(true);
+    await click(m, "進階");
+    expect(propsOf(button(m, "儲存規則")).disabled).toBe(true);
+    await act(async () => { open(); await Promise.all(done); });
+    expect(puts).toHaveLength(1);
+    await click(m, "差勤參數");
+    await click(m, "儲存特休設定");
+    expect(puts).toHaveLength(2);
+    // 兩張卡的修改都在最後一版裡。
+    expect(tier2Of(puts[1]!.body)).toBe(1.7);
+    expect(puts[1]!.body.leave).toEqual({ annualLeaveBasis: "calendar" });
+  });
+
+  it("兩人同時改：後存的被擋、輸入保留；重新載入後存檔，兩人的修改都在", async () => {
+    const m = await show();
+    await type(field(m, TIER2), "1.7");
+    rows.push({ version: 3, effectiveFrom: `${month()}-01`, config: { ...NOW, allowance: { mealTaxFreeMonthly: 1234 } } });
+    await click(m, SAVE_OT);
+    expect(rows).toHaveLength(3);
+    expect(m.text()).toContain("剛才有人改過，請重新載入");
+    expect(propsOf(field(m, TIER2)).value).toBe("1.7");
+    await click(m, RELOAD);
+    expect(propsOf(field(m, TIER2)).value).toBe("1.7");
+    await click(m, SAVE_OT);
+    expect(rows).toHaveLength(4);
+    expect(tier2Of(puts.at(-1)!.body)).toBe(1.7);
+    expect(puts.at(-1)!.body.allowance).toEqual({ mealTaxFreeMonthly: 1234 });
+  });
+
+  it("原始 JSON 被別人搶先：文字保留；重新載入後要先確認才會整份取代", async () => {
+    const m = await show();
+    await click(m, "進階");
+    const area = () => m.all((n) => n.nodeName === "TEXTAREA")[0]!;
+    const text = JSON.stringify({ ...NOW, allowance: { mealTaxFreeMonthly: 1 } });
+    await type(area(), text);
+    rows.push({ version: 3, effectiveFrom: `${month()}-01`, config: NOW });
+    await click(m, "儲存規則");
+    await click(m, RELOAD);
+    expect(propsOf(area()).value).toBe(text);
+    answer = false;
+    await click(m, "儲存規則");
+    expect(confirms.at(-1)).toContain("整份取代");
+    expect(rows).toHaveLength(3);
+  });
+
+  it("版本清單讀不到：不存；重新載入成功後可以存", async () => {
+    versionsFail = true;
+    const m = await show();
+    await type(field(m, TIER2), "1.7");
+    await click(m, SAVE_OT);
+    expect(puts).toEqual([]);
+    versionsFail = false;
+    await click(m, RELOAD);
+    await click(m, SAVE_OT);
+    expect(tier2Of(puts[0]!.body)).toBe(1.7);
+  });
+
+  it("載入未來版再回到目前生效的內容：採用月份回到預設", async () => {
+    const m = await show();
+    await click(m, "載入第 2 版的內容來改");
+    expect(checked(m, "ot-effective-mode")).toContain("指定月份");
+    await click(m, "回到目前生效的內容");
+    expect(checked(m, "ot-effective-mode")).toContain("下個月");
+  });
+
+  it("數字框打了不是數字的內容：不當留空，擋下不存", async () => {
+    const m = await show();
+    const cap = m.all((n) => n.nodeName === "INPUT" && (propsOf(n).value as unknown) === "240")[0]!;
+    await act(async () => { propsOf(cap).onInput!({ target: { value: "", validity: { badInput: true } } }); });
+    await click(m, SAVE_OT);
+    expect(m.text()).toContain("「單日加班上限（分）」要填");
+    expect(puts).toEqual([]);
+  });
+
   it("進階收著時，裡面填錯的原因看得到", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await click(m, "勞健保");
     const rate = m.all((n) => n.getAttribute("data-testid") === "employer-pension-rate")[0]!;
     await act(async () => { propsOf(rate).onChange!({ target: { value: "3" } }); });
@@ -176,7 +342,7 @@ describe("規則參數頁", () => {
   });
 
   it("表單參數：沒設定過＝不送審、匯款帳號不亮；只送改過的鍵，讀最新的值合併", async () => {
-    const m = await mount(<Page />);
+    const m = await show();
     await click(m, "表單參數");
     const pressed = () => m.all((n) => n.getAttribute("aria-pressed") === "true").map((n) => n.textContent);
     expect(pressed()).not.toContain("匯款帳號");

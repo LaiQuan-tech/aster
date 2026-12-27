@@ -3,6 +3,7 @@ import { computePayslip, parseRuleConfig, STATUTORY_OVERTIME_RULES, type Attenda
 import type { RuleConfig } from "../admin-api";
 import {
   annualAdvancedError,
+  BAD_NUMBER,
   applyAnnualLeaveForm,
   applyOvertimeForm,
   applyPensionForm,
@@ -17,7 +18,7 @@ import {
   type OvertimeParamsForm,
   type PensionForm,
 } from "../rule-config-form";
-import { ruleVersionInForce, scheduledVersions, type RuleConfigExt, type RuleConfigVersionFull } from "../rule-config-api";
+import { effectiveDateForMonth, ruleVersionInForce, scheduledVersions, type RuleConfigExt, type RuleConfigVersionFull } from "../rule-config-api";
 
 /** 全部假資料：涵蓋兩段／三段／四段、無 tiers、整條規則不存在、holidayPricing、minChargeHours、compTime 與表單沒有的鍵。 */
 const base = (over: Record<string, unknown>, rest: Record<string, unknown> = {}) => ({
@@ -202,7 +203,9 @@ describe("已排定的未來版與現行版不同：只寫真的改過的欄", (
 
   it("取整、晚餐、給付日期、特休遞增：同組其他欄維持未來版的值", () => {
     expect(ot({ minimumMinutes: "20" }).overtime.rounding).toEqual({ unitMinutes: 15, mode: "round", minimumMinutes: 20 });
-    expect(ot({ mealDeductMinutes: "40" }).overtime.mealBreak).toEqual({ mode: "opt_in", afterMinutes: 60, deductMinutes: 40 });
+    const sameMode = structuredClone(later) as RuleConfigExt;
+    sameMode.overtime.mealBreak = { mode: "auto", afterMinutes: 240, deductMinutes: 45 };
+    expect(applyOvertimeForm(sameMode, card(hydrateOvertimeForm(now), { mealDeductMinutes: "40" })).overtime.mealBreak).toEqual({ mode: "auto", afterMinutes: 240, deductMinutes: 40 });
     expect(ot({ payDayMonthly: "6" }).payroll.payDay).toEqual({ hourly: 12, monthly: 6 });
     expect(ot({ payDayMonthly: "" }).payroll.payDay).toEqual({ hourly: 12 });
     expect(al({ maxDays: "32" }).leave?.annualLeaveIncrement).toEqual({ afterMonths: 132, perYearDays: 2, maxDays: 32 });
@@ -212,7 +215,9 @@ describe("已排定的未來版與現行版不同：只寫真的改過的欄", (
     expect(() => ot({ weekdayTiers: rows })).toThrow(/平日加班倍率.*不一樣/);
     expect(() => ot({ monthlyAlertHours: ["30", "40", "46"] })).toThrow(/月加班警示門檻.*不一樣/);
     expect(() => al({ tiers: [{ minMonths: "6", days: "5" }] })).toThrow(/年資對照表.*不一樣/);
+    expect(() => ot({ mealDeductMinutes: "40" })).toThrow(/晚餐扣除方式.*不一樣/);
     const loaded = hydrateOvertimeForm(later);
+    expect(applyOvertimeForm(later, card(loaded, { mealDeductMinutes: "40" })).overtime.mealBreak).toEqual({ mode: "opt_in", afterMinutes: 60, deductMinutes: 40 });
     const next = applyOvertimeForm(later, card(loaded, { weekdayTiers: loaded.weekdayTiers.map((r, i) => (i === 2 ? { ...r, multiplier: "3" } : r)) }));
     expect(next.overtime.rules[0]?.tiers).toEqual([...three.slice(0, 2), { multiplier: 3 }]);
   });
@@ -225,21 +230,51 @@ describe("已排定的未來版與現行版不同：只寫真的改過的欄", (
 
 describe("分鐘數欄位：整數、不能留空，錯誤寫欄名", () => {
   it.each([
-    ["unitMinutes", "取整單位（分）", ["", "0", "7.5"]],
-    ["minimumMinutes", "最低計入（分）", ["", "-1", "7.5"]],
-    ["mealAfterMinutes", "延長工時超過幾分鐘扣（門檻分）", ["", "-1", "7.5"]],
-    ["mealDeductMinutes", "扣除分鐘", ["", "-1", "7.5"]],
-    ["dailyCapMinutes", "單日加班上限（分）", ["0", "7.5"]],
+    ["unitMinutes", "取整單位（分）", ["", "0", "7.5", "241", BAD_NUMBER]],
+    ["minimumMinutes", "最低計入（分）", ["", "-1", "7.5", "241", BAD_NUMBER]],
+    ["mealAfterMinutes", "延長工時超過幾分鐘扣（門檻分）", ["", "-1", "7.5", BAD_NUMBER]],
+    ["mealDeductMinutes", "扣除分鐘", ["", "-1", "7.5", "241", BAD_NUMBER]],
+    ["dailyCapMinutes", "單日加班上限（分）", ["0", "7.5", BAD_NUMBER]],
+    ["hourlyWageDivisor", "時薪除數", ["0", "7.5", "745", BAD_NUMBER]],
   ] as const)("%s", (key, label, bad) => {
     const c = cfg("三段＋國定假日保底");
     for (const text of bad) expect(() => edit(c, { [key]: text })).toThrow(`「${label}」要填`);
-    expect(() => parseRuleConfig(edit(c, { [key]: "20" }))).not.toThrow();
+    expect(() => parseRuleConfig(edit(c, { [key]: key === "mealAfterMinutes" ? "60" : "20" }))).not.toThrow();
   });
   it("最低計入與晚餐可以明確填 0；單日上限留空＝拿掉設定（畫面有寫等於 240）", () => {
     const c = cfg("三段＋國定假日保底");
     expect(edit(c, { minimumMinutes: "0" }).overtime.rounding?.minimumMinutes).toBe(0);
     expect(edit(c, { mealDeductMinutes: "0" }).overtime.mealBreak?.deductMinutes).toBe(0);
     expect(edit(edit(c, { dailyCapMinutes: "200" }), { dailyCapMinutes: "" }).overtime).not.toHaveProperty("dailyCapMinutes");
+  });
+});
+
+describe("合理上限與必填日期", () => {
+  it("自動扣：扣除不能大於門檻；有勾才扣的建議值（門檻 0、扣 60）可以存", () => {
+    const c = cfg("三段＋國定假日保底");
+    expect(() => edit(c, { mealAfterMinutes: "20" })).toThrow("不能大於門檻");
+    expect(edit(c, { mealMode: "opt_in", mealAfterMinutes: "0", mealDeductMinutes: "60" }).overtime.mealBreak).toEqual({ mode: "opt_in", afterMinutes: 0, deductMinutes: 60 });
+  });
+  it("線上既有值超過上限：沒改那一欄就不擋、原樣保留", () => {
+    const c = base({ rules: STATUTORY_OVERTIME_RULES, rounding: { unitMinutes: 300, mode: "floor", minimumMinutes: 300 }, mealBreak: { mode: "auto", afterMinutes: 10, deductMinutes: 300 } }, { payroll: { method: "monthly", dailyRegularHours: 8, hourlyWageDivisor: 800.5 } }) as RuleConfig;
+    const next = edit(c, { dailyCapMinutes: "200", mode: "ceil" });
+    expect(next.overtime.rounding).toEqual({ unitMinutes: 300, mode: "ceil", minimumMinutes: 300 });
+    expect(next.overtime.mealBreak).toEqual({ mode: "auto", afterMinutes: 10, deductMinutes: 300 });
+    expect(next.payroll.hourlyWageDivisor).toBe(800.5);
+  });
+  it("假日扣休息的生效日清空：擋下，不會改成 2027-01-01", () => {
+    const c = base({ rules: STATUTORY_OVERTIME_RULES }, { attendance: { offDayBreak: { everyMinutes: 240, breakMinutes: 30, effectiveFrom: "2026-12-01" } } }) as RuleConfig;
+    expect(() => edit(c, { offDayBreakFrom: "" })).toThrow("「生效日」要填");
+    expect(edit(c, { offDayBreakEnabled: false, offDayBreakFrom: "" }).attendance?.offDayBreak).toBeNull();
+  });
+  it("數字框裡不是數字：每一種數字欄都當錯誤，不當留空", () => {
+    const c = cfg("三段＋國定假日保底");
+    for (const key of ["monthlyCapHours", "fixedHolidayMinChargeHours"] as const) expect(() => edit(c, { [key]: BAD_NUMBER }), key).toThrow();
+    expect(() => edit(c, { monthlyAlertHours: [BAD_NUMBER, "40", "46"] })).toThrow("月加班警示門檻");
+    expect(() => edit(c, { weekdayTiers: [{ uptoHours: BAD_NUMBER, multiplier: "1.5" }] })).toThrow("第 1 段的上限");
+    const al = hydrateAnnualLeaveForm(c);
+    expect(() => applyAnnualLeaveForm(c, card(al, { maxDays: BAD_NUMBER }))).toThrow("加給上限");
+    expect(() => applyPensionForm(c, card(hydratePensionForm(c), { employerRatePct: BAD_NUMBER }))).toThrow("數字");
   });
 });
 
@@ -285,6 +320,14 @@ describe("存檔底稿版本", () => {
     expect(ruleVersionInForce(rows, "2027-01-01")?.version).toBe(3);
     expect(ruleVersionInForce(rows, "2026-01-01")?.version).toBe(0);
     expect(ruleVersionInForce([], "2026-01-01")).toBeNull();
+  });
+  it("選月份 → 生效日：平常是 1 日；同月已有較晚的版本就用同一天，存了才會採用", () => {
+    const mid = [v(5, "2027-01-20"), ...rows];
+    expect(effectiveDateForMonth(rows, "2027-01")).toEqual({ date: "2027-01-01", after: null });
+    const { date, after } = effectiveDateForMonth(mid, "2027-01");
+    expect([date, after?.version]).toEqual(["2027-01-20", 5]);
+    expect(ruleVersionInForce([v(6, "2027-01-01"), ...mid], "2027-01-01")?.version).toBe(5); // 填 1 日不會被採用
+    expect(ruleVersionInForce([v(6, date), ...mid], "2027-01-01")?.version).toBe(6);
   });
   it("之後排定的版本", () => {
     expect(scheduledVersions(rows, "2026-12-27").map((r) => r.version)).toEqual([3, 4]);

@@ -8,6 +8,9 @@
  *
  * 只有 23505（unique_violation）才重試；其他錯誤（連線斷、欄位不存在…）第一次就
  * 回報，不重試——那不是搶號造成的，重試也不會好。
+ *
+ * 帶 `expectedVersion`（畫面載入時的最大版號）時，讀到的最大版號不同就回 stale、不寫入。
+ * 「讀完到寫入之間」被搶先也擋得住：撞 23505 → 重讀 → 版號已不同 → stale。
  */
 
 export const RULE_CONFIG_VERSION_RETRIES = 3
@@ -26,6 +29,8 @@ export interface RuleConfigVersionDeps<Row, Current extends { version: number }>
 
 export type RuleConfigVersionResult<Row, Current> =
   | { ok: true; row: Row; version: number; current: Current | null; attempts: number }
+  /** 帶了 expectedVersion，但最大版號已經不是那一版。 */
+  | { ok: false; reason: "stale"; attempts: number; currentVersion: number; error: null }
   | {
       ok: false
       /** conflict_exhausted：重試用完仍撞號；insert_failed：非 23505 的錯，不重試。 */
@@ -41,6 +46,7 @@ export type RuleConfigVersionResult<Row, Current> =
 export async function insertRuleConfigVersion<Row, Current extends { version: number }>(
   deps: RuleConfigVersionDeps<Row, Current>,
   retries = RULE_CONFIG_VERSION_RETRIES,
+  expectedVersion?: number,
 ): Promise<RuleConfigVersionResult<Row, Current>> {
   const maxAttempts = 1 + Math.max(0, retries)
   let attempts = 0
@@ -48,7 +54,11 @@ export async function insertRuleConfigVersion<Row, Current extends { version: nu
   while (attempts < maxAttempts) {
     attempts += 1
     const current = await deps.readCurrent()
-    const version = (current?.version ?? 0) + 1
+    const currentVersion = current?.version ?? 0
+    if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
+      return { ok: false, reason: "stale", attempts, currentVersion, error: null }
+    }
+    const version = currentVersion + 1
     const { data, error } = await deps.insertVersion(version)
     if (!error && data) return { ok: true, row: data, version, current, attempts }
     lastError = error ?? { code: null, message: "insert returned no row" }

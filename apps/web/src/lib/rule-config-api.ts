@@ -221,6 +221,18 @@ export function scheduledVersions(versions: readonly RuleConfigVersionFull[], da
     .filter((v): v is RuleConfigVersionFull => v !== null && !isDefaultRuleVersion(v));
 }
 
+/**
+ * 要讓 `month`（YYYY-MM）整個月採用新版，生效日該填哪一天：平常是 1 日；同月已有較晚生效日的版本時，
+ * 填 1 日會輸給它，要填同一天（同日取版號大的）。`after`＝那個版本。
+ */
+export function effectiveDateForMonth(versions: readonly RuleConfigVersionFull[], month: string): { date: string; after: RuleConfigVersionFull | null } {
+  const first = `${month}-01`;
+  const after = versions
+    .filter((v) => !isDefaultRuleVersion(v) && v.effectiveFrom?.slice(0, 7) === month && v.effectiveFrom > first)
+    .sort((a, b) => b.effectiveFrom!.localeCompare(a.effectiveFrom!) || b.version - a.version)[0];
+  return { date: after?.effectiveFrom ?? first, after: after ?? null };
+}
+
 /* ---------------------------------------------------------- 版本比對 --- */
 
 /** 攤平後的一列：`overtime.rules[0].multiplier` → `1.334`。 */

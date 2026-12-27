@@ -203,6 +203,9 @@ ruleConfigRouter.get(
  * Body 除了規則 DSL 本體外，可多帶一個 `effectiveFrom`（這一版從哪天起適用於
  * 計算）：'now' = 今天、'YYYY-MM-DD' = 指定日、不給 = 下個月1號。它必須在丟給
  * parseRuleConfig 之前從 body 拆掉，否則會被當成未知的 DSL 欄位。
+ *
+ * 選填 `baseVersion`＝呼叫端載入時的最大版號（沒存過＝0）：寫入當下已有更新的版本 → 409 rule_config_changed，
+ * 不覆蓋別人剛存的修改。沒帶＝不檢查（舊呼叫端行為不變）。
  */
 ruleConfigRouter.put(
   "/rule-config",
@@ -216,7 +219,7 @@ ruleConfigRouter.put(
     // body 不是普通物件時原封不動往下丟，讓 parseRuleConfig 給出跟以前一樣的 400。
     const isPlainBody =
       req.body != null && typeof req.body === "object" && !Array.isArray(req.body)
-    const { effectiveFrom: effectiveFromInput, ...ruleBody } = isPlainBody
+    const { effectiveFrom: effectiveFromInput, baseVersion: baseVersionInput, ...ruleBody } = isPlainBody
       ? (req.body as Record<string, unknown>)
       : ({} as Record<string, unknown>)
     const ruleInput: unknown = isPlainBody ? ruleBody : req.body
@@ -237,6 +240,12 @@ ruleConfigRouter.put(
     const resolvedEffectiveFrom = resolveEffectiveFrom(effectiveFromInput)
     if (resolvedEffectiveFrom === null) {
       res.status(400).json({ error: "invalid_effective_from" })
+      return
+    }
+
+    const baseVersion = baseVersionInput ?? undefined
+    if (baseVersion !== undefined && !(Number.isInteger(baseVersion) && (baseVersion as number) >= 0)) {
+      res.status(400).json({ error: "invalid_base_version" })
       return
     }
 
@@ -287,8 +296,12 @@ ruleConfigRouter.put(
             .single()
           return { data: (data as InsertedRow | null) ?? null, error }
         },
-      })
+      }, undefined, baseVersion as number | undefined)
       if (!attempt.ok) {
+        if (attempt.reason === "stale") {
+          res.status(409).json({ error: "rule_config_changed", message: "剛才有人改過，請重新載入", currentVersion: attempt.currentVersion })
+          return
+        }
         if (attempt.reason === "conflict_exhausted") {
           // 連續 4 次都被搶號——同租戶有人狂按儲存；請他重送，不硬寫。
           res.status(409).json({ error: "version_conflict", attempts: attempt.attempts })

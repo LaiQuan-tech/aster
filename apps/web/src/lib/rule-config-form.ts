@@ -55,7 +55,7 @@ function changedKeys<F extends object>(card: FormCard<F>, shown: F): (...keys: (
 /** 改過的整份表格：要套用的那一版與畫面載入時不同 → 擋下。 */
 function assertSameTable(loaded: unknown, shown: unknown, label: string): void {
   if (!same(loaded, shown)) {
-    throw new Error(`沒有儲存：要套用的那一版裡，「${label}」和畫面載入的不一樣。請用上方的「載入」帶出那一版的內容再改；沒有這個按鈕就重新整理頁面`);
+    throw new Error(`沒有儲存：要套用的那一版裡，「${label}」和畫面載入的不一樣。請用上方的「載入第 N 版的內容來改」帶出那一版再改；上方沒有那一版就重新整理頁面`);
   }
 }
 
@@ -72,10 +72,16 @@ function optionalPositive(text: string, label: string): number | undefined {
   return n;
 }
 
+/** 數字框裡是瀏覽器認不得的文字（value 會變成空字串）：記成這個，才不會被當成留空。 */
+export const BAD_NUMBER = "不是數字";
+
 /** 必填的整數（後端這些欄位只收整數）；空白不猜。 */
-function integerAtLeast(min: number, text: string, label: string): number {
+function integerIn(min: number, max: number, text: string, label: string): number {
   const n = Number(text);
-  if (text.trim() === "" || !Number.isInteger(n) || n < min) throw new Error(`「${label}」要填 ${min} 以上的整數${min === 0 ? "（不需要就填 0）" : ""}`);
+  if (text.trim() === "" || !Number.isInteger(n) || n < min || n > max) {
+    const range = max === Infinity ? `${min} 以上` : `${min}～${max}`;
+    throw new Error(`「${label}」要填 ${range} 的整數${min === 0 ? "（不需要就填 0）" : ""}`);
+  }
   return n;
 }
 
@@ -270,9 +276,9 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
   if (changed("unitMinutes", "mode", "minimumMinutes")) {
     // 起點是底稿目前的實際值，只換改過的欄位。
     ot.rounding = {
-      unitMinutes: changed("unitMinutes") ? integerAtLeast(1, form.unitMinutes, "取整單位（分）") : Number(shown.unitMinutes),
+      unitMinutes: changed("unitMinutes") ? integerIn(1, 240, form.unitMinutes, "取整單位（分）") : Number(shown.unitMinutes),
       mode: changed("mode") ? form.mode : shown.mode,
-      minimumMinutes: changed("minimumMinutes") ? integerAtLeast(0, form.minimumMinutes, "最低計入（分）") : Number(shown.minimumMinutes),
+      minimumMinutes: changed("minimumMinutes") ? integerIn(0, 240, form.minimumMinutes, "最低計入（分）") : Number(shown.minimumMinutes),
     };
   }
   const mealFields = changed("mealMode", "mealAfterMinutes", "mealDeductMinutes");
@@ -280,15 +286,20 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
     ot.mealBreak = null;
   } else if (form.mealBreakEnabled && (changed("mealBreakEnabled") || mealFields)) {
     if (!shown.mealBreakEnabled && !changed("mealBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉晚餐扣除，改晚餐的分鐘不會有作用。請用上方的「載入」帶出那一版的內容再改");
+    // 兩種扣除方式的分鐘數意義不同，不能拿一種的分鐘套到另一種。
+    assertSameTable(loaded.mealBreakEnabled && shown.mealBreakEnabled ? loaded.mealMode : null, loaded.mealBreakEnabled && shown.mealBreakEnabled ? shown.mealMode : null, "晚餐扣除方式");
     // 重新啟用、或換扣除方式（畫面會一起換掉兩個分鐘數）→ 三欄照畫面；只改分鐘 → 只換那一欄。
     const all = changed("mealBreakEnabled", "mealMode");
     ot.mealBreak = {
       mode: all ? form.mealMode : shown.mealMode,
-      afterMinutes: all || changed("mealAfterMinutes") ? integerAtLeast(0, form.mealAfterMinutes, "延長工時超過幾分鐘扣（門檻分）") : Number(shown.mealAfterMinutes),
-      deductMinutes: all || changed("mealDeductMinutes") ? integerAtLeast(0, form.mealDeductMinutes, "扣除分鐘") : Number(shown.mealDeductMinutes),
+      afterMinutes: all || changed("mealAfterMinutes") ? integerIn(0, Infinity, form.mealAfterMinutes, "延長工時超過幾分鐘扣（門檻分）") : Number(shown.mealAfterMinutes),
+      deductMinutes: all || changed("mealDeductMinutes") ? integerIn(0, 240, form.mealDeductMinutes, "扣除分鐘") : Number(shown.mealDeductMinutes),
     };
+    // 「有勾才扣」的門檻通常是 0，不受這條限制。
+    const { mode, afterMinutes, deductMinutes } = ot.mealBreak;
+    if (mode === "auto" && deductMinutes! > afterMinutes!) throw new Error(`「扣除分鐘」（${deductMinutes}）不能大於門檻（${afterMinutes} 分）`);
   }
-  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerAtLeast(1, form.dailyCapMinutes, "單日加班上限（分）");
+  if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerIn(1, Infinity, form.dailyCapMinutes, "單日加班上限（分）");
   if (changed("monthlyAlertHours")) {
     assertSameTable(loaded.monthlyAlertHours, shown.monthlyAlertHours, "月加班警示門檻");
     ot.monthlyAlertHours = form.monthlyAlertHours.map((v) => optionalPositive(v, "月加班警示門檻")).filter((v): v is number => v !== undefined);
@@ -308,7 +319,8 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
     att.offDayBreak = null;
   } else if (form.offDayBreakEnabled && changed("offDayBreakEnabled", "offDayBreakFrom")) {
     if (!shown.offDayBreakEnabled && !changed("offDayBreakEnabled")) throw new Error("沒有儲存：要套用的那一版已經關閉假日出勤扣休息，改生效日不會有作用。請用上方的「載入」帶出那一版的內容再改");
-    att.offDayBreak = { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom || DEFAULT_OFF_DAY_BREAK.effectiveFrom };
+    if (!form.offDayBreakFrom) throw new Error("假日出勤扣休息的「生效日」要填（不要扣就取消勾選）");
+    att.offDayBreak = { ...(ext.attendance?.offDayBreak ?? DEFAULT_OFF_DAY_BREAK), effectiveFrom: form.offDayBreakFrom };
   }
 
   if (changed("hourlyDailyRoundingEnabled")) pay.hourlyDailyRounding = form.hourlyDailyRoundingEnabled ? { unitMinutes: 30, mode: "floor" } : undefined;
@@ -319,7 +331,7 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
     if (changed("payDayMonthly")) payDay.monthly = payDayValue(form.payDayMonthly, "給付日期（月薪制）");
     pay.payDay = Object.keys(compact(payDay)).length > 0 ? compact(payDay) : undefined;
   }
-  if (changed("hourlyWageDivisor")) pay.hourlyWageDivisor = optionalPositive(form.hourlyWageDivisor, "時薪除數");
+  if (changed("hourlyWageDivisor")) pay.hourlyWageDivisor = form.hourlyWageDivisor.trim() === "" ? undefined : integerIn(1, 744, form.hourlyWageDivisor, "時薪除數");
   if (changed("requireApprovedSheet")) pay.requireApprovedSheet = form.requireApprovedSheet;
   if (changed("requireAnomalyAck")) pay.requireAnomalyAck = form.requireAnomalyAck;
 
