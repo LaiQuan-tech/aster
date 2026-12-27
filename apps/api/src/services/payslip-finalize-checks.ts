@@ -1,6 +1,8 @@
-import { insuranceCoverageFor, pensionDaysFor, resolvePayrollGates, type AttendanceDay, type FixedAllowanceInput, type RuleConfig, type SalaryStructure } from "@hr/rules"
+import { insuranceCoverageFor, pensionDaysFor, resolveOvertimeBeyondCap, resolvePayrollGates, type AttendanceDay, type FixedAllowanceInput, type RuleConfig, type SalaryStructure } from "@hr/rules"
+import { allocateBeyondCap, beyondCapSettlementAmount } from "./attendance-sheets.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
 import { sha256Hex, stableStringify } from "./mcp/crypto.js"
+import { capMinutesFor } from "./overtime-cap.js"
 import { embeddedAdjustmentsOf } from "./payroll-adjustments.js"
 import { loadEngineDays, payableDays } from "./payroll-days.js"
 import { buildPayrollInputs } from "./payroll-inputs.js"
@@ -10,6 +12,7 @@ import { buildPayrollInputs } from "./payroll-inputs.js"
  *   1. payslipInputsRef：草稿算完之後，規則、薪資設定、津貼、計費日數、出勤與請假有沒有變 → 變了一定要重跑薪資，不能確認放行
  *   2. approvedAmountDiffOf：草稿金額和月表核准快照不同 → 列出差異，HR 確認後才放行（不自動退回重簽）
  *   3. dailyWageLeave：日薪制請假重複扣，HR 用加減項處理並確認後才放行
+ *   4. unsettledBeyondCapMinutes：月表未核准、薪資單含加班上限外的加班費 → 不能定案（之後核准月表會再產生一次另計）
  */
 
 const num = (v: unknown): number | null => {
@@ -78,12 +81,34 @@ export function outdatedReasonOf(breakdown: unknown, now: PayslipInputsRef | nul
   return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
 }
 
+/**
+ * 月表還沒核准的人，薪資單裡「超過加班上限、之後核准月表會另行給付」的加班分鐘；0＝沒有。
+ * 上限分配與另計金額都用月表核准的同一支函式；另計金額是 0（例如整段轉補休）不會重複給付，也算沒有。
+ * days＝attendance_days 的加班（未扣上限外、未套個人設定）。純函式。
+ */
+export function unsettledBeyondCapMinutes(inputs: Parameters<typeof beyondCapSettlementAmount>[0] & { rules: RuleConfig }, days: AttendanceDay[]): number {
+  if (resolveOvertimeBeyondCap(inputs.rules) !== "settle_separately") return 0
+  const beyond = allocateBeyondCap(
+    days.map((d) => ({ date: d.date, effective: d.overtimeMinutes, dayType: d.dayType, ptoWork: d.ptoWork })),
+    capMinutesFor(inputs.rules),
+    Math.round(inputs.rules.payroll.dailyRegularHours * 60),
+  )
+  const minutes = [...beyond.values()].reduce((sum, m) => sum + m, 0)
+  if (minutes === 0) return 0
+  const capped = days.map((d) => {
+    const m = beyond.get(d.date) ?? 0
+    return m > 0 ? { ...d, overtimeMinutes: d.overtimeMinutes - m, overtimeBeyondCapMinutes: m } : d
+  })
+  return beyondCapSettlementAmount(inputs, capped, days).amount === 0 ? 0 : minutes
+}
+
 interface CurrentInputs {
   /** 沒有薪資設定＝null。 */
   ref: PayslipInputsRef | null
   /** 規則要求先核准月表，但現在沒有核准或鎖定的月表。 */
   sheetMissing: boolean
   approvedMoney: unknown
+  unsettledBeyondCap: number
   gateScope: DraftReview["gateScope"]
 }
 
@@ -92,8 +117,9 @@ async function loadCurrent(tenantId: string, employeeId: string, period: string)
   const attendance = await loadEngineDays(tenantId, period, [employeeId], { rules: now.rules, leaveRatesOf: () => now.leavePay ?? now.deductRateByCode })
   const sheetMissing = resolvePayrollGates(now.rules).requireApprovedSheet && !attendance.fromSnapshot.has(employeeId)
   const approvedMoney = attendance.approvedMoneyByEmployee.get(employeeId) ?? null
+  const unsettledBeyondCap = attendance.fromSnapshot.has(employeeId) ? 0 : unsettledBeyondCapMinutes(now, attendance.daysByEmployee.get(employeeId) ?? [])
   const gateScope = { rules: now.rules, employeeIds: [employeeId], unapprovedIds: attendance.fromSnapshot.has(employeeId) ? [] : [employeeId] }
-  if (!now.salary) return { ref: null, sheetMissing, approvedMoney, gateScope }
+  if (!now.salary) return { ref: null, sheetMissing, approvedMoney, unsettledBeyondCap, gateScope }
   const policy = applyNightPolicy(now.features, attendance.daysByEmployee.get(employeeId) ?? [], now.rules)
   const ref = payslipInputsRef({
     period,
@@ -104,7 +130,7 @@ async function loadCurrent(tenantId: string, employeeId: string, period: string)
     allowances: now.allowances,
     expenses: now.expenses,
   })
-  return { ref, sheetMissing, approvedMoney, gateScope }
+  return { ref, sheetMissing, approvedMoney, unsettledBeyondCap, gateScope }
 }
 
 /** 現在重跑薪資會用的輸入摘要；沒有薪資設定＝null。 */
@@ -124,6 +150,8 @@ export interface DraftReview {
   outdated: string | null
   approvedDiff: ApprovedAmountDiff | null
   dailyWageLeave: DailyWageLeave | null
+  /** 月表未核准、薪資單含加班上限外的加班費（分鐘）；交給 finalizeGateConflict，0＝沒有。 */
+  unsettledBeyondCap: number
   /** 交給 loadRunGates（payroll-run-check.ts）的範圍：這位員工現在能不能算薪資。 */
   gateScope: { rules: RuleConfig; employeeIds: string[]; unapprovedIds: string[] }
 }
@@ -139,6 +167,7 @@ export async function reviewDraft(tenantId: string, employeeId: string, period: 
     outdated: outdated(),
     approvedDiff: approvedAmountDiffOf(employeeId, current.approvedMoney, breakdown),
     dailyWageLeave: dailyWageLeaveOf(employeeId, breakdown),
+    unsettledBeyondCap: current.unsettledBeyondCap,
     gateScope: current.gateScope,
   }
 }

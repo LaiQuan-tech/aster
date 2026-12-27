@@ -232,7 +232,7 @@ describe("GET /payroll-periods/:period/run-check", () => {
 
   it("已結算的月份沒有待辦", async () => {
     fake.db.period_closes = [{ id: "pc", tenant_id: TENANT_ID, period: PERIOD, status: "closed", closed_at: "2026-11-05T00:00:00Z" }]
-    expect((await check()).body).toEqual({ period: PERIOD, blocked: [], outdatedDrafts: [] })
+    expect((await check()).body).toEqual({ period: PERIOD, blocked: [], finalizeBlocked: [], outdatedDrafts: [] })
   })
 
   it("員工、主管 403", async () => {

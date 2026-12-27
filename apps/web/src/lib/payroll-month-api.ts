@@ -60,6 +60,8 @@ export type RunBlockReason = "anomalies_unacknowledged" | "beyond_cap_sheet_not_
 export interface RunCheck {
   period: string;
   blocked: Array<{ employeeId: string; reason: RunBlockReason; count: number; messages: string[]; hasDraft: boolean }>;
+  /** 照算草稿、但月表核准前不能定案的人（草稿含加班上限外的加班費，分鐘）；舊 API 沒有。 */
+  finalizeBlocked?: Array<{ employeeId: string; beyondCapMinutes: number }>;
   outdatedDrafts: Array<{ employeeId: string; reason: string }>;
 }
 

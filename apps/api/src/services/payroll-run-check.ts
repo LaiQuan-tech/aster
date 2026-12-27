@@ -1,13 +1,13 @@
 import { resolvePayrollGates, type RuleConfig } from "@hr/rules"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { unacknowledgedErrorsForPeriod, type UnacknowledgedAnomaly } from "./attendance-sheets.js"
+import { fmtHm, unacknowledgedErrorsForPeriod, type UnacknowledgedAnomaly } from "./attendance-sheets.js"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
 import { adjustmentsStale, embeddedAdjustmentsOf } from "./payroll-adjustments.js"
 import { loadEngineDays } from "./payroll-days.js"
 import { loadPayrollInputs, toSalaryStructure } from "./payroll-inputs.js"
 import { employedInPeriodOf, loadEmployeesLite } from "./payroll-period.js"
-import { outdatedReasonOf, payslipInputsRef } from "./payslip-finalize-checks.js"
+import { outdatedReasonOf, payslipInputsRef, unsettledBeyondCapMinutes } from "./payslip-finalize-checks.js"
 import { getPeriodLockState } from "./period-lock.js"
 import { salaryRaiseRefOf, salaryRaiseStale } from "./salary-raises.js"
 
@@ -61,8 +61,15 @@ export async function loadRunGates(
   }
 }
 
-/** 定案被擋的 409 內容（錯誤碼與 POST /payroll/run 相同）；null＝沒有問題。有未說明的異常先講異常。純函式。 */
-export function finalizeGateConflict(period: string, gates: RunGates): ({ error: RunBlockReason; period: string; message: string; count: number } & Partial<RunGates>) | null {
+/**
+ * 定案被擋的 409 內容（錯誤碼與 POST /payroll/run 相同）；null＝沒有問題。有未說明的異常先講異常。純函式。
+ * beyondCapMinutes（DraftReview.unsettledBeyondCap）只擋定案、不擋執行薪資：月表核准前本來就可以先算草稿。
+ */
+export function finalizeGateConflict(
+  period: string,
+  gates: RunGates,
+  beyondCapMinutes: number,
+): ({ error: RunBlockReason; period: string; message: string; count: number; beyondCapMinutes?: number } & Partial<RunGates>) | null {
   const { anomalies, settlements } = gates
   if (anomalies.length > 0) {
     const shown = anomalies.slice(0, MESSAGES_MAX).map((a) => `${a.date.slice(5)} ${a.message}`)
@@ -83,6 +90,15 @@ export function finalizeGateConflict(period: string, gates: RunGates): ({ error:
       settlements,
     }
   }
+  if (beyondCapMinutes > 0) {
+    return {
+      error: "beyond_cap_sheet_not_approved",
+      period,
+      message: `${period} 的加班超過每月上限 ${fmtHm(beyondCapMinutes)}，依公司規則超過的部分要另外給付，但出勤月表還沒核准，這張薪資單把超過的部分也算進去了；現在定案，之後核准月表會再付一次。請先核准月表、重跑薪資再定案`,
+      count: 1,
+      beyondCapMinutes,
+    }
+  }
   return null
 }
 
@@ -92,6 +108,8 @@ export interface RunCheck {
   period: string
   /** 現在執行薪資會被略過的人（一人可能有多個原因）。已定案的人不列。 */
   blocked: Array<{ employeeId: string; reason: RunBlockReason; count: number; messages: string[]; hasDraft: boolean }>
+  /** 有草稿、執行薪資也照算，但月表核准前不能定案的人：草稿含加班上限外的加班費（分鐘）。已列在 blocked「月表還沒核准」的不重複。 */
+  finalizeBlocked: Array<{ employeeId: string; beyondCapMinutes: number }>
   /** 草稿算完之後資料又變了，要重新執行才能定案。 */
   outdatedDrafts: Array<{ employeeId: string; reason: string }>
 }
@@ -103,7 +121,7 @@ const MESSAGES_MAX = 3
  * 需重跑的判準與定案檢查相同（payslip-finalize-checks、加減項、調薪中），但整批查、不逐人查。已結算的月份＝沒有待辦。
  */
 export async function evaluateRunCheck(tenantId: string, period: string): Promise<RunCheck> {
-  const empty: RunCheck = { period, blocked: [], outdatedDrafts: [] }
+  const empty: RunCheck = { period, blocked: [], finalizeBlocked: [], outdatedDrafts: [] }
   if ((await getPeriodLockState(tenantId, period)) === "closed") return empty
   const inputs = await loadPayrollInputs(tenantId, period)
   const allIds = [...inputs.salaryByEmployee.keys()]
@@ -142,6 +160,8 @@ export async function evaluateRunCheck(tenantId: string, period: string): Promis
       if (employed.has(employeeId) || hasDraft(employeeId)) blocked.push({ employeeId, reason: "sheet_not_approved", count: 1, messages: [], hasDraft: hasDraft(employeeId) })
   }
 
+  const sheetListed = new Set(blocked.filter((b) => b.reason !== "anomalies_unacknowledged").map((b) => b.employeeId))
+  const finalizeBlocked: RunCheck["finalizeBlocked"] = []
   const outdatedDrafts: RunCheck["outdatedDrafts"] = []
   for (const employeeId of ids) {
     const slip = slips.get(employeeId)
@@ -149,16 +169,20 @@ export async function evaluateRunCheck(tenantId: string, period: string): Promis
     if (!slip || !sal) continue
     // 以下輸入的組法與 POST /payroll/run 相同；只算摘要、不算薪資。
     const features = inputs.featuresByEmployee?.get(employeeId)
-    const policy = applyNightPolicy(features, daysByEmployee.get(employeeId) ?? [], rules)
+    const days = daysByEmployee.get(employeeId) ?? []
+    const salary = toSalaryStructure(sal, inputs.dependentsByEmployee.get(employeeId) ?? 0, inputs.advanceRecoveryByEmployee.get(employeeId) ?? 0)
+    const fixedAllowances = inputs.fixedAllowancesByEmployee?.get(employeeId) ?? []
+    if (!fromSnapshot.has(employeeId) && !sheetListed.has(employeeId)) {
+      const beyondCapMinutes = unsettledBeyondCapMinutes({ salary, rules, features: features ?? null, fixedAllowances, period }, days)
+      if (beyondCapMinutes > 0) finalizeBlocked.push({ employeeId, beyondCapMinutes })
+    }
+    const policy = applyNightPolicy(features, days, rules)
     const now = payslipInputsRef({
       period,
       rules: policy.rules,
       days: policy.days,
-      salary: applyEmployeeSalaryPolicy(
-        features,
-        toSalaryStructure(sal, inputs.dependentsByEmployee.get(employeeId) ?? 0, inputs.advanceRecoveryByEmployee.get(employeeId) ?? 0),
-      ),
-      fixedAllowances: inputs.fixedAllowancesByEmployee?.get(employeeId) ?? [],
+      salary: applyEmployeeSalaryPolicy(features, salary),
+      fixedAllowances,
       allowances: inputs.allowancesByEmployee.get(employeeId) ?? 0,
       expenses: inputs.expensesByEmployee.get(employeeId) ?? 0,
     })
@@ -170,5 +194,5 @@ export async function evaluateRunCheck(tenantId: string, period: string): Promis
     if (reason) outdatedDrafts.push({ employeeId, reason })
   }
   // 薪資設定被刪掉的草稿（不在薪資設定名單裡）由畫面的「沒有薪資設定」列出，這裡不重複。
-  return { period, blocked, outdatedDrafts }
+  return { period, blocked, finalizeBlocked, outdatedDrafts }
 }
