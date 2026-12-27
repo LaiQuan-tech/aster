@@ -80,7 +80,7 @@ export function LateReportsSection() {
   return (
     <section className="space-y-3 pt-2" aria-label="遲到說明">
       <div className="flex items-center justify-between gap-3 px-1">
-        <SectionTitle>遲到說明</SectionTitle>
+        <SectionTitle>遲到說明（{visible.length} 筆）</SectionTitle>
         <span className="text-xs text-gray-400">{canDecide ? "由你決定是否影響全勤" : "唯讀 · 由老闆決定是否影響全勤"}</span>
       </div>
       {error && (

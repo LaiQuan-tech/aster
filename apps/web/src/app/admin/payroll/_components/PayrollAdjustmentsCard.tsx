@@ -14,6 +14,7 @@
  * 純函式（表單驗證、歸屬、合計、錯誤訊息）與 API 呼叫在 lib/payroll-adjustments-api.ts（有單元測試）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, Card, InlineError, Input, Pill, Select, Skeleton, useToast } from "@/components/admin-ui";
@@ -359,7 +360,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                       {list.length === 0 ? (
                         <p className="text-sm text-gray-400">這位員工在 {period} 還沒有加減項。</p>
                       ) : (
-                        <div className="overflow-x-auto">
+                        <StickyTableScroll>
                           <table className="w-full text-left text-sm">
                             <thead>
                               <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -410,7 +411,7 @@ export function PayrollAdjustmentsCard({ employees, refreshKey = 0, focus = null
                               </tr>
                             </tfoot>
                           </table>
-                        </div>
+                        </StickyTableScroll>
                       )}
 
                       {locked ? null : (

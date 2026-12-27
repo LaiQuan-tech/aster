@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { MonthPicker } from "@/components/MonthPicker";
 import {
@@ -162,13 +163,13 @@ export default function BackupsPage() {
       </Card>
 
       <Card>
-        <h2 className="mb-3 text-base font-semibold text-gray-800">快照清單</h2>
+        <h2 className="mb-3 text-base font-semibold text-gray-800">快照清單（共 {periods.length} 個月，總執行 {periods.reduce((s, p) => s + p.runs.length, 0)} 次）</h2>
         {loading ? (
           <Empty>載入中…</Empty>
         ) : periods.length === 0 ? (
           <Empty>尚無任何快照。排程會在每月 1 日自動產生，或點上方「立即產生本月快照」。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -202,7 +203,7 @@ export default function BackupsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -403,7 +404,7 @@ function TableDetails({
   onBrowse: (table: string) => void;
 }) {
   return (
-    <div className="overflow-x-auto">
+    <StickyTableScroll>
       <table className="w-full text-left text-xs">
         <thead>
           <tr className="text-gray-500">
@@ -458,7 +459,7 @@ function TableDetails({
           ))}
         </tbody>
       </table>
-    </div>
+    </StickyTableScroll>
   );
 }
 

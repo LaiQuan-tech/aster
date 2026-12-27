@@ -307,7 +307,7 @@ export function RecordsView({
             >
               匯出 CSV
             </button>
-            <div className="text-sm text-gray-500">共 {records.length} 筆</div>
+            <div className="text-sm text-gray-500">共 {records.length} 筆{rawRecords.length >= 1000 ? "（已達單次上限 1000 筆，可能還有更舊資料，請縮小日期區間）" : ""}</div>
           </div>
         </div>
 

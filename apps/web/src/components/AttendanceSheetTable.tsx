@@ -1,6 +1,7 @@
 "use client";
 
 import { SHEET_MONEY_STRONG, sheetMoneySections } from "@/lib/attendance-sheet-money";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { hourlyRateText, overtimeBaseNote } from "@/lib/fixed-allowances-api";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -287,7 +288,7 @@ export function AttendanceSheetTable({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <StickyTableScroll className="rounded-lg border border-gray-200 bg-white">
         {/* 最小寬 900px（原 1180px）：內容／外出／備註欄可換行，1280px 桌機後台不需左右捲動；手機仍可橫捲。 */}
         <table className="w-full min-w-[900px] text-left text-[13px] leading-[1.4] text-gray-900">
           <thead>
@@ -348,7 +349,7 @@ export function AttendanceSheetTable({
             )}
           </tbody>
         </table>
-      </div>
+      </StickyTableScroll>
 
       <SummaryRow
         totals={sheet.totals}

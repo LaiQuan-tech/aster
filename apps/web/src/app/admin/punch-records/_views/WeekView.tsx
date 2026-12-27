@@ -78,7 +78,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
     <Card>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-900">週表</h2>
+          <h2 className="text-base font-semibold text-gray-900">週表{data ? `（共 ${data.employees.length} 人・${data.dates.length} 天，往下／往右捲可看全部）` : ""}</h2>
           <p className="mt-1 text-sm text-gray-500">每格：上班–下班。紅底＝未打卡／缺卡，黃底＝遲到／早退，灰底＝休假日。</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

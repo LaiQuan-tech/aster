@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -405,7 +406,7 @@ export default function RecruitmentPage() {
 
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-gray-500">職缺列表 / 公告管理</h2>
+          <h2 className="text-sm font-medium text-gray-500">職缺列表 / 公告管理（目前顯示 {filteredReqs.length} 件／共 {reqs.length} 件，待審核 {pendingReqCount} 件）</h2>
           <PrimaryButton onClick={() => downloadRecruitmentReport(reqs, cands, interviews, offers)}>下載報表</PrimaryButton>
         </div>
         <div className="mb-4 flex flex-wrap items-end gap-3">
@@ -427,7 +428,7 @@ export default function RecruitmentPage() {
         ) : filteredReqs.length === 0 ? (
           <Empty>尚無職缺</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -468,7 +469,7 @@ export default function RecruitmentPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -521,7 +522,7 @@ export default function RecruitmentPage() {
             </select>
           </div>
         </div>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">人才庫</h2>
+        <h2 className="mb-4 text-sm font-medium text-gray-500">人才庫（目前顯示 {filteredCandidates.length} 人／共 {cands.length} 人）</h2>
         {filteredCandidates.length === 0 ? (
           <Empty>尚無人才</Empty>
         ) : (
@@ -585,7 +586,7 @@ export default function RecruitmentPage() {
       </CollapsibleCard>
 
       <Card>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">面試紀錄表 / 面試行事曆</h2>
+        <h2 className="mb-4 text-sm font-medium text-gray-500">面試紀錄表 / 面試行事曆（目前顯示 {filteredInterviews.length} 場／共 {interviews.length} 場）</h2>
         <div className="mb-4">
           <label className={labelCls}>行事曆篩選：面試官</label>
           <EmployeeCombobox
@@ -659,7 +660,7 @@ export default function RecruitmentPage() {
 
       <Card>
         <h2 className="mb-4 text-sm font-medium text-gray-500">
-          錄用申請單 / 錄用通知單查詢
+          錄用申請單 / 錄用通知單查詢（共 {offers.length} 件）
           {draftOfferCount > 0 && <span className="ml-2 text-orange-700">待審 {draftOfferCount} 件</span>}
         </h2>
         {offers.length === 0 ? (

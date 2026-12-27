@@ -12,6 +12,7 @@ import {
 } from "@/lib/admin-api";
 import { errorMessageOf } from "@/lib/period-closed";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { ListCount, ListCountFooter } from "@/components/ListCount";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
@@ -333,6 +334,9 @@ export default function AttendanceSettlementPage() {
             </button>
           )}
         </div>
+        {!loading && (
+          <ListCount total={filteredRows.length} extra={[{ label: "異常", value: anomalyCount, alert: true }]} />
+        )}
         {loading ? (
           <Empty>載入中…</Empty>
         ) : filteredRows.length === 0 ? (
@@ -371,6 +375,7 @@ export default function AttendanceSettlementPage() {
             </table>
           </StickyTableScroll>
         )}
+        {!loading && <ListCountFooter total={filteredRows.length} />}
       </Card>
     </>
   );

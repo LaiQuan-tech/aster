@@ -1,11 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, PrimaryButton } from "@/components/admin-ui";
 import { DISBURSEMENT_STATUS_LABELS, type Disbursement, type Payable } from "@/lib/disbursements-api";
 import { matchesKeyword } from "@/lib/billing-disbursement";
+import { ListCount, ListCountFooter } from "@/components/ListCount";
 
 export type PayableGroupView = { key: string; vendorId: string | null; vendorName: string; rows: Payable[] };
 
@@ -56,6 +58,12 @@ export default function PayablesView({
 
   return (
     <Card>
+      {!loading && (
+        <ListCount
+          total={groups.reduce((s, g) => s + g.rows.length, 0)}
+          extra={[{ label: "廠商", value: groups.length }]}
+        />
+      )}
       {loading ? (
         <Empty>載入中…</Empty>
       ) : groups.length === 0 ? (
@@ -78,7 +86,7 @@ export default function PayablesView({
                   建立匯款
                 </PrimaryButton>
               </div>
-              <div className="overflow-x-auto">
+              <StickyTableScroll>
                 <table className="w-full whitespace-nowrap text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs text-gray-500">
@@ -151,11 +159,12 @@ export default function PayablesView({
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScroll>
             </div>
           ))}
         </div>
       )}
+      {!loading && <ListCountFooter total={groups.reduce((s, g) => s + g.rows.length, 0)} />}
     </Card>
   );
 }

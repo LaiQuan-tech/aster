@@ -10,6 +10,7 @@
  * API（GET /reports/unapproved-overtime）尚未部署時（404）顯示說明、不壞頁。
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, Pill, PrimaryButton, inputCls, labelCls, type PillTone } from "@/components/admin-ui";
 import { fmtDateWithWeekday } from "@/lib/ess-format";
 import { periodOf } from "@/lib/late-reason";
@@ -137,7 +138,7 @@ export default function UnapprovedOvertimePage() {
         ) : rows.length === 0 ? (
           !error && <Empty>這個月份沒有未核准的加班。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 text-left text-xs text-gray-500">
                 <tr>
@@ -214,7 +215,7 @@ export default function UnapprovedOvertimePage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

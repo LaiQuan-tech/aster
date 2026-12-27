@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { PrimaryButton, ErrorText } from "@/components/admin-ui";
 import {
   approveHolidayDraft,
@@ -353,7 +354,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
             )
           )}
 
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="min-w-full text-xs">
               <thead>
                 <tr className="border-b text-left text-gray-500">
@@ -450,7 +451,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
 
           {editable && (
             <div className="flex flex-wrap gap-2">

@@ -1,6 +1,7 @@
 "use client";
 
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
@@ -548,7 +549,7 @@ export default function DisbursementDetailPage() {
             <h2 className="mb-3 text-sm font-semibold text-gray-700">
               簽核軌跡{(d.approvalRound ?? 0) > 1 ? `（第 ${d.approvalRound} 輪送簽；前幾輪保留在下方）` : ""}
             </h2>
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-gray-500">
@@ -590,7 +591,7 @@ export default function DisbursementDetailPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           </Card>
         )}
 
@@ -599,7 +600,7 @@ export default function DisbursementDetailPage() {
           {d.allocations.length === 0 ? (
             <Empty>無分攤（「其他」收款方的非專案支出）</Empty>
           ) : (
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-gray-500">
@@ -626,7 +627,7 @@ export default function DisbursementDetailPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )}
         </Card>
 

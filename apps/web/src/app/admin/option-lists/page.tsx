@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import type { ApiError } from "@/lib/api-client";
@@ -76,6 +77,7 @@ export default function OptionListsPage() {
   }
   return (
     <>
+      <p role="status" className="mb-3 text-sm text-gray-600">共 <strong className="text-gray-900">{manageable.length}</strong> 份選項清單，點標題展開編輯</p>
       {manageable.map((info, index) => (
         <OptionListEditor key={info.key} info={info} defaultOpen={index === 0} />
       ))}
@@ -188,7 +190,7 @@ function OptionListEditor({ info, defaultOpen }: { info: OptionListInfo; default
   const full = info.maxItems !== undefined && rows.length >= info.maxItems;
 
   return (
-    <CollapsibleCard title={info.title} hint={info.description} defaultOpen={defaultOpen}>
+    <CollapsibleCard title={loading ? info.title : `${info.title}（${rows.length} 項${info.maxItems !== undefined ? `／上限 ${info.maxItems}` : ""}，停用 ${rows.filter((r) => !r.isActive).length}）`} hint={info.description} defaultOpen={defaultOpen}>
       {error && (
         <div className="mb-3">
           <ErrorText>{error}</ErrorText>
@@ -200,7 +202,7 @@ function OptionListEditor({ info, defaultOpen }: { info: OptionListInfo; default
       ) : rows.length === 0 ? (
         <Empty>還沒有任何項目，請新增一項。</Empty>
       ) : (
-        <div className="overflow-x-auto">
+        <StickyTableScroll>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-gray-500">
@@ -290,7 +292,7 @@ function OptionListEditor({ info, defaultOpen }: { info: OptionListInfo; default
               })}
             </tbody>
           </table>
-        </div>
+        </StickyTableScroll>
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">

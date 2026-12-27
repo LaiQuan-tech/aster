@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import type { Employee } from "@/lib/admin-api";
 import {
@@ -190,7 +191,7 @@ export function BonusShareCard({
       {profitHidden ? "獎金比例與總額僅老闆與經授權人員可見；下方金額為系統估算的累計應得。" : `${basisHint}試算金額＝獎金總額 × 該成員％；實際依入帳進度分次撥款，已發放不變，差額在下一次撥款調整。`}
     </p>
 
-    <div className="mt-3 overflow-x-auto">
+    <StickyTableScroll className="mt-3">
       <table className="w-full min-w-[520px] text-sm">
         <thead><tr className="border-b border-gray-300 text-left text-xs text-gray-500">
           <th className="px-2 py-2 font-medium">角色</th>
@@ -267,7 +268,7 @@ export function BonusShareCard({
           </tr>
         </tfoot>
       </table>
-    </div>
+    </StickyTableScroll>
     {allowRosterEdit && <button type="button" className="mt-2 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" onClick={addRow}>＋ 新增一列</button>}
 
     {!locked && <div className="mt-4 flex flex-wrap items-end gap-3 border-t pt-4">

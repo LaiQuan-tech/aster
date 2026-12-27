@@ -183,7 +183,7 @@ export function MyRequests({ requests, loading, error, highlightId, defaultShift
   }
 
   return (
-    <Card title="我的申請">
+    <Card title={`我的申請（顯示 ${visible.length}／共 ${filtered.length} 筆）`}>
       <input ref={fileInputRef} type="file" accept="image/*,application/pdf" className="sr-only" onChange={onFilePicked} />
 
       <Segmented<Filter>

@@ -155,7 +155,7 @@ export default function KnowledgePage() {
         </form>
         {hits !== null && (
           <div className="mt-3">
-            <p className="mb-2 text-xs text-gray-400">{mode === "vector" ? "語意搜尋" : "關鍵字搜尋"}・{hits.length} 筆</p>
+            <p className="mb-2 text-xs text-gray-400">{mode === "vector" ? "語意搜尋" : "關鍵字搜尋"}・顯示前 {hits.length} 筆{hits.length >= 10 ? "（已達單次上限，可能還有更多，請縮小關鍵字）" : ""}</p>
             {hits.length === 0 ? (
               <Empty>沒有相關內容</Empty>
             ) : (
@@ -177,7 +177,7 @@ export default function KnowledgePage() {
 
       <Card>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-gray-700">文件（{docs.length}）</h2>
+          <h2 className="text-sm font-semibold text-gray-700">文件（{docs.length} 份，處理中 {docs.filter((d) => d.status === "pending").length}、失敗 {docs.filter((d) => d.status === "failed").length}）</h2>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={() => setAdd(add === "text" ? null : "text")} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">貼文字</button>
             <input ref={fileRef} type="file" accept={KNOWLEDGE_FILE_ACCEPT} className="hidden" onChange={(e) => void addFile(e.target.files?.[0])} />

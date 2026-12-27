@@ -471,6 +471,7 @@ export default function PayrollMonthPage() {
               onChange={setFilter}
               options={(Object.keys(ROSTER_FILTER_LABEL) as RosterFilter[]).map((k) => ({ value: k, label: `${ROSTER_FILTER_LABEL[k]} ${counts[k]}` }))}
             />
+            <span role="status" className="text-sm text-gray-500">目前顯示 {visible.length} 人</span>
           </div>
 
           {loading && !data ? (

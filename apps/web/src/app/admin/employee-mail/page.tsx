@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { apiDownload } from "@/lib/api-client";
 import { getEmployees, getBranding, saveTenantSettings, type Employee, type TenantFeatures } from "@/lib/admin-api";
@@ -170,7 +171,7 @@ export default function EmployeeMailPage() {
       <Card>
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <h2 className="text-sm font-semibold text-gray-700">配發台帳</h2>
-          <span className="text-sm text-gray-500">未配 {stats.none}・待建立 {stats.planned}・使用中 {stats.active}・已停用 {stats.suspended}</span>
+          <span className="text-sm text-gray-500">共 {rows.length} 人・未配 {stats.none}・待建立 {stats.planned}・使用中 {stats.active}・已停用 {stats.suspended}</span>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={() => void assignAllMissing()} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700" disabled={!domain.trim() || rule === "manual"}>
               一鍵配發未配的在職員工
@@ -183,7 +184,7 @@ export default function EmployeeMailPage() {
         {rows.length === 0 ? (
           <Empty>沒有員工</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -236,7 +237,7 @@ export default function EmployeeMailPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

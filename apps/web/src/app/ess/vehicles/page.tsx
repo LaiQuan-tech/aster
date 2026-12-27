@@ -397,7 +397,7 @@ export default function EssVehiclesPage() {
         )}
       </Card>
 
-      <Card title="我的預約">
+      <Card title={`我的預約（${sortedBookings.length} 筆）`}>
         {loading ? (
           <Skeleton lines={3} />
         ) : sortedBookings.length === 0 ? (

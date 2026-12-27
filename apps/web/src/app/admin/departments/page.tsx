@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, EmptyState, InlineError, PrimaryButton, Skeleton, inputCls, labelCls, useToast } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import {
@@ -181,14 +182,14 @@ export default function DepartmentsPage() {
       </CollapsibleCard>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
-        <Card title="單位列表">
+        <Card title={`單位列表（共 ${rows.length} 個）`}>
           {error && <InlineError className="mb-3">{error}</InlineError>}
           {loading ? (
             <Skeleton lines={4} />
           ) : rows.length === 0 ? (
             <EmptyState title="尚無單位" hint="請先展開上方「新增單位」，新增第一個單位" />
           ) : (
-            <div className="overflow-x-auto">
+            <StickyTableScroll>
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -259,7 +260,7 @@ export default function DepartmentsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScroll>
           )}
         </Card>
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import {
   BottomSheet,
   Button,
@@ -209,7 +210,7 @@ export default function SpecialLeaveDaysPage() {
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-sm font-medium text-gray-500">特殊假日</h2>
+            <h2 className="text-sm font-medium text-gray-500">特殊假日（{days?.length ?? 0} 筆）</h2>
             <p className="mt-1 text-xs leading-5 text-gray-400">
               颱風假、停班等特定日期。適用的員工當天不算曠職、遲到早退，也不影響全勤；有薪＝照常給薪，無薪＝依時薪扣當天沒做到的應到工時（同事假）。
               當天有到班照一般工時計並標「出勤」，加給請以薪資加減項處理。已核准的月表與已結算月份不追溯。
@@ -271,7 +272,7 @@ export default function SpecialLeaveDaysPage() {
         ) : days.length === 0 ? (
           <Empty>{year} 年還沒有特殊假日</Empty>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <StickyTableScroll className="mt-3">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -320,7 +321,7 @@ export default function SpecialLeaveDaysPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

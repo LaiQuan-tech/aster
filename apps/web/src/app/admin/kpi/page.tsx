@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { KpiScoreForm } from "@/components/KpiScoreForm";
@@ -151,7 +152,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
     <>
       <Card>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-700">考核範本</h2>
+          <h2 className="text-sm font-semibold text-gray-700">考核範本（{templates.length} 個，啟用 {templates.filter((t) => t.active).length} 個）</h2>
           <PrimaryButton type="button" onClick={() => startEdit("new")}>新增範本</PrimaryButton>
         </div>
         {templates.length === 0 ? (
@@ -335,13 +336,13 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
           </div>
           <PrimaryButton type="button" onClick={() => void load()}>查詢</PrimaryButton>
           <span className="text-sm text-gray-500">
-            評分中 {stats.draft}・已送出 {stats.submitted}・已定案 {stats.finalized}
+            共 {sorted.length} 筆・評分中 {stats.draft}・已送出 {stats.submitted}・已定案 {stats.finalized}
           </span>
         </div>
         {sorted.length === 0 ? (
           <Empty>{period || "此期間"} 沒有考核。展開下方「指派考核」開始。</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -367,7 +368,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { BOUND_SUBCONTRACT_LOCKED_NOTE, useCanManageBoundSubcontracts } from "@/lib/use-bound-subcontract-permission";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Fragment, useState } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import Link from "next/link";
@@ -383,7 +384,7 @@ export function SubcontractsCard({
                   {row.id && expandedSub === row.id && (
                     <tr className="border-b bg-gray-50/60 last:border-0">
                       <td colSpan={8} className="p-3">
-                        <div className="overflow-x-auto">
+                        <StickyTableScroll>
                           <table className="w-full text-xs">
                             <thead>
                               <tr className="border-b text-left text-gray-500">
@@ -499,7 +500,7 @@ export function SubcontractsCard({
                               })}
                             </tbody>
                           </table>
-                        </div>
+                        </StickyTableScroll>
                         <div className="mt-2 flex items-center gap-3">
                           <Button type="button" variant="secondary" className="md:min-h-10" onClick={() => addPaymentRow(row.id as string)}>＋ 新增一期</Button>
                           <PrimaryButton type="button" onClick={() => saveSubcontractPayments(row.id as string)} disabled={savingPayments === row.id}>

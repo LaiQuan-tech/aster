@@ -221,10 +221,10 @@ export function EssShell({ children }: { children: ReactNode }) {
               {appName}
             </Link>
             <nav
-              className="flex min-w-0 flex-1 justify-center overflow-x-auto"
+              className="flex min-w-0 flex-1 justify-center"
               aria-label="員工功能切換"
             >
-              <div className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] bg-black/[0.06] p-[3px]">
+              <div className="inline-flex max-w-full flex-wrap justify-center gap-0.5 rounded-[10px] bg-black/[0.06] p-[3px]">
                 {tabs.map(desktopTab)}
               </div>
             </nav>

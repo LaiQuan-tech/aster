@@ -126,6 +126,15 @@ function BookingsInner() {
       </Card>
 
       <Card>
+        {bookings !== null && (
+          <p role="status" className="mb-3 text-sm text-gray-600">
+            目前檢視共 <strong className="text-gray-900">{sorted.length}</strong> 筆預約・待簽核{" "}
+            <strong className={sorted.some((b) => b.status === "pending") ? "text-red-600" : "text-gray-900"}>
+              {sorted.filter((b) => b.status === "pending").length}
+            </strong>{" "}
+            筆<span className="ml-2 text-gray-400">往下捲可看全部</span>
+          </p>
+        )}
         {error && <InlineError>{error}</InlineError>}
         {bookings === null ? (
           <Skeleton lines={4} />

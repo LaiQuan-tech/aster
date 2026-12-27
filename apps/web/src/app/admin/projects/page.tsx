@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, Empty, ErrorText, useToast } from "@/components/admin-ui";
+import { ListCount, ListCountFooter } from "@/components/ListCount";
 import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { listVendors, type Vendor } from "@/lib/company-api";
@@ -437,6 +438,24 @@ export default function AdminProjectsPage() {
           )}
           </div>
         </div>
+        {/* 筆數一眼可見（2026-12-27 業主：不往下拉會沒發現還有資料）。 */}
+        {!loading && !listFailed && (
+          <ListCount
+            total={shown.length}
+            unit="個"
+            noun="專案"
+            extra={
+              statusFilter
+                ? [{ label: "全部案情", value: projects.length }]
+                : PROJECT_STATUS_ORDER.map((v) => ({
+                    label: PROJECT_STATUS_LABELS[v],
+                    value: projects.filter((p) => p.status === v).length,
+                  })).filter((e) => e.value > 0)
+            }
+          >
+            <span className="text-gray-400">欄位往右捲還有更多 →</span>
+          </ListCount>
+        )}
         {/* 上面的申請單卡只有財務看得到：其他人的錯誤顯示在這裡。 */}
         {!canFinance && error && !listFailed && !loading ? <div className="mb-3"><ErrorText>{error}</ErrorText></div> : null}
         {loading ? (
@@ -538,6 +557,7 @@ export default function AdminProjectsPage() {
             </table>
           </div>
         )}
+        {!loading && !listFailed && <ListCountFooter total={shown.length} unit="個" />}
       </Card>
     </>
   );

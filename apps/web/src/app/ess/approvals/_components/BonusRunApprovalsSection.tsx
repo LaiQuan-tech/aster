@@ -197,7 +197,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
             )}
 
             <details className="mt-3">
-              <summary className="cursor-pointer text-sm font-medium text-gray-700">每案怎麼算的</summary>
+              <summary className="cursor-pointer text-sm font-medium text-gray-700">每案怎麼算的（{projectLines(items).length} 案）</summary>
               <ul className="mt-2 space-y-2 text-sm">
                 {projectLines(items).map((p) => (
                   <li key={p.projectId} className="rounded-lg bg-gray-50 p-2">
@@ -215,7 +215,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
               </ul>
             </details>
             <details className="mt-2">
-              <summary className="cursor-pointer text-sm font-medium text-gray-700">每人本次金額</summary>
+              <summary className="cursor-pointer text-sm font-medium text-gray-700">每人本次金額（{employeeLines(items).length} 人）</summary>
               <ul className="mt-2 divide-y text-sm">
                 {employeeLines(items).map((e) => (
                   <li key={e.employeeId} className="flex justify-between py-1">

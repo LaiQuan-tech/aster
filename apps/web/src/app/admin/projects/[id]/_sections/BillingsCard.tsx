@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import { useInvoicedAck } from "@/components/InvoicedAckDialog";
 import { billingScheduleVersion } from "@/lib/billing-version";
@@ -260,7 +261,7 @@ export function BillingsCard({
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      <StickyTableScroll>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-left text-gray-500">
@@ -485,7 +486,7 @@ export function BillingsCard({
             </tfoot>
           )}
         </table>
-      </div>
+      </StickyTableScroll>
 
       {schedule && schedule.summary.percentageTotal !== 100 && draft.length > 0 && (
         <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">

@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useId, type RefObject } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import { useInvoicedAck } from "@/components/InvoicedAckDialog";
 import { conflictKindOf } from "@/lib/invoiced-ack";
@@ -313,7 +314,7 @@ export function ContractsCard({
       {contracts.length === 0 ? (
         <Empty>尚無文件</Empty>
       ) : (
-        <div className="overflow-x-auto">
+        <StickyTableScroll>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-gray-500">
@@ -490,7 +491,7 @@ export function ContractsCard({
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTableScroll>
       )}
 
       <input

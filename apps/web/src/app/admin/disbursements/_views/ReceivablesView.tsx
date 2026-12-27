@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import Link from "next/link";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
@@ -122,7 +123,7 @@ export default function ReceivablesView({ q }: { q: string }) {
         ) : !data || rows.length === 0 ? (
           <Empty>{q.trim() ? "沒有符合關鍵字的期別" : status === "open" ? "目前沒有未收完的期別" : "沒有資料"}</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             {/* 1280px 桌機不需左右捲動：編號／客戶併入專案欄、發票號碼併入開票日欄；長文字換行，日期與金額不換行。 */}
             <table className="w-full text-[13px]">
               <thead>
@@ -191,7 +192,7 @@ export default function ReceivablesView({ q }: { q: string }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

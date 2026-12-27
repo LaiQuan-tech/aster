@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as money } from "@/lib/money";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -133,7 +134,7 @@ export default function EssProjectDetailPage() {
           </Card>
 
           {/* 文件：一般專案文件全公司可見；合約掃描檔只給有權者（見上面 canSeeContractDocs） */}
-          <Card title="專案文件">
+          <Card title={`專案文件（${visibleDocuments.length} 份）`}>
             <input ref={fileRef} type="file" className="mb-3 block text-sm" onChange={(e) => onUpload(e.target.files?.[0])} />
             {/* 上傳失敗（檔案太大、沒權限…）原本只在「找不到專案」那個分支才顯示，載入成功後完全看不到。 */}
             {error && <div className="mb-3"><InlineError>{error}</InlineError></div>}
@@ -185,13 +186,13 @@ export default function EssProjectDetailPage() {
 
           {/* 分潤（可見性由後端決定：一般組員只看到自己那筆；負責人/部門主管看全部） */}
           <Card
-            title="獎金分潤"
+            title={`獎金分潤${membersRes ? `（${membersRes.members.length} 人）` : ""}`}
             action={<span className="text-xs text-gray-400">{canManage ? "你可檢視全部成員分潤" : "僅顯示你自己的分潤"}</span>}
           >
             {!membersRes || membersRes.members.length === 0 ? (
               <p className="text-sm text-gray-400">尚無分潤資料</p>
             ) : (
-              <div className="overflow-x-auto">
+              <StickyTableScroll>
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b text-xs text-gray-500">
@@ -213,7 +214,7 @@ export default function EssProjectDetailPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScroll>
             )}
           </Card>
         </>

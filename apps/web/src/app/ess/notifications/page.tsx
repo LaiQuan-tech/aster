@@ -182,7 +182,7 @@ export default function NotificationsPage() {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3 px-1">
-        <SectionTitle>通知</SectionTitle>
+        <SectionTitle>通知（已載入 {items.length} 則{nextOffset !== null ? "，還有更多" : ""}）</SectionTitle>
         <Button
           variant="ghost"
           size="sm"

@@ -25,6 +25,7 @@ import { buildRemittanceText, copyText } from "@/lib/remittance";
 import { visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { ListCount, ListCountFooter } from "@/components/ListCount";
 import { appliedFilters } from "@/lib/filter-panel";
 
 /** 分攤專案（去重、頓號串）；沒有分攤回空字串（格子留白）。 */
@@ -64,6 +65,8 @@ export default function RecordsView({
     [records],
   );
   const [loading, setLoading] = useState(false);
+  /** API 回傳的總筆數（totals.count）：筆數列用這個，不要只數當前頁。 */
+  const [recordsTotal, setRecordsTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [fFrom, setFFrom] = useState("");
@@ -98,6 +101,7 @@ export default function RecordsView({
       } else {
         const r = await listDisbursements({ ...filters, status: fStatus || undefined });
         setRecords(r.disbursements);
+        setRecordsTotal(r.totals.count);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "載入失敗");
@@ -255,6 +259,12 @@ export default function RecordsView({
       </Card>
 
       <Card>
+        {!loading && (
+          <ListCount
+            total={showManualPaid ? manualPaid.length : (recordsTotal ?? records.length)}
+            shown={showManualPaid ? manualPaid.length : records.length}
+          />
+        )}
         {loading ? (
           <Empty>載入中…</Empty>
         ) : showManualPaid ? (
@@ -382,6 +392,12 @@ export default function RecordsView({
               </tbody>
             </table>
           </StickyTableScroll>
+        )}
+        {!loading && (
+          <ListCountFooter
+            total={showManualPaid ? manualPaid.length : (recordsTotal ?? records.length)}
+            shown={showManualPaid ? manualPaid.length : records.length}
+          />
         )}
       </Card>
     </>

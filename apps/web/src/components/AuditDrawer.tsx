@@ -5,6 +5,7 @@
  * 掛在員工列表每列的「異動紀錄」、匯款單頁首等處；資料來自 GET /audit-logs。
  */
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button } from "@/components/ess-ui";
 import {
   AUDIT_ACTION_LABELS,
@@ -34,7 +35,7 @@ export function AuditDiffTable({ log }: { log: AuditLog }) {
     return <p className="text-xs text-gray-400">沒有可比對的欄位變動（可能只更新了時間戳）。</p>;
   }
   return (
-    <div className="overflow-x-auto">
+    <StickyTableScroll>
       <table className="w-full text-left text-xs">
         <thead>
           <tr className="border-b border-gray-200 text-gray-500">
@@ -58,7 +59,7 @@ export function AuditDiffTable({ log }: { log: AuditLog }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </StickyTableScroll>
   );
 }
 

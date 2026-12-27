@@ -544,7 +544,7 @@ export default function EmployeeDetailPage() {
       </Card>
 
       {/* 分頁：員工資料｜出勤統計表｜薪資｜薪資明細表｜休假（會計看不到薪資、薪資明細表與休假） */}
-      <div role="tablist" aria-label="員工內頁分頁" className="flex gap-1 overflow-x-auto rounded-xl border border-gray-200 bg-white p-1 print:hidden">
+      <div role="tablist" aria-label="員工內頁分頁" className="flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-white p-1 print:hidden">
         {(
           [
             ["profile", "員工資料"],

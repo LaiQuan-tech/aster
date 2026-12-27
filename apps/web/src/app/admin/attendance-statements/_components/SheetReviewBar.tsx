@@ -528,7 +528,7 @@ export function SheetReviewBar({
           </div>
           {/* 列印：平常整張卡（.sheet-review-card）不印；按「列印月表」時頁面在 body 加 print-attendance-sheet，
               只印這張逐日表、統計表藏起來（globals.css）。 */}
-          <div className="overflow-x-auto">
+          <div>
             <AttendanceSheetTable
               sheet={sheet}
               editable={sheet.status !== "locked"}

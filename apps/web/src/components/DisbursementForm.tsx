@@ -1,6 +1,7 @@
 "use client";
 
 import { splitAccountSnapshot } from "@/lib/payee-account";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { useEffect, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -844,7 +845,7 @@ export default function DisbursementForm({
             )}
           </>
         ) : (
-          <div className="mb-2 overflow-x-auto">
+          <StickyTableScroll className="mb-2">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
@@ -895,7 +896,7 @@ export default function DisbursementForm({
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
 
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-gray-200 p-3">

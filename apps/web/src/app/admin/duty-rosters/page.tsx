@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import {
   BottomSheet,
   Button,
@@ -232,7 +233,7 @@ export default function DutyRostersPage() {
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-sm font-medium text-gray-500">月排班</h2>
+            <h2 className="text-sm font-medium text-gray-500">月排班（本月 {days.length} 天{rosters ? `，已排 ${rosters.length} 格` : ""}）</h2>
             <p className="mt-1 text-xs text-gray-400">
               只排工作日；點任何一格可換人或清掉。員工端首頁會顯示今日的值日與總機。
             </p>
@@ -260,7 +261,7 @@ export default function DutyRostersPage() {
         {rosters === null ? (
           <Empty>載入中…</Empty>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <StickyTableScroll className="mt-3">
             <table className="w-full min-w-[520px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -302,7 +303,7 @@ export default function DutyRostersPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 

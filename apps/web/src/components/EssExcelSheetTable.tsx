@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { DinnerToggle, InlineTextCell } from "@/components/AttendanceSheetTable";
 import { partitionSheetDays } from "@/lib/attendance-day-filter";
 import type { SheetDayPatch, SheetDayView, SheetView } from "@/lib/attendance-sheets-api";
@@ -67,7 +68,7 @@ export function EssExcelSheetTable({
           <span className="font-medium">顯示全月</span>
         </label>
       )}
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <StickyTableScroll className="rounded-lg border border-gray-200 bg-white">
         <table className="w-full min-w-[640px] text-left text-[13px] leading-[1.4] text-gray-900" aria-label="出勤統計表">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-xs text-gray-600">
@@ -133,7 +134,7 @@ export function EssExcelSheetTable({
             )}
           </tbody>
         </table>
-      </div>
+      </StickyTableScroll>
     </div>
   );
 }

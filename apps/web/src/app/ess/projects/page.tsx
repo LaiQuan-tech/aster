@@ -26,7 +26,7 @@ export default function EssProjectsPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <p className="mb-4 text-sm text-gray-500">瀏覽公司所有專案的資料與文件。你的分潤只有你自己（與主管）看得到。</p>
+        <p className="mb-4 text-sm text-gray-500">瀏覽公司所有專案的資料與文件，共 {projects.length} 個專案，往下捲可看全部。你的分潤只有你自己（與主管）看得到。</p>
         {error && <InlineError className="mb-3">{error}</InlineError>}
         {projects.length === 0 ? (
           <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無專案</p>

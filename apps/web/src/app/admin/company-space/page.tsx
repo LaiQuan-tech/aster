@@ -223,7 +223,7 @@ export default function CompanySpacePage() {
         </form>
       </CollapsibleCard>
 
-      <Card title="內部連結">
+      <Card title={`內部連結（${links.length} 個）`}>
         {links.length === 0 ? (
           <Empty>尚無內部連結</Empty>
         ) : (

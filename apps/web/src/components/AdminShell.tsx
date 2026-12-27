@@ -333,7 +333,7 @@ function TabBar({
 
 function SubTabBar({ subTabs, activeKey }: { subTabs: AdminSubTab[]; activeKey: string | null }) {
   return (
-    <nav aria-label="子分頁" className="mt-3 flex gap-2 overflow-x-auto">
+    <nav aria-label="子分頁" className="mt-3 flex flex-wrap gap-2">
       {subTabs.map((sub) => {
         const active = sub.key === activeKey;
         return (

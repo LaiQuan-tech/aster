@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import {
   deliverPendingNotifications,
@@ -138,7 +139,7 @@ export default function AdminNotificationsPage() {
             </p>
           </div>
           <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-medium text-amber-700">
-            未讀 {unreadCount} 筆
+            已載入 {rows.length} 筆{nextOffset !== null ? "（還有更多）" : ""}・未讀 {unreadCount} 筆（已載入範圍）
           </span>
         </div>
 
@@ -181,7 +182,7 @@ export default function AdminNotificationsPage() {
         ) : visibleRows.length === 0 ? (
           <Empty>目前沒有符合條件的通知</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -232,7 +233,7 @@ export default function AdminNotificationsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
         {!loading && nextOffset !== null && (
           <div className="mt-4 flex items-center justify-center gap-3">

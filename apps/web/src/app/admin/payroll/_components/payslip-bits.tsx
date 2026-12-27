@@ -7,6 +7,7 @@
  * 後端 Email 版（apps/api/src/services/payslip-html.ts）與這裡的 printPayslip 欄位一致。
  */
 import { memo, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
 import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
@@ -454,7 +455,7 @@ export const PayslipLedgerTable = memo(function PayslipLedgerTable({
   // 課稅補發（前期更正）也在應發裡：有人有才出欄，同上「每列加總＝應發」。
   const showAdjustmentEarnings = rows.some((p) => n(bd(p).adjustmentEarnings) !== 0);
   return (
-    <div className="overflow-x-auto">
+    <StickyTableScroll>
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -543,6 +544,6 @@ export const PayslipLedgerTable = memo(function PayslipLedgerTable({
           </tr>
         </tbody>
       </table>
-    </div>
+    </StickyTableScroll>
   );
 });

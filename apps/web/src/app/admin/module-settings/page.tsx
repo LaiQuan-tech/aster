@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useMemo, useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import type { ApiError } from "@/lib/api-client";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, PrimaryButton, ErrorText, Empty, Segmented, inputCls, labelCls } from "@/components/admin-ui";
@@ -113,7 +114,7 @@ function TierEditor({
   return (
     <div>
       <p className="mb-2 text-sm font-medium text-gray-700">{title}</p>
-      <div className="overflow-x-auto rounded-lg border border-gray-100">
+      <StickyTableScroll className="rounded-lg border border-gray-100">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-gray-100 text-xs text-gray-500">
@@ -151,7 +152,7 @@ function TierEditor({
             ))}
           </tbody>
         </table>
-      </div>
+      </StickyTableScroll>
       {warning && <p className="mt-1 text-xs text-amber-700">目前存的倍率表有問題：{warning}</p>}
       <p className="mt-1 text-xs text-gray-400">{hint}。最後一段的上限留空＝沒有上限；整列留空＝沒有這一段</p>
     </div>
@@ -1166,7 +1167,7 @@ export default function ModuleSettingsPage() {
                 >
                 <div>
                   <p className="mb-2 text-sm font-medium text-gray-700">年資對照表（以「日」設定）</p>
-                  <div className="overflow-x-auto rounded-lg border border-gray-100">
+                  <StickyTableScroll className="rounded-lg border border-gray-100">
                     <table className="w-full text-left text-sm">
                       <thead>
                         <tr className="border-b border-gray-100 text-xs text-gray-500">
@@ -1208,7 +1209,7 @@ export default function ModuleSettingsPage() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </StickyTableScroll>
                   <div className="mt-2 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
@@ -1389,7 +1390,7 @@ export default function ModuleSettingsPage() {
             </div>
             {ruleVersions ? (
               ruleVersions.length > 0 ? (
-                <div className="overflow-x-auto">
+                <StickyTableScroll>
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -1443,7 +1444,7 @@ export default function ModuleSettingsPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </StickyTableScroll>
               ) : (
                 <Empty>尚無版本紀錄</Empty>
               )

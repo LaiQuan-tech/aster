@@ -140,11 +140,15 @@ export default function AnnouncementsPage() {
           hint="公司發布公告後會顯示在這裡"
         />
       ) : (
+        <>
+        <p role="status" className="mb-2 text-sm text-gray-600">共 <strong className="text-gray-900">{list.length}</strong> 則公告，往下捲可看全部</p>
         <ul className="divide-y divide-gray-100">
           {list.map((a) => (
             <AnnouncementItem key={a.id} a={a} />
           ))}
         </ul>
+        <p className="mt-3 text-center text-xs text-gray-400">— 共 {list.length} 則，已全部顯示 —</p>
+        </>
       )}
     </Card>
   );

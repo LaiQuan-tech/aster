@@ -384,7 +384,7 @@ export function LawWatchContent({
       </Card>
 
       {done.length > 0 && (
-        <Card title="最近處理紀錄">
+        <Card title={`最近處理紀錄（${done.length} 筆）`}>
           <ul className="divide-y divide-gray-100">
             {done.map((c) => (
               <ChangeRow key={c.id} change={c} />

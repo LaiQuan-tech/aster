@@ -14,6 +14,7 @@
  * 資料：GET /leave-balances/employees/:id、POST /leave-balances/adjustments、GET /requests（kind=leave）。
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { useParams, useSearchParams } from "next/navigation";
 import { Card, DetailHeading, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { getRequests, type LeaveRequest } from "@/lib/admin-api";
@@ -545,7 +546,7 @@ function EmployeeLeaveDetailContent() {
         ) : detail.adjustments.length === 0 ? (
           <Empty>尚無手動調整</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -574,7 +575,7 @@ function EmployeeLeaveDetailContent() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -583,7 +584,7 @@ function EmployeeLeaveDetailContent() {
         {detail.balances.length === 0 ? (
           <Empty>查無餘額桶</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -616,7 +617,7 @@ function EmployeeLeaveDetailContent() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
@@ -625,7 +626,7 @@ function EmployeeLeaveDetailContent() {
         {requests.length === 0 ? (
           <Empty>這一年沒有請假紀錄</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500">
@@ -650,7 +651,7 @@ function EmployeeLeaveDetailContent() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
     </>

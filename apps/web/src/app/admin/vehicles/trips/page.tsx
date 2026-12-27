@@ -99,6 +99,15 @@ function TripsInner() {
       </Card>
 
       <Card>
+        {trips !== null && (
+          <p role="status" className="mb-3 text-sm text-gray-600">
+            目前顯示 <strong className="text-gray-900">{rows.length}</strong> 筆／共 {trips.length} 筆・未還車{" "}
+            <strong className={rows.some((t) => !t.returnedAt) ? "text-red-600" : "text-gray-900"}>
+              {rows.filter((t) => !t.returnedAt).length}
+            </strong>{" "}
+            筆<span className="ml-2 text-gray-400">往下捲可看全部</span>
+          </p>
+        )}
         {error && <InlineError>{error}</InlineError>}
         {trips === null ? (
           <Skeleton lines={4} />

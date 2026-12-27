@@ -6,6 +6,7 @@
  * 手機寬度：表格包在 overflow-x-auto 裡橫捲，卡片不撐破。
  */
 import { useCallback, useEffect, useState } from "react";
+import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { Button, Card, EmptyState, InlineError, Pill, Skeleton, useToast } from "@/components/admin-ui";
 import { VEHICLE_STATUS_LABEL, VEHICLE_STATUS_TONE, alertText, alertTone, fmtKm, vehicleErrorMessage } from "@/lib/vehicle-view";
@@ -60,7 +61,7 @@ export default function AdminVehiclesPage() {
         ) : vehicles.length === 0 ? (
           <EmptyState title="還沒有車輛" hint="按「新增車輛」登記第一台公務車" />
         ) : (
-          <div className="overflow-x-auto">
+          <StickyTableScroll>
             <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
@@ -113,7 +114,7 @@ export default function AdminVehiclesPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScroll>
         )}
       </Card>
 
