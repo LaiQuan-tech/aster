@@ -243,6 +243,8 @@ export {
 // 2026-12-27 會計的後台可見範圍（web 導覽與 API 首頁彙總共用；含側欄合併的舊分區對照）
 export {
   ACCOUNTANT_DEFAULT_SCOPE,
+  ADMIN_SECTION_KEYS,
+  ADMIN_TAB_CHILDREN,
   LEGACY_TAB_ALIASES,
   MERGED_ADMIN_SECTIONS,
   accountantNavScope,
@@ -250,3 +252,17 @@ export {
   type AccountantNavScope,
 } from "./admin-role-nav.js";
 export { DISBURSEMENT_STATUS_LABELS } from "./disbursement-status.js";
+// 2026-12-27 員工生命週期：status／到職日／離職日三個事實推導階段，前後端共用同一口徑
+export {
+  EMPLOYEE_ACCOUNT_STATUSES,
+  EMPLOYMENT_STATE_LABELS,
+  canonicalEmployeeStatus,
+  candidateStatusAfterOffer,
+  deriveEmploymentState,
+  isActiveEmployeeStatus,
+  isEmployeeActiveOn,
+  isEmployedOn,
+  type EmployeeAccountStatus,
+  type EmploymentLifecycleFields,
+  type EmploymentState,
+} from "./employment-lifecycle.js";

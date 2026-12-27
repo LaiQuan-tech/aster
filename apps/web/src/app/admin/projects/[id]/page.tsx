@@ -515,6 +515,11 @@ export default function AdminProjectDetailPage() {
             複製為追加減／加做
           </Button>
         )}
+        {(canBonus || shareMeta.canEditBonus) && (
+          <a href="#project-bonus" className={buttonClass("secondary", "sm")}>
+            團隊分潤
+          </a>
+        )}
         <Link href={`/admin/projects/${project.id}/application`} className={buttonClass("secondary", "sm")}>
           列印申請單
         </Link>

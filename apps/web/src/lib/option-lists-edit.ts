@@ -51,6 +51,18 @@ export function restoreOptionRow(rows: readonly OptionRow[], key: string): Optio
   return [...rest.filter((r) => r.isActive), { ...target, isActive: true }, ...rest.filter((r) => !r.isActive)];
 }
 
+/** 新增的列和這次剛移除的選項同名 → 沿用原本那一筆（不刪、只更新），避免撞名。 */
+export function reuseRemovedOptions(rows: readonly OptionRow[], removed: readonly OptionRow[]): { rows: OptionRow[]; removed: OptionRow[] } {
+  let left = [...removed];
+  const next = rows.map((row) => {
+    const same = row.code ? undefined : left.find((r) => normalizeOptionLabel(r.label) === normalizeOptionLabel(row.label));
+    if (!same) return row;
+    left = left.filter((r) => r !== same);
+    return { ...row, code: same.code };
+  });
+  return { rows: next, removed: left };
+}
+
 /** 把第 `index` 列往上（-1）或往下（+1）挪一格；已在邊界就原樣回（回新陣列，不改原陣列）。 */
 export function moveRow<T>(rows: readonly T[], index: number, delta: -1 | 1): T[] {
   const target = index + delta;
@@ -80,6 +92,7 @@ export function validateOptionRows(rows: readonly OptionRow[], labelMax: number 
     }
     if (label.length > labelMax) return `名稱「${label.slice(0, 10)}…」超過 ${labelMax} 字。`;
     const key = normalizeOptionLabel(label);
+    if (rows.some((r) => r !== row && !r.isActive && normalizeOptionLabel(r.label) === key)) return `「${label}」在下方「已移除」裡，請按「恢復」，不用重新新增。`;
     if (seen.has(key)) return `名稱重複：「${label}」，請改一下再存。`;
     seen.add(key);
   }

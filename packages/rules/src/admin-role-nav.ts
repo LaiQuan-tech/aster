@@ -2,41 +2,103 @@
  * 會計（employees.role='accountant'）在後台看得到的分區與分頁：tenants.features.roles.accountant 的讀法。
  * 純函式，web（lib/admin-nav.ts roleNavOf）與 API（services/boss-summary.ts）共用這一份，兩端對同一筆設定的解讀才會一致。
  *
- * 2026-12-27 側欄合併：「假單與簽核」＋「出勤」→「出勤與簽核」；「薪資與費用」＋「人員」→「人事與薪資」。
- * 租戶存的是舊分區 key，讀的時候才換成新分區（不跑 migration），規則只有一條：**合併前看得到哪幾個分頁，合併後就是那幾個**。
+ * 2026-12-27 左選單改角色分區：首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／
+ * 人資（hr：員工、組織圖、出勤、薪資、招募、考核、公告）／會計（finance，key 沿用：老闆總覽、
+ * 請款放款、款項往來、費用與給付、名冊）／專案（projects：案子狀態＋團隊分潤，含獎金分潤）／管理（admin：設定＋系統）。
+ * 有 children 的 tab 左欄只列父項，子分頁在頁面頂部；tabs 清單的 key 可以是父項（整個群組）
+ * 或單一子分頁／葉分頁 key。舊分頁 key 全部保留成子分頁 key（employees、statements…），
+ * 父項 key 刻意不與子分頁同名（員工群組 employeeRecords、子分頁 employees），
+ * 所以舊設定只開原本那一頁，不因合併放大成整個群組。
+ * 例外：站台與內部連結（site）與選項清單（optionLists）頁 2026-12-27 移除（選項改各表單
+ * 就地維護），對照表不列這兩個 key——舊設定勾過它們，換算後就是沒開，不補別的頁。
+ *
+ * 租戶存的是舊分區 key（approvals／attendance／attendanceApprovals／payroll／people／
+ * peoplePayroll／announce／settings／system），讀的時候才換成新分區（不跑 migration），
+ * 規則只有一條：**合併前看得到哪幾頁，合併後就是那幾頁**。
  *   • 舊分區沒列 tabs＝當時該區的全部分頁 → 展開成明確清單，不會變成新分區的全部分頁。
  *   • 舊分區沒開 → 它的 tabs 不算數。
- * 新分區用新的 key，所以一看 key 就知道這筆設定是合併前還是合併後存的。
+ *   • 搬家的頁（簽核紀錄 approvals → 審核中心、費用與給付 expenses → 會計、專案／獎金分潤 → 專案區）用 "section/key"
+ *     標明新家，只開那一頁，不順帶開放新分區的其他頁。
+ *   • HR 限定頁（月結發薪、特殊假別、法規、未核准加班）不列入對照：會計本來就看不到，
+ *     對過來只會留下放寬的機會。
  */
 
 export interface AccountantNavScope {
   /** 可見分區 key（含 home）。 */
   sections: string[];
-  /** 分區 key → 可見分頁 key；分區沒列＝該區全部分頁。 */
+  /** 分區 key → 可見分頁 key（父項或子分頁）；分區沒列＝該區全部分頁。 */
   tabs: Record<string, string[]>;
 }
 
+/** 現行分區 key。 */
+export const ADMIN_SECTION_KEYS: readonly string[] = ["home", "review", "hr", "finance", "projects", "admin"];
+
 /**
- * 舊分區 key → 承接它的新分區，以及它原本的分頁（舊分頁 key → 新分頁 key）。
+ * 舊分區 key → 承接它的新分區（section＝主要新家，tabs 清單為空時分區仍保留），
+ * 以及它原本的分頁（舊分頁 key → 新分頁 key；搬到別區的寫 "新分區/新key"）。
  * 兩個舊分區都有 settlement：月底核銷沿用，結算作業改叫 attendanceSettlement。
- * HR 限定的分頁（法規追蹤、特殊假別、月結發薪）不列：會計本來就看不到，對過來只會留下放寬的機會。
  */
 export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; tabs: Readonly<Record<string, string>> }>> = {
   approvals: {
-    section: "attendanceApprovals",
-    tabs: { approvals: "approvals", balances: "balances", settlement: "settlement" },
+    section: "hr",
+    tabs: { approvals: "review/approvals", balances: "balances", settlement: "settlement" },
   },
   attendance: {
-    section: "attendanceApprovals",
+    section: "hr",
     tabs: { punches: "punches", statements: "statements", worklog: "worklog", settlement: "attendanceSettlement", duty: "duty" },
   },
+  attendanceApprovals: {
+    section: "hr",
+    tabs: {
+      approvals: "review/approvals",
+      punches: "punches",
+      statements: "statements",
+      worklog: "worklog",
+      balances: "balances",
+      settlement: "settlement",
+      attendanceSettlement: "attendanceSettlement",
+      duty: "duty",
+    },
+  },
   payroll: {
-    section: "peoplePayroll",
+    section: "finance",
     tabs: { expenses: "expenses" },
   },
   people: {
-    section: "peoplePayroll",
+    section: "hr",
     tabs: { employees: "employees", departments: "departments", recruitment: "recruitment", kpi: "kpi", employeeMail: "employeeMail" },
+  },
+  peoplePayroll: {
+    section: "hr",
+    tabs: {
+      employees: "employees",
+      departments: "departments",
+      recruitment: "recruitment",
+      kpi: "kpi",
+      employeeMail: "employeeMail",
+      expenses: "finance/expenses",
+    },
+  },
+  announce: {
+    section: "hr",
+    tabs: { announcements: "announcements", companyInfo: "companyInfo", knowledge: "knowledge" },
+  },
+  settings: {
+    section: "admin",
+    tabs: {
+      leaveTypes: "leaveTypes",
+      shifts: "shifts",
+      calendar: "calendar",
+      rules: "rules",
+      essTabs: "essTabs",
+      aiAccess: "aiAccess",
+      vehicles: "vehicles",
+      advanced: "advanced",
+    },
+  },
+  system: {
+    section: "admin",
+    tabs: { reports: "reports", dashboard: "dashboard", audit: "audit", backups: "backups", notifications: "notifications", ai: "ai" },
   },
 };
 
@@ -52,20 +114,53 @@ export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
   receivables: "disbursements",
   sheets: "statements",
   advances: "expenses",
+  // 2026-12-27 選項清單改在各表單就地維護；設定區只剩每個人都有的「AI 連接」。
+  optionLists: "aiAccess",
 };
 
-/** 沒設定時的會計範圍（業主決策 3；各分頁的理由見 web lib/admin-nav.ts ACCOUNTANT_DEFAULT_NAV）。 */
+/**
+ * 沒設定時的會計範圍（業主決策 3；各分頁的理由見 web lib/admin-nav.ts ACCOUNTANT_DEFAULT_NAV）。
+ * 2026-12-27 角色分區：審核中心（review 父項，含全部審核＋簽核紀錄：會計要審放款／月表／報銷）、
+ * 會計區（不含款項往來）、專案區只開專案（不含獎金分潤）、人資區只開員工與出勤統計表兩個子分頁；
+ * 管理區一頁都不開（admin: []，選項清單頁移除後只剩個人頁「AI 連接」，personal 任何角色都有）。
+ */
 export const ACCOUNTANT_DEFAULT_SCOPE: AccountantNavScope = {
-  sections: ["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"],
+  sections: ["home", "review", "finance", "projects", "hr", "admin"],
   tabs: {
-    finance: ["overview", "projects", "disbursements", "directory"],
-    attendanceApprovals: ["statements"],
-    peoplePayroll: ["employees", "expenses"],
-    settings: ["optionLists"],
+    review: ["review"],
+    finance: ["overview", "disbursements", "expenses", "directory"],
+    projects: ["projects"],
+    hr: ["employees", "statements"],
+    admin: [],
   },
 };
 
-/** 有設定但沒帶 sections 時的分區清單。用合併前的 key：當時這種設定不含「假單與簽核」，照同一套對照展開才不會多出來。 */
+/**
+ * 父項 key → 子分頁 key（與 web lib/admin-nav.ts ADMIN_TABS 的 children 對照；這裡只列
+ * 有 children 的父項）。accountantTabAllowed 查父項時，任一子分頁有開就算有開；
+ * 查子分頁時，存的是父項也算有開。hrOnly 子分頁（special、lawTracking、lawWatch、
+ * unapprovedOvertime）列在這裡只影響「父項算不算有開」，逐頁守門在 web 端依旗標擋。
+ */
+export const ADMIN_TAB_CHILDREN: Readonly<Record<string, readonly string[]>> = {
+  review: ["reviewAll", "approvals"],
+  employeeRecords: ["employees", "departments", "employeeMail"],
+  punchRecords: ["punches", "late", "worklog"],
+  attendanceStatements: ["statements", "attendanceSettlement"],
+  leave: ["balances", "settlement", "special"],
+  law: ["lawTracking", "lawWatch"],
+  announceInfo: ["announcements", "companyInfo"],
+  knowledge: ["docs", "ask"],
+  disbursements: ["list", "approvals", "pivot"],
+  projects: ["projectList", "board"],
+  directory: ["clients", "vendors", "companies"],
+  attendanceRules: ["leaveTypes", "shifts", "calendar", "rules"],
+  siteSettings: ["essTabs", "advanced"],
+  vehicles: ["list", "bookings", "trips", "settings"],
+  reportCenter: ["reports", "unapprovedOvertime", "dashboard"],
+  systemOps: ["audit", "backups", "notifications"],
+};
+
+/** 有設定但沒帶 sections 時的分區清單。用最舊的 key：當時這種設定不含「假單與簽核」，照同一套對照展開才不會多出來。 */
 const SECTIONS_WHEN_MISSING: readonly string[] = ["home", "finance", "attendance", "payroll", "people", "settings"];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -80,16 +175,24 @@ function own<T>(map: Readonly<Record<string, T>>, key: string): T | undefined {
 const strings = (v: unknown[]): string[] => v.filter((x): x is string => typeof x === "string");
 const currentTabKey = (key: string): string => own(LEGACY_TAB_ALIASES, key) ?? key;
 
+/** "section/key" → [section, key]；沒有斜線＝留在主要新家。 */
+function splitTarget(target: string, fallbackSection: string): [string, string] {
+  const slash = target.indexOf("/");
+  return slash > 0 ? [target.slice(0, slash), target.slice(slash + 1)] : [fallbackSection, target];
+}
+
 /**
- * tenants.features → 會計的可見範圍（一律是合併後的分區 key）。沒設定或格式不對 → ACCOUNTANT_DEFAULT_SCOPE。
+ * tenants.features → 會計的可見範圍（一律是現行分區 key）。沒設定或格式不對 → ACCOUNTANT_DEFAULT_SCOPE。
  * 對已經是新 key 的設定再跑一次結果不變，設定頁存回去的就是這個結果。
+ * 新舊 key 混在一起時不可以比舊 key 寬：新分區明列的 tabs 與舊分區展開的清單取交集。
  */
 export function accountantNavScope(features: unknown): AccountantNavScope {
   const roles = isRecord(features) ? features.roles : null;
   const raw = isRecord(roles) ? roles.accountant : null;
   if (!isRecord(raw)) return ACCOUNTANT_DEFAULT_SCOPE;
 
-  const listed = new Set(Array.isArray(raw.sections) ? strings(raw.sections) : SECTIONS_WHEN_MISSING);
+  const hasSections = Array.isArray(raw.sections);
+  const listed = new Set(hasSections ? strings(raw.sections as unknown[]) : SECTIONS_WHEN_MISSING);
   const rawTabs = new Map<string, string[]>();
   if (isRecord(raw.tabs)) {
     for (const [section, value] of Object.entries(raw.tabs)) {
@@ -97,37 +200,135 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     }
   }
 
-  // 舊分區展開成新分區的分頁。
+  // 舊分區展開成新分區的分頁（搬家的頁進它自己的新家）。分兩類：
+  //   main＝舊分區是新分區的前身（attendance/people/announce→hr、settings/system→admin），
+  //         它列的頁就是新分區當時的範圍，新分區明列時以明列為準、沒明列時以它為準；
+  //   cross＝搬到別區的頁（approvals→review、expenses→finance），跟新分區明列的頁聯集，不互相限縮。
+  const PREDECESSORS: Record<string, readonly string[]> = {
+    hr: ["approvals", "attendance", "attendanceApprovals", "people", "peoplePayroll", "announce"],
+    admin: ["settings", "system"],
+  };
   const sections = new Set<string>(["home"]);
-  const fromLegacy = new Map<string, string[]>();
+  const legacyMain = new Map<string, string[]>();
+  const legacyCross = new Map<string, string[]>();
+  const addLegacy = (section: string, key: string, source: string) => {
+    sections.add(section);
+    const map = PREDECESSORS[section]?.includes(source) ? legacyMain : legacyCross;
+    map.set(section, [...new Set([...(map.get(section) ?? []), key])]);
+  };
   for (const section of listed) {
     const merged = own(MERGED_ADMIN_SECTIONS, section);
-    sections.add(merged ? merged.section : section);
-    if (!merged) continue;
+    if (!merged) {
+      if (ADMIN_SECTION_KEYS.includes(section)) sections.add(section);
+      continue;
+    }
+    sections.add(merged.section);
+    if (!legacyMain.has(merged.section) && PREDECESSORS[merged.section]?.includes(section)) {
+      legacyMain.set(merged.section, []);
+    }
     const before = rawTabs.get(section);
-    const visible = before
+    const targets = before
       ? before.map((key) => own(merged.tabs, key)).filter((key): key is string => key !== undefined)
       : Object.values(merged.tabs);
-    fromLegacy.set(merged.section, [...new Set([...(fromLegacy.get(merged.section) ?? []), ...visible])]);
+    for (const target of targets) {
+      const [targetSection, targetKey] = splitTarget(target, merged.section);
+      addLegacy(targetSection, targetKey, section);
+    }
   }
 
-  // 新舊 key 混在一起時不可以比舊 key 寬；沒列在 sections 的分區，留著的 tabs 不算數。
+  // 現行分區明列的 tabs：沒列在 sections 的不算數（sections 缺席的舊設定例外，取交集限縮）；
+  // 與舊分區展開重疊時取交集，不可以比舊 key 寬。搬家的 key（hr 裡的 approvals／expenses）先歸位。
+  const explicit = new Map<string, string[]>();
+  /** explicit 來自「有列在 sections 的分區」的目標分區（搬家的頁歸位後，分區也要跟著開）。 */
+  const explicitListed = new Set<string>();
+  for (const section of ADMIN_SECTION_KEYS) {
+    const keys = rawTabs.get(section);
+    if (!keys) continue;
+    // 明列了 tabs 的分區就算 key 全部歸位到別區（finance 只列 projects），原分區也要留空清單，
+    // 不可以因為沒有 tabs 鍵變成整區開放。
+    if (listed.has(section)) {
+      if (!explicit.has(section)) explicit.set(section, []);
+      explicitListed.add(section);
+    }
+    for (const key of keys) {
+      const [targetSection, targetKey] =
+        section === "hr" && key === "approvals"
+          ? ["review", "approvals"]
+          : section === "hr" && key === "expenses"
+            ? ["finance", "expenses"]
+            : section === "finance" && (key === "projects" || key === "bonus")
+              ? ["projects", key]
+              : [section, key];
+      explicit.set(targetSection, [...new Set([...(explicit.get(targetSection) ?? []), targetKey])]);
+      if (listed.has(section)) {
+        sections.add(targetSection);
+        explicitListed.add(targetSection);
+      }
+    }
+  }
+
+  // sections 缺席的舊設定：tabs 裡沒被預設清單涵蓋的舊分區 key（attendanceApprovals／
+  // peoplePayroll…）是當時寫的限縮清單，照對照歸位後一樣取交集，不可以當成沒寫而放寬。
+  if (!hasSections) {
+    for (const [section, keys] of rawTabs) {
+      if (listed.has(section)) continue;
+      const merged = own(MERGED_ADMIN_SECTIONS, section);
+      if (!merged) continue;
+      for (const key of keys) {
+        const target = own(merged.tabs, key);
+        if (!target) continue;
+        const [targetSection, targetKey] = splitTarget(target, merged.section);
+        explicit.set(targetSection, [...new Set([...(explicit.get(targetSection) ?? []), targetKey])]);
+      }
+    }
+  }
+
+  // 舊設定整個會計區開放（finance 列了、沒列 tabs）時，專案與獎金分潤當時也在會計區裡：
+  // 專案區沒被明列就補上這兩頁，不多不少。明列了專案區（哪怕 tabs 空）就照明列的，不補。
+  if (listed.has("finance") && !rawTabs.has("finance") && !listed.has("projects")) {
+    sections.add("projects");
+    if (!explicit.has("projects")) explicit.set("projects", ["projects", "bonus"]);
+    explicitListed.add("projects");
+  }
+
   const tabs: Record<string, string[]> = {};
   for (const section of sections) {
-    const explicit = rawTabs.get(section);
-    const legacy = fromLegacy.get(section);
+    if (section === "home") continue;
+    const main = legacyMain.get(section);
+    const cross = legacyCross.get(section) ?? [];
+    const mine = explicit.get(section);
     let keys: string[] | undefined;
-    if (listed.has(section)) keys = explicit ?? legacy;
-    else if (!Array.isArray(raw.sections) && explicit) keys = legacy?.filter((key) => explicit.includes(key));
-    else keys = legacy;
+    if ((listed.has(section) || explicitListed.has(section)) && mine) {
+      // 明列為準，搬家頁聯集（正式站 finance 明列三頁＋payroll 的 expenses）。
+      keys = [...new Set([...mine, ...cross])];
+    } else if (!hasSections && mine && main) {
+      // sections 缺席的舊設定：明列的是限縮清單，跟前身分區展開的範圍取交集。
+      keys = [...new Set([...main.filter((key) => mine.includes(key)), ...cross])];
+    } else if (listed.has(section) && !mine && !main) {
+      keys = undefined; // 明列整個分區、沒列 tabs＝整區開放（跨區搬家頁本來就在區內）
+    } else if (main || cross.length > 0) {
+      keys = [...new Set([...(main ?? []), ...cross])];
+    } else if (!listed.has(section)) {
+      keys = []; // 只因舊分區的主要新家被加進來、實際一頁都沒開（payroll 只列 HR 限定頁）→ 空清單，不是整區
+    }
     if (keys) tabs[section] = keys;
   }
   return { sections: [...sections], tabs };
 }
 
-/** 會計能不能看某個後台分頁（section／tab 用合併後的 key）。 */
+/**
+ * 會計能不能看某個後台分頁（section 用現行 key；tab 可以是父項或子分頁 key）。
+ * 分區沒列 tabs＝該區全部；列了的話：存了這個 key、存了它的父項（查子分頁時），
+ * 或存了它的任一子分頁（查父項時）都算有開。舊 key 先換成現行 key 再比。
+ */
 export function accountantTabAllowed(features: unknown, section: string, tab: string): boolean {
   const scope = accountantNavScope(features);
   if (!scope.sections.includes(section)) return false;
-  return own(scope.tabs, section)?.includes(currentTabKey(tab)) ?? true;
+  const listed = own(scope.tabs, section);
+  if (!listed) return true;
+  const key = currentTabKey(tab);
+  if (listed.includes(key)) return true;
+  const children = own(ADMIN_TAB_CHILDREN, key);
+  if (children) return children.some((child) => listed.includes(child));
+  return Object.entries(ADMIN_TAB_CHILDREN).some(([parent, subs]) => subs.includes(key) && listed.includes(parent));
 }

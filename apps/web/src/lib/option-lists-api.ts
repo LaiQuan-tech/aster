@@ -10,7 +10,7 @@
  *   • `optionLabel(items, code)`：code → 名稱，找不到回 code 本身。
  *   • `optionChoices(items, selectedCode)`：下拉要列的選項＝啟用項＋目前已選的停用項（標「（已停用）」）。
  * 要掛一個新清單：後端登記表加一筆，這邊直接 `useOptionList("新的 key")` 就能用，
- * 「設定 → 選項清單」頁會自動多一張卡片。
+ * 表單欄位旁放 `ManageOptionsButton`（components/ManageOptions.tsx）就能就地維護。
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { apiFetch, type ApiError } from "./api-client";
@@ -250,6 +250,13 @@ export function invalidateOptionList(key?: string) {
     entries.delete(k);
   }
   emit();
+}
+
+/** 剛存完：重抓，但抓到之前沿用舊資料——表單上的下拉不會閃一下變成空的。還沒載入過就等同失效。 */
+export function refreshOptionList(key: string) {
+  if (entryOf(key).status !== "ready") return invalidateOptionList(key);
+  versions.set(key, versionOf(key) + 1);
+  fetchList(key);
 }
 
 let watchingSignOut = false;

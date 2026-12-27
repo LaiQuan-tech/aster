@@ -49,7 +49,9 @@ export default function ClientsPage() {
   const categoryText = (code: string) => (categories.loading ? "…" : optionLabel(categories.items, code));
   const [clients, setClients] = useState<Client[]>([]);
   const [q, setQ] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<ClientCategory | "">("");
+  const [pickedCategory, setCategoryFilter] = useState<ClientCategory | "">("");
+  // 正在篩的分類被移除了 → 當作沒篩，不然下拉寫「全部分類」、列表卻是空的。
+  const categoryFilter = !categories.loading && !categories.error && !categories.items.some((i) => i.code === pickedCategory) ? "" : pickedCategory;
   const [error, setError] = useState<string | null>(null);
   // 刪除只限 HR／平台管理員（API requireHrAdmin）；取不到角色就當不能。
   const { isHr: canDelete } = useRosterRoles();

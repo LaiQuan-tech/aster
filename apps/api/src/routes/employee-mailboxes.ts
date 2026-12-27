@@ -123,6 +123,14 @@ employeeMailboxesRouter.put(
       const today = new Date().toISOString().slice(0, 10)
       if (b.status === "active" && b.activatedOn === undefined) row.activated_on = today
       if (b.status === "suspended" && b.suspendedOn === undefined) row.suspended_on = today
+      // 狀態與日期不要各說各話（2026-12-27 簡化）：回到 planned＝還沒建，
+      // 啟用／停用日都清掉；重新 active＝不再停用，清掉舊停用日。
+      // 呼叫端明講日期時以明講為準（補登歷史）。
+      if (b.status === "planned") {
+        if (b.activatedOn === undefined) row.activated_on = null
+        if (b.suspendedOn === undefined) row.suspended_on = null
+      }
+      if (b.status === "active" && b.suspendedOn === undefined) row.suspended_on = null
       const { data: existing } = await supabaseAdmin
         .from("employee_mailboxes")
         .select("id")

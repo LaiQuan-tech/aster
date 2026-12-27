@@ -47,6 +47,9 @@ import { companies } from "./companies"
  *
  * 狀態集合刻意寫死不做成設定表：一旦可自訂，「哪些狀態算終止」就寫不死，
  * 之後請款的 gating 要跟著可設定。彈性由 `statusReason` 自由填吸收。
+ * （2026-12-27 業主要求狀態可自訂：自訂的是看板欄位 `project_statuses`，
+ * 以 system_key 對應回這四個案情，`status` 本人仍寫死——見
+ * schema/project-statuses.ts 與下方 boardStatusId。）
  */
 export const projects = pgTable(
   "projects",
@@ -157,6 +160,16 @@ export const projects = pgTable(
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     /** 刪除者員工 id。DB 端 FK → employees(id) ON DELETE SET NULL（這裡不宣告 references，比照 leadEmpId 避免循環 import）。 */
     deletedByEmpId: uuid("deleted_by_emp_id"),
+    /**
+     * 看板欄位（2026-12-27，sql/0202）：卡片在 Trello 式看板的哪一欄
+     * （project_statuses.id，租戶自訂）。null＝未分類，API 退回
+     * system_key＝status 的第一欄。**與 `status`（案情）是兩件事**：
+     * 拖到有 system_key 的欄才同步 status，純自訂欄只動這一欄，
+     * 財務的終止判斷（獎金／自動封存／換案鎖定）只看 status、不看這一欄。
+     * 這裡不宣告 references（比照 leadEmpId 避免循環 import）；DB 端 FK
+     * ON DELETE SET NULL，跨租戶一致性由 API 檢查。
+     */
+    boardStatusId: uuid("board_status_id"),
   },
   (table) => ({
     // 2026-11-12 起兩個序號唯一索引都只對未刪除的列生效（migrations/0095）。

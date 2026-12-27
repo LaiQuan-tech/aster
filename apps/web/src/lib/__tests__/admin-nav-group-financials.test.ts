@@ -36,17 +36,18 @@ describe("集團財務導覽", () => {
   });
 
   it("獎金分潤（2026-10-27 併入獎金季發放）：分頁條件＝兩者聯集——HR 不論能否看集團財務都列；總表改在頁內守門", () => {
-    expect(financeKeys(false)).toContain("bonus");
-    expect(financeKeys(true)).toContain("bonus");
+    // 2026-12-27 角色分區：獎金分潤在專案區
+    expect(tabsForSection("projects", null, { canSeeGroupFinancials: false }).map((t) => t.key)).toContain("bonus");
+    expect(tabsForSection("projects", null, { canSeeGroupFinancials: true }).map((t) => t.key)).toContain("bonus");
     expect(financeKeys(true)).not.toContain("bonusSheet");
     expect(isGroupFinancialsAdminPath("/admin/bonus-sheet")).toBe(false);
     expect(isGroupFinancialsAdminPath("/admin/bonus-runs/r1")).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/bonus-sheet", roleNav: null, canSeeGroupFinancials: false })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/bonus-runs/r1", roleNav: null, canSeeGroupFinancials: false })).toBe(true);
     // 會計：預設範圍不含；租戶開了 bonus 才列（同原「獎金季發放」，頁內兩塊對會計仍不畫，見 bonus-page-access）
-    const accountantNav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: {} };
-    expect(tabsForSection("finance", null, { roleNav: accountantNav, canSeeGroupFinancials: true }).map((t) => t.key)).toContain("bonus");
-    expect(tabsForSection("finance", null, { roleNav: { sections: ["home", "finance"], tabs: { finance: ["projects"] } }, canSeeGroupFinancials: true }).map((t) => t.key)).not.toContain("bonus");
+    const accountantNav = { sections: ["home", "projects"] as AdminSectionKey[], tabs: {} };
+    expect(tabsForSection("projects", null, { roleNav: accountantNav, canSeeGroupFinancials: true }).map((t) => t.key)).toContain("bonus");
+    expect(tabsForSection("projects", null, { roleNav: { sections: ["home", "projects"], tabs: { projects: ["projects"] } }, canSeeGroupFinancials: true }).map((t) => t.key)).not.toContain("bonus");
   });
 
   it("被擋時的說明：獎金分潤已不是集團財務頁，看不到集團財務也照一般文案；其他頁維持原說法", () => {
@@ -85,11 +86,11 @@ describe("集團總覽明細、款項往來：只給在職平台管理員（2026
   it("款項往來分頁：不是平台管理員就不列；會計自訂範圍勾了也不列；其他頁不受影響", () => {
     const keys = (canSeeGroupOverview: boolean) => tabsForSection("finance", null, { canSeeGroupOverview }).map((t) => t.key);
     expect(keys(true)).toContain("cashflow");
-    expect(keys(false)).toEqual(["overview", "projects", "disbursements", "bonus", "directory"]);
+    expect(keys(false)).toEqual(["overview", "disbursements", "expenses", "directory"]);
     // 直開網址（includeTab）時，手機頂列也不列出來
     expect(tabsForSection("finance", null, { canSeeGroupOverview: false, includeTab: "cashflow" }).map((t) => t.key)).not.toContain("cashflow");
-    const nav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: { finance: ["projects", "cashflow"] } };
-    expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key)).toEqual(["projects"]);
+    const nav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: { finance: ["overview", "cashflow"] } };
+    expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key)).toEqual(["overview"]);
     expect(open("hr_admin", false, "/admin")).toBe(true);
     expect(open("hr_admin", false, "/admin/disbursements")).toBe(true);
   });
@@ -99,9 +100,9 @@ describe("側欄「集團總覽」：首頁之後第二項，只有平台管理�
   const labels = (role: string, flag?: boolean) => navItemsFor(roleNavOf(role, null), null, canSeeGroupOverviewOf({ role, canSeeGroupOverview: flag })).map((i) => i.label);
 
   it("各角色看到的項目；其他角色與原本的分區完全相同", () => {
-    expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "專案與財務", "出勤與簽核", "人事與薪資", "公告與資訊", "設定", "系統"]);
-    expect(labels("hr_admin", true)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "公告與資訊", "設定", "系統"]);
-    expect(labels("accountant", true)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "設定"]);
+    expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "審核中心", "人資", "會計", "專案", "管理"]);
+    expect(labels("hr_admin", true)).toEqual(["首頁", "審核中心", "人資", "會計", "專案", "管理"]);
+    expect(labels("accountant", true)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
     expect(labels("platform_admin", false)).not.toContain("集團總覽");
     for (const role of ["hr_admin", "accountant"]) expect(navItemsFor(roleNavOf(role, null), null, false)).toEqual(sectionsForRole(roleNavOf(role, null)));
   });

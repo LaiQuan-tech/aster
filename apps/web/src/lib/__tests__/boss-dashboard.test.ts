@@ -117,10 +117,10 @@ describe("頂部大數字 headlineTiles", () => {
   const groupTiles = (summary: SummaryLoad, money: Load<PeriodMoney> = done(MONEY), pendingOut: Load<PendingOut> = done(PENDING)) =>
     headlineTiles({ viewer: "group", summary, money, pendingOut, linkOn: HR_LINK, period: { year: 2026, month: 10 } });
 
-  it("平台管理員：已收款／已匯出／未收款／待匯出，各自帶期間連到明細", () => {
+  it("平台管理員：已收款／未收款／待匯出／已匯出，各自帶期間連到明細", () => {
     const tiles = groupTiles(s(hrSummary()));
-    expect(tiles.map((t) => t.key)).toEqual(["received", "paidOut", "receivables", "pendingOut"]);
-    const [received, paidOut, recv, pendingOut] = tiles;
+    expect(tiles.map((t) => t.key)).toEqual(["received", "receivables", "pendingOut", "paidOut"]);
+    const [received, recv, pendingOut, paidOut] = tiles;
     expect(received).toMatchObject({ value: "1,234.6 萬", sub: "未稅，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=in&status=received" });
     expect(received.title).toContain("12,345,678 元");
     expect(paidOut).toMatchObject({ value: "400 萬", sub: "代扣前，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=out&status=paid" });
@@ -139,25 +139,25 @@ describe("頂部大數字 headlineTiles", () => {
     );
     expect(tiles.map((t) => [t.value, t.sub])).toEqual([
       ["10", "未稅，不含關係企業"],
-      ["0", "尚無支出紀錄"],
       ["0", "目前沒有逾期，含關係企業"],
       ["0", "目前沒有"],
+      ["0", "尚無支出紀錄"],
     ]);
-    expect(tiles[2].subTone).toBe("normal");
+    expect(tiles[1].subTone).toBe("normal");
     expect(JSON.stringify(tiles)).not.toMatch(/毛利|100/);
   });
 
   it("平台管理員：某塊讀不到只有那格「—」，不會變成 0", () => {
     const none = { loading: false, error: null, data: null };
     const values = (...args: Parameters<typeof groupTiles>) => groupTiles(...args).map((t) => t.value);
-    expect(values(s(hrSummary()), none)).toEqual(["—", "—", "250 萬", "35 萬"]);
-    expect(values(s(hrSummary()), done(MONEY), none)).toEqual(["1,234.6 萬", "400 萬", "250 萬", "—"]);
-    expect(values(failed())).toEqual(["1,234.6 萬", "400 萬", "—", "35 萬"]);
-    expect(values(s(hrSummary()), failed(), failed())).toEqual(["—", "—", "250 萬", "—"]);
+    expect(values(s(hrSummary()), none)).toEqual(["—", "250 萬", "35 萬", "—"]);
+    expect(values(s(hrSummary()), done(MONEY), none)).toEqual(["1,234.6 萬", "250 萬", "—", "400 萬"]);
+    expect(values(failed())).toEqual(["1,234.6 萬", "—", "35 萬", "400 萬"]);
+    expect(values(s(hrSummary()), failed(), failed())).toEqual(["—", "250 萬", "—", "—"]);
   });
 
   it("平台管理員：只付過關係企業時不說「尚無支出紀錄」", () => {
-    const paid = groupTiles(s(hrSummary()), done({ ...MONEY, paidOut: 0, affiliatePaidOut: 20_000 }))[1];
+    const paid = groupTiles(s(hrSummary()), done({ ...MONEY, paidOut: 0, affiliatePaidOut: 20_000 }))[3];
     expect(paid).toMatchObject({ value: "0", sub: "只付過關係企業，未計入" });
     expect(paid.title).toContain("20,000 元");
   });
@@ -165,7 +165,7 @@ describe("頂部大數字 headlineTiles", () => {
   it("平台管理員：換期間時留著上一份數字並標成淡化，不退回骨架", () => {
     const tiles = groupTiles(s(hrSummary()), { loading: true, error: null, data: MONEY });
     // 待匯出與期間無關，不跟著淡化
-    expect(tiles[3].stale).toBeUndefined();
+    expect(tiles[2].stale).toBeUndefined();
     expect(tiles[0]).toMatchObject({ loading: false, stale: true, value: "1,234.6 萬" });
     expect(groupTiles(loading(), loading(), loading()).every((t) => t.loading)).toBe(true);
   });

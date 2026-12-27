@@ -20,7 +20,8 @@ import {
   normalizeAdminPath,
   offLimitsCopy,
   parentPathFor,
-  queryTabFor,
+  queryNavFor,
+  searchAdminNav,
   resolveAdminPath,
   roleNavOf,
   sectionForPath,
@@ -31,15 +32,7 @@ import {
   type RoleNavConfig,
 } from "../admin-nav";
 
-const SECTION_KEYS: AdminSectionKey[] = [
-  "home",
-  "finance",
-  "attendanceApprovals",
-  "peoplePayroll",
-  "announce",
-  "settings",
-  "system",
-];
+const SECTION_KEYS: AdminSectionKey[] = ["home", "review", "hr", "finance", "projects", "admin"];
 
 /** apps/web/src/app/admin */
 const ADMIN_APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "admin");
@@ -101,7 +94,8 @@ describe("resolveAdminPath：首頁與未知路徑", () => {
 
 describe("resolveAdminPath：最長前綴", () => {
   it("專案與財務的子分頁各自亮燈，不被 /admin/projects 搶走", () => {
-    expect(resolveAdminPath("/admin/projects")).toMatchObject({ tab: "projects", sub: null, title: "專案與成員分潤" });
+    expect(resolveAdminPath("/admin/projects")).toMatchObject({ tab: "projects", sub: "projectList", title: "專案與成員分潤" });
+    expect(resolveAdminPath("/admin/projects/board")).toMatchObject({ tab: "projects", sub: "board", title: "專案看板" });
     // 2026-10-27「請款與未收款」併入「請款與放款」：舊網址不再有自己的路由（next.config 轉到 ?view=receivables）。
     expect(resolveAdminPath("/admin/projects/receivables").route.prefix).not.toBe("/admin/projects/receivables");
     expect(ADMIN_TABS.finance.map((t) => t.key)).not.toContain("receivables");
@@ -132,9 +126,9 @@ describe("resolveAdminPath：最長前綴", () => {
   });
 
   it("值日／總機；2026-11-09 現金給付（三節獎金／加班超額另計）併入「費用與給付」", () => {
-    expect(resolveAdminPath("/admin/duty-rosters")).toMatchObject({ section: "attendanceApprovals", tab: "duty", title: "值日生／總機輪播排班" });
-    expect(resolveAdminPath("/admin/special-leave-days")).toMatchObject({ section: "attendanceApprovals", tab: "special", title: "特殊假別" });
-    expect(resolveAdminPath("/admin/expenses")).toMatchObject({ section: "peoplePayroll", tab: "expenses", title: "費用與給付" });
+    expect(resolveAdminPath("/admin/duty-rosters")).toMatchObject({ section: "hr", tab: "duty", title: "值日生／總機輪播排班" });
+    expect(resolveAdminPath("/admin/special-leave-days")).toMatchObject({ section: "hr", tab: "leave", sub: "special", title: "特殊假別" });
+    expect(resolveAdminPath("/admin/expenses")).toMatchObject({ section: "finance", tab: "expenses", title: "費用與給付" });
     for (const path of ["/admin/expenses", "/admin/duty-rosters"]) {
       expect(resolveAdminPath(path).module, path).toBeUndefined();
       expect(resolveAdminPath(path).narrow, path).toBe(false);
@@ -155,7 +149,7 @@ describe("resolveAdminPath：最長前綴", () => {
 
   it("/admin/knowledge/ask → knowledge 的 ask 子分頁，且帶 module knowledge", () => {
     expect(resolveAdminPath("/admin/knowledge/ask")).toMatchObject({
-      section: "announce",
+      section: "hr",
       tab: "knowledge",
       sub: "ask",
       module: "knowledge",
@@ -166,93 +160,92 @@ describe("resolveAdminPath：最長前綴", () => {
 
   it("兩個尚未建立的新頁也有路由：/admin/module-settings/ess-tabs 與 /admin/settings/advanced（narrow）", () => {
     expect(resolveAdminPath("/admin/module-settings/ess-tabs")).toMatchObject({
-      section: "settings",
-      tab: "essTabs",
+      section: "admin",
+      tab: "siteSettings",
+      sub: "essTabs",
       narrow: true,
     });
-    expect(resolveAdminPath("/admin/module-settings")).toMatchObject({ tab: "rules", title: "規則參數", narrow: false });
-    expect(resolveAdminPath("/admin/settings/advanced")).toMatchObject({ section: "settings", tab: "advanced", narrow: true });
+    expect(resolveAdminPath("/admin/module-settings")).toMatchObject({ tab: "attendanceRules", sub: "rules", title: "規則參數", narrow: false });
+    expect(resolveAdminPath("/admin/settings/advanced")).toMatchObject({ section: "admin", tab: "siteSettings", sub: "advanced", narrow: true });
   });
 
-  it("選項清單頁移除（2026-12-27）：設定區分頁與入口", () => {
-    expect(ADMIN_TABS.settings.map((t) => t.key)).toEqual(["leaveTypes", "shifts", "calendar", "rules", "lawWatch", "essTabs", "aiAccess", "vehicles", "advanced"]);
-    expect(ADMIN_SECTIONS.find((s) => s.key === "settings")?.href).toBe("/admin/leave-types");
+  it("選項清單與站台頁移除（2026-12-27）：管理區分頁與入口，舊網址只剩轉址", () => {
+    expect(ADMIN_TABS.admin.map((t) => t.key)).toEqual(["attendanceRules", "siteSettings", "aiAccess", "vehicles", "reportCenter", "systemOps", "ai"]);
+    expect(ADMIN_SECTIONS.find((s) => s.key === "admin")?.href).toBe("/admin/leave-types");
+    // 站台設定群組只剩員工端功能開放＋進階功能，父項 href＝第一個子分頁
+    const siteSettings = ADMIN_TABS.admin.find((t) => t.key === "siteSettings");
+    expect(siteSettings?.children?.map((c) => c.key)).toEqual(["essTabs", "advanced"]);
+    expect(siteSettings?.href).toBe("/admin/module-settings/ess-tabs");
+    // 會計管理區只剩個人頁「AI 連接」（選項清單改各表單就地維護）
+    expect(tabsForSection("admin", null, { roleNav: ACCOUNTANT_DEFAULT_NAV }).map((t) => t.key)).toEqual(["aiAccess"]);
+    expect(ADMIN_ROUTES.some((r) => r.prefix === "/admin/option-lists" || r.prefix === "/admin/company-space")).toBe(false);
   });
 
-  it("出勤與簽核的分頁順序（2026-12-27 合併）；結算作業開啟後排在月底核銷後面", () => {
-    const expected = [
-      ["approvals", "簽核", "/admin/approvals"],
-      ["punches", "打卡紀錄", "/admin/punch-records"],
-      ["statements", "出勤統計表", "/admin/attendance-statements"],
-      ["worklog", "工作日誌", "/admin/punch-records?view=worklog"],
-      ["balances", "假別餘額", "/admin/leave-balances"],
-      ["settlement", "月底核銷", "/admin/leave-settlement"],
-      ["special", "特殊假別", "/admin/special-leave-days"],
+  it("人資區父項順序（2026-12-27 角色分區＋選單合併）：左欄只列父項，子分頁在頁面頂部", () => {
+    const shape = (modules: Parameters<typeof tabsForSection>[1]) => tabsForSection("hr", modules).map((t) => [t.key, t.label, t.href]);
+    expect(shape(null)).toEqual([
+      ["employeeRecords", "員工", "/admin/employees"],
+      ["punchRecords", "打卡紀錄", "/admin/punch-records"],
+      ["attendanceStatements", "出勤統計表", "/admin/attendance-statements"],
+      ["leave", "假別管理", "/admin/leave-balances"],
       ["duty", "值日／總機", "/admin/duty-rosters"],
-      ["lawTracking", "法規追蹤", "/admin/law-tracking"],
-    ];
-    const shape = (modules: Parameters<typeof tabsForSection>[1]) => tabsForSection("attendanceApprovals", modules).map((t) => [t.key, t.label, t.href]);
-    expect(shape(null)).toEqual(expected);
-    expect(shape({ attendanceSettlement: true })).toEqual([
-      ...expected.slice(0, 6),
-      ["attendanceSettlement", "結算作業", "/admin/attendance-settlement"],
-      ...expected.slice(6),
-    ]);
-    expect(resolveAdminPath("/admin/law-tracking?view=payroll")).toMatchObject({ section: "attendanceApprovals", tab: "lawTracking", title: "法規追蹤", isDetail: false });
-  });
-
-  it("人事與薪資的分頁順序（2026-12-27 合併）；排在出勤與簽核下面", () => {
-    expect(tabsForSection("peoplePayroll", { recruitment: true, kpi: true, employeeMail: true }).map((t) => [t.key, t.label, t.href])).toEqual([
-      ["employees", "員工", "/admin/employees"],
+      ["law", "法規", "/admin/law-tracking"],
       ["payroll", "月結發薪", "/admin/payroll"],
-      ["expenses", "費用與給付", "/admin/expenses"],
-      ["departments", "部門與組織圖", "/admin/departments"],
-      ["recruitment", "招募", "/admin/recruitment"],
-      ["kpi", "績效考核", "/admin/kpi"],
-      ["employeeMail", "專屬 Email", "/admin/employee-mail"],
+      ["announceInfo", "公告與資訊", "/admin/announcements"],
     ]);
-    expect(ADMIN_SECTIONS.map((s) => s.label)).toEqual(["首頁", "專案與財務", "出勤與簽核", "人事與薪資", "公告與資訊", "設定", "系統"]);
+    // 模組開啟後父項不變多，子分頁多一頁（結算作業在出勤統計表底下、專屬 Email 在員工底下）
+    const withModules = tabsForSection("hr", { attendanceSettlement: true, employeeMail: true, recruitment: true, kpi: true, knowledge: true });
+    expect(withModules.map((t) => t.key)).toEqual([
+      "employeeRecords", "punchRecords", "attendanceStatements", "leave", "duty", "law", "payroll", "recruitment", "kpi", "announceInfo", "knowledge",
+    ]);
+    expect(withModules.find((t) => t.key === "attendanceStatements")?.children?.map((c) => c.key)).toEqual(["statements", "attendanceSettlement"]);
+    expect(withModules.find((t) => t.key === "employeeRecords")?.children?.map((c) => c.key)).toEqual(["employees", "departments", "employeeMail"]);
+    expect(resolveAdminPath("/admin/law-tracking?view=payroll")).toMatchObject({ section: "hr", tab: "law", sub: "lawTracking", title: "法規追蹤", isDetail: false });
+    expect(ADMIN_SECTIONS.map((s) => s.label)).toEqual(["首頁", "審核中心", "人資", "會計", "專案", "管理"]);
   });
 
-  it("法規追蹤只給 HR／平台管理員（比照法規更新）：會計的分頁列不列、直開網址被擋（含自訂成開放整個簽核分區）", () => {
-    const wholeSection: RoleNavConfig = { sections: ["attendanceApprovals"], tabs: {} };
+  it("法規追蹤只給 HR／平台管理員（比照法規更新）：會計的分頁列不列、直開網址被擋（含自訂成開放整個人資區）", () => {
+    const wholeSection: RoleNavConfig = { sections: ["hr"], tabs: {} };
     for (const roleNav of [ACCOUNTANT_DEFAULT_NAV, wholeSection]) {
-      expect(tabsForSection("attendanceApprovals", null, { roleNav }).map((t) => t.key)).not.toContain("lawTracking");
+      expect(tabsForSection("hr", null, { roleNav }).map((t) => t.key)).not.toContain("lawTracking");
       expect(isAdminPathAllowed({ pathname: "/admin/law-tracking", roleNav, modules: {} })).toBe(false);
       expect(isAdminPathAllowed({ pathname: "/admin/law-tracking?view=updates", roleNav, modules: {} })).toBe(false);
     }
     // 開放整個新分區＝該區 HR 限定以外的全部分頁
-    expect(tabsForSection("attendanceApprovals", null, { roleNav: wholeSection }).map((t) => t.key)).toEqual(["approvals", "punches", "statements", "worklog", "balances", "settlement", "duty"]);
+    expect(tabsForSection("hr", null, { roleNav: wholeSection }).map((t) => t.key)).toEqual(["employeeRecords", "punchRecords", "attendanceStatements", "leave", "duty", "announceInfo"]);
     expect(isAdminPathAllowed({ pathname: "/admin/law-tracking", roleNav: null, modules: {} })).toBe(true);
     expect(isHrOnlyAdminPath("/admin/law-tracking")).toBe(true);
   });
 
   it("相似前綴不互相污染：payroll／leave-*／attendance-*", () => {
-    expect(resolveAdminPath("/admin/payroll")).toMatchObject({ section: "peoplePayroll", tab: "payroll", title: "月結發薪" });
-    expect(resolveAdminPath("/admin/leave-settlement")).toMatchObject({ section: "attendanceApprovals", tab: "settlement" });
-    expect(resolveAdminPath("/admin/leave-types")).toMatchObject({ section: "settings", tab: "leaveTypes" });
-    expect(resolveAdminPath("/admin/leave-balances")).toMatchObject({ section: "attendanceApprovals", tab: "balances" });
+    expect(resolveAdminPath("/admin/payroll")).toMatchObject({ section: "hr", tab: "payroll", title: "月結發薪" });
+    expect(resolveAdminPath("/admin/leave-settlement")).toMatchObject({ section: "hr", tab: "leave", sub: "settlement" });
+    expect(resolveAdminPath("/admin/leave-types")).toMatchObject({ section: "admin", tab: "attendanceRules", sub: "leaveTypes" });
+    expect(resolveAdminPath("/admin/leave-balances")).toMatchObject({ section: "hr", tab: "leave", sub: "balances" });
     // 員工假別內頁：歸在假別餘額底下、返回回總覽（2026-10-27）。
     expect(resolveAdminPath("/admin/leave-balances/abc")).toMatchObject({
-      section: "attendanceApprovals",
-      tab: "balances",
+      section: "hr",
+      tab: "leave",
+      sub: "balances",
       isDetail: true,
       title: "員工假別明細",
       parentPath: "/admin/leave-balances",
     });
     expect(resolveAdminPath("/admin/attendance-settlement")).toMatchObject({
-      section: "attendanceApprovals",
-      tab: "attendanceSettlement",
+      section: "hr",
+      tab: "attendanceStatements",
+      sub: "attendanceSettlement",
       module: "attendanceSettlement",
     });
-    expect(resolveAdminPath("/admin/attendance-statements")).toMatchObject({ section: "attendanceApprovals", tab: "statements", title: "出勤統計表" });
+    expect(resolveAdminPath("/admin/attendance-statements")).toMatchObject({ section: "hr", tab: "attendanceStatements", sub: "statements", title: "出勤統計表" });
     // 2026-11-09 遲到說明併入打卡紀錄（?view=late）：轉址目標解析成打卡紀錄分頁。
-    expect(resolveAdminPath("/admin/punch-records?view=late")).toMatchObject({ section: "attendanceApprovals", tab: "punches" });
+    expect(resolveAdminPath("/admin/punch-records?view=late")).toMatchObject({ section: "hr", tab: "punchRecords", sub: "punches" });
     expect(ADMIN_ROUTES.some((r) => r.prefix === "/admin/late-reports")).toBe(false);
   });
 
-  it("query／尾斜線不影響：/admin/approvals?status=all 是簽核分頁", () => {
-    expect(resolveAdminPath("/admin/approvals?status=all")).toMatchObject({ section: "attendanceApprovals", tab: "approvals", title: "簽核" });
+  it("query／尾斜線不影響：/admin/approvals?status=all 是審核中心的簽核紀錄子分頁", () => {
+    expect(resolveAdminPath("/admin/approvals?status=all")).toMatchObject({ section: "review", tab: "review", sub: "approvals", title: "簽核紀錄" });
+    expect(resolveAdminPath("/admin/review")).toMatchObject({ section: "review", tab: "review", sub: "reviewAll", title: "審核中心" });
     expect(resolveAdminPath("/admin/approvals/")).toEqual(resolveAdminPath("/admin/approvals"));
   });
 
@@ -263,7 +256,7 @@ describe("resolveAdminPath：最長前綴", () => {
     expect(resolveAdminPath("/admin/dashboard").module).toBe("dashboard");
     expect(resolveAdminPath("/admin/ai").module).toBe("ai");
     expect(resolveAdminPath("/admin/employees").module).toBeUndefined();
-    expect(sectionForPath("/admin/kpi").key).toBe("peoplePayroll");
+    expect(sectionForPath("/admin/kpi").key).toBe("hr");
   });
 });
 
@@ -271,9 +264,9 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
   it("/admin/projects/[id] → 專案明細，父分頁 projects", () => {
     const resolved = resolveAdminPath("/admin/projects/abc-123");
     expect(resolved).toMatchObject({
-      section: "finance",
+      section: "projects",
       tab: "projects",
-      sub: null,
+      sub: "projectList",
       title: "專案明細",
       isDetail: true,
       parentPath: "/admin/projects",
@@ -286,7 +279,7 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
   it("/admin/projects/[id]/application → pattern 路由：專案申請單，父路徑是專案明細", () => {
     const resolved = resolveAdminPath("/admin/projects/abc-123/application");
     expect(resolved).toMatchObject({
-      section: "finance",
+      section: "projects",
       tab: "projects",
       title: "專案申請單",
       isDetail: true,
@@ -319,7 +312,7 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
   });
 
   it("/admin/bonus-sheet → 獎金分潤（併入獎金季發放後的單一分頁）", () => {
-    expect(resolveAdminPath("/admin/bonus-sheet")).toMatchObject({ section: "finance", tab: "bonus", title: "獎金分潤", isDetail: false });
+    expect(resolveAdminPath("/admin/bonus-sheet")).toMatchObject({ section: "projects", tab: "bonus", title: "獎金分潤", isDetail: false });
   });
 
   it("2026-11-09 出勤月表併入出勤統計表：/admin/attendance-sheets 不再是分頁（走轉址）", () => {
@@ -329,8 +322,9 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
 
   it("/admin/employees/[id] → 員工資料（2026-10-26 員工內頁）", () => {
     expect(resolveAdminPath("/admin/employees/e1")).toMatchObject({
-      section: "peoplePayroll",
-      tab: "employees",
+      section: "hr",
+      tab: "employeeRecords",
+      sub: "employees",
       title: "員工資料",
       isDetail: true,
       parentPath: "/admin/employees",
@@ -369,8 +363,9 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
 
   it("/admin/announcements/[id] → 公告版本與簽收", () => {
     expect(resolveAdminPath("/admin/announcements/a1")).toMatchObject({
-      section: "announce",
-      tab: "announcements",
+      section: "hr",
+      tab: "announceInfo",
+      sub: "announcements",
       title: "公告版本與簽收",
       isDetail: true,
       parentPath: "/admin/announcements",
@@ -379,7 +374,8 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
 
   it("沒有 detail 的分頁其子路徑不是 detail（title 沿用分頁、parentPath null）", () => {
     expect(resolveAdminPath("/admin/departments/zzz")).toMatchObject({
-      tab: "departments",
+      tab: "employeeRecords",
+      sub: "departments",
       isDetail: false,
       parentPath: null,
     });
@@ -397,8 +393,8 @@ describe("resolveAdminPath：detail 頁（isDetail／parentPath／title）", () 
 });
 
 describe("ADMIN_SECTIONS", () => {
-  it("7 個分區、順序固定、href 不重複且都解析回自己的分區", () => {
-    expect(ADMIN_SECTIONS).toHaveLength(7);
+  it("6 個角色分區、順序固定、href 不重複且都解析回自己的分區", () => {
+    expect(ADMIN_SECTIONS).toHaveLength(6);
     expect(ADMIN_SECTIONS.map((s) => s.key)).toEqual(SECTION_KEYS);
     const hrefs = ADMIN_SECTIONS.map((s) => s.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);
@@ -419,16 +415,11 @@ describe("ADMIN_SECTIONS", () => {
 });
 
 describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
-  it("finance 6 個分頁 key 順序固定（2026-12-27 老闆總覽置頂；（請款與放款合一；款項往來只給平台管理員；獎金季發放併入獎金分潤，key 沿用 bonus；集團總覽 2026-10-27 移到首頁）", () => {
+  it("會計區 5 個父項、專案區 2 個（2026-12-27 角色分區：專案與獎金分潤移到專案區，費用與給付移到會計區）", () => {
     expect(ADMIN_TABS.finance.find((t) => t.key === "disbursements")).toMatchObject({ label: "請款與放款", href: "/admin/disbursements" });
-    expect(ADMIN_TABS.finance.map((t) => t.key)).toEqual([
-      "overview",
-      "projects",
-      "disbursements",
-      "cashflow",
-      "bonus",
-      "directory",
-    ]);
+    expect(ADMIN_TABS.finance.map((t) => t.key)).toEqual(["overview", "disbursements", "cashflow", "expenses", "directory"]);
+    expect(ADMIN_TABS.projects.map((t) => t.key)).toEqual(["projects", "bonus"]);
+    expect(ADMIN_TABS.review.map((t) => t.key)).toEqual(["review"]);
     expect(tabsForSection("finance", null).map((t) => t.key)).toEqual(ADMIN_TABS.finance.map((t) => t.key));
   });
 
@@ -451,54 +442,51 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(ADMIN_TABS.home).toEqual([]);
   });
 
-  it("發薪相關分頁（2026-11-09 合併）：只剩 月結發薪 → 費用與給付", () => {
-    expect(ADMIN_TABS.peoplePayroll.slice(1, 3).map((t) => `${t.key}:${t.label}:${t.href}`)).toEqual(["payroll:月結發薪:/admin/payroll", "expenses:費用與給付:/admin/expenses"]);
-    expect(subTabsFor("peoplePayroll", "payroll")).toEqual([]);
-    expect(subTabsFor("peoplePayroll", "expenses")).toEqual([]);
+  it("發薪相關分頁（2026-11-09 合併）：月結發薪在人資區、費用與給付在會計區，都是葉分頁", () => {
+    expect(ADMIN_TABS.hr.find((t) => t.key === "payroll")).toMatchObject({ label: "月結發薪", href: "/admin/payroll" });
+    expect(ADMIN_TABS.finance.find((t) => t.key === "expenses")).toMatchObject({ label: "費用與給付", href: "/admin/expenses" });
+    expect(subTabsFor("hr", "payroll")).toEqual([]);
+    expect(subTabsFor("finance", "expenses")).toEqual([]);
   });
 
-  it("tabsForSection('peoplePayroll')：預設 4 個；{recruitment:true} 加進來且順序照表", () => {
-    expect(tabsForSection("peoplePayroll", null).map((t) => t.key)).toEqual(["employees", "payroll", "expenses", "departments"]);
-    expect(tabsForSection("peoplePayroll", {}).map((t) => t.key)).toEqual(["employees", "payroll", "expenses", "departments"]);
-    expect(tabsForSection("peoplePayroll", { recruitment: true }).map((t) => t.key)).toEqual([
-      "employees",
-      "payroll",
-      "expenses",
-      "departments",
+  it("tabsForSection('hr')：預設 8 個父項；模組開啟加父項或子分頁，順序照表", () => {
+    const defaults = ["employeeRecords", "punchRecords", "attendanceStatements", "leave", "duty", "law", "payroll", "announceInfo"];
+    expect(tabsForSection("hr", null).map((t) => t.key)).toEqual(defaults);
+    expect(tabsForSection("hr", {}).map((t) => t.key)).toEqual(defaults);
+    expect(tabsForSection("hr", { recruitment: true }).map((t) => t.key)).toEqual([
+      ...defaults.slice(0, 7),
       "recruitment",
+      "announceInfo",
     ]);
-    expect(tabsForSection("peoplePayroll", { employeeMail: true, kpi: true, recruitment: true }).map((t) => t.key)).toEqual([
-      "employees",
-      "payroll",
-      "expenses",
-      "departments",
-      "recruitment",
-      "kpi",
-      "employeeMail",
-    ]);
-    // false／非 boolean 都算未啟用
-    expect(tabsForSection("peoplePayroll", { kpi: false }).map((t) => t.key)).toEqual(["employees", "payroll", "expenses", "departments"]);
+    // employeeMail 是子分頁模組：父項不變、員工底下多一頁
+    const withMail = tabsForSection("hr", { employeeMail: true, kpi: true, recruitment: true });
+    expect(withMail.map((t) => t.key)).toEqual([...defaults.slice(0, 7), "recruitment", "kpi", "announceInfo"]);
+    expect(withMail.find((t) => t.key === "employeeRecords")?.children?.map((c) => c.key)).toEqual(["employees", "departments", "employeeMail"]);
+    expect(tabsForSection("hr", null).find((t) => t.key === "employeeRecords")?.children?.map((c) => c.key)).toEqual(["employees", "departments"]);
+    // false／非 boolean 都算未啟用；工作日誌預設開、明確 false 才從打卡紀錄子分頁消失
+    expect(tabsForSection("hr", { kpi: false }).map((t) => t.key)).toEqual(defaults);
+    expect(tabsForSection("hr", null).find((t) => t.key === "punchRecords")?.children?.map((c) => c.key)).toEqual(["punches", "late", "worklog"]);
+    expect(tabsForSection("hr", { worklog: false }).find((t) => t.key === "punchRecords")?.children?.map((c) => c.key)).toEqual(["punches", "late"]);
   });
 
-  it("includeTab 強制保留目前所在的隱藏分頁；不認得的 key／null 沒作用", () => {
-    expect(tabsForSection("peoplePayroll", {}, { includeTab: "kpi" }).map((t) => t.key)).toEqual([
-      "employees",
-      "payroll",
-      "expenses",
-      "departments",
-      "kpi",
-    ]);
-    expect(tabsForSection("peoplePayroll", {}, { includeTab: null }).map((t) => t.key)).toEqual(["employees", "payroll", "expenses", "departments"]);
-    expect(tabsForSection("peoplePayroll", {}, { includeTab: "nope" })).toHaveLength(4);
-    expect(tabsForSection("system", null, { includeTab: "ai" }).map((t) => t.key)).toEqual([
-      "reports",
-      "unapprovedOvertime",
-      "audit",
-      "backups",
-      "notifications",
+  it("includeTab/includeSub 強制保留目前所在的隱藏分頁／子分頁；不認得的 key／null 沒作用", () => {
+    const defaults = ["employeeRecords", "punchRecords", "attendanceStatements", "leave", "duty", "law", "payroll", "announceInfo"];
+    expect(tabsForSection("hr", {}, { includeTab: "kpi" }).map((t) => t.key)).toEqual([...defaults.slice(0, 7), "kpi", "announceInfo"]);
+    expect(tabsForSection("hr", {}, { includeTab: null }).map((t) => t.key)).toEqual(defaults);
+    expect(tabsForSection("hr", {}, { includeTab: "nope" })).toHaveLength(defaults.length);
+    // 直開未啟用的工作日誌子分頁：父項照常列，子分頁被塞回來標「未啟用」
+    const worklog = tabsForSection("hr", { worklog: false }, { includeTab: "punchRecords", includeSub: "worklog" })
+      .find((t) => t.key === "punchRecords");
+    expect(worklog?.children?.map((c) => c.key)).toEqual(["punches", "late", "worklog"]);
+    expect(tabsForSection("admin", null, { includeTab: "ai" }).map((t) => t.key)).toEqual([
+      "attendanceRules",
+      "siteSettings",
+      "aiAccess",
+      "reportCenter",
+      "systemOps",
       "ai",
     ]);
-    expect(tabsForSection("announce", { knowledge: true }).map((t) => t.key)).toEqual(["announcements", "companyInfo", "knowledge"]);
+    expect(tabsForSection("hr", { knowledge: true }).map((t) => t.key)).toContain("knowledge");
   });
 
   it("subTabsFor：有 children 回子分頁（含 href）、沒有回 []、null 回 []", () => {
@@ -509,8 +497,8 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     ]);
     expect(subTabsFor("finance", "reports")).toEqual([]);
     expect(subTabsFor("finance", "directory").map((s) => s.key)).toEqual(["clients", "vendors", "companies"]);
-    expect(subTabsFor("announce", "knowledge").map((s) => s.key)).toEqual(["docs", "ask"]);
-    expect(subTabsFor("finance", "projects")).toEqual([]);
+    expect(subTabsFor("hr", "knowledge").map((s) => s.key)).toEqual(["docs", "ask"]);
+    expect(subTabsFor("projects", "projects").map((t) => t.key)).toEqual(["projectList", "board"]);
     expect(subTabsFor("finance", null)).toEqual([]);
     expect(subTabsFor("home", undefined)).toEqual([]);
   });
@@ -520,9 +508,9 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(narrowRoutes).toEqual([
       "/admin/shifts",
       "/admin/module-settings/ess-tabs",
+      "/admin/settings/advanced",
       "/admin/settings/ai-access",
       "/admin/vehicles/settings",
-      "/admin/settings/advanced",
     ]);
     expect(resolveAdminPath("/admin/shifts").narrow).toBe(true);
     expect(resolveAdminPath("/admin/employees").narrow).toBe(false);
@@ -532,24 +520,25 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
 describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／tabsForSection({ roleNav })", () => {
   const NAV = ACCOUNTANT_DEFAULT_NAV;
 
-  it("會計預設範圍不含 bonus／月結發薪；人事與薪資只有「員工」「費用與給付」；分區只有 首頁、專案與財務、出勤與簽核、人事與薪資、設定（只有 AI 連接）", () => {
-    expect(NAV.sections).toEqual(["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"]);
-    const finance = tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key);
-    expect(finance).not.toContain("bonus");
-    expect(finance).toEqual(["overview", "projects", "disbursements", "directory"]);
-    const payroll = tabsForSection("peoplePayroll", null, { roleNav: NAV }).map((t) => t.key);
-    expect(payroll).toEqual(["employees", "expenses"]);
-    expect(payroll).not.toContain("payroll");
-    // 出勤統計表：會計可看（金額在 API 端遮成「—」）。
-    expect(tabsForSection("attendanceApprovals", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["statements"]);
-    expect(tabsForSection("peoplePayroll", { recruitment: true }, { roleNav: NAV }).map((t) => t.key)).toEqual(["employees", "expenses"]);
-    // 設定區只有個人頁「AI 連接」（personal：管自己的金鑰，任何角色都有）；
-    // 假別、班別、規則參數、進階功能等仍是 HR 專屬
-    expect(tabsForSection("settings", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["aiAccess"]);
-    // 沒列在 tabs 的分區＝該區全部（module 開關照舊）
-    expect(tabsForSection("system", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["reports", "audit", "backups", "notifications"]);
+  it("會計預設範圍：審核中心＋會計區＋專案區的專案＋人資區員工/出勤統計表子分頁＋管理區只有 AI 連接，不含 bonus／月結發薪／款項往來", () => {
+    expect(NAV.sections).toEqual(["home", "review", "finance", "projects", "hr", "admin"]);
+    expect(tabsForSection("review", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["review"]);
+    expect(tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["overview", "disbursements", "expenses", "directory"]);
+    expect(tabsForSection("projects", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["projects"]);
+    // 人資區只開員工與出勤統計表兩個子分頁：父項可見、href 直達那一頁，子分頁只剩那一個（不放大成群組）
+    const hr = tabsForSection("hr", { recruitment: true, employeeMail: true }, { roleNav: NAV });
+    expect(hr.map((t) => t.key)).toEqual(["employeeRecords", "attendanceStatements"]);
+    expect(hr[0]?.children?.map((c) => c.key)).toEqual(["employees"]);
+    expect(hr[1]?.children?.map((c) => c.key)).toEqual(["statements"]);
+    expect(hr.map((t) => t.key)).not.toContain("payroll");
+    // 管理區只剩個人頁「AI 連接」（personal：管自己的金鑰，任何角色都有；選項清單頁已移除）
+    expect(tabsForSection("admin", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["aiAccess"]);
     // includeTab 仍強制保留（直開未開放網址時分頁列標「未開放」）
-    expect(tabsForSection("peoplePayroll", null, { roleNav: NAV, includeTab: "payroll" }).map((t) => t.key)).toEqual(["employees", "payroll", "expenses"]);
+    expect(tabsForSection("hr", null, { roleNav: NAV, includeTab: "payroll" }).map((t) => t.key)).toEqual([
+      "employeeRecords",
+      "attendanceStatements",
+      "payroll",
+    ]);
   });
 
   it("個人頁 AI 連接（personal）：會計範圍再怎麼限縮，直開網址都放行", () => {
@@ -557,43 +546,47 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     expect(isAdminPathAllowed({ pathname: "/admin/settings/advanced", roleNav: { sections: ["home"], tabs: {} } })).toBe(false);
   });
 
-  it("sectionsForRole：null → 7 個分區原樣；會計 → 5 個且 href 改成該區第一個可見分頁", () => {
+  it("sectionsForRole：null → 6 個分區原樣（人資在會計前面）；會計 → 會計區排前面、href 改成該區第一個可見分頁", () => {
     expect(sectionsForRole(null)).toEqual([...ADMIN_SECTIONS]);
     expect(sectionsForRole(undefined).map((s) => s.key)).toEqual(SECTION_KEYS);
     const acc = sectionsForRole(NAV);
-    expect(acc.map((s) => s.key)).toEqual(["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"]);
+    expect(acc.map((s) => s.key)).toEqual(["home", "review", "finance", "projects", "hr", "admin"]);
     expect(acc.map((s) => s.href)).toEqual([
       "/admin",
+      "/admin/review",
       "/admin/finance",
-      "/admin/attendance-statements",
+      "/admin/projects",
       "/admin/employees",
       "/admin/settings/ai-access",
     ]);
     // 分區被列了但一個分頁都不剩 → 不列
-    expect(sectionsForRole({ sections: ["home", "system"], tabs: { system: ["nope"] } }).map((s) => s.key)).toEqual(["home"]);
+    expect(sectionsForRole({ sections: ["home", "hr"], tabs: { hr: ["nope"] } }).map((s) => s.key)).toEqual(["home"]);
   });
 
-  it("hrOnly 目前只有「未核准加班」報表（2026-11；集團總覽 2026-10-27 移到首頁；獎金分潤同日併入、改在頁內區塊守門，見 lib/bonus-page-access.ts）", () => {
-    const hrOnlyKeys = (Object.values(ADMIN_TABS).flat() as Array<{ key: string; hrOnly?: boolean }>).filter((t) => t.hrOnly).map((t) => t.key);
-    // 2026-11-17：特殊假別（API requireHrAdmin）也是 hrOnly；2026-12-24 法規更新同。
-    // 2026-12-27：款項往來（另有 groupOverview，只給平台管理員）；法規追蹤（重用法規更新的 API，同樣 requireHrAdmin）。
-    expect(hrOnlyKeys).toEqual(["cashflow", "special", "lawTracking", "payroll", "lawWatch", "unapprovedOvertime"]);
-    expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
-    expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
-    expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("groupFinancials");
+  it("hrOnly 葉分頁與子分頁（款項往來、月結發薪、特殊假別、法規、未核准加班）：會計怎麼勾都不列", () => {
+    const hrOnlyKeys = Object.values(ADMIN_TABS)
+      .flat()
+      .flatMap((tab) => [
+        ...(tab.hrOnly ? [tab.key] : []),
+        ...(tab.children ?? []).filter((child) => child.hrOnly).map((child) => child.key),
+      ]);
+    expect(hrOnlyKeys).toEqual(["special", "lawTracking", "lawWatch", "payroll", "cashflow", "unapprovedOvertime"]);
+    expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
+    expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
 
-    // 獎金分潤不再 hrOnly：HR 看得到；會計預設範圍沒開 bonus 不列；自訂成「整個財務分區」就列（同原「獎金季發放」，頁內兩塊對會計仍不畫）
-    expect(tabsForSection("finance", null).map((t) => t.key)).toContain("bonus");
-    expect(tabsForSection("finance", null, { roleNav: null }).map((t) => t.key)).toContain("bonus");
-    expect(tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key)).not.toContain("bonus");
+    // 獎金分潤不再 hrOnly：HR 看得到；會計預設範圍沒開 bonus 不列；舊設定整個會計區開放（finance 沒列 tabs）
+    // 當時含專案與獎金分潤，歸位到專案區後照樣列（頁內兩塊對會計仍不畫）
+    expect(tabsForSection("projects", null).map((t) => t.key)).toContain("bonus");
+    expect(tabsForSection("projects", null, { roleNav: NAV }).map((t) => t.key)).not.toContain("bonus");
     const custom = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"] } } });
-    const customFinance = tabsForSection("finance", null, { roleNav: custom }).map((t) => t.key);
-    expect(customFinance).toEqual(["overview", "projects", "disbursements", "bonus", "directory"]);
-    // 舊設定殘留的 bonusSheet／groupOverview（已不存在的分頁）明列進白名單也不會冒出來
+    expect(tabsForSection("finance", null, { roleNav: custom }).map((t) => t.key)).toEqual(["overview", "disbursements", "expenses", "directory"]);
+    expect(tabsForSection("projects", null, { roleNav: custom }).map((t) => t.key)).toEqual(["projects", "bonus"]);
+    // 舊設定殘留的 bonusSheet／groupOverview（已不存在的分頁）明列進白名單也不會冒出來；projects 歸位專案區
     const listed = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"], tabs: { finance: ["projects", "bonusSheet", "groupOverview"] } } } });
-    expect(tabsForSection("finance", null, { roleNav: listed }).map((t) => t.key)).toEqual(["projects"]);
+    expect(tabsForSection("finance", null, { roleNav: listed }).map((t) => t.key)).toEqual([]);
+    expect(tabsForSection("projects", null, { roleNav: listed }).map((t) => t.key)).toEqual(["projects"]);
     // includeTab（直開網址）仍會把沒開放的分頁塞回分頁列，讓 AdminShell 標「未開放」
-    expect(tabsForSection("finance", null, { roleNav: NAV, includeTab: "bonus" }).map((t) => t.key)).toContain("bonus");
+    expect(tabsForSection("projects", null, { roleNav: NAV, includeTab: "bonus" }).map((t) => t.key)).toContain("bonus");
   });
 
   it("roleNavOf：非會計 → null；會計沒設定 → 預設；features.roles.accountant 有效時整鍵覆蓋（只收認得的 key、補 home）", () => {
@@ -604,18 +597,22 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     expect(roleNavOf("accountant", null)).toBe(NAV);
     expect(roleNavOf("accountant", {})).toBe(NAV);
     expect(roleNavOf("accountant", { roles: { accountant: "finance" } })).toBe(NAV);
+    // 舊分區 system → 管理區（沒列 tabs＝當時整區）；finance 明列的 projects 歸位專案區
     expect(roleNavOf("accountant", { roles: { accountant: { sections: ["system", "finance", "bogus"], tabs: { finance: ["projects"], bogus: ["x"], system: "all" } } } })).toEqual({
-      sections: ["home", "finance", "system"],
-      tabs: { finance: ["projects"] },
-    });
-    // 只帶 tabs → sections 退回預設的分區清單（合併前沒列 tabs 的舊分區＝當時那一區的全部分頁）
-    expect(roleNavOf("accountant", { roles: { accountant: { tabs: { people: ["employees", "departments"] } } } })).toEqual({
-      sections: NAV.sections,
+      sections: ["home", "finance", "projects", "admin"],
       tabs: {
-        attendanceApprovals: ["punches", "statements", "worklog", "attendanceSettlement", "duty"],
-        peoplePayroll: ["expenses", "employees", "departments"],
+        finance: [],
+        projects: ["projects"],
+        admin: ["reports", "dashboard", "audit", "backups", "notifications", "ai"],
       },
     });
+    // 只帶 tabs → sections 退回最舊的預設分區清單（沒列 tabs 的舊分區＝當時那一區的全部分頁），
+    // 再照角色分區對照展開：出勤＋人員進人資區、費用進會計區、設定進管理區，不含審核中心與假單簽核
+    const onlyTabs = roleNavOf("accountant", { roles: { accountant: { tabs: { people: ["employees", "departments"] } } } });
+    expect(onlyTabs?.sections).toEqual(expect.arrayContaining(["home", "finance", "hr", "admin"]));
+    expect(onlyTabs?.sections).not.toContain("review");
+    expect(onlyTabs?.tabs.hr).toEqual(["punches", "statements", "worklog", "attendanceSettlement", "duty", "employees", "departments"]);
+    expect(onlyTabs?.tabs.finance).toBeUndefined(); // finance 在舊預設清單裡整區開放，expenses 本來就在區內
   });
 });
 
@@ -632,12 +629,11 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
       "/admin/payroll-tax",
       "/admin/festival-bonuses",
       "/admin/overtime-settlements",
-      "/admin/approvals",
       "/admin/punch-records",
       "/admin/departments",
       "/admin/announcements",
       "/admin/leave-types",
-      // 設定區只有 AI 連接，其餘（班別、行事曆、規則參數、員工端功能開放、進階功能）仍是 HR 專屬
+      // 管理區只有 AI 連接，其餘（班別、行事曆、規則參數、員工端功能開放、進階功能）仍是 HR 專屬
       "/admin/shifts",
       "/admin/calendar",
       "/admin/module-settings",
@@ -673,12 +669,16 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
       "/admin/expenses?section=advances",
       "/admin/employees",
       "/admin/employees/zzz",
+      // 審核中心（2026-12-27）：全部審核＋簽核紀錄都開給會計
+      "/admin/review",
+      "/admin/approvals",
+      "/admin/approvals?status=all",
     ]) {
       expect(allowed(path), path).toBe(true);
     }
   });
 
-  it("獎金分潤（2026-10-27 併入後不再 hrOnly）：會計預設範圍直開 → false；自訂成整個財務分區 → true；HR → true", () => {
+  it("獎金分潤（2026-10-27 併入後不再 hrOnly）：會計預設範圍直開 → false；舊設定整個會計區開放 → true；HR → true", () => {
     expect(allowed("/admin/bonus-sheet")).toBe(false);
     const wholeFinance = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"] } } });
     expect(allowed("/admin/bonus-sheet", wholeFinance ?? NAV)).toBe(true);
@@ -707,8 +707,11 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
     expect(isAdminPathAllowed({ pathname: "/admin/ai", roleNav: nav })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/ai", roleNav: nav, modules: { ai: true } })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/employees", roleNav: nav })).toBe(false);
+    // 選項清單頁已移除（舊網址轉到客戶名冊）：直開不放行；舊設定勾過它，換算後管理區只剩 AI 連接
+    expect(isAdminPathAllowed({ pathname: "/admin/option-lists", roleNav: nav })).toBe(false);
     const withSettings = roleNavOf("accountant", { roles: { accountant: { sections: ["settings"], tabs: { settings: ["optionLists"] } } } });
     expect(isAdminPathAllowed({ pathname: "/admin/shifts", roleNav: withSettings })).toBe(false);
+    expect(isAdminPathAllowed({ pathname: "/admin/settings/ai-access", roleNav: withSettings })).toBe(true);
   });
 
   it("首頁老闆看板：會計看不到獎金／快照兩張（目標頁未開放），放款／未收款看得到", () => {
@@ -738,7 +741,7 @@ describe("ADMIN_MODULES／isModuleEnabled／adminModulesOf", () => {
       "worklog",
     ]);
     for (const mod of ADMIN_MODULES) {
-      const routes = ADMIN_ROUTES.filter((r) => r.module === mod.key && r.prefix === mod.href);
+      const routes = ADMIN_ROUTES.filter((r) => r.module === mod.key && r.prefix === normalizeAdminPath(mod.href));
       expect(routes, mod.key).toHaveLength(1);
       expect(routes[0]?.section).toBe(mod.section);
       expect(mod.label.length).toBeGreaterThan(0);
@@ -773,14 +776,16 @@ describe("ADMIN_MODULES／isModuleEnabled／adminModulesOf", () => {
 });
 
 describe("ADMIN_ROUTES", () => {
-  it("首頁精準路由只有一條；pattern 路由只有專案申請單與獎金批次明細；非 pattern 的 prefix 不重複", () => {
+  it("首頁精準路由只有一條；pattern 路由只有專案申請單與獎金批次明細；非 pattern 的 prefix 只有打卡三檢視重複", () => {
     expect(ADMIN_ROUTES.filter((r) => r.exact)).toEqual([{ prefix: "/admin", exact: true, section: "home", tab: null, title: "" }]);
     const patterns = ADMIN_ROUTES.filter((r) => r.pattern);
     expect(patterns).toHaveLength(2);
-    expect(patterns[0]).toMatchObject({ prefix: "/admin/projects", section: "finance", tab: "projects", title: "專案申請單" });
-    expect(patterns[1]).toMatchObject({ prefix: "/admin/bonus-runs", section: "finance", tab: "bonus", title: "獎金批次", parent: "/admin/bonus-sheet" });
+    expect(patterns[0]).toMatchObject({ prefix: "/admin/projects", section: "projects", tab: "projects", title: "專案申請單" });
+    expect(patterns[1]).toMatchObject({ prefix: "/admin/bonus-runs", section: "projects", tab: "bonus", title: "獎金批次", parent: "/admin/bonus-sheet" });
+    // 非 pattern 的 prefix 只有打卡紀錄三檢視（打卡／遲到／工作日誌同路徑、靠 query 分）重複，其餘不重複
     const prefixes = ADMIN_ROUTES.filter((r) => !r.pattern).map((r) => r.prefix);
-    expect(new Set(prefixes).size).toBe(prefixes.length);
+    const dupes = prefixes.filter((prefix, i) => prefixes.indexOf(prefix) !== i);
+    expect(dupes).toEqual(["/admin/punch-records", "/admin/punch-records"]);
   });
 
   it("首頁以外每條路由都有 title 與 desc（pattern 路由除外），detail 的 title 不為空", () => {
@@ -795,13 +800,13 @@ describe("ADMIN_ROUTES", () => {
   it("11 種 detail：projects／disbursements list／客戶／廠商／假別餘額員工內頁／employees／announcements／公務車車輛／公務車用車紀錄／專案申請單／獎金批次", () => {
     const details = ADMIN_ROUTES.filter((r) => r.detail).map((r) => `${r.prefix}${r.pattern ? "#pattern" : ""}`);
     expect(details).toEqual([
-      "/admin/projects",
+      "/admin/employees",
+      "/admin/leave-balances",
+      "/admin/announcements",
       "/admin/disbursements",
       "/admin/clients",
       "/admin/vendors",
-      "/admin/leave-balances",
-      "/admin/employees",
-      "/admin/announcements",
+      "/admin/projects",
       "/admin/vehicles",
       "/admin/vehicles/trips",
       "/admin/projects#pattern",
@@ -874,48 +879,55 @@ describe("檔案系統覆蓋（app/admin/**/page.tsx）", () => {
 
 describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋的提示（2026-10-11）", () => {
   const HR_ONLY_TABS = (Object.entries(ADMIN_TABS) as Array<[AdminSectionKey, readonly (typeof ADMIN_TABS)[AdminSectionKey][number][]]>).flatMap(
-    ([section, tabs]) => tabs.filter((tab) => tab.hrOnly).map((tab) => ({ section, tab })),
+    ([section, tabs]) =>
+      tabs.flatMap((tab) => [
+        ...(tab.hrOnly ? [{ section, tab: { key: tab.key, href: tab.href, groupOverview: tab.groupOverview } }] : []),
+        ...(tab.children ?? [])
+          .filter((child) => child.hrOnly)
+          .map((child) => ({ section, tab: { key: child.key, href: child.href, groupOverview: child.groupOverview } })),
+      ]),
   );
 
-  it("configurableTabsForRole：「會計可用範圍」可勾選的分頁排除 hrOnly（財務分區是款項往來），其餘照表、順序不變", () => {
+  it("configurableTabsForRole：「會計可用範圍」逐頁勾選（葉分頁＋子分頁），排除 hrOnly", () => {
     const finance = configurableTabsForRole("finance").map((t) => t.key);
-    expect(finance).not.toContain("groupOverview");
-    expect(finance).not.toContain("bonusSheet");
-    expect(finance).toEqual(ADMIN_TABS.finance.filter((t) => t.key !== "cashflow").map((t) => t.key));
-    expect(finance).toEqual(expect.arrayContaining(["projects", "disbursements", "bonus", "directory"]));
-    // 沒有 hrOnly 分頁的分區：跟 ADMIN_TABS 完全一樣
-    for (const section of SECTION_KEYS) {
-      const expected = ADMIN_TABS[section].filter((t) => !t.hrOnly).map((t) => t.key);
-      expect(configurableTabsForRole(section).map((t) => t.key), section).toEqual(expected);
-    }
-    // 任何 hrOnly 分頁都不會出現在可勾選清單
+    expect(finance).not.toContain("cashflow");
+    expect(finance).toEqual(["overview", "list", "approvals", "pivot", "expenses", "clients", "vendors", "companies"]);
+    expect(configurableTabsForRole("projects").map((t) => t.key)).toEqual(["projectList", "board", "bonus"]);
+    expect(configurableTabsForRole("review").map((t) => t.key)).toEqual(["reviewAll", "approvals"]);
+    // 子分頁帶父項標籤（設定頁顯示「員工／部門與組織圖」）
+    expect(configurableTabsForRole("hr").find((t) => t.key === "departments")).toMatchObject({
+      parentKey: "employeeRecords",
+      parentLabel: "員工",
+    });
+    // 任何 hrOnly 頁都不會出現在可勾選清單
     for (const { section, tab } of HR_ONLY_TABS) {
       expect(configurableTabsForRole(section).map((t) => t.key)).not.toContain(tab.key);
     }
   });
 
-  it("nextRoleTabs：勾／取消單一分頁——沒有 tabs 鍵（＝全部）先展開再加減，只算可勾選的分頁，照表順序", () => {
+  it("nextRoleTabs：勾／取消一頁——沒有 tabs 鍵（＝全部）先展開再加減，只算可勾選的頁，照表順序存葉 key", () => {
     const configurable = configurableTabsForRole("finance").map((t) => t.key);
-    // 原本沒有 tabs 鍵＝該區全部：取消 directory → 其餘全留，且不含已移除的 bonusSheet
-    expect(nextRoleTabs("finance", undefined, "directory", false)).toEqual(configurable.filter((k) => k !== "directory"));
-    expect(nextRoleTabs("finance", undefined, "directory", false)).not.toContain("bonusSheet");
+    // 原本沒有 tabs 鍵＝該區全部：取消名冊父項 → 名冊三頁全拿掉，其餘全留
+    expect(nextRoleTabs("finance", undefined, "directory", false)).toEqual(
+      configurable.filter((k) => !["clients", "vendors", "companies"].includes(k)),
+    );
+    // 存的是父項 key：取消其中一頁只拿掉那頁，群組其他頁保留（展開成葉 key）
+    expect(nextRoleTabs("finance", ["directory"], "vendors", false)).toEqual(["clients", "companies"]);
     // 已有清單：再勾回來 → 照表順序插回去（不是接在最後）
-    expect(nextRoleTabs("finance", ["projects", "bonus"], "disbursements", true)).toEqual(["projects", "disbursements", "bonus"]);
-    // 取消清單裡的一個
-    expect(nextRoleTabs("finance", ["projects", "disbursements", "bonus"], "disbursements", false)).toEqual(["projects", "bonus"]);
-    // 重複勾／重複取消是冪等的
-    expect(nextRoleTabs("finance", ["projects"], "projects", true)).toEqual(["projects"]);
-    expect(nextRoleTabs("finance", ["projects"], "disbursements", false)).toEqual(["projects"]);
-    // 取消到沒有 → 空陣列（該區沒有任何可見分頁）
-    expect(nextRoleTabs("finance", ["projects"], "projects", false)).toEqual([]);
+    expect(nextRoleTabs("finance", ["overview", "expenses"], "list", true)).toEqual(["overview", "list", "expenses"]);
+    // 勾父項＝它的子分頁全勾
+    expect(nextRoleTabs("finance", ["overview"], "disbursements", true)).toEqual(["overview", "list", "approvals", "pivot"]);
+    // 重複勾／重複取消是冪等的；取消到沒有 → 空陣列
+    expect(nextRoleTabs("finance", ["overview"], "overview", true)).toEqual(["overview"]);
+    expect(nextRoleTabs("finance", ["overview"], "expenses", false)).toEqual(["overview"]);
+    expect(nextRoleTabs("finance", ["overview"], "overview", false)).toEqual([]);
   });
 
   it("nextRoleTabs：殘留的 hrOnly／不認得的 key 順手丟掉；勾 hrOnly 的 key 不會加進去", () => {
-    // 舊版設定頁可能把 groupOverview／bonusSheet（都已移除的分頁）展開進清單
-    expect(nextRoleTabs("finance", ["projects", "groupOverview", "bonusSheet", "nope"], "disbursements", true)).toEqual(["projects", "disbursements"]);
-    expect(nextRoleTabs("finance", ["projects", "groupOverview"], "projects", false)).toEqual([]);
-    expect(nextRoleTabs("finance", ["projects"], "bonusSheet", true)).toEqual(["projects"]);
-    expect(nextRoleTabs("finance", undefined, "bonusSheet", true)).toEqual(configurableTabsForRole("finance").map((t) => t.key));
+    expect(nextRoleTabs("finance", ["overview", "cashflow", "bonusSheet", "nope"], "expenses", true)).toEqual(["overview", "expenses"]);
+    expect(nextRoleTabs("finance", ["overview", "cashflow"], "overview", false)).toEqual([]);
+    expect(nextRoleTabs("finance", ["overview"], "cashflow", true)).toEqual(["overview"]);
+    expect(nextRoleTabs("finance", undefined, "cashflow", true)).toEqual(configurableTabsForRole("finance").map((t) => t.key));
   });
 
   it("舊分頁 key receivables（2026-10-27 併入請款與放款）：存過舊 key 的會計範圍視同勾了 disbursements", () => {
@@ -923,13 +935,15 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
       receivables: "disbursements",
       sheets: "statements",
       advances: "expenses",
+      optionLists: "aiAccess",
     });
     // 設定頁再勾／取消時舊 key 換成新 key，不會被當成不認得的 key 丟掉
-    expect(nextRoleTabs("finance", ["projects", "receivables"], "directory", true)).toEqual(["projects", "disbursements", "directory"]);
-    expect(nextRoleTabs("finance", ["projects", "receivables"], "disbursements", false)).toEqual(["projects"]);
+    expect(nextRoleTabs("finance", ["overview", "receivables"], "directory", true)).toEqual(["overview", "list", "approvals", "pivot", "clients", "vendors", "companies"]);
+    expect(nextRoleTabs("finance", ["overview", "receivables"], "disbursements", false)).toEqual(["overview"]);
     // 讀取端：只勾過「請款與未收款」的會計仍看得到合併後的頁（含舊網址轉過去的位置）
     const legacyOnly = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"], tabs: { finance: ["projects", "receivables"] } } } });
-    expect(tabsForSection("finance", null, { roleNav: legacyOnly }).map((t) => t.key)).toEqual(["projects", "disbursements"]);
+    expect(tabsForSection("finance", null, { roleNav: legacyOnly }).map((t) => t.key)).toEqual(["disbursements"]);
+    expect(tabsForSection("projects", null, { roleNav: legacyOnly }).map((t) => t.key)).toEqual(["projects"]);
     expect(isAdminPathAllowed({ pathname: "/admin/disbursements?view=receivables", roleNav: legacyOnly })).toBe(true);
     // 新舊 key 都有：去重
     const both = roleNavOf("accountant", { roles: { accountant: { sections: ["finance"], tabs: { finance: ["receivables", "disbursements"] } } } });
@@ -938,42 +952,49 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
 
   it("舊分頁 key sheets（2026-11-09 出勤月表併入出勤統計表）：只勾過出勤月表的會計看得到出勤統計表", () => {
     const legacyOnly = roleNavOf("accountant", { roles: { accountant: { sections: ["attendance"], tabs: { attendance: ["sheets"] } } } });
-    expect(legacyOnly?.tabs.attendanceApprovals).toEqual(["statements"]);
-    expect(tabsForSection("attendanceApprovals", null, { roleNav: legacyOnly }).map((t) => t.key)).toEqual(["statements"]);
+    expect(legacyOnly?.tabs.hr).toEqual(["statements"]);
+    expect(tabsForSection("hr", null, { roleNav: legacyOnly }).map((t) => t.key)).toEqual(["attendanceStatements"]);
     expect(isAdminPathAllowed({ pathname: "/admin/attendance-statements?employee=e1&period=2026-10", roleNav: legacyOnly })).toBe(true);
-    expect(nextRoleTabs("attendanceApprovals", ["sheets"], "punches", true)).toEqual(["punches", "statements"]);
+    expect(nextRoleTabs("hr", ["sheets"], "punches", true)).toEqual(["punches", "statements"]);
     // 遲到說明（lateReports）併入打卡紀錄：不對應成 punches（避免只給遲到說明的自訂角色被放大成整個打卡紀錄），舊 key 直接丟棄
     const lateOnly = roleNavOf("accountant", { roles: { accountant: { sections: ["attendance"], tabs: { attendance: ["lateReports"] } } } });
-    expect(lateOnly?.tabs.attendanceApprovals ?? []).not.toContain("punches");
-    expect(tabsForSection("attendanceApprovals", null, { roleNav: lateOnly }).map((t) => t.key)).not.toContain("punches");
+    expect(lateOnly?.tabs.hr ?? []).not.toContain("punches");
+    expect(tabsForSection("hr", null, { roleNav: lateOnly }).map((t) => t.key)).not.toContain("punchRecords");
   });
 
   it("舊分頁 key（2026-11-09 薪資與費用合併）：advances → expenses；payslips／tax／cash 刻意不設別名、直接丟棄（HR 專屬功能不放大成會計可見頁）", () => {
     const legacy = roleNavOf("accountant", { roles: { accountant: { sections: ["payroll"], tabs: { payroll: ["expenses", "advances"] } } } });
-    expect(legacy?.tabs.peoplePayroll).toEqual(["expenses"]);
-    expect(tabsForSection("peoplePayroll", null, { roleNav: legacy }).map((t) => t.key)).toEqual(["expenses"]);
+    expect(legacy?.tabs.finance).toEqual(["expenses"]);
+    expect(tabsForSection("finance", null, { roleNav: legacy }).map((t) => t.key)).toEqual(["expenses"]);
     expect(isAdminPathAllowed({ pathname: "/admin/expenses?section=advances", roleNav: legacy })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/payroll", roleNav: legacy })).toBe(false);
     const advOnly = roleNavOf("accountant", { roles: { accountant: { sections: ["payroll"], tabs: { payroll: ["advances"] } } } });
-    expect(tabsForSection("peoplePayroll", null, { roleNav: advOnly }).map((t) => t.key)).toEqual(["expenses"]);
+    expect(tabsForSection("finance", null, { roleNav: advOnly }).map((t) => t.key)).toEqual(["expenses"]);
     for (const dead of ["payslips", "tax", "cash"]) {
       const only = roleNavOf("accountant", { roles: { accountant: { sections: ["payroll"], tabs: { payroll: [dead] } } } });
-      expect(only?.tabs.peoplePayroll ?? [], dead).not.toContain("payroll");
-      expect(only?.tabs.peoplePayroll ?? [], dead).not.toContain("expenses");
-      expect(tabsForSection("peoplePayroll", null, { roleNav: only }).map((t) => t.key), dead).toEqual([]);
+      expect(only?.tabs.finance ?? [], dead).not.toContain("payroll");
+      expect(only?.tabs.finance ?? [], dead).not.toContain("expenses");
+      expect(tabsForSection("finance", null, { roleNav: only }).map((t) => t.key), dead).toEqual([]);
     }
     // 月結發薪 hrOnly：自訂範圍勾 payroll 也不列、直開擋下
     const customPayroll = roleNavOf("accountant", { roles: { accountant: { sections: ["payroll"], tabs: { payroll: ["payroll", "expenses"] } } } });
-    expect(tabsForSection("peoplePayroll", null, { roleNav: customPayroll }).map((t) => t.key)).toEqual(["expenses"]);
+    expect(tabsForSection("finance", null, { roleNav: customPayroll }).map((t) => t.key)).toEqual(["expenses"]);
     expect(isAdminPathAllowed({ pathname: "/admin/payroll", roleNav: customPayroll })).toBe(false);
-    expect(nextRoleTabs("peoplePayroll", ["tax", "cash", "advances"], "payroll", true)).toEqual(["expenses"]);
+    expect(nextRoleTabs("finance", ["tax", "cash", "advances"], "cashflow", true)).toEqual(["expenses"]);
     // 會計預設：只開「費用與給付」，直開月結發薪 → false
     expect(isAdminPathAllowed({ pathname: "/admin/payroll", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/expenses", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(true);
   });
 
-  it("目前的 hrOnly 分頁是款項往來＋月結發薪＋系統／未核准加班（2026-11；下面的路徑與提示測試會自動涵蓋）", () => {
-    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["finance/cashflow", "attendanceApprovals/special", "attendanceApprovals/lawTracking", "peoplePayroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
+  it("目前的 hrOnly 頁是特殊假別、法規、月結發薪、款項往來、未核准加班（下面的路徑與提示測試會自動涵蓋）", () => {
+    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual([
+      "hr/special",
+      "hr/lawTracking",
+      "hr/lawWatch",
+      "hr/payroll",
+      "finance/cashflow",
+      "admin/unapprovedOvertime",
+    ]);
   });
 
   it("isHrOnlyAdminPath：HR 限定頁（含 query／尾斜線／子路徑）→ true；其他頁、首頁、未知路徑 → false", () => {
@@ -1018,82 +1039,84 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
   });
 });
 
-describe("未核准加班報表（2026-11 加班事前核准制）：系統分區、HR／平台管理員限定", () => {
-  it("在系統分區、緊接報表中心；網址解析到自己的分頁（不被 /admin/reports 搶走）", () => {
-    expect(tabsForSection("system", null).map((t) => t.key).slice(0, 2)).toEqual(["reports", "unapprovedOvertime"]);
+describe("未核准加班報表（2026-11 加班事前核准制）：管理區報表底下、HR／平台管理員限定", () => {
+  it("在管理區「報表」底下、緊接報表中心；網址解析到自己的子分頁（不被 /admin/reports 搶走）", () => {
+    expect(subTabsFor("admin", "reportCenter").map((t) => t.key)).toEqual(["reports", "unapprovedOvertime", "dashboard"]);
     expect(resolveAdminPath("/admin/reports/unapproved-overtime")).toMatchObject({
-      section: "system",
-      tab: "unapprovedOvertime",
+      section: "admin",
+      tab: "reportCenter",
+      sub: "unapprovedOvertime",
       title: "未核准加班報表",
       isDetail: false,
     });
-    expect(resolveAdminPath("/admin/reports")).toMatchObject({ section: "system", tab: "reports" });
+    expect(resolveAdminPath("/admin/reports")).toMatchObject({ section: "admin", tab: "reportCenter", sub: "reports" });
   });
 
-  it("HR／平台管理員看得到、直開放行；會計（預設或自訂含系統分區）都不列、直開擋下", () => {
+  it("HR／平台管理員看得到、直開放行；會計（預設或自訂含管理區）都不列、直開擋下", () => {
     expect(isAdminPathAllowed({ pathname: "/admin/reports/unapproved-overtime", roleNav: null })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/reports/unapproved-overtime", roleNav: ACCOUNTANT_DEFAULT_NAV })).toBe(false);
     const custom = roleNavOf("accountant", { roles: { accountant: { sections: ["system"] } } });
-    expect(tabsForSection("system", null, { roleNav: custom }).map((t) => t.key)).not.toContain("unapprovedOvertime");
+    expect(subTabsFor("admin", "reportCenter", null, { roleNav: custom }).map((t) => t.key)).not.toContain("unapprovedOvertime");
     expect(isAdminPathAllowed({ pathname: "/admin/reports/unapproved-overtime", roleNav: custom })).toBe(false);
     expect(isHrOnlyAdminPath("/admin/reports/unapproved-overtime")).toBe(true);
-    expect(configurableTabsForRole("system").map((t) => t.key)).not.toContain("unapprovedOvertime");
+    expect(configurableTabsForRole("admin").map((t) => t.key)).not.toContain("unapprovedOvertime");
   });
 });
 
 describe("公務車模組（2026-11-05）", () => {
-  it("預設隱藏；勾選後出現在設定分區（進階功能之前）", () => {
-    expect(tabsForSection("settings", null).map((t) => t.key)).not.toContain("vehicles");
-    expect(tabsForSection("settings", { vehicles: false }).map((t) => t.key)).not.toContain("vehicles");
-    const keys = tabsForSection("settings", { vehicles: true }).map((t) => t.key);
+  it("預設隱藏；勾選後出現在管理區（AI 連接之後、報表之前）", () => {
+    expect(tabsForSection("admin", null).map((t) => t.key)).not.toContain("vehicles");
+    expect(tabsForSection("admin", { vehicles: false }).map((t) => t.key)).not.toContain("vehicles");
+    const keys = tabsForSection("admin", { vehicles: true }).map((t) => t.key);
     expect(keys).toContain("vehicles");
-    expect(keys.indexOf("vehicles")).toBe(keys.indexOf("advanced") - 1);
-    expect(ADMIN_MODULES.find((m) => m.key === "vehicles")).toMatchObject({ href: "/admin/vehicles", section: "settings" });
+    expect(keys.indexOf("vehicles")).toBe(keys.indexOf("aiAccess") + 1);
+    expect(ADMIN_MODULES.find((m) => m.key === "vehicles")).toMatchObject({ href: "/admin/vehicles", section: "admin" });
     expect(adminModulesOf({ adminModules: { vehicles: true } })).toEqual({ vehicles: true });
   });
 
   it("路由：車輛列表／預約總覽／用車紀錄／設定；車輛與用車紀錄的子路徑是 detail", () => {
-    expect(resolveAdminPath("/admin/vehicles")).toMatchObject({ section: "settings", tab: "vehicles", sub: "list", isDetail: false, module: "vehicles" });
+    expect(resolveAdminPath("/admin/vehicles")).toMatchObject({ section: "admin", tab: "vehicles", sub: "list", isDetail: false, module: "vehicles" });
     expect(resolveAdminPath("/admin/vehicles/bookings")).toMatchObject({ tab: "vehicles", sub: "bookings", isDetail: false });
     expect(resolveAdminPath("/admin/vehicles/trips")).toMatchObject({ tab: "vehicles", sub: "trips", isDetail: false });
     expect(resolveAdminPath("/admin/vehicles/settings")).toMatchObject({ tab: "vehicles", sub: "settings", narrow: true, isDetail: false });
     expect(resolveAdminPath("/admin/vehicles/trips/xxx")).toMatchObject({ sub: "trips", isDetail: true, title: "用車紀錄", parentPath: "/admin/vehicles/trips" });
     expect(resolveAdminPath("/admin/vehicles/abc")).toMatchObject({ sub: "list", isDetail: true, title: "車輛資料", parentPath: "/admin/vehicles" });
-    expect(subTabsFor("settings", "vehicles").map((t) => t.key)).toEqual(["list", "bookings", "trips", "settings"]);
+    expect(subTabsFor("admin", "vehicles").map((t) => t.key)).toEqual(["list", "bookings", "trips", "settings"]);
   });
 
-  it("會計看不到（預設範圍的設定區只有 AI 連接），直開也不放行", () => {
-    expect(tabsForSection("settings", { vehicles: true }, { roleNav: ACCOUNTANT_DEFAULT_NAV }).map((t) => t.key)).not.toContain("vehicles");
+  it("會計看不到（預設範圍的管理區只有 AI 連接），直開也不放行", () => {
+    expect(tabsForSection("admin", { vehicles: true }, { roleNav: ACCOUNTANT_DEFAULT_NAV }).map((t) => t.key)).not.toContain("vehicles");
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles/trips/x", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);
   });
 });
 
-describe("帶 query 的分頁：工作日誌（2026-12-07）", () => {
-  it("出勤與簽核有「工作日誌」分頁，href＝/admin/punch-records?view=worklog、受 worklog 模組控制", () => {
-    expect(ADMIN_TABS.attendanceApprovals.find((t) => t.key === "worklog")).toMatchObject({
+describe("帶 query 的子分頁：遲到說明／工作日誌（打卡紀錄三檢視）", () => {
+  it("工作日誌是打卡紀錄的子分頁，href＝/admin/punch-records?view=worklog、受 worklog 模組控制", () => {
+    expect(subTabsFor("hr", "punchRecords").find((t) => t.key === "worklog")).toMatchObject({
       label: "工作日誌",
       href: "/admin/punch-records?view=worklog",
       module: "worklog",
     });
-    expect(ADMIN_MODULES.find((m) => m.key === "worklog")).toMatchObject({ href: "/admin/punch-records?view=worklog", section: "attendanceApprovals" });
+    expect(ADMIN_MODULES.find((m) => m.key === "worklog")).toMatchObject({ href: "/admin/punch-records?view=worklog", section: "hr" });
   });
 
-  it("queryTabFor：?view=worklog 才亮工作日誌；其他 view 或沒 query → null（照路由表＝打卡紀錄）", () => {
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records", "?view=worklog")?.key).toBe("worklog");
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records/", "view=worklog&x=1")?.key).toBe("worklog");
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records", new URLSearchParams("view=worklog"))?.key).toBe("worklog");
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records", "?view=late")).toBeNull();
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records", "")).toBeNull();
-    expect(queryTabFor("attendanceApprovals", "/admin/punch-records", null)).toBeNull();
-    expect(queryTabFor("attendanceApprovals", "/admin/attendance-statements", "?view=worklog")).toBeNull();
-    expect(resolveAdminPath("/admin/punch-records?view=worklog")).toMatchObject({ section: "attendanceApprovals", tab: "punches" });
+  it("queryNavFor：?view=late／worklog 才亮對應子分頁；其他 view 或沒 query → null（照路由表＝打卡紀錄）", () => {
+    expect(queryNavFor("hr", "/admin/punch-records", "?view=worklog")?.sub?.key).toBe("worklog");
+    expect(queryNavFor("hr", "/admin/punch-records/", "view=late&x=1")?.sub?.key).toBe("late");
+    expect(queryNavFor("hr", "/admin/punch-records", new URLSearchParams("view=worklog"))?.tab.key).toBe("punchRecords");
+    expect(queryNavFor("hr", "/admin/punch-records", "")).toBeNull();
+    expect(queryNavFor("hr", "/admin/punch-records", null)).toBeNull();
+    expect(queryNavFor("hr", "/admin/attendance-statements", "?view=worklog")).toBeNull();
+    expect(resolveAdminPath("/admin/punch-records?view=worklog")).toMatchObject({ section: "hr", tab: "punchRecords", sub: "punches" });
   });
 
   it("工作日誌模組預設開（沒設定＝列）；明確 false 才不列；其他模組照舊要明確 true", () => {
-    expect(tabsForSection("attendanceApprovals", {}).map((t) => t.key)).toContain("worklog");
-    expect(tabsForSection("attendanceApprovals", { worklog: true }).map((t) => t.key)).toContain("worklog");
-    expect(tabsForSection("attendanceApprovals", { worklog: false }).map((t) => t.key)).not.toContain("worklog");
+    const subs = (modules: Parameters<typeof tabsForSection>[1]) =>
+      tabsForSection("hr", modules).find((t) => t.key === "punchRecords")?.children?.map((c) => c.key);
+    expect(subs({})).toContain("worklog");
+    expect(subs({ worklog: true })).toContain("worklog");
+    expect(subs({ worklog: false })).not.toContain("worklog");
     expect(isModuleEnabled({}, "worklog")).toBe(true);
     expect(isModuleEnabled({ worklog: false }, "worklog")).toBe(false);
     expect(isModuleEnabled({}, "vehicles")).toBe(false);

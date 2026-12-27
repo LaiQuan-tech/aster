@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { humanizeOptionListError, invalidateOptionList, quickAddOptionItem, useOptionList } from "@/lib/option-lists-api";
+import { humanizeOptionListError, quickAddOptionItem, refreshOptionList, useOptionList } from "@/lib/option-lists-api";
 import {
   DESIGN_DISCIPLINE_LIST_KEY,
   canOfferAddDiscipline,
@@ -38,7 +38,7 @@ export function AddDisciplineOptionButton({ value, projectId }: { value: string;
     setError(null);
     try {
       await quickAddOptionItem(DESIGN_DISCIPLINE_LIST_KEY, value.trim(), projectId);
-      invalidateOptionList(DESIGN_DISCIPLINE_LIST_KEY);
+      refreshOptionList(DESIGN_DISCIPLINE_LIST_KEY);
     } catch (err) {
       setError(humanizeOptionListError(err, "加入失敗"));
     } finally {

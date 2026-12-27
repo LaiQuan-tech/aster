@@ -4,12 +4,12 @@
  *
  * 首頁（2026-12-27 業主：「一進來就是該公司的總覽表，要可以看到待處理的事項，照各權限顯示不同項目」）：
  *   待處理事項（todoItems）在最上面，下面是公司總覽，依 homeViewerOf 分版：
- *   • group（在職 platform_admin）：已收款／已匯出／未收款／待匯出、專案、人員與出缺勤、發薪、最近款項；
+ *   • group（在職 platform_admin）：已收款／未收款／待匯出／已匯出、專案、人員與出缺勤、發薪、最近款項；
  *   • hr：未收款、人員與今天出缺勤；   • finance（會計）：本月放款支出、未收款。
  *   待簽核、出勤異常已經在待處理事項裡，不再另外放一格。
  * 每塊各自降級：讀不到就說讀不到，不擋其他塊、不顯示成 0。
  */
-import { ADMIN_TABS, GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
+import { GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
 import type { BossSummary } from "./dashboard-api";
 import { fmtMoney, yearOptions } from "./group-overview";
 import type { PendingOut, PeriodMoney } from "./group-status";
@@ -272,7 +272,7 @@ export function headlineTiles(input: {
   };
 
   const layout: Record<HomeViewer, Array<() => HeadlineTile | null>> = {
-    group: [received, paidOut, receivables, pendingOut],
+    group: [received, receivables, pendingOut, paidOut],
     hr: [receivables],
     finance: [monthDisbursements, receivables],
   };
@@ -408,8 +408,8 @@ export function todoDataIncomplete(input: { summary: SummaryLoad; pendingLeave: 
 export function homeLinkModuleEnabled(href: string, modules: AdminModulesConfig | null | undefined): boolean {
   const resolved = resolveAdminPath(href);
   if (resolved.route.exact || resolved.tab === null) return true;
-  const tab = ADMIN_TABS[resolved.section].find((t) => t.key === resolved.tab);
-  return isModuleEnabled(modules, tab?.module);
+  // module 可能掛在子分頁上（工作日誌、專屬 Email…），路由表已把 child 的 module 帶出來。
+  return isModuleEnabled(modules, resolved.module);
 }
 
 /* -------------------------------------------- 下游頁面讀網址篩選（首頁帶過去的） --- */

@@ -35,6 +35,11 @@ export const salaryStructures = pgTable(
     baseSalary: numeric("base_salary"),
     dailyWage: numeric("daily_wage"),
     hourlyWage: numeric("hourly_wage").notNull().default("0"),
+    /**
+     * @deprecated 固定津貼的真相是 employee_fixed_allowances 表（2026-11-08 起）；
+     * 本 jsonb 薪資引擎不再讀（payroll 用固定津貼表合計），只剩舊資料與
+     * PUT /salary 的相容寫入。不要往這裡寫新津貼；欄位保留不刪（舊資料可能有值）。
+     */
     allowances: jsonb("allowances").notNull().default({}),
     // 投保級距 (保險資料): 勞保/健保投保金額 per government brackets.
     laborInsuredSalary: numeric("labor_insured_salary"),

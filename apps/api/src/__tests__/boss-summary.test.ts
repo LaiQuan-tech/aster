@@ -135,7 +135,7 @@ describe("bossSummaryScope／accountantTabAllowed（與 web roleNavOf 共用 @hr
 
   it("features.roles.accountant 覆蓋：拿掉出勤分區、或 finance 只開 projects", () => {
     const noAttendance = { roles: { accountant: { sections: ["finance"] } } }
-    expect(accountantTabAllowed(noAttendance, "attendanceApprovals", "statements")).toBe(false)
+    expect(accountantTabAllowed(noAttendance, "hr", "statements")).toBe(false)
     expect(accountantTabAllowed(noAttendance, "finance", "disbursements")).toBe(true) // 沒列 tabs＝全部分頁
     const onlyProjects = { roles: { accountant: { sections: ["finance", "attendance"], tabs: { finance: ["projects"] } } } }
     expect(accountantTabAllowed(onlyProjects, "finance", "disbursements")).toBe(false)
@@ -145,7 +145,7 @@ describe("bossSummaryScope／accountantTabAllowed（與 web roleNavOf 共用 @hr
     expect(bossSummaryScope("accountant", legacyOnly)).toMatchObject({ receivables: true, disbursementApprovals: true, monthDisbursements: true })
     const newKey = { roles: { accountant: { sections: ["finance"], tabs: { finance: ["disbursements"] } } } }
     expect(accountantTabAllowed(newKey, "finance", "receivables")).toBe(true)
-    expect(accountantTabAllowed(onlyProjects, "attendanceApprovals", "statements")).toBe(true)
+    expect(accountantTabAllowed(onlyProjects, "hr", "statements")).toBe(true)
     // 2026-11-09 之後設定頁存的是新 key statements；正式站目前這組設定，首頁要給出勤區塊
     const savedStatements = {
       roles: {
@@ -162,7 +162,7 @@ describe("bossSummaryScope／accountantTabAllowed（與 web roleNavOf 共用 @hr
     // 分區開著但清單是空的（設定頁剛勾回整區）→ 一頁都不開
     expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["attendanceApprovals"], tabs: { attendanceApprovals: [] } } } }).attendance).toBe(false)
     // 格式不對 → 預設範圍
-    expect(accountantTabAllowed({ roles: { accountant: "x" } }, "attendanceApprovals", "statements")).toBe(true)
+    expect(accountantTabAllowed({ roles: { accountant: "x" } }, "hr", "statements")).toBe(true)
   })
 })
 
