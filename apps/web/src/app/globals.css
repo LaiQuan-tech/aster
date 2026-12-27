@@ -66,6 +66,39 @@
   --color-green-800: #145424;
   --color-green-900: #0f401b;
 
+  /* 同義色收斂：emerald＝綠、sky＝藍、rose＝紅，避免同一語意三種色相（2026-12-27 UI 細節整理）。
+     violet／purple／orange 是分類色，刻意保留與狀態色區分。 */
+  --color-emerald-50: #edfaf0;
+  --color-emerald-100: #d8f5df;
+  --color-emerald-200: #b0ebbe;
+  --color-emerald-300: #7fdc95;
+  --color-emerald-400: #4cd06c;
+  --color-emerald-500: #34c759;
+  --color-emerald-600: #1f7a35;
+  --color-emerald-700: #1a6b2e;
+  --color-emerald-800: #145424;
+  --color-emerald-900: #0f401b;
+  --color-sky-50: #eef5ff;
+  --color-sky-100: #dcebff;
+  --color-sky-200: #b3d5ff;
+  --color-sky-300: #80baff;
+  --color-sky-400: #4099ff;
+  --color-sky-500: #007aff;
+  --color-sky-600: #0071e3;
+  --color-sky-700: #0058b9;
+  --color-sky-800: #004595;
+  --color-sky-900: #003470;
+  --color-rose-50: #fff1f0;
+  --color-rose-100: #ffe2e0;
+  --color-rose-200: #ffc4c0;
+  --color-rose-300: #ff9b94;
+  --color-rose-400: #ff6b62;
+  --color-rose-500: #ff3b30;
+  --color-rose-600: #d70015;
+  --color-rose-700: #b0000f;
+  --color-rose-800: #8a000c;
+  --color-rose-900: #6b0009;
+
   /* 圓角：輸入框 10、按鈕 12、卡片 16 */
   --radius-md: 0.5rem;
   --radius-lg: 0.625rem;
@@ -115,6 +148,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* 數字等寬：金額、日期、筆數在列表與卡片裡上下對齊，不會因數字不同寬而跳動。 */
+  font-variant-numeric: tabular-nums;
 }
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -165,6 +200,67 @@ body {
   border-color: var(--color-red-400);
 }
 
+/* ─────────────────────────────────────────────────────────────────────
+ * 表單控件細節（2026-12-27）：原生 select 箭頭貼右邊框、日期圖示貼邊、
+ * checkbox／radio 預設色與大小不一致——在共用層一次修，全站生效。
+ * 這裡刻意不用 @layer：要蓋過各頁寫死的 px-1／px-2，右側才留得出箭頭空間。
+ * multiple 清單沒有箭頭，排除；列印時 select 只顯示值，箭頭不印。
+ * ───────────────────────────────────────────────────────────────────── */
+:is(.admin-shell, .ess-shell, .ios-auth) select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.8rem center;
+  background-size: 0.875rem;
+  padding-right: 2.4rem;
+  text-overflow: ellipsis;
+}
+:is(.admin-shell, .ess-shell, .ios-auth) select:not([multiple]):disabled {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23aeaeb2' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+@media print {
+  :is(.admin-shell, .ess-shell, .ios-auth) select:not([multiple]) {
+    background-image: none;
+    padding-right: 0.75rem;
+  }
+}
+
+/* 日期／時間欄位的原生圖示不要貼邊；圖示淡一點，與文字層級分開。 */
+:is(.admin-shell, .ess-shell, .ios-auth) input:is([type="date"], [type="month"], [type="time"], [type="week"], [type="datetime-local"]) {
+  padding-right: 0.8rem;
+}
+:is(.admin-shell, .ess-shell, .ios-auth) input::-webkit-calendar-picker-indicator {
+  margin-left: 0.5rem;
+  opacity: 0.55;
+  cursor: pointer;
+}
+:is(.admin-shell, .ess-shell, .ios-auth) input::-webkit-calendar-picker-indicator:hover {
+  opacity: 0.85;
+}
+
+/* checkbox／radio：品牌色、統一 16px、與文字基線對齊。 */
+:is(.admin-shell, .ess-shell, .ios-auth) input:is([type="checkbox"], [type="radio"]):not(.ios-switch) {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  accent-color: var(--brand);
+  vertical-align: -0.125rem;
+  cursor: pointer;
+}
+:is(.admin-shell, .ess-shell, .ios-auth) input:is([type="checkbox"], [type="radio"]):disabled {
+  cursor: not-allowed;
+}
+
+/* placeholder 統一淡灰（各瀏覽器預設深淺不一）；停用控件游標一致。 */
+:is(.admin-shell, .ess-shell, .ios-auth) ::placeholder {
+  color: var(--color-gray-400);
+  opacity: 1;
+}
+:is(.admin-shell, .ess-shell, .ios-auth) :is(input, select, textarea, button):disabled {
+  cursor: not-allowed;
+}
+
 /* 分頁的分段控制：手機版也有底色與圓角 */
 @media (max-width: 767px) {
   .admin-shell .ios-segmented {
@@ -185,6 +281,21 @@ body {
   :is(.admin-shell, .ess-shell) thead th {
     font-weight: 500;
     color: var(--ios-label-2);
+    letter-spacing: 0.01em;
+  }
+  /* 標題字距與斷行：大標題略收字距、避免最後一行只剩一個字。 */
+  :is(.admin-shell, .ess-shell, .ios-auth) :is(h1, h2, h3) {
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  /* 可點的東西給 pointer（Tailwind v4 preflight 按鈕是預設游標）；hover 顏色變化柔和一點。 */
+  :is(.admin-shell, .ess-shell, .ios-auth) :is(button, select, summary, [role="button"], [role="tab"], [role="radio"], label[for]):not(:disabled) {
+    cursor: pointer;
+  }
+  :is(.admin-shell, .ess-shell, .ios-auth) :is(a, button) {
+    transition-property: color, background-color, border-color, opacity, box-shadow;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ios-ease);
   }
   :is(.admin-shell, .ess-shell) :is(td, th) {
     font-variant-numeric: tabular-nums;
@@ -210,6 +321,22 @@ body {
   :is(.admin-shell, .ess-shell) * {
     scrollbar-width: thin;
     scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  }
+  :is(.admin-shell, .ess-shell) *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  :is(.admin-shell, .ess-shell) *::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.18);
+    background-clip: padding-box;
+  }
+  :is(.admin-shell, .ess-shell) *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(0, 0, 0, 0.3);
+  }
+  :is(.admin-shell, .ess-shell) *::-webkit-scrollbar-track {
+    background: transparent;
   }
 }
 
