@@ -28,7 +28,7 @@ export default function ProjectProgressPage({ params }: { params: Promise<{ toke
 
   async function confirm(t: Task) {
     if (!name.trim()) { alert("請先填您的姓名，再確認里程碑"); return; }
-    if (!confirm(`確認里程碑「${t.title}」已完成？`)) return;
+    if (!window.confirm(`確認里程碑「${t.title}」已完成？`)) return;
     const r = await fetch(`${apiBase}/api/public/project-progress/${token}/confirm/${t.id}`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }),
     });

@@ -433,7 +433,7 @@ export default function DepartmentsPage() {
     <div className="space-y-4">
       <Card>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold text-gray-900">組織圖</h2>
+          <h2 className="text-base font-semibold text-gray-900">公司組織表（組織圖）</h2>
           <span className="text-xs tabular-nums text-gray-400">
             {rows.length} 個部門 · 在職 {activeEmployees.length} 人 · 可用後台 {adminCount} 人
             {(peopleByDept.get(UNASSIGNED)?.length ?? 0) > 0 && ` · 未分部門 ${peopleByDept.get(UNASSIGNED)!.length} 人`}

@@ -38,9 +38,9 @@ export function IncomeTaxCard() {
       invalidateBranding();
       setEnabled(nextEnabled);
       setMethod(nextMethod);
-      toast.success(nextEnabled ? "所得稅代扣已啟用，下次執行薪資生效" : "所得稅代扣已關閉，下次執行薪資不扣");
+      toast.show(nextEnabled ? "所得稅代扣已啟用，下次執行薪資生效" : "所得稅代扣已關閉，下次執行薪資不扣", "success");
     } catch (err) {
-      toast.error(apiErrorMessage(err, "儲存失敗"));
+      toast.show(apiErrorMessage(err, "儲存失敗"), "error");
     } finally {
       setSaving(false);
     }

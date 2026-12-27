@@ -1312,6 +1312,7 @@ export interface AccountsFeatureSettings {
  */
 export interface PayrollFeatureSettings {
   periodUnlockEmpIds?: string[];
+  incomeTax?: { enabled?: boolean; method?: "table" | "flat5" };
 }
 
 /* ------------------------------------------------------------ branding ----- */

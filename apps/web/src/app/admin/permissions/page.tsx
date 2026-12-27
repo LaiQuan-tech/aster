@@ -44,10 +44,10 @@ export default function PermissionsPage() {
     setSaving(`${capability}|${role}`);
     try {
       await apiFetch("/permissions/cell", { method: "PUT", body: JSON.stringify({ capability, role, level }) });
-      toast.success("權限已更新，立即生效（已留稽核紀錄）");
+      toast.show("權限已更新，立即生效（已留稽核紀錄）", "success");
       await load();
     } catch (err) {
-      toast.error(apiErrorMessage(err, "權限更新失敗"));
+      toast.show(apiErrorMessage(err, "權限更新失敗"), "error");
       await load();
     } finally {
       setSaving(null);

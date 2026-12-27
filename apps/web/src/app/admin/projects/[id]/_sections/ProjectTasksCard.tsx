@@ -75,7 +75,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
   }, [tasks]);
 
   async function addTask() {
-    if (!title.trim()) { toast.error("任務標題必填"); return; }
+    if (!title.trim()) { toast.show("任務標題必填", "error"); return; }
     setBusy(true);
     try {
       await apiFetch(`/projects/${projectId}/tasks`, {
@@ -87,7 +87,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       });
       setTitle(""); setParentId(""); setIsMilestone(false); setClientVisible(false);
       await load();
-    } catch (err) { toast.error(apiErrorMessage(err, "新增任務失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "新增任務失敗"), "error"); }
     finally { setBusy(false); }
   }
 
@@ -95,7 +95,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
     try {
       await apiFetch(`/projects/${projectId}/tasks/${t.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       await load();
-    } catch (err) { toast.error(apiErrorMessage(err, "更新狀態失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "更新狀態失敗"), "error"); }
   }
 
   async function addComment() {
@@ -106,19 +106,19 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       });
       setCommentBody(""); setCommentClient(false);
       await load();
-    } catch (err) { toast.error(apiErrorMessage(err, "留言失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "留言失敗"), "error"); }
   }
 
   async function applyTemplate() {
-    if (!templateId) { toast.error("先選範本"); return; }
+    if (!templateId) { toast.show("先選範本", "error"); return; }
     if (!confirm(`套用範本到這個專案？會依起始日 ${startOn} 推算到期日新增任務。`)) return;
     try {
       const r = await apiFetch<{ created: number }>(`/projects/${projectId}/tasks/apply-template`, {
         method: "POST", body: JSON.stringify({ templateId, startOn }),
       });
-      toast.success(`已套用範本，新增 ${r.created} 筆任務`);
+      toast.show(`已套用範本，新增 ${r.created} 筆任務`, "success");
       await load();
-    } catch (err) { toast.error(apiErrorMessage(err, "套用範本失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "套用範本失敗"), "error"); }
   }
 
   async function saveAsTemplate() {
@@ -132,10 +132,10 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
     }));
     try {
       await apiFetch("/project-templates", { method: "POST", body: JSON.stringify({ name: name.trim(), items }) });
-      toast.success(`範本「${name.trim()}」已存（${items.length} 筆）`);
+      toast.show(`範本「${name.trim()}」已存（${items.length} 筆）`, "success");
       const r = await apiFetch<{ templates: Template[] }>("/project-templates");
       setTemplates(r.templates);
-    } catch (err) { toast.error(apiErrorMessage(err, "存範本失敗（限 HR）")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "存範本失敗（限 HR）"), "error"); }
   }
 
   async function makeClientLink() {
@@ -143,14 +143,14 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
     try {
       const r = await apiFetch<{ path: string }>(`/projects/${projectId}/client-link`, { method: "POST" });
       setClientLink(`${window.location.origin}${r.path}`);
-    } catch (err) { toast.error(apiErrorMessage(err, "產生連結失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "產生連結失敗"), "error"); }
   }
 
   async function closeCheck() {
     try {
       const r = await apiFetch<{ message: string }>(`/projects/${projectId}/close-check`, { method: "POST" });
       setCloseMsg(r.message);
-    } catch (err) { toast.error(apiErrorMessage(err, "結案檢查失敗")); }
+    } catch (err) { toast.show(apiErrorMessage(err, "結案檢查失敗"), "error"); }
   }
 
   const taskRow = (t: Task, depth: number) => (

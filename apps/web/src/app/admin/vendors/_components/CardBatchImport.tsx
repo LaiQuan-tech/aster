@@ -72,7 +72,7 @@ export function CardBatchImport({ onCreated }: { onCreated: () => void }) {
   async function pick(files: FileList | null) {
     if (!files || files.length === 0) return;
     const picked = Array.from(files).slice(0, 30);
-    if (files.length > 30) toast.error("一次最多 30 張，已取前 30 張");
+    if (files.length > 30) toast.show("一次最多 30 張，已取前 30 張", "error");
     const fresh = picked.map((f, i) => empty(`${Date.now()}-${i}`, f.name));
     fresh.forEach((d, i) => filesRef.current.set(d.key, picked[i]!));
     setDrafts((prev) => [...prev, ...fresh]);
@@ -95,7 +95,7 @@ export function CardBatchImport({ onCreated }: { onCreated: () => void }) {
 
   async function createAll() {
     const targets = drafts.filter((d) => d.include && (d.status === "ready" || d.status === "create_failed"));
-    if (targets.some((d) => !d.name.trim())) { toast.error("有勾選的名片還沒填廠商名稱（必填），請補齊或取消勾選"); return; }
+    if (targets.some((d) => !d.name.trim())) { toast.show("有勾選的名片還沒填廠商名稱（必填），請補齊或取消勾選", "error"); return; }
     if (!confirm(`批次建立 ${targets.length} 家廠商？重複或未勾選的會略過。`)) return;
     setBusy(true);
     let ok = 0, fail = 0;
@@ -115,7 +115,7 @@ export function CardBatchImport({ onCreated }: { onCreated: () => void }) {
       }
     }
     setBusy(false);
-    toast.success(`批次建廠商完成：成功 ${ok} 家${fail ? `、失敗 ${fail} 家（可修正後再按一次，只會重試失敗的）` : ""}`);
+    toast.show(`批次建廠商完成：成功 ${ok} 家${fail ? `、失敗 ${fail} 家（可修正後再按一次，只會重試失敗的）` : ""}`, "success");
     if (ok > 0) onCreated();
   }
 
