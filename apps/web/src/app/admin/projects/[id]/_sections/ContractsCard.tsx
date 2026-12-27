@@ -22,7 +22,7 @@ import {
 import type { ProjectDetail } from "@/lib/projects-ext-api";
 import { fmtMoney, humanError, todayKey, type Setter } from "./shared";
 import { columnHasData } from "@/lib/visible-columns";
-import { contractDefaults, followContractDefaults } from "@/lib/project-form-links";
+import { contractDefaults, followContractDefaults, signedOnHint } from "@/lib/project-form-links";
 import { quotationNotLatestHint } from "@/lib/project-application-sheet";
 
 interface ContractsCardProps {
@@ -128,12 +128,12 @@ export function ContractsCard({
     return true;
   }
 
-  /** 帶入預設（只在新增表單）：名稱依類型、對方帶專案客戶、簽訂日今天，都可以改。 */
+  /** 帶入預設（只在新增表單）：名稱依類型、對方帶專案客戶，都可以改。簽訂日不預設：填了會改變採用哪張報價單，也代表已簽約。 */
   function fillDefaults() {
     const auto = contractDefaults(cDocType, cOurRole, project.client?.name);
     setCTitle(auto.title);
     setCCounterparty(auto.counterparty);
-    setCSignedOn(todayKey());
+    setCSignedOn("");
   }
 
   /** 收合再打開不重設：已經填過的內容保留；全空白（第一次打開）才帶預設。 */
@@ -548,7 +548,7 @@ export function ContractsCard({
             <div>
               <label className={labelCls}>簽訂日</label>
               <input className={inputCls} type="date" value={cSignedOn} onChange={(e) => setCSignedOn(e.target.value)} title="沒有簽訂日就不算已簽約，也不會進印花稅清單" />
-              <p className="mt-1 text-xs text-gray-400">預設今天；還沒簽請清空。</p>
+              <p className="mt-1 text-xs text-gray-400">{signedOnHint(cDocType, cOurRole)}</p>
               {quotationHint && (
                 <p className="mt-1 text-xs text-amber-700" data-testid="quotation-not-latest-hint">
                   {quotationHint}

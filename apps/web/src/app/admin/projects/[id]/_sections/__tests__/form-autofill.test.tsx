@@ -59,7 +59,7 @@ it("換客戶：仍是舊客戶預設的換掉、人改過的保留；換回原�
   await m.unmount()
 })
 
-it("新增文件：打開就帶名稱、對方、今天；換類型跟著換；送出用畫面上的值", async () => {
+it("新增文件：打開就帶名稱、對方；換類型跟著換；每種類型簽訂日都留空並送 null", async () => {
   h.createContract.mockResolvedValue({})
   function Host() {
     const [docType, setDocType] = useState<DocType>("quotation")
@@ -83,9 +83,14 @@ it("新增文件：打開就帶名稱、對方、今天；換類型跟著換；�
   const button = (text: string) => m.all((n) => n.nodeName === "BUTTON" && n.textContent === text)[0]!
   await act(async () => void propsOf(button("＋ 新增文件")).onClick({}))
   const kind = m.all((n) => n.nodeName === "SELECT")[0]!
-  await change(kind, "contract")
+  const signedOn = () => m.all((n) => n.nodeName === "INPUT").map(propsOf).find((p) => (p.type as unknown) === "date")!.value
+  for (const type of ["quotation", "change_order", "contract"]) {
+    await change(kind, type)
+    expect(signedOn()).toBe("")
+  }
   await act(async () => void (await propsOf(button("新增文件")).onClick({})))
-  expect(h.createContract.mock.calls[0]![1]).toMatchObject({ docType: "contract", title: "合約書", counterparty: "測試客戶甲", signedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+  expect(h.createContract.mock.calls[0]![1]).toMatchObject({ docType: "contract", title: "合約書", counterparty: "測試客戶甲", signedOn: null })
+  expect(signedOn()).toBe("") // 存完接著新增下一份也不預設
   await m.unmount()
 })
 

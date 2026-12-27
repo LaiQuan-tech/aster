@@ -1,6 +1,6 @@
 /** 專案、名冊、報表頁的自動帶入規則。全部假資料。 */
 import { describe, expect, it } from "vitest";
-import { clientTermsOf, contractDefaults, deptForLead, fiscalYearForOpenedOn, followContractDefaults, scopeAmountHint, termsForNewClient } from "../project-form-links";
+import { clientTermsOf, contractDefaults, deptForLead, fiscalYearForOpenedOn, followContractDefaults, scopeAmountHint, signedOnHint, termsForNewClient } from "../project-form-links";
 import { monthOfRange, monthRange } from "../month-range";
 import { clientsWithTaxId, existingValues } from "../roster-suggestions";
 import { contactWithTitle } from "../roster-columns";
@@ -44,6 +44,15 @@ it("新增文件預設：名稱依類型、對方帶客戶（我方定作不帶�
   expect(outsourced).toEqual({ title: "合約書", counterparty: "" });
   expect(followContractDefaults(quote, quote, outsourced)).toEqual(outsourced);
   expect(followContractDefaults({ title: "二期報價", counterparty: "測試下包" }, quote, outsourced)).toEqual({ title: "二期報價", counterparty: "測試下包" });
+});
+
+it("簽訂日說明照後端實際規則：報價單看簽訂日，合約與追加減帳存檔就計入，我方定作不計", () => {
+  for (const role of ["contractor", "both"] as const) {
+    expect(signedOnHint("quotation", role)).toContain("簽訂日最新的報價單");
+    expect(signedOnHint("contract", role)).toContain("不看簽訂日");
+    expect(signedOnHint("change_order", role)).toContain("不看簽訂日");
+  }
+  expect(signedOnHint("contract", "client")).toContain("不計入銷售金額");
 });
 
 it("月份帶起迄：當月到今天、其他月份到月底（含閏年）", () => {

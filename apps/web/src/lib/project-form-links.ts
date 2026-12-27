@@ -99,6 +99,18 @@ export function contractDefaults(docType: DocType, ourRole: OurRole, clientName:
   return { title: DOC_TITLES[docType], counterparty: ourRole === "client" ? "" : (clientName ?? "") };
 }
 
+/**
+ * 新增文件「簽訂日」旁的說明。簽訂日一律不預設：三種文件（報價單、合約、追加減帳）只要是我方承攬都會進銷售金額。
+ * 文字照後端 summarizeContracts（apps/api/src/services/project-money.ts）的實際規則——簽訂日只決定「哪張報價單最新」與
+ * 「算不算已簽約」；合約與追加減帳的金額存檔就會計入，不看簽訂日。
+ */
+export function signedOnHint(docType: DocType, ourRole: OurRole): string {
+  if (ourRole === "client") return "簽訂後再填，填了才算已簽約。我方定作（發包出去）的文件不計入銷售金額。";
+  if (docType === "quotation") return "還沒簽請留空。沒有合約書時，銷售金額採用簽訂日最新的報價單；若所有報價單都沒填簽訂日，則採用最新建立的一張。";
+  if (docType === "contract") return "簽訂後再填，填了才算已簽約。金額存檔後就會計入銷售金額，不看簽訂日（已有主合約時只算主合約）。";
+  return "簽訂後再填。追加減帳的金額存檔後就會計入銷售金額，不看簽訂日。";
+}
+
 /** 換類型／我方角色：名稱、對方還是自動帶的才跟著換。 */
 export function followContractDefaults(current: ContractAutoFields, previous: ContractAutoFields, next: ContractAutoFields): ContractAutoFields {
   return { title: follow(current.title, previous.title, next.title), counterparty: follow(current.counterparty, previous.counterparty, next.counterparty) };
