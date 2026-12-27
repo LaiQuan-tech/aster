@@ -297,6 +297,9 @@ describe("薪資單的讀取：員工看得到自己那份的每一筆（不含 
   it("GET /payslips?scope=mine 回 breakdown.adjustments（名稱、金額、更正月份），沒有 note", async () => {
     await addAdj({ note: "HR 內部備註不給員工看" })
     await runPayroll()
+    // 草稿不給員工看（2026-12-27）；定案後才看得到。
+    expect((await as(T.emp).get("/payslips?scope=mine")).body.payslips).toEqual([])
+    for (const p of fake.db.payslips!) expect((await as(T.hr).post(`/payslips/${p.id as string}/finalize`)).status).toBe(200)
     const mine = await as(T.emp).get("/payslips?scope=mine")
     expect(mine.status).toBe(200)
     const slip = mine.body.payslips[0]

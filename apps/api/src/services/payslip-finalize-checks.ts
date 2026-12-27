@@ -70,12 +70,21 @@ export function payslipInputsRef(i: {
   }
 }
 
+/** 草稿內嵌的摘要 vs 現在的摘要（null＝沒有薪資設定）→ 需要重跑的原因；null＝沒變。純函式。 */
+export function outdatedReasonOf(breakdown: unknown, now: PayslipInputsRef | null): string | null {
+  const ref = (breakdown as { inputsRef?: PayslipInputsRef } | null)?.inputsRef
+  if (!ref?.attendance) return "薪資算法已更新"
+  if (!now) return "員工目前沒有薪資設定"
+  return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
+}
+
 interface CurrentInputs {
   /** 沒有薪資設定＝null。 */
   ref: PayslipInputsRef | null
   /** 規則要求先核准月表，但現在沒有核准或鎖定的月表。 */
   sheetMissing: boolean
   approvedMoney: unknown
+  gateScope: DraftReview["gateScope"]
 }
 
 async function loadCurrent(tenantId: string, employeeId: string, period: string): Promise<CurrentInputs> {
@@ -83,7 +92,8 @@ async function loadCurrent(tenantId: string, employeeId: string, period: string)
   const attendance = await loadEngineDays(tenantId, period, [employeeId], { rules: now.rules, leaveRatesOf: () => now.leavePay ?? now.deductRateByCode })
   const sheetMissing = resolvePayrollGates(now.rules).requireApprovedSheet && !attendance.fromSnapshot.has(employeeId)
   const approvedMoney = attendance.approvedMoneyByEmployee.get(employeeId) ?? null
-  if (!now.salary) return { ref: null, sheetMissing, approvedMoney }
+  const gateScope = { rules: now.rules, employeeIds: [employeeId], unapprovedIds: attendance.fromSnapshot.has(employeeId) ? [] : [employeeId] }
+  if (!now.salary) return { ref: null, sheetMissing, approvedMoney, gateScope }
   const policy = applyNightPolicy(now.features, attendance.daysByEmployee.get(employeeId) ?? [], now.rules)
   const ref = payslipInputsRef({
     period,
@@ -94,7 +104,7 @@ async function loadCurrent(tenantId: string, employeeId: string, period: string)
     allowances: now.allowances,
     expenses: now.expenses,
   })
-  return { ref, sheetMissing, approvedMoney }
+  return { ref, sheetMissing, approvedMoney, gateScope }
 }
 
 /** 現在重跑薪資會用的輸入摘要；沒有薪資設定＝null。 */
@@ -114,23 +124,22 @@ export interface DraftReview {
   outdated: string | null
   approvedDiff: ApprovedAmountDiff | null
   dailyWageLeave: DailyWageLeave | null
+  /** 交給 loadRunGates（payroll-run-check.ts）的範圍：這位員工現在能不能算薪資。 */
+  gateScope: { rules: RuleConfig; employeeIds: string[]; unapprovedIds: string[] }
 }
 
 /** 草稿定案前的檢查（已定案的薪資單不用）。沒有摘要的草稿＝這個檢查上線前算的，一律視為過期。 */
 export async function reviewDraft(tenantId: string, employeeId: string, period: string, breakdown: unknown): Promise<DraftReview> {
   const current = await loadCurrent(tenantId, employeeId, period)
-  const ref = (breakdown as { inputsRef?: PayslipInputsRef } | null)?.inputsRef
   const outdated = (): string | null => {
     if (current.sheetMissing) return "出勤月表還沒核准，或核准後又重新開放（請先核准月表）"
-    if (!ref?.attendance) return "薪資算法已更新"
-    const now = current.ref
-    if (!now) return "員工目前沒有薪資設定"
-    return REASONS.find(([key]) => ref[key] !== now[key])?.[1] ?? null
+    return outdatedReasonOf(breakdown, current.ref)
   }
   return {
     outdated: outdated(),
     approvedDiff: approvedAmountDiffOf(employeeId, current.approvedMoney, breakdown),
     dailyWageLeave: dailyWageLeaveOf(employeeId, breakdown),
+    gateScope: current.gateScope,
   }
 }
 

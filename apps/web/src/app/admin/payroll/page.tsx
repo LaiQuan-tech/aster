@@ -6,7 +6,10 @@
  *
  *   - 頂部：月份；步驟條 ①檢查待辦 ②執行薪資 ③核對並定案 ④寄送薪資條 ⑤鎖定（lib/payroll-month-api.ts stepViews）；
  *     合計卡（原薪資單頁）；「執行薪資（全部）」「全部定案」「批次寄送 Email」「匯出工資清冊 CSV」（原邏輯與錯誤處理，
- *     含 anomalies_unacknowledged／period_closed 等閘門訊息）。
+ *     含 period_closed 等閘門訊息）。
+ *   - 需要處理（_components/PayrollAttentionCard，判斷在 lib/payroll-attention.ts）：會被略過的人、沒有薪資設定、草稿要重算、
+ *     月表未核准就先算、沒算到勞健保、和上個月差很多；全部即時推導，只提醒不擋。
+ *   - 沒帶 ?period 時的預設月份：上個月有月表且未鎖定 → 上個月，否則當月。
  *   - 員工清單（GET /payroll-periods/:period/employees；可搜尋、篩選 全部／未就緒／已就緒／有提醒）：
  *     待簽申請、出勤月表、遲到說明、核銷／報銷、薪資單（狀態＋實發）。點選 → 明細面板（_components/EmployeeMonthPanel）。
  *   - 底部：鎖定區（_components/PeriodLockCard：未全過時按鈕停用並列出卡在誰、哪一項；重新開放與權限照舊；最近 12 個月收合）、
@@ -16,7 +19,7 @@
  *   - 網址：?period=YYYY-MM&employee=<id>；舊網址 /admin/payslips（帶 period）由 next.config 轉址過來。
  * 權限：HR／平台管理員（逐人列表與檢查清單 API 為 requireHrAdmin；會計的導覽看不到這頁）。
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, ErrorText, Input, Segmented } from "@/components/admin-ui";
 import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import { finalizePayslip, getEmployees, getPayslips, runPayroll, type Employee } from "@/lib/admin-api";
@@ -27,6 +30,7 @@ import {
   ROSTER_FILTER_LABEL,
   filterRoster,
   getPeriodEmployees,
+  getRunCheck,
   lateCell,
   lockBlockersOf,
   payslipCell,
@@ -39,19 +43,20 @@ import {
   type Cell,
   type PeriodEmployeesResponse,
   type RosterFilter,
+  type RunCheck,
 } from "@/lib/payroll-month-api";
 import { payrollPeriodErrorMessage } from "@/lib/payroll-periods-api";
 import { errorMessageOf } from "@/lib/period-closed";
 import { EmployeeMonthPanel } from "./_components/EmployeeMonthPanel";
-import { IncompleteSalaryNotice } from "../employees/_components/IncompleteSalaryNotice";
-import { payrollSkipText } from "@/lib/salary-completeness";
+import { PayrollAttentionCard } from "./_components/PayrollAttentionCard";
+import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSummaryText, type RunResult } from "@/lib/payroll-attention";
+import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
 import { currentMonthTaipei } from "@/lib/current-month";
 import { makeEmpNameLookup, sortByEmpName } from "@/lib/payroll-emp-name";
 import { finalizeBatchWithConfirm, finalizeWithConfirm } from "@/lib/payroll-finalize-batch";
-import { autoInsuredText } from "@/lib/payroll-insurance";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -104,6 +109,12 @@ export default function PayrollMonthPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runMsg, setRunMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  /** 剛執行那一次的結果（其他提醒用）；換月份就不顯示。 */
+  const [runResult, setRunResult] = useState<{ period: string; result: RunResult } | null>(null);
+  /** 「需要處理」的額外資料；null＝載入中，欄位 null＝讀取失敗。 */
+  const [extra, setExtra] = useState<{ period: string; check: RunCheck | null; previous: PayslipRow[] | null } | null>(null);
+  const loadSeq = useRef(0);
+  const extraSeq = useRef(0);
   const [sendMsg, setSendMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<RosterFilter>("all");
   const [keyword, setKeyword] = useState("");
@@ -114,9 +125,25 @@ export default function PayrollMonthPage() {
   // 網址 → 初始月份與員工（舊網址 /admin/payslips?period= 轉過來也吃得到）。
   useEffect(() => {
     const u = readUrl();
-    if (u.period) setPeriod(u.period);
     if (u.employee) setSelectedId(u.employee);
-    setUrlReady(true);
+    if (u.period) {
+      setPeriod(u.period);
+      setUrlReady(true);
+      return;
+    }
+    // 網址沒指定月份：上個月有月表而且還沒鎖定就先看上個月，否則當月（讀不到也用當月）。
+    let active = true;
+    const current = currentMonthTaipei();
+    getPeriodEmployees(previousPeriod(current))
+      .catch(() => null)
+      .then((prev) => {
+        if (!active) return;
+        setPeriod(defaultPayrollPeriod(current, prev));
+        setUrlReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   useEffect(() => {
     if (urlReady) writeUrl(period, selectedId);
@@ -133,22 +160,39 @@ export default function PayrollMonthPage() {
 
   const load = useCallback(async () => {
     if (!urlReady) return;
+    // 換月份時，還在途的舊回應直接丟掉。
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const [list, slips] = await Promise.all([getPeriodEmployees(period), getPayslips(period)]);
+      if (seq !== loadSeq.current) return;
       setData(list);
       setPayslips(slips.payslips as PayslipRow[]);
       setError(null);
     } catch (err) {
-      setError(payrollPeriodErrorMessage(err, "載入月結資料失敗"));
+      if (seq === loadSeq.current) setError(payrollPeriodErrorMessage(err, "載入月結資料失敗"));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [period, urlReady]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 「需要處理」的額外資料另外讀，不擋主畫面；失敗時明講，不能當成沒事。
+  useEffect(() => {
+    if (!urlReady) return;
+    const seq = ++extraSeq.current;
+    void Promise.all([
+      getRunCheck(period).catch(() => null),
+      getPayslips(previousPeriod(period))
+        .then((res) => res.payslips as PayslipRow[])
+        .catch(() => null),
+    ]).then(([check, previous]) => {
+      if (seq === extraSeq.current) setExtra({ period, check, previous });
+    });
+  }, [period, urlReady, refreshKey]);
 
   /** 任何動作之後：重抓逐人列表、薪資單、鎖定卡、加減項卡。 */
   const afterChange = useCallback((): Promise<void> => {
@@ -172,6 +216,26 @@ export default function PayrollMonthPage() {
   const selected = rows.find((r) => r.employeeId === selectedId) ?? null;
   const selectedSlip = selected ? (payslips.find((p) => p.employee_id === selected.employeeId) ?? null) : null;
   const locked = data?.status === "closed";
+  // 三份資料都是目前月份才比對，避免換月份的瞬間拿錯月份。
+  const current = extra?.period === period && data?.period === period ? extra : null;
+  const groups = useMemo(
+    () =>
+      data?.period === period && current
+        ? attentionGroups({ period, rows, payslips, previous: current.previous, check: current.check, locked })
+        : [],
+    [data, period, current, rows, payslips, locked],
+  );
+  const notes = useMemo(() => (runResult?.period === period ? runNotes(runResult.result, period, groups) : []), [runResult, period, groups]);
+  const attentionErrors = [
+    ...(current && !current.check ? ["沒有讀到「會被略過的人」與「要重算的草稿」，請重新整理再看一次。"] : []),
+    ...(current && !current.previous ? ["沒有讀到上個月的薪資單，無法和上個月比較，請重新整理再看一次。"] : []),
+  ];
+
+  /** 從「需要處理」點進來：清單在上方，桌機也要捲到明細。 */
+  function pickFromAttention(id: string) {
+    setSelectedId(id);
+    requestAnimationFrame(() => document.getElementById("payroll-employee-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
 
   function pick(id: string) {
     setSelectedId(id);
@@ -188,45 +252,15 @@ export default function PayrollMonthPage() {
   async function runAll() {
     if (busy) return;
     setRunMsg(null);
+    setRunResult(null);
     setBusy(true);
     try {
       const result = await runPayroll(period);
-      // 遲到說明老闆還沒決定的人（視為影響全勤）一併提醒（2026-10-11）。
-      const lateWarnings = (result.warnings ?? []).map((w) => `${empName(w.employeeId)} ${w.message}`);
-      // 併進薪資單的一次性加減項（前期更正）筆數（API 回 adjustmentCount；舊版 API 沒有就不顯示）。
-      const adjustmentCount = (result as { adjustmentCount?: number }).adjustmentCount ?? 0;
-      // 適用勞退新制卻算不出提繳工資的人；底薪＋計入投保的固定津貼高於勞保級距的人（系統不自動改級距，只提醒）。
-      const missingPension = (result as { missingPensionWage?: string[] }).missingPensionWage ?? [];
-      const insuredReview =
-        (result as { insuredSalaryReview?: Array<{ employeeId: string; total: number; laborInsuredSalary: number | null }> })
-          .insuredSalaryReview ?? [];
-      // 投保薪資沒填、又算不出投保基數的人；法定數值待公告／尚未內建該年度的提醒（2026-12-24）。
-      const missingInsured = (result as { missingInsuredSalary?: string[] }).missingInsuredSalary ?? [];
-      const statutoryWarnings = (result as { statutoryWarnings?: string[] }).statutoryWarnings ?? [];
-      setRunMsg({
-        ok: true,
-        text:
-          `已執行 ${period} 薪資作業：產生 ${result.generated} 筆` +
-          payrollSkipText(result, empName) +
-          (adjustmentCount > 0 ? `；含加減項（前期更正）${adjustmentCount} 筆` : "") +
-          (missingPension.length > 0
-            ? `；算不出勞退提繳工資（雇主提撥與自提為 0，請到員工內頁的「薪資」分頁手填）：${missingPension.map((id) => empName(id)).join("、")}`
-            : "") +
-          (missingInsured.length > 0
-            ? `；算不出勞健保投保薪資（本期沒扣，請到員工內頁的「薪資」分頁填投保薪資或約定每週工時；投保薪資是負數也要改正）：${missingInsured.map((id) => empName(id)).join("、")}`
-            : "") +
-          autoInsuredText(result.autoInsuredSalary, empName) +
-          (statutoryWarnings.length > 0 ? `；勞健保法定數值：${statutoryWarnings.join("；")}` : "") +
-          (insuredReview.length > 0
-            ? `；請確認投保級距（底薪＋計入投保的固定津貼高於勞保級距）：${insuredReview
-                .map((r) => `${empName(r.employeeId)} ${r.total.toLocaleString("zh-TW")}／級距 ${r.laborInsuredSalary == null ? "未設定" : r.laborInsuredSalary.toLocaleString("zh-TW")}`)
-                .join("、")}`
-            : "") +
-          (lateWarnings.length > 0 ? `；提醒：${lateWarnings.join("；")}` : ""),
-      });
+      setRunMsg({ ok: true, text: runSummaryText(period, result) });
+      setRunResult({ period, result });
       afterChange();
     } catch (err) {
-      // 已發薪鎖定 → 409 period_closed；月表還有 error 級、沒填說明的日異常 → 409 anomalies_unacknowledged（列出待處理項目）。
+      // 已發薪鎖定 → 409 period_closed。整批執行不會因單一員工的異常而 409（該人略過，列在「需要處理」）。
       setRunMsg({ ok: false, text: payrollGateText(err, empName) ?? errorMessageOf(err, "執行失敗") });
     } finally {
       setBusy(false);
@@ -234,14 +268,20 @@ export default function PayrollMonthPage() {
   }
 
   async function finalizeAll() {
-    const drafts = payslips.filter((p) => p.status !== "finalized");
-    if (drafts.length === 0) return;
-    if (!confirm(`確定將 ${period} 的 ${drafts.length} 張草稿全部定案？定案後不可再重算。`)) return;
+    if (busy || !payslips.some((p) => p.status !== "finalized")) return;
+    setRunMsg(null);
     setBusy(true);
     try {
+      // 按下當時重新讀一次，剛處理好的人才不會被舊資料排除；讀不到就在確認視窗講明，後端仍會逐張擋下。
+      const plan = finalizeAllPlan(period, payslips, await getRunCheck(period).catch(() => null), empName);
+      if (plan.ids.length === 0) {
+        setRunMsg({ ok: false, text: plan.text });
+        return;
+      }
+      if (!confirm(plan.text)) return;
       // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
       const { succeeded, failed } = await finalizeBatchWithConfirm(
-        drafts.map((p) => p.id),
+        plan.ids,
         finalizePayslip,
         empName,
         (text) => confirm(text),
@@ -250,7 +290,7 @@ export default function PayrollMonthPage() {
       // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。要等載入完成：load 成功會清掉錯誤訊息，沒等的話原因一閃就消失。
       await afterChange();
       if (failed.length > 0) {
-        const byId = new Map(drafts.map((p) => [p.id, p]));
+        const byId = new Map(payslips.map((p) => [p.id, p]));
         const detail = failed
           .map((f) => {
             const p = byId.get(f.id);
@@ -337,12 +377,18 @@ export default function PayrollMonthPage() {
             <Input
               type="month"
               value={period}
-              onChange={(e) => e.target.value && setPeriod(e.target.value)}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                setPeriod(e.target.value);
+                setRunMsg(null);
+                setSendMsg(null);
+              }}
+              disabled={!urlReady}
               className="mt-1 w-40"
               data-testid="payroll-period"
             />
           </label>
-          <Button onClick={() => void runAll()} disabled={busy || locked} data-testid="payroll-run-all">
+          <Button onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
             執行薪資（全部）
           </Button>
           <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || totals.draft === 0}>
@@ -363,12 +409,8 @@ export default function PayrollMonthPage() {
             匯出工資清冊 CSV
           </Button>
         </div>
-        {/* 2026-11-17 執行薪資前：缺本薪／時薪的人列名（會被跳過），點名字到該員工「薪資」分頁補。 */}
-        <div className="mt-3">
-          <IncompleteSalaryNotice variant="payroll" reloadKey={refreshKey} period={period} />
-        </div>
         {runMsg && (
-          <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
+          <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
             {runMsg.text}
           </p>
         )}
@@ -412,6 +454,10 @@ export default function PayrollMonthPage() {
           </div>
         </div>
       </Card>
+
+      {!(error && data?.period !== period) && (
+        <PayrollAttentionCard groups={groups} notes={notes} loading={!current} errors={attentionErrors} nameOf={empName} onPick={pickFromAttention} />
+      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <Card>

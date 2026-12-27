@@ -10,6 +10,7 @@ import { localDateKey } from "../lib/tz.js"
 import { SheetError } from "../services/attendance-sheets.js"
 import { PeriodCloseError, closePeriod, listPeriodCloses, reopenPeriod } from "../services/backup-snapshot.js"
 import { buildPeriodRows, evaluatePeriodChecklist, evaluatePeriodEmployees, recentPeriods } from "../services/payroll-period.js"
+import { evaluateRunCheck } from "../services/payroll-run-check.js"
 import { PERIOD_RE, canReopenPeriod, getPeriodLockState, loadPeriodUnlockPolicy } from "../services/period-lock.js"
 
 /**
@@ -21,6 +22,7 @@ import { PERIOD_RE, canReopenPeriod, getPeriodLockState, loadPeriodUnlockPolicy 
  *                                          HR 或可解鎖的人才看得到，其他人 403。
  *   GET  /payroll-periods/:period/checklist  HR：「完成本月發薪」前的檢查清單（四項各自完成數／應完成數、未完成清單、warnings）。
  *   GET  /payroll-periods/:period/employees  HR：月結發薪頁的逐人列表（誰卡在哪一項；ready 與 checklist 同一判定）。
+ *   GET  /payroll-periods/:period/run-check  HR：現在執行薪資會略過誰、哪些草稿要重跑（唯讀）。
  *   POST /payroll-periods/:period/close      HR：四項全過才鎖（沒有強制略過）。未全過 → 409 `checklist_incomplete` 附整份清單；
  *                                          已鎖 → 409 `already_closed`。鎖定時把 approved 的月表轉 locked、寫 period_closes。
  *   POST /payroll-periods/:period/reopen     **只有老闆（features.approval.fallbackApproverEmpId）與老闆指定的人
@@ -154,6 +156,26 @@ payrollPeriodsRouter.get(
     try {
       const [status, result] = await Promise.all([getPeriodLockState(tenantId, period), evaluatePeriodEmployees(tenantId, period)])
       res.status(200).json({ ...result, status })
+    } catch (err) {
+      sendPeriodError(res, err, next)
+    }
+  },
+)
+
+/**
+ * GET /payroll-periods/:period/run-check（2026-12-27）：現在執行薪資會略過誰、哪些草稿要重跑。唯讀、即時推導
+ * （services/payroll-run-check.ts evaluateRunCheck）；月結發薪頁重整後靠這支把清單帶回來。權限同 checklist。
+ */
+payrollPeriodsRouter.get(
+  "/payroll-periods/:period/run-check",
+  requireAuth,
+  requireTenant,
+  requireHrAdmin,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const period = periodOf(req, res)
+    if (!period) return
+    try {
+      res.status(200).json(await evaluateRunCheck(res.locals.tenantId as string, period))
     } catch (err) {
       sendPeriodError(res, err, next)
     }

@@ -37,11 +37,8 @@ import {
 } from "../services/payroll-inputs.js"
 import { dailyWageDoubleDeducted, loadEngineDays } from "../services/payroll-days.js"
 import { ensureStatutoryLeaveTypes } from "../services/statutory-leave-sync.js"
-import {
-  SheetError,
-  lockApprovedSheetFor,
-  unacknowledgedErrorsForPeriod,
-} from "../services/attendance-sheets.js"
+import { SheetError, lockApprovedSheetFor } from "../services/attendance-sheets.js"
+import { finalizeGateConflict, loadRunGates } from "../services/payroll-run-check.js"
 import { undecidedCountOf } from "../services/late-reports.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import { adjustmentsStale, embeddedAdjustmentsOf, loadAdjustmentsByEmployee } from "../services/payroll-adjustments.js"
@@ -151,12 +148,13 @@ function isHrRole(role: string | undefined): boolean {
  *
  * 發薪鎖定：該月已結算（period_closes closed）→ 409 period_closed，一張都不產生。
  *
- * 異常閘門（2026-10-17）：規則 payroll.requireAnomalyAck（預設 true）時，這期月表還有 error 級、沒填說明的
- * 日級異常 → 409 `{ error: "anomalies_unacknowledged", period, count, anomalies: [{ employeeId, sheetId, date,
- * code, message }] }`，一張都不產生（services/attendance-sheets.ts unacknowledgedErrorsForPeriod）。
- *
- * 超額另計防重複給付（2026-10-17）：月表未核准、卻有 source='beyond_cap' 的另計表草稿／已付款列 → 409
- * `{ error: "beyond_cap_sheet_not_approved", period, message, count, settlements: [{ employeeId, status, minutes }] }`。
+ * 有問題的人（services/payroll-run-check.ts loadRunGates）：
+ *   • 規則 payroll.requireAnomalyAck（預設 true）時，這期月表還有 error 級、沒填說明的日級異常
+ *   • 月表未核准、卻有 source='beyond_cap' 的另計表草稿／已付款列（會重複給付）
+ * 整批執行（沒帶 employeeId）→ 只略過這些人，列在 skippedDetails（reason＝anomalies_unacknowledged／
+ * beyond_cap_sheet_not_approved）與 anomalies／settlements，**不產生也不覆寫他們的薪資單**，其他人照算（201）。
+ * 帶 employeeId → 409 `{ error: "anomalies_unacknowledged", period, count, anomalies: [{ employeeId, sheetId, date, code, message }] }`
+ * 或 409 `{ error: "beyond_cap_sheet_not_approved", period, message, count, settlements: [{ employeeId, status, minutes }] }`。
  *
  * Returns { generated: N, skipped: string[], skippedDetails, missingInsuredSalary, warnings }
  * (skipped = employee ids skipped — payslip already finalized, or the engine
@@ -244,68 +242,41 @@ payrollRouter.post(
       }
       const finalized = new Set((finData ?? []).map((r) => r.employee_id as string))
 
-      // --- 薪資執行前閘門（2026-10-17）：與月表送出同一條 requireAnomalyAck 規則 ----------------
-      // 這期月表上還有 error 級、沒填說明的日級異常（缺卡、七休一、例假出勤、單日超過 12 小時、月延長工時
-      // 超過 46 小時…）→ 409，一張都不產生，列出待處理清單（已定案的人不擋）。HR 在月表該日填說明後再執行。
-      if (resolvePayrollGates(rules).requireAnomalyAck) {
-        const pending = await unacknowledgedErrorsForPeriod(
-          tenantId,
+      // --- 薪資執行前閘門（2026-10-17；2026-12-27 起整批執行只略過有問題的人）----------------
+      // ① 月表還有 error 級、沒填說明的日級異常（與月表送出同一條 requireAnomalyAck 規則）。
+      // ② 超額另計防重複給付：月表沒核准的人薪資讀**全額**加班，該期若還有 beyond_cap 另計草稿／已付款列就會兩邊都付。
+      // 只指定一個人 → 409，不產生；整批 → 該人略過（不產生、也不覆寫既有草稿），其他人照算。已定案的人不看。
+      const gates = await loadRunGates(tenantId, period, {
+        rules,
+        employeeIds: employeeIds.filter((id) => !finalized.has(id)),
+        unapprovedIds: unapprovedSheets.filter((id) => !finalized.has(id)),
+      })
+      if (employeeId && gates.anomalies.length > 0) {
+        res.status(409).json({ error: "anomalies_unacknowledged", period, count: gates.anomalies.length, anomalies: gates.anomalies })
+        return
+      }
+      if (employeeId && gates.settlements.length > 0) {
+        res.status(409).json({
+          error: "beyond_cap_sheet_not_approved",
           period,
-          employeeIds.filter((id) => !finalized.has(id)),
-        )
-        if (pending.length > 0) {
-          res.status(409).json({ error: "anomalies_unacknowledged", period, count: pending.length, anomalies: pending })
-          return
-        }
+          message:
+            "這些員工本期有「超過月加班上限另行給付」的紀錄，但出勤月表尚未核准——薪資會改用全額加班計算，與另計表重複給付。請先重新核准出勤月表再執行薪資。",
+          count: gates.settlements.length,
+          settlements: gates.settlements,
+        })
+        return
       }
-
-      // --- 超額另計防重複給付（2026-10-17 驗收修正 N1）------------------------------------------
-      // 月表沒核准（不是 approved/locked、沒有快照）的人，薪資改讀 attendance_days 的**全額**加班；
-      // 此時若該期還有 source='beyond_cap' 的另計表草稿或已付款列，超額那段就會兩邊都付 → 409，一張都不產生。
-      // 處理：重新核准月表（薪資改讀扣掉超額的快照，另計表依新分鐘重算）。已定稿的人不擋。
-      {
-        const pendingIds = unapprovedSheets.filter((id) => !finalized.has(id))
-        if (pendingIds.length > 0) {
-          const { data: bcData, error: bcErr } = await supabaseAdmin
-            .from("overtime_settlements")
-            .select("employee_id, status, minutes")
-            .eq("tenant_id", tenantId)
-            .eq("period", period)
-            .eq("source", "beyond_cap")
-            .in("employee_id", pendingIds)
-            .in("status", ["draft", "paid"])
-          if (bcErr) {
-            if (!isMissingTableError(bcErr)) {
-              next(new Error(`POST /payroll/run (overtime_settlements): ${bcErr.message}`))
-              return
-            }
-            warnSchemaGapOnce("overtime_settlements", bcErr)
-          } else if ((bcData ?? []).length > 0) {
-            const settlements = (bcData ?? []).map((r) => ({
-              employeeId: r.employee_id as string,
-              status: r.status as string,
-              minutes: Number(r.minutes) || 0,
-            }))
-            res.status(409).json({
-              error: "beyond_cap_sheet_not_approved",
-              period,
-              message:
-                "這些員工本期有「超過月加班上限另行給付」的紀錄，但出勤月表尚未核准——薪資會改用全額加班計算，與另計表重複給付。請先重新核准出勤月表再執行薪資。",
-              count: settlements.length,
-              settlements,
-            })
-            return
-          }
-        }
-      }
+      const blocked = new Map<string, "anomalies_unacknowledged" | "beyond_cap_sheet_not_approved">()
+      for (const s of gates.settlements) blocked.set(s.employeeId, "beyond_cap_sheet_not_approved")
+      for (const a of gates.anomalies) blocked.set(a.employeeId, "anomalies_unacknowledged")
 
       // --- compute + upsert each employee's payslip ---------------------------
       // `skipped` keeps its historical shape (employee ids) for existing
-      // clients; `skippedDetails` says why (finalized | hourly_wage_missing).
+      // clients; `skippedDetails` says why.
       const skipped: string[] = []
       const skippedDetails: Array<{
         employeeId: string
-        reason: "finalized" | "hourly_wage_missing" | "sheet_not_approved"
+        reason: "finalized" | "hourly_wage_missing" | "sheet_not_approved" | "anomalies_unacknowledged" | "beyond_cap_sheet_not_approved"
       }> = []
       // 設有保費規則卻沒填投保薪資的員工。引擎遇此情況會把保費算成 0
       // 而不會報錯，薪資單看起來正常但實發被高估——必須回報給呼叫端，
@@ -334,6 +305,7 @@ payrollRouter.post(
       }> = []
       // 產假年資（2026-12-11 驗收）：本期有產假單但沒有到職日 → 無法判斷是否未滿 6 個月，照給並提醒 HR 補到職日。
       for (const id of inputs.maternityHireDateMissing ?? []) {
+        if (blocked.has(id)) continue
         negativeNetWarnings.push({
           employeeId: id,
           code: "maternity_hire_date_missing",
@@ -346,6 +318,12 @@ payrollRouter.post(
         if (finalized.has(sal.employee_id)) {
           skipped.push(sal.employee_id)
           skippedDetails.push({ employeeId: sal.employee_id, reason: "finalized" })
+          continue
+        }
+        const blockedReason = blocked.get(sal.employee_id)
+        if (blockedReason) {
+          skipped.push(sal.employee_id)
+          skippedDetails.push({ employeeId: sal.employee_id, reason: blockedReason })
           continue
         }
         if (requireApprovedSheet && !fromSnapshot.has(sal.employee_id)) {
@@ -557,6 +535,9 @@ payrollRouter.post(
         generated: rows.length,
         skipped,
         skippedDetails,
+        // 整批執行時被略過的人的細節（沒有＝[]）。
+        anomalies: gates.anomalies,
+        settlements: gates.settlements,
         missingInsuredSalary,
         autoInsuredSalary,
         approvedDiffs,
@@ -580,11 +561,12 @@ payrollRouter.post(
  * GET /payslips?employeeId=&period=&scope= — list payslips.
  *
  * Role-based scoping on top of the always-on tenant filter:
- *   • ?scope=mine → any role, only the caller's OWN payslips（走下面「其他角色」
+ *   • ?scope=mine → any role, only the caller's OWN **finalized** payslips（走下面「其他角色」
  *     同一條路徑、忽略 employeeId；HR 帳號在員工前台不再看到全公司的薪資單）。
  *   • HR admin / platform admin → whole tenant; honours an optional employeeId.
  *   • Any other role → forced to their OWN employee row regardless of the
- *     employeeId param (passing someone else's id reveals nothing).
+ *     employeeId param (passing someone else's id reveals nothing). 只回已定案的：
+ *     草稿還會重算，員工不該看到（2026-12-27）。
  *
  * Uses supabaseAdmin (bypasses RLS); the explicit filters are the load-bearing
  * guard. Optional period filters to a single 'YYYY-MM'.
@@ -619,7 +601,7 @@ payrollRouter.get(
       } else {
         // Non-HR (or scope=mine): always pinned to self. No employee row →
         // impossible filter → empty result (never another user's data).
-        query = query.eq("employee_id", self?.id ?? "00000000-0000-0000-0000-000000000000")
+        query = query.eq("employee_id", self?.id ?? "00000000-0000-0000-0000-000000000000").eq("status", "finalized")
       }
 
       if (period) query = query.eq("period", period)
@@ -657,8 +639,9 @@ payrollRouter.get(
 /**
  * GET /payslips/:id — a single payslip with its full breakdown.
  *
- * Visible to the owning employee or any HR admin in the tenant; anyone else (or
- * a cross-tenant id) gets 404 (not 403 — we don't reveal existence). The tenant
+ * Visible to the owning employee (finalized only；草稿＝404) or any HR admin in the
+ * tenant（帶 ?scope=mine 時比照一般員工）; anyone else (or a cross-tenant id) gets
+ * 404 (not 403 — we don't reveal existence). The tenant
  * + ownership filter is the load-bearing guard (supabaseAdmin bypasses RLS).
  */
 payrollRouter.get(
@@ -676,7 +659,7 @@ payrollRouter.get(
 
     try {
       const self = await resolveSelf(tenantId, userId)
-      const isHr = isHrRole(self?.role)
+      const seesAll = isHrRole(self?.role) && req.query.scope !== "mine"
 
       const { data, error } = await supabaseAdmin
         .from("payslips")
@@ -691,8 +674,8 @@ payrollRouter.get(
 
       // Not found, or found but not the caller's and caller isn't HR → 404.
       // （select 欄位是執行期字串，PostgREST 的型別推不出來 → 轉成已知形狀。）
-      const payslip = data as unknown as { employee_id: string } | null
-      if (!payslip || (!isHr && payslip.employee_id !== self?.id)) {
+      const payslip = data as unknown as { employee_id: string; status: string } | null
+      if (!payslip || (!seesAll && (payslip.employee_id !== self?.id || payslip.status !== "finalized"))) {
         res.status(404).json({ error: "not_found" })
         return
       }
@@ -705,7 +688,8 @@ payrollRouter.get(
 
 /**
  * GET /payslips/:id/finalize-check — 定案前要給人看的內容（HR；MCP 確認頁用，services/mcp/pending-target.ts）：
- * `{ period, status, employeeName, net, outdated, differences, dailyWageLeave }`。只讀不寫。
+ * `{ period, status, employeeName, net, blocked, outdated, differences, dailyWageLeave }`。只讀不寫。
+ * blocked＝現在定案會回的 409 內容（未說明的異常、超額另計衝突）；null＝沒有。
  */
 payrollRouter.get(
   "/payslips/:id/finalize-check",
@@ -730,11 +714,13 @@ payrollRouter.get(
       const { data: emp, error: empErr } = await supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
       if (empErr) throw new Error(`GET /payslips/${req.params.id}/finalize-check (employee): ${empErr.message}`)
       const review = data.status === "finalized" ? null : await reviewDraft(tenantId, employeeId, data.period as string, data.breakdown)
+      const blocked = review && finalizeGateConflict(data.period as string, await loadRunGates(tenantId, data.period as string, review.gateScope))
       res.json({
         period: data.period,
         status: data.status,
         employeeName: (emp?.name as string | undefined) ?? null,
         net: (data.breakdown as { net?: number } | null)?.net ?? null,
+        blocked,
         outdated: review?.outdated ?? null,
         differences: review?.approvedDiff ? [review.approvedDiff] : [],
         dailyWageLeave: review?.dailyWageLeave ?? null,
@@ -751,6 +737,8 @@ payrollRouter.get(
  * payroll runs (they skip it). Already-finalized → 409; missing/cross-tenant →
  * 404. Tenant-scoped via res.locals.tenantId. 該月已發薪鎖定 → 409 period_closed。
  * 一次性加減項（前期更正）有異動而草稿沒重新執行薪資作業 → 409 adjustments_stale（見 routes/payroll-adjustments.ts）。
+ * 執行薪資會略過的人（未說明的異常、超額另計但月表未核准）→ 409 anomalies_unacknowledged／beyond_cap_sheet_not_approved，
+ * 與 POST /payroll/run 同一支 loadRunGates；所有定案（單筆、全部定案、AI 連接）都走這個端點。
  * 草稿算完之後規則、薪資、投保、津貼、公司負擔、到離職日任一有變（或草稿沒有輸入摘要）→ 409 payslip_outdated（一定要重跑薪資）。
  * 金額和月表核准時不同 → 409 `{ error: "approved_amount_changed", message, differences: [ApprovedAmountDiff] }`；
  * 看過後把那一筆差異原樣放進 `{ confirmApprovedDiff }` 再送才定案；金額又變了就再回 409（services/payslip-finalize-checks.ts）。
@@ -843,6 +831,12 @@ payrollRouter.post(
       if (typeof existing.employee_id === "string") {
         const period = existing.period as string
         const review = await reviewDraft(tenantId, existing.employee_id, period, existing.breakdown)
+        // 執行薪資會略過的人，留著的舊草稿也不能定案（查詢失敗會丟錯，不放行）。
+        const blocked = finalizeGateConflict(period, await loadRunGates(tenantId, period, review.gateScope))
+        if (blocked) {
+          res.status(409).json(blocked)
+          return
+        }
         const { outdated } = review
         if (outdated) {
           res.status(409).json({
@@ -904,6 +898,7 @@ payrollRouter.post(
             .eq("id", id)
             .eq("status", "finalized")
         // 二次檢查本身失敗（讀不到加減項／固定津貼／勞退設定）：不能確定沒有異動 → 先退回草稿再回 500，不留下沒驗過的定稿。
+        let blocked: ReturnType<typeof finalizeGateConflict> = null
         let stale: "adjustments_stale" | "fixed_allowances_stale" | "pension_settings_stale" | "salary_raise_stale" | "payslip_outdated" | null = null
         try {
           const after = await loadAdjustmentsByEmployee(tenantId, updated.period as string, [empId])
@@ -915,7 +910,11 @@ payrollRouter.post(
           else if (salaryRaiseStale(existing.breakdown, salaryRaiseRefOf(afterPension as never))) stale = "salary_raise_stale"
           // 檢查與更新之間剛好被重新執行（金額可能和 HR 看過的不同），或輸入又變了。
           else if (stableStringify(updated.breakdown) !== stableStringify(existing.breakdown)) stale = "payslip_outdated"
-          else if ((await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)).outdated) stale = "payslip_outdated"
+          else {
+            const review = await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)
+            blocked = finalizeGateConflict(updated.period as string, await loadRunGates(tenantId, updated.period as string, review.gateScope))
+            if (!blocked && review.outdated) stale = "payslip_outdated"
+          }
         } catch (checkErr) {
           const { error: revertErr } = await revertToDraft()
           logger.error(
@@ -931,15 +930,19 @@ payrollRouter.post(
           )
           return
         }
-        if (stale) {
+        if (stale || blocked) {
           const { error: revertErr } = await revertToDraft()
           if (revertErr) {
             // 退不回草稿：不能回 409 假裝沒定稿（薪資單其實是 finalized、加減項卻沒跟上）。記 log、回 500，請人工處理。
-            logger.error({ tenantId, payslipId: id, reason: revertErr.message, stale }, "finalize: inputs changed during finalize and revert to draft FAILED — needs manual check")
+            logger.error({ tenantId, payslipId: id, reason: revertErr.message, stale: stale ?? blocked?.error }, "finalize: inputs changed during finalize and revert to draft FAILED — needs manual check")
             next(new Error(`POST /payslips/${id}/finalize (revert): 薪資輸入在定稿時有異動，但薪資單無法自動退回草稿，請人工確認`))
             return
           }
-          logger.warn({ tenantId, payslipId: id, stale }, "finalize: inputs changed during finalize, reverted to draft")
+          logger.warn({ tenantId, payslipId: id, stale: stale ?? blocked?.error }, "finalize: inputs changed during finalize, reverted to draft")
+          if (blocked) {
+            res.status(409).json({ ...blocked, message: `${blocked.message}（薪資單已退回草稿）` })
+            return
+          }
           const what =
             stale === "adjustments_stale"
               ? "加減項（前期更正）"

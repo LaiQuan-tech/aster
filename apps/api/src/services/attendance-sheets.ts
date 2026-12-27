@@ -3166,6 +3166,8 @@ export async function submitSheet(tenantId: string, sheetId: string, actorEmpId:
   const managerEmpId = await managerOfEmployee(tenantId, sheet.employee_id)
   const now = new Date().toISOString()
   const name = await employeeName(tenantId, sheet.employee_id)
+  // 人資（或會計）代送：通知寫明是誰代送，不可看起來像本人送出。
+  const proxy = actorEmpId === sheet.employee_id ? null : await employeeName(tenantId, actorEmpId)
   if (managerEmpId) {
     const next = await transition(tenantId, sheet, {
       status: "submitted",
@@ -3176,7 +3178,7 @@ export async function submitSheet(tenantId: string, sheetId: string, actorEmpId:
       returned_by: null,
       return_reason: null,
     })
-    await notify(tenantId, [managerEmpId], next, "submitted", `出勤月表待審（${sheet.period}）`, `${name} 已送出 ${sheet.period} 出勤月表，請審核。`)
+    await notify(tenantId, [managerEmpId], next, "submitted", `出勤月表待審（${sheet.period}）`, proxy ? `${name} 的 ${sheet.period} 出勤月表已由 ${proxy} 代送，請審核。` : `${name} 已送出 ${sheet.period} 出勤月表，請審核。`)
     return next
   }
   // 無主管：跳過主管關，直接進 HR 關。
@@ -3191,7 +3193,7 @@ export async function submitSheet(tenantId: string, sheetId: string, actorEmpId:
     returned_by: null,
     return_reason: null,
   })
-  await notify(tenantId, await hrAdminIds(tenantId), next, "manager_reviewed", `出勤月表待核准（${sheet.period}）`, `${name} 的 ${sheet.period} 出勤月表（無直屬主管）已送出，請 HR 核准。`)
+  await notify(tenantId, await hrAdminIds(tenantId), next, "manager_reviewed", `出勤月表待核准（${sheet.period}）`, `${name} 的 ${sheet.period} 出勤月表（無直屬主管）${proxy ? `已由 ${proxy} 代送` : "已送出"}，請 HR 核准。`)
   return next
 }
 

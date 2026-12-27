@@ -33,17 +33,14 @@ export interface AutoInsuredSalary {
   healthInsurance: number;
 }
 
-/** 薪資執行結果：投保薪資由系統自動對級距的人與扣款；沒有＝空字串。 */
-export function autoInsuredText(list: readonly AutoInsuredSalary[] | undefined, nameOf: (employeeId: string) => string): string {
-  if (!list || list.length === 0) return "";
-  const items = list.map((r) => {
-    const parts = [
-      r.laborInsuredSalary !== null ? `勞保級距 ${yuan(r.laborInsuredSalary)} 扣 ${yuan(r.laborInsurance)}` : null,
-      r.healthInsuredSalary !== null ? `健保級距 ${yuan(r.healthInsuredSalary)} 扣 ${yuan(r.healthInsurance)}` : null,
-    ].filter(Boolean);
-    return `${nameOf(r.employeeId)} ${parts.join("、")}`;
-  });
-  return `；投保薪資由系統自動對級距 ${list.length} 人（要改用申報值請到員工內頁的「薪資」分頁填）：${items.join("；")}`;
+/** 薪資執行結果：一位員工由系統自動對到的級距與扣款。 */
+export function autoInsuredRowText(r: AutoInsuredSalary): string {
+  return [
+    r.laborInsuredSalary !== null ? `勞保級距 ${yuan(r.laborInsuredSalary)} 扣 ${yuan(r.laborInsurance)}` : null,
+    r.healthInsuredSalary !== null ? `健保級距 ${yuan(r.healthInsuredSalary)} 扣 ${yuan(r.healthInsurance)}` : null,
+  ]
+    .filter(Boolean)
+    .join("、");
 }
 
 /** 薪資單和月表核准時金額不同（POST /payslips/:id/finalize 的 409 approved_amount_changed）。 */

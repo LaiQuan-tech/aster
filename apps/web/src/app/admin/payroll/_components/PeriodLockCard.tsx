@@ -49,6 +49,7 @@ import {
 } from "@/lib/payroll-periods-api";
 import { listPayrollAdjustments, relatedAdjustmentsNote, type PayrollAdjustmentWithState } from "@/lib/payroll-adjustments-api";
 import type { LockBlocker } from "@/lib/payroll-month-api";
+import { salarySettingsHref } from "@/lib/salary-completeness";
 
 /** 狀態文字的顏色：開放中灰、已結算綠、已重新開放琥珀（文字本身已寫明狀態，顏色只是輔助）。 */
 const STATUS_TEXT_CLASS: Record<PeriodStatus, string> = {
@@ -505,7 +506,18 @@ export function PeriodLockCard({ period, blockers = null, onPickEmployee, onChan
               {checklist.warnings.length > 0 && (
                 <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800" role="status">
                   {checklist.warnings.map((w) => (
-                    <li key={w.code}>提醒（不影響鎖定）：{w.message}</li>
+                    <li key={w.code}>
+                      提醒（不影響鎖定）：{w.message}
+                      {w.employees && w.employees.length > 0 && (
+                        <span className="mt-0.5 flex flex-wrap gap-x-3">
+                          {w.employees.map((e) => (
+                            <Link key={e.employeeId} href={salarySettingsHref(e.employeeId)} className="font-medium underline">
+                              {e.employeeName}
+                            </Link>
+                          ))}
+                        </span>
+                      )}
+                    </li>
                   ))}
                 </ul>
               )}

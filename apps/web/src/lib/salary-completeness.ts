@@ -118,26 +118,6 @@ export function incompleteSalarySummary(
   return `${rows.length} 位員工薪資設定不完整（缺本薪／時薪），出勤統計表無法試算金額` + (skipped > 0 ? `、${skipped} 位執行薪資時會被跳過` : "") + "。"
 }
 
-/**
- * 執行薪資結果的「略過」說明：依 skippedDetails 分原因（已定案／缺本薪時薪／月表未核准）。
- * 舊 API 沒有 skippedDetails → 退回原本「略過已定案 N 筆」。
- */
-export function payrollSkipText(
-  result: { skipped: string[]; skippedDetails?: Array<{ employeeId: string; reason: string }> },
-  nameOf: (employeeId: string) => string,
-): string {
-  const details = result.skippedDetails
-  if (!details) return `，略過已定案 ${result.skipped.length} 筆`
-  const by = (reason: string) => details.filter((d) => d.reason === reason).map((d) => d.employeeId)
-  const finalized = by("finalized")
-  const wage = by("hourly_wage_missing")
-  const sheet = by("sheet_not_approved")
-  let text = `，略過已定案 ${finalized.length} 筆`
-  if (wage.length > 0) text += `；薪資設定缺本薪／時薪、未產生薪資單 ${wage.length} 位（請到員工「薪資」分頁補上後重跑）：${wage.map(nameOf).join("、")}`
-  if (sheet.length > 0) text += `；出勤月表未核准、未產生薪資單 ${sheet.length} 位：${sheet.map(nameOf).join("、")}`
-  return text
-}
-
 /** 表單上的計薪方式與三個薪資欄位（字串＝輸入框原樣）。 */
 export interface WageFormValues {
   method: string

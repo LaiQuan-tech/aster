@@ -15,6 +15,8 @@ import {
   recomputeAttendanceSheet,
   reopenAttendanceSheet,
   returnAttendanceSheet,
+  reviewAttendanceSheet,
+  submitAttendanceSheet,
   SHEET_STATUS_LABEL,
   type AnomalySeverity,
   type SheetDayPatch,
@@ -51,6 +53,7 @@ function afterPaint(fn: () => void) {
  * 出勤統計表合併頁的「月表狀態列」（2026-11-09；原 /admin/attendance-sheets/[id] 詳細頁的功能搬到這裡）：
  *   - 狀態、送出／經理審／核准／鎖定時間、本月適用規則版本、退回原因；
  *   - 異常清單（可展開：月份級異常＋逐日異常，文字與詳細頁相同）；
+ *   - 代員工送出（草稿／退回）、代主管審核（已送出）：按下先確認；
  *   - 核准／退回（原因必填）／重開（原因必填）／重算／匯出單張 xlsx——API、可按條件、錯誤訊息與原詳細頁相同；
  *     動作成功後重新 GET 月表並呼叫 onChanged（頁面重抓清單與統計表）；
  *   - 「逐日月表」（可展開）：原詳細頁的可編輯逐日表格（加班覆寫、內容、備註、晚餐、異常說明）、列印月表、歷次核准快照。
@@ -217,6 +220,19 @@ export function SheetReviewBar({
     }
   }
 
+  /** 代員工送出／代主管審核：權限、檢查與通知都是 API 原本的（送出＝本人或 HR／會計；審核＝指派主管或 HR／會計）。 */
+  function onSubmitFor() {
+    if (!sheet) return;
+    if (!window.confirm(`要代替 ${sheet.employeeName} 送出 ${sheet.period} 的出勤月表嗎？\n\n會記錄是你送出的，並照平常的流程通知下一關。`)) return;
+    void run(() => submitAttendanceSheet(sheet.id), "已代員工送出", "送出失敗");
+  }
+
+  function onReviewFor() {
+    if (!sheet) return;
+    if (!window.confirm(`要代替主管審核通過 ${sheet.employeeName} ${sheet.period} 的出勤月表嗎？\n\n會記錄是你審核的，並照平常的流程通知 HR 核准。`)) return;
+    void run(() => reviewAttendanceSheet(sheet.id, "approve"), "已代主管審核", "審核失敗");
+  }
+
   function onApprove() {
     if (!sheet) return;
     void run(() => approveAttendanceSheet(sheet.id), "已核准", "核准失敗");
@@ -374,6 +390,16 @@ export function SheetReviewBar({
       )}
 
       <div ref={approveRef} id="approve" className="mt-3 flex scroll-mt-24 flex-wrap gap-2" aria-label="月表簽核操作">
+        {can.submit && (
+          <button type="button" onClick={onSubmitFor} disabled={busy} className={`${btn} border border-gray-300 text-gray-700`} data-testid="sheet-submit-for">
+            代員工送出
+          </button>
+        )}
+        {can.review && (
+          <button type="button" onClick={onReviewFor} disabled={busy} className={`${btn} border border-gray-300 text-gray-700`} data-testid="sheet-review-for">
+            代主管審核
+          </button>
+        )}
         <button
           type="button"
           onClick={onApprove}

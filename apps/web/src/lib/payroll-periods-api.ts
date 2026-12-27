@@ -77,9 +77,11 @@ export interface ChecklistItem {
 }
 
 export interface ChecklistWarning {
-  code: "pending_requests";
+  code: "pending_requests" | "salary_missing";
   count: number;
   message: string;
+  /** salary_missing：是哪些人（連到該員薪資設定）。 */
+  employees?: Array<{ employeeId: string; employeeName: string }>;
 }
 
 export interface PeriodChecklist {

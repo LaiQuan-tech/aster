@@ -182,7 +182,7 @@ const idsIn = (list: unknown): string[] => ((list ?? []) as Array<{ id: string }
 const PINNED = [
   { name: "GET /leave-balances", path: "/leave-balances", key: "balances", caller: "user-hr", all: ["lb-hr", "lb-other", "lb-platform"], mine: ["lb-hr"], byOther: ["lb-other"] },
   { name: "GET /payslips", path: "/payslips", key: "payslips", caller: "user-hr", all: ["p-hr", "p-other", "p-platform"], mine: ["p-hr"], byOther: ["p-other"] },
-  { name: "GET /payslips（platform_admin）", path: "/payslips", key: "payslips", caller: "user-platform", all: ["p-hr", "p-other", "p-platform"], mine: ["p-platform"], byOther: ["p-other"] },
+  { name: "GET /payslips（platform_admin）", path: "/payslips", key: "payslips", caller: "user-platform", all: ["p-hr", "p-other", "p-platform"], mine: [], byOther: ["p-other"] },
   { name: "GET /expenses?period=", path: "/expenses?period=2026-09", key: "claims", caller: "user-accountant", all: ["x-acc", "x-other"], mine: ["x-acc"], byOther: ["x-other"] },
   { name: "GET /advances", path: "/advances", key: "advances", caller: "user-accountant", all: ["a-acc", "a-other"], mine: ["a-acc"], byOther: ["a-other"] },
   { name: "GET /profile-change-requests?status=pending", path: "/profile-change-requests?status=pending", key: "requests", caller: "user-hr", all: ["c-hr", "c-other"], mine: ["c-hr"], byOther: null },
@@ -213,6 +213,40 @@ describe.each(PINNED)("$name", ({ path, key, caller, all, mine, byOther }) => {
     const res = await get(withQuery(path, `employeeId=${ids.other}`), caller)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(idsIn(res.body[key])).toEqual([...(byOther ?? [])])
+  })
+})
+
+// 2026-12-27：員工（與任何人的員工頁）只看得到自己已定案的薪資單；後台 HR 檢視不變。
+describe("薪資單草稿不給員工看", () => {
+  beforeEach(() => {
+    const slip = (id: string, employeeId: string, status: string, tenant = h.TENANT) => ({ id, tenant_id: tenant, employee_id: employeeId, period: id.endsWith("d") ? "2026-10" : "2026-09", status, breakdown: { net: 1 } })
+    h.db.departments![0]!.manager_emp_id = ids.staff
+    h.db.departments![0]!.manager_emp_ids = [ids.staff]
+    h.db.payslips = [
+      slip("hr-d", ids.hr, "draft"), slip("hr-f", ids.hr, "finalized"),
+      slip("staff-d", ids.staff, "draft"), slip("staff-f", ids.staff, "finalized"),
+      slip("other-d", ids.other, "draft"), slip("other-f", ids.other, "finalized"),
+      slip("foreign-f", ids.staff, "finalized", "22222222-2222-4222-8222-222222222222"),
+    ]
+  })
+
+  it.each(["/payslips", "/payslips?scope=mine", "/payslips?period=2026-10", `/payslips?employeeId=${ids.other}`])("員工／主管 GET %s：沒有草稿、沒有別人的、沒有別的租戶", async (path) => {
+    const res = await get(path, "user-staff")
+    expect(res.status).toBe(200)
+    expect(idsIn(res.body.payslips)).toEqual(path.includes("period=2026-10") ? [] : ["staff-f"])
+  })
+
+  it("單張：自己的已定案 200；自己的草稿、別人的、別的租戶都 404", async () => {
+    expect((await get("/payslips/staff-f", "user-staff")).status).toBe(200)
+    for (const id of ["staff-d", "other-d", "other-f", "foreign-f"]) expect((await get(`/payslips/${id}`, "user-staff")).status, id).toBe(404)
+  })
+
+  it("HR 在自己的員工頁（scope=mine）：只有自己已定案的；後台檢視（不帶 scope）照舊含草稿", async () => {
+    expect(idsIn((await get("/payslips?scope=mine", "user-hr")).body.payslips)).toEqual(["hr-f"])
+    expect((await get("/payslips/hr-d?scope=mine", "user-hr")).status).toBe(404)
+    expect((await get("/payslips/other-f?scope=mine", "user-hr")).status).toBe(404)
+    expect(idsIn((await get("/payslips", "user-hr")).body.payslips)).toEqual(["hr-d", "hr-f", "other-d", "other-f", "staff-d", "staff-f"])
+    expect((await get("/payslips/other-d", "user-hr")).status).toBe(200)
   })
 })
 

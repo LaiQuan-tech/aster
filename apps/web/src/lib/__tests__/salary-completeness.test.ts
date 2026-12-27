@@ -59,31 +59,12 @@ describe("出勤統計表缺金額文案", () => {
   });
 });
 
-describe("名單提示與執行薪資略過說明", () => {
+describe("名單提示", () => {
   it("payroll：列人數與將被跳過人數", () => {
     const s = web.incompleteSalarySummary([{ skippedByPayroll: true }, { skippedByPayroll: false }], "payroll");
     expect(s).toContain("以下 2 位員工薪資設定缺本薪／時薪");
     expect(s).toContain("其中 1 位執行薪資時將被跳過");
     expect(web.incompleteSalarySummary([{ skippedByPayroll: true }], "employees")).toContain("1 位員工薪資設定不完整");
-  });
-  it("payrollSkipText：分原因列名；舊 API 沒 skippedDetails 退回原文案", () => {
-    const name = (id: string) => ({ a: "員工甲", b: "員工乙", c: "員工丙" })[id] ?? id;
-    expect(web.payrollSkipText({ skipped: ["a"] }, name)).toBe("，略過已定案 1 筆");
-    const t = web.payrollSkipText(
-      {
-        skipped: ["a", "b", "c"],
-        skippedDetails: [
-          { employeeId: "a", reason: "finalized" },
-          { employeeId: "b", reason: "hourly_wage_missing" },
-          { employeeId: "c", reason: "sheet_not_approved" },
-        ],
-      },
-      name,
-    );
-    expect(t).toContain("略過已定案 1 筆");
-    expect(t).toContain("缺本薪／時薪、未產生薪資單 1 位");
-    expect(t).toContain("員工乙");
-    expect(t).toContain("月表未核准、未產生薪資單 1 位：員工丙");
   });
 });
 

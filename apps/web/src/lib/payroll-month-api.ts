@@ -35,6 +35,8 @@ export interface PeriodEmployeeRow {
     sentAt: string | null;
     net: number | null;
   };
+  /** 在職但沒有薪資設定（none）或設定沒填完整（incomplete）；舊 API 沒有。提醒、不擋鎖定。 */
+  salaryGap?: { kind: "none" | "incomplete"; label: string } | null;
   blockers: ChecklistKey[];
   reminders: Array<"pending_requests" | "late_reports">;
   ready: boolean;
@@ -50,6 +52,19 @@ export interface PeriodEmployeesResponse {
 
 export function getPeriodEmployees(period: string) {
   return apiFetch<PeriodEmployeesResponse>(`/payroll-periods/${encodeURIComponent(period)}/employees`);
+}
+
+export type RunBlockReason = "anomalies_unacknowledged" | "beyond_cap_sheet_not_approved" | "sheet_not_approved";
+
+/** 現在執行薪資會略過誰、哪些草稿要重跑（即時推導；services/payroll-run-check.ts）。 */
+export interface RunCheck {
+  period: string;
+  blocked: Array<{ employeeId: string; reason: RunBlockReason; count: number; messages: string[]; hasDraft: boolean }>;
+  outdatedDrafts: Array<{ employeeId: string; reason: string }>;
+}
+
+export function getRunCheck(period: string) {
+  return apiFetch<RunCheck>(`/payroll-periods/${encodeURIComponent(period)}/run-check`);
 }
 
 /* ------------------------------------------------------------- 篩選 --- */
@@ -202,5 +217,6 @@ export function payslipCell(r: PeriodEmployeeRow): Cell {
   const net = r.payslip.net != null ? ` ${r.payslip.net.toLocaleString("zh-TW")}` : "";
   if (r.payslip.status === "finalized") return { text: `已定案${net}`, tone: "ok" };
   if (r.payslip.status === "draft") return { text: `${r.payslip.stale.length > 0 ? "需重算" : "草稿"}${net}`, tone: r.payslip.required ? "bad" : "warn" };
+  if (r.salaryGap?.kind === "none") return { text: "沒有薪資設定", tone: "warn" };
   return r.payslip.required ? { text: "未產生", tone: "bad" } : { text: "—", tone: "none" };
 }
