@@ -1,3 +1,4 @@
+import { STATUTORY_LEAVES } from "@hr/rules";
 import { describe, expect, it } from "vitest";
 import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryEventDateLabel, statutoryLeaveHint } from "../statutory-leave-hints";
 import {
@@ -41,6 +42,36 @@ describe("ESS 說明依假別實際扣薪比例組字（2026-12-11 驗收）", (
   });
   it("讀不到扣薪設定時用法定說法", () => {
     expect(statutoryLeaveHint({ code: "sick", name: "病假(半薪)" })?.text).toContain("30 日內工資減半");
+  });
+});
+
+describe("給薪只講一次、以公司實際設定為準（2026-12-27）", () => {
+  const PAY = /工資照給|不給薪(?!；)|工資減半|領半薪|工資補償|給薪義務/g;
+  const cases = ["2026-12-28", "2027-01-04"].flatMap((date) =>
+    STATUTORY_LEAVES.flatMap((d) => [undefined, 0, 0.5, 1].map((rate) => ({ date, kind: d.kind, name: d.name, rate }))),
+  );
+  it.each(cases)("$date $name 公司扣薪 $rate", ({ date, kind, name, rate }) => {
+    const hint = statutoryLeaveHint({ statutoryKind: kind, name, deduct_rate: rate }, date)!;
+    if (hint.notBefore) return;
+    const parts = hint.detail.replace(/。$/, "").split("；");
+    const pay = parts.filter((p) => p.startsWith("本公司"));
+    expect(pay).toHaveLength(1);
+    // 其他句子不再講給薪；唯一例外是不給薪的流產假提示「可改請病假領半薪」
+    const rest = parts.filter((p) => !p.startsWith("本公司") && p !== "可改請病假領半薪").join("；");
+    expect(rest.match(PAY)).toBeNull();
+    expect(hint.detail).not.toMatch(/；；|，；|；。|^；/);
+  });
+  it("公司優於法定：照公司，不留法定說法，也不會冒出未滿 6 個月減半", () => {
+    const detail = (code: string, name: string) => statutoryLeaveHint({ code, name, deduct_rate: 0 }, "2026-12-28")!.detail;
+    expect(detail("personal", "事假")).toBe("一年 14 日（含家庭照顧假）；超過請改特休或由主管明確同意；本公司工資照給。");
+    expect(detail("sick", "病假")).toBe("未住院一年 30 日，住院二年內合計 1 年；本公司工資照給。");
+  });
+  it("津貼、免證明、改請病假等有用資訊保留", () => {
+    const detail = (kind: string, date: string) => statutoryLeaveHint({ statutoryKind: kind, name: "x" }, date)!.detail;
+    expect(detail("childcare_leave", "2027-01-04")).toContain("可申請津貼；本公司不給薪");
+    expect(detail("parental", "2026-12-28")).toContain("可申請津貼；本公司不給薪");
+    expect(detail("menstrual", "2026-12-28")).toContain("不需證明");
+    expect(detail("miscarriage_short", "2026-12-28")).toContain("可改請病假領半薪；本公司不給薪");
   });
 });
 
