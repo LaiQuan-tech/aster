@@ -7,6 +7,7 @@ import { LAW_TRACKING_VIEWS, parseLawTrackingView, type LawTrackingView } from "
 import { LawWatchPanel } from "@/components/LawWatchPanel";
 import { LeaveStandardsView } from "./_views/LeaveStandardsView";
 import { PayrollLogicView } from "./_views/PayrollLogicView";
+import { SettingCheckView } from "./_views/SettingCheckView";
 
 /**
  * 假單與簽核 › 法規追蹤（2026-12-27 業主：「在一個地方看到系統記假的標準、算薪水的邏輯跟法規更新紀錄」）。
@@ -36,7 +37,13 @@ function LawTrackingContent() {
       <Segmented options={LAW_TRACKING_VIEWS} value={view} onChange={setView} aria-label="法規追蹤內容" className="w-full sm:w-auto" />
       {view === "leave" && <LeaveStandardsView />}
       {view === "payroll" && <PayrollLogicView />}
-      {view === "updates" && <LawWatchPanel readOnly />}
+      {view === "updates" && (
+        <>
+          {/* 公司設定檢查只放在這個入口；「設定 → 法規更新」頁不變。 */}
+          <SettingCheckView />
+          <LawWatchPanel readOnly />
+        </>
+      )}
     </>
   );
 }
