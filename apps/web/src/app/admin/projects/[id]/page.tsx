@@ -655,6 +655,7 @@ export default function AdminProjectDetailPage() {
             originalPayments={originalPayments} setOriginalPayments={setOriginalPayments}
             savingPayments={savingPayments} setSavingPayments={setSavingPayments}
             companies={companies}
+            canOpenDisbursement={canEditClients}
             projectLocked={!!project.locked}
             firmSupported={firmSupported}
             error={error} setError={setError} load={load}

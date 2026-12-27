@@ -541,3 +541,17 @@ describe("2026-12-10 新增頁比照編輯頁：訂單類型、尾差不擋、�
   });
 });
 
+
+describe("進階區與歸屬年度", () => {
+  it("進階欄位全空＝收起；任何一格有值或要選母案的案型＝展開", async () => {
+    const { hasAdvancedValues } = await import("./project-application-form");
+    const draft = emptyProjectApplicationDraft("2026-12-27", []);
+    expect(hasAdvancedValues(draft)).toBe(false);
+    for (const over of [{ code: "T-1" }, { siteAreaM2: "10" }, { guildRepaymentNote: "還款" }, { bonusPool: "1" }, { kind: "change_design" as never }]) {
+      expect(hasAdvancedValues({ ...draft, ...over })).toBe(true);
+    }
+  });
+  it("歸屬年度預設開案年度", () => {
+    expect(emptyProjectApplicationDraft("2026-12-27", []).fiscalYear).toBe("2026");
+  });
+});

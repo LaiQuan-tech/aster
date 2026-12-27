@@ -3,6 +3,7 @@
 import { Card, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import type { Department, Employee } from "@/lib/admin-api";
 import type { ProjectDetail, UpdateProjectExtBody } from "@/lib/projects-ext-api";
+import { deptForLead } from "@/lib/project-form-links";
 import { parentProjectPatch } from "../../_components/project-application-form";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
@@ -35,8 +36,9 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
       <h2 className="mb-3 text-sm font-semibold text-gray-700">其他專案設定</h2>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {project.kind !== "main" && (
-          <div className="sm:col-span-2">
-            <label className={labelCls} htmlFor="project-parent">母案</label>
+          <details className="sm:col-span-2" open={!!project.parentProjectId || undefined}>
+            <summary className="cursor-pointer text-sm text-gray-600">進階（母案）</summary>
+            <label className={`${labelCls} mt-2`} htmlFor="project-parent">母案</label>
             <select
               id="project-parent"
               className={inputCls}
@@ -54,7 +56,7 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
               ))}
             </select>
             <p className="mt-1 text-xs text-gray-400">母案是選填，可隨時補上或清空；只能選主案，不能選自己。</p>
-          </div>
+          </details>
         )}
         <div>
           <label className={labelCls} htmlFor="project-dept">所屬部門</label>
@@ -80,9 +82,15 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
             value={project.leadEmpId ?? ""}
             disabled={!canEdit}
             title={lockedTitle}
-            onChange={(id) => saveProjectField({ leadEmpId: id || null })}
+            onChange={(id) => {
+              const deptOf = (empId: string | null) => emps.find((e) => e.id === empId)?.dept_id;
+              const current = project.deptId ?? "";
+              const deptId = deptForLead(current, deptOf(project.leadEmpId), deptOf(id));
+              void saveProjectField({ leadEmpId: id || null, ...(deptId !== current ? { deptId } : {}) });
+            }}
             emptyLabel="不指定"
           />
+          <p className="mt-1 text-xs text-gray-400">部門空白時，會一起帶入負責人的部門。</p>
         </div>
         <div>
           <label className={labelCls} htmlFor="project-fiscal-year">歸屬年度</label>
