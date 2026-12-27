@@ -510,13 +510,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       narrow: true,
     },
     {
-      key: "site",
-      label: "站台與內部連結",
-      href: "/admin/company-space",
-      desc: "站台名稱、品牌色、員工入口／管理後台路徑，以及員工端「更多」頁的內部連結",
-      narrow: true,
-    },
-    {
       key: "optionLists",
       label: "選項清單",
       href: "/admin/option-lists",
@@ -757,6 +750,8 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   { source: "/admin/festival-bonuses", destination: "/admin/expenses?section=festival" },
   { source: "/admin/overtime-settlements", destination: "/admin/expenses?section=overtime" },
   { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
+  // 2026-12-27 業主：「站台與內部連結」頁移除（資料保留在 tenants.branding／features）。
+  { source: "/admin/company-space", destination: "/admin" },
 ];
 
 /* ------------------------------------------------------------- 路由表 --- */

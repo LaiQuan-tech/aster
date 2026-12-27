@@ -7,7 +7,7 @@ import { loadDailyRegularHours } from "../services/daily-regular-hours.js"
  * 報表信頭（公司名稱／地址／電話）——出勤統計表 xlsx（routes/exports.ts）與員工內頁的出勤統計表／薪資明細表
  * （services/employee-statements.ts）共用。
  *
- * tenants.branding（jsonb）的 address／phone／fax／taxId 由業主在後台「站台與內部連結」頁設定（2026-12-11）；
+ * tenants.branding（jsonb）的 address／phone／fax／taxId 目前沒有設定頁（2026-12-27 業主移除「站台與內部連結」），有值照印；
  * 地址沒設定退回 DEFAULT_ADDRESS。電話傳真整行照公司 Excel：「T:{phone} F:{fax}」（沒設定的那半不印）。
  */
 

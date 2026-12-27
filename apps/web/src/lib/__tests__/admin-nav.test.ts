@@ -186,7 +186,7 @@ describe("resolveAdminPath：最長前綴", () => {
       "rules",
       "lawWatch",
       "essTabs",
-      "site",
+      
       "optionLists",
       "aiAccess",
       "vehicles",
@@ -532,12 +532,11 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(subTabsFor("home", undefined)).toEqual([]);
   });
 
-  it("narrow 只有 shifts／essTabs／site／optionLists／aiAccess／公務車設定／advanced 七頁", () => {
+  it("narrow 只有 shifts／essTabs／optionLists／aiAccess／公務車設定／advanced 六頁", () => {
     const narrowRoutes = ADMIN_ROUTES.filter((r) => r.narrow).map((r) => r.prefix);
     expect(narrowRoutes).toEqual([
       "/admin/shifts",
       "/admin/module-settings/ess-tabs",
-      "/admin/company-space",
       "/admin/option-lists",
       "/admin/settings/ai-access",
       "/admin/vehicles/settings",
@@ -656,12 +655,11 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
       "/admin/departments",
       "/admin/announcements",
       "/admin/leave-types",
-      // 設定區只開選項清單，其餘（班別、行事曆、規則參數、員工端功能開放、站台、進階功能）仍是 HR 專屬
+      // 設定區只開選項清單，其餘（班別、行事曆、規則參數、員工端功能開放、進階功能）仍是 HR 專屬
       "/admin/shifts",
       "/admin/calendar",
       "/admin/module-settings",
       "/admin/module-settings/ess-tabs",
-      "/admin/company-space",
       "/admin/settings/advanced",
       "/admin/backups",
       "/admin/reports",
@@ -836,7 +834,7 @@ describe("ADMIN_ROUTES", () => {
 });
 
 describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
-  it("十八條轉址：payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
+  it("十九條轉址：company-space → admin、payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
     expect(ADMIN_REDIRECTS).toEqual([
       { source: "/admin/form-records", destination: "/admin/approvals?status=all" },
       { source: "/admin/org-chart", destination: "/admin/departments" },
@@ -856,6 +854,7 @@ describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
       { source: "/admin/festival-bonuses", destination: "/admin/expenses?section=festival" },
       { source: "/admin/overtime-settlements", destination: "/admin/expenses?section=overtime" },
       { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
+      { source: "/admin/company-space", destination: "/admin" },
     ]);
     // 轉址目標都解析得到自己的路由
     for (const redirect of ADMIN_REDIRECTS) {

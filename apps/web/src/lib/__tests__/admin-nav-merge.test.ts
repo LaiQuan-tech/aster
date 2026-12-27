@@ -47,7 +47,6 @@ const BEFORE: Record<string, OldTab[]> = {
     { key: "rules", href: "/admin/module-settings" },
     { key: "lawWatch", href: "/admin/settings/law-watch", hrOnly: true },
     { key: "essTabs", href: "/admin/module-settings/ess-tabs" },
-    { key: "site", href: "/admin/company-space" },
     { key: "optionLists", href: "/admin/option-lists" },
     { key: "aiAccess", href: "/admin/settings/ai-access", personal: true },
     { key: "vehicles", href: "/admin/vehicles", module: "vehicles" },

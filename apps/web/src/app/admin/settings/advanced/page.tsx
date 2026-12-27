@@ -220,14 +220,6 @@ export default function AdvancedFeaturesPage() {
             })}
           </ul>
         )}
-
-        <p className="mt-4 border-t border-gray-100 pt-3 text-xs text-gray-400">
-          Company Space 已精簡為『
-          <Link href="/admin/company-space" className="underline">
-            站台與內部連結
-          </Link>
-          』常駐於設定，不在此列。
-        </p>
       </Card>
 
       <Card title="工作日誌通知">

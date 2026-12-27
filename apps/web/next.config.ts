@@ -36,6 +36,7 @@ const ADMIN_REDIRECTS = [
   { source: "/admin/festival-bonuses", destination: "/admin/expenses?section=festival" },
   { source: "/admin/overtime-settlements", destination: "/admin/expenses?section=overtime" },
   { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
+  { source: "/admin/company-space", destination: "/admin" },
 ];
 
 const nextConfig: NextConfig = {

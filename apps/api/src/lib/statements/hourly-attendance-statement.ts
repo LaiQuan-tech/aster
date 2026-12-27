@@ -75,7 +75,7 @@ export function excelDayRemark(info: Pick<StatementDayInfo, "label" | "day" | "d
 /** 時薪制備註：加班認定（規則 overtime.rounding；沒有規則時用月表帶的說明）＋晚餐規則。不含油資。 */
 export function hourlyStatementNote(data: Pick<StatementData, "rules" | "mealNote" | "attendance"> & { company?: StatementData["company"] }): string {
   const ot = data.rules ? hourlyOvertimeNote(data.rules) : (data.attendance?.hourlyLayout?.note ?? "")
-  // 2026-12-11 業主 Excel：加班認定文字之後接「發票請打公司統編NO.xxxxxxxx」（統編在後台「站台與內部連結」設定；沒設＝不印）。
+  // 2026-12-11 業主 Excel：加班認定文字之後接「發票請打公司統編NO.xxxxxxxx」（統編取預設公司主檔；沒填＝不印）。
   const taxId = data.company?.taxId?.trim()
   return [ot, data.mealNote, taxId ? `發票請打公司統編NO.${taxId}` : null].filter(Boolean).join("；")
 }
