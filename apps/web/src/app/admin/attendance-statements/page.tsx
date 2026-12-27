@@ -37,8 +37,7 @@ import { periodStatusDetail, periodStatusLabel } from "@/lib/payroll-periods-api
 import type { EmployeeStatements } from "@/lib/statements-api";
 import { EmployeeStatementsPanel } from "../employees/_components/EmployeeStatementsPanel";
 import { EmployeeRoster } from "./_components/EmployeeRoster";
-import { clearSheetFocusHash, requestSheetFocus, setSheetFocusHash, type SheetFocus } from "@/lib/sheet-focus";
-import { SheetReviewBar } from "./_components/SheetReviewBar";
+import type { SheetFocus } from "@/lib/sheet-focus";
 import { BatchAnomalyCard } from "./_components/BatchAnomalyCard";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 
@@ -50,8 +49,10 @@ import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
  *     狀態小標籤（含張數，點＝依狀態篩選）、月結鎖定進度（唯讀）、「產生月表」「匯出 Excel」。
  *     清單預設只看需處理的人（需處理／全部切換，帶筆數）。
  *   - 左側（桌機）／上方可收合（手機）：員工清單（components 見 _components/EmployeeRoster），可搜尋（EmployeeCombobox 同款篩選）。
- *   - 右側：月表狀態列（_components/SheetReviewBar：狀態、時間、異常清單、核准／退回／重開／重算／匯出單張、逐日月表與快照）
- *     ＋ 出勤統計表（EmployeeStatementsPanel live：出勤｜請假單｜支出表、列印、下載 Excel、假日列、凍結提示、重新整理）。
+ *   - 右側主畫面＝薪資明細表（2026-12-28 業主：「我只要薪資明細表就好」；紙本本來同一張出勤＋薪資＋支出，
+ *     管理員一頁看金額，不跳月結發薪；發放／鎖定流程仍在月結發薪頁）。
+ *     出勤月表畫面已移除（2026-12-28 業主確認）：資料與計算保留後端；逐日明細／簽核／重開／重算在
+ *     月結發薪的員工面板（同一組 SheetReviewBar），待確認批次在本頁上方，列印／Excel 用薪資明細表與全員匯出。
  *   - 網址：?employee=&period=&status=&dept=&anomaly=1（lib/attendance-statements-page.ts）；舊網址
  *     /admin/attendance-sheets（query 原樣）與 /admin/attendance-sheets/:id（→ ?sheet=:id）由 next.config 轉址過來。
  * 權限：HR／平台管理員／會計（同原兩頁；會計的金額在 API 端遮成「—」，簽核動作的守門在 API）。
@@ -65,8 +66,6 @@ function PayrollLink() {
     </Link>
   );
 }
-
-const PRINT_SHEET_CLASS = "print-attendance-sheet";
 
 export default function AttendanceStatementsPage() {
   const [period, setPeriod] = useState(currentSheetPeriod());
@@ -254,14 +253,12 @@ export default function AttendanceStatementsPage() {
   const groupStats = useMemo(() => statusStats(sheets, dept), [sheets, dept]);
   const deptNameById = useMemo(() => new Map(departments.map((d) => [d.id, d.name])), [departments]);
   const selectedRow = roster.find((r) => r.employeeId === employeeId) ?? null;
-  const selectedSheet = sheets.find((s) => s.employeeId === employeeId) ?? null;
 
   /** 點清單列＝換員工（清掉上一位的 #錨點）；點列上的「需處理／提醒」藥丸＝換員工並直接到異常清單。 */
   function selectEmployee(id: string, focus?: SheetFocus) {
     // 同一位：月表已在畫面上，立即套用；換人：寫 hash，等新月表載入後套用一次（套用完月表卡片會清掉）。
-    if (focus && id === employeeId) requestSheetFocus(focus);
-    else if (focus) setSheetFocusHash(focus);
-    else clearSheetFocusHash();
+    // 出勤月表畫面已移除：異常藥丸進來就選人，待確認在頁面上方批次卡處理。
+    void focus;
     setEmployeeId(id);
     if (window.matchMedia?.("(max-width: 1023px)").matches) {
       setRosterOpen(false);
@@ -305,16 +302,6 @@ export default function AttendanceStatementsPage() {
     },
     [requestSheetsReload],
   );
-
-  function printSheet() {
-    const cleanup = () => {
-      document.body.classList.remove(PRINT_SHEET_CLASS);
-      window.removeEventListener("afterprint", cleanup);
-    };
-    document.body.classList.add(PRINT_SHEET_CLASS);
-    window.addEventListener("afterprint", cleanup);
-    window.print();
-  }
 
   async function onGenerate() {
     setBusy(true);
@@ -664,19 +651,12 @@ export default function AttendanceStatementsPage() {
           )}
           {employeeId ? (
             <>
-              <SheetReviewBar
-                key={`${employeeId}-${period}`}
-                sheetId={selectedSheet?.id ?? null}
-                listLoading={loading && !selectedSheet}
-                reloadKey={barReload}
-                onChanged={onSheetChanged}
-                onPrintSheet={printSheet}
-              />
-              <div className="statement-print-area">
+              {/* 主畫面：薪資明細表（金額一頁看完；發放／鎖定在月結發薪頁）。 */}
+              <div className="statement-print-area" data-testid="payslip-main">
                 <EmployeeStatementsPanel
-                  key={employeeId}
+                  key={`payslip-${employeeId}`}
                   employeeId={employeeId}
-                  kind="attendance"
+                  kind="payslip"
                   live
                   period={period}
                   reloadKey={statementReload}
@@ -687,7 +667,7 @@ export default function AttendanceStatementsPage() {
           ) : (
             <Card className="print:hidden">
               <p className="py-8 text-center text-sm text-gray-500">
-                點左邊的人看明細與簽核；無異常的在上方一鍵核准就好。
+                點左邊的人看薪資明細表；待確認在上方批次處理。
               </p>
             </Card>
           )}

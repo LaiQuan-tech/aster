@@ -298,7 +298,13 @@ export function EmployeeMonthPanel({
             key={`${employeeId}-${period}`}
             sheetId={row.sheet.id}
             onChanged={onChanged}
-            onPrintSheet={() => window.open(`/admin/attendance-statements?employee=${employeeId}&period=${period}`, "_blank")}
+            onPrintSheet={() => {
+              // 出勤月表畫面已移除（2026-12-28）：原地列印逐日月表（body 加列印 class 只印月表卡）。
+              const cleanup = () => { document.body.classList.remove("print-attendance-sheet"); window.removeEventListener("afterprint", cleanup); };
+              document.body.classList.add("print-attendance-sheet");
+              window.addEventListener("afterprint", cleanup);
+              window.print();
+            }}
           />
         ) : (
           <p className="text-xs text-gray-400">本月非在職、沒有月表</p>
