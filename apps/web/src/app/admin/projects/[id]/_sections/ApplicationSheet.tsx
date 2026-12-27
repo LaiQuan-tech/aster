@@ -1541,9 +1541,10 @@ export function ApplicationSheet({
     cells.push(
       <div
         key="stage-grid"
+        id="project-stages"
         data-testid="sheet-stage-grid"
         style={{ "--gc": "1 / span 16", "--gr": `${row} / span 1`, "--stage-cols": template } as CSSProperties}
-        className="col-span-2 grid grid-cols-[6.5rem_minmax(0,1fr)] md:gap-px md:bg-gray-200 md:[grid-column:var(--gc)] md:[grid-row:var(--gr)] md:[grid-template-columns:var(--stage-cols)]"
+        className="col-span-2 grid scroll-mt-20 grid-cols-[6.5rem_minmax(0,1fr)] md:gap-px md:bg-gray-200 md:[grid-column:var(--gc)] md:[grid-row:var(--gr)] md:[grid-template-columns:var(--stage-cols)]"
       >
         {stageCells}
       </div>,

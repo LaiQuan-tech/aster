@@ -307,6 +307,7 @@ export function ProjectApplicationForm({
             <div className="border-b border-gray-200 sm:border-b-0 sm:border-r"><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">營業稅（{vatRate * 100}%）</span><p className="px-3 py-3 text-right tabular-nums">{money(amounts.taxAmount)}</p></div>
             <div><span className="block bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600">含稅總額</span><p className="px-3 py-3 text-right font-semibold tabular-nums">{money(amounts.amountTotal)}</p></div>
           </div>
+          {visibility.showBonusFields && draft.contractAmount.trim() !== "" ? <p className="mt-2 text-xs text-slate-500" data-testid="new-project-bonus-hint">建立後請到專案頁設定獎金比例和成員，設好才會自動結算獎金。</p> : null}
         </Section>
       ) : null}
 

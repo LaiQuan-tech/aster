@@ -15,6 +15,7 @@ import {
   receiveBilling,
   unreceiveBilling,
   humanizeBillingError,
+  bonusPaidWarning,
   BILLING_KIND_LABELS,
   computeReceivableState,
   localTodayKey,
@@ -220,6 +221,8 @@ export function BillingsCard({
     }
   }
   async function cancelReceive(id: string) {
+    const warning = bonusPaidWarning(schedule, id);
+    if (warning && !window.confirm(warning)) return;
     const reason = window.prompt("取消入帳的理由？");
     if (!reason?.trim()) return;
     setError(null);

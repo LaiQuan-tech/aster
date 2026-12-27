@@ -33,6 +33,7 @@ import {
 import { billingScheduleVersion } from "../lib/billing-version.js"
 import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
 import { logger } from "../lib/logger.js"
+import { loadBonusPaidFlags } from "../services/billing-bonus.js"
 import { withAmountOnlyReason } from "../services/billing-override.js"
 import {
   BILLING_HAS_SHARES_ERRCODE,
@@ -174,9 +175,14 @@ async function respondSchedule(
   res: Response,
   extra: { status?: number; warnings?: Warning[]; bonusRunsRecomputed?: string[] } = {},
 ) {
-  const [{ total, base, changeOrders }, rows] = await Promise.all([
+  const [{ total, base, changeOrders }, rows, bonusPaid] = await Promise.all([
     contractTotal(tenantId, projectId),
     loadBillings(tenantId, projectId),
+    // 只供畫面提醒：查不到不能擋期程，回 null（前端當「不確定」照樣提醒）。
+    loadBonusPaidFlags(tenantId, projectId).catch((err: unknown) => {
+      logger.warn({ err, tenantId, projectId }, "billings: bonusPaid flags failed")
+      return null
+    }),
   ])
   const result = computeSchedule(rows.map(toScheduleInput), total)
   const installments = rows.map(serializeBilling)
@@ -214,6 +220,8 @@ async function respondSchedule(
     warnings: extra.warnings ?? [],
     /** M22：這次入帳事件連帶重算的 draft 獎金批次 id（非入帳端點一律空陣列）。 */
     bonusRunsRecomputed: extra.bonusRunsRecomputed ?? [],
+    /** 獎金是否已發過：project＝比例制、billingIds＝每期款；null＝查不到。撤銷入帳前提醒用，不含金額。 */
+    bonusPaid,
   })
 }
 

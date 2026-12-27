@@ -25,6 +25,7 @@ import {
 } from "@/lib/bonus-api";
 import Link from "next/link";
 import { BillingItemsTable, BonusAttentionLists, PendingBillingItems, ExcludedArchivedList, GrossProfitTable, ItemsTable, SkippedList, Stat, StatusBadge, WarningsList } from "../_components";
+import { BonusGapsCard, gapsConfirmText, useBonusGaps } from "../_gaps";
 
 /**
  * 批次明細：毛利表（入帳／成本／毛利／比例）＋items 表（專案／員工／入帳比例／累計應發／已發／本季應發／超發紅字）。
@@ -92,18 +93,20 @@ export default function BonusRunDetailPage() {
   const isDraft = run?.status === "draft";
   const isPending = run?.status === "pending_approval";
   const isApproved = run?.status === "approved";
+  // 待補清單：還沒發放的季批次才看；重算、改期別後跟著重抓。只提示，不擋送審與核准。
+  const gaps = useBonusGaps(id, !!run && run.status !== "paid" && run.kind !== "reversal", `${run?.updatedAt}|${run?.asOf}|${run?.label}`);
   // 送審人不能核准／退回自己送審的批次（2026-10-27）：老闆／平台管理員身分但是送審人 → 隱藏按鈕、顯示說明。
   const selfSubmitted = detail?.canApprove === true && detail.selfSubmitted === true;
   const canApprove = canDecideBonusRun(detail);
 
   async function submit() {
     if (!run) return;
-    if (!confirm(`將 ${run.label} 送給老闆核准？（本批合計 ${fmtMoney(runGrandAmount(run.totals))} 元）`)) return;
+    if (!confirm(`將 ${run.label} 送給老闆核准？（本批合計 ${fmtMoney(runGrandAmount(run.totals))} 元）${gapsConfirmText(gaps)}`)) return;
     await act("submit", async () => keepDetail(await submitBonusRun(id)));
   }
   async function approve() {
     if (!run) return;
-    if (!confirm(`核准 ${run.label}？核准後 HR 才能發放（本批合計 ${fmtMoney(runGrandAmount(run.totals))} 元）。`)) return;
+    if (!confirm(`核准 ${run.label}？核准後 HR 才能發放（本批合計 ${fmtMoney(runGrandAmount(run.totals))} 元）。${gapsConfirmText(gaps)}`)) return;
     await act("approve", async () => keepDetail(await approveBonusRun(id)));
   }
   async function withdraw() {
@@ -261,6 +264,8 @@ export default function BonusRunDetailPage() {
           </p>
         </Card>
       )}
+
+      <BonusGapsCard gaps={gaps} />
 
       <WarningsList warnings={detail.snapshot?.warnings ?? run.totals.warnings} />
 

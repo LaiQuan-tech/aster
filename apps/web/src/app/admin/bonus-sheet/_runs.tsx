@@ -30,10 +30,15 @@ import {
  * 規則：入帳幾成就發幾成、每季一批、草稿可改可刪、已發放凍結不可覆蓋（後端 services/bonus-run.ts 檔頭）。
  * 獎金池仍由專案頁人工填，這裡只做拆算與快照。API 是 requireHrAdmin；毛利類欄位依 canSeeProfit 遮罩（後端處理）。
  */
+/** 從「還沒結算」提示帶進來的期別與基準日；每按一次是新物件，會再開一次對話框。 */
+export type CreateSeed = { label: string; asOf: string };
+
 export function BonusRunsSection({
+  createSeed = null,
   shownRunId = null,
   onShowInSheet,
 }: {
+  createSeed?: CreateSeed | null;
   shownRunId?: string | null;
   onShowInSheet?: (runId: string) => void;
 }) {
@@ -78,10 +83,14 @@ export function BonusRunsSection({
     return [...ys].sort((a, b) => b - a);
   }, [summary]);
 
-  function openCreate() {
+  useEffect(() => {
+    if (createSeed) openCreate(createSeed);
+  }, [createSeed]);
+
+  function openCreate(seed?: CreateSeed) {
     const today = todayKey();
-    setFLabel(defaultBonusLabel(today));
-    setFAsOf(today);
+    setFLabel(seed?.label ?? defaultBonusLabel(today));
+    setFAsOf(seed?.asOf ?? today);
     setFNote("");
     setPreview(null);
     setFormError(null);
@@ -204,7 +213,7 @@ export function BonusRunsSection({
             <h2 className="text-base font-semibold text-gray-800">發放批次</h2>
             <p className="text-xs text-gray-500">點期別或「批次明細」進去送審、核准／退回、撤回、標記發放與匯出 Excel{onShowInSheet ? "；「在總表看」把下方公司格式切到這一批" : ""}。</p>
           </div>
-          <PrimaryButton onClick={openCreate}>＋ 新增季批次</PrimaryButton>
+          <PrimaryButton onClick={() => openCreate()}>＋ 新增季批次</PrimaryButton>
         </div>
         {loading && runs.length === 0 ? (
           <Empty>載入中…</Empty>

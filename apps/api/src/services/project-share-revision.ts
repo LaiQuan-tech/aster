@@ -41,19 +41,23 @@ export class ProjectShareRevisionError extends Error {
   }
 }
 
+/** 分潤合計是否超過 100%（整批改分潤與單一成員新增／調整共用）；沒填的趴數當 0。 */
+export function sharePctExceeds100(pcts: ReadonlyArray<number | null | undefined>): boolean {
+  const total = pcts.reduce<number>((sum, pct) => sum + (pct ?? 0), 0)
+  return total > 100 + Number.EPSILON * 100
+}
+
 /** Route 與其他呼叫端共用的業務驗證；DB RPC 會再驗一次以防繞過 API。 */
 export function prepareProjectShareRevision(input: ProjectShareRevisionInput): PreparedProjectShareRevision {
   const reason = input.reason.trim()
   if (!reason) throw new ProjectShareRevisionError("reason_required")
   const employeeIds = new Set<string>()
-  let total = 0
   const members = input.members.map((member) => {
     if (employeeIds.has(member.employeeId)) throw new ProjectShareRevisionError("duplicate_employee")
     employeeIds.add(member.employeeId)
-    total += member.sharePct ?? 0
     return { ...member, memberId: member.memberId ?? null }
   })
-  if (total > 100 + Number.EPSILON * 100) throw new ProjectShareRevisionError("share_pct_exceeds_100")
+  if (sharePctExceeds100(members.map((m) => m.sharePct))) throw new ProjectShareRevisionError("share_pct_exceeds_100")
   return { bonusRatePct: input.bonusRatePct, members, reason }
 }
 

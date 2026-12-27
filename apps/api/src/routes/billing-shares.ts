@@ -23,9 +23,9 @@ import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
 /**
  * 專案申請單「每期款獎金分潤」（2026-11-11，migration 0091）。說明見 services/billing-shares.ts。
  *
- *   GET /projects/:id/billing-shares   { available, canEdit, quarterlyShares,
- *                                        billings: [{ billingId, kind, billingAmount, bonusPaidOn, shares, total, overLimit }] }
- *                                      overLimit＝分潤合計超過目前期別金額（會計事後改小期別金額時；只提示）
+ *   GET /projects/:id/billing-shares   { available, canEdit, quarterlyShares, quarterReady, overview,
+ *                                        billings: [{ billingId, kind, billingAmount, bonusPaidOn, bonusAmount, formulaNote, paid, shares, total, overLimit }] }
+ *                                      overLimit＝分潤合計超過上限：本期獎金有填看本期獎金，沒填看目前期別金額（只提示）
  *   PUT /projects/:id/billing-shares   { billings: [{ billingId, bonusPaidOn, shares: [{ employeeId, amount, note? }] }] }
  *                                      只換掉有帶到的期別（每期整批換掉）→ 回最新狀態（同 GET）
  *                                      全成全敗（2026-11-11 修正）：先驗完所有期別存在、非代墊款、員工都屬本租戶、
@@ -33,7 +33,8 @@ import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
  *
  * 權限：看＝本案 finance ∧ canSeeBonus ∧ canSeeProfit；改＝看 ∧ 分潤寫入權（老闆／platform_admin）。
  *   看不到 → 403（不回任何分潤資料）；別租戶的專案 404。
- * 分潤合計 > 該期金額（以分比較）→ 400 shares_exceed_amount（同一期同一人重複 → 400 duplicate_employee）。
+ * 發獎金日落在哪一季、且該期已入帳 → 自動列入該季的季獎金批次（services/billing-bonus.ts）。
+ * 本期獎金未填時，分潤合計 > 該期金額（以分比較）→ 400 shares_exceed_amount（同一期同一人重複 → 400 duplicate_employee）。
  * 代墊款期別（技師公會代墊，kind=guild_advance）→ 400 advance_billing_no_shares（只擋要寫入非空的；
  *   shares 空＋發獎金日 null 的清除動作允許，舊資料自救，migration 0093）。
  * 金額最多小數 2 位（400 invalid_body）。

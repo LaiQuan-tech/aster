@@ -6,7 +6,8 @@ import type { Me } from "@/lib/admin-api";
 import { readBonusSheetView, writeBonusSheetView, type BonusSheetSelection, type BonusSheetView } from "@/lib/bonus-sheet-api";
 import { bonusSheetAccess } from "@/lib/bonus-page-access";
 import { getMeCached, peekMeCached } from "@/lib/ess-state";
-import { BonusRunsSection } from "./_runs";
+import { BonusGapsCard, useBonusGaps } from "../bonus-runs/_gaps";
+import { BonusRunsSection, type CreateSeed } from "./_runs";
 import { BonusSheetPanel } from "./_sheet";
 
 /**
@@ -16,6 +17,8 @@ import { BonusSheetPanel } from "./_sheet";
  *   下：專案獎金總表（_sheet.tsx：管理檢視／公司格式）。公司格式的「本次（獎金批次）」與上方清單連動：
  *       清單按「在總表看」＝切到那一批；總表正在顯示的那一批在清單上標「總表顯示中」。
  *       `?run=<批次 id>` 直接開公司格式的那一批（批次明細頁的「在總表看」連結用）。
+ *
+ * 最上面是「本季獎金待補」（../bonus-runs/_gaps.tsx）：缺資料或可能發錯的專案，看得到任一區塊的人都看得到。
  *
  * 兩個區塊沿用各自原本的權限（lib/bonus-page-access.ts），不因合併放寬：
  *   • 儀表板＋發放批次：HR／平台管理員（API requireHrAdmin）；毛利類欄位由 API 依「可看集團財務」遮罩。
@@ -61,13 +64,17 @@ export default function BonusPage() {
     window.requestAnimationFrame(() => document.getElementById("bonus-sheet")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, []);
 
-  if (!me) return <p className="text-sm text-gray-500">載入中…</p>;
   const access = bonusSheetAccess(me);
+  const gaps = useBonusGaps(null, access.runs || access.sheet);
+  const [createSeed, setCreateSeed] = useState<CreateSeed | null>(null);
+
+  if (!me) return <p className="text-sm text-gray-500">載入中…</p>;
 
   return (
     <div className="space-y-6">
+      <BonusGapsCard gaps={gaps} onCreate={access.runs ? (seed) => setCreateSeed({ ...seed }) : undefined} />
       {access.runs ? (
-        <BonusRunsSection shownRunId={access.sheet ? shownRunId : null} onShowInSheet={access.sheet ? showInSheet : undefined} />
+        <BonusRunsSection createSeed={createSeed} shownRunId={access.sheet ? shownRunId : null} onShowInSheet={access.sheet ? showInSheet : undefined} />
       ) : (
         <Card className="no-print">
           <p className="text-sm text-gray-600">季發放儀表板與發放批次（試算、送審、發放）只開放給 HR 與平台管理員。</p>
