@@ -10,7 +10,8 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
-import { Button, Card, Field, InlineError, Input } from "@/components/ess-ui";
+import Link from "next/link";
+import { Button, Card, Field, Icon, InlineError, Input } from "@/components/ess-ui";
 import {
   getMyExpenseCategories,
   getMyExpenses,
@@ -243,6 +244,7 @@ export default function EssExpensesPage() {
   const approvedTrips = useMemo(() => trips.filter((t) => t.status === "approved"), [trips]);
   const selectableTrips = selected?.requires_trip_approval ? approvedTrips : trips;
   const effectiveTripId = selectableTrips.some((t) => t.id === tripRequestId) ? tripRequestId : "";
+  const boundTicket = trips.find((t) => t.id === effectiveTripId)?.company_paid_ticket ?? null;
   // 預填的那張出差單（還綁著才算）：表單頂端顯示「來自 MM/DD 公出申請」。
   const prefillTrip = prefillTripId ? trips.find((t) => t.id === prefillTripId) : undefined;
   const prefillActive = !!prefillTrip && tripRequestId === prefillTrip.id;
@@ -430,6 +432,10 @@ export default function EssExpensesPage() {
             </Field>
           )}
 
+          {boundTicket && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">公司已代刷這趟的車票（{boundTicket}），同一張票不用再報。</p>
+          )}
+
           {/* 預支沖抵：有未核銷預支的人才會出現。選了，這筆在預支核銷時一起算（多退少補），不再隨月薪另外發放。 */}
           {bindable.length > 0 && !allowanceSelected && (
             <Field
@@ -543,6 +549,18 @@ export default function EssExpensesPage() {
           </Button>
         </form>
       </Card>
+
+      {/* 代廠商請款（I-13）：付給廠商的錢不走個人報銷，另一張表單。 */}
+      <Link
+        href="/ess/expenses/vendor"
+        className="ios-card flex min-h-[56px] items-center gap-3 rounded-[20px] border border-gray-100 bg-white px-4 py-3 shadow-sm active:bg-gray-50"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-medium text-gray-900">代廠商請款</span>
+          <span className="block text-sm text-gray-500">收到廠商的東西後簽收，由公司匯款</span>
+        </span>
+        <Icon name="chevron" className="h-5 w-5 shrink-0 text-gray-300" />
+      </Link>
 
       {advances.length > 0 && (
         <Card title={`我的預支（${advances.length} 筆）`}>

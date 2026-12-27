@@ -747,7 +747,7 @@ describe("POST /projects primary contract", () => {
     [[{ installmentNo: 1, percentage: 50 }, { installmentNo: 1, percentage: 50 }], "duplicate_installment_no"],
     [[{ installmentNo: 1, kind: "guild_advance" }, { installmentNo: 2, kind: "guild_advance" }], "multiple_guild_advances"],
     [[{ installmentNo: 1, percentage: 80 }, { installmentNo: 2, percentage: 30 }], "billing_percentage_total_exceeded"],
-    [[{ installmentNo: 1, overrideAmount: 120, overrideReason: "議價" }, { installmentNo: 2, percentage: 0 }], "negative_installment_amount"],
+    [[{ installmentNo: 1, overrideAmount: 120, overrideReason: "議價" }, { installmentNo: 2 }], "negative_installment_amount"],
   ])("rejects invalid creation billings %o", async (billings, error) => {
     h.db.projects = []
     const response = await request(app)

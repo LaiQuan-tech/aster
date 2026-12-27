@@ -56,6 +56,26 @@ export type ScheduleResult = {
   unallocatedResidue: number
 }
 
+/** 百分比合計和 100% 差在這個範圍內（例：33.33% × 3）算除不盡，照樣由末期補平。 */
+export const PERCENT_ROUNDING_TOLERANCE = 0.1
+
+/**
+ * 期程還沒排滿（或排超過）的差額（I-14，0807 會議：% 不足 100 不能把差額塞到最後一期）。
+ * 沒填 % 的指定金額／已請款金額照金額計；有任何一期 % 和金額都沒填＝「剩下的都算這一期」，沒有差額。
+ * web 的 lib/billing-gap.ts 是同一份規則的鏡像，改這裡要一起改。
+ */
+export function percentGap(rows: readonly InstallmentInput[], contractTotal: number): number {
+  let planned = 0
+  for (const r of rows) {
+    if (r.percentage !== null) planned += contractTotal * (r.percentage / 100)
+    else if (r.billed) planned += r.billedAmount ?? 0
+    else if (r.overrideAmount !== null) planned += r.overrideAmount
+    else return 0
+  }
+  const gap = contractTotal - planned
+  return Math.abs(gap) <= Math.abs(contractTotal) * (PERCENT_ROUNDING_TOLERANCE / 100) + 1e-6 ? 0 : round(gap)
+}
+
 /**
  * 算出各期金額。
  *
@@ -66,6 +86,7 @@ export type ScheduleResult = {
  * 4. 其餘期別 = round(合約總額 × 百分比)。
  * 5. **尾差落在最後一個「未請款且未覆寫」的期別**，讓合計等於合約總額。
  *    沒有這種期別時，尾差進 `unallocatedResidue`。
+ * 6. **百分比合計不是 100% 的那段差額不補**（percentGap），一律進 `unallocatedResidue` 讓畫面警示。
  *
  * 百分比刻意**永遠是合約總額的百分比**，不是「剩餘金額」的百分比：
  * 使用者打 20% 就該是合約的 20%。若因覆寫或實際請款金額不同而產生
@@ -123,7 +144,8 @@ export function computeInstallments(
 
   // 尾差 = 合約總額 − 目前各期有效金額合計。
   const preliminary = out.reduce((s, r) => s + (r.effectiveAmount ?? 0), 0)
-  const residue = round(contractTotal - preliminary)
+  const gap = sorted.length > 0 ? percentGap(sorted, contractTotal) : 0
+  const residue = round(contractTotal - preliminary) - gap
 
   if (residue !== 0) {
     // 最後一個「未請款且未覆寫」的期別吸收尾差。
@@ -141,7 +163,7 @@ export function computeInstallments(
         rows: out,
         percentageTotal: roundPct(percentageTotal),
         effectiveTotal: preliminary,
-        unallocatedResidue: residue,
+        unallocatedResidue: residue + gap,
       }
     }
   }
@@ -150,7 +172,7 @@ export function computeInstallments(
     rows: out,
     percentageTotal: roundPct(percentageTotal),
     effectiveTotal: out.reduce((s, r) => s + (r.effectiveAmount ?? 0), 0),
-    unallocatedResidue: 0,
+    unallocatedResidue: gap,
   }
 }
 

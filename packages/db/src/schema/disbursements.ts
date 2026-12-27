@@ -105,6 +105,10 @@ export const disbursements = pgTable(
     voidReason: text("void_reason"),
     paidByEmpId: uuid("paid_by_emp_id"),
     createdByEmpId: uuid("created_by_emp_id"),
+    /** 承辦簽收（migration 0220）：員工端建單時確認已收到貨／服務；姓名為當下快照。後台會計建的單為 NULL。 */
+    handlerEmpId: uuid("handler_emp_id"),
+    handlerName: text("handler_name"),
+    handlerSignedAt: timestamp("handler_signed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

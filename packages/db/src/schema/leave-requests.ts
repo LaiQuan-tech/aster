@@ -71,6 +71,8 @@ export const leaveRequests = pgTable("leave_requests", {
    * 實際金流一律記在那張表。
    */
   advanceRequested: numeric("advance_requested"),
+  /** 公司代刷車票註記（migration 0223）；只是提醒，不影響金額。 */
+  companyPaidTicket: text("company_paid_ticket"),
   /**
    * 回程出差報告。營所稅查核準則 §74 要求出差旅費須有**出差報告單**；
    * 申請單已有 location / start_at / end_at / reason，補此欄即可同時

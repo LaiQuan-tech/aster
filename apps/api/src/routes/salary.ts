@@ -8,6 +8,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
 import { logger } from "../lib/logger.js"
 import { loadRuleConfigFor, salarySelectCols, SALARY_PENSION_COLS, toSalaryStructure, type SalaryRow } from "../services/payroll-inputs.js"
+import { SALARY_PREMIUM_COLS } from "../services/premium-override.js"
 import { loadFixedAllowancesByEmployee } from "../services/fixed-allowances.js"
 import { insuredSalariesOf } from "../services/insured-salary.js"
 import { columnsExist } from "../lib/schema-compat.js"
@@ -76,7 +77,11 @@ const SELECT_COLS =
 
 /** 0086 的勞退兩欄已套用才 select（沒套用時 select 不存在的欄位 PostgREST 會 500）。 */
 async function selectCols(): Promise<string> {
-  return (await columnsExist("salary_structures", SALARY_PENSION_COLS)) ? `${SELECT_COLS}, ${SALARY_PENSION_COLS}` : SELECT_COLS
+  const [pension, premium] = await Promise.all([
+    columnsExist("salary_structures", SALARY_PENSION_COLS),
+    columnsExist("salary_structures", SALARY_PREMIUM_COLS),
+  ])
+  return [SELECT_COLS, pension ? SALARY_PENSION_COLS : null, premium ? SALARY_PREMIUM_COLS : null].filter(Boolean).join(", ")
 }
 
 // Numeric columns are returned by PostgREST as strings; the client coerces.
@@ -105,6 +110,15 @@ const upsertSchema = z
     // 上限 150,000＝勞退月提繳分級表最高級（114／115 年版皆同）；引擎另依該月分級表最高級再夾一次。
     pensionWage: z.number().int().positive().max(PENSION_WAGE_MANUAL_MAX).nullable().optional(),
     pensionNewSystem: z.boolean().optional(),
+    // 勞健保自付額手填（migration 0221，元／月）：null＝照級距自動算；有手填就要寫原因，前後值記稽核。
+    premiumOverride: z
+      .object({
+        labor: z.number().min(0).max(100_000).nullable(),
+        health: z.number().min(0).max(100_000).nullable(),
+        reason: z.string().trim().max(200).nullish(),
+      })
+      .refine((v) => (v.labor === null && v.health === null) || !!v.reason, { message: "premium_reason_required", path: ["reason"] })
+      .optional(),
     // 2026-11-10 調薪／投保調整歷程：本薪或勞健保投保薪資／勞退月提繳工資有變時寫一筆紀錄的生效日與原因。
     // 只影響紀錄，不影響存進 salary_structures 的值。沒帶生效日＝租戶今天。
     change: z
@@ -278,8 +292,10 @@ salaryRouter.put(
     const parsed = upsertSchema.safeParse(req.body)
     if (!parsed.success) {
       const hourlyWageMissing = parsed.error.issues.some((i) => i.message === "hourly_wage_required")
+      const premiumReasonMissing = parsed.error.issues.some((i) => i.message === "premium_reason_required")
       res.status(400).json({
-        error: hourlyWageMissing ? "hourly_wage_required" : "invalid_body",
+        error: hourlyWageMissing ? "hourly_wage_required" : premiumReasonMissing ? "premium_reason_required" : "invalid_body",
+        ...(premiumReasonMissing ? { message: "手填勞健保金額時，請寫原因" } : {}),
         ...(hourlyWageMissing ? { message: SALARY_STRUCTURE_ISSUE_MESSAGES.hourly_wage_required } : {}),
         details: parsed.error.flatten(),
       })
@@ -369,6 +385,30 @@ salaryRouter.put(
       if (parsed.data.pensionNewSystem !== undefined) row.pension_new_system = parsed.data.pensionNewSystem
     }
 
+    const premium = parsed.data.premiumOverride
+    let premiumBefore: Record<string, unknown> | null = null
+    if (premium) {
+      if (!(await columnsExist("salary_structures", SALARY_PREMIUM_COLS))) {
+        res.status(409).json({ error: "migration_required", message: "勞健保手填欄位尚未套用（migration 0221）" })
+        return
+      }
+      const { data, error } = await supabaseAdmin
+        .from("salary_structures")
+        .select(SALARY_PREMIUM_COLS)
+        .eq("tenant_id", tenantId)
+        .eq("employee_id", employeeId)
+        .maybeSingle()
+      if (error) {
+        next(new Error(`PUT /salary/${employeeId} (premium): ${error.message}`))
+        return
+      }
+      premiumBefore = (data as Record<string, unknown> | null) ?? null
+      const cleared = premium.labor === null && premium.health === null
+      row.labor_premium_override = premium.labor
+      row.health_premium_override = premium.health
+      row.premium_override_reason = cleared ? null : premium.reason
+    }
+
     // 2026-11-10 歷程：存檔前的本薪／投保三項（存檔後比對，有變才寫紀錄）。讀不到不擋存檔。
     const pensionCols = await columnsExist("salary_structures", SALARY_PENSION_COLS)
     let before: Record<string, unknown> | null = null
@@ -405,6 +445,21 @@ salaryRouter.put(
         newRow: changed,
         context: "PUT /salary/:employeeId — 儲存薪資結構",
       })
+      if (premium) {
+        await writeAuditLog({
+          tenantId,
+          tableName: "salary_structures",
+          recordId: data.id as string,
+          action: "UPDATE",
+          oldRow: premiumBefore,
+          newRow: {
+            labor_premium_override: row.labor_premium_override,
+            health_premium_override: row.health_premium_override,
+            premium_override_reason: row.premium_override_reason,
+          },
+          context: "PUT /salary/:employeeId — 手填勞健保自付額",
+        })
+      }
       // 歷程（只是紀錄）：upsert 只改有帶的欄位，沒帶的沿用存檔前的值。
       let history: SaveHistoryResult | null = null
       try {

@@ -465,6 +465,9 @@ export interface BillingExt extends Installment {
   invoicedOn: string | null
   receivedOn: string | null
   receivedAmount: number | null
+  /** 發票／入帳狀態（I-14，兩件事分開；後端依號碼與日期算）；舊版 API 沒回＝缺席。 */
+  invoiceStatus?: "not_required" | "pending" | "issued"
+  depositStatus?: "pending" | "partial" | "received"
   /**
    * 三段狀態＋逾期。schedule API 目前**沒有**回這個欄位（只有 /projects/receivables 有），
    * 先留成 optional：哪天後端補上，BillingsCard 會直接優先用它、不再自己算
@@ -663,6 +666,11 @@ export interface SubcontractSummary {
   unallocatedResidue: number
   paidTotal: number
   withheldPaidTotal: number
+  /** 付款進度（毛額＝實付＋代扣）；沒有發包金額時比例為 null。舊版 API 沒回＝缺席。 */
+  paidGross?: number
+  remainingAmount?: number
+  paidPercent?: number | null
+  remainingPercent?: number | null
 }
 
 export interface Subcontract {

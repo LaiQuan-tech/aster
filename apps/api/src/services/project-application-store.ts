@@ -1,6 +1,7 @@
 import { isDuplicateReplacedArchive } from "./bonus-run.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
+import { depositStatusOf, invoiceStatusOf } from "./billing-status.js"
 import { isOurContract } from "../lib/contract-role.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
@@ -222,6 +223,8 @@ export function serializeBilling(row: BillingRow) {
     invoicedOn: row.invoiced_on ?? null,
     receivedOn: row.received_on ?? null,
     receivedAmount: num(row.received_amount),
+    invoiceStatus: invoiceStatusOf(row),
+    depositStatus: depositStatusOf(row),
     note: row.note,
     /** 有效金額 = 已請款 ?? 人工覆寫 ?? 試算。UI 顯示這個。 */
     effectiveAmount: effectiveBillingAmount(row),
@@ -259,6 +262,17 @@ export function serializePayment(row: PaymentRow, computed?: {
     disbursementId: row.disbursement_id ?? null,
     disbursementNo: row.disbursement_no ?? null,
     note: row.note,
+  }
+}
+
+/** 下包付款進度（毛額：實付＋代扣）。沒有發包金額就不算比例。超付時剩餘是負數，照實顯示。 */
+export function subcontractProgress(amount: number, paidGross: number): { paidGross: number; remainingAmount: number; paidPercent: number | null; remainingPercent: number | null } {
+  const paidPercent = amount > 0 ? Math.round((paidGross / amount) * 1000) / 10 : null
+  return {
+    paidGross,
+    remainingAmount: amount - paidGross,
+    paidPercent,
+    remainingPercent: paidPercent === null ? null : Math.round((100 - paidPercent) * 10) / 10,
   }
 }
 
@@ -321,6 +335,7 @@ export function serializeSubcontract(row: SubcontractRow, payments: PaymentRow[]
       /** 已付實付合計（paid_amount）與其代扣。 */
       paidTotal,
       withheldPaidTotal: withheldPaid,
+      ...subcontractProgress(amount, paidTotal + withheldPaid),
     },
   }
 }

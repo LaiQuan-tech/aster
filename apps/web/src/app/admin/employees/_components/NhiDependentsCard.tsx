@@ -63,6 +63,7 @@ export function NhiDependentsCard({
   const [idNumber, setIdNumber] = useState("");
   const [enrolledFrom, setEnrolledFrom] = useState("");
   const [enrolledTo, setEnrolledTo] = useState("");
+  const [note, setNote] = useState("");
   const [countInput, setCountInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +115,7 @@ export function NhiDependentsCard({
     count?.override != null ? `目前用「只填人數」（${count.override} 位）計算，扣款沒有改變；要照名單扣，請按「改用名單計算」。` : RERUN_NOTE;
 
   async function addOne(): Promise<string | null> {
-    const built = buildNhiDependentBody(employeeId, { name, relationship, idNumber, insured: true, enrolledFrom, enrolledTo });
+    const built = buildNhiDependentBody(employeeId, { name, relationship, idNumber, insured: true, enrolledFrom, enrolledTo, note });
     if (!built.ok) {
       setError(built.error);
       return built.error;
@@ -137,6 +138,7 @@ export function NhiDependentsCard({
     setIdNumber("");
     setEnrolledFrom("");
     setEnrolledTo("");
+    setNote("");
     setCountInput("");
     setError(null);
     setMode(null);
@@ -170,7 +172,7 @@ export function NhiDependentsCard({
   };
   const savedCount = count?.override != null ? String(count.override) : "";
   const pending =
-    (mode === "add" && [name, relationship, idNumber, enrolledFrom, enrolledTo].some((v) => v.trim() !== "")) || (mode === "count" && countInput.trim() !== savedCount);
+    (mode === "add" && [name, relationship, idNumber, enrolledFrom, enrolledTo, note].some((v) => v.trim() !== "")) || (mode === "count" && countInput.trim() !== savedCount);
   useEffect(() => void onPendingChange?.(pending), [pending, onPendingChange]);
   useEffect(() => {
     if (!control) return;
@@ -188,6 +190,18 @@ export function NhiDependentsCard({
       },
       (err) => dependentErrorMessage(err, "修改"),
     );
+
+  async function editNote(d: NhiDependent) {
+    const next = window.prompt(`${d.name}的備註（留空＝清除）`, d.note ?? "");
+    if (next === null) return;
+    await run(
+      async () => {
+        await updateNhiDependent(d.id, { note: next.trim() || null });
+        return `已更新${d.name}的備註。`;
+      },
+      (err) => dependentErrorMessage(err, "修改備註"),
+    );
+  }
 
   async function onDelete() {
     if (!toDelete) return;
@@ -267,6 +281,10 @@ export function NhiDependentsCard({
               <label htmlFor={`${ids}-to`} className={labelCls}>退保日（留空＝仍在保）</label>
               <input id={`${ids}-to`} type="date" className={inputCls} value={enrolledTo} onChange={(e) => setEnrolledTo(e.target.value)} />
             </div>
+            <div className="sm:col-span-3">
+              <label htmlFor={`${ids}-note`} className={labelCls}>備註（選填）</label>
+              <input id={`${ids}-note`} className={inputCls} value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Button size="sm" type="submit" loading={busy}>加入</Button>
@@ -281,9 +299,10 @@ export function NhiDependentsCard({
             <ListRow
               key={d.id}
               main={d.name}
-              meta={[d.relationship, d.id_number, d.insured ? "加保中" : "已停保（不扣）", d.enrolled_from ? `${d.enrolled_from} 加保` : null, d.enrolled_to ? `${d.enrolled_to} 退保` : null].filter(hasValue).join("｜")}
+              meta={[d.relationship, d.id_number, d.insured ? "加保中" : "已停保（不扣）", d.enrolled_from ? `${d.enrolled_from} 加保` : null, d.enrolled_to ? `${d.enrolled_to} 退保` : null, d.note ? `備註：${d.note}` : null].filter(hasValue).join("｜")}
               actions={
                 <>
+                  {d.note !== undefined && <LinkButton disabled={busy} onClick={() => void editNote(d)}>備註</LinkButton>}
                   <LinkButton disabled={busy} onClick={() => void toggleInsured(d)}>{d.insured ? "停保" : "恢復加保"}</LinkButton>
                   <button type="button" disabled={busy} className={dangerLinkCls} onClick={() => { setError(null); setMessage(null); setToDelete(d); }}>刪除</button>
                 </>

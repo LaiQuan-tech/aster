@@ -62,9 +62,10 @@ describe("employeeFormFrom", () => {
     });
   });
 
-  it("沒有 features／employment_type 時：開關全 false、身分類別預設 regular", () => {
+  it("沒有 features／employment_type 時：在家打卡預設開、其他開關 false、身分類別預設 regular", () => {
     const form = employeeFormFrom({ ...base, features: null, employment_type: null });
-    expect(form.wfhPunch).toBe(false);
+    expect(form.wfhPunch).toBe(true);
+    expect(employeeFormFrom({ ...base, features: { wfhPunch: false } }).wfhPunch).toBe(false);
     expect(form.noNightPremium).toBe(false);
     expect(form.employmentType).toBe("regular");
   });

@@ -31,6 +31,7 @@ import { salaryFormError, wageFieldsChanged, type WageFormValues } from "@/lib/s
 import {
   advancedFilledCount,
   buildSalaryPutBody,
+  premiumOverrideError,
   insuredBasisNote,
   isSalaryNotSet,
   residualHourlyWageNote,
@@ -108,6 +109,9 @@ const EMPTY_FORM: SalaryFormState = {
   pensionPct: "",
   pensionWage: "",
   pensionNewSystem: true,
+  laborPremium: "",
+  healthPremium: "",
+  premiumReason: "",
 };
 
 const sameForm = (a: SalaryFormState, b: SalaryFormState) =>
@@ -142,6 +146,10 @@ export function EmployeePayrollPanel({
   // migration 0086 還沒套用的環境存薪資資料才不會被 409 擋下。
   const [pensionWage, setPensionWage] = useState("");
   const [pensionNewSystem, setPensionNewSystem] = useState(true);
+  // 手填每月勞健保自付額（I-14）：空白＝系統計算。
+  const [laborPremium, setLaborPremium] = useState("");
+  const [healthPremium, setHealthPremium] = useState("");
+  const [premiumReason, setPremiumReason] = useState("");
   const [loadedPension, setLoadedPension] = useState<{ wage: string; newSystem: boolean }>({ wage: "", newSystem: true });
   const [allowanceSummary, setAllowanceSummary] = useState<FixedAllowanceSummary | null>(null);
   const [allowanceReloadKey, setAllowanceReloadKey] = useState(0);
@@ -222,6 +230,9 @@ export function EmployeePayrollPanel({
       setPensionPct(f.pensionPct);
       setPensionWage(f.pensionWage);
       setPensionNewSystem(f.pensionNewSystem);
+      setLaborPremium(f.laborPremium ?? "");
+      setHealthPremium(f.healthPremium ?? "");
+      setPremiumReason(f.premiumReason ?? "");
       setLoadedPension({ wage: f.pensionWage, newSystem: f.pensionNewSystem });
       setLoadedWage({ method: f.method, baseSalary: f.baseSalary, dailyWage: f.dailyWage, hourlyWage: f.hourlyWage });
       setLoadedValues({ baseSalary: f.baseSalary, laborGrade: f.laborGrade, healthGrade: f.healthGrade, pensionWage: f.pensionWage });
@@ -245,6 +256,9 @@ export function EmployeePayrollPanel({
       setPensionPct("");
       setPensionWage("");
       setPensionNewSystem(true);
+      setLaborPremium("");
+      setHealthPremium("");
+      setPremiumReason("");
       setLoadedPension({ wage: "", newSystem: true });
       setLoadedWage(null);
       setLoadedValues({ baseSalary: "", laborGrade: "", healthGrade: "", pensionWage: "" });
@@ -285,6 +299,12 @@ export function EmployeePayrollPanel({
       setAdvancedOpen(true);
       return wageCheck.error;
     }
+    const premiumError = premiumOverrideError({ labor: laborPremium, health: healthPremium, reason: premiumReason });
+    if (premiumError) {
+      setSalaryMsg(premiumError);
+      setAdvancedOpen(true);
+      return premiumError;
+    }
     // 本薪或投保三項有變 → 先問生效日（預設今天）與原因，確認後才存（存檔時 API 寫一筆調薪／投保調整紀錄）。
     const changes = salaryFormChanges(loadedValues, { baseSalary, laborGrade, healthGrade, pensionWage: pensionWage.trim() });
     if (changes.base || changes.insured) {
@@ -317,7 +337,7 @@ export function EmployeePayrollPanel({
         empId,
         buildSalaryPutBody(
           form,
-          { wage: loadedWage, pension: loadedPension, insured: { labor: loadedValues.laborGrade, health: loadedValues.healthGrade } },
+          { wage: loadedWage, pension: loadedPension, insured: { labor: loadedValues.laborGrade, health: loadedValues.healthGrade }, premium: { labor: savedForm.laborPremium ?? "", health: savedForm.healthPremium ?? "", reason: savedForm.premiumReason ?? "" } },
           change,
         ),
       );
@@ -399,6 +419,9 @@ export function EmployeePayrollPanel({
     pensionPct,
     pensionWage,
     pensionNewSystem,
+    laborPremium,
+    healthPremium,
+    premiumReason,
   };
   const formDirty = loadState === "ready" && !sameForm(form, savedForm);
   const dirty = formDirty || nhiPending;
@@ -571,7 +594,7 @@ export function EmployeePayrollPanel({
               aria-controls={advancedId}
               onClick={() => setAdvancedOpen((v) => !v)}
             >
-              進階：勞健保投保薪資、勞退月提繳（{advancedFilled > 0 ? `已填 ${advancedFilled} 項` : showBasisNote ? "都留空，但目前算不出投保薪資" : "都留空，系統自動計算"}）
+              進階：勞健保投保薪資與手填金額、勞退月提繳（{advancedFilled > 0 ? `已填 ${advancedFilled} 項` : showBasisNote ? "都留空，但目前算不出投保薪資" : "都留空，系統自動計算"}）
               <span aria-hidden="true"> {advancedOpen ? "▾" : "▸"}</span>
             </button>
             <div id={advancedId} hidden={!advancedOpen}>
@@ -579,6 +602,22 @@ export function EmployeePayrollPanel({
                 {layout.advanced.map((f) => (
                   <Fragment key={f}>{salaryField[f]()}</Fragment>
                 ))}
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="premium-override">
+                <div>
+                  <label className={labelCls}>手填每月勞保自付額（留空＝系統計算）</label>
+                  <MoneyInput className={inputCls} value={laborPremium} onValueChange={setLaborPremium} />
+                </div>
+                <div>
+                  <label className={labelCls}>手填每月健保自付額，含眷屬（留空＝系統計算）</label>
+                  <MoneyInput className={inputCls} value={healthPremium} onValueChange={setHealthPremium} />
+                </div>
+                {(laborPremium.trim() !== "" || healthPremium.trim() !== "") && (
+                  <div>
+                    <label className={labelCls}>手填原因（必填，會留下修改紀錄）</label>
+                    <input className={inputCls} maxLength={500} value={premiumReason} onChange={(e) => setPremiumReason(e.target.value)} placeholder="例：依健保署繳款單" />
+                  </div>
+                )}
               </div>
               {pensionHint && <p className="mt-2 text-xs text-gray-500">{pensionHint} 雇主提撥與勞工自提都以此為基數。</p>}
             </div>

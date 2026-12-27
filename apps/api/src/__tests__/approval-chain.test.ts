@@ -446,13 +446,8 @@ describe("pickDisbursementChain — 放款鏈（主管逐關 → 會計 → 老�
     })
   })
 
-  it("無會計 → 略過會計關（主管 → 老闆）；會計就是建單人 → 排除本人，只剩本人就略過", () => {
+  it("公司沒設會計 → 沒有會計關（主管 → 老闆）；還有其他會計 → 排除建單人，照走會計關", () => {
     expect(pickDisbursementChain(base({ managerEmpIds: [MGR], fallbackApproverEmpId: BOSS }))).toEqual({
-      ok: true,
-      steps: [one(MGR, "manager"), one(BOSS, "fallback")],
-      source: "disbursement",
-    })
-    expect(pickDisbursementChain(base({ employeeId: ACC1, managerEmpIds: [MGR], accountantEmpIds: [ACC1], fallbackApproverEmpId: BOSS }))).toEqual({
       ok: true,
       steps: [one(MGR, "manager"), one(BOSS, "fallback")],
       source: "disbursement",
@@ -461,6 +456,33 @@ describe("pickDisbursementChain — 放款鏈（主管逐關 → 會計 → 老�
       ok: true,
       steps: [one(MGR, "manager"), { candidateEmpIds: [ACC2], kind: "accountant" }, one(BOSS, "fallback")],
       source: "disbursement",
+    })
+  })
+
+  it("單一會計就是建單人 → 會計關不略過（I-13）：由在職 HR 代會計覆核", () => {
+    expect(
+      pickDisbursementChain(base({ employeeId: ACC1, managerEmpIds: [MGR], accountantEmpIds: [ACC1], fallbackApproverEmpId: BOSS, hrAdminEmpIds: [HR1] })),
+    ).toEqual({
+      ok: true,
+      steps: [one(MGR, "manager"), { candidateEmpIds: [HR1], kind: "accountant" }, one(BOSS, "fallback")],
+      source: "disbursement",
+    })
+  })
+
+  it("單一會計就是送簽人（excludeEmpIds）→ 一樣由 HR 代覆核，不會變成自己簽", () => {
+    const r = pickDisbursementChain(base({ excludeEmpIds: [ACC1], managerEmpIds: [MGR], accountantEmpIds: [ACC1], fallbackApproverEmpId: BOSS, hrAdminEmpIds: [HR1] }))
+    expect(r.ok && r.steps.map((s) => [s.kind, s.candidateEmpIds])).toEqual([["manager", [MGR]], ["accountant", [HR1]], ["fallback", [BOSS]]])
+  })
+
+  it("單一會計在主管鏈上、沒有 HR 可代 → 他改簽會計關，主管關讓出來（同一人不簽兩關）", () => {
+    const r = pickDisbursementChain(base({ managerEmpIds: [MGR, ACC1], accountantEmpIds: [ACC1], fallbackApproverEmpId: BOSS }))
+    expect(r.ok && r.steps.map((s) => [s.kind, s.candidateEmpIds])).toEqual([["manager", [MGR]], ["accountant", [ACC1]], ["fallback", [BOSS]]])
+  })
+
+  it("單一會計建單、沒有任何人可代 → 不送簽（no_accounting_reviewer），不默默少一關", () => {
+    expect(pickDisbursementChain(base({ employeeId: ACC1, managerEmpIds: [MGR], accountantEmpIds: [ACC1], fallbackApproverEmpId: BOSS }))).toEqual({
+      ok: false,
+      error: "no_accounting_reviewer",
     })
   })
 

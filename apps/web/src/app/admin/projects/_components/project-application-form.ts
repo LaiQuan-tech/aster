@@ -1,3 +1,4 @@
+import { percentGap } from "@/lib/billing-gap";
 import type { ProjectMemberRole, ShareMode } from "@/lib/projects-api";
 // 相對路徑：vitest 沒設 `@/` 別名，純函式測試要能直接載入這支檔案。
 import { defaultActiveCompanyId } from "../../../../lib/company-options";
@@ -374,7 +375,7 @@ export function projectApplicationWarnings(draft: ProjectApplicationDraft): stri
     const total = optionalNumber(draft.contractAmount) ?? 0;
     warnings.push(
       `付款階段各期金額合計 ${schedule.effectiveTotal.toLocaleString()} 與銷售金額（未稅）${total.toLocaleString()} 差 ${schedule.unallocatedResidue.toLocaleString()}：` +
-        "每一期都是指定金額，沒有期別可吸收尾差，建立後差額不會自動分配（可清掉某一期的指定金額讓它吸收尾差）。",
+        `${schedule.percentageTotal === 100 ? "" : `百分比合計 ${schedule.percentageTotal}%，不是 100%；`}差額不會自動加到最後一期，請調整各期百分比或金額。`,
     );
   }
   return warnings;
@@ -496,7 +497,11 @@ export function projectApplicationSchedule(draft: ProjectApplicationDraft): {
   let unallocatedResidue = 0;
   if (contractTotal !== null) {
     const preliminary = rows.reduce((sum, row) => sum + (row.effectiveAmount ?? 0), 0);
-    const residue = Math.round(contractTotal - preliminary);
+    const gap = installments.length > 0
+      ? percentGap(installments.map((row) => ({ percentage: optionalNumber(row.percentage), overrideAmount: optionalNumber(row.overrideAmount), billed: false, billedAmount: null })), contractTotal)
+      : 0;
+    unallocatedResidue = gap;
+    const residue = Math.round(contractTotal - preliminary) - gap;
     if (residue !== 0) {
       let absorbIndex = -1;
       for (let index = installments.length - 1; index >= 0; index -= 1) {
@@ -513,7 +518,7 @@ export function projectApplicationSchedule(draft: ProjectApplicationDraft): {
           effectiveAmount: (rows[absorbIndex].effectiveAmount ?? 0) + residue,
         };
       } else {
-        unallocatedResidue = residue;
+        unallocatedResidue = residue + gap;
       }
     }
   }

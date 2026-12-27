@@ -3,6 +3,9 @@
  *
  * 上班提醒＝第一次時間＋間隔分鐘＋次數（2026-12-27；預設 09:00／5／3）。舊格式 inTimes（時間清單）仍能讀：
  * 沒有 startTime 才看它，每一次的時間照原清單。
+ *
+ * 2026-12-27（I-15，會議：六點提醒下班）：沒設定過＝**開啟**、下班 18:00、推 LINE。後台明確關掉（enabled:false）或自己選過
+ * 通道的照設定。LINE 金鑰沒設＝自動只發站內通知（notification-delivery.ts），不會失敗。
  */
 export interface PunchReminderSettings {
   enabled: boolean
@@ -10,15 +13,15 @@ export interface PunchReminderSettings {
   startTime: string
   /** 每一次提醒距離第一次幾分鐘（遞增，第一個是 0）；長度＝次數。 */
   offsets: number[]
-  /** 下班未打卡的提醒時間。 */
+  /** 下班未打卡的提醒時間；班別較晚下班的人從他的下班時間起算。 */
   outTime: string
   /** 不提醒的員工（例如不打卡的老闆）。 */
   excludeEmpIds: string[]
-  /** 站內以外還要發哪些通道；預設空＝只發站內（不看 NOTIFICATION_DEFAULT_CHANNELS），管理員勾了才寄 Email／推 LINE。 */
+  /** 站內以外還要發哪些通道；沒設定過＝LINE；明確存空清單＝只發站內。不看 NOTIFICATION_DEFAULT_CHANNELS。 */
   channels: Array<"email" | "line">
 }
 
-export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: false, startTime: "09:00", offsets: [0, 5, 10], outTime: "20:00", excludeEmpIds: [], channels: [] }
+export const DEFAULT_PUNCH_REMINDERS: PunchReminderSettings = { enabled: true, startTime: "09:00", offsets: [0, 5, 10], outTime: "18:00", excludeEmpIds: [], channels: ["line"] }
 /** 上班提醒：某一次的時間過了這麼久就不再補發（排程晚到用；錯過就算了，不連發）。 */
 export const IN_WINDOW_MINUTES = 15
 /** 下班提醒：到點後多久內仍補發。 */
@@ -42,12 +45,15 @@ export function resolvePunchReminders(features: unknown): PunchReminderSettings 
     offsets = legacy.map((t) => minutesOf(t) - minutesOf(startTime))
   }
   return {
-    enabled: cfg.enabled === true,
+    enabled: cfg.enabled === undefined ? DEFAULT_PUNCH_REMINDERS.enabled : cfg.enabled === true,
     startTime,
     offsets,
     outTime: isHm(cfg.outTime) ? cfg.outTime : DEFAULT_PUNCH_REMINDERS.outTime,
     excludeEmpIds: Array.isArray(cfg.excludeEmpIds) ? cfg.excludeEmpIds.filter((v): v is string => typeof v === "string").map((v) => v.toLowerCase()) : [],
-    channels: (["email", "line"] as const).filter((c) => Array.isArray(cfg.channels) && cfg.channels.includes(c)),
+    channels:
+      cfg.channels === undefined
+        ? [...DEFAULT_PUNCH_REMINDERS.channels]
+        : (["email", "line"] as const).filter((c) => Array.isArray(cfg.channels) && cfg.channels.includes(c)),
   }
 }
 
@@ -65,7 +71,8 @@ export function dueInAttempt(settings: PunchReminderSettings, shiftStart: string
   return attempt
 }
 
-export function outDue(settings: PunchReminderSettings, minutesOfDay: number): boolean {
-  const at = minutesOf(settings.outTime)
+/** @param shiftEnd 本人班別的下班時間（HH:MM）；沒有班別 → null。比設定時間晚才採用（六點半下班的人六點半才提醒）。 */
+export function outDue(settings: PunchReminderSettings, minutesOfDay: number, shiftEnd: string | null = null): boolean {
+  const at = Math.max(minutesOf(settings.outTime), shiftEnd ? minutesOf(shiftEnd) : 0)
   return settings.enabled && minutesOfDay >= at && minutesOfDay < at + OUT_WINDOW_MINUTES
 }

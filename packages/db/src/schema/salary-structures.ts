@@ -51,6 +51,10 @@ export const salaryStructures = pgTable(
     // 是否適用勞退新制（false → 雇主提撥與勞工自提都 0）。
     pensionWage: integer("pension_wage"),
     pensionNewSystem: boolean("pension_new_system").notNull().default(true),
+    // 勞健保自付額手填（migration 0221，元／月）：NULL＝照級距自動算、0＝不扣；有填就要有原因。
+    laborPremiumOverride: numeric("labor_premium_override"),
+    healthPremiumOverride: numeric("health_premium_override"),
+    premiumOverrideReason: text("premium_override_reason"),
     /** 工讀生時薪制的約定每週工時／工天數，可空。 */
     agreedHoursPerWeek: numeric("agreed_hours_per_week", { precision: 5, scale: 2 }),
     agreedDaysPerWeek: numeric("agreed_days_per_week", { precision: 3, scale: 1 }),

@@ -1,10 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, InlineError } from "@/components/ess-ui";
 import { getMeCached } from "@/lib/ess-state";
-import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 import {
   getProfile,
   saveProfile,
@@ -24,27 +22,30 @@ import {
   type SaveProfileBody,
 } from "@/lib/ess-api";
 import { profileSaveBody, isValidTaiwanId, TAIWAN_COUNTIES, type ProfileField } from "@/lib/profile-form";
-import { accountErrorMessage, changeMyPassword } from "@/lib/auth-api";
 import { listProfileChangeRequests, type ProfileChangeRequest } from "@/lib/people-extras-api";
+import { mydataTabFromSearch, MYDATA_TABS, type MydataTab } from "@/lib/mydata-tabs";
+import { ChangePasswordCard } from "./ChangePasswordCard";
 import { MyNhiDependentsCard } from "./MyNhiDependentsCard";
 
 const input =
   "w-full rounded-md border border-gray-300 px-3 py-2.5 text-base focus:border-gray-400 focus:outline-none sm:text-sm";
 const label = "mb-1 block text-xs font-medium text-gray-500";
 
-// My Data 六分頁.
-const TABS = ["基本資料", "通訊資料", "學歷證照", "工作經歷", "年資", "職務經歷"] as const;
-type Tab = (typeof TABS)[number];
-
 // 基本資料 fields (key = SaveProfileBody camelCase).
 // 姓名不在這裡填：以人資維護的正式姓名為準，在上方唯讀顯示。
 const BASIC_FIELDS: ProfileField[] = [
   { key: "englishName", label: "英文姓名" },
+  { key: "birthday", label: "生日", type: "date" },
   { key: "nationality", label: "國籍" },
   { key: "gender", label: "性別", options: ["男", "女", "其他"] },
+  { key: "maritalStatus", label: "婚姻狀態", options: ["未婚", "已婚", "離婚", "喪偶", "其他"] },
   { key: "idType", label: "證件類型", options: ["身分證", "護照", "居留證", "健保卡", "其他"] },
   { key: "idNumber", label: "證件號碼", kind: "id", hint: "身分證字號會即時檢查格式" },
   { key: "idExpiry", label: "證件到期日", type: "date" },
+];
+
+/** 多數人只有一種證件：第二、三種與外籍人士的入境時間收在「其他證件」，有填過會自動展開。 */
+const EXTRA_ID_FIELDS: ProfileField[] = [
   { key: "idType2", label: "證件類型2" },
   { key: "idNumber2", label: "證件號碼2" },
   { key: "idExpiry2", label: "證件到期日2", type: "date" },
@@ -52,24 +53,28 @@ const BASIC_FIELDS: ProfileField[] = [
   { key: "idNumber3", label: "證件號碼3" },
   { key: "idExpiry3", label: "證件到期日3", type: "date" },
   { key: "entryDate", label: "入境時間", type: "date" },
-  { key: "birthday", label: "生日", type: "date" },
-  { key: "maritalStatus", label: "婚姻狀態", options: ["未婚", "已婚", "離婚", "喪偶", "其他"] },
 ];
 
 // 通訊資料 fields.
 const CONTACT_FIELDS: ProfileField[] = [
   { key: "phone", label: "電話(手機)", kind: "tel", required: true, autoComplete: "tel" },
-  { key: "phoneMobile2", label: "電話(手機2)", kind: "tel", autoComplete: "tel" },
-  { key: "phoneLandline", label: "電話(市話)", kind: "tel", autoComplete: "tel" },
   { key: "registeredAddress", label: "戶籍地址", kind: "address", autoComplete: "street-address" },
   { key: "address", label: "聯絡地址", kind: "address", autoComplete: "street-address" },
   { key: "companyEmail", label: "公司信箱", kind: "email", autoComplete: "email" },
   { key: "personalEmail", label: "私人信箱", kind: "email", autoComplete: "email" },
-  { key: "lineUserId", label: "LINE User ID", readOnly: true },
   { key: "emergencyContact", label: "緊急聯絡人", required: true, autoComplete: "name" },
   { key: "emergencyRelationship", label: "緊急聯絡人關係", options: ["配偶", "父母", "子女", "兄弟姊妹", "朋友", "其他"] },
   { key: "emergencyPhone", label: "緊急聯絡人電話", kind: "tel", required: true, autoComplete: "tel" },
 ];
+
+const EXTRA_CONTACT_FIELDS: ProfileField[] = [
+  { key: "phoneMobile2", label: "電話(手機2)", kind: "tel", autoComplete: "tel" },
+  { key: "phoneLandline", label: "電話(市話)", kind: "tel", autoComplete: "tel" },
+  { key: "lineUserId", label: "LINE User ID", readOnly: true },
+];
+
+const BASIC_EXTRA = { title: "其他證件與入境時間（沒有可略過）", fields: EXTRA_ID_FIELDS };
+const CONTACT_EXTRA = { title: "其他電話與 LINE", fields: EXTRA_CONTACT_FIELDS };
 
 // GET returns snake_case; map camelCase form key -> snake_case profile key.
 const SNAKE: Record<string, string> = {
@@ -116,14 +121,18 @@ function saveOutcomeMessage(res: { id?: string | null; changeRequestId?: string;
 function ProfileFieldsForm({
   empId,
   data,
-  fields,
+  fields: mainFields,
+  extra,
   onSaved,
 }: {
   empId: string;
   data: ProfileAggregate;
   fields: ProfileField[];
+  /** 少用的欄位：收在一行裡，已經有填就自動展開。 */
+  extra: { title: string; fields: ProfileField[] };
   onSaved: () => Promise<void>;
 }) {
+  const fields = useMemo(() => [...mainFields, ...extra.fields], [mainFields, extra]);
   const initial = useMemo(() => {
     const v: Record<string, string> = {};
     for (const f of fields) {
@@ -160,7 +169,7 @@ function ProfileFieldsForm({
     }
   }
 
-  const editable = fields.filter((f) => !f.readOnly);
+  const editable = mainFields.filter((f) => !f.readOnly);
   const filled = editable.filter((f) => (values[f.key as string] ?? "").trim()).length;
   const fieldError = (f: ProfileField): string | null => {
     const v = (values[f.key as string] ?? "").trim();
@@ -171,7 +180,55 @@ function ProfileFieldsForm({
     if (f.kind === "id" && /^[A-Za-z][12]\d{8}$/.test(v) && !isValidTaiwanId(v)) return "身分證字號檢查碼不對，請再確認";
     return null;
   };
-  const errors = editable.map(fieldError).filter(Boolean).length;
+  const errors = fields.filter((f) => !f.readOnly).map(fieldError).filter(Boolean).length;
+
+  const renderField = (f: ProfileField) => {
+    const err = fieldError(f);
+    const value = values[f.key as string] ?? "";
+    const set = (v: string) => setValues((p) => ({ ...p, [f.key as string]: v }));
+    return (
+      <div key={f.key as string} className={f.kind === "address" ? "sm:col-span-2 lg:col-span-3" : undefined}>
+        <label className={label}>{f.label}{f.required && <span className="text-red-500"> *</span>}{f.readOnly && <span className="ml-1 text-gray-400">（唯讀）</span>}</label>
+        {f.options ? (
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={f.label}>
+            {f.options.map((opt) => (
+              <button key={opt} type="button" disabled={f.readOnly} onClick={() => set(value === opt ? "" : opt)}
+                className={`rounded-full border px-3 py-2 text-sm ${value === opt ? "border-blue-600 bg-blue-50 font-medium text-blue-800" : "border-gray-300 text-gray-700"}`}>
+                {opt}
+              </button>
+            ))}
+            {value && !f.options.includes(value) && <span className="self-center text-sm text-gray-500">目前：{value}</span>}
+          </div>
+        ) : f.kind === "address" ? (
+          <div className="flex gap-2">
+            <div className="w-28 shrink-0">
+            <select className={input} aria-label={`${f.label}縣市`}
+              value={TAIWAN_COUNTIES.find((c) => value.startsWith(c)) ?? ""}
+              onChange={(e) => set(e.target.value + value.replace(new RegExp(`^(${TAIWAN_COUNTIES.join("|")})`), ""))}>
+              <option value="">縣市</option>
+              {TAIWAN_COUNTIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            </div>
+            <input className={`${input} min-w-0`} value={value} readOnly={f.readOnly} autoComplete={f.autoComplete}
+              placeholder="區／路／號" onChange={(e) => set(e.target.value)} />
+          </div>
+        ) : (
+          <input
+            className={`${input} ${err ? "border-red-400" : ""} ${f.readOnly ? "bg-gray-50 text-gray-500" : ""}`}
+            type={f.type ?? (f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : "text")}
+            inputMode={f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : undefined}
+            autoComplete={f.autoComplete}
+            value={value}
+            readOnly={f.readOnly}
+            onChange={f.readOnly ? undefined : (e) => set(e.target.value)}
+          />
+        )}
+        {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+        {!err && f.hint && <p className="mt-1 text-xs text-gray-400">{f.hint}</p>}
+        {f.key === "lineUserId" && <p className="mt-1 text-xs text-gray-500">由「更多」頁的 LINE 綁定自動帶入，不能自行填寫。</p>}
+      </div>
+    );
+  };
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
@@ -183,52 +240,12 @@ function ProfileFieldsForm({
         {errors > 0 && <span className="text-red-600">{errors} 欄要修正</span>}
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {fields.map((f) => {
-          const err = fieldError(f);
-          const value = values[f.key as string] ?? "";
-          const set = (v: string) => setValues((p) => ({ ...p, [f.key as string]: v }));
-          return (
-            <div key={f.key as string} className={f.kind === "address" ? "sm:col-span-2 lg:col-span-3" : undefined}>
-              <label className={label}>{f.label}{f.required && <span className="text-red-500"> *</span>}{f.readOnly && <span className="ml-1 text-gray-400">（唯讀）</span>}</label>
-              {f.options ? (
-                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={f.label}>
-                  {f.options.map((opt) => (
-                    <button key={opt} type="button" disabled={f.readOnly} onClick={() => set(value === opt ? "" : opt)}
-                      className={`rounded-full border px-3 py-2 text-sm ${value === opt ? "border-blue-600 bg-blue-50 font-medium text-blue-800" : "border-gray-300 text-gray-700"}`}>
-                      {opt}
-                    </button>
-                  ))}
-                  {value && !f.options.includes(value) && <span className="self-center text-sm text-gray-500">目前：{value}</span>}
-                </div>
-              ) : f.kind === "address" ? (
-                <div className="flex gap-2">
-                  <select className={`${input} w-32 shrink-0`} aria-label={`${f.label}縣市`}
-                    value={TAIWAN_COUNTIES.find((c) => value.startsWith(c)) ?? ""}
-                    onChange={(e) => set(e.target.value + value.replace(new RegExp(`^(${TAIWAN_COUNTIES.join("|")})`), ""))}>
-                    <option value="">縣市</option>
-                    {TAIWAN_COUNTIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <input className={input} value={value} readOnly={f.readOnly} autoComplete={f.autoComplete}
-                    placeholder="區／路／號" onChange={(e) => set(e.target.value)} />
-                </div>
-              ) : (
-                <input
-                  className={`${input} ${err ? "border-red-400" : ""} ${f.readOnly ? "bg-gray-50 text-gray-500" : ""}`}
-                  type={f.type ?? (f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : "text")}
-                  inputMode={f.kind === "tel" ? "tel" : f.kind === "email" ? "email" : undefined}
-                  autoComplete={f.autoComplete}
-                  value={value}
-                  readOnly={f.readOnly}
-                  onChange={f.readOnly ? undefined : (e) => set(e.target.value)}
-                />
-              )}
-              {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
-              {!err && f.hint && <p className="mt-1 text-xs text-gray-400">{f.hint}</p>}
-              {f.key === "lineUserId" && <p className="mt-1 text-xs text-gray-500">由「更多」頁的 LINE 綁定自動帶入，不能自行填寫。</p>}
-            </div>
-          );
-        })}
+        {mainFields.map(renderField)}
       </div>
+      <details open={extra.fields.some((f) => !f.readOnly && (initial[f.key as string] ?? "").trim() !== "")} className="rounded-lg border border-gray-200 px-3">
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-gray-700">{extra.title}</summary>
+        <div className="grid grid-cols-1 gap-3 pb-3 sm:grid-cols-2 lg:grid-cols-3">{extra.fields.map(renderField)}</div>
+      </details>
       <div className="sticky bottom-16 z-10 flex items-center gap-3 rounded-xl bg-white/95 p-2 shadow-sm ring-1 ring-gray-100 lg:static lg:shadow-none lg:ring-0">
         <Button type="submit" disabled={errors > 0}>儲存</Button>
         {msg && <span className="text-sm text-green-600">{msg}</span>}
@@ -284,18 +301,9 @@ export default function MyDataPage() {
   const [empId, setEmpId] = useState<string | null>(null);
   const [data, setData] = useState<ProfileAggregate | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("基本資料");
-  /** 職務經歷表：單位／職等／職稱整批沒資料就整欄隱藏，部分有值則空格留白（lib/visible-columns）。 */
-  const jobCols = useMemo(
-    () =>
-      visibleColumns(data?.jobHistory ?? [], {
-        dept: (j) => j.dept_name,
-        grade: (j) => j.grade,
-        title: (j) => j.title,
-      }),
-    [data],
-  );
-
+  const [tab, setTab] = useState<MydataTab>("basic");
+  // 別頁可以直接連到某一段（/ess/mydata?tab=account）。
+  useEffect(() => setTab(mydataTabFromSearch(window.location.search)), []);
   // 學歷 add-form state
   const [showEduForm, setShowEduForm] = useState(false);
   const [eduProofFile, setEduProofFile] = useState<File | null>(null);
@@ -434,31 +442,35 @@ export default function MyDataPage() {
     await reload(empId);
   }
 
-  const yearsLabel = (y: number | null) => (y == null ? "N/A" : y.toFixed(1));
+  const yearsLabel = (y: number | null) => (y == null ? "—" : `${y.toFixed(1)} 年`);
 
   return (
     <div className="space-y-4">
       {error && <InlineError>{error}</InlineError>}
       <PendingChangesBanner refreshKey={savedCount} />
-      {!data ? (
-        <p className="text-sm text-gray-400">載入中…</p>
+      {/* 五段一次看得到（手機兩排），不用左右滑。每一段的內容只出現在自己那一頁。 */}
+      <nav className="grid grid-cols-3 gap-1.5 sm:flex" aria-label="我的資料分頁">
+        {MYDATA_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            aria-current={tab === t.key ? "page" : undefined}
+            onClick={() => setTab(t.key)}
+            className={`min-h-11 rounded-lg px-2 text-sm font-medium sm:px-4 ${tab === t.key ? "text-white" : "bg-white text-gray-700 ring-1 ring-gray-200"}`}
+            style={tab === t.key ? { backgroundColor: "var(--brand)" } : undefined}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      {tab === "dependents" ? (
+        <MyNhiDependentsCard />
+      ) : !data ? (
+        !error && <p className="text-sm text-gray-400">載入中…</p>
       ) : (
         <Card>
-          {/* 六分頁 */}
-          <nav className="-mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-gray-100 px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="我的資料分頁">
-            {TABS.map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium sm:rounded-md sm:px-3 sm:py-1.5 ${tab === t ? "text-white" : "text-gray-600 hover:bg-gray-100"}`}
-                style={tab === t ? { backgroundColor: "var(--brand)" } : undefined}
-              >
-                {t}
-              </button>
-            ))}
-          </nav>
 
-          {tab === "基本資料" && empId && (
+          {tab === "basic" && empId && (
             <>
               <div className="mb-4 flex items-start gap-4 rounded-xl bg-gray-50 p-4">
                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl bg-white text-lg font-semibold text-gray-500 ring-1 ring-gray-200">
@@ -487,15 +499,15 @@ export default function MyDataPage() {
                   )}
                 </div>
               </div>
-              <ProfileFieldsForm empId={empId} data={data} fields={BASIC_FIELDS} onSaved={() => reload(empId)} />
+              <ProfileFieldsForm empId={empId} data={data} fields={BASIC_FIELDS} extra={BASIC_EXTRA} onSaved={() => reload(empId)} />
             </>
           )}
 
-          {tab === "通訊資料" && empId && (
-            <ProfileFieldsForm empId={empId} data={data} fields={CONTACT_FIELDS} onSaved={() => reload(empId)} />
+          {tab === "account" && empId && (
+            <ProfileFieldsForm empId={empId} data={data} fields={CONTACT_FIELDS} extra={CONTACT_EXTRA} onSaved={() => reload(empId)} />
           )}
 
-          {tab === "學歷證照" && (
+          {tab === "education" && (
             <div className="space-y-6">
               <div>
                 <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -649,10 +661,43 @@ export default function MyDataPage() {
             </div>
           )}
 
-          {tab === "工作經歷" && (
+          {tab === "experience" && (
+            <div className="space-y-6">
+              <section>
+                <h3 className="mb-2 font-semibold text-gray-800">年資</h3>
+                <dl className="grid grid-cols-3 gap-2 text-center">
+                  {(
+                    [
+                      ["到職年資", data.seniority.internalYears],
+                      ["職等年資", data.seniority.gradeYears],
+                      ["單位年資", data.seniority.unitYears],
+                    ] as const
+                  ).map(([name, years]) => (
+                    <div key={name} className="rounded-lg bg-gray-50 px-2 py-3">
+                      <dt className="text-xs text-gray-500">{name}</dt>
+                      <dd className="mt-1 text-lg font-semibold tabular-nums">{yearsLabel(years)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+              <section>
+                <h3 className="mb-1 font-semibold text-gray-800">公司內的職務經歷</h3>
+                <ul className="divide-y divide-gray-100">
+                  {data.jobHistory.map((j) => (
+                    <li key={j.id} className="py-2 text-sm">
+                      <p>
+                        <span className="tabular-nums text-gray-500">{j.effective_date}</span>
+                        <span className="ml-2 font-medium text-gray-800">{j.action}</span>
+                      </p>
+                      <p className="break-words text-gray-600">{[j.dept_name, j.grade, j.title].filter(Boolean).join(" · ")}</p>
+                    </li>
+                  ))}
+                  {data.jobHistory.length === 0 && <li className="py-2 text-sm text-gray-400">尚無職務異動紀錄</li>}
+                </ul>
+              </section>
             <div>
               <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="font-semibold text-gray-800">工作經歷</h3>
+                <h3 className="font-semibold text-gray-800">到職前的工作經歷</h3>
                 <Button variant="secondary" size="sm" onClick={() => setShowWorkForm((s) => !s)}>
                   {showWorkForm ? "收合" : "＋ 新增經歷"}
                 </Button>
@@ -694,7 +739,7 @@ export default function MyDataPage() {
                       </span>
                       {w.description?.trim() && <p className="mt-0.5 whitespace-pre-wrap break-words text-gray-600">{w.description}</p>}
                     </span>
-                    <button onClick={() => removeItem("work", w.id)} className="text-red-600 hover:underline">
+                    <button onClick={() => removeItem("work", w.id)} className="self-start text-red-600 hover:underline sm:self-auto">
                       刪除
                     </button>
                   </li>
@@ -702,121 +747,11 @@ export default function MyDataPage() {
                 {data.workHistory.length === 0 && <li className="py-2 text-sm text-gray-400">尚無工作經歷</li>}
               </ul>
             </div>
-          )}
-
-          {tab === "年資" && (
-            <dl className="grid max-w-sm grid-cols-2 gap-3 text-sm">
-              <dt className="text-gray-500">內部年資</dt>
-              <dd className="font-medium">{yearsLabel(data.seniority.internalYears)}</dd>
-              <dt className="text-gray-500">職等年資</dt>
-              <dd className="font-medium">{yearsLabel(data.seniority.gradeYears)}</dd>
-              <dt className="text-gray-500">單位年資</dt>
-              <dd className="font-medium">{yearsLabel(data.seniority.unitYears)}</dd>
-            </dl>
-          )}
-
-          {tab === "職務經歷" && (
-            <StickyTableScroll>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 text-xs text-gray-500">
-                    <th className="py-2 pr-4">生效日期</th>
-                    <th className="py-2 pr-4">異動行為</th>
-                    {jobCols.dept && <th className="py-2 pr-4">直屬單位</th>}
-                    {jobCols.grade && <th className="py-2 pr-4">職等</th>}
-                    {jobCols.title && <th className="py-2">職稱</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.jobHistory.map((j) => (
-                    <tr key={j.id} className="border-b border-gray-50">
-                      <td className="py-2 pr-4">{j.effective_date}</td>
-                      <td className="py-2 pr-4">{j.action}</td>
-                      {jobCols.dept && <td className="py-2 pr-4">{blankIfEmpty(j.dept_name)}</td>}
-                      {jobCols.grade && <td className="py-2 pr-4">{blankIfEmpty(j.grade)}</td>}
-                      {jobCols.title && <td className="py-2">{blankIfEmpty(j.title)}</td>}
-                    </tr>
-                  ))}
-                  {data.jobHistory.length === 0 && (
-                    <tr>
-                      <td colSpan={2 + Number(jobCols.dept) + Number(jobCols.grade) + Number(jobCols.title)} className="py-3 text-gray-400">
-                        尚無職務異動紀錄
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </StickyTableScroll>
+            </div>
           )}
         </Card>
       )}
-      <MyNhiDependentsCard />
-      <ChangePasswordCard />
+      {tab === "account" && <ChangePasswordCard />}
     </div>
-  );
-}
-
-/** 修改密碼：用目前密碼驗證身分，再設新密碼（POST /me/password）。 */
-function ChangePasswordCard() {
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    setMsg(null);
-    setErr(null);
-    if (next.length < 8) {
-      setErr("新密碼至少 8 碼");
-      return;
-    }
-    if (next !== confirm) {
-      setErr("兩次輸入的新密碼不一致");
-      return;
-    }
-    if (next === current) {
-      setErr("新密碼不可與目前密碼相同");
-      return;
-    }
-    setBusy(true);
-    try {
-      await changeMyPassword(current, next);
-      setMsg("密碼已更新，下次登入請使用新密碼。");
-      setCurrent("");
-      setNext("");
-      setConfirm("");
-    } catch (e) {
-      setErr(accountErrorMessage(e, "修改密碼失敗"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card title="修改密碼">
-      <p className="mb-4 text-xs text-gray-500">請先輸入目前密碼確認身分；新密碼至少 8 碼。忘記目前密碼可登出後在登入頁點「忘記密碼？」。</p>
-      <form onSubmit={onSubmit} className="grid max-w-md grid-cols-1 gap-3">
-        <div>
-          <label className={label} htmlFor="pw-current">目前密碼</label>
-          <input id="pw-current" type="password" autoComplete="current-password" required className={input} value={current} onChange={(e) => setCurrent(e.target.value)} />
-        </div>
-        <div>
-          <label className={label} htmlFor="pw-next">新密碼</label>
-          <input id="pw-next" type="password" autoComplete="new-password" required minLength={8} className={input} value={next} onChange={(e) => setNext(e.target.value)} />
-        </div>
-        <div>
-          <label className={label} htmlFor="pw-confirm">再輸入一次新密碼</label>
-          <input id="pw-confirm" type="password" autoComplete="new-password" required minLength={8} className={input} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        </div>
-        {err && <p className="text-sm text-red-600" role="alert">{err}</p>}
-        {msg && <p className="text-sm text-green-700" role="status">{msg}</p>}
-        <button type="submit" disabled={busy} className="rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-60 sm:w-auto" style={{ backgroundColor: "var(--brand)" }}>
-          {busy ? "更新中…" : "更新密碼"}
-        </button>
-      </form>
-    </Card>
   );
 }

@@ -272,13 +272,12 @@ describe("已開票期別金額凍結（2026-11-18 驗收）", () => {
     expect(billingWrites()).toHaveLength(0)
   })
 
-  it("尾差：改別期百分比會讓吸收尾差的已開票期別金額變動 → 409 invoiced_amount_would_change", async () => {
-    // 合約 200,000；第 1 期 50%、第 2 期 50%（第 2 期是最後一個未請款期，吸收尾差）且已開票。
+  it("改別期百分比：差額不塞進已開票的末期 → 末期金額不變、照存（I-14）", async () => {
+    // 合約 200,000；第 1 期 50%、第 2 期 50%且已開票。第 1 期改 40% → 合計 90%。
     Object.assign(billing(B2), { invoice_no: "ZZ00000301", invoiced_on: "2026-02-03" })
     const res = await put(T.accountant, PROJECT, [item(billing(B1), { percentage: 40 }), item(billing(B2))])
-    expect(res.status, JSON.stringify(res.body)).toBe(409)
-    expect(res.body).toMatchObject({ error: "invoiced_amount_would_change", installmentNo: 2, before: 100000, after: 120000 })
-    expect(billingWrites()).toHaveLength(0)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(billing(B2)).toMatchObject({ percentage: 50, invoice_no: "ZZ00000301" })
   })
 
   it("尾差改由新增的第 3 期吸收、已開票期別金額不變 → 照存", async () => {

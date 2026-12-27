@@ -206,6 +206,22 @@ describe("時間：09:00 起每 5 分鐘、共 3 次", () => {
   })
 })
 
+it("沒設定過提醒：預設就推 LINE；LINE 金鑰一把都沒設 → 自動只發站內，不算失敗（I-15）", async () => {
+  rows("tenants")[0]!.features = {}
+  at("09:00")
+  await tick()
+  expect(to().sort()).toEqual([lineId(1), lineId(2)])
+
+  rows("notifications").length = 0
+  rows("punch_reminder_log").length = 0
+  pushes = []
+  for (const k of [...Object.keys(NOTIFY), ...Object.keys(FILES)]) delete process.env[k]
+  const res = await tick()
+  expect(pushes).toHaveLength(0)
+  expect(res.reminders).toMatchObject({ sent: 2, failed: 0 })
+  expect(reminders()).toHaveLength(2)
+})
+
 describe("誰不提醒", () => {
   const cases: Array<[string, () => void]> = [
     ["整天請假", () => requestRow(A, "leave", { leave_type: "personal" })],
@@ -250,9 +266,9 @@ describe("誰不提醒", () => {
     expect(pushes, "颱風假").toHaveLength(0)
   })
 
-  it("沒設定過、關閉的租戶一則都不發（也不留紀錄）", async () => {
+  it("關閉（或開關是壞值）的租戶一則都不發（也不留紀錄）", async () => {
     at("09:00")
-    for (const features of [{}, { punchReminders: {} }, { punchReminders: { enabled: false, channels: ["line"], startTime: "09:00" } }, { punchReminders: { enabled: "true", channels: ["line"] } }]) {
+    for (const features of [{ punchReminders: { enabled: false, channels: ["line"], startTime: "09:00" } }, { punchReminders: { enabled: "true", channels: ["line"] } }]) {
       rows("tenants")[0]!.features = features
       expect((await tick()).reminders).toEqual({ sent: 0, failed: 0 })
     }
@@ -363,7 +379,7 @@ describe("沿用收檔的官方帳號", () => {
   it("提醒沒開、或沒勾 LINE → 不推、不能綁、webhook 不回應；打開並勾 LINE 就用收檔的 token，不必其他設定", async () => {
     onlyFiles()
     at("09:00")
-    for (const features of [{}, { punchReminders: { channels: ["line"] } }, { punchReminders: { enabled: true } }]) {
+    for (const features of [{ punchReminders: { enabled: false, channels: ["line"] } }, { punchReminders: { enabled: true, channels: [] } }]) {
       rows("tenants")[0]!.features = features
       await tick()
       expect((await as(1).get("/me/line-binding")).body.available).toBe(false)
@@ -460,6 +476,7 @@ describe("加好友、封鎖、一鍵綁定、後台狀態", () => {
   it("員工狀態：功能開、會發 LINE、不在排除名單才提示綁定", async () => {
     at("08:00")
     rows("employee_profiles")[0]!.line_user_id = null
+    rows("tenants")[0]!.features = { punchReminders: { enabled: false } }
     const status = async () => (await as(1).get("/me/line-binding")).body
     expect(await status()).toEqual({ available: true, bound: false, addFriendUrl: "https://line.me/R/ti/p/%40fake123", remind: false })
     remind()
@@ -484,7 +501,7 @@ describe("加好友、封鎖、一鍵綁定、後台狀態", () => {
     onlyFiles()
     const files = await as(9).get("/punch-reminders/line-status")
     expect(files.body).toMatchObject({ account: "files", active: true, accountId: "@fake123" })
-    rows("tenants")[0]!.features = {}
+    rows("tenants")[0]!.features = { punchReminders: { enabled: false } }
     expect((await as(9).get("/punch-reminders/line-status")).body).toMatchObject({ account: "files", active: false, accountId: "@fake123", quota: { used: 57, limit: 200 } })
     process.env.LINE_FILES_TENANT_ID = OTHER_TENANT_ID
     expect((await as(9).get("/punch-reminders/line-status")).body).toMatchObject({ account: "none", active: false, accountId: null, quota: null })

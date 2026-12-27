@@ -351,7 +351,7 @@ export interface PunchCardUi {
  * null＝照畫面推出的下一步（summary.nextType）。
  */
 export interface PunchCardAction {
-  key: "next" | "in" | "out" | "carry_in";
+  key: "next" | "in" | "out" | "carry_in" | "direct_out";
   label: string;
   force: PunchType | null;
   disabled: boolean;
@@ -360,6 +360,16 @@ export interface PunchCardAction {
 
 /** 跨日上班中時給「昨天其實忘了打下班卡」的出口。 */
 export const CARRY_OVER_PUNCH_IN_LABEL = "昨天已下班（忘了打卡）？改打上班卡";
+/** 今天還沒有任何卡（早上忘了打）時直接打下班卡的出口（2026-12-27 I-12：先讓他打、上班卡事後補，不等主管簽核）。 */
+export const DIRECT_OUT_LABEL = "早上忘了打卡？直接打下班卡";
+export const DIRECT_OUT_CONFIRM = "今天還沒有上班卡，確定現在下班？\n打完後再補上班卡即可，不用等主管簽核。";
+export const MISSING_IN_HINT = "今天沒有上班卡，請補上班卡（主管之後再簽核即可）";
+
+/** 今天已打下班、卻沒有上班卡（也沒有待核准的上班補卡）→ 首頁提示補上班卡。 */
+export function needsMissingInFix(summary: Pick<PunchSummary, "phase" | "firstInAt">): boolean {
+  return summary.phase === "done" && !summary.firstInAt;
+}
+
 /**
  * 按下打卡時沒有新鮮定位（≤2 分鐘）就最多再等這麼久；逾時以 web 來源送出（geo_status＝timeout）。
  * 2026-11-15 業主決定從 3 秒拉長到 8 秒，減少「定位逾時」；等待中按鈕顯示「定位中…」（PUNCH_LOCATING_LABEL）。
@@ -378,7 +388,8 @@ export const PUNCH_STATE_UNKNOWN_HINT = "目前讀不到今天的打卡狀態，
  *   - loadFailed（載入失敗／逾時，狀態不明）→ 「上班打卡」「下班打卡」兩顆都可按（員工自己選；送出前仍會再抓一次
  *     最新狀態比對，抓得到而跟選的不同就不送、改顯示正確的按鈕）。以前這時候唯一的按鈕是 disabled，只剩小小的「重試」。
  *   - loading（首次載入，有逾時上限）→ 一顆「載入中…」disabled。
- *   - 其他 → 照 summary 的下一步（上班中＝「下班打卡」）；跨日上班中多一顆「改打上班卡」。locked 只讓按鈕暫時 disabled。
+ *   - 其他 → 照 summary 的下一步（上班中＝「下班打卡」）；跨日上班中多一顆「改打上班卡」；今天還沒有卡多一顆
+ *     「早上忘了打卡？直接打下班卡」。locked 只讓按鈕暫時 disabled。
  * 晚餐、在家上班勾選框都不影響按鈕（不 disabled、不必先勾）。
  */
 export function punchCardActions(
@@ -407,6 +418,9 @@ export function punchCardActions(
   ];
   if (summary.phase === "working" && summary.workingCarriedOver) {
     actions.push({ key: "carry_in", label: CARRY_OVER_PUNCH_IN_LABEL, force: "in", disabled: ui.locked, variant: "secondary" });
+  }
+  if (summary.phase === "none") {
+    actions.push({ key: "direct_out", label: DIRECT_OUT_LABEL, force: "out", disabled: ui.locked, variant: "secondary" });
   }
   return actions;
 }

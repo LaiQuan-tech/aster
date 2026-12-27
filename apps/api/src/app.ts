@@ -79,6 +79,7 @@ import { vendorBankAccountsRouter } from "./routes/vendor-bank-accounts.js"
 import { vendorBankChangesRouter } from "./routes/vendor-bank-changes.js"
 import { knowledgeRouter } from "./routes/knowledge.js"
 import { disbursementsRouter } from "./routes/disbursements.js"
+import { disbursementDraftsRouter } from "./routes/disbursement-drafts.js"
 import { disbursementReportsRouter } from "./routes/disbursement-reports.js"
 import { leaveSettlementRouter } from "./routes/leave-settlement.js"
 import { auditLogsRouter } from "./routes/audit-logs.js"
@@ -275,6 +276,7 @@ app.use(vendorBankChangesRouter)
 app.use(knowledgeRouter)
 app.use(disbursementReportsRouter) // /disbursements/pivot、/disbursements/pivot.xlsx 要在 /disbursements/:id 之前
 app.use(disbursementsRouter)
+app.use(disbursementDraftsRouter) // /my/disbursement-drafts：承辦／經理建放款草稿並簽收
 app.use(leaveSettlementRouter)
 app.use(auditLogsRouter)
 app.use(bonusRunsRouter) // /bonus-runs/preview、/bonus-runs/summary 要在 /bonus-runs/:id 之前（D1 獎金季發放批次）

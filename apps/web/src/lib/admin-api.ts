@@ -647,6 +647,10 @@ export interface LeaveRequest {
   estimated_cost?: number | string | null;
   /** 出差／公出、零用金的預支金額（元）；沒預支（自行墊付）＝null 或 0。 */
   advance_requested?: number | string | null;
+  /** 預支低於建議門檻時＝門檻金額（I-14）；沒有低於＝缺席或 null。 */
+  advance_below_threshold?: number | null;
+  /** 公司代刷車票註記（I-14）。 */
+  company_paid_ticket?: string | null;
   status: RequestStatus;
   current_step: number;
   /** 目前關卡的第一位候選簽核人（相容欄位）；多人候選請看 `current_candidate_emp_ids`。 */
@@ -1474,6 +1478,10 @@ export interface SalaryStructure {
   pension_wage?: number | string | null;
   /** 適用勞退新制（migration 0086，預設 true）；舊版 API／未套用時沒有。 */
   pension_new_system?: boolean | null;
+  /** 手填每月勞保／健保自付額（migration 0221；null＝系統計算、缺席＝未套用）。 */
+  labor_premium_override?: number | string | null;
+  health_premium_override?: number | string | null;
+  premium_override_reason?: string | null;
 }
 
 export function getSalaryStructure(employeeId: string) {
@@ -1493,6 +1501,8 @@ export function putSalaryStructure(
     agreedHoursPerWeek?: number | null;
     pensionWage?: number | null;
     pensionNewSystem?: boolean;
+    /** 手填勞健保自付額；null＝改回系統計算；有手填必附原因。 */
+    premiumOverride?: { labor: number | null; health: number | null; reason: string | null };
     /** 2026-11-10 調薪／投保調整歷程：本薪或投保三項有變時那筆紀錄的生效日（預設今天）、調薪原因、投保備註。 */
     change?: { effectiveDate?: string; reason?: string | null; note?: string | null };
   },
@@ -1631,6 +1641,8 @@ export interface NhiDependent {
   insured: boolean;
   enrolled_from: string | null;
   enrolled_to: string | null;
+  /** 備註（migration 0221；未套用＝缺席）。 */
+  note?: string | null;
 }
 
 export function getNhiDependents(employeeId: string) {
@@ -1647,6 +1659,7 @@ export function addNhiDependent(body: {
   insured?: boolean;
   enrolledFrom?: string;
   enrolledTo?: string;
+  note?: string;
 }) {
   return apiFetch<{ id: string }>("/nhi-dependents", {
     method: "POST",
@@ -1654,7 +1667,7 @@ export function addNhiDependent(body: {
   });
 }
 
-export function updateNhiDependent(id: string, body: { insured: boolean }) {
+export function updateNhiDependent(id: string, body: { insured?: boolean; note?: string | null }) {
   return apiFetch<{ id: string }>(`/nhi-dependents/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
@@ -2312,6 +2325,8 @@ export interface ExpenseReview {
       hint: string;
     }>;
     /** 綁的出差單沒核准（簽核中／駁回／撤回）的憑證（2026-10-16；舊 API 沒有）。 */
+    /** 綁的出差單註記了公司代刷車票（I-14；舊 API 沒有）：確認沒有重複報同一張票。 */
+    companyPaidTicket?: Array<{ claimId: string; employeeId: string; incurredOn: string; amount: number; tripRequestId: string; ticket: string }>;
     tripNotApproved?: Array<{
       claimId: string;
       employeeId: string;

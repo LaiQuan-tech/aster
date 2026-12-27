@@ -78,6 +78,14 @@ export const projectBillings = pgTable(
     /** 'installment' 一般分期 | 'guild_advance' 公會制估驗預付款。 */
     kind: text("kind").notNull().default("installment"),
 
+    /** 發票／入帳狀態（migration 0222）：由上面的號碼與日期算出的 GENERATED 欄位，不能寫入。 */
+    invoiceStatus: text("invoice_status").generatedAlwaysAs(
+      sql`CASE WHEN invoiced_on IS NOT NULL OR coalesce(invoice_no, '') <> '' THEN 'issued' WHEN kind = 'guild_advance' THEN 'not_required' ELSE 'pending' END`,
+    ),
+    depositStatus: text("deposit_status").generatedAlwaysAs(
+      sql`CASE WHEN received_on IS NULL THEN 'pending' WHEN received_amount < CASE WHEN billed_on IS NOT NULL THEN billed_amount ELSE coalesce(override_amount, calculated_amount) END THEN 'partial' ELSE 'received' END`,
+    ),
+
     note: text("note"),
     createdByEmpId: uuid("created_by_emp_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

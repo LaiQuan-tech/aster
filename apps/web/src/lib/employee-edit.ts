@@ -92,7 +92,7 @@ export function employeeFormFrom(employee: EditableEmployee): EmployeeForm {
     hireDate: employee.hire_date ?? "",
     terminatedAt: employee.terminated_at ?? "",
     defaultShiftId: employee.default_shift_id ?? "",
-    wfhPunch: employee.features?.wfhPunch === true,
+    wfhPunch: employee.features?.wfhPunch !== false,
     noNightPremium: employee.features?.noNightPremium === true,
     skipLateReason: employee.features?.skipLateReason === true,
     seeGroupFinancials: employee.features?.seeGroupFinancials === true,

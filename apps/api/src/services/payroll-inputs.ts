@@ -2,7 +2,6 @@ import { dayFlagsOf } from "./day-flags.js"
 import { specialUnpaidLeaveCode } from "./special-leave-days.js"
 import { loadNhiDependentDetailCounts, loadNhiDependentsOverrides, resolveNhiDependents } from "./nhi-dependents-count.js"
 import {
-  computePayslip,
   incomeTaxSettingsOf,
   parseRuleConfig,
   withStatutoryInsurance,
@@ -20,6 +19,7 @@ import { early } from "../lib/parallel.js"
 import { forgetRequestMemo, requestMemo } from "../lib/request-context.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
+import { SALARY_PREMIUM_COLS, computePayslip, premiumOverrideOf, type SalaryWithPremiumOverride } from "./premium-override.js"
 import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { DEFAULT_TIMEZONE, localDateKey, todayKey } from "../lib/tz.js"
 import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
@@ -71,6 +71,9 @@ export interface SalaryRow {
   /** migration 0086（2026-11-08）：勞退月提繳工資（NULL＝自動算）、是否適用勞退新制。正式庫沒套前不存在 → undefined。 */
   pension_wage?: string | number | null
   pension_new_system?: boolean | null
+  /** 勞健保自付額手填（migration 0221；沒套前不存在 → undefined）。 */
+  labor_premium_override?: string | number | null
+  health_premium_override?: string | number | null
   /** 約定週工時（時薪制給薪假工資的每日上限用；2026-12-11）。 */
   agreed_hours_per_week?: string | number | null
   /** 調薪中（2026-11-17，services/salary-raises.ts applySalaryRaises 掛上；不是 DB 欄位）。 */
@@ -90,7 +93,11 @@ export const SALARY_PENSION_COLS = "pension_wage, pension_new_system"
  * 會把整個薪資執行打掛——比照 routes/payroll.ts payslipSelectCols 的探測寫法）。沒套時引擎走預設：自動算、適用新制。
  */
 export async function salarySelectCols(): Promise<string> {
-  return (await columnsExist("salary_structures", SALARY_PENSION_COLS)) ? `${SALARY_COLS}, ${SALARY_PENSION_COLS}` : SALARY_COLS
+  const [pension, premium] = await Promise.all([
+    columnsExist("salary_structures", SALARY_PENSION_COLS),
+    columnsExist("salary_structures", SALARY_PREMIUM_COLS),
+  ])
+  return [SALARY_COLS, pension ? SALARY_PENSION_COLS : null, premium ? SALARY_PREMIUM_COLS : null].filter(Boolean).join(", ")
 }
 
 /** Stored attendance_days row as the payroll run reads it. */
@@ -130,7 +137,8 @@ export type AttendanceDayInput = AttendanceDay & { outingMinutes?: number; early
  * @param advance 本期要從薪資扣回的預支（正值）。來自已核銷的出差預支差額，
  *   **不是** salary_structures 上的欄位——預支是逐期事件，不是薪資結構。
  */
-export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0): SalaryStructure {
+export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0): SalaryWithPremiumOverride {
+  const premiumOverride = premiumOverrideOf(row)
   return {
     // C5：row.method 現在有三種合法值('monthly'/'by_attendance_days'/'hourly'，
     // 由 apps/api/src/routes/salary.ts 的 zod enum 與 DB CHECK 共同把關)。先前這裡
@@ -163,6 +171,7 @@ export function toSalaryStructure(row: SalaryRow, nhiDependents = 0, advance = 0
       : {}),
     ...(row.salary_raise && row.salary_raise.mode !== "revert" ? { salaryRaise: { prevBase: row.salary_raise.prev_base, since: row.salary_raise.since } } : {}),
     ...(row.insured_period ? { insuredPeriod: row.insured_period } : {}),
+    ...(premiumOverride ? { premiumOverride } : {}),
   }
 }
 

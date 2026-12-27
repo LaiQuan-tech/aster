@@ -61,7 +61,7 @@ export function TripForm({
   onSubmit,
   onSubmitWithExpenses,
 }: TripFormProps) {
-  const ids = { date: useId(), start: useId(), end: useId(), sDate: useId(), eDate: useId(), scope: useId(), loc: useId(), cost: useId(), adv: useId() };
+  const ids = { date: useId(), start: useId(), end: useId(), sDate: useId(), eDate: useId(), scope: useId(), loc: useId(), ticket: useId(), cost: useId(), adv: useId() };
   const [tripType, setTripType] = useState<TripType>("outing");
   const [date, setDate] = useState(initialDate);
   const [startTime, setStartTime] = useState("09:00");
@@ -70,6 +70,7 @@ export function TripForm({
   const [endDate, setEndDate] = useState(initialDate);
   const [tripScope, setTripScope] = useState<TripScope>("domestic_intercity");
   const [location, setLocation] = useState("");
+  const [companyPaidTicket, setCompanyPaidTicket] = useState("");
   const [estimatedCost, setEstimatedCost] = useState("");
   const [method, setMethod] = useState<ExpenseMethod>("self_paid");
   const [advanceRequested, setAdvanceRequested] = useState("");
@@ -115,6 +116,7 @@ export function TripForm({
       estimatedCost,
       advanceWanted,
       advanceRequested: advanceValue,
+      companyPaidTicket,
       reason,
     });
     if (isBuildError(body)) return setLocalError(body.error);
@@ -251,6 +253,19 @@ export function TripForm({
           }}
           aria-invalid={localError === "請填寫地點" ? true : undefined}
           required
+        />
+      </Field>
+
+      <Field label="公司代刷車票" htmlFor={ids.ticket} hint="公司已經幫你買好的票才填，這張票不用再報銷">
+        <Input
+          id={ids.ticket}
+          value={companyPaidTicket}
+          maxLength={200}
+          placeholder="選填，例如：高鐵台北－左營來回"
+          onChange={(e) => {
+            setCompanyPaidTicket(e.target.value);
+            clear();
+          }}
         />
       </Field>
 

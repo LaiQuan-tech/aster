@@ -1,7 +1,7 @@
 /**
  * 在家上班打卡（2026-10-13，員工個人設定）：員工端打卡卡片的「在家上班」勾選框。
  *
- * 只有後台開通「允許在家上班打卡」的員工（GET /me 的 features.wfhPunch）看得到；勾了打卡＝POST /punch 帶
+ * 2026-12-27 起預設開放給所有人自主申報（GET /me 的 features.wfhPunch 為 true；後台可對個人關閉）；勾了打卡＝POST /punch 帶
  * `wfh: true`，該筆打卡記為在家上班，月表那天標「在家工作」（工時照打卡算）。
  * 勾選狀態用 localStorage 記住「今天」（per-viewer 便利記憶：隔天自動回到不勾）；讀寫都包 try/catch，
  * 拿不到就當沒勾。

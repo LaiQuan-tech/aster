@@ -1,5 +1,4 @@
 import {
-  computePayslip,
   overtimeDayPricingBasis,
   priceOvertimeDay,
   resolveOvertimeBasis,
@@ -25,6 +24,7 @@ import {
   type RuleConfig,
   type SalaryStructure,
 } from "@hr/rules"
+import { computePayslip } from "./premium-override.js"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"

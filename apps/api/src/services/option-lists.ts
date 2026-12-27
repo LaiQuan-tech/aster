@@ -109,13 +109,32 @@ export const OPTION_LISTS: readonly OptionListDef[] = [
     key: "subcontract_discipline",
     title: "下包專業科目",
     description:
-      "專案「副委託與協力技師」每一列可選的專業科目。下包上存的是文字，刪除、停用或改名不影響既有下包。名稱最多 40 字、最多 100 項。",
-    // 只帶系統既有的四科；完整科目名單由公司自行新增（2026-12-10 會議沒有給名單，不代編）。
+      "專案「副委託與協力技師」每一列可選的專業科目。預設 22 科，其中「結構」以後的 15 科是系統先補的常見科目，請公司確認後增刪。下包上存的是文字，刪除、停用或改名不影響既有下包。名稱最多 40 字、最多 100 項。",
+    // 22 科（I-15）。前 7 科是會議規格寫到的；其餘 15 科是系統先補的建築機電顧問常見科目，**名單待公司確認**，
+    // 可在後台直接改名、停用或刪除。既有租戶由 migration 0224 補缺（同一份名單，option-lists-seed.test.ts 比對）。
     defaults: [
       { code: "electrical", label: "電機", sortOrder: 10 },
       { code: "hvac", label: "空調", sortOrder: 20 },
       { code: "fire", label: "消防", sortOrder: 30 },
       { code: "sewage", label: "汙水", sortOrder: 40 },
+      { code: "low_voltage", label: "弱電", sortOrder: 50 },
+      { code: "plumbing_electrical", label: "水電", sortOrder: 60 },
+      { code: "green_building", label: "綠建築", sortOrder: 70 },
+      { code: "structure", label: "結構", sortOrder: 80 },
+      { code: "geotechnical", label: "大地", sortOrder: 90 },
+      { code: "borehole", label: "地質鑽探", sortOrder: 100 },
+      { code: "survey", label: "測量", sortOrder: 110 },
+      { code: "soil_water", label: "水土保持", sortOrder: 120 },
+      { code: "traffic", label: "交通", sortOrder: 130 },
+      { code: "landscape", label: "景觀", sortOrder: 140 },
+      { code: "interior", label: "室內裝修", sortOrder: 150 },
+      { code: "water_supply", label: "給排水", sortOrder: 160 },
+      { code: "lighting", label: "照明", sortOrder: 170 },
+      { code: "elevator", label: "電梯", sortOrder: 180 },
+      { code: "mechanical_parking", label: "機械停車", sortOrder: 190 },
+      { code: "smart_building", label: "智慧建築", sortOrder: 200 },
+      { code: "accessibility", label: "無障礙設施", sortOrder: 210 },
+      { code: "eia", label: "環境影響評估", sortOrder: 220 },
     ],
     // project_subcontracts.discipline 存的是文字（不是 code），沒有資料引用 code。
     usage: [],

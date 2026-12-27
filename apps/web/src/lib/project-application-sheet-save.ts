@@ -925,7 +925,7 @@ export function stageAmountChangeWarnings(res: { changes: StageAmountChange[]; u
     );
   }
   if (res.unallocated !== null && res.unallocated !== 0) {
-    out.push(`存檔後付款階段各期合計與銷售金額（未稅）仍差 ${formatMoney(res.unallocated)}：沒有可吸收差額的期別（都已請款或人工指定）。`);
+    out.push(`存檔後付款階段各期合計與銷售金額（未稅）仍差 ${formatMoney(res.unallocated)}，系統不會自動加到最後一期，請調整各期金額或百分比。`);
   }
   return out;
 }

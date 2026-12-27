@@ -374,6 +374,14 @@ export function SubcontractsCard({
                       ) : (
                         <span className="mr-2 text-xs text-gray-300" title="存檔後才能編輯期款">期款</span>
                       )}
+                      {row.summary?.paidPercent != null && (
+                        <span
+                          className="mr-2 text-xs text-gray-600"
+                          title={`已付 ${fmtMoney(row.summary.paidGross ?? 0)}、剩餘 ${fmtMoney(row.summary.remainingAmount ?? 0)}（含代扣）`}
+                        >
+                          已付 {row.summary.paidPercent}%／剩 {row.summary.remainingPercent}%
+                        </span>
+                      )}
                       {projectLocked ? null : row.id && row.vendorId && canManageBound !== true ? (
                         // S2 擴大（2026-11-17）：已綁定名冊廠商的副委託，刪除只限老闆／平台管理員；權限載入中（null）先停用但不提示。
                         <span className="cursor-not-allowed text-xs text-gray-300" title={canManageBound === false ? BOUND_SUBCONTRACT_LOCKED_NOTE : undefined}>移除</span>

@@ -228,6 +228,7 @@ export const REQUEST_ERROR_MESSAGES: Record<string, string> = {
   // 生理假（2026-11-17）：通常由 leaveBalanceErrorText 帶數字說明；這兩條是只有錯誤碼時的通用說法。
   // 2026-12-16 加班時段蓋到正常上班時間（API 回應另帶含日期與時段的 message，表單優先顯示那句；這條是保底）。
   ot_overlaps_work_hours: "加班時段與正常上班時間重疊，加班只能申請正常上班時間以外的時段，請調整起訖時間",
+  overtime_cap_reason_required: "本月加班累計會超過上限，請填寫超過的原因",
   ot_request_overlap: "加班時段與你另一張加班單重疊，同一段時間只能申請一張加班單，請調整起訖時間或先撤回另一張",
   menstrual_monthly_cap: "生理假每月以 1 日為限",
   menstrual_exceeds_sick_balance: "生理假一年內超過 3 日的部分併入病假計算，病假剩餘不足",
@@ -300,6 +301,8 @@ export interface TripFormValues extends CommonFormValues {
   /** 費用方式選「先預支」＝ true；選「自行墊付，回來報銷」＝ false（不送 advanceRequested）。 */
   advanceWanted: boolean;
   advanceRequested: string | number;
+  /** 公司代刷車票註記（選填）。 */
+  companyPaidTicket?: string;
 }
 
 export interface PettyCashFormValues extends CommonFormValues {
@@ -520,6 +523,8 @@ function buildTrip(form: TripFormValues): BuildResult {
   if (reason) body.reason = reason;
   if (estimatedCost != null && estimatedCost >= 0) body.estimatedCost = estimatedCost;
   if (advanceRequested != null) body.advanceRequested = advanceRequested;
+  const ticket = form.companyPaidTicket?.trim();
+  if (ticket) body.companyPaidTicket = ticket;
   return body;
 }
 

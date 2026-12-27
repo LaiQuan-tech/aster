@@ -864,9 +864,10 @@ describe("付款階段金額為主：存後金額＝畫面金額", () => {
     const draft = draftOf(ctx, { amountUntaxed: "2000000", stageEdits: { c: { amount: "1000000" } } })
     const plan = applicationSheetPlan(ctx, draft)
     expect(plan.errors).toEqual([])
-    // 各期 % 算回的金額＝畫面金額；合計 170 萬 ≠ 200 萬，差 30 萬依後端尾差規則加到最後一期，並提示。
+    // 各期 % 算回的金額＝畫面金額；合計 170 萬 ≠ 200 萬，差 30 萬不塞進最後一期（I-14），直接警示。
     expect(amountsAfterSave(plan.stages.installments ?? [], 2000000, false)).toEqual([400000, 300000, 1000000])
-    expect(plan.warnings.join()).toMatch(/第 3 列 1,000,000 → 1,300,000/)
+    expect(plan.warnings.join()).toMatch(/仍差 300,000，系統不會自動加到最後一期/)
+    expect(amountsAfterSave(plan.stages.installments ?? [], 2000000, false)[2]).toBe(1000000)
     const api = fakeApi({ fetchBillings: vi.fn(async () => fresh) })
     await runApplicationSheetSave(plan, draft, api, ctx)
     const sent = vi.mocked(api.saveBillingSchedule).mock.calls[0][0]
@@ -1400,7 +1401,7 @@ describe("存後金額預警＝後端 computeInstallments（2026-12-10 第三輪
   }
   const money100k = fakeMoney({ amountUntaxed: 100000, amountSource: "contract" })
 
-  it("S3：人工指定列在最後、沒動它，只改其他期 → 尾差落在第 2 列，第 3 列不變", () => {
+  it("S3：人工指定列在最後、沒動它，只改其他期 → 差額不補到第 2 列，警示差 5,000", () => {
     const ctx = ctxOf({
       billings: [
         fakeBilling({ id: "b1", installmentNo: 1, percentage: 25, calculatedAmount: 25000, effectiveAmount: 25000 }),
@@ -1411,9 +1412,9 @@ describe("存後金額預警＝後端 computeInstallments（2026-12-10 第三輪
       money: money100k,
     })
     const { res, warning } = crossCheck(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "20000" } } }), 100000)
-    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 30000, 35000]])
-    expect(warning).toMatch(/第 2 列 30,000 → 35,000/)
-    expect(warning).not.toMatch(/第 3 列/)
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([])
+    expect(res.unallocated).toBe(5000)
+    expect(warning).toBe("")
   })
 
   it("S7：報價單改勾合約書、最後一列人工指定 → 第 2 列 52,999 → 53,001", () => {
@@ -1443,10 +1444,10 @@ describe("存後金額預警＝後端 computeInstallments（2026-12-10 第三輪
     })
     const { res } = crossCheck(ctx, draftOf(ctx, { amountUntaxed: "200000" }), 200000)
     expect(res.changes.find((c) => c.key === "b1")).toMatchObject({ from: 30000, to: 60000 })
-    expect(res.unallocated).toBe(0)
+    expect(res.unallocated).toBe(70000)
   })
 
-  it("S10：最後一列整列清空（存檔移除）→ 尾差由前一列吸收，不算到被移除的列", () => {
+  it("S10：最後一列整列清空（存檔移除）→ 前一列金額不變，警示還有 40,000 沒排進任何一期", () => {
     const ctx = ctxOf({
       billings: [
         fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 30000, effectiveAmount: 30000 }),
@@ -1458,8 +1459,9 @@ describe("存後金額預警＝後端 computeInstallments（2026-12-10 第三輪
     })
     const { plan, res, warning } = crossCheck(ctx, draftOf(ctx, { stageEdits: { b3: { milestone: "", percentage: "", amount: "" } } }), 100000)
     expect(plan.stages.removed.map((r) => r.key)).toEqual(["b3"])
-    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([["第 2 列", 30000, 70000]])
-    expect(warning).not.toMatch(/第 3 列/)
+    expect(res.changes.map((c) => [c.label, c.from, c.to])).toEqual([])
+    expect(res.unallocated).toBe(40000)
+    expect(warning).toBe("")
   })
 
   it("S11：沒進金額模式、只新增一列 → 尾差從原本的列移到新列，存前就預警", () => {
@@ -1526,8 +1528,8 @@ describe("有追加減帳時存後金額預警的分母＝存後主約＋追加�
     const { plan, res, backendTotal } = check(ctx, draftOf(ctx, { amountUntaxed: "150000", stageEdits: { b1: { amount: "50000" } } }))
     expect(plan.contract).toMatchObject({ kind: "main", amount: 130000 })
     expect(backendTotal).toBe(150000)
-    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([["b2", 70000, 100000]])
-    expect(res.unallocated).toBe(0)
+    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([])
+    expect(res.unallocated).toBe(30000)
   })
 
   it("只有報價單＋追加 1 萬、勾合約書填 16.9 萬：主約 15.9 萬，存後分母 16.9 萬", () => {
@@ -1545,10 +1547,10 @@ describe("有追加減帳時存後金額預警的分母＝存後主約＋追加�
     const { plan, backendTotal, res } = check(ctx, draftOf(ctx, { orderDocType: "contract", amountUntaxed: "169000" }))
     expect(plan.contract).toMatchObject({ kind: "main", amount: 159000, created: true })
     expect(backendTotal).toBe(169000)
-    expect(res.unallocated).toBe(0)
+    expect(res.unallocated).toBe(159000)
   })
 
-  it("追減 3 萬讓總額變小（主約 10 萬 − 3 萬＝7 萬）：改第 1 期金額，尾差落在第 2 期", () => {
+  it("追減 3 萬讓總額變小（主約 10 萬 − 3 萬＝7 萬）：改第 1 期金額，差額 1,000 不補到第 2 期", () => {
     const ctx = ctxOf({
       billings: [
         fakeBilling({ id: "b1", installmentNo: 1, percentage: 30, calculatedAmount: 21000, effectiveAmount: 21000 }),
@@ -1560,7 +1562,8 @@ describe("有追加減帳時存後金額預警的分母＝存後主約＋追加�
     const { plan, res, backendTotal } = check(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "20000" } } }))
     expect(plan.contract).toBeNull()
     expect(backendTotal).toBe(70000)
-    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([["b2", 49000, 50000]])
+    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([])
+    expect(res.unallocated).toBe(1000)
     // 追減後未稅再改小：主約寫回＝輸入值 − 追加減（−3 萬）。
     const smaller = check(ctx, draftOf(ctx, { amountUntaxed: "60000" }))
     expect(smaller.plan.contract).toMatchObject({ kind: "main", amount: 90000 })
@@ -1643,11 +1646,12 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     expect(backendTotalOf([quotation, co, fakeContract({ id: "k1", amount: 80000 })])).toBe(90000)
   })
 
-  it("報價單＋追加減、只改第 1 期金額：分母 16.9 萬、尾差落在第 2 期", () => {
+  it("報價單＋追加減、只改第 1 期金額：分母 16.9 萬、第 2 期不變並回報多出 9,300", () => {
     const ctx = ctxOf({ billings: qcoBillings, contracts: [oldQuotation, quotation, co], money: qcoMoney })
     const { res, backendTotal } = check(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "60000" } } }))
     expect(backendTotal).toBe(169000)
-    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([["b2", 118300, 109000]])
+    expect(res.changes.map((c) => [c.key, c.from, c.to])).toEqual([])
+    expect(res.unallocated).toBe(-9300)
   })
 
   it("報價單＋追加減、改銷售金額 17.9 萬：寫回報價單 16.9 萬（不建主約），分母 17.9 萬", () => {
@@ -1675,7 +1679,8 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     })
     const { backendTotal, res } = check(ctx, draftOf(ctx, { stageEdits: { b1: { amount: "40000" } } }))
     expect(backendTotal).toBe(100000)
-    expect(res.changes.map((c) => [c.key, c.to])).toEqual([["b2", 60000]])
+    expect(res.changes.map((c) => [c.key, c.to])).toEqual([])
+    expect(res.unallocated).toBe(-10000)
   })
 
   it("只有報價單（2026-12-11）：分母＝報價單，改銷售金額 16 萬 → 寫回報價單、前端預測＝後端", () => {
@@ -1687,7 +1692,8 @@ describe("沒有主約、只有報價單＋追加減：分母＝最新報價單�
     const { backendTotal, plan, res } = check(ctx, draftOf(ctx, { amountUntaxed: "160000" }))
     expect(backendTotal).toBe(160000)
     expect(plan.contract).toEqual({ kind: "quotation-update", id: "q1", amount: 160000 })
-    expect(res.changes.map((c) => [c.key, c.to])).toEqual([["b1", 160000]])
+    expect(res.changes.map((c) => [c.key, c.to])).toEqual([])
+    expect(res.unallocated).toBe(112000)
   })
 
   it("有主約＋追加減改成報價單：報價單寫「銷售金額 − 追加減」，存後分母仍＝銷售金額", () => {

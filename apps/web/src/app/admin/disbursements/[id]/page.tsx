@@ -17,6 +17,7 @@ import {
   changeDisbursementApprover,
   deleteDisbursementAttachment,
   getDisbursement,
+  handlerSignText,
   humanizeDisbursementError,
   patchDisbursement,
   payDisbursement,
@@ -527,6 +528,7 @@ export default function DisbursementDetailPage() {
                   )}
                 </div>
                 )}
+                {handlerSignText(d) && <div><p className="text-xs text-gray-500">承辦簽收</p><p className="font-medium text-gray-800">{handlerSignText(d)}</p></div>}
                 <div><p className="text-xs text-gray-500">發票</p><p className="font-medium text-gray-800">{d.hasInvoice ? `已開立${d.invoiceNo ? "・" + d.invoiceNo : ""}` : "未開立"}</p></div>
               </div>
               {/* 2026-11-17：核准畫面帳號只露末 4 碼＋帳戶來源＋名冊近期變更警示（「複製匯款資訊」仍是完整帳號，財務專用）。 */}

@@ -48,7 +48,7 @@ describe("payroll-ui", () => {
     expect(html).not.toContain("約定每週工天數");
     expect(html).not.toContain(">日薪");
     expect(html).toContain("本薪（月）");
-    expect(html).toMatch(/aria-expanded="false"[^>]*>進階：勞健保投保薪資、勞退月提繳（都留空，系統自動計算）/);
+    expect(html).toMatch(/aria-expanded="false"[^>]*>進階：勞健保投保薪資與手填金額、勞退月提繳（都留空，系統自動計算）/);
     expect(html).toContain("僅存查，不影響扣繳");
     expect(html).not.toContain("停用扶養");
     // 儲存只有頁面底部那一顆

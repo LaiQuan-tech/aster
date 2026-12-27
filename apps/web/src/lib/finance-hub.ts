@@ -151,7 +151,7 @@ export function expenseWarnings(claim: Pick<ExpenseClaim, "id" | "employee_id" |
 export function reviewIssueCount(review: ExpenseReview | null | undefined): number {
   if (!review) return 0;
   const i = review.issues;
-  return i.missingReceipt.length + i.overCap.length + i.attendanceMismatch.length + (i.tripNotApproved?.length ?? 0);
+  return i.missingReceipt.length + i.overCap.length + i.attendanceMismatch.length + (i.tripNotApproved?.length ?? 0) + (i.companyPaidTicket?.length ?? 0);
 }
 
 export function buildQueue(src: QueueSources): QueueItem[] {

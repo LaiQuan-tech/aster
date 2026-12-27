@@ -24,6 +24,7 @@ export interface NhiDependentDraft {
   enrolledFrom?: string;
   /** 退保日 'YYYY-MM-DD'，留空＝仍在保。 */
   enrolledTo?: string;
+  note?: string;
 }
 
 export interface TaxDependentDraft {
@@ -50,6 +51,7 @@ export function buildNhiDependentBody(employeeId: string, draft: NhiDependentDra
       insured: draft.insured,
       enrolledFrom: draft.enrolledFrom || undefined,
       enrolledTo: draft.enrolledTo || undefined,
+      ...(draft.note?.trim() ? { note: draft.note.trim() } : {}),
     },
   };
 }

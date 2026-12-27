@@ -102,7 +102,7 @@ export type ChainSource = "list" | "manager" | "fallback" | "hr_admin" | "manage
 
 export type ChainResult =
   | { ok: true; steps: ChainStep[]; source: ChainSource }
-  | { ok: false; error: "no_approver_available" }
+  | { ok: false; error: "no_approver_available" | "no_accounting_reviewer" }
 
 function dedupe(ids: readonly string[]): string[] {
   return Array.from(new Set(ids.filter((id) => typeof id === "string" && id.length > 0)))
@@ -325,9 +325,26 @@ function pickDisbursementChainRaw(c: ChainCandidates): ChainResult {
   const managers = dedupe(c.managerEmpIds).filter((id) => id !== c.employeeId && !bossOnly.has(id))
   const steps: ChainStep[] = managers.map((id) => ({ candidateEmpIds: [id], kind: "manager" as const }))
 
-  const seen = new Set<string>(managers)
-  const accountants = dedupe(c.accountantEmpIds ?? []).filter((id) => id !== c.employeeId && !seen.has(id) && !bossOnly.has(id))
-  if (accountants.length > 0) steps.push({ candidateEmpIds: accountants, kind: "accountant" })
+  // 會計關（2026-12-27 I-13）：公司有會計就一定有這一關，不因為「唯一的會計是建單人／送簽人／主管」而略過。
+  //   1. 其他會計（不是自己的單、也不在主管關）→ 照舊；
+  //   2. 沒有 → 在職 HR 代會計覆核（同樣不能是自己的單、不在主管關）；
+  //   3. 連 HR 都沒有、但會計本人就在主管鏈上 → 他改簽會計關（同一人不能簽兩關，主管關讓出來）；
+  //   4. 都沒有（唯一的會計就是建單／送簽人）→ 不送簽，請改由承辦建單或指定代理的 HR。
+  // 公司沒有設會計（accountantEmpIds 空）→ 照舊沒有會計關。
+  const self = new Set([c.employeeId, ...(c.excludeEmpIds ?? [])])
+  const allAccountants = dedupe(c.accountantEmpIds ?? []).filter((id) => !bossOnly.has(id))
+  if (allAccountants.length > 0) {
+    const free = (ids: readonly string[]) => dedupe(ids).filter((id) => !self.has(id) && !managers.includes(id) && !bossOnly.has(id))
+    const reviewers = free(allAccountants)
+    const substitutes = reviewers.length > 0 ? reviewers : free(c.hrAdminEmpIds)
+    if (substitutes.length > 0) steps.push({ candidateEmpIds: substitutes, kind: "accountant" })
+    else {
+      const managerAccountant = managers.find((id) => allAccountants.includes(id) && !self.has(id))
+      if (!managerAccountant) return { ok: false, error: "no_accounting_reviewer" }
+      steps.splice(managers.indexOf(managerAccountant), 1)
+      steps.push({ candidateEmpIds: [managerAccountant], kind: "accountant" })
+    }
+  }
 
   // 一定以老闆關收尾（第二輪 M4）；HR 不再當退路關卡。
   steps.push(bossFinalStep(c, steps))

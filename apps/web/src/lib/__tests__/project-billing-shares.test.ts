@@ -214,14 +214,13 @@ describe("2026-11-11 驗收修正", () => {
     expect(shareSetOf(view(), "B1")?.billingId).toBe("b1")
   })
 
-  it("#3 比較基準＝後端算出的存後金額：改了別期金額、尾差落到這期 → 用含尾差的金額比（不誤擋）", () => {
-    // 合約 200,000；b1 改成 20,000（10%）、b2 不動仍 50% → 尾差 80,000 落在 b2 → b2 存後 180,000。
+  it("#3 比較基準＝後端算出的存後金額：改了別期金額，這期金額不變（差額不塞進來）→ 超過這期金額就擋", () => {
+    // 合約 200,000；b1 改成 20,000（10%）、b2 不動仍 50% → 差額 80,000 不補，b2 存後仍 100,000。
     const ctx = ctxOf()
     const draft = draftOf(ctx, { stageEdits: { b1: { amount: "20000" } }, shareEdits: { b2: { lines: [{ employeeId: EMP_B, amount: "150000" }] } } })
     const plan = applicationSheetPlan(ctx, draft)
-    expect(plan.shares.limits).toMatchObject({ b1: 20000, b2: 180000 })
-    expect(plan.errors.filter((e) => e.field === "stage:b2:shares")).toEqual([])
-    expect(plan.shares.items.map((i) => i.billingId)).toEqual(["b2"])
+    expect(plan.shares.limits).toMatchObject({ b1: 20000, b2: 100000 })
+    expect(plan.errors.find((e) => e.field === "stage:b2:shares")?.message).toContain("100,000")
   })
 
   it("#2b 分潤沒改、但該期金額變小（含被尾差影響）→ 有權限者也被擋存並紅底", () => {

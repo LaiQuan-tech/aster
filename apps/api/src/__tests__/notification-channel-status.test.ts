@@ -7,8 +7,8 @@ const punch = (features: unknown) => resolvePunchReminders(features)
 const base = { lineDedicatedConfigured: false, lineFilesAccountAvailable: false, punchReminders: punch(null) }
 
 describe("notificationChannelStatus", () => {
-  it("什麼都沒設：簽核只發站內、未打卡提醒未開，兩條白話提醒", () => {
-    const s = notificationChannelStatus({ env: {}, ...base })
+  it("金鑰都沒設、提醒關閉：簽核只發站內、未打卡提醒未開，兩條白話提醒", () => {
+    const s = notificationChannelStatus({ env: {}, ...base, punchReminders: punch({ punchReminders: { enabled: false } }) })
     expect(s.inApp.enabled).toBe(true)
     expect(s.defaultChannels).toEqual([])
     expect(s.approval.email.ready).toBe(false)
@@ -17,6 +17,12 @@ describe("notificationChannelStatus", () => {
     expect(s.warnings).toHaveLength(2)
     expect(s.warnings[0]).toContain("只發站內通知")
     expect(s.warnings[1]).toContain("未打卡提醒尚未開啟")
+  })
+
+  it("沒設定過提醒：預設開啟並勾 LINE；沒有 LINE 帳號 → lineReady false＋說明推不出去（I-15）", () => {
+    const s = notificationChannelStatus({ env: {}, ...base })
+    expect(s.punchReminders).toMatchObject({ enabled: true, channels: ["line"], lineAccount: "none", lineReady: false })
+    expect(s.warnings.join()).toContain("LINE 推不出去")
   })
 
   it("Email＋LINE 都設齊且有勾：簽核外送就緒、沒有提醒；結果不含金鑰值", () => {

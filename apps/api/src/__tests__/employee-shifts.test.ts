@@ -46,11 +46,11 @@ describe("resolveDayShift — 四個讀取點共用的優先序", () => {
 })
 
 describe("employee features", () => {
-  it("normalizeEmployeeFeatures：只認 wfhPunch === true", () => {
+  it("normalizeEmployeeFeatures：在家打卡預設開，只有明確存 false 才關", () => {
     expect(normalizeEmployeeFeatures({ wfhPunch: true })).toEqual({ wfhPunch: true, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
-    expect(normalizeEmployeeFeatures({ wfhPunch: "true", noNightPremium: true })).toEqual({ wfhPunch: false, noNightPremium: true, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
-    expect(normalizeEmployeeFeatures(null)).toEqual({ wfhPunch: false, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
-    expect(normalizeEmployeeFeatures([true])).toEqual({ wfhPunch: false, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
+    expect(normalizeEmployeeFeatures({ wfhPunch: false, noNightPremium: true })).toEqual({ wfhPunch: false, noNightPremium: true, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
+    expect(normalizeEmployeeFeatures(null)).toEqual({ wfhPunch: true, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
+    expect(normalizeEmployeeFeatures([true])).toEqual({ wfhPunch: true, noNightPremium: false, regularLeaveWeekday: null, restDayWeekday: null, seeGroupFinancials: false })
   })
 
   it("checkWfhPunch：沒帶／false 放行；true 要開通", () => {

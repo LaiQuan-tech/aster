@@ -567,12 +567,27 @@ export function requestAmountsOf(row: {
   return { estimatedCost: moneyOf(row.estimated_cost), advance: advance !== null && advance > 0 ? advance : null };
 }
 
+/** API 補在出差／零用金列上的預支標示與代刷車票註記（都可能缺席）。 */
+export interface AdvanceNoteRow {
+  /** 預支金額低於建議門檻時＝門檻金額。 */
+  advance_below_threshold?: number | null;
+  company_paid_ticket?: string | null;
+}
+
+/** 「預支低於建議門檻 5,000，請看事由」；沒有低於 → null。 */
+export function advanceBelowThresholdText(row: AdvanceNoteRow): string | null {
+  return row.advance_below_threshold ? `預支低於建議門檻 ${fmtMoney(row.advance_below_threshold)}，請看事由` : null;
+}
+
 /** 金額文字行：「預估花費 NT$ 1,200」「預支 NT$ 500」（有才有，順序固定先預估後預支）；沒有金額 → []。 */
-export function requestAmountLines(row: Parameters<typeof requestAmountsOf>[0]): string[] {
+export function requestAmountLines(row: Parameters<typeof requestAmountsOf>[0] & AdvanceNoteRow): string[] {
   const { estimatedCost, advance } = requestAmountsOf(row);
   const lines: string[] = [];
   if (estimatedCost !== null) lines.push(`預估花費 ${fmtMoney(estimatedCost)}`);
   if (advance !== null) lines.push(`預支 ${fmtMoney(advance)}`);
+  const below = advanceBelowThresholdText(row);
+  if (below) lines.push(below);
+  if (row.company_paid_ticket) lines.push(`公司已代刷車票：${row.company_paid_ticket}`);
   return lines;
 }
 
