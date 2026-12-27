@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ApiError } from "@/lib/api-client";
 import { BottomSheet, Button, ErrorText, inputCls } from "@/components/admin-ui";
 import {
   deleteOptionItem,
   getOptionList,
   humanizeOptionListError,
-  invalidateOptionList,
   putOptionList,
+  refreshOptionList,
   useOptionList,
   type OptionListDetail,
 } from "@/lib/option-lists-api";
@@ -18,6 +19,7 @@ import {
   newOptionRow,
   removeOptionRow,
   restoreOptionRow,
+  reuseRemovedOptions,
   rowsFromDetail,
   validateOptionRows,
   type OptionRow,
@@ -33,7 +35,7 @@ import {
 export function ManageOptionsButton({ listKey, label = "管理選項", className = "" }: { listKey: string; label?: string; className?: string }) {
   const { canManage } = useOptionList(listKey);
   const [open, setOpen] = useState(false);
-  if (!canManage) return null;
+  if (!canManage && !open) return null;
   return (
     <>
       <button
@@ -52,13 +54,15 @@ export function ManageOptionsButton({ listKey, label = "管理選項", className
 export function ManageOptionsSheet({ listKey, title, onClose }: { listKey: string; title: string; onClose: () => void }) {
   const [info, setInfo] = useState<OptionListDetail | null>(null);
   const [rows, setRows] = useState<OptionRow[]>([]);
-  /** 按了移除、還沒存檔的代碼（都是沒被用過的）。 */
-  const [removed, setRemoved] = useState<string[]>([]);
+  /** 按了移除、還沒存檔的選項（都是沒被用過的）。 */
+  const [removed, setRemoved] = useState<OptionRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const seq = useRef(0);
+  /** 載入時的名稱：先改名再移除的，判斷同名要看資料庫裡的那個。 */
+  const savedLabel = useRef(new Map<string, string>());
   const focusKey = useRef<string | null>(null);
 
   useEffect(() => {
@@ -67,6 +71,7 @@ export function ManageOptionsSheet({ listKey, title, onClose }: { listKey: strin
       .then((detail) => {
         if (!active) return;
         setInfo(detail);
+        savedLabel.current = new Map(detail.items.map((i) => [i.code, i.label]));
         setRows(rowsFromDetail(detail));
       })
       .catch((err) => {
@@ -94,7 +99,7 @@ export function ManageOptionsSheet({ listKey, title, onClose }: { listKey: strin
     change([...visible, newOptionRow(key), ...inactive]);
   }
   function remove(row: OptionRow) {
-    if (row.code && row.usage === 0) setRemoved((codes) => [...codes, row.code!]);
+    if (row.code && row.usage === 0) setRemoved((list) => [...list, { ...row, label: savedLabel.current.get(row.code!) ?? row.label }]);
     change(removeOptionRow(rows, row.key));
   }
   function close() {
@@ -104,27 +109,50 @@ export function ManageOptionsSheet({ listKey, title, onClose }: { listKey: strin
   }
 
   async function save() {
-    const problem = validateOptionRows(rows, labelMax, info?.maxItems);
+    if (rows.every((r) => !r.label.trim())) {
+      setError("至少要留一個選項。");
+      return;
+    }
+    const problem = validateOptionRows([...visible, ...inactive], labelMax, info?.maxItems);
     if (problem) {
       setError(problem);
       return;
     }
     setSaving(true);
     setError(null);
-    let left = removed;
-    try {
-      // 先刪再存：刪掉「甲」又新增同名「甲」才不會撞名。
-      for (const code of removed) {
-        await deleteOptionItem(listKey, code);
-        left = left.filter((c) => c !== code);
+    const plan = reuseRemovedOptions([...visible, ...inactive], removed);
+    let nextRows = plan.rows;
+    let left = plan.removed;
+    let wrote = false;
+    const deleteRemoved = async () => {
+      for (const row of plan.removed) {
+        await deleteOptionItem(listKey, row.code!).catch((err: ApiError) => {
+          if (err.code !== "not_found") throw err; // 已經不在了＝目的達成
+        });
+        wrote = true;
+        left = left.filter((r) => r !== row);
       }
-      const items = buildPutItems([...visible, ...inactive]);
-      if (items.length > 0) await putOptionList(listKey, items);
-      invalidateOptionList(listKey);
+    };
+    const put = async () => {
+      const detail = await putOptionList(listKey, buildPutItems(plan.rows));
+      wrote = true;
+      nextRows = rowsFromDetail(detail).filter((r) => !left.some((x) => x.code === r.code));
+    };
+    try {
+      // 先刪再存，改名成剛移除的名稱才不會撞名；但清單一旦刪到空，後端會把預設選項種回來，所以全部換新時先存再刪。
+      if (plan.rows.some((r) => r.code)) {
+        await deleteRemoved();
+        await put();
+      } else {
+        await put();
+        await deleteRemoved();
+      }
+      refreshOptionList(listKey);
       onClose();
     } catch (err) {
+      setRows(nextRows);
       setRemoved(left);
-      if (left.length !== removed.length) invalidateOptionList(listKey);
+      if (wrote) refreshOptionList(listKey);
       setError(humanizeOptionListError(err, "儲存失敗"));
       setSaving(false);
     }

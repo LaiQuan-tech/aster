@@ -85,7 +85,7 @@ describe("validateOptionRows — 存檔前檢查", () => {
   it("名稱重複（含停用的列、前後空白、大小寫、全半形）不能存，訊息帶出重複的名稱", () => {
     expect(validateOptionRows([saved("a", "室內設計"), saved("b", " 室內設計 ")])).toContain("「室內設計」");
     expect(validateOptionRows([saved("a", "Abc"), saved("b", "ａＢＣ")])).toContain("名稱重複");
-    expect(validateOptionRows([saved("a", "室內設計", { isActive: false }), { ...newOptionRow("new-1"), label: "室內設計" }])).toContain("名稱重複");
+    expect(validateOptionRows([saved("a", "室內設計", { isActive: false }), { ...newOptionRow("new-1"), label: "室內設計" }])).toContain("請按「恢復」");
   });
 
   it("normalizeOptionLabel 與後端同一套：trim、全形轉半形、轉小寫", () => {

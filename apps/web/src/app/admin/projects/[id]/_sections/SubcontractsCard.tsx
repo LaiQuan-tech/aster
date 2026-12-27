@@ -247,7 +247,10 @@ export function SubcontractsCard({
   return (
     <Card>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-gray-700">副委託與協力技師</h2>
+        <div className="flex items-baseline gap-3">
+          <h2 className="text-sm font-semibold text-gray-700">副委託與協力技師</h2>
+          <ManageOptionsButton listKey={SUBCONTRACT_DISCIPLINE_LIST_KEY} label="管理專業科目" />
+        </div>
         <span className="text-xs text-gray-400">{projectLocked ? "已鎖定：不能新增、移除下包或改發包金額。" : "新增、單位、聯絡、項目、金額、請款依據請在上方申請單「發包單位」修改。"}</span>
       </div>
       {subDraft.length === 0 ? (
@@ -259,10 +262,7 @@ export function SubcontractsCard({
               <tr className="border-b text-left text-gray-500">
                 <th className="py-2 pr-2 min-w-[150px]">單位</th>
                 <th className="py-2 pr-2 text-right">金額</th>
-                <th className="py-2 pr-2 min-w-[110px]">
-                  專業科目
-                  <ManageOptionsButton listKey={SUBCONTRACT_DISCIPLINE_LIST_KEY} label="管理科目" className="ml-1.5" />
-                </th>
+                <th className="py-2 pr-2 min-w-[110px]">專業科目</th>
                 <th className="py-2 pr-2 min-w-[120px]">類型</th>
                 <th className="py-2 pr-2 min-w-[130px]" title={WITHHOLDING_TIP}>
                   代扣率%／發票號碼 <span className="cursor-help text-gray-400" aria-label={WITHHOLDING_TIP}>ⓘ</span>

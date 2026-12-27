@@ -923,6 +923,7 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
       receivables: "disbursements",
       sheets: "statements",
       advances: "expenses",
+      optionLists: "aiAccess",
     });
     // 設定頁再勾／取消時舊 key 換成新 key，不會被當成不認得的 key 丟掉
     expect(nextRoleTabs("finance", ["projects", "receivables"], "directory", true)).toEqual(["projects", "disbursements", "directory"]);

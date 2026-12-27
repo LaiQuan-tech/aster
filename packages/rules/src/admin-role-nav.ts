@@ -52,6 +52,8 @@ export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
   receivables: "disbursements",
   sheets: "statements",
   advances: "expenses",
+  // 2026-12-27 選項清單改在各表單就地維護；設定區只剩每個人都有的「AI 連接」。
+  optionLists: "aiAccess",
 };
 
 /** 沒設定時的會計範圍（業主決策 3；各分頁的理由見 web lib/admin-nav.ts ACCOUNTANT_DEFAULT_NAV）。 */
@@ -61,7 +63,7 @@ export const ACCOUNTANT_DEFAULT_SCOPE: AccountantNavScope = {
     finance: ["overview", "projects", "disbursements", "directory"],
     attendanceApprovals: ["statements"],
     peoplePayroll: ["employees", "expenses"],
-    settings: ["optionLists"],
+    settings: ["aiAccess"],
   },
 };
 

@@ -149,7 +149,7 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
   it("正式站目前的設定換算後的結果固定", () => {
     expect(navOf(PRODUCTION)).toEqual({
       sections: ["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"],
-      tabs: { finance: ["projects", "disbursements", "directory"], attendanceApprovals: ["statements"], peoplePayroll: ["expenses", "employees"], settings: ["optionLists"] },
+      tabs: { finance: ["projects", "disbursements", "directory"], attendanceApprovals: ["statements"], peoplePayroll: ["expenses", "employees"], settings: ["aiAccess"] },
     });
   });
 
