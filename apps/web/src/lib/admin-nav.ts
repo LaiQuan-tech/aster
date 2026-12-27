@@ -359,18 +359,10 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         {
           // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
           key: "lawTracking",
-          label: "法規追蹤",
+          label: "法規狀態",
           href: "/admin/law-tracking",
-          title: "法規追蹤",
-          desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
-          hrOnly: true,
-        },
-        {
-          // 2026-12-24 法規更新監測（API requireHrAdmin → hrOnly）。唯讀提醒，不改費率或計薪。2026-12-27 從設定移到人資「法規」底下，網址不變。
-          key: "lawWatch",
-          label: "法規更新",
-          href: "/admin/settings/law-watch",
-          desc: "系統定期查官方法規網站，有變動會通知；只作提醒，不會自動改費率、假別或計薪",
+          title: "法規狀態",
+          desc: "一眼確認系統符合法規、每月自動追蹤最新法規；有待確認事項才需要處理",
           hrOnly: true,
         },
       ],
@@ -902,6 +894,7 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   { source: "/admin/company-space", destination: "/admin" },
   // 2026-12-27 業主：「選項清單」頁移除，改在各表單欄位旁就地維護（components/ManageOptions.tsx）。
   { source: "/admin/option-lists", destination: "/admin/clients" },
+  { source: "/admin/settings/law-watch", destination: "/admin/law-tracking?view=updates" },
 ];
 
 /* ------------------------------------------------------------- 路由表 --- */
