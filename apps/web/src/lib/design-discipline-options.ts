@@ -1,7 +1,7 @@
 /**
  * 專案申請單「設計內容（科別／服務項目）」科別欄的下拉建議（2026-11-12）。
  *
- * 選項存在後端「選項清單」的 `design_discipline`（每個租戶可自訂；設定 → 選項清單 → 設計內容科別選項）。
+ * 選項存在後端「選項清單」的 `design_discipline`（每個租戶可自訂；表單上的「管理科別」維護）。
  * 專案上存的是科別**文字**（不是 code），所以清單怎麼改都不影響既有專案。純函式，有 vitest。
  */
 import { normalizeOptionLabel } from "./option-lists-edit";

@@ -25,6 +25,7 @@ import {
   type Client, type InvoiceType, type PaymentMethod, type ClientCategory,
 } from "@/lib/projects-ext-api";
 import { clientsWithTaxId, existingValues } from "@/lib/roster-suggestions";
+import { ManageOptionsButton } from "@/components/ManageOptions";
 import { optionChoices, optionLabel, useOptionList } from "@/lib/option-lists-api";
 import { humanizeAffiliateError } from "@/lib/affiliate";
 import {
@@ -250,7 +251,10 @@ export default function ClientDetailPage() {
 
       <RosterSection title="其他" hint="Excel 沒有的欄位。" disabled={saving}>
         <div>
-          <label className={labelCls} htmlFor="client-category">分類</label>
+          <div className="flex items-baseline justify-between gap-2">
+            <label className={labelCls} htmlFor="client-category">分類</label>
+            <ManageOptionsButton listKey="client_category" label="管理分類" />
+          </div>
           <select
             id="client-category"
             className={inputCls}

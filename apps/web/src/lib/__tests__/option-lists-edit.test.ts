@@ -5,6 +5,8 @@ import {
   moveRow,
   newOptionRow,
   normalizeOptionLabel,
+  removeOptionRow,
+  restoreOptionRow,
   rowsFromDetail,
   validateOptionRows,
   type OptionRow,
@@ -67,11 +69,11 @@ describe("validateOptionRows — 存檔前檢查", () => {
     expect(validateOptionRows([])).toBeNull();
   });
 
-  it("已存的項目名稱被清空（含只有空白）：不能存，提示改用停用或刪除", () => {
+  it("已存的項目名稱被清空（含只有空白）：不能存，提示按移除", () => {
     for (const label of ["", "   "]) {
       const message = validateOptionRows([saved("a", label)]);
       expect(message, JSON.stringify(label)).toContain("不能空白");
-      expect(message).toContain("停用");
+      expect(message).toContain("移除");
     }
   });
 
@@ -130,5 +132,20 @@ describe("buildPutItems — 列 → PUT 的 items", () => {
   it("全部都是空白列：回空陣列（頁面據此提示、不送出）", () => {
     expect(buildPutItems([newOptionRow("new-1")])).toEqual([]);
     expect(buildPutItems([])).toEqual([]);
+  });
+});
+
+describe("removeOptionRow／restoreOptionRow — 「移除」只有一顆", () => {
+  const rows = [saved("a", "甲", { usage: 2 }), saved("b", "乙"), saved("c", "丙", { isActive: false, usage: 1 })];
+
+  it("用過的改成停用（保留名稱），沒用過的整列拿掉", () => {
+    expect(removeOptionRow(rows, "a")[0]).toMatchObject({ code: "a", label: "甲", isActive: false });
+    expect(removeOptionRow(rows, "b").map((r) => r.key)).toEqual(["a", "c"]);
+    expect(removeOptionRow([...rows, newOptionRow("new-1")], "new-1")).toEqual(rows);
+  });
+
+  it("恢復：重新啟用，排在使用中的最後", () => {
+    const next = restoreOptionRow([...rows, saved("d", "丁", { isActive: false })], "c");
+    expect(next.map((r) => [r.key, r.isActive])).toEqual([["a", true], ["b", true], ["c", true], ["d", false]]);
   });
 });

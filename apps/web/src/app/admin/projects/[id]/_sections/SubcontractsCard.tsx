@@ -16,6 +16,7 @@ import {
   type SubcontractKind,
   type Company,
 } from "@/lib/projects-ext-api";
+import { ManageOptionsButton } from "@/components/ManageOptions";
 import { useOptionList } from "@/lib/option-lists-api";
 import { SUBCONTRACT_DISCIPLINE_LIST_KEY, subcontractDisciplineOptions } from "@/lib/subcontract-discipline-options";
 import { acceptSubcontractPayment } from "@/lib/disbursements-api";
@@ -258,7 +259,10 @@ export function SubcontractsCard({
               <tr className="border-b text-left text-gray-500">
                 <th className="py-2 pr-2 min-w-[150px]">單位</th>
                 <th className="py-2 pr-2 text-right">金額</th>
-                <th className="py-2 pr-2 min-w-[110px]">專業科目</th>
+                <th className="py-2 pr-2 min-w-[110px]">
+                  專業科目
+                  <ManageOptionsButton listKey={SUBCONTRACT_DISCIPLINE_LIST_KEY} label="管理科目" className="ml-1.5" />
+                </th>
                 <th className="py-2 pr-2 min-w-[120px]">類型</th>
                 <th className="py-2 pr-2 min-w-[130px]" title={WITHHOLDING_TIP}>
                   代扣率%／發票號碼 <span className="cursor-help text-gray-400" aria-label={WITHHOLDING_TIP}>ⓘ</span>

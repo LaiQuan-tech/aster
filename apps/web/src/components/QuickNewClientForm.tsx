@@ -4,6 +4,7 @@ import { useState } from "react";
 import { PrimaryButton, inputCls } from "@/components/admin-ui";
 import { matchClientByText } from "@/components/ClientCombo";
 import { clientsWithTaxId } from "@/lib/roster-suggestions";
+import { ManageOptionsButton } from "@/components/ManageOptions";
 import { optionChoices, useOptionList } from "@/lib/option-lists-api";
 import type { Client, ClientCategory, ClientInput } from "@/lib/projects-ext-api";
 
@@ -101,6 +102,7 @@ export function QuickNewClientForm({
         <input aria-label="新客戶電話" className={inputCls} value={fields.phone} onChange={(e) => set("phone", e.target.value)} placeholder="電話" />
         <PrimaryButton type="button" onClick={() => void submit()} disabled={busy || !body}>{busy ? "建立中…" : "建立並選用"}</PrimaryButton>
       </div>
+      <ManageOptionsButton listKey="client_category" label="管理分類" className="mt-1.5" />
       {sameTaxId.length > 0 && (
         <p className="mt-1 text-xs text-amber-700">
           名冊已有相同統編的客戶，點名稱直接選用：

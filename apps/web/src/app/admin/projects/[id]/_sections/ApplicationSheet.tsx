@@ -4,6 +4,8 @@ import { BOUND_SUBCONTRACT_LOCKED_NOTE, useCanManageBoundSubcontracts } from "@/
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Button, PrimaryButton } from "@/components/admin-ui";
 import { ClientCombo } from "@/components/ClientCombo";
+import { ManageOptionsButton } from "@/components/ManageOptions";
+import { DESIGN_DISCIPLINE_LIST_KEY } from "@/lib/design-discipline-options";
 import { QuickNewClientForm } from "@/components/QuickNewClientForm";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -752,6 +754,7 @@ export function ApplicationSheet({
             <button type="button" className="text-xs font-medium" style={{ color: "var(--brand)" }} onClick={() => set("designScope", [...draft.designScope, { discipline: "", item: "", amount: null }])}>
               ＋ 新增一列
             </button>
+            <ManageOptionsButton listKey={DESIGN_DISCIPLINE_LIST_KEY} label="管理科別" className="ml-3" />
             <DesignDisciplineDatalist id="sheet-discipline-suggestions" />
             {scopeHint && <p className="text-xs text-amber-700 print:hidden" data-testid="scope-amount-hint">{scopeHint}</p>}
           </div>

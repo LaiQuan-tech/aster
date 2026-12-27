@@ -37,6 +37,7 @@ const ADMIN_REDIRECTS = [
   { source: "/admin/overtime-settlements", destination: "/admin/expenses?section=overtime" },
   { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
   { source: "/admin/company-space", destination: "/admin" },
+  { source: "/admin/option-lists", destination: "/admin/clients" },
 ];
 
 const nextConfig: NextConfig = {

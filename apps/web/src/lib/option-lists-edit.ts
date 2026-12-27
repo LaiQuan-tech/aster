@@ -1,5 +1,5 @@
 /**
- * 「設定 → 選項清單」頁的編輯規則（純函式，無 React；有 vitest）。
+ * 「管理選項」小視窗（components/ManageOptions.tsx）的編輯規則（純函式，無 React；有 vitest）。
  *
  * 頁面把一份清單攤成可編輯的列（`OptionRow`），使用者改名、上下移、勾停用、新增列之後按「儲存」，
  * 整批送 `PUT /option-lists/:key`：列的順序＝排序（sortOrder 依位置 10、20、30…），已存的列帶 code、
@@ -38,6 +38,19 @@ export function newOptionRow(key: string): OptionRow {
   return { key, label: "", isActive: true, usage: 0 };
 }
 
+/** 「移除」：用過的改成不再出現在下拉（舊資料照常顯示），沒用過的（含還沒存檔的新列）整列拿掉。 */
+export function removeOptionRow(rows: readonly OptionRow[], key: string): OptionRow[] {
+  return rows.flatMap((row) => (row.key !== key ? [row] : row.code && row.usage > 0 ? [{ ...row, isActive: false }] : []));
+}
+
+/** 「恢復」：重新出現在下拉，排在使用中的最後。 */
+export function restoreOptionRow(rows: readonly OptionRow[], key: string): OptionRow[] {
+  const target = rows.find((row) => row.key === key);
+  if (!target) return [...rows];
+  const rest = rows.filter((row) => row.key !== key);
+  return [...rest.filter((r) => r.isActive), { ...target, isActive: true }, ...rest.filter((r) => !r.isActive)];
+}
+
 /** 把第 `index` 列往上（-1）或往下（+1）挪一格；已在邊界就原樣回（回新陣列，不改原陣列）。 */
 export function moveRow<T>(rows: readonly T[], index: number, delta: -1 | 1): T[] {
   const target = index + delta;
@@ -62,7 +75,7 @@ export function validateOptionRows(rows: readonly OptionRow[], labelMax: number 
   for (const row of rows) {
     const label = row.label.trim();
     if (!label) {
-      if (row.code) return "已存的選項名稱不能空白；要拿掉請勾「停用」，或按「刪除」（沒用過才能刪）。";
+      if (row.code) return "已存的選項名稱不能空白；要拿掉請按「移除」。";
       continue;
     }
     if (label.length > labelMax) return `名稱「${label.slice(0, 10)}…」超過 ${labelMax} 字。`;

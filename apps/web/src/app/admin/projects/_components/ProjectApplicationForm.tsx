@@ -5,6 +5,8 @@ import { formatMoney3 as money } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { AddDisciplineOptionButton, DesignDisciplineDatalist } from "@/components/DesignDisciplineInput";
 import { ClientCombo } from "@/components/ClientCombo";
+import { ManageOptionsButton } from "@/components/ManageOptions";
+import { DESIGN_DISCIPLINE_LIST_KEY } from "@/lib/design-discipline-options";
 import { QuickNewClientForm } from "@/components/QuickNewClientForm";
 import { VendorCombo } from "@/components/VendorCombo";
 import { Button, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -234,7 +236,10 @@ export function ProjectApplicationForm({
         </div>
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
-            <label className={labelCls}>設計內容（科別／服務項目）</label>
+            <span className="flex items-baseline gap-2">
+              <label className={labelCls}>設計內容（科別／服務項目）</label>
+              <ManageOptionsButton listKey={DESIGN_DISCIPLINE_LIST_KEY} label="管理科別" />
+            </span>
             <Button type="button" variant="secondary" size="sm" onClick={() => patch("designScope", [...draft.designScope, { discipline: "", item: "", amount: "" }])}>＋ 新增一列</Button>
           </div>
           <div className="space-y-2">

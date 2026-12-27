@@ -174,26 +174,9 @@ describe("resolveAdminPath：最長前綴", () => {
     expect(resolveAdminPath("/admin/settings/advanced")).toMatchObject({ section: "settings", tab: "advanced", narrow: true });
   });
 
-  it("選項清單頁（2026-10-10）：/admin/option-lists 在設定區、narrow，標題「選項清單」、說明寫明用途；分區入口不變", () => {
-    const resolved = resolveAdminPath("/admin/option-lists");
-    expect(resolved).toMatchObject({ section: "settings", tab: "optionLists", title: "選項清單", narrow: true, isDetail: false });
-    expect(resolved.desc).toContain("客戶分類");
-    expect(resolved.desc).toContain("停用");
-    expect(ADMIN_TABS.settings.map((t) => t.key)).toEqual([
-      "leaveTypes",
-      "shifts",
-      "calendar",
-      "rules",
-      "lawWatch",
-      "essTabs",
-      
-      "optionLists",
-      "aiAccess",
-      "vehicles",
-      "advanced",
-    ]);
+  it("選項清單頁移除（2026-12-27）：設定區分頁與入口", () => {
+    expect(ADMIN_TABS.settings.map((t) => t.key)).toEqual(["leaveTypes", "shifts", "calendar", "rules", "lawWatch", "essTabs", "aiAccess", "vehicles", "advanced"]);
     expect(ADMIN_SECTIONS.find((s) => s.key === "settings")?.href).toBe("/admin/leave-types");
-    expect(tabsForSection("settings", null).map((t) => t.key)).toContain("optionLists");
   });
 
   it("出勤與簽核的分頁順序（2026-12-27 合併）；結算作業開啟後排在月底核銷後面", () => {
@@ -532,12 +515,11 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(subTabsFor("home", undefined)).toEqual([]);
   });
 
-  it("narrow 只有 shifts／essTabs／optionLists／aiAccess／公務車設定／advanced 六頁", () => {
+  it("narrow 只有 shifts／essTabs／aiAccess／公務車設定／advanced 五頁", () => {
     const narrowRoutes = ADMIN_ROUTES.filter((r) => r.narrow).map((r) => r.prefix);
     expect(narrowRoutes).toEqual([
       "/admin/shifts",
       "/admin/module-settings/ess-tabs",
-      "/admin/option-lists",
       "/admin/settings/ai-access",
       "/admin/vehicles/settings",
       "/admin/settings/advanced",
@@ -550,7 +532,7 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
 describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／tabsForSection({ roleNav })", () => {
   const NAV = ACCOUNTANT_DEFAULT_NAV;
 
-  it("會計預設範圍不含 bonus／月結發薪；人事與薪資只有「員工」「費用與給付」；分區只有 首頁、專案與財務、出勤與簽核、人事與薪資、設定（只有選項清單）", () => {
+  it("會計預設範圍不含 bonus／月結發薪；人事與薪資只有「員工」「費用與給付」；分區只有 首頁、專案與財務、出勤與簽核、人事與薪資、設定（只有 AI 連接）", () => {
     expect(NAV.sections).toEqual(["home", "finance", "attendanceApprovals", "peoplePayroll", "settings"]);
     const finance = tabsForSection("finance", null, { roleNav: NAV }).map((t) => t.key);
     expect(finance).not.toContain("bonus");
@@ -561,9 +543,9 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
     // 出勤統計表：會計可看（金額在 API 端遮成「—」）。
     expect(tabsForSection("attendanceApprovals", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["statements"]);
     expect(tabsForSection("peoplePayroll", { recruitment: true }, { roleNav: NAV }).map((t) => t.key)).toEqual(["employees", "expenses"]);
-    // 設定區只開選項清單（客戶分類的管理權限比照客戶名冊的寫入）＋個人頁「AI 連接」（personal：管自己的金鑰，任何角色都有）；
+    // 設定區只有個人頁「AI 連接」（personal：管自己的金鑰，任何角色都有）；
     // 假別、班別、規則參數、進階功能等仍是 HR 專屬
-    expect(tabsForSection("settings", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["optionLists", "aiAccess"]);
+    expect(tabsForSection("settings", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["aiAccess"]);
     // 沒列在 tabs 的分區＝該區全部（module 開關照舊）
     expect(tabsForSection("system", null, { roleNav: NAV }).map((t) => t.key)).toEqual(["reports", "audit", "backups", "notifications"]);
     // includeTab 仍強制保留（直開未開放網址時分頁列標「未開放」）
@@ -585,7 +567,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
       "/admin/finance",
       "/admin/attendance-statements",
       "/admin/employees",
-      "/admin/option-lists",
+      "/admin/settings/ai-access",
     ]);
     // 分區被列了但一個分頁都不剩 → 不列
     expect(sectionsForRole({ sections: ["home", "system"], tabs: { system: ["nope"] } }).map((s) => s.key)).toEqual(["home"]);
@@ -655,7 +637,7 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
       "/admin/departments",
       "/admin/announcements",
       "/admin/leave-types",
-      // 設定區只開選項清單，其餘（班別、行事曆、規則參數、員工端功能開放、進階功能）仍是 HR 專屬
+      // 設定區只有 AI 連接，其餘（班別、行事曆、規則參數、員工端功能開放、進階功能）仍是 HR 專屬
       "/admin/shifts",
       "/admin/calendar",
       "/admin/module-settings",
@@ -685,8 +667,6 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
       "/admin/clients",
       "/admin/vendors",
       "/admin/companies",
-      // 客戶分類的管理權限比照客戶名冊的寫入：客戶名冊的「管理分類」連結會連到這裡
-      "/admin/option-lists",
       "/admin/attendance-statements",
       "/admin/expenses",
       // 2026-11-09 預支併入「費用與給付」：舊網址轉到 ?section=advances
@@ -727,10 +707,7 @@ describe("isAdminPathAllowed：直開網址的角色守門（2026-09-23 驗收�
     expect(isAdminPathAllowed({ pathname: "/admin/ai", roleNav: nav })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/ai", roleNav: nav, modules: { ai: true } })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/employees", roleNav: nav })).toBe(false);
-    // 租戶自訂範圍沒列 settings 的會計：選項清單也不開（直開網址只看到「未開放」，API 仍是 requireFinance 層）
-    expect(isAdminPathAllowed({ pathname: "/admin/option-lists", roleNav: nav })).toBe(false);
     const withSettings = roleNavOf("accountant", { roles: { accountant: { sections: ["settings"], tabs: { settings: ["optionLists"] } } } });
-    expect(isAdminPathAllowed({ pathname: "/admin/option-lists", roleNav: withSettings })).toBe(true);
     expect(isAdminPathAllowed({ pathname: "/admin/shifts", roleNav: withSettings })).toBe(false);
   });
 
@@ -834,7 +811,7 @@ describe("ADMIN_ROUTES", () => {
 });
 
 describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
-  it("十九條轉址：company-space → admin、payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
+  it("二十條轉址：company-space → admin、payslips → payroll、payroll-tax／festival-bonuses／overtime-settlements／advances → expenses?section=…、late-reports → punch-records?view=late、attendance-sheets（含 :id → ?sheet=:id）→ attendance-statements、form-records → approvals?status=all、org-chart → departments、onboarding／birthday-gifts → employees、projects/overview／annual／alerts、stamp-duty → projects、bonus-runs → bonus-sheet、projects/receivables → disbursements?view=receivables", () => {
     expect(ADMIN_REDIRECTS).toEqual([
       { source: "/admin/form-records", destination: "/admin/approvals?status=all" },
       { source: "/admin/org-chart", destination: "/admin/departments" },
@@ -855,6 +832,7 @@ describe("ADMIN_REDIRECTS 與 next.config.ts", () => {
       { source: "/admin/overtime-settlements", destination: "/admin/expenses?section=overtime" },
       { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
       { source: "/admin/company-space", destination: "/admin" },
+      { source: "/admin/option-lists", destination: "/admin/clients" },
     ]);
     // 轉址目標都解析得到自己的路由
     for (const redirect of ADMIN_REDIRECTS) {
@@ -1084,7 +1062,7 @@ describe("公務車模組（2026-11-05）", () => {
     expect(subTabsFor("settings", "vehicles").map((t) => t.key)).toEqual(["list", "bookings", "trips", "settings"]);
   });
 
-  it("會計看不到（預設範圍的設定區只有選項清單），直開也不放行", () => {
+  it("會計看不到（預設範圍的設定區只有 AI 連接），直開也不放行", () => {
     expect(tabsForSection("settings", { vehicles: true }, { roleNav: ACCOUNTANT_DEFAULT_NAV }).map((t) => t.key)).not.toContain("vehicles");
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);
     expect(isAdminPathAllowed({ pathname: "/admin/vehicles/trips/x", roleNav: ACCOUNTANT_DEFAULT_NAV, modules: { vehicles: true } })).toBe(false);

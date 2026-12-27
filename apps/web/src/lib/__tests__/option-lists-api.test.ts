@@ -94,10 +94,10 @@ describe("humanizeOptionListError — API 錯誤碼 → 中文", () => {
     expect(humanizeOptionListError(new Error("[400] duplicate_item"), "x")).toContain("出現了兩次");
   });
 
-  it("option_in_use：有筆數就帶筆數，沒有就不帶；一律提示可改為停用", () => {
+  it("option_in_use：有筆數就帶筆數，沒有就不帶；提示重開再移除", () => {
     const withCount = Object.assign(new Error("[409] option_in_use"), { body: { error: "option_in_use", usage: 3 } });
-    expect(humanizeOptionListError(withCount, "x")).toBe("這個選項已被 3 筆資料使用，無法刪除，可改為停用。");
-    expect(humanizeOptionListError(new Error("[409] option_in_use"), "x")).toBe("這個選項已被資料使用，無法刪除，可改為停用。");
+    expect(humanizeOptionListError(withCount, "x")).toBe("這個選項已被 3 筆資料使用，無法刪除；請關掉重開，再按一次「移除」。");
+    expect(humanizeOptionListError(new Error("[409] option_in_use"), "x")).toBe("這個選項已被資料使用，無法刪除；請關掉重開，再按一次「移除」。");
   });
 
   it("不認得的錯誤原樣回；不是 Error 用 fallback", () => {

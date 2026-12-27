@@ -16,7 +16,7 @@
  *   - `ADMIN_REDIRECTS`：舊網址轉址；apps/web/next.config.ts 維持同一份（單元測試對照）。
  *   - 角色導覽（2026-09-23 W4 會計角色）：`RoleNavConfig`／`ACCOUNTANT_DEFAULT_NAV`／
  *     `roleNavOf(role, features)`／`sectionsForRole()`／`tabsForSection(…, { roleNav })`——
- *     會計只看得到「專案與財務／出勤統計表／費用與給付／員工」，以及「設定」裡的「選項清單」
+ *     會計只看得到「專案與財務／出勤統計表／費用與給付／員工」，以及「設定」裡的「AI 連接」
  *     （2026-10-10：客戶分類的管理權限比照客戶名冊的寫入，會計也能管），範圍可由
  *     tenants.features.roles.accountant 覆蓋（設定 → 進階功能）。這只是導覽可見性，
  *     真正的守門在 API（requireFinance／canSeeBonus）。
@@ -510,13 +510,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       narrow: true,
     },
     {
-      key: "optionLists",
-      label: "選項清單",
-      href: "/admin/option-lists",
-      desc: "後台各處「分類」類下拉的選項（目前：客戶名冊的客戶分類、專案申請單設計內容的科別），可自行新增、改名、調整順序；用過的選項只能停用，沒用過的才能刪除",
-      narrow: true,
-    },
-    {
       key: "aiAccess",
       label: "AI 連接",
       href: "/admin/settings/ai-access",
@@ -752,6 +745,8 @@ export const ADMIN_REDIRECTS: readonly AdminRedirect[] = [
   { source: "/admin/advances", destination: "/admin/expenses?section=advances" },
   // 2026-12-27 業主：「站台與內部連結」頁移除（資料保留在 tenants.branding／features）。
   { source: "/admin/company-space", destination: "/admin" },
+  // 2026-12-27 業主：「選項清單」頁移除，改在各表單欄位旁就地維護（components/ManageOptions.tsx）。
+  { source: "/admin/option-lists", destination: "/admin/clients" },
 ];
 
 /* ------------------------------------------------------------- 路由表 --- */
@@ -933,7 +928,7 @@ export interface RoleNavConfig {
 /**
  * 會計預設範圍（業主決策 3）：專案與財務（發票／請款／入帳／放款／複委託付款；**不含**
  * 獎金分潤／獎金批次）、出勤統計表（含月表簽核）、費用與給付（報銷、預支；**不含**月結發薪，稅務／現金給付區塊頁內隱藏）、
- * 員工基本資料、設定區的「選項清單」（2026-10-10）。tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf）。
+ * 員工基本資料；設定區只剩個人頁「AI 連接」。tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf）。
  */
 export const ACCOUNTANT_DEFAULT_NAV = ACCOUNTANT_DEFAULT_SCOPE as RoleNavConfig;
 

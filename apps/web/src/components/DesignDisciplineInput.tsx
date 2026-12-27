@@ -10,7 +10,7 @@ import {
 
 /**
  * 設計內容的科別建議清單（`<datalist>`）。一張表單放一份，各列的 input 用 `list={id}` 指向它。
- * 選項來自「設定 → 選項清單 → 設計內容科別選項」（租戶自訂，預設 電機／空調／消防／汙水／規費）。
+ * 選項來自租戶自己的科別清單（表單上的「管理科別」就地維護，預設 電機／空調／消防／汙水／規費）。
  */
 export function DesignDisciplineDatalist({ id }: { id: string }) {
   const { items } = useOptionList(DESIGN_DISCIPLINE_LIST_KEY);
@@ -25,7 +25,7 @@ export function DesignDisciplineDatalist({ id }: { id: string }) {
 
 /**
  * 科別輸入框旁的「加入常用選項」：輸入的值不在清單裡時出現，點了加入租戶清單（能編輯專案的人即可加；
- * 刪除／排序在設定頁）。`projectId` 給專案頁用（後端以該案的編輯權限判斷）；建案表單不帶。
+ * 改名、排序、移除在旁邊的「管理科別」）。`projectId` 給專案頁用（後端以該案的編輯權限判斷）；建案表單不帶。
  */
 export function AddDisciplineOptionButton({ value, projectId }: { value: string; projectId?: string | null }) {
   const { items } = useOptionList(DESIGN_DISCIPLINE_LIST_KEY);

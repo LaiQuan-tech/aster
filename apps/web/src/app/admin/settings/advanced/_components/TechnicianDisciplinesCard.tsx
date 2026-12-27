@@ -3,7 +3,7 @@
 /**
  * 設定 → 進階功能 →「協力技師科別」：專案申請單的技師欄位與年度總表的科別欄依這份清單產生
  * （project_settings.disciplines，HR 限定，後端 PUT /project-settings 另外擋）。
- * 下包的「專業科目」是另一份清單，在 選項清單 → 下包專業科目。
+ * 下包的「專業科目」是另一份清單，在專案「副委託與協力技師」表頭的「管理科目」。
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -58,8 +58,7 @@ export function TechnicianDisciplinesCard() {
     <Card>
       <h2 className="text-sm font-semibold text-gray-700">協力技師科別</h2>
       <p className="mt-1 text-xs text-gray-500">
-        專案申請單的技師欄位與年度總表的科別欄依這份清單產生，最多 {TECHNICIAN_DISCIPLINE_MAX} 科。移除科別不會刪除既有專案已填的技師。下包的專業科目請到{" "}
-        <Link href="/admin/option-lists" className="underline">選項清單</Link>{" "}管理。
+        專案申請單的技師欄位與年度總表的科別欄依這份清單產生，最多 {TECHNICIAN_DISCIPLINE_MAX} 科。移除科別不會刪除既有專案已填的技師。下包的專業科目在專案的「副委託與協力技師」表頭按「管理科目」。
       </p>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {rows.map((label, index) => (

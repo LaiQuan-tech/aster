@@ -37,7 +37,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 /* ================================================================ 客戶 == */
 
 /**
- * B4：客戶分類的代碼。合法值不再寫死——是「設定 → 選項清單 → 客戶分類」（`client_category`）裡的項目 code，
+ * B4：客戶分類的代碼。合法值不再寫死——是選項清單「客戶分類」（`client_category`）裡的項目 code，
  * 管理員可自行新增；畫面用 `useOptionList("client_category")`／`optionLabel`／`optionChoices`
  * （lib/option-lists-api.ts）取名稱與下拉選項。
  */
@@ -107,7 +107,7 @@ export function humanizeClientError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
   // 0078 之後同統編允許重複（只提示不擋）；還會看到這個錯誤＝資料庫尚未套用 0078
   if (msg.includes("tax_id_taken")) return "統一編號已被其他客戶使用（資料庫尚未更新為允許同統編多名稱）。"
-  if (msg.includes("category_inactive")) return "這個分類已停用，請改選其他分類（或到「設定 → 選項清單」重新啟用）。"
+  if (msg.includes("category_inactive")) return "這個分類已停用，請改選其他分類（或按旁邊的「管理分類」恢復）。"
   if (msg.includes("invalid_category")) return "找不到這個分類，可能已被刪除，請重新整理後再選。"
   return msg
 }

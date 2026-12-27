@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
 import { listClients, deleteClient, PAYMENT_METHOD_LABELS, type Client, type ClientCategory } from "@/lib/projects-ext-api";
+import { ManageOptionsButton } from "@/components/ManageOptions";
 import { OPTION_INACTIVE_MARK, optionLabel, useOptionList } from "@/lib/option-lists-api";
 import { useRosterRoles } from "@/components/roster-detail";
 import { CLIENT_EXCEL_COLUMNS, clientCellText, sortClientsByRegion } from "@/lib/roster-columns";
@@ -30,7 +31,7 @@ const ALWAYS_SHOWN_CLIENT_KEYS = new Set<string>(["region", "shortName", "name"]
  * HR／平台管理員能設定（API 對會計回 403 affiliate_hr_only）；會計看得到但勾選框是停用的，
  * 存檔時也只在旗標有變動才送出，免得會計改別的欄位被擋。
  *
- * 分類（2026-10-10）：選項不再寫死，吃「設定 → 選項清單 → 客戶分類」（`useOptionList("client_category")`），
+ * 分類（2026-10-10）：選項不再寫死，吃選項清單「客戶分類」、旁邊的「管理分類」就地維護（`useOptionList("client_category")`），
  * 管理員可自行新增。篩選下拉列出全部項目（含已停用的——舊客戶可能還用著）；表單下拉只列啟用的項目，
  * 外加這位客戶目前已選的停用項（標「（已停用）」，開舊客戶編輯時下拉不會悄悄換成「未分類」）。
  *
@@ -112,9 +113,7 @@ export default function ClientsPage() {
               <option key={item.code} value={item.code}>{item.label}{item.isActive ? "" : OPTION_INACTIVE_MARK}</option>
             ))}
           </select>
-          {categories.canManage && (
-            <Link href="/admin/option-lists" className="text-xs text-gray-500 underline hover:text-gray-700">管理分類</Link>
-          )}
+          <ManageOptionsButton listKey="client_category" label="管理分類" />
           {categories.error && (
             <button type="button" onClick={categories.reload} className="text-xs text-red-600 underline">分類載入失敗，點此重試</button>
           )}

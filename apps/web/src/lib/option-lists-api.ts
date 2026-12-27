@@ -107,7 +107,7 @@ export function humanizeOptionListError(err: unknown, fallback: string): string 
   if (msg.includes("option_in_use")) {
     const usage = (err as ApiError).body as { usage?: unknown } | undefined;
     const count = typeof usage?.usage === "number" ? ` ${usage.usage} 筆` : "";
-    return `這個選項已被${count}資料使用，無法刪除，可改為停用。`;
+    return `這個選項已被${count}資料使用，無法刪除；請關掉重開，再按一次「移除」。`;
   }
   const max = ((err as ApiError | undefined)?.body as { max?: unknown } | undefined)?.max;
   if (msg.includes("too_many_items")) return `這份清單的項目太多了（最多 ${typeof max === "number" ? max : 200} 項），請先刪掉用不到的。`;
