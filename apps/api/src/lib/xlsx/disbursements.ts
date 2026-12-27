@@ -1,6 +1,7 @@
+import { DISBURSEMENT_STATUS_LABELS } from "@hr/rules"
 import type ExcelJS from "exceljs"
 import { applyHeaderStyle, toRocYear, workbookToBuffer } from "./index.js"
-import type { SerializedDisbursement } from "../../services/disbursements.js"
+import type { DisbursementStatus, SerializedDisbursement } from "../../services/disbursements.js"
 
 /**
  * xlsx「放款紀錄」——一列一筆匯款單（純函式，不連 DB）。
@@ -12,7 +13,8 @@ import type { SerializedDisbursement } from "../../services/disbursements.js"
  * 字串（與畫面一致，避免 Excel 的時區把日期往前推一天）。
  */
 
-const STATUS_LABEL: Record<string, string> = { draft: "草稿", paid: "已匯款", void: "作廢" }
+/** 與畫面共用同一份；型別保證每個狀態都有中文。 */
+const STATUS_LABEL: Record<DisbursementStatus, string> = DISBURSEMENT_STATUS_LABELS
 const METHOD_LABEL: Record<string, string> = { transfer: "匯款", check: "支票", cash: "現金" }
 const MONEY_FMT = "#,##0.##"
 

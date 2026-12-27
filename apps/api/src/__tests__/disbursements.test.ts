@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import ExcelJS from "exceljs"
 import {
+  DISBURSEMENT_STATUSES,
   allocationLabel,
   appendNote,
   checkAllocationShape,
@@ -276,5 +277,14 @@ describe("xlsx 放款紀錄", () => {
     // 合計列：只算未作廢
     expect(ws.getRow(7).getCell(7).value).toBe(22_500)
     expect(ws.getRow(7).getCell(9).value).toBe(25_000)
+  })
+
+  it("狀態欄每一種狀態都是中文（與畫面同一份對照），不會出現英文代碼", async () => {
+    const wb = await buildDisbursementsWorkbook(
+      DISBURSEMENT_STATUSES.map((status) => d({ id: status, status })),
+      { from: "2026-09-01", to: "2026-09-14", today: "2026-09-14" },
+    )
+    const ws = wb.getWorksheet("放款紀錄")!
+    expect(DISBURSEMENT_STATUSES.map((_, i) => ws.getRow(5 + i).getCell(16).value)).toEqual(["草稿", "待簽核", "已核准", "已匯款", "作廢"])
   })
 })
