@@ -216,3 +216,65 @@ export function complianceFindings(
   }
   return out
 }
+
+/**
+ * 公司加班申請單 11 條（2026-12-27 紙本核對）可自動檢查的部分（純函式）：
+ *   1 當日加班 >2h 須預先申請主管簽核 → 無核准加班單標記
+ *   2 連續加班第 3 日須老闆簽認 → 標記
+ *   4 一週上班含加班不得超過 6 日 → seven_day_rule 已涵蓋
+ *   5 單月上限 46h（申請可放寬 54h）；每 4 小時休息 30 分 → offDayBreak／晚餐扣除已涵蓋
+ *   6 每 3 個月延長工時 ≤138h → 標記
+ *   7 超過預定 2h 或當日累積 12h → daily_over_12h 已涵蓋
+ *   9/10 休息日／假日加班須主管預先向老闆申請 → 無核准單標記
+ *   11 夜間／假日餐費上限 250 元/餐 → 報銷檢查（expense 上限）
+ * 回傳要確認清單，不擋打卡、不改金額。
+ */
+export interface OvertimeRuleDay {
+  date: string
+  overtimeMinutes: number
+  dayType: string
+  hasApprovedRequest: boolean
+  bossApproved?: boolean
+}
+export interface OvertimeRuleHit { rule: number; date: string; message: string }
+
+export function checkOvertimeApplicationRules(days: OvertimeRuleDay[]): OvertimeRuleHit[] {
+  const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date))
+  const hits: OvertimeRuleHit[] = []
+  let consecutiveOt = 0
+  let prevDate: string | null = null
+  const monthTotals = new Map<string, number>()
+  for (const d of sorted) {
+    const ot = Math.max(0, d.overtimeMinutes)
+    const month = d.date.slice(0, 7)
+    monthTotals.set(month, (monthTotals.get(month) ?? 0) + ot)
+    if (ot > 120 && !d.hasApprovedRequest)
+      hits.push({ rule: 1, date: d.date, message: `${d.date} 加班 ${(ot / 60).toFixed(1)} 小時超過 2 小時，沒有核准的加班申請單（要確認）` })
+    const isConsecutive = prevDate !== null && diffDaysKey(prevDate as DateKey, d.date as DateKey) === 1
+    consecutiveOt = ot > 0 ? (isConsecutive ? consecutiveOt + 1 : 1) : 0
+    if (consecutiveOt >= 3 && !d.bossApproved)
+      hits.push({ rule: 2, date: d.date, message: `${d.date} 連續加班第 ${consecutiveOt} 日，須經老闆簽認（要確認）` })
+    if (ot > 0 && (d.dayType === "rest_day" || d.dayType === "regular_leave" || d.dayType === "fixed_holiday") && !d.bossApproved)
+      hits.push({ rule: 10, date: d.date, message: `${d.date} 休息日／假日加班，須主管預先向老闆申請（要確認）` })
+    prevDate = d.date
+  }
+  for (const [month, total] of monthTotals) {
+    if (total > 54 * 60)
+      hits.push({ rule: 5, date: `${month}-01`, message: `${month} 加班 ${(total / 60).toFixed(1)} 小時，超過放寬上限 54 小時` })
+    else if (total > 46 * 60)
+      hits.push({ rule: 5, date: `${month}-01`, message: `${month} 加班 ${(total / 60).toFixed(1)} 小時，超過 46 小時，須申請放寬至 54 小時並經主管同意（要確認）` })
+  }
+  const months = [...monthTotals.keys()].sort()
+  for (let i = 0; i + 2 < months.length; i++) {
+    const sum = (monthTotals.get(months[i]!) ?? 0) + (monthTotals.get(months[i + 1]!) ?? 0) + (monthTotals.get(months[i + 2]!) ?? 0)
+    if (sum > 138 * 60)
+      hits.push({ rule: 6, date: `${months[i + 2]}-01`, message: `${months[i]}～${months[i + 2]} 延長工時 ${(sum / 60).toFixed(1)} 小時，超過每 3 個月 138 小時上限` })
+  }
+  return hits
+}
+
+/** 規則 11：夜間／假日餐費每餐上限 250 元。 */
+export const OVERTIME_MEAL_CAP = 250
+export function overtimeMealOverCap(amount: number): boolean {
+  return amount > OVERTIME_MEAL_CAP
+}
