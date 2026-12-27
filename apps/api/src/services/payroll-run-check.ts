@@ -15,7 +15,7 @@ import { salaryRaiseRefOf, salaryRaiseStale } from "./salary-raises.js"
  * 執行薪資時「哪些人不能算」的共用判斷（POST /payroll/run 與 GET /payroll-periods/:period/run-check 用同一支）：
  *   • anomalies：月表還有 error 級、沒填說明的日級異常（規則 payroll.requireAnomalyAck）
  *   • settlements：月表未核准，卻有超額另計草稿／已付款列 → 照算會重複給付
- * 整批執行＝這些人略過、其他人照算；只指定一個人＝409（routes/payroll.ts）。
+ * 整批執行＝這些人略過、其他人照算；只指定一個人＝409；薪資單定案前（含寫入後複查）也用同一支 → 409（routes/payroll.ts）。
  */
 export interface BeyondCapSettlement {
   employeeId: string
@@ -59,6 +59,31 @@ export async function loadRunGates(
       minutes: Number(r.minutes) || 0,
     })),
   }
+}
+
+/** 定案被擋的 409 內容（錯誤碼與 POST /payroll/run 相同）；null＝沒有問題。有未說明的異常先講異常。純函式。 */
+export function finalizeGateConflict(period: string, gates: RunGates): ({ error: RunBlockReason; period: string; message: string; count: number } & Partial<RunGates>) | null {
+  const { anomalies, settlements } = gates
+  if (anomalies.length > 0) {
+    const shown = anomalies.slice(0, MESSAGES_MAX).map((a) => `${a.date.slice(5)} ${a.message}`)
+    return {
+      error: "anomalies_unacknowledged",
+      period,
+      message: `${period} 還有 ${anomalies.length} 項出勤異常沒有填說明（${shown.join("、")}${anomalies.length > shown.length ? " 等" : ""}），不能定案。請先到出勤月表填寫說明或修正出勤，重新執行薪資後再定案`,
+      count: anomalies.length,
+      anomalies,
+    }
+  }
+  if (settlements.length > 0) {
+    return {
+      error: "beyond_cap_sheet_not_approved",
+      period,
+      message: `${period} 已有「超過加班上限另外給付」的紀錄，但出勤月表還沒核准；這時定案會重複給付加班費。請先核准出勤月表，重新執行薪資後再定案`,
+      count: settlements.length,
+      settlements,
+    }
+  }
+  return null
 }
 
 export type RunBlockReason = "anomalies_unacknowledged" | "beyond_cap_sheet_not_approved" | "sheet_not_approved"

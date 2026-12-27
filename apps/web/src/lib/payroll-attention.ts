@@ -128,14 +128,18 @@ const BLOCK_TEXT: Record<RunBlockReason, string> = {
   sheet_not_approved: "出勤月表還沒核准",
 };
 
+function blockText(b: RunCheck["blocked"][number]): string {
+  const detail = b.reason === "anomalies_unacknowledged" ? ` ${b.count} 項：${b.messages.join("、")}${b.count > b.messages.length ? " 等" : ""}` : "";
+  return `${BLOCK_TEXT[b.reason] ?? "無法計算"}${detail}`;
+}
+
 /** 執行薪資會被略過的人。 */
 export function skippedItems(check: RunCheck): AttentionItem[] {
   return check.blocked.map((b) => {
     const anomalies = b.reason === "anomalies_unacknowledged";
-    const detail = anomalies ? ` ${b.count} 項：${b.messages.join("、")}${b.count > b.messages.length ? " 等" : ""}` : "";
     return {
       employeeId: b.employeeId,
-      text: `${BLOCK_TEXT[b.reason] ?? "無法計算"}${detail}${b.hasDraft ? "。現有草稿是之前算的，沒有更新" : ""}`,
+      text: `${blockText(b)}${b.hasDraft ? "。現有草稿是之前算的，處理完之前不能定案" : ""}`,
       href: sheetFocusHref(b.employeeId, check.period, anomalies ? "anomalies-error" : "approve"),
       action: anomalies ? "填說明" : "看月表",
     };
@@ -259,11 +263,56 @@ export function runNotes(r: RunResult, period: string, groups: readonly Attentio
   ];
 }
 
-/** 全部定案前要多提醒的話：這次沒有重算、還是舊草稿的人。沒有＝空字串。 */
-export function staleDraftConfirmText(check: RunCheck | null, nameOf: (employeeId: string) => string): string {
-  const ids = [...new Set((check?.blocked ?? []).filter((b) => b.hasDraft).map((b) => b.employeeId))];
-  if (ids.length === 0) return "";
-  return `\n\n注意：${ids.map(nameOf).join("、")} 有問題還沒處理，草稿是之前算的、沒有更新，也會一起定案。`;
+/* ------------------------------------------------- 全部定案 --- */
+
+const EXCLUDED_SHOWN = 10;
+
+export interface FinalizeAllPlan {
+  /** 這次要送出定案的薪資單。 */
+  ids: string[];
+  /** 這次不定案的人（有草稿，但執行薪資會略過、或草稿要重算）與原因。 */
+  excluded: Array<{ employeeId: string; reason: string }>;
+  /** 確認視窗文字；沒有任何一張能定案時是說明文字，不用再問。 */
+  text: string;
+}
+
+/**
+ * 全部定案：排除有問題的人，並說明是誰、為什麼。check＝null（沒讀到）就無法先排除：全部送出，由後端逐張擋下
+ * （POST /payslips/:id/finalize 用同一套檢查）。
+ */
+export function finalizeAllPlan(
+  period: string,
+  payslips: ReadonlyArray<{ id: string; employee_id: string; status: string }>,
+  check: RunCheck | null,
+  nameOf: (employeeId: string) => string,
+): FinalizeAllPlan {
+  const drafts = payslips.filter((p) => p.status !== "finalized");
+  const reasons = new Map<string, string[]>();
+  const add = (id: string, reason: string) => reasons.set(id, [...(reasons.get(id) ?? []), reason]);
+  for (const b of check?.blocked ?? []) add(b.employeeId, blockText(b));
+  for (const d of check?.outdatedDrafts ?? []) add(d.employeeId, `草稿要重算：${d.reason}`);
+
+  const ids = drafts.filter((p) => !reasons.has(p.employee_id)).map((p) => p.id);
+  const excluded = drafts.flatMap((p) => {
+    const list = reasons.get(p.employee_id);
+    return list ? [{ employeeId: p.employee_id, reason: list.join("；") }] : [];
+  });
+  const lines = excluded.slice(0, EXCLUDED_SHOWN).map((x) => `・${nameOf(x.employeeId)}：${x.reason}`);
+  if (excluded.length > EXCLUDED_SHOWN) lines.push(`…還有 ${excluded.length - EXCLUDED_SHOWN} 位，請看「需要處理」清單`);
+  const excludedText = `這次不會定案的 ${excluded.length} 位（維持草稿；處理完、重新執行薪資後再定案）：\n${lines.join("\n")}`;
+
+  if (ids.length === 0) return { ids, excluded, text: `${period} 沒有可以定案的草稿。${excluded.length > 0 ? `\n${excludedText}` : ""}` };
+  return {
+    ids,
+    excluded,
+    text: [
+      `確定將 ${period} 的 ${ids.length} 張草稿定案？定案後不可再重算。`,
+      check ? null : "注意：沒有讀到「哪些人有問題」，無法先排除。有問題的人系統仍會擋下、維持草稿，並列出原因。",
+      excluded.length > 0 ? excludedText : null,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
 }
 
 /* ------------------------------------------------- 預設月份 --- */

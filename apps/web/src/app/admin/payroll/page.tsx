@@ -49,7 +49,7 @@ import { payrollPeriodErrorMessage } from "@/lib/payroll-periods-api";
 import { errorMessageOf } from "@/lib/period-closed";
 import { EmployeeMonthPanel } from "./_components/EmployeeMonthPanel";
 import { PayrollAttentionCard } from "./_components/PayrollAttentionCard";
-import { attentionGroups, defaultPayrollPeriod, runNotes, runSummaryText, staleDraftConfirmText, type RunResult } from "@/lib/payroll-attention";
+import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSummaryText, type RunResult } from "@/lib/payroll-attention";
 import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
@@ -268,14 +268,20 @@ export default function PayrollMonthPage() {
   }
 
   async function finalizeAll() {
-    const drafts = payslips.filter((p) => p.status !== "finalized");
-    if (drafts.length === 0) return;
-    if (!confirm(`確定將 ${period} 的 ${drafts.length} 張草稿全部定案？定案後不可再重算。${staleDraftConfirmText(current?.check ?? null, empName)}`)) return;
+    if (busy || !payslips.some((p) => p.status !== "finalized")) return;
+    setRunMsg(null);
     setBusy(true);
     try {
+      // 按下當時重新讀一次，剛處理好的人才不會被舊資料排除；讀不到就在確認視窗講明，後端仍會逐張擋下。
+      const plan = finalizeAllPlan(period, payslips, await getRunCheck(period).catch(() => null), empName);
+      if (plan.ids.length === 0) {
+        setRunMsg({ ok: false, text: plan.text });
+        return;
+      }
+      if (!confirm(plan.text)) return;
       // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
       const { succeeded, failed } = await finalizeBatchWithConfirm(
-        drafts.map((p) => p.id),
+        plan.ids,
         finalizePayslip,
         empName,
         (text) => confirm(text),
@@ -284,7 +290,7 @@ export default function PayrollMonthPage() {
       // 要先重新執行薪資）。顯示 API 的中文說明，不是代碼。要等載入完成：load 成功會清掉錯誤訊息，沒等的話原因一閃就消失。
       await afterChange();
       if (failed.length > 0) {
-        const byId = new Map(drafts.map((p) => [p.id, p]));
+        const byId = new Map(payslips.map((p) => [p.id, p]));
         const detail = failed
           .map((f) => {
             const p = byId.get(f.id);
@@ -404,7 +410,7 @@ export default function PayrollMonthPage() {
           </Button>
         </div>
         {runMsg && (
-          <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
+          <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
             {runMsg.text}
           </p>
         )}

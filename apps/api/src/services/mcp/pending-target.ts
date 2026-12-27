@@ -254,15 +254,17 @@ export async function describeTarget(get: UserGet, method: string, path: string,
       if (seg[2] === "finalize") {
         const c = await read(`/payslips/${id}/finalize-check`)
         if (!c.ok) return c
-        const { period, status, employeeName, net, outdated, differences, dailyWageLeave } = c.json as {
+        const { period, status, employeeName, net, blocked, outdated, differences, dailyWageLeave } = c.json as {
           period: string
           status: string
           employeeName: string | null
           net: number | null
+          blocked: { error: string; message: string } | null
           outdated: string | null
           differences: ApprovedAmountDiff[]
           dailyWageLeave: DailyWageLeave | null
         }
+        if (blocked) return { ok: false, status: 409, json: { error: blocked.error, message: blocked.message } }
         if (outdated) return { ok: false, status: 409, json: { error: "payslip_outdated", message: `${outdated}，請先重新執行 ${period} 的薪資` } }
         const diff = differences[0]
         return {

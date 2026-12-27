@@ -829,6 +829,14 @@ describe("薪資單定案（2026-12-24）：金額差異只給使用者本人在
     expect(fake.db.payslips![0]!.status).toBe("draft")
   })
 
+  it("執行薪資會略過的人（未說明的異常）→ 不建立待確認，說明原因", async () => {
+    fake.db.attendance_sheet_days = [{ id: "sd1", tenant_id: TENANT_ID, sheet_id: "sh1", work_date: "2026-11-05", anomalies: [{ code: "missing_out", severity: "error", message: "缺下班卡" }], anomaly_ack: null }]
+    const res = await finalize()
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain("還有 1 項出勤異常沒有填說明（11-05 缺下班卡）")
+    expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
+  })
+
   it("草稿已過期 → 不建立待確認，請先重跑", async () => {
     fake.db.salary_structures![0]!.base_salary = "60000"
     const res = await finalize()

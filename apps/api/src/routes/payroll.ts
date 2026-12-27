@@ -38,7 +38,7 @@ import {
 import { dailyWageDoubleDeducted, loadEngineDays } from "../services/payroll-days.js"
 import { ensureStatutoryLeaveTypes } from "../services/statutory-leave-sync.js"
 import { SheetError, lockApprovedSheetFor } from "../services/attendance-sheets.js"
-import { loadRunGates } from "../services/payroll-run-check.js"
+import { finalizeGateConflict, loadRunGates } from "../services/payroll-run-check.js"
 import { undecidedCountOf } from "../services/late-reports.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import { adjustmentsStale, embeddedAdjustmentsOf, loadAdjustmentsByEmployee } from "../services/payroll-adjustments.js"
@@ -688,7 +688,8 @@ payrollRouter.get(
 
 /**
  * GET /payslips/:id/finalize-check — 定案前要給人看的內容（HR；MCP 確認頁用，services/mcp/pending-target.ts）：
- * `{ period, status, employeeName, net, outdated, differences, dailyWageLeave }`。只讀不寫。
+ * `{ period, status, employeeName, net, blocked, outdated, differences, dailyWageLeave }`。只讀不寫。
+ * blocked＝現在定案會回的 409 內容（未說明的異常、超額另計衝突）；null＝沒有。
  */
 payrollRouter.get(
   "/payslips/:id/finalize-check",
@@ -713,11 +714,13 @@ payrollRouter.get(
       const { data: emp, error: empErr } = await supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", employeeId).maybeSingle()
       if (empErr) throw new Error(`GET /payslips/${req.params.id}/finalize-check (employee): ${empErr.message}`)
       const review = data.status === "finalized" ? null : await reviewDraft(tenantId, employeeId, data.period as string, data.breakdown)
+      const blocked = review && finalizeGateConflict(data.period as string, await loadRunGates(tenantId, data.period as string, review.gateScope))
       res.json({
         period: data.period,
         status: data.status,
         employeeName: (emp?.name as string | undefined) ?? null,
         net: (data.breakdown as { net?: number } | null)?.net ?? null,
+        blocked,
         outdated: review?.outdated ?? null,
         differences: review?.approvedDiff ? [review.approvedDiff] : [],
         dailyWageLeave: review?.dailyWageLeave ?? null,
@@ -734,6 +737,8 @@ payrollRouter.get(
  * payroll runs (they skip it). Already-finalized → 409; missing/cross-tenant →
  * 404. Tenant-scoped via res.locals.tenantId. 該月已發薪鎖定 → 409 period_closed。
  * 一次性加減項（前期更正）有異動而草稿沒重新執行薪資作業 → 409 adjustments_stale（見 routes/payroll-adjustments.ts）。
+ * 執行薪資會略過的人（未說明的異常、超額另計但月表未核准）→ 409 anomalies_unacknowledged／beyond_cap_sheet_not_approved，
+ * 與 POST /payroll/run 同一支 loadRunGates；所有定案（單筆、全部定案、AI 連接）都走這個端點。
  * 草稿算完之後規則、薪資、投保、津貼、公司負擔、到離職日任一有變（或草稿沒有輸入摘要）→ 409 payslip_outdated（一定要重跑薪資）。
  * 金額和月表核准時不同 → 409 `{ error: "approved_amount_changed", message, differences: [ApprovedAmountDiff] }`；
  * 看過後把那一筆差異原樣放進 `{ confirmApprovedDiff }` 再送才定案；金額又變了就再回 409（services/payslip-finalize-checks.ts）。
@@ -826,6 +831,12 @@ payrollRouter.post(
       if (typeof existing.employee_id === "string") {
         const period = existing.period as string
         const review = await reviewDraft(tenantId, existing.employee_id, period, existing.breakdown)
+        // 執行薪資會略過的人，留著的舊草稿也不能定案（查詢失敗會丟錯，不放行）。
+        const blocked = finalizeGateConflict(period, await loadRunGates(tenantId, period, review.gateScope))
+        if (blocked) {
+          res.status(409).json(blocked)
+          return
+        }
         const { outdated } = review
         if (outdated) {
           res.status(409).json({
@@ -887,6 +898,7 @@ payrollRouter.post(
             .eq("id", id)
             .eq("status", "finalized")
         // 二次檢查本身失敗（讀不到加減項／固定津貼／勞退設定）：不能確定沒有異動 → 先退回草稿再回 500，不留下沒驗過的定稿。
+        let blocked: ReturnType<typeof finalizeGateConflict> = null
         let stale: "adjustments_stale" | "fixed_allowances_stale" | "pension_settings_stale" | "salary_raise_stale" | "payslip_outdated" | null = null
         try {
           const after = await loadAdjustmentsByEmployee(tenantId, updated.period as string, [empId])
@@ -898,7 +910,11 @@ payrollRouter.post(
           else if (salaryRaiseStale(existing.breakdown, salaryRaiseRefOf(afterPension as never))) stale = "salary_raise_stale"
           // 檢查與更新之間剛好被重新執行（金額可能和 HR 看過的不同），或輸入又變了。
           else if (stableStringify(updated.breakdown) !== stableStringify(existing.breakdown)) stale = "payslip_outdated"
-          else if ((await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)).outdated) stale = "payslip_outdated"
+          else {
+            const review = await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)
+            blocked = finalizeGateConflict(updated.period as string, await loadRunGates(tenantId, updated.period as string, review.gateScope))
+            if (!blocked && review.outdated) stale = "payslip_outdated"
+          }
         } catch (checkErr) {
           const { error: revertErr } = await revertToDraft()
           logger.error(
@@ -914,15 +930,19 @@ payrollRouter.post(
           )
           return
         }
-        if (stale) {
+        if (stale || blocked) {
           const { error: revertErr } = await revertToDraft()
           if (revertErr) {
             // 退不回草稿：不能回 409 假裝沒定稿（薪資單其實是 finalized、加減項卻沒跟上）。記 log、回 500，請人工處理。
-            logger.error({ tenantId, payslipId: id, reason: revertErr.message, stale }, "finalize: inputs changed during finalize and revert to draft FAILED — needs manual check")
+            logger.error({ tenantId, payslipId: id, reason: revertErr.message, stale: stale ?? blocked?.error }, "finalize: inputs changed during finalize and revert to draft FAILED — needs manual check")
             next(new Error(`POST /payslips/${id}/finalize (revert): 薪資輸入在定稿時有異動，但薪資單無法自動退回草稿，請人工確認`))
             return
           }
-          logger.warn({ tenantId, payslipId: id, stale }, "finalize: inputs changed during finalize, reverted to draft")
+          logger.warn({ tenantId, payslipId: id, stale: stale ?? blocked?.error }, "finalize: inputs changed during finalize, reverted to draft")
+          if (blocked) {
+            res.status(409).json({ ...blocked, message: `${blocked.message}（薪資單已退回草稿）` })
+            return
+          }
           const what =
             stale === "adjustments_stale"
               ? "加減項（前期更正）"

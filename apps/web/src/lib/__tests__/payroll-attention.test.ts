@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   attentionGroups,
   defaultPayrollPeriod,
+  finalizeAllPlan,
   isBigChange,
   netPartDiffs,
   noPayslipText,
   reviewItems,
   runNotes,
   runSummaryText,
-  staleDraftConfirmText,
   type AttentionInput,
   type SlipLike,
 } from "../payroll-attention";
+import { apiErrorMessage } from "../api-client";
 import type { PeriodEmployeeRow, RunCheck } from "../payroll-month-api";
 
 // ⚠️ 識別碼與金額都是假值。
@@ -142,10 +143,61 @@ describe("執行結果", () => {
     // 清單沒讀到時，略過的人仍要列出來
     expect(runNotes(result, "2026-12", []).map((n) => n.employeeId)).toEqual(["a", "w", "p", null]);
   });
+});
 
-  it("全部定案前提醒沒更新的舊草稿", () => {
-    expect(staleDraftConfirmText(null, String)).toBe("");
-    expect(staleDraftConfirmText(check({ blocked: [{ employeeId: "a", reason: "sheet_not_approved", count: 1, messages: [], hasDraft: true }] }), (id) => `測試${id}`)).toContain("測試a");
+describe("全部定案", () => {
+  const draft = (employee_id: string, status = "draft") => ({ id: `p-${employee_id}`, employee_id, status });
+  const name = (id: string) => `測試${id}`;
+  const blocked = (employeeId: string, reason: RunCheck["blocked"][number]["reason"], messages: string[] = []) => ({ employeeId, reason, count: messages.length || 1, messages, hasDraft: true });
+
+  it("排除會被略過的人與要重算的草稿，寫明是誰、為什麼；已定案的不算", () => {
+    const plan = finalizeAllPlan(
+      "2026-12",
+      [draft("a"), draft("b"), draft("c"), draft("d"), draft("e", "finalized"), draft("f")],
+      check({
+        blocked: [blocked("a", "beyond_cap_sheet_not_approved"), blocked("b", "anomalies_unacknowledged", ["12-03 缺下班卡"]), blocked("b", "sheet_not_approved"), blocked("e", "sheet_not_approved")],
+        outdatedDrafts: [{ employeeId: "c", reason: "出勤或請假有異動" }],
+      }),
+      name,
+    );
+    expect(plan.ids).toEqual(["p-d", "p-f"]);
+    expect(plan.text).toBe(
+      [
+        "確定將 2026-12 的 2 張草稿定案？定案後不可再重算。",
+        "",
+        "這次不會定案的 3 位（維持草稿；處理完、重新執行薪資後再定案）：",
+        "・測試a：有「超過加班上限另外給付」的紀錄，但月表還沒核准，照算會重複給付",
+        "・測試b：出勤異常還沒填說明 1 項：12-03 缺下班卡；出勤月表還沒核准",
+        "・測試c：草稿要重算：出勤或請假有異動",
+      ].join("\n"),
+    );
+    expect(plan.text).not.toContain("也會一起定案");
+  });
+
+  it("沒有人有問題：只有一句確認", () => {
+    const plan = finalizeAllPlan("2026-12", [draft("a")], check(), name);
+    expect(plan).toEqual({ ids: ["p-a"], excluded: [], text: "確定將 2026-12 的 1 張草稿定案？定案後不可再重算。" });
+  });
+
+  it("沒讀到檢查結果：提示無法先排除，全部送出由後端擋", () => {
+    const plan = finalizeAllPlan("2026-12", [draft("a"), draft("b")], null, name);
+    expect(plan.ids).toEqual(["p-a", "p-b"]);
+    expect(plan.text).toContain("沒有讀到「哪些人有問題」");
+    expect(plan.text).toContain("系統仍會擋下");
+  });
+
+  it("全部都有問題：沒有可以定案的草稿；人多只列 10 位", () => {
+    const many = Array.from({ length: 12 }, (_, i) => String(i));
+    const plan = finalizeAllPlan("2026-12", many.map((id) => draft(id)), check({ blocked: many.map((id) => blocked(id, "sheet_not_approved")) }), name);
+    expect(plan.ids).toEqual([]);
+    expect(plan.text).toContain("沒有可以定案的草稿");
+    expect(plan.text).toContain("還有 2 位");
+  });
+
+  it("後端 409：顯示伺服器附的白話中文，不是代碼", () => {
+    const message = "2026-12 還有 1 項出勤異常沒有填說明（12-03 缺下班卡），不能定案。";
+    const err = Object.assign(new Error("[409] anomalies_unacknowledged"), { status: 409, code: "anomalies_unacknowledged", serverMessage: message });
+    expect(apiErrorMessage(err, "定案失敗")).toBe(message);
   });
 });
 

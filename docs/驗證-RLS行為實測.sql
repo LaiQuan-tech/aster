@@ -29,10 +29,12 @@ insert into public.punch_records (tenant_id, employee_id, type) values
   ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e1', 'in'),
   ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e2', 'in'),
   ('bbbbbbbb-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-0000000000e1', 'in');
-insert into public.payslips (tenant_id, employee_id, period) values
-  ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e1', '2026-08'),
-  ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e2', '2026-08'),
-  ('bbbbbbbb-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-0000000000e1', '2026-08');
+-- 員工A：7 月已定案、8 月草稿（本人只讀得到已定案，sql/0190）
+insert into public.payslips (tenant_id, employee_id, period, status) values
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e1', '2026-08', 'draft'),
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e2', '2026-07', 'finalized'),
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e2', '2026-08', 'draft'),
+  ('bbbbbbbb-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-0000000000e1', '2026-08', 'finalized');
 insert into public.salary_structures (tenant_id, employee_id) values
   ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e1'),
   ('aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-0000000000e2'),
@@ -84,7 +86,7 @@ select pg_temp.as_user('anon', null, 'anon 讀 audit_logs','select count(*)::tex
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f2","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
   '員工A 讀 employees → 只有自己', 'select string_agg(name, '','' order by name) from public.employees', '員工A');
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f2","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
-  '員工A 讀 payslips → 只有自己那張', 'select count(*)::text from public.payslips', '1');
+  '員工A 讀 payslips → 只有自己已定案的那張，草稿讀不到（sql/0190）', 'select string_agg(period || '':'' || status, '','' order by period) from public.payslips', '2026-07:finalized');
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f2","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
   '員工A 讀 salary_structures → 只有自己', 'select count(*)::text from public.salary_structures', '1');
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f2","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
@@ -117,7 +119,7 @@ select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000
 
 -- HR A
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f1","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
-  'HR-A 讀 payslips → 本租戶 2 張、沒有 B 的', 'select count(*)::text from public.payslips', '2');
+  'HR-A 讀 payslips → 本租戶 3 張（含草稿）、沒有 B 的', 'select count(*)::text from public.payslips', '3');
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f1","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
   'HR-A 讀 employees → 本租戶 2 人', 'select count(*)::text from public.employees', '2');
 select pg_temp.as_user('authenticated', '{"sub":"aaaaaaaa-0000-4000-8000-0000000000f1","role":"authenticated","app_metadata":{"tenant_id":"aaaaaaaa-0000-4000-8000-000000000001"}}',
