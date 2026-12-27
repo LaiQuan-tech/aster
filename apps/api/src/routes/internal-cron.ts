@@ -10,6 +10,7 @@ import { isWorklogModuleEnabled, isWorklogNotificationsEnabled } from "@hr/rules
 import { worklogTablesExist } from "../lib/schema-compat.js"
 import { runPunchRemindersForAll } from "../services/punch-reminders.js"
 import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult } from "../services/worklog-jobs.js"
+import { runDailyDigest } from "../services/daily-digest.js"
 
 /**
  * 排程端點（worker 呼叫；W1 年度給假、國定假日匯入）——2026-09-23 WP9。
@@ -381,4 +382,23 @@ internalCronRouter.get("/internal/cron/punch-reminders", async (req: Request, re
   } catch (err) {
     next(err)
   }
+})
+
+/** POST /internal/daily-digest — 每日待辦摘要（各角色例外彙總，2026-12-27）。 */
+internalCronRouter.post("/internal/daily-digest", async (req: Request, res: Response, next: NextFunction) => {
+  if (!requireInternalToken(req, res)) return
+  if (!requireInternalJobsEnabled(res)) return
+  try {
+    const tenantIds = await activeTenantIds("POST /internal/daily-digest")
+    const results = []
+    for (const tenantId of tenantIds) {
+      try {
+        const r = await runDailyDigest(tenantId)
+        results.push({ tenantId, ok: true, queued: r.queued })
+      } catch (err) {
+        results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    res.status(200).json({ results })
+  } catch (err) { next(err) }
 })
