@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   sortClientsByRegion,
-  CLIENT_EXCEL_COLUMNS, VENDOR_EXCEL_COLUMNS, VENDOR_ROSTER_KIND_LABELS,
+  CLIENT_EXCEL_COLUMNS, VENDOR_EXCEL_COLUMNS, VENDOR_LIST_COLUMNS, VENDOR_ROSTER_KIND_LABELS,
   clientCellText, countVendorsByKind, filterVendorsByKind, parseSeqInput, vendorCategoryLabel, vendorCellText, vendorRosterKind,
 } from "../roster-columns";
 import { NEW_ROSTER_ID, clientFormFrom, clientFormToInput, emptyClientForm, emptyVendorForm, rosterDetailHref, rosterFormDirty, vendorFormFrom, vendorFormToInput } from "../roster-forms";
@@ -35,6 +35,10 @@ const client = (over: Partial<Client> = {}): Client => ({
 describe("列表欄位對齊 Excel", () => {
   it("廠商：15 欄（2026-12-27 業主拿掉「序」顯示，改拖曳排序），順序與欄名＝供應商資料／技師資料／送審相關單位的表頭", () => {
     expect(VENDOR_EXCEL_COLUMNS.map((c) => c.header)).toEqual(EXCEL_VENDOR_HEADERS);
+  });
+
+  it("廠商列表只留簡要欄（2026-12-27 業主：明細進內頁看）", () => {
+    expect(VENDOR_LIST_COLUMNS.map((c) => c.header)).toEqual(["簡稱", "類別", "細目", "公司名稱", "承辦窗口"]);
   });
 
   it("客戶：14 欄，順序與欄名＝客戶資料的表頭", () => {

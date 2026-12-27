@@ -12,7 +12,7 @@ import { apiErrorMessage } from "@/lib/api-client";
 import { mergeShownOrder, moveShown } from "@/lib/vendor-order";
 import { humanizeVendorDeleteError } from "@/lib/vendor-name-binding";
 import {
-  VENDOR_EXCEL_COLUMNS, VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS,
+  VENDOR_LIST_COLUMNS, VENDOR_ROSTER_KINDS, VENDOR_ROSTER_KIND_LABELS,
   countVendorsByKind, filterVendorsByKind, vendorCellText, vendorRosterKind,
 } from "@/lib/roster-columns";
 import { columnHasData } from "@/lib/visible-columns";
@@ -117,7 +117,7 @@ export default function VendorsPage() {
   const shown = useMemo(() => filterVendorsByKind(vendors, kind), [vendors, kind]);
   /** 有資料才顯示（2026-12 業主）：簡稱（凍結欄）與公司名稱一定顯示，其餘選填欄這批廠商都沒填就隱藏（Excel 匯出欄位不變）。 */
   const columns = useMemo(
-    () => VENDOR_EXCEL_COLUMNS.filter((col, i) => i === 0 || col.key === "name" || columnHasData(shown, (v) => vendorCellText(v, col.key))),
+    () => VENDOR_LIST_COLUMNS.filter((col, i) => i === 0 || col.key === "name" || columnHasData(shown, (v) => vendorCellText(v, col.key))),
     [shown],
   );
 
@@ -230,6 +230,17 @@ export default function VendorsPage() {
                               {kind === "all" && vendorRosterKind(v) !== "supplier" && (
                                 <Pill tone="gray" className="ml-1.5 align-middle">{VENDOR_ROSTER_KIND_LABELS[vendorRosterKind(v)]}</Pill>
                               )}
+                            </td>
+                          );
+                        }
+                        if (col.key === "contactName") {
+                          const cs = v.contacts ?? [];
+                          const first = cs[0];
+                          const label = first ? [first.name, first.title ? `（${first.title}）` : ""].join("") : value;
+                          return (
+                            <td key={col.key} className={`${ROSTER_TD_HOVER} whitespace-nowrap py-2 pr-3 text-gray-600`}>
+                              {label}
+                              {cs.length > 1 && <span className="ml-1 text-xs text-gray-400">共 {cs.length} 位</span>}
                             </td>
                           );
                         }

@@ -51,6 +51,18 @@ export const VENDOR_EXCEL_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> 
   { header: "網址", key: "website" },
 ];
 
+/**
+ * 廠商列表只留簡要欄（2026-12-27 業主：列表一眼掃完，明細點進公司內頁看）。
+ * 編號／TEL／FAX／Mobil／E-mail／公司地址／統編／付款方式／備註／網址只在內頁顯示。
+ */
+export const VENDOR_LIST_COLUMNS: ReadonlyArray<RosterColumn<VendorColumnKey>> = [
+  { header: "簡稱", key: "shortName" },
+  { header: "類別", key: "category" },
+  { header: "細目", key: "subCategory" },
+  { header: "公司名稱", key: "name" },
+  { header: "承辦窗口", key: "contactName", multiline: true },
+];
+
 /** Excel「客戶資料」的欄位（原 14 欄 A:N，2026-10-27 起不顯示「序」、區域移到第一欄）。「公司地址」存在 invoiceAddress、「Mobil」存在 contactPhone、「收款方式」存在 paymentMethod。 */
 export const CLIENT_EXCEL_COLUMNS: ReadonlyArray<RosterColumn<ClientColumnKey>> = [
   // 2026-10-27 業主：拿掉「序」、「區域」放第一欄（資料欄位 seq 保留，只是不顯示）。
