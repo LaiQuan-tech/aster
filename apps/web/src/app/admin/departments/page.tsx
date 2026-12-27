@@ -11,7 +11,7 @@
  * 最後一位在職管理員不能降級或停用（409 last_admin）。
  */
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEvent } from "react";
 import Link from "next/link";
 import { Button, Card, EmptyState, InlineError, PrimaryButton, Skeleton, inputCls, labelCls, useToast } from "@/components/admin-ui";
 import {
@@ -30,7 +30,6 @@ import { employeeRoleLabel } from "@/lib/employee-edit";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { getMeCached } from "@/lib/ess-state";
 import { managerIdsOf, managerLabelOf } from "@/lib/manager-order";
-import { layoutOrgCanvas, orgNodeHeight, ORG_NODE_W, type OrgLayoutNode } from "@/lib/org-canvas-layout";
 import { isAdminRole } from "@/lib/roles";
 import { ManagerOrderEditor } from "./_components/ManagerOrderEditor";
 
@@ -58,14 +57,11 @@ export default function DepartmentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [zoom, setZoom] = useState(1);
   const [keyword, setKeyword] = useState("");
   const [panel, setPanel] = useState<Panel>(null);
   const [drag, setDrag] = useState<DragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const panRef = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -133,19 +129,6 @@ export default function DepartmentsPage() {
     [peopleByDept, descendantIds],
   );
 
-  /** 畫布節點樹（含未分部門偽節點，放在最後一個根）。 */
-  const layoutTree = useMemo((): OrgLayoutNode[] => {
-    const build = (d: Department): OrgLayoutNode => ({
-      id: d.id,
-      height: orgNodeHeight(peopleByDept.get(d.id)?.length ?? 0),
-      children: collapsed.has(d.id) ? [] : (childrenOf.get(d.id) ?? []).map(build),
-    });
-    const roots = (childrenOf.get(null) ?? []).map(build);
-    roots.push({ id: UNASSIGNED, height: orgNodeHeight(peopleByDept.get(UNASSIGNED)?.length ?? 0), children: [] });
-    return roots;
-  }, [childrenOf, collapsed, peopleByDept]);
-
-  const layout = useMemo(() => layoutOrgCanvas(layoutTree), [layoutTree]);
   const deptById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const adminCount = activeEmployees.filter((e) => isAdminRole(e.role)).length;
 
@@ -256,26 +239,6 @@ export default function DepartmentsPage() {
     }
   }
 
-  function fitZoom() {
-    const el = canvasRef.current;
-    if (!el || layout.width === 0) return;
-    setZoom(Math.min(1, Math.max(0.3, (el.clientWidth - 24) / layout.width)));
-  }
-
-  function onCanvasPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if ((e.target as Element).closest("[data-org-node]")) return;
-    const el = canvasRef.current;
-    if (!el) return;
-    panRef.current = { x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop };
-  }
-  function onCanvasPointerMove(e: PointerEvent<HTMLDivElement>) {
-    const pan = panRef.current;
-    const el = canvasRef.current;
-    if (!pan || !el) return;
-    el.scrollLeft = pan.sl - (e.clientX - pan.x);
-    el.scrollTop = pan.st - (e.clientY - pan.y);
-  }
-
   const dragLabel = drag
     ? drag.type === "dept"
       ? `部門「${deptById.get(drag.id)?.name ?? ""}」`
@@ -286,62 +249,37 @@ export default function DepartmentsPage() {
 
   function PersonRow({ person }: { person: Employee }) {
     const hasAdmin = isAdminRole(person.role);
-    const roleValue = hasAdmin ? person.role : "hr_admin";
     return (
       <div
         draggable
         onDragStart={(e) => onDragStart(e, { type: "person", id: person.id })}
         onDragEnd={onDragEnd}
-        className={`rounded-lg border border-gray-100 bg-white px-2 py-1.5 ${drag?.type === "person" && drag.id === person.id ? "opacity-40" : ""}`}
+        className={`flex flex-wrap items-center gap-2 rounded-lg border border-gray-100 bg-white px-2.5 py-2 ${drag?.type === "person" && drag.id === person.id ? "opacity-40" : ""}`}
         data-person-row={person.id}
       >
-        <div className="flex items-center gap-1.5">
-          <span className="cursor-grab text-gray-300" title="拖曳換部門" aria-hidden>⠿</span>
-          <Link href={`/admin/employees/${person.id}`} className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 hover:underline">
-            {person.name}
-            {person.emp_no && <span className="ml-1 text-xs font-normal text-gray-400">{person.emp_no}</span>}
-          </Link>
-          {hasAdmin && (
-            <span className="shrink-0 rounded-full bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700">{employeeRoleLabel(person.role)}</span>
-          )}
-        </div>
-        <div className="mt-1 flex items-center gap-2 pl-5">
-          <label className="flex shrink-0 cursor-pointer items-center gap-1 text-xs text-gray-500">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={hasAdmin}
-              aria-label={`${person.name} 後台權限`}
-              disabled={busy}
-              onClick={() => void changeRole(person, hasAdmin ? "employee" : roleValue)}
-              className={`relative h-5 w-9 shrink-0 rounded-full transition ${hasAdmin ? "bg-blue-600" : "bg-gray-200"}`}
-            >
-              <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${hasAdmin ? "left-[18px]" : "left-0.5"}`} />
-            </button>
-            後台
-          </label>
-          <select
-            aria-label={`${person.name} 後台角色`}
-            className="min-w-0 flex-1 rounded-md border border-gray-200 bg-white px-1.5 py-1 text-xs disabled:bg-gray-50 disabled:text-gray-400"
-            value={roleValue}
-            disabled={!hasAdmin || busy}
-            onChange={(e) => void changeRole(person, e.target.value)}
-          >
-            {ROLE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value} disabled={o.value === "platform_admin" && me?.role !== "platform_admin" && person.role !== "platform_admin"}>
-                {o.label}
-                {o.value === "platform_admin" && me?.role !== "platform_admin" && person.role !== "platform_admin" ? "（僅平台管理員可指派）" : ""}
-              </option>
-            ))}
+        <span className="cursor-grab rounded bg-gray-50 px-1.5 py-1 text-xs text-gray-400" title="按住拖到其他部門">⠿ 拖</span>
+        <Link href={`/admin/employees/${person.id}`} className="min-w-[120px] flex-1 truncate text-sm font-medium text-gray-900 hover:underline">
+          {person.name}
+          {person.emp_no && <span className="ml-1 text-xs font-normal text-gray-400">{person.emp_no}</span>}
+        </Link>
+        <label className="flex items-center gap-1 text-xs text-gray-500">移到
+          <select aria-label={`把 ${person.name} 移到部門`} className="rounded-md border border-gray-200 bg-white px-1.5 py-1 text-xs" value={person.dept_id && deptById.has(person.dept_id) ? person.dept_id : UNASSIGNED} disabled={busy}
+            onChange={(e)=>{ const t=e.target.value; void (async()=>{ setBusy(true); try{ await updateEmployee(person.id,{deptId:t===UNASSIGNED?null:t}); toast.show(`已把 ${person.name} 移到${t===UNASSIGNED?"未分部門":deptById.get(t)?.name}`,"success"); await load(); }catch(err){ toast.show(describeEmployeeError(err,"移動失敗"),"error"); } finally{ setBusy(false);} })(); }}>
+            <option value={UNASSIGNED}>未分部門</option>
+            {rows.map((d)=><option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
-        </div>
+        </label>
+        <label className="flex items-center gap-1 text-xs text-gray-500">後台權限
+          <select aria-label={`${person.name} 後台權限`} className={`rounded-md border px-1.5 py-1 text-xs ${hasAdmin?"border-blue-200 bg-blue-50 font-medium text-blue-700":"border-gray-200 bg-white text-gray-500"}`} value={hasAdmin?person.role:"employee"} disabled={busy} onChange={(e)=>void changeRole(person,e.target.value)}>
+            <option value="employee">無後台（員工端）</option>
+            {ROLE_OPTIONS.map((o)=><option key={o.value} value={o.value} disabled={o.value==="platform_admin" && me?.role!=="platform_admin" && person.role!=="platform_admin"}>{o.label}</option>)}
+          </select>
+        </label>
       </div>
     );
   }
 
-  function DeptNode({ deptId }: { deptId: string }) {
-    const pos = layout.positions.get(deptId);
-    if (!pos) return null;
+  function DeptSection({ deptId, depth = 0 }: { deptId: string; depth?: number }) {
     const isUnassigned = deptId === UNASSIGNED;
     const dept = isUnassigned ? null : deptById.get(deptId);
     const people = peopleByDept.get(deptId) ?? [];
@@ -350,79 +288,38 @@ export default function DepartmentsPage() {
     const isDrop = dropTarget === deptId;
     const dimmed = matchDeptIds !== null && !matchDeptIds.has(deptId);
     const managerLabel = dept ? managerLabelOf(dept) : "";
+    if (dimmed && !isUnassigned) return null;
     return (
-      <div
-        data-org-node={deptId}
-        onDragOver={(e) => onNodeDragOver(e, deptId)}
-        onDragLeave={() => setDropTarget((t) => (t === deptId ? null : t))}
-        onDrop={(e) => void onNodeDrop(e, deptId)}
-        className={`absolute rounded-2xl border bg-white shadow-sm transition ${isDrop ? "border-green-500 ring-4 ring-green-200" : "border-gray-200"} ${dimmed ? "opacity-35" : ""} ${drag?.type === "dept" && drag.id === deptId ? "opacity-40" : ""}`}
-        style={{ left: pos.x, top: pos.y, width: ORG_NODE_W, minHeight: pos.height }}
-      >
-        <div
-          draggable={!isUnassigned}
-          onDragStart={(e) => dept && onDragStart(e, { type: "dept", id: dept.id })}
-          onDragEnd={onDragEnd}
-          className={`flex items-center gap-1.5 rounded-t-2xl px-3 py-2 ${isUnassigned ? "bg-gray-50" : "cursor-grab bg-slate-50 active:cursor-grabbing"}`}
-          title={isUnassigned ? undefined : "拖曳部門卡到另一個部門＝改上層"}
+      <div style={{ marginLeft: depth * 24 }} className="mt-2">
+        <section
+          data-org-node={deptId}
+          onDragOver={(e) => onNodeDragOver(e, deptId)}
+          onDragLeave={() => setDropTarget((t) => (t === deptId ? null : t))}
+          onDrop={(e) => void onNodeDrop(e, deptId)}
+          className={`rounded-2xl border-2 bg-white transition ${isDrop ? "border-green-500 bg-green-50 ring-4 ring-green-200" : isUnassigned && people.length>0 ? "border-amber-300 bg-amber-50/50" : "border-gray-200"}`}
         >
-          {!isUnassigned && <span className="text-gray-300" aria-hidden>⠿</span>}
-          <span className="min-w-0 flex-1 truncate font-semibold text-gray-900">{isUnassigned ? "未分部門" : dept?.name}</span>
-          <span className="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[11px] tabular-nums text-gray-500">
-            {isUnassigned ? `${people.length} 人` : `${subtreePeopleCount(deptId)} 人`}
-          </span>
-          {kids.length > 0 && (
-            <button
-              type="button"
-              aria-label={isCollapsed ? "展開子部門" : "收合子部門"}
-              className="shrink-0 rounded-md px-1 text-xs text-gray-500 hover:bg-gray-100"
-              onClick={() =>
-                setCollapsed((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(deptId)) next.delete(deptId);
-                  else next.add(deptId);
-                  return next;
-                })
-              }
-            >
-              {isCollapsed ? `▸ ${kids.length}` : "▾"}
-            </button>
-          )}
-        </div>
-        <div className="px-3 pt-1 text-[11px] text-gray-400">
-          {isUnassigned ? "拖人員到這裡＝移出部門；拖部門到這裡＝變根部門" : `${dept?.code ?? ""}${managerLabel ? ` · 主管 ${managerLabel}` : ""}`}
-        </div>
-        <div className="space-y-1.5 px-2.5 py-2">
-          {people.length === 0 ? (
-            <p className="py-1 text-center text-xs text-gray-300">尚無人員（拖人員卡到這裡）</p>
-          ) : (
-            people.map((person) => <PersonRow key={person.id} person={person} />)
-          )}
-        </div>
-        <div className="flex gap-1 px-2.5 pb-2.5">
-          {!isUnassigned && (
-            <button type="button" className="flex-1 rounded-md border border-gray-200 py-1 text-xs text-gray-600 hover:bg-gray-50" onClick={() => setPanel({ kind: "addDept", parentId: deptId })}>
-              ＋子部門
-            </button>
-          )}
-          <button
-            type="button"
-            className="flex-1 rounded-md border border-gray-200 py-1 text-xs text-gray-600 hover:bg-gray-50"
-            onClick={() => setPanel({ kind: "addPerson", deptId: isUnassigned ? null : deptId })}
-          >
-            ＋人員
-          </button>
-          {dept && (
-            <>
-              <button type="button" className="rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-600 hover:bg-gray-50" onClick={() => setPanel({ kind: "editDept", dept })}>
-                編輯
-              </button>
-              <button type="button" aria-label={`刪除${dept.name}`} className="rounded-md border border-gray-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50" onClick={() => void onDeleteDept(dept)}>
-                刪
-              </button>
-            </>
-          )}
-        </div>
+          <div draggable={!isUnassigned} onDragStart={(e)=>dept&&onDragStart(e,{type:"dept",id:dept.id})} onDragEnd={onDragEnd}
+            className={`flex flex-wrap items-center gap-2 rounded-t-2xl px-3 py-2.5 ${isUnassigned?"bg-amber-100/60":"cursor-grab bg-slate-50"}`} title={isUnassigned?undefined:"按住拖到其他部門＝改上層"}>
+            {kids.length>0 && <button type="button" aria-label={isCollapsed?"展開子部門":"收合子部門"} className="rounded-md px-1 text-gray-500 hover:bg-gray-100" onClick={()=>setCollapsed(prev=>{const n=new Set(prev); if(n.has(deptId))n.delete(deptId); else n.add(deptId); return n;})}>{isCollapsed?"▸":"▾"}</button>}
+            {!isUnassigned && <span className="rounded bg-white px-1.5 py-0.5 text-xs text-gray-400">⠿ 拖部門</span>}
+            <span className="text-base font-bold text-gray-900">{isUnassigned?"⚠️ 未分部門":dept?.name}</span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-xs tabular-nums text-gray-600">{isUnassigned?people.length:subtreePeopleCount(deptId)} 人</span>
+            {managerLabel && <span className="text-xs text-gray-500">主管：{managerLabel}</span>}
+            {isUnassigned && people.length>0 && <span className="text-xs font-medium text-amber-700">請把這些人拖到下面部門，或用每列「移到」選部門</span>}
+            {isDrop && <span className="ml-auto rounded-full bg-green-600 px-2 py-0.5 text-xs font-bold text-white">放開就移到這裡</span>}
+            <span className="ml-auto flex gap-1">
+              {!isUnassigned && <button type="button" className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs" onClick={()=>setPanel({kind:"addDept",parentId:deptId})}>＋子部門</button>}
+              <button type="button" className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs" onClick={()=>setPanel({kind:"addPerson",deptId:isUnassigned?null:deptId})}>＋人員</button>
+              {dept && <><button type="button" className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs" onClick={()=>setPanel({kind:"editDept",dept})}>編輯</button>
+              <button type="button" className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs text-red-600" onClick={()=>void onDeleteDept(dept)}>刪除</button></>}
+            </span>
+          </div>
+          <div className="space-y-1.5 px-3 py-2">
+            {people.length===0 ? <p className="rounded-lg border border-dashed border-gray-200 py-2 text-center text-xs text-gray-400">把人員拖到這裡，或按右上「＋人員」</p>
+              : people.map((person)=><PersonRow key={person.id} person={person} />)}
+          </div>
+        </section>
+        {!isCollapsed && kids.map((k)=><DeptSection key={k.id} deptId={k.id} depth={depth+1} />)}
       </div>
     );
   }
@@ -446,16 +343,14 @@ export default function DepartmentsPage() {
               aria-label="搜尋部門或人員"
               className="w-44 rounded-lg border border-gray-200 px-3 py-1.5 text-sm"
             />
-            <div className="flex items-center gap-1" aria-label="畫布縮放">
-              <button type="button" className="rounded-md border border-gray-200 px-2 py-1 text-xs" onClick={() => setZoom((z) => Math.max(0.3, Math.round((z - 0.1) * 10) / 10))}>−</button>
-              <span className="w-11 text-center text-xs tabular-nums text-gray-500">{Math.round(zoom * 100)}%</span>
-              <button type="button" className="rounded-md border border-gray-200 px-2 py-1 text-xs" onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.1) * 10) / 10))}>＋</button>
-              <button type="button" className="rounded-md border border-gray-200 px-2 py-1 text-xs" onClick={fitZoom}>全覽</button>
-            </div>
             <PrimaryButton onClick={() => setPanel({ kind: "addDept", parentId: null })}>＋新增部門</PrimaryButton>
           </div>
         </div>
-        <p className="mt-1 text-xs text-gray-400">拖部門卡到另一個部門＝改上層；拖人員卡到部門＝換部門；人員列的「後台」開關與角色即時生效。</p>
+        <ol className="mt-2 grid gap-1.5 text-sm text-gray-700 sm:grid-cols-3">
+          <li className="rounded-lg bg-blue-50 px-3 py-2"><b>1. 換部門</b>：拖人員列到部門，或用「移到」直接選</li>
+          <li className="rounded-lg bg-blue-50 px-3 py-2"><b>2. 改組織層級</b>：拖部門標題到另一個部門底下</li>
+          <li className="rounded-lg bg-blue-50 px-3 py-2"><b>3. 後台權限</b>：每人右邊選「無後台／會計／HR…」即時生效</li>
+        </ol>
         {drag && (
           <p role="status" className="mt-2 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700">
             拖曳中：{dragLabel}
@@ -469,38 +364,10 @@ export default function DepartmentsPage() {
         ) : rows.length === 0 && activeEmployees.length === 0 ? (
           <EmptyState title="尚無部門與人員" hint="按「＋新增部門」建立第一個部門" />
         ) : (
-          <div
-            ref={canvasRef}
-            data-testid="org-canvas"
-            className="mt-3 max-h-[75vh] cursor-grab overflow-auto rounded-xl bg-[radial-gradient(circle,#e5e7eb_1px,transparent_1px)] [background-size:22px_22px] active:cursor-grabbing"
-            onPointerDown={onCanvasPointerDown}
-            onPointerMove={onCanvasPointerMove}
-            onPointerUp={() => (panRef.current = null)}
-            onPointerLeave={() => (panRef.current = null)}
-          >
-            <div style={{ width: layout.width * zoom + 24, height: layout.height * zoom + 24 }} className="relative">
-              <div className="absolute left-3 top-3 origin-top-left" style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})` }}>
-                <svg className="pointer-events-none absolute inset-0" width={layout.width} height={layout.height} aria-hidden>
-                  {rows.map((d) => {
-                    if (!d.parent_id || collapsed.has(d.parent_id)) return null;
-                    const parent = layout.positions.get(d.parent_id);
-                    const child = layout.positions.get(d.id);
-                    if (!parent || !child) return null;
-                    const x1 = parent.x + parent.width / 2;
-                    const y1 = parent.y + parent.height;
-                    const x2 = child.x + child.width / 2;
-                    const y2 = child.y;
-                    const midY = (y1 + y2) / 2;
-                    return (
-                      <path key={d.id} d={`M ${x1} ${y1} V ${midY} H ${x2} V ${y2}`} fill="none" stroke="#cbd5e1" strokeWidth={2} />
-                    );
-                  })}
-                </svg>
-                {[...layout.positions.keys()].map((id) => (
-                  <DeptNode key={id} deptId={id} />
-                ))}
-              </div>
-            </div>
+          <div data-testid="org-tree">
+            {(peopleByDept.get(UNASSIGNED)?.length ?? 0) > 0 && <DeptSection deptId={UNASSIGNED} />}
+            {(childrenOf.get(null) ?? []).map((d) => <DeptSection key={d.id} deptId={d.id} />)}
+            {(peopleByDept.get(UNASSIGNED)?.length ?? 0) === 0 && <DeptSection deptId={UNASSIGNED} />}
           </div>
         )}
       </Card>
