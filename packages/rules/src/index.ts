@@ -240,3 +240,12 @@ export {
   type WorklogInterviewTrigger,
   type WorklogInterviewStatus,
 } from "./worklog.js";
+// 2026-12-27 會計的後台可見範圍（web 導覽與 API 首頁彙總共用；含側欄合併的舊分區對照）
+export {
+  ACCOUNTANT_DEFAULT_SCOPE,
+  LEGACY_TAB_ALIASES,
+  MERGED_ADMIN_SECTIONS,
+  accountantNavScope,
+  accountantTabAllowed,
+  type AccountantNavScope,
+} from "./admin-role-nav.js";

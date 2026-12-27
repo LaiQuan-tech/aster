@@ -2,7 +2,7 @@
 
 /**
  * 後台公務車 · 預約總覽 `/admin/vehicles/bookings`：全公司預約（scope=all），篩選車／狀態／日期；
- * HR 可代為取消（理由必填，API 會通知本人）。簽核本身仍在「假單與簽核」（種類篩「公務車預約」）。
+ * HR 可代為取消（理由必填，API 會通知本人）。簽核本身仍在「出勤與簽核」（種類篩「公務車預約」）。
  * `?vehicleId=` 預選車輛（車輛資料頁的「全部」連結）。
  */
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -119,7 +119,7 @@ function BookingsInner() {
         <p className="mt-3 text-xs text-gray-500">
           簽核在「
           <Link href="/admin/approvals" className="underline">
-            假單與簽核
+            出勤與簽核
           </Link>
           」（種類選「公務車預約」）。
         </p>

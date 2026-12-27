@@ -1,5 +1,5 @@
 /**
- * 遲到說明（late_reports，2026-10-11）client＋型別。後台「出勤 → 遲到說明」與員工端簽核頁共用。
+ * 遲到說明（late_reports，2026-10-11）client＋型別。後台「出勤與簽核 → 打卡紀錄」的遲到說明與員工端簽核頁共用。
  *
  *   GET  /late-reports?period=&employeeId=&decision=   老闆／HR 看全公司、主管看部屬、每人看自己
  *   POST /late-reports/:id/decision { decision, note? } 只有老闆（其他人 403 not_boss）

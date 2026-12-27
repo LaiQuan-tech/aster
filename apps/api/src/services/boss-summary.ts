@@ -1,3 +1,4 @@
+import { accountantTabAllowed } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
@@ -17,8 +18,8 @@ import { lateReportLockedReason, loadLateReportLocks, type LateReportRow } from 
  *
  * ── 角色裁切（bossSummaryScope）────────────────────────────────────────
  *   • hr_admin／platform_admin：全部（本月放款支出除外，見下）。
- *   • accountant：比照後台導覽（web lib/admin-nav.ts roleNavOf：tenants.features.roles.accountant 覆蓋，
- *     沒設＝ACCOUNTANT_DEFAULT_NAV）——放款待簽核看「財務 → 放款」分頁、出勤異常／合規警示看「出勤 → 出勤月表」分頁。
+ *   • accountant：比照後台導覽（@hr/rules accountantNavScope，與 web 同一份：tenants.features.roles.accountant 覆蓋，
+ *     沒設＝ACCOUNTANT_DEFAULT_SCOPE）——放款待簽核看「財務 → 放款」分頁、出勤異常／合規警示看「出勤與簽核 → 出勤統計表」分頁。
  *     未收款看「財務 → 請款與未收款」分頁、專案示警看「財務 → 報表」分頁（示警是它的子分頁）、本月放款支出跟放款分頁走。
  *     假單待簽（HR 全租戶口徑）、加班超額另計（薪資級，API 本身 requireHrAdmin）、人事（/dashboard/headcount
  *     requireHrAdmin）一律不給。
@@ -98,45 +99,8 @@ export function legacyGroupFinancials(role: string | null | undefined): boolean 
   return role === "hr_admin" || role === "platform_admin"
 }
 
-/** 會計預設可見範圍——與 web lib/admin-nav.ts ACCOUNTANT_DEFAULT_NAV 同步。 */
-const ACCOUNTANT_DEFAULT_SECTIONS: readonly string[] = ["home", "finance", "attendance", "payroll", "people", "settings"]
-const ACCOUNTANT_DEFAULT_TABS: Readonly<Record<string, readonly string[]>> = {
-  finance: ["projects", "disbursements", "directory"],
-  attendance: ["sheets"],
-  payroll: ["expenses", "advances"],
-  people: ["employees"],
-  settings: ["optionLists"],
-}
-
-/**
- * 已合併掉的舊分頁 key → 承接它的分頁（與 web lib/admin-nav.ts LEGACY_TAB_ALIASES 同步）。
- * 2026-10-27：receivables（請款與未收款）併入 disbursements（請款與放款）。
- */
-const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = { receivables: "disbursements" }
-
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v)
-}
-
-/**
- * 會計能不能看某個後台分頁（web roleNavOf＋sanitizeRoleNav 的鏡像）：
- * features.roles.accountant 不是物件 → 預設範圍；是物件 → sections 有陣列就用它（否則預設），
- * tabs 只看覆蓋值本身（分區沒列＝該區全部分頁）。
- */
-export function accountantTabAllowed(features: unknown, section: string, tab: string): boolean {
-  const roles = isRecord(features) ? features.roles : null
-  const raw = isRecord(roles) ? roles.accountant : null
-  if (!isRecord(raw)) {
-    return ACCOUNTANT_DEFAULT_SECTIONS.includes(section) && (ACCOUNTANT_DEFAULT_TABS[section]?.includes(LEGACY_TAB_ALIASES[tab] ?? tab) ?? true)
-  }
-  const sections = Array.isArray(raw.sections)
-    ? raw.sections.filter((s): s is string => typeof s === "string")
-    : ACCOUNTANT_DEFAULT_SECTIONS
-  if (!sections.includes(section)) return false
-  const tabs = isRecord(raw.tabs) ? raw.tabs[section] : undefined
-  if (!Array.isArray(tabs)) return true
-  const want = LEGACY_TAB_ALIASES[tab] ?? tab
-  return tabs.some((t) => typeof t === "string" && (LEGACY_TAB_ALIASES[t] ?? t) === want)
 }
 
 export function bossSummaryScope(role: string | null | undefined, features: unknown): BossRoleScope {
@@ -156,7 +120,7 @@ export function bossSummaryScope(role: string | null | undefined, features: unkn
     return {
       leaveApprovals: false,
       disbursementApprovals: disbursementsTab,
-      attendance: accountantTabAllowed(features, "attendance", "sheets"),
+      attendance: accountantTabAllowed(features, "attendanceApprovals", "statements"),
       overtime: false,
       people: false,
       // 未收款在「請款與放款」頁（2026-10-27 合併），可見性跟著該分頁走。

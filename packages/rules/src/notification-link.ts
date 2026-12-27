@@ -36,7 +36,7 @@ const APPROVER_EVENTS = new Set(["submitted", "advanced", "reassigned", "reminde
 /** 申請單簽核連結：HR 覆核關（有後台權限）→ 後台簽核頁；其餘簽核人 → ESS 待我簽核。 */
 function requestApproverLink(payload: Record<string, unknown>): string {
   const requestId = str(payload.requestId)
-  // accountant（會計）預設導覽沒有「假單與簽核」，後台簽核頁進不去 → 仍走 ESS。
+  // accountant（會計）預設導覽沒有「簽核」分頁，後台簽核頁進不去 → 仍走 ESS。
   const stepKind = str(payload.stepKind)
   const hr = str(payload.recipientRole) === "hr" || stepKind === "hr" || stepKind === "hr_admin"
   if (hr) {

@@ -114,7 +114,7 @@ HR 配發暫時密碼（`POST /employees` 帶密碼、或「配發暫時密碼�
      **直接在頁面上翻該次快照的表內容**（`/backups/:period/runs/:run/tables/:table/rows`，每頁 ≤ 200 列）。
    - **保留 84 個月（7 年）**，超過的由維護人員手動從 Storage 清（目前沒有自動清除，避免誤刪）。
 2. **發薪鎖定＝整公司月結 Final**（2026-10-11 業主拍板：每個月一個月結開關，HR 按「完成本月發薪」就鎖住該月）——
-   `POST /payroll-periods/:period/close`（HR；後台「薪資與費用 › 月結與發薪鎖定」卡）：**四項檢查全過才能鎖，沒有強制略過**——
+   `POST /payroll-periods/:period/close`（HR；後台「人事與薪資 › 月結發薪」的「月結與發薪鎖定」卡）：**四項檢查全過才能鎖，沒有強制略過**——
    ① 在職員工的月表全部 approved／locked ② 該月已核准假單全部核銷 ③ 該月報銷已月結 ④ 該月薪資單全部定稿
    （`GET /payroll-periods/:period/checklist` 看每項完成數／應完成數與未完成清單）。未全過 → 409 `checklist_incomplete`
    附整份清單；通過就把 approved 月表轉 locked（沿用 `lockSheet`）並寫 `period_closes`（status `closed`，記 sheet_count／
@@ -164,7 +164,7 @@ HR 配發暫時密碼（`POST /employees` 帶密碼、或「配發暫時密碼�
      `GET|POST /payroll-adjustments`、`PATCH|DELETE /payroll-adjustments/:id`（`apps/api/src/routes/payroll-adjustments.ts`）：
      每筆＝員工＋`period`（放進哪一期的薪資單）＋名稱＋帶正負號的金額＋是否課稅＋更正的月份（`related_period`）＋HR 備註
      （備註不會印在薪資單上）。新增／修改／刪除遇到該月已發薪鎖定 → 409 `period_closed`、該員工該期薪資單已定稿 → 409
-     `payslip_finalized`；非 HR 403；寫 audit。後台入口：「薪資與費用 › 薪資作業」的「薪資加減項（前期更正）」卡
+     `payslip_finalized`；非 HR 403；寫 audit。後台入口：「人事與薪資 › 月結發薪」的「薪資加減項（前期更正）」卡
      （每位員工可展開編輯；重新開放月結的對話框裡「前往前期更正」連結也指到這裡）。
      **併進薪資單的方式**（`POST /payroll/run` → 引擎 `computePayslip` 第 6 個參數；`packages/rules/src/payroll-engine.ts` 檔頭有完整說明）：
      課稅的補發 → 計入**應發 gross**（併入扣繳基礎＝薪資所得）；不課稅的補發 → 不進 gross、只加在實發；扣回（負）→ 計入**應扣**、

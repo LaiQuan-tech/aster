@@ -1,7 +1,7 @@
 import { apiFetch } from "./api-client";
 
 /**
- * 後台出勤 › 打卡紀錄：當日總覽／週表（2026-10-27）。API：GET /attendance/punch-overview（apps/api
+ * 後台出勤與簽核 › 打卡紀錄：當日總覽／週表（2026-10-27）。API：GET /attendance/punch-overview（apps/api
  * routes/punch-overview.ts）。狀態判斷全在後端（與出勤月表同一份結算計算），這裡只做顯示用的小工具。
  */
 

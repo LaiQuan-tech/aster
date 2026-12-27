@@ -1,5 +1,6 @@
 import type { Server } from "node:http"
 import express, { type NextFunction, type Request, type Response } from "express"
+import { accountantTabAllowed } from "@hr/rules"
 import request from "supertest"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { vi } from "vitest"
@@ -10,7 +11,6 @@ vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase
 import { dashboardRouter } from "../routes/dashboard.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import {
-  accountantTabAllowed,
   aggregateSheetAnomalies,
   bossSummaryScope,
   bossEmpIdOf,
@@ -104,7 +104,7 @@ function seed(features: Row = {}) {
   ]
 }
 
-describe("bossSummaryScope／accountantTabAllowed（鏡像 web roleNavOf）", () => {
+describe("bossSummaryScope／accountantTabAllowed（與 web roleNavOf 共用 @hr/rules accountantNavScope）", () => {
   it("HR／平台管理員除了本月放款支出（首頁那格顯示本年收入）全部可見；一般員工全部不可見", () => {
     for (const role of ["hr_admin", "platform_admin"]) {
       const { monthDisbursements, ...rest } = bossSummaryScope(role, null)
@@ -135,19 +135,32 @@ describe("bossSummaryScope／accountantTabAllowed（鏡像 web roleNavOf）", ()
 
   it("features.roles.accountant 覆蓋：拿掉出勤分區、或 finance 只開 projects", () => {
     const noAttendance = { roles: { accountant: { sections: ["finance"] } } }
-    expect(accountantTabAllowed(noAttendance, "attendance", "sheets")).toBe(false)
+    expect(accountantTabAllowed(noAttendance, "attendanceApprovals", "statements")).toBe(false)
     expect(accountantTabAllowed(noAttendance, "finance", "disbursements")).toBe(true) // 沒列 tabs＝全部分頁
     const onlyProjects = { roles: { accountant: { sections: ["finance", "attendance"], tabs: { finance: ["projects"] } } } }
     expect(accountantTabAllowed(onlyProjects, "finance", "disbursements")).toBe(false)
-    // 2026-10-27 請款與未收款併入請款與放款：存舊 key receivables 的租戶視同勾了 disbursements（與 web LEGACY_TAB_ALIASES 同步）
+    // 2026-10-27 請款與未收款併入請款與放款：存舊 key receivables 的租戶視同勾了 disbursements
     const legacyOnly = { roles: { accountant: { sections: ["finance"], tabs: { finance: ["projects", "receivables"] } } } }
     expect(accountantTabAllowed(legacyOnly, "finance", "disbursements")).toBe(true)
     expect(bossSummaryScope("accountant", legacyOnly)).toMatchObject({ receivables: true, disbursementApprovals: true, monthDisbursements: true })
     const newKey = { roles: { accountant: { sections: ["finance"], tabs: { finance: ["disbursements"] } } } }
     expect(accountantTabAllowed(newKey, "finance", "receivables")).toBe(true)
-    expect(accountantTabAllowed(onlyProjects, "attendance", "sheets")).toBe(true)
+    expect(accountantTabAllowed(onlyProjects, "attendanceApprovals", "statements")).toBe(true)
+    // 2026-11-09 之後設定頁存的是新 key statements；正式站目前這組設定，首頁要給出勤區塊
+    const savedStatements = {
+      roles: {
+        accountant: {
+          sections: ["home", "finance", "attendance", "payroll", "people", "settings"],
+          tabs: { people: ["employees"], finance: ["projects", "disbursements", "directory"], payroll: ["expenses"], settings: ["optionLists"], attendance: ["statements"] },
+        },
+      },
+    }
+    expect(bossSummaryScope("accountant", savedStatements)).toEqual(bossSummaryScope("accountant", null))
+    // 2026-12-27 側欄合併：只開舊「假單與簽核」的，不因併進同一分區就看到出勤
+    expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["approvals"] } } }).attendance).toBe(false)
+    expect(bossSummaryScope("accountant", { roles: { accountant: { sections: ["attendance"], tabs: { attendance: ["settlement"] } } } }).attendance).toBe(false)
     // 格式不對 → 預設範圍
-    expect(accountantTabAllowed({ roles: { accountant: "x" } }, "attendance", "sheets")).toBe(true)
+    expect(accountantTabAllowed({ roles: { accountant: "x" } }, "attendanceApprovals", "statements")).toBe(true)
   })
 })
 
