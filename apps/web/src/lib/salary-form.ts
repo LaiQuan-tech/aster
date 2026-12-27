@@ -1,5 +1,5 @@
 /**
- * 員工「薪資」分頁表單（2026-11-17 修「儲存薪資資料」按了沒反應）：
+ * 員工「薪資與勞健保」區表單（2026-11-17 修「儲存薪資資料」按了沒反應）：
  *   • salaryFormFromStructure：API 讀進來的薪資結構 → 表單字串。PostgREST 的 numeric 可能回數字，
  *     先前直接放進 state，存檔比對時對數字呼叫 .trim() 丟 TypeError，畫面沒有任何訊息就停住。
  *   • buildSalaryPutBody：表單 → PUT /salary/:id 的 body（純函式，測試用同一份）。

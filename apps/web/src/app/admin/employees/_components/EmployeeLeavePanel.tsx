@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
-import { Button, Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
+import { Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
 import { getLeaveTypes, getRequests, type LeaveRequest, type LeaveType } from "@/lib/admin-api";
 import { apiErrorMessage } from "@/lib/api-client";
 import { todayKey } from "@/lib/ess-format";
@@ -37,7 +37,23 @@ import {
 
 const TZ = "Asia/Taipei";
 
-export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
+/** 頁面底部「儲存」「取消」操作休假區用的把手（休假區自己沒有儲存鈕）。 */
+export interface LeavePanelControl {
+  /** 存改過的假別；回傳錯誤訊息，全部存成回 null。 */
+  submit: () => Promise<string | null>;
+  /** 放棄修改。 */
+  reset: () => void;
+}
+
+export function EmployeeLeavePanel({
+  employeeId,
+  control,
+  onDirtyChange,
+}: {
+  employeeId: string;
+  control?: { current: LeavePanelControl | null };
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const today = todayKey(TZ);
   const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
@@ -145,8 +161,8 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
     }
   }
 
-  async function save(targets: QuotaRow[]) {
-    if (saving || targets.length === 0) return;
+  async function save(targets: QuotaRow[]): Promise<string | null> {
+    if (saving || targets.length === 0) return null;
     setSaving(true);
     setMessage(null);
     let ok = 0;
@@ -167,7 +183,23 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
       await load();
     }
     setSaving(false);
+    return ok < targets.length ? `${targets.length - ok} 個假別的額度沒有存成，原因寫在該假別那一列` : null;
   }
+
+  function discard() {
+    setEdits({});
+    setRowErrors({});
+    setMessage(null);
+  }
+  const dirty = editable && dirtyRows.length > 0;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!control) return;
+    control.current = { submit: () => save(dirtyRows), reset: discard };
+    return () => {
+      control.current = null;
+    };
+  });
 
   const yearOptions = [thisYear - 2, thisYear - 1, thisYear, thisYear + 1];
 
@@ -175,14 +207,14 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
     <Card>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-gray-900">休假額度</h2>
+          <h2 className="text-base font-semibold text-gray-900">休假</h2>
           <p className="mt-0.5 text-xs text-gray-500">
             每個假別的本期給假額度（以 1 天 = {perDay ?? 8} 小時換算存成小時）。已用＝已核准、簽核中不扣；剩餘＝額度＋遞延−已用。
             修改後員工的「我的假別額度」、請假送單與簽核畫面同步生效。
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <label htmlFor="leave-quota-year" className="text-sm text-gray-600">
+          <label htmlFor="leave-quota-year" className="whitespace-nowrap text-sm text-gray-600">
             年度
           </label>
           <select
@@ -190,11 +222,10 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
             className={`${inputCls} w-28`}
             value={year}
             onChange={(e) => {
+              if (dirty && !window.confirm("這一年改過的額度還沒儲存，換年度會放棄這些修改。確定要換嗎？")) return;
               setYear(Number(e.target.value));
-              setEdits({});
-              setRowErrors({});
+              discard();
               setSelectedBucket({});
-              setMessage(null);
             }}
           >
             {yearOptions.map((y) => (
@@ -235,7 +266,6 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
                 <th className="py-2 pr-3 font-medium">簽核中</th>
                 <th className="py-2 pr-3 font-medium">剩餘</th>
                 {showNote && <th className="py-2 pr-3 font-medium">調整原因</th>}
-                {editable && <th className="py-2 font-medium" aria-label="動作" />}
               </tr>
             </thead>
             <tbody>
@@ -355,13 +385,6 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
                       {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
                     </td>
                     )}
-                    {editable && (
-                      <td className="py-3 whitespace-nowrap">
-                        <Button variant="secondary" size="sm" disabled={!dirty || saving} onClick={() => void save([row])}>
-                          儲存
-                        </Button>
-                      </td>
-                    )}
                   </tr>
                 );
               })}
@@ -374,14 +397,7 @@ export function EmployeeLeavePanel({ employeeId }: { employeeId: string }) {
         <Link href={leaveDetailHref(employeeId, year)} className="text-sm text-gray-600 hover:underline">
           查看調整歷程與餘額桶明細 →
         </Link>
-        {editable && (
-          <div className="flex items-center gap-2">
-            {message && <span className="text-sm text-green-600">{message}</span>}
-            <Button variant="primary" loading={saving} disabled={dirtyRows.length === 0} onClick={() => void save(dirtyRows)}>
-              全部儲存{dirtyRows.length > 0 ? `（${dirtyRows.length}）` : ""}
-            </Button>
-          </div>
-        )}
+        {message && <span role="status" className="text-sm text-green-600">{message}</span>}
       </div>
     </Card>
   );

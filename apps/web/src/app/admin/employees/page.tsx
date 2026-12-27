@@ -836,7 +836,7 @@ export default function EmployeesPage() {
     <>
       {message && <p className="rounded-lg bg-green-50 px-4 py-2 text-sm text-green-700">{message}</p>}
 
-      {/* 2026-11-17 薪資設定不完整（缺本薪／時薪）提示：HR／平台管理員／會計；名單點進該員工「薪資」分頁。 */}
+      {/* 2026-11-17 薪資設定不完整（缺本薪／時薪）提示：HR／平台管理員／會計；名單點進該員工「薪資與勞健保」區。 */}
       {isAdminRole(viewer?.role) && <IncompleteSalaryNotice variant="employees" linkable={isHrRole(viewer?.role)} />}
 
       {/* 資料異動待審是 HR 的核准佇列（核准／退回只有 HR 能打）；會計只會看到自己的待審單，按了必 403，所以不顯示。 */}
@@ -857,7 +857,7 @@ export default function EmployeesPage() {
               <div className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid="from-offer">
                 <p>
                   已從招募帶入錄用資料，請確認後再建立。核薪 {formatMoney(fromOffer.salary === null ? null : Number(fromOffer.salary), { empty: "未填" })}
-                  （僅供參考，不會自動寫入薪資；建立後請到該員工的「薪資」分頁設定）。
+                  （僅供參考，不會自動寫入薪資；建立後請到該員工的「薪資與勞健保」設定）。
                 </p>
                 {offerDuplicate && (
                   <p className="mt-1 text-red-700">

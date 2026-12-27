@@ -3,8 +3,9 @@
  * （不 import React／DOM，單元測試 __tests__/nhi-dependents-count.test.ts）。
  *
  * 規則（後端 apps/api services/nhi-dependents-count.ts）：有填直接輸入值（0–10）就以它為準；
- * 留空＝沿用下方明細中「投保中」的筆數。健保自付額的眷口數法定上限 3 口（第 4 口起免繳）。
+ * 留空＝沿用名單中「加保中」的筆數。健保自付額的眷口數法定上限 3 口（第 4 口起免繳）。
  */
+import { nhiEmployeePremium, statutoryTwFor } from "@hr/rules";
 import { apiFetch, type ApiError } from "./api-client";
 
 export const NHI_COUNT_MIN = 0;
@@ -53,11 +54,33 @@ export function parseNhiCountInput(raw: string): { ok: true; value: number | nul
   return { ok: true, value: n };
 }
 
-/** 「明細筆數 N／計算採用 M 人」＋上限說明。 */
-export function nhiCountSummary(c: Pick<NhiDependentsCount, "override" | "detailCount" | "effective">): string {
-  const source = c.override != null ? "以直接輸入為準" : "依明細";
-  const cap = c.effective > NHI_BILLABLE_MAX ? `（健保費計費上限 ${NHI_BILLABLE_MAX} 口）` : "";
-  return `明細筆數 ${c.detailCount}／計算採用 ${c.effective} 人（${source}）${cap}`;
+/** 健保可以依附投保的親屬（配偶、直系血親尊親屬、二親等內直系血親卑親屬）。 */
+export const NHI_RELATIONSHIPS = ["配偶", "父親", "母親", "兒子", "女兒", "祖父母", "外祖父母", "孫子女", "其他"] as const;
+
+/**
+ * 本人每月健保自付額（畫面試算用，與薪資引擎同一支公式與分級表）。
+ * declared＝申報的投保金額欄（空白＝用 auto；0＝不在本公司投保 → 0）；算不出來回 null。
+ */
+export function nhiPerPerson(declared: string, auto: number | null | undefined, period: string): number | null {
+  const version = statutoryTwFor(period);
+  const insured = declared.trim() === "" ? auto : Number(declared);
+  if (!version || insured == null || !Number.isFinite(insured) || insured < 0) return null;
+  if (insured === 0) return 0;
+  const { levels, rate, employeeShare } = version.health;
+  const level = levels.find((l) => l >= insured) ?? levels[levels.length - 1]!;
+  return nhiEmployeePremium(level, 0, rate, employeeShare);
+}
+
+/** 「每月健保自付 1,776 元＝592 元 ×（本人＋2 位眷屬）」。 */
+export function nhiPremiumText(perPerson: number | null, dependents: number, employerPays = false): string {
+  if (perPerson === null) return "先填好本薪或健保投保金額，這裡就會算出每月健保自付額。";
+  if (perPerson === 0) return "員工不在本公司投保健保，不會扣本人和眷屬的健保費。";
+  const fmt = (n: number) => n.toLocaleString("zh-TW");
+  const billable = Math.min(dependents, NHI_BILLABLE_MAX);
+  const how = billable === 0 ? "（只有本人）" : `＝${fmt(perPerson)} 元 ×（本人＋${billable} 位眷屬）`;
+  const cap = dependents > NHI_BILLABLE_MAX ? `，眷屬最多收 ${NHI_BILLABLE_MAX} 位` : "";
+  const total = `每月健保自付 ${fmt(perPerson * (1 + billable))} 元${how}${cap}`;
+  return employerPays ? `${total}，由公司負擔，不從薪水扣。` : `${total}。`;
 }
 
 const fmtPeriod = (p: string) => {
