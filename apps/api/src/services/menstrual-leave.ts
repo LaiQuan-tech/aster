@@ -43,7 +43,7 @@ import { bucketCoversDate, bucketHasQuota, bucketRemaining, pendingHoursInBucket
 export const MENSTRUAL_MONTHLY_CAP = "menstrual_monthly_cap"
 export const MENSTRUAL_EXCEEDS_SICK_BALANCE = "menstrual_exceeds_sick_balance"
 export const MENSTRUAL_MONTHLY_CAP_MESSAGE = "生理假每月以 1 日為限"
-export const MENSTRUAL_EXCEEDS_SICK_BALANCE_MESSAGE = "生理假全年超過 3 日的部分併入病假計算，病假剩餘不足"
+export const MENSTRUAL_EXCEEDS_SICK_BALANCE_MESSAGE = "生理假一年內超過 3 日的部分併入病假計算，病假剩餘不足"
 /** 每月上限（日）。 */
 export const MENSTRUAL_MONTHLY_CAP_DAYS = 1
 /** 全年不併入病假的日數。 */

@@ -19,7 +19,10 @@ describe("假別年度", () => {
 
   it("沒有到職日、格式不對、日期早於到職日 → 曆年", () => {
     for (const hire of [null, undefined, "", "0115-11-02", "not-a-date"]) expect(leaveYearFor(hire)("2026-08-03")).toEqual({ start: "2026-01-01", end: "2026-12-31" });
-    expect(leaveYearFor("2026-10-29")("2026-03-01")).toEqual(calendarLeaveYear("2026-03-01"));
+    expect(leaveYearFor("2026-10-29")("2025-03-01")).toEqual(calendarLeaveYear("2025-03-01"));
+    // 到職當年、到職日之前：只到前一天，不跟第一個年度重疊。
+    expect(leaveYearFor("2026-10-29")("2026-03-01")).toEqual({ start: "2026-01-01", end: "2026-10-28" });
+    expect(leaveYearFor("2026-10-29")("2026-10-29")).toEqual({ start: "2026-10-29", end: "2027-10-28" });
   });
 
   it("只有事假、病假和併入它們的假照假別年度", () => {

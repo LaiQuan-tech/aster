@@ -164,7 +164,8 @@ export function pickBucket(buckets: BucketRow[], dateKey: string, havePeriod: bo
     const covering = buckets
       .filter((b) => b.periodStart && b.periodEnd && b.periodStart <= dateKey && dateKey <= b.periodEnd)
       .sort((a, b) => (a.periodStart! < b.periodStart! ? 1 : a.periodStart! > b.periodStart! ? -1 : 0))
-    if (covering[0]) return covering[0]
+    const picked = covering.find((b) => b.entitled + b.deferred > 0) ?? covering[0]
+    if (picked) return picked
   }
   const year = Number(dateKey.slice(0, 4))
   // 沒有額度、期間又不含這一天的記帳桶是別的年度的紀錄，不拿來用（同 ledger.resolveBalanceBucket）。

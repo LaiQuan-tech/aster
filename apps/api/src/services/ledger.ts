@@ -579,9 +579,10 @@ export async function resolveBalanceBucket(
       .lte("period_start", startAtLocalDate)
       .gte("period_end", startAtLocalDate)
       .order("period_start", { ascending: false })
-      .limit(1)
     if (error) throw new Error(`ledger resolveBalanceBucket (period): ${error.message}`)
-    const row = (data ?? [])[0] as Record<string, unknown> | undefined
+    // 同一天有兩個桶（人資設的額度桶＋系統記帳桶）→ 有額度的優先，額度才擋得住。
+    const covering = (data ?? []) as Array<Record<string, unknown>>
+    const row = covering.find((r) => numOr0(r.entitled) + numOr0(r.deferred) > 0) ?? covering[0]
     if (row) return toBucket(row)
   }
 

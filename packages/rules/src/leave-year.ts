@@ -37,7 +37,14 @@ export function leaveYearFor(hireDate: string | null | undefined): LeaveYearOf {
   // 年份明顯填錯（民國年當西元）→ 當作沒有到職日。
   if (!hire || Number(hire[1]) < MIN_DATE_YEAR) return calendarLeaveYear;
   return (dateKey) => {
-    if (dateKey < hire[0]) return calendarLeaveYear(dateKey);
+    if (dateKey < hire[0]) {
+      // 到職當年、到職日之前：只到到職日前一天，不跟第一個年度重疊。
+      const cal = calendarLeaveYear(dateKey);
+      if (cal.start.slice(0, 4) !== hire[1]) return cal;
+      const eve = new Date(`${hire[0]}T00:00:00Z`);
+      eve.setUTCDate(eve.getUTCDate() - 1);
+      return { start: cal.start, end: eve.toISOString().slice(0, 10) };
+    }
     let year = Number(dateKey.slice(0, 4));
     if (dateKey < anniversary(hire, year)) year -= 1;
     const next = new Date(`${anniversary(hire, year + 1)}T00:00:00Z`);

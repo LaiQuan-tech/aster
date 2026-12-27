@@ -139,7 +139,10 @@ function pickEffective<T extends OverviewBalanceRow>(buckets: T[], refDate: stri
   const active = buckets
     .filter((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string))
     .sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1))
-  return { picked: active.slice(0, 1), overlapCount: Math.max(0, active.length - 1) }
+  // 有額度的桶優先（同 ledger.resolveBalanceBucket）；重疊提醒只算有額度的，系統記帳桶不算設定錯。
+  const quota = active.filter((b) => num(b.entitled) + num(b.deferred) > 0)
+  const picked = quota[0] ?? active[0]
+  return { picked: picked ? [picked] : [], overlapCount: Math.max(0, quota.length - 1) }
 }
 
 /** 某員某假別的格子：挑有效桶＋彙總＋「無有效期間」／重疊提示。 */

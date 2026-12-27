@@ -315,7 +315,7 @@ describe("每月上限（送單／每關核准／最終核准）", () => {
   })
 })
 
-describe("全年超過 3 日併入病假", () => {
+describe("一年內超過 3 日併入病假", () => {
   it("病假不限額、沒有桶：第 4 日核准 → 建病假記帳桶 used=8，單上記 menstrual_sick_merge；生理假桶照常累加", async () => {
     fake.db.leave_requests = [existing("2027-01-05", 8, "approved"), existing("2027-02-05", 8, "approved"), existing("2027-03-05", 8, "approved")]
     const id = await file(mensOn("2027-04-06", 8))

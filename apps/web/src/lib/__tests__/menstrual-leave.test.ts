@@ -28,7 +28,7 @@ describe("生理假錯誤訊息", () => {
 
   it("併入病假超過病假剩餘", () => {
     const err = apiError("menstrual_exceeds_sick_balance", { mergedHours: 8, availableHours: 4 });
-    expect(leaveBalanceErrorText(err, "送出", 8)).toBe("生理假全年超過 3 日的部分併入病假計算：本單併入 1 天，病假剩餘 4 時，無法送出");
+    expect(leaveBalanceErrorText(err, "送出", 8)).toBe("生理假一年內超過 3 日的部分併入病假計算：本單併入 1 天，病假剩餘 4 時，無法送出");
   });
 
   it("批次核准的一項（數字包在 menstrual 裡）", () => {

@@ -381,12 +381,14 @@ function assertDelta(delta: number): void {
 }
 
 /** 期間包含 `day` 的桶；多個時取起日最新者（與扣假 resolveBalanceBucket 同規則）。 */
-export function pickBucketContaining<T extends { period_start?: string | null; period_end?: string | null }>(
+export function pickBucketContaining<T extends { period_start?: string | null; period_end?: string | null; entitled?: unknown; deferred?: unknown }>(
   rows: T[],
   day: string,
 ): T | null {
   const active = rows.filter((r) => r.period_start && r.period_end && r.period_start <= day && day <= r.period_end)
-  return [...active].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1))[0] ?? null
+  const sorted = [...active].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1))
+  // 有額度的桶優先（同 ledger.resolveBalanceBucket）。
+  return sorted.find((r) => (Number(r.entitled ?? 0) || 0) + (Number(r.deferred ?? 0) || 0) > 0) ?? sorted[0] ?? null
 }
 
 /**

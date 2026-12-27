@@ -98,6 +98,8 @@ beforeEach(() => {
   ]
   fake.db.leave_balances = []
   fake.db.leave_requests = []
+  // 同正式庫的唯一索引：同一人同假別同起日只能一個桶。
+  fake.uniques.leave_balances = [["tenant_id", "employee_id", "leave_type_id", "period_start"]]
 })
 
 const target = (employeeId: string, from: string, n: number) => {
@@ -218,10 +220,91 @@ describe("舊的曆年記帳桶換成到職日年度", () => {
     expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 0, skipped: 1 })
   })
 
-  it("新年度已經有桶 → 不動，不合併", async () => {
+  it("新年度已經有桶 → 併進去，舊桶刪掉", async () => {
     fake.db.leave_balances!.push(bucket("b7", MARCH, LT.sick, "2026-03-10", "2027-03-09", 0))
     await realignLeaveYears(TENANT_ID)
-    expect(periods(MARCH, LT.sick)).toEqual(["2026-01-01~2026-12-31:8", "2026-03-10~2027-03-09:0"])
+    expect(periods(MARCH, LT.sick)).toEqual(["2026-03-10~2027-03-09:8"])
+  })
+
+  it("連續兩個曆年都有記帳桶：一次換完，時數不多不少", async () => {
+    fake.db.leave_requests = [
+      approved("s1", JULY, LT.sick, "2025-03-03", 1),
+      approved("s2", JULY, LT.sick, "2025-09-01", 1),
+      approved("s3", JULY, LT.sick, "2026-03-02", 1),
+      approved("s4", JULY, LT.sick, "2026-09-01", 1),
+      approved("s5", MARCH, LT.sick, "2025-04-01", 1),
+      approved("s6", MARCH, LT.sick, "2026-04-01", 2),
+    ]
+    fake.db.leave_balances = [
+      bucket("c1", JULY, LT.sick, "2025-01-01", "2025-12-31", 16),
+      bucket("c2", JULY, LT.sick, "2026-01-01", "2026-12-31", 16),
+      bucket("c3", MARCH, LT.sick, "2025-01-01", "2025-12-31", 8),
+      bucket("c4", MARCH, LT.sick, "2026-01-01", "2026-12-31", 16),
+    ]
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 2, skipped: 0 })
+    expect(periods(JULY, LT.sick)).toEqual(["2024-07-01~2025-06-30:8", "2025-07-01~2026-06-30:16", "2026-07-01~2027-06-30:8"])
+    expect(periods(MARCH, LT.sick)).toEqual(["2025-03-10~2026-03-09:8", "2026-03-10~2027-03-09:16"])
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 0, skipped: 0 })
+  })
+
+  it("上次只換到一半（新舊桶並存）也接得起來", async () => {
+    fake.db.leave_requests = [
+      approved("s1", JULY, LT.sick, "2025-09-01", 1),
+      approved("s3", JULY, LT.sick, "2026-03-02", 1),
+      approved("s4", JULY, LT.sick, "2026-09-01", 1),
+    ]
+    fake.db.leave_balances = [
+      bucket("c1", JULY, LT.sick, "2025-07-01", "2026-06-30", 8),
+      bucket("c2", JULY, LT.sick, "2026-01-01", "2026-12-31", 16),
+    ]
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 1, skipped: 0 })
+    expect(periods(JULY, LT.sick)).toEqual(["2025-07-01~2026-06-30:16", "2026-07-01~2027-06-30:8"])
+  })
+
+  it("今年到職的人：曆年桶換成從到職日起算", async () => {
+    fake.db.employees!.find((e) => e.id === JULY)!.hire_date = "2026-07-01"
+    fake.db.leave_requests = [approved("s1", JULY, LT.sick, "2026-09-01", 1), approved("s2", JULY, LT.sick, "2026-11-02", 1)]
+    fake.db.leave_balances = [bucket("c1", JULY, LT.sick, "2026-01-01", "2026-12-31", 16)]
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 1, skipped: 0 })
+    expect(periods(JULY, LT.sick)).toEqual(["2026-07-01~2027-06-30:16"])
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 0, skipped: 0 })
+  })
+
+  it("同一段時間另有人資設額度的桶 → 不動", async () => {
+    fake.db.leave_requests = [approved("s1", JULY, LT.sick, "2026-09-01", 1)]
+    fake.db.leave_balances = [
+      bucket("c1", JULY, LT.sick, "2026-01-01", "2026-12-31", 8),
+      bucket("c2", JULY, LT.sick, "2026-07-01", "2027-06-30", 0, 240),
+    ]
+    expect(await realignLeaveYears(TENANT_ID)).toEqual({ moved: 0, skipped: 1 })
+    expect(periods(JULY, LT.sick)).toEqual(["2026-01-01~2026-12-31:8", "2026-07-01~2027-06-30:0"])
+  })
+
+  it("退回簽核中的單還引用著桶 → 不動", async () => {
+    fake.db.leave_requests!.push({ ...approved("r9", MARCH, LT.menstrual, "2026-11-10", 1), status: "pending", menstrual_sick_merge: { bucketId: "b2", hours: 8, reversed: true } })
+    await realignLeaveYears(TENANT_ID)
+    expect(periods(MARCH, LT.sick)).toEqual(["2026-01-01~2026-12-31:8"])
+  })
+})
+
+describe("人資設了額度的桶優先於系統記帳桶", () => {
+  beforeEach(() => {
+    fake.db.leave_balances = [bucket("q1", JULY, LT.personal, "2026-01-01", "2026-12-31", 104, 112)]
+  })
+  const post = (user: string, b: Row) => request(server).post("/requests").set({ Authorization: `Bearer ${user}` }).send(b)
+  const approve = (id: string) => request(server).post(`/requests/${id}/approve`).set({ Authorization: "Bearer u-mgr" }).send({})
+
+  it("先請明年 1 月（建出跨年的記帳桶），再補請 12 月：仍照額度擋下", async () => {
+    const jan = await post("u-july", body(LT.personal, "2027-01-05", 1))
+    expect(jan.status).toBe(201)
+    expect((await approve(jan.body.requestId)).status).toBe(200)
+    expect(periods(JULY, LT.personal)).toEqual(["2026-01-01~2026-12-31:104", "2026-07-01~2027-06-30:8"])
+    const dec = await post("u-july", body(LT.personal, "2026-12-29", 2))
+    expect(dec.status).toBe(400)
+    const ok = await post("u-july", body(LT.personal, "2026-12-29", 1))
+    expect(ok.status).toBe(201)
+    expect((await approve(ok.body.requestId)).status).toBe(200)
+    expect(periods(JULY, LT.personal)).toEqual(["2026-01-01~2026-12-31:112", "2026-07-01~2027-06-30:8"])
   })
 })
 

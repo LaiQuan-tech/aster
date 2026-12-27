@@ -64,14 +64,14 @@ export function approxDays(hours: number, hoursPerDay?: number): number {
 /** 不限額假別的說明（依法另有規則者寫出規則；其他＝不限額）。 */
 export function unlimitedLabel(type: Pick<LeaveType, "code" | "name"> & { statutoryKind?: LeaveType["statutoryKind"] }): string {
   const kind = statutoryLeaveKindOf(type);
-  if (kind === "menstrual") return "依法：每月 1 日，全年超過 3 日併入病假";
-  if (kind === "sick") return "依法：未住院全年 30 日（未設額度不擋）";
+  if (kind === "menstrual") return "依法：每月 1 日，一年內超過 3 日併入病假";
+  if (kind === "sick") return "依法：未住院一年內 30 日（未設額度不擋）";
   // 2026-12-08 法定額度（lib/statutory-leave-cap.ts）：未設額度時簽核卡／假勤餘額以法定額度顯示剩餘，超過只提示不擋。
   switch (statutoryCapKindOf(type)) {
     case "personal":
-      return "依法：全年 14 日（含家庭照顧假），超過只提示不擋";
+      return "依法：一年內 14 日（含家庭照顧假），超過只提示不擋";
     case "family_care":
-      return "依法：全年 7 日、併入事假 14 日，可按小時，超過只提示不擋";
+      return "依法：一年內 7 日、併入事假 14 日，可按小時，超過只提示不擋";
     case "parental":
       return "依法：以日申請，2026 年上限 30 日、2027 起育兒假 60 日，超過只提示不擋";
     case "marriage":
@@ -134,7 +134,10 @@ export function defaultQuotaBucket(buckets: readonly LeaveBalance[], refDate: st
     return buckets.find((b) => Number(b.year) === year) ?? buckets[0]!;
   }
   const sorted = [...withPeriod].sort((a, b) => ((a.period_start as string) < (b.period_start as string) ? 1 : -1));
-  return sorted.find((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string)) ?? sorted.find((b) => num(b.entitled) + num(b.deferred) > 0) ?? null;
+  const hasQuota = (b: LeaveBalance) => num(b.entitled) + num(b.deferred) > 0;
+  const covering = sorted.filter((b) => (b.period_start as string) <= refDate && refDate <= (b.period_end as string));
+  // 有額度的桶優先（同後端記帳）。
+  return covering.find(hasQuota) ?? covering[0] ?? sorted.find(hasQuota) ?? null;
 }
 
 /** 參考日：今天在所選年度內＝今天；過去年度＝12/31；未來年度＝1/1（同後端 referenceDate）。 */
