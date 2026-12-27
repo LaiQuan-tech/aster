@@ -17,11 +17,12 @@ describe("PayrollAttentionCard", () => {
     expect(out).not.toContain("沒有需要處理的項目");
     expect(out).toContain("沒有讀到上個月的薪資單");
   });
-  it("每列有姓名、說明與直達連結；超過 8 項收合", () => {
+  it("每列有姓名、說明與直達連結；超過 5 項收合，標題帶總項數", () => {
     const items = Array.from({ length: 10 }, (_, i) => ({ employeeId: `${i}`, text: "還沒有薪資設定", href: `/admin/employees/${i}?tab=salary`, action: "填薪資設定" }));
     const out = html({ groups: [{ key: "salary", title: "在職但沒有薪資設定", hint: "", items }] });
     expect(out).toContain("在職但沒有薪資設定（10）");
     expect(out).toContain('href="/admin/employees/0?tab=salary"');
-    expect(out).toContain("還有 2 項");
+    expect(out).toContain("還有 5 項");
+    expect(out).toContain("10 項");
   });
 });
