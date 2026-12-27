@@ -7,13 +7,13 @@ import { requireTenant } from "../middleware/tenant.js"
 import { tablesExist } from "../lib/schema-compat.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { acknowledgePunchNotice, punchNoticeFor } from "../services/punch-notice.js"
+import { acknowledgePunchNotice, loadPunchNotice, punchNoticeFor } from "../services/punch-notice.js"
 
 /**
  * 打卡宣導彈窗（services/punch-notice.ts）。
  *   GET  /punch/notice        本人現在要不要看到 → { show, title, body, version }
  *   POST /punch/notice/ack    { version, dismiss? } 留存已告知；內容剛改版 → 409 notice_changed
- *   GET  /punch/notice/acks   HR：誰、何時、哪一版已告知（新到舊）
+ *   GET  /punch/notice/acks   HR：誰、何時、哪一版已告知（新到舊）＋目前版本 currentVersion
  */
 export const punchNoticeRouter = Router()
 
@@ -66,8 +66,10 @@ punchNoticeRouter.get(
   async (_req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
+      // currentVersion：畫面據此分辨按的是現在這份宣導，還是改版前的舊內容。
+      const { version: currentVersion } = await loadPunchNotice(tenantId)
       if (!(await tablesExist("punch_notice_acks"))) {
-        res.status(200).json({ acks: [] })
+        res.status(200).json({ currentVersion, acks: [] })
         return
       }
       const [acks, emps] = await Promise.all([
@@ -86,6 +88,7 @@ punchNoticeRouter.get(
       ])
       const names = new Map(((emps.data ?? []) as Array<{ id: string; name: string | null }>).map((e) => [e.id, e.name]))
       res.status(200).json({
+        currentVersion,
         acks: acks.map((a) => ({
           employeeId: a.employee_id,
           employeeName: names.get(a.employee_id) ?? null,

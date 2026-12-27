@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest"
  * 重點是 2026-10-07 新增的 bank（匯款帳號）區塊——它要同時對齊三處：
  *   1. 這份 SECTION_COLUMNS（員工自改審核的白名單）
  *   2. routes/employee-profile.ts 的 PROFILE_FIELD_TO_COL（PUT 實際會寫的欄位）
- *   3. 後台設定頁 module-settings 的 FIELD_OPTIONS（HR 勾選哪些區塊員工可自改）
+ *   3. 後台設定頁的 EDITABLE_SECTION_OPTIONS（web lib/form-parameters.ts；只列真的有欄位、勾了有作用的區塊）
  * 少對齊任何一處，就是「某欄永遠不能自改」或「設定頁勾了沒作用」這類靜默壞掉。
  */
 vi.mock("../lib/supabase.js", () => ({
@@ -125,12 +125,12 @@ describe("三處對齊", () => {
 
   const settingsPage = resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../../web/src/app/admin/module-settings/page.tsx",
+    "../../../web/src/lib/form-parameters.ts",
   )
-  it.skipIf(!existsSync(settingsPage))("後台設定頁 FIELD_OPTIONS 的區塊 key 與 PROFILE_SECTIONS 完全一致（含順序）", () => {
+  it.skipIf(!existsSync(settingsPage))("後台設定頁的選項＝有欄位的區塊（含順序）；沒有作用的學歷、證照、工作經歷不列", () => {
     const source = readFileSync(settingsPage, "utf8")
-    const block = /const FIELD_OPTIONS = \[([\s\S]*?)\];/.exec(source)?.[1] ?? ""
+    const block = /const EDITABLE_SECTION_OPTIONS = \[([\s\S]*?)\] as const;/.exec(source)?.[1] ?? ""
     const keys = [...block.matchAll(/value:\s*"([^"]+)"/g)].map((m) => m[1])
-    expect(keys).toEqual([...PROFILE_SECTIONS])
+    expect(keys).toEqual(PROFILE_SECTIONS.filter((s) => SECTION_COLUMNS[s].length > 0))
   })
 })

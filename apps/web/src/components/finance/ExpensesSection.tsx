@@ -31,6 +31,7 @@ import {
   type Employee,
 } from "@/lib/admin-api";
 import { money } from "@/lib/cash-payouts-api";
+import { claimDetailRows } from "@/lib/expense-claim-detail";
 import { receiptCellOf } from "@/lib/expense-receipt-cell";
 import { expenseSettleSummary, reviewIssueCount } from "@/lib/finance-hub";
 import {
@@ -325,6 +326,8 @@ function ClaimList({
   onSelectClaim?: (claimId: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  /** 展開明細的那一張（與「憑證」分開展開，任何狀態都能看）。 */
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Record<string, ExpenseAttachment[]>>({});
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -354,7 +357,7 @@ function ClaimList({
   return (
     <Card>
       <h2 className="mb-1 text-sm font-medium text-gray-500">本期單據（{claims.length}）</h2>
-      <p className="mb-4 text-xs text-gray-500">有附件的單點「憑證（N）」可直接檢視；「處理」開右側明細，可退件。</p>
+      <p className="mb-4 text-xs text-gray-500">「明細」看備註、綁定的出差單與預支、撤回或退件理由；「憑證（N）」看附件；「處理」可退件。</p>
 
       {error && <ErrorText>{error}</ErrorText>}
 
@@ -398,6 +401,16 @@ function ClaimList({
                       ) : null}
                     </td>
                     <td className="space-x-3 whitespace-nowrap py-2 text-right">
+                      {claimDetailRows(c).length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={detailId === c.id}
+                          onClick={() => setDetailId(detailId === c.id ? null : c.id)}
+                          className="text-xs text-blue-600 underline"
+                        >
+                          {detailId === c.id ? "收合" : "明細"}
+                        </button>
+                      )}
                       {onSelectClaim && c.status === "submitted" ? (
                         <button
                           type="button"
@@ -429,6 +442,20 @@ function ClaimList({
                       })()}
                     </td>
                   </tr>
+                  {detailId === c.id && (
+                    <tr className="border-b border-gray-100 bg-gray-50">
+                      <td colSpan={7} className="px-3 py-2">
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                          {claimDetailRows(c).map((row) => (
+                            <Fragment key={row.label}>
+                              <dt className="text-gray-500">{row.label}</dt>
+                              <dd className="whitespace-pre-wrap break-words text-gray-900">{row.value}</dd>
+                            </Fragment>
+                          ))}
+                        </dl>
+                      </td>
+                    </tr>
+                  )}
                   {openId === c.id && (
                     <tr className="border-b border-gray-100 bg-gray-50">
                       <td colSpan={7} className="px-3 py-2">

@@ -100,6 +100,14 @@ export const TRIP_SCOPE_LABEL: Record<string, string> = {
   overseas: "海外",
 };
 
+/** 「公出」「出差（跨縣市）」：清單、兩邊簽核畫面共用；不是公出出差、或舊單沒記類型 → null。 */
+export function tripTypeText(r: { trip_type?: string | null; trip_scope?: string | null }): string | null {
+  if (r.trip_type === "outing") return TRIP_TYPE_LABEL.outing;
+  if (r.trip_type !== "business_trip") return null;
+  const scope = r.trip_scope ? TRIP_SCOPE_LABEL[r.trip_scope] : undefined;
+  return `${TRIP_TYPE_LABEL.business_trip}${scope ? `（${scope}）` : ""}`;
+}
+
 /**
  * 費用方式（2026-10-11，出差／公出／零用金共用）：員工自選二選一。
  *   advance   先預支：核准後公司先撥款，回來憑單據核銷、多退少補（送單帶 `advanceRequested`）。
@@ -814,12 +822,10 @@ export function describeRequest(
       return fmtDateTime(r.start_at, tz);
     }
     case "business_trip": {
-      const type = r.trip_type === "business_trip" || r.trip_type === "outing" ? TRIP_TYPE_LABEL[r.trip_type] : "公出／出差";
-      const scope = r.trip_type === "business_trip" && r.trip_scope && TRIP_SCOPE_LABEL[r.trip_scope] ? `（${TRIP_SCOPE_LABEL[r.trip_scope]}）` : "";
       const location = (r.location ?? "").trim();
       // 出差是整天（存成 00:00–23:59）→ 單日只顯示日期；公出有起訖時刻，照舊。
       const period = rangeFromIso(r.start_at, r.end_at, tz, isAllDayRequest(r));
-      const parts = [period, location || null, `${type}${scope}`].filter(Boolean);
+      const parts = [period, location || null, tripTypeText(r) ?? "公出／出差"].filter(Boolean);
       return parts.join(" · ");
     }
     case "petty_cash": {
@@ -858,6 +864,19 @@ export function describeBody(body: CreateRequestBody, opts: { shift?: ShiftLike;
     },
     opts,
   );
+}
+
+/** 申請單的事由與備註（去頭尾空白，沒填＝null）；兩者內容相同時只留事由，畫面與匯出才不會重複。 */
+export function requestNotes(r: { reason?: string | null; remark?: string | null }): { reason: string | null; remark: string | null } {
+  const reason = r.reason?.trim() || null;
+  const remark = r.remark?.trim() || null;
+  return { reason, remark: remark === reason ? null : remark };
+}
+
+/** 「我的申請」每列的「事由：…」「備註：…」（公務車的事由叫用途，與簽核畫面一致）；沒填的不列。 */
+export function requestNoteLines(r: Pick<LeaveRequest, "kind"> & { reason?: string | null; remark?: string | null }): string[] {
+  const { reason, remark } = requestNotes(r);
+  return [reason && `${r.kind === "vehicle_booking" ? "用途" : "事由"}：${reason}`, remark && `備註：${remark}`].filter((x): x is string => !!x);
 }
 
 /** 清單每列第 1 行的標題：種類（請假加假別名；公出／出差依 trip_type）。 */

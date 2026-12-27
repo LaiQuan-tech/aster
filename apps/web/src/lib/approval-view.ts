@@ -18,7 +18,7 @@ import type { LeaveSegment } from "./ess-api";
 import { localDateKey, fmtHm, fmtMoney, fmtDateTime as fmtMdHm } from "./ess-format";
 import { summarizeSegment } from "./ess-notifications";
 import { formatLeaveDuration, formatRequestHours } from "./leave-duration";
-import { fixPunchTimingLines } from "./request-forms";
+import { PAYOUT_LABEL, TRIP_SCOPE_LABEL, TRIP_TYPE_LABEL, approvalComments, fixPunchTimingLines, requestNotes, tripTypeText } from "./request-forms";
 import { hasWorkdayGap } from "./leave-gaps";
 import { isEmployeeActive } from "./employee-status";
 
@@ -392,29 +392,58 @@ export const CSV_HEADER: readonly string[] = [
   // 2026-10-11 請假時數顯示成天＋時：「時數」維持數字（小時，可加總），這欄放在最後（不改既有欄位順序），
   // 只有請假列填「N 天 N 時」，其他類型留空。
   "時數(天時)",
+  // 2026-12-27 補齊員工填的欄位；同樣接在最後，不適用的種類留空。
+  "假別",
+  "公出/出差",
+  "出差範圍",
+  "預估花費",
+  "預支",
+  "遲到原因",
+  // 事由與備註都有填才有值；只填備註的單，備註照舊在「原因」欄。
+  "備註",
 ];
 
-/** 表頭＋每列 13 欄（全部字串）；狀態欄 pending 依桶顯示待簽核／簽核中；最後一欄「時數(天時)」只有請假列有值。 */
+/** 補卡單上的遲到原因（一張單多段時用「；」串）；沒有 → 空字串。 */
+function lateReasonText(row: Pick<LeaveRequest, "kind" | "segments">): string {
+  if (row.kind !== "fix_punch" || !Array.isArray(row.segments)) return "";
+  return (row.segments as Array<{ lateReason?: unknown } | null>)
+    .map((seg) => (typeof seg?.lateReason === "string" ? seg.lateReason.trim() : ""))
+    .filter(Boolean)
+    .join("；");
+}
+
+/** 表頭＋每列（全部字串，格數與 CSV_HEADER 相同）；狀態欄 pending 依桶顯示待簽核／簽核中；金額欄是純數字，方便加總。 */
 export function csvMatrix(
   rows: readonly LeaveRequest[],
   lookup: Pick<ApprovalLookup, "employeeName" | "employeeDept" | "approverLabel">,
   ctx: BucketContext,
 ): string[][] {
-  const body = rows.map((row) => [
-    localDateKey(row.created_at) || row.created_at.slice(0, 10),
-    lookup.employeeDept(row.employee_id) ?? "—",
-    lookup.employeeName(row.employee_id) ?? row.employee_id,
-    KIND_LABEL[row.kind],
-    csvLocalDateTime(row.start_at),
-    csvLocalDateTime(row.end_at),
-    row.hours != null ? String(row.hours) : "",
-    [row.location, row.agent_name, row.payout].filter(Boolean).join(" / "),
-    row.reason ?? row.remark ?? "",
-    lookup.approverLabel(row),
-    `第 ${row.current_step} 關`,
-    BUCKET_LABEL[bucketOf(row, ctx)],
-    row.kind === "leave" && row.hours != null ? formatLeaveDuration(row.hours) : "",
-  ]);
+  const body = rows.map((row) => {
+    const amounts = requestAmountsOf(row);
+    const notes = requestNotes(row);
+    return [
+      localDateKey(row.created_at) || row.created_at.slice(0, 10),
+      lookup.employeeDept(row.employee_id) ?? "—",
+      lookup.employeeName(row.employee_id) ?? row.employee_id,
+      KIND_LABEL[row.kind],
+      csvLocalDateTime(row.start_at),
+      csvLocalDateTime(row.end_at),
+      row.hours != null ? String(row.hours) : "",
+      [row.location, row.agent_name, row.payout ? PAYOUT_LABEL[row.payout] : null].filter(Boolean).join(" / "),
+      notes.reason ?? notes.remark ?? "",
+      lookup.approverLabel(row),
+      `第 ${row.current_step} 關`,
+      BUCKET_LABEL[bucketOf(row, ctx)],
+      row.kind === "leave" && row.hours != null ? formatLeaveDuration(row.hours) : "",
+      row.kind === "leave" ? (row.leave_type_name ?? "") : "",
+      row.trip_type ? TRIP_TYPE_LABEL[row.trip_type] : "",
+      row.trip_type === "business_trip" && row.trip_scope ? (TRIP_SCOPE_LABEL[row.trip_scope] ?? "") : "",
+      amounts.estimatedCost !== null ? String(amounts.estimatedCost) : "",
+      amounts.advance !== null ? String(amounts.advance) : "",
+      lateReasonText(row),
+      notes.reason ? (notes.remark ?? "") : "",
+    ];
+  });
   return [[...CSV_HEADER], ...body];
 }
 
@@ -554,6 +583,7 @@ export function requestAmountLines(row: Parameters<typeof requestAmountsOf>[0]):
  * 日期不連續（自選日期，例 10/12、10/14、10/20 都整天）也加這一行，第一行的「起 → 迄」看不出空檔。
  */
 export function contentLines(row: LeaveRequest): string[] {
+  const { reason, remark } = requestNotes(row);
   const start = fmtDateTime(row.start_at) ?? "—";
   const end = fmtDateTime(row.end_at);
   const period = end && end !== start ? `${start} → ${end}` : start;
@@ -562,10 +592,10 @@ export function contentLines(row: LeaveRequest): string[] {
     const lines = [period];
     const vehicle = vehicleBookingSummary(row, { withPeriod: false });
     if (vehicle) lines.push(vehicle);
-    if (row.reason) lines.push(`用途：${row.reason}`);
+    if (reason) lines.push(`用途：${reason}`);
     const passengers = row.vehicle_booking?.passengers;
     if (passengers != null && passengers > 0) lines.push(`乘客：${passengers} 人`);
-    if (row.remark) lines.push(row.remark);
+    if (remark) lines.push(`備註：${remark}`);
     return lines;
   }
   const lines = [row.hours != null ? `${period}（${formatRequestHours(row.kind, row.hours)}）` : period];
@@ -576,14 +606,21 @@ export function contentLines(row: LeaveRequest): string[] {
     if (segs.length > 1 && (!uniform || hasWorkdayGap(segs))) lines.push(`逐日：${segs.map(summarizeSegment).join("、")}`);
   }
   if (row.kind === "fix_punch") lines.push(...fixPunchTimingLines(row));
-  const main = row.reason || row.remark;
-  if (main) lines.push(main);
+  if (reason) lines.push(reason);
+  if (remark) lines.push(reason ? `備註：${remark}` : remark);
   if (row.location) lines.push(`地點：${row.location}`);
   if (row.agent_name) lines.push(`代理人：${row.agent_name}`);
-  if (row.trip_type) lines.push(`類型：${row.trip_type === "outing" ? "公出" : "出差"}`);
+  const tripType = tripTypeText(row);
+  if (tripType) lines.push(`類型：${tripType}`);
   lines.push(...requestAmountLines(row));
-  if (row.payout) lines.push(`加班給付：${row.payout === "pay" ? "加班費" : "補休"}`);
+  if (row.payout) lines.push(`加班給付：${PAYOUT_LABEL[row.payout]}`);
   return lines;
+}
+
+/** 後台簽核列的簽核意見：駁回理由在前，其餘各關意見照關卡順序（與員工「我的申請」同一套文字）；都沒填 → []。 */
+export function decisionLines(row: Pick<LeaveRequest, "status" | "steps" | "decision_comment">): string[] {
+  const reason = row.status === "rejected" ? (row.decision_comment ?? "").trim() : "";
+  return [...(reason ? [`駁回理由：${reason}`] : []), ...approvalComments(row)];
 }
 
 /* ------------------------------------------------------ 公務車預約 --- */

@@ -33,6 +33,17 @@ export const MAX_TRIP_KM = 3000
 export const TRIP_COLS =
   "id, tenant_id, vehicle_id, booking_id, employee_id, checked_out_at, start_odometer, odometer_override_reason, returned_at, " +
   "end_odometer, distance_km, purpose, destination, condition_status, condition_note, note, created_at, updated_at"
+/**
+ * 還車後的備註：取車時寫的一律保留，還車有填才接在後面（沒填就維持取車備註）。
+ * 只在 `returned_at` 還是空的時候寫入一次（重複送出 → 409），不會重複附加。
+ */
+export function mergeReturnNote(checkoutNote: string | null | undefined, returnNote: string | null | undefined): string | null {
+  const before = checkoutNote?.trim() || null
+  const added = returnNote?.trim() || null
+  if (!before || !added) return before ?? added
+  return `${before}\n還車：${added}`
+}
+
 export const COST_COLS = "id, tenant_id, trip_id, cost_type, amount, paid_by, incurred_on, note, claim_state, expense_claim_id, created_at"
 export const PHOTO_COLS = "id, tenant_id, trip_id, phase, file_name, storage_path, size_bytes, content_type, created_at"
 

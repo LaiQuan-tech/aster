@@ -74,15 +74,42 @@ function rateText(rate: number): string {
   return `扣薪比例 ${rate}`;
 }
 
-/** 實際給薪：公司設定與法定（請假日版本）對員工較有利者，與計薪一致。 */
-function payText(type: TypeLike, kind: StatutoryLeaveKind, dateKey: string): string {
-  const legal = statutoryDeductRate(kind, dateKey);
+/** 這個假別、這個年資實際的扣薪比例：公司設定與法定取對員工有利者，與計薪一致。 */
+function actualRate(type: TypeLike, kind: StatutoryLeaveKind, dateKey: string, isUnderSixMonths = false): number {
+  const legal = statutoryDeductRate(kind, dateKey, isUnderSixMonths);
   const company = companyRateOf(type);
-  const rate = company === null ? legal : favorableDeductRate(kind, company, legal, dateKey);
+  return company === null ? legal : favorableDeductRate(kind, company, legal, dateKey);
+}
+
+function payText(type: TypeLike, kind: StatutoryLeaveKind, dateKey: string): string {
+  const rate = actualRate(type, kind, dateKey);
   const text = rateText(rate);
-  if (rate === 0.5 && (kind === "sick" || kind === "pregnancy_rest")) return `一年 30 日內${text}，超過不給薪`;
-  const junior = statutoryDeductRate(kind, dateKey, true);
-  return rate < junior ? `${text}（產假開始時到職未滿 6 個月減半）` : text;
+  if (rate === 0.5 && kind === "sick") return `一年 30 日內${text}，超過不給薪（30 日含住院、安胎、第 4 日起生理假）`;
+  if (rate === 0.5 && kind === "pregnancy_rest") return `一年 30 日內${text}，超過不給薪（與病假合計）`;
+  return rate < actualRate(type, kind, dateKey, true) ? `${text}（產假開始時到職未滿 6 個月減半）` : text;
+}
+
+/** 規則句裡講給薪的片語（@hr/rules 的 rule 原文）。給薪一律由 payText 依公司實際設定寫一次，這些先拿掉；津貼等資訊留著。 */
+const RULE_PAY_PHRASES: readonly string[] = [
+  "；一年內合計 30 日（含住院、安胎、第 4 日起生理假）工資減半，超過不給薪",
+  "；與病假合計一年 30 日內工資減半，超過不給薪",
+  "；到職滿 6 個月工資照給，未滿減半",
+  "；工資比照產假（滿 6 個月照給，未滿減半）",
+  "，雇主按原領工資補償",
+  "法律沒有給薪義務",
+  "雇主得不給薪，",
+  "工資減半，",
+  "，不給薪",
+  "不給薪，",
+  "；不給薪",
+  "；工資照給",
+  "，工資照給",
+];
+
+function ruleWithoutPay(rule: string, rate: number): string {
+  const text = RULE_PAY_PHRASES.reduce((t, phrase) => t.replace(phrase, ""), rule);
+  // 「可改請病假領半薪」只在本公司這個假不給薪時才有意義。
+  return text.replace("（可改請病假領半薪）", rate >= 1 ? "可改請病假領半薪" : "").replace(/；$/, "");
 }
 
 export function statutoryLeaveHint(type: TypeLike | null | undefined, dateKey: string = todayKey()): StatutoryLeaveHint | null {
@@ -107,8 +134,7 @@ export function statutoryLeaveHint(type: TypeLike | null | undefined, dateKey: s
       ...proof,
     };
   }
-  // 給薪另由 payText 寫（含未滿 6 個月減半），規則句裡的給薪字樣先拿掉，免得重複或剩半句。
-  const rule = v.rule.replace(/；到職滿 6 個月工資照給，未滿減半/g, "").replace(/；?(，)?工資照給(?=[；，]|$)/g, "");
+  const rule = ruleWithoutPay(v.rule, actualRate(type, kind, dateKey));
   const detail = line(rule, pay, v.eligibility);
   return { text: `${def.name}：${detail}`, detail, ...proof };
 }

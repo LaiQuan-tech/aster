@@ -403,6 +403,25 @@ describe("還車 POST /vehicle-trips/:id/return", () => {
     expect(hr.status).toBe(200)
     expect(hr.body.trip.note).toContain("HR 代還")
   })
+
+  it("備註：取車寫的保留；還車有填接在後面、沒填不變；重複送出不會再附加", async () => {
+    const send = (body: object, who = STAFF) => as(who).post(`/vehicle-trips/${TRIP}/return`, { endOdometer: 10010, conditionStatus: "ok", ...body })
+    const cases: Array<[string | null, object, string, string | null]> = [
+      ["油箱半滿", { note: "已加滿" }, STAFF, "油箱半滿\n還車：已加滿"],
+      ["油箱半滿", {}, STAFF, "油箱半滿"],
+      [null, { note: "已加滿" }, STAFF, "已加滿"],
+      [null, {}, STAFF, null],
+      ["油箱半滿", {}, HR, "油箱半滿\n還車：（HR 代還）"],
+    ]
+    for (const [before, body, who, after] of cases) {
+      fake.db.vehicle_trips = [trip({ note: before })]
+      const res = await send(body, who)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.trip.note).toBe(after)
+      expect((await send({ note: "再送一次" }, who)).status).toBe(409)
+      expect(fake.db.vehicle_trips![0].note).toBe(after)
+    }
+  })
 })
 
 describe("費用 PUT /vehicle-trips/:id/costs", () => {
@@ -606,6 +625,20 @@ describe("預約清單與權限", () => {
     expect(all.body.bookings).toHaveLength(2)
     const one = await as(OTHER).get(`/vehicle-bookings/${BOOKING}`)
     expect(one.status).toBe(403)
+  })
+
+  it("預約備註（存在申請單）帶在每筆上；沒填＝null，別租戶同 id 的不會帶出", async () => {
+    fake.db.leave_requests = [
+      { id: REQ, tenant_id: TENANT_ID, remark: " 要載展示品 " },
+      { id: "req-other", tenant_id: "other-tenant", remark: "別家公司" },
+    ]
+    fake.db.vehicle_bookings = [
+      booking(BOOKING),
+      booking(BOOKING2, { request_id: "req-other", start_at: at(24), end_at: at(26) }),
+    ]
+    const res = await as(HR).get("/vehicle-bookings?scope=all")
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(Object.fromEntries(res.body.bookings.map((b: Row) => [b.id, b.remark]))).toEqual({ [BOOKING]: "要載展示品", [BOOKING2]: null })
   })
 })
 

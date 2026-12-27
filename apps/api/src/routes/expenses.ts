@@ -13,6 +13,7 @@ import { summariseClaimsForSettlement } from "../services/payroll-claims.js"
 import { assertPeriodOpen } from "../services/period-lock.js"
 import { claimSchema, createExpenseClaim, periodIsSettled } from "../services/expense-claims.js"
 import { withAttachmentCounts } from "../services/expense-attachment-counts.js"
+import { withClaimLinks, type ClaimLinkRow } from "../services/expense-claim-links.js"
 
 export const expensesRouter = Router()
 
@@ -257,7 +258,8 @@ expensesRouter.get(
       const self = await resolveSelf(tenantId, req.auth?.userId)
       let query = supabaseAdmin.from("expense_claims").select(CLAIM_COLS).eq("tenant_id", tenantId)
 
-      if (isFinance(self?.role) && q.data.scope !== "mine") {
+      const financeView = isFinance(self?.role) && q.data.scope !== "mine"
+      if (financeView) {
         if (q.data.employeeId) query = query.eq("employee_id", q.data.employeeId)
       } else {
         // 非 HR（或 scope=mine）：無論傳什麼 employeeId 都鎖定本人。
@@ -272,7 +274,9 @@ expensesRouter.get(
         return
       }
       // 憑證數：對已過濾好的可見列做一次批次計數（services/expense-attachment-counts，無 N+1）。
-      res.status(200).json({ claims: await withAttachmentCounts(tenantId, (data ?? []) as unknown as Array<{ id: string }>) })
+      const claims = await withAttachmentCounts(tenantId, (data ?? []) as unknown as ClaimLinkRow[])
+      // 後台明細才需要「綁哪張出差單、哪筆預支」的摘要；員工端照舊不帶。
+      res.status(200).json({ claims: financeView ? await withClaimLinks(tenantId, claims) : claims })
     } catch (err) {
       next(err)
     }
