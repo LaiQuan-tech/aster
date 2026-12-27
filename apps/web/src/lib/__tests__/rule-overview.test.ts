@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { STATUTORY_LEAVES, parseRuleConfig, statutoryLeaveAvailable, type RuleConfig } from "@hr/rules";
 import type { RuleConfig as WebRuleConfig } from "../admin-api";
 import type { CompanyLeaveType } from "../law-tracking";
-import { applyOvertimeForm, hydrateAnnualLeaveForm, hydrateOvertimeForm, hydratePensionForm, loadCard } from "../rule-config-form";
+import { annualLeaveDaysFor } from "../law-setting-check";
+import { annualAdvancedError, applyOvertimeForm, hydrateAnnualLeaveForm, hydrateOvertimeForm, hydratePensionForm, loadCard } from "../rule-config-form";
 import { RULE_EDITS, buildRuleOverview, legalOvertimeFill, parseRulesTab, raiseAnnual, raiseTiers, type RuleOverview } from "../rule-overview";
 
 const TODAY = "2026-12-27";
@@ -100,6 +101,54 @@ it("平日倍率太低連帶國定假日也低：說明改平日就好，不叫�
   expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", engineer: false, fixedBy: "平日加班", edit: null });
 });
 
+it("平日已符合、國定假日卻不足：不說「改好平日就好」，請工程人員改", () => {
+  // 平日前 2 小時切成兩段：平日合格，但國定假日第 11 小時起取到的是第 2 段 1.334。
+  const o = build(rules((r) => { r.overtime.rules.find((x) => x.when === "weekday_ot")!.tiers = [{ uptoHours: 1, multiplier: 1.334 }, { uptoHours: 2, multiplier: 1.334 }, { multiplier: 1.666667 }]; }));
+  expect(row(o, "ot-weekday_ot").status).toBe("ok");
+  expect(row(o, "ot-fixed_holiday")).toMatchObject({ status: "fix", engineer: true });
+  expect(row(o, "ot-fixed_holiday").fixedBy).toBeUndefined();
+  expect(row(o, "ot-fixed_holiday").detail.note).not.toContain("一起符合");
+});
+
+it("用班表起算加班、08:00 前打卡不算：都要人工確認，也算進總結", () => {
+  const safe = rules((r) => { r.overtime.basis = "regularHours"; r.attendance = { ...r.attendance, hourlyIgnoreFlexStartCutoff: true } as RuleConfig["attendance"]; });
+  const risky = rules((r) => { r.overtime.basis = "shift"; r.attendance = { ...r.attendance, hourlyIgnoreFlexStartCutoff: false } as RuleConfig["attendance"]; });
+  expect(row(build(safe), "ot-basis").status).toBe("ok");
+  expect(row(build(safe), "hourly-early").status).toBe("ok");
+  const o = build(risky);
+  expect(row(o, "ot-basis")).toMatchObject({ status: "manual", statusText: "要確認", company: expect.stringContaining("班表超過 8 小時的班別會少算加班") });
+  expect(row(o, "hourly-early")).toMatchObject({ status: "manual", statusText: "要確認" });
+  expect(o.manual).toHaveLength(build(safe).manual.length + 2);
+  expect(o.headline).toContain(`${o.manual.length} 項要人工確認`);
+});
+
+it("例假日出勤：不說「符合」，說明出勤條件、補假，超過 8 小時請問顧問；不足時仍是低於法定", () => {
+  const r = row(build(), "ot-regular_leave");
+  expect(r).toMatchObject({ status: "manual", statusText: "要確認", engineer: true });
+  for (const text of ["天災、事變或突發事件", "事後要補假", "請向勞資顧問確認"]) expect(r.detail.note).toContain(text);
+  const low = row(build(rules((x) => { x.overtime.rules.push({ when: "regular_leave", multiplier: 0.5, minChargeHours: 8 }); })), "ot-regular_leave");
+  expect(low.status).toBe("fix");
+  expect(low.detail.note).toContain("天災");
+});
+
+describe("特休短字", () => {
+  const annual = (table: { minMonths: number; days: number }[], increment = { afterMonths: 120, perYearDays: 1, maxDays: 30 }) =>
+    row(build(rules((r) => { r.leave = { ...r.leave, annualLeaveTable: table, annualLeaveIncrement: increment } as RuleConfig["leave"]; })), "annual-leave");
+  const T = [{ minMonths: 6, days: 3 }, { minMonths: 12, days: 7 }, { minMonths: 24, days: 10 }, { minMonths: 36, days: 14 }, { minMonths: 60, days: 15 }, { minMonths: 120, days: 16 }];
+
+  it("低於法定：直接寫第一段不足的年資與天數", () => {
+    expect(annual(T.filter((t) => t.minMonths !== 24))).toMatchObject({ status: "fix", company: "滿 2 年只有 7 日", statutory: "滿 2 年要有 10 日" });
+    expect(annual(T.slice(1))).toMatchObject({ company: "滿 6 個月沒有特休", statutory: "滿 6 個月要有 3 日" });
+    // 只有每年加給是 0：兩欄不會一樣。
+    const flat = annual(T, { afterMonths: 120, perYearDays: 0, maxDays: 30 });
+    expect(flat).toMatchObject({ status: "fix", company: "滿 11 年只有 16 日" });
+  });
+
+  it("「最多幾日」照遞增規則實算，不是照上限欄位", () => {
+    expect(annual([{ minMonths: 0, days: 31 }], { afterMonths: 120, perYearDays: 0, maxDays: 99 }).company).toContain("最多 31 日");
+  });
+});
+
 describe("填入法規建議值", () => {
   it("倍率：低的調到法定、高的保留；存出來通過表單檢查，再比對就合格", () => {
     const base = rules((r) => { r.overtime.rules.find((x) => x.when === "rest_day")!.tiers = [{ uptoHours: 2, multiplier: 1.1 }, { multiplier: 1.9 }]; });
@@ -122,7 +171,34 @@ describe("填入法規建議值", () => {
   it("特休：每段取較多的天數，遞增取對員工較好的", () => {
     const f = raiseAnnual({ basis: "anniversary", typeCode: "annual", tiers: [{ minMonths: "3", days: "2" }, { minMonths: "12", days: "5" }, { minMonths: "24", days: "20" }], afterMonths: "", perYearDays: "2", maxDays: "20" });
     expect(f.tiers.slice(0, 4)).toEqual([{ minMonths: "3", days: "2" }, { minMonths: "6", days: "3" }, { minMonths: "12", days: "7" }, { minMonths: "24", days: "20" }]);
-    expect(f).toMatchObject({ perYearDays: "2", maxDays: "30" });
+  });
+
+  it("特休：填出來的每一段年資剛好等於「目前與法定較多的」，不會比兩者都多", () => {
+    const LEGAL_TIERS = [[6, 3], [12, 7], [24, 10], [36, 14], [60, 15], [120, 16]] as const;
+    const days = (tiers: readonly (readonly [number, number])[], inc: readonly [number, number, number]) => (m: number) =>
+      annualLeaveDaysFor(m, tiers.map(([minMonths, d]) => ({ minMonths, days: d })), { afterMonths: inc[0], perYearDays: inc[1], maxDays: inc[2] });
+    const cases: [readonly (readonly [number, number])[], [number, number, number]][] = [
+      [LEGAL_TIERS, [60, 0, 30]], // 每年不加給、起點又比法定早
+      [LEGAL_TIERS, [120, 0, 30]],
+      [[...LEGAL_TIERS, [132, 17], [144, 18]], [120, 0, 30]], // 自己逐年列、後面沒列完
+      [[[6, 3], [24, 20]], [120, 2, 20]],
+      [LEGAL_TIERS, [120, 1, 30]],
+    ];
+    for (const [tiers, inc] of cases) {
+      const f = raiseAnnual({ basis: "anniversary", typeCode: "annual", tiers: tiers.map(([m, d]) => ({ minMonths: String(m), days: String(d) })), afterMonths: String(inc[0]), perYearDays: String(inc[1]), maxDays: String(inc[2]) });
+      expect(annualAdvancedError(f as Parameters<typeof annualAdvancedError>[0])).toBeNull();
+      const filled = days(f.tiers.map((t) => [Number(t.minMonths), Number(t.days)] as const), [Number(f.afterMonths), Number(f.perYearDays), Number(f.maxDays)]);
+      const company = days(tiers, inc);
+      const legal = days(LEGAL_TIERS, [120, 1, 30]);
+      for (let m = 0; m <= 480; m += 1) expect(filled(m), `${JSON.stringify(inc)} 滿 ${m} 個月`).toBe(Math.max(company(m), legal(m)));
+    }
+  });
+
+  it("時薪除數：大於 240 才給填入鈕；比 240 小對員工較好，不給", () => {
+    const divisor = (n: number) => row(build(rules((r) => { r.payroll.hourlyWageDivisor = n; })), "hourly-divisor");
+    expect(divisor(260)).toMatchObject({ status: "fix", fillable: true });
+    expect(divisor(220).status).toBe("manual");
+    expect(divisor(220).fillable).toBeUndefined();
   });
 });
 

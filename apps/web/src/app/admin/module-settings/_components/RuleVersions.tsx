@@ -164,7 +164,7 @@ export function RawJsonCard({ s }: { s: RuleSettings }) {
           </div>
         </fieldset>
       ) : (
-        <Empty>載入中…</Empty>
+        <Empty>{s.loadError ? "沒有載入成功，請按上面的「重新載入」" : "載入中…"}</Empty>
       )}
     </CollapsibleCard>
   );

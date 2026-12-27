@@ -13,7 +13,7 @@ import type { OvertimeRoundingMode } from "@/lib/admin-api";
 import type { AnnualLeaveBasis, FixedHolidayPay, OvertimeBasis, OvertimeBeyondCap, RegularLeavePay } from "@/lib/rule-config-api";
 import { DEFAULT_ANNUAL_TIERS, fixedHolidayUsesLegalFloor, tierTableProblem, type OvertimeParamsForm } from "@/lib/rule-config-form";
 import { RULE_EDITS, legalOvertimeFill, legalPensionFill, raiseAnnual, type OverviewRow, type RuleEditKey } from "@/lib/rule-overview";
-import { EffectiveMonthFields, NumberInput, TierEditor } from "./fields";
+import { EffectiveMonthFields, NumberInput, TierEditor, monthOf } from "./fields";
 import { RuleFeedback } from "./RuleFeedback";
 import type { RuleSettings } from "./useRuleSettings";
 
@@ -375,6 +375,9 @@ export function RuleEditSheet({ row, rules, s, onClose, onSaved }: { row: (Overv
   if (!row) return null;
   const { edit } = row;
   const { card } = RULE_EDITS[edit];
+  // 只有比所選月份更晚採用的版本才帶不到這次修改；同月或更早的會當底稿，不用提醒。
+  const chosenMonth = monthOf(s.effective[card], s.shownMonth);
+  const later = s.scheduled.filter((v) => (v.effectiveFrom ?? "").slice(0, 7) > chosenMonth);
 
   function close() {
     if (s.saving) return;
@@ -426,9 +429,9 @@ export function RuleEditSheet({ row, rules, s, onClose, onSaved }: { row: (Overv
           {card === "ot" ? <OvertimeFields editKey={edit} s={s} /> : card === "annual" ? <AnnualFields editKey={edit} s={s} /> : <PensionFields editKey={edit} s={s} />}
           <div className="border-t border-gray-100 pt-4">
             <EffectiveMonthFields now={s.shownMonth} value={s.effective[card]} onChange={(next) => s.setEffective(card, next)} groupName={`${card}-effective-mode`} />
-            {!s.viewing && s.scheduled.length > 0 && (
+            {later.length > 0 && (
               <p className="mt-2 text-xs leading-5 text-amber-800">
-                {s.scheduled.map((v) => `第 ${v.version} 版已排定 ${v.effectiveFrom?.slice(0, 7)} 起採用`).join("、")}。這次的修改不會自動帶進去，需要的話請再以那個月份存一次。
+                {later.map((v) => `第 ${v.version} 版已排定 ${v.effectiveFrom?.slice(0, 7)} 起採用`).join("、")}。這次的修改不會自動帶進去，需要的話請再以那個月份存一次。
               </p>
             )}
           </div>

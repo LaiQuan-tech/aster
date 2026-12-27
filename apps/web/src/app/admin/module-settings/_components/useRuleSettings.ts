@@ -50,6 +50,7 @@ export function useRuleSettings() {
   const [draftVersion, setDraftVersion] = useState<{ version: number; effectiveFrom: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [ruleVersions, setRuleVersions] = useState<RuleConfigVersionFull[] | null>(null);
   const [ruleVersionsError, setRuleVersionsError] = useState<string | null>(null);
   /** 每張卡選的採用月份。 */
@@ -77,7 +78,9 @@ export function useRuleSettings() {
 
   const scheduled = ruleVersions ? scheduledVersions(ruleVersions, `${shownMonth}-01`) : [];
 
-  useEffect(() => {
+  /** 第一次載入（或載入失敗後重試）。錯誤獨立存：切分頁、清訊息都不會清掉，直到真的載入成功。 */
+  function loadAll() {
+    setLoadError(null);
     fetchRules()
       .then(({ versions, current }) => {
         knownVersions.current = versions;
@@ -85,11 +88,13 @@ export function useRuleSettings() {
         loadDraft(current.config, current);
         loadForms(current.config);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "載入規則參數失敗"));
+      .catch((err) => setLoadError(err instanceof Error ? err.message : "載入規則參數失敗"));
     getLeaveTypes(true)
       .then((res) => setAllLeaveTypes(res.leaveTypes))
       .catch(() => setAllLeaveTypes(null));
-  }, []);
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在進頁面時載入一次
+  useEffect(loadAll, []);
 
   /**
    * 版本歷史非關鍵路徑：拿不到就顯示錯誤字樣，不擋頁面其餘內容。
@@ -419,6 +424,8 @@ export function useRuleSettings() {
     error,
     message,
     clearFeedback,
+    loadError,
+    loadAll,
   };
 }
 

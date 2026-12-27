@@ -182,6 +182,23 @@ describe("規則參數頁：總覽", () => {
   });
 });
 
+describe("規則參數頁：第一次載入失敗", () => {
+  it("錯誤切分頁也不會消失；按「重新載入」就恢復", async () => {
+    configFails = true;
+    const m = await show();
+    expect(m.text()).toContain("規則參數載入失敗：斷線");
+    await click(m, "其他");
+    expect(m.text()).toContain("規則參數載入失敗：斷線");
+    await click(m, "總覽");
+    expect(m.text()).toContain("規則參數載入失敗：斷線");
+    expect(m.text()).not.toContain("正在讀取公司設定");
+    configFails = false;
+    await click(m, "重新載入");
+    expect(m.text()).not.toContain("載入失敗");
+    expect(m.text()).toContain("目前採用：第 1 版");
+  });
+});
+
 describe("規則參數頁：修改一項", () => {
   it("視窗只有那一項的欄位；沒改就按儲存不會存新版", async () => {
     const m = await show();
@@ -568,6 +585,18 @@ describe("規則參數頁：修改一項", () => {
     const m = await show();
     await edit(m, "平日加班");
     expect(sheet(m)!.textContent).not.toContain("填入法規建議值");
+  });
+
+  it("已排定版本的提醒只列比所選月份更晚採用的", async () => {
+    other({}, "2099-01-01");
+    const m = await show();
+    await edit(m, "平日加班");
+    expect(sheet(m)!.textContent).toContain("第 2 版已排定 2098-05 起採用、第 3 版已排定 2099-01 起採用");
+    await pickMonth(m, "2098-05"); // 同一個月：會以第 2 版當底，不用提醒
+    expect(sheet(m)!.textContent).not.toContain("第 2 版已排定");
+    expect(sheet(m)!.textContent).toContain("第 3 版已排定 2099-01 起採用");
+    await pickMonth(m, "2099-01");
+    expect(sheet(m)!.textContent).not.toContain("已排定");
   });
 
   it("關閉時有沒存的修改要先問：取消就留著，確定才丟掉", async () => {

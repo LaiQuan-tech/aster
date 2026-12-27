@@ -11,6 +11,16 @@ export function RuleFeedback({ s }: { s: RuleSettings }) {
   useEffect(() => {
     if (error || message) ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [error, message]);
+  if (s.loadError) {
+    return (
+      <div className="space-y-2">
+        <ErrorText>{`規則參數載入失敗：${s.loadError}`}</ErrorText>
+        <button type="button" className="min-h-9 text-sm font-medium text-blue-700 underline" onClick={s.loadAll}>
+          重新載入
+        </button>
+      </div>
+    );
+  }
   if (!error && !message && !needReload && conflicts.length === 0) return null;
   return (
     <div ref={ref} className="space-y-2">

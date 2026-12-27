@@ -106,7 +106,7 @@ export function RuleOverviewPanel({ s }: { s: RuleSettings }) {
     return (
       <Card>
         <RuleFeedback s={s} />
-        {!s.error && (
+        {!s.loadError && (
           <div aria-busy="true">
             <p className="text-sm text-gray-500">正在讀取公司設定…</p>
             <Skeleton lines={6} />

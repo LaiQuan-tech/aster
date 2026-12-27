@@ -42,8 +42,8 @@ import {
   resolveRegularLeavePay,
   type RuleConfig,
 } from "@hr/rules";
-import { FORM_HOLIDAY_MIN, LEGAL, buildSettingChecks, exactRate, hoursMinutesText, type SettingCheckRow, type SettingStatus } from "./law-setting-check";
-import { attendanceTiersText, overtimeRateAt, overtimeSegments, overtimeSegmentsText, type CompanyLeaveType } from "./law-tracking";
+import { FORM_HOLIDAY_MIN, LEGAL, annualLeaveDaysFor, annualLeaveShortfalls, buildSettingChecks, exactRate, hoursMinutesText, type SettingCheckRow, type SettingStatus } from "./law-setting-check";
+import { attendanceTiersText, seniorityText, overtimeRateAt, overtimeSegments, overtimeSegmentsText, type CompanyLeaveType } from "./law-tracking";
 import type { AnnualLeaveForm, OvertimeParamsForm, PensionForm, TierFormRow } from "./rule-config-form";
 
 /* ------------------------------------------------ 每個「修改」視窗的欄位 --- */
@@ -135,6 +135,8 @@ const NO_LAW = "沒有規定，公司自訂";
 const ORDER: Record<OverviewStatus, number> = { fix: 0, manual: 1, auto: 2, ok: 3, custom: 3 };
 const num = (n: number) => String(Math.round(n * 1_000_000) / 1_000_000);
 const money = (n: number) => Math.round(n).toLocaleString("zh-TW");
+/** 特休逐月比到年資 40 年（和 annualLeaveShortfalls 同範圍）。 */
+const SENIORITY_MONTHS = Array.from({ length: 481 }, (_, m) => m);
 /** 段落文字（以「；」分段）→ 一段一行。 */
 const lines = (text: string) => text.replaceAll("；", "\n");
 
@@ -204,8 +206,14 @@ function shorten(rules: RuleConfig, row: SettingCheckRow): { item?: string; comp
       const policy = resolveAnnualLeavePolicy(rules);
       const legalText = "滿半年 3 日起，最多 30 日";
       const isLegal = JSON.stringify([policy.table, policy.increment]) === JSON.stringify([DEFAULT_ANNUAL_LEAVE_TABLE, DEFAULT_ANNUAL_LEAVE_INCREMENT]);
+      const short = annualLeaveShortfalls(policy.table, policy.increment)[0];
+      if (short) {
+        const at = `滿 ${seniorityText(short.fromMonths)}`;
+        return { company: short.company > 0 ? `${at}只有 ${num(short.company)} 日` : `${at}沒有特休`, statutory: `${at}要有 ${num(short.statutory)} 日`, edit: "annualDays" };
+      }
       const first = policy.table.find((t) => t.days > 0);
-      const max = Math.max(policy.increment.maxDays, ...policy.table.map((t) => t.days));
+      // 照遞增規則實算到年資 40 年；上限填 30 但每年不加給的話，實際到不了 30。
+      const max = Math.max(...SENIORITY_MONTHS.map((m) => annualLeaveDaysFor(m, policy.table, policy.increment)));
       return { company: isLegal ? legalText : first ? `滿${first.minMonths === 6 ? "半年" : ` ${num(first.minMonths)} 個月`} ${num(first.days)} 日起，最多 ${num(max)} 日` : "沒有給特休", statutory: legalText, edit: "annualDays" };
     }
     case "pension-rate":
@@ -223,7 +231,7 @@ const shortRates = (text: string) => text.replace(/×(\d+\.\d{4,})/g, (_, n: str
 const statusLabel = (status: OverviewStatus, text: string) =>
   status === "ok" ? (text.startsWith("合格") ? "符合" : text) : status === "manual" ? "要確認" : status === "auto" ? "已自動照法定" : status === "custom" ? "公司自訂" : text;
 
-/** 低於法定、而且法定是明確數字的項目，可以一鍵填入。 */
+/** 低於法定、而且法定是明確數字的項目，可以一鍵填入。時薪除數比 240 小對員工較好，只有大於 240 才給。 */
 const FILLABLE: ReadonlySet<RuleEditKey> = new Set(["weekdayRate", "restDayRate", "holidayMin", "monthlyCap", "dailyCap", "rounding", "divisor", "annualDays", "pensionRate", "mealTaxFree"]);
 
 function fromCheck(rules: RuleConfig, row: SettingCheckRow): OverviewRow {
@@ -250,7 +258,7 @@ function fromCheck(rules: RuleConfig, row: SettingCheckRow): OverviewRow {
     edit,
     ...(engineer ? { engineer } : {}),
     ...(link ? { link: { label: "到假別設定", href: link.href } } : {}),
-    ...(edit && FILLABLE.has(edit) && row.status !== "ok" ? { fillable: true } : {}),
+    ...(edit && FILLABLE.has(edit) && (edit === "divisor" ? row.status === "fix" : row.status !== "ok") ? { fillable: true } : {}),
   };
 }
 
@@ -281,14 +289,24 @@ export function buildRuleOverview(input: {
   // 只有「至少算幾小時」不足時，問題算在下面那一列，倍率本身是合格的。
   const onlyMinLow = holidayCheck.where === FORM_HOLIDAY_MIN;
   // 國定假日超過 8 小時的部分沿用平日加班倍率：只是平日設太低時，改好平日就一起符合，不用找工程人員。
-  if (holidayCheck.status === "fix" && !onlyMinLow) {
-    const legalWeekday = STATUTORY_OVERTIME_RULES.find((r) => r.when === "weekday_ot")!;
-    const fixed = { ...rules, overtime: { ...rules.overtime, rules: rules.overtime.rules.map((r) => (r.when === "weekday_ot" ? { ...legalWeekday } : r)) } };
+  // 平日那列本身已符合就不適用（例如平日多切一段，國定假日取到的段不對），要請工程人員改。
+  if (holidayCheck.status === "fix" && !onlyMinLow && checks.get("ot-weekday_ot")!.status === "fix") {
+    const raised = (r: RuleConfig["overtime"]["rules"][number]) => raiseTiers((r.tiers ?? [{ multiplier: r.multiplier }]).map((t) => ({ uptoHours: t.uptoHours === undefined ? "" : String(t.uptoHours), multiplier: String(t.multiplier) })), "weekday_ot")
+      .filter((t) => t.multiplier !== "")
+      .map((t) => ({ multiplier: Number(t.multiplier), ...(t.uptoHours !== "" ? { uptoHours: Number(t.uptoHours) } : {}) })) as typeof r.tiers;
+    const fixed = { ...rules, overtime: { ...rules.overtime, rules: rules.overtime.rules.map((r) => (r.when === "weekday_ot" ? { ...r, tiers: raised(r) } : r)) } };
     const again = buildSettingChecks({ rules: fixed, leaveTypes: [], today, version }).rows.find((r) => r.key === "ot-fixed_holiday");
     if (again?.status !== "fix" && row("ot-weekday_ot").edit) {
       Object.assign(holiday, { engineer: false, fixedBy: "平日加班", detail: { ...holiday.detail, note: "超過 8 小時的部分用的是「平日加班」的倍率。把「平日加班」改到法定，這一項就會一起符合，不用另外改。" } });
     }
   }
+  // 例假日超過 8 小時的法定倍率有不同解讀，不能說「符合」；本來就不足的維持「低於法定」。
+  const regularLeave = row("ot-regular_leave");
+  if (regularLeave.status !== "fix") Object.assign(regularLeave, { status: "manual", statusText: "要確認" });
+  regularLeave.detail = {
+    ...regularLeave.detail,
+    note: `${checks.get("ot-regular_leave")!.status === "ok" ? "前 8 小時的倍率不低於法定。" : checks.get("ot-regular_leave")!.note.replace("補假要由人資手動安排，系統只標示。", "")}超過 8 小時的倍率法規有不同解讀（勞基法第 24 條第 1 項第 3 款、第 40 條，可能要 ×2），請向勞資顧問確認。只有天災、事變或突發事件才能要求員工在例假日出勤，事後要補假；補假要由人資手動安排，系統只標示。`,
+  };
   const holidayRaw = rules.overtime.rules.find((r) => r.when === "fixed_holiday");
   const holidayRule = resolveOvertimeRule(rules, "fixed_holiday");
   if (onlyMinLow && holidayRule) {
@@ -361,7 +379,7 @@ export function buildRuleOverview(input: {
           law: "勞基法第 39 條",
           note: "「取高的」＝整段工時再用平日加班倍率算一次，比做 1 給 8 多就給多的。特休被叫回來上班，算法和國定假日相同。",
         }),
-        row("ot-regular_leave"),
+        regularLeave,
         extra({
           key: "regular-leave-pay",
           item: "例假日加發算法",
@@ -388,8 +406,9 @@ export function buildRuleOverview(input: {
         extra({
           key: "ot-basis",
           item: "從什麼時候開始算加班",
-          company: basis === "shift" ? "超過班表工時" : `一天超過 ${num(rules.payroll.dailyRegularHours)} 小時`,
+          company: basis === "shift" ? "超過班表工時\n班表超過 8 小時的班別會少算加班" : `一天超過 ${num(rules.payroll.dailyRegularHours)} 小時`,
           statutory: `一天超過 ${LEGAL.dailyRegularHours} 小時就要算`,
+          ...(basis === "shift" ? { status: "manual" as const } : {}),
           ...(basis === "regularHours" && rules.payroll.dailyRegularHours <= LEGAL.dailyRegularHours ? { status: "ok" as const } : {}),
           edit: "basis",
           law: "勞基法第 30 條第 1 項（每日正常工時）、第 24 條",
@@ -539,9 +558,10 @@ export function buildRuleOverview(input: {
           item: "時薪制 08:00 前打卡",
           company: resolveHourlyIgnoreFlexStartCutoff(rules) ? "照實算工時" : "08:00 前不算",
           statutory: "有打卡就推定在工作",
+          status: resolveHourlyIgnoreFlexStartCutoff(rules) ? "ok" : "manual",
           edit: "hourlyEarly",
           law: "勞動事件法第 38 條",
-          note: "只影響工時，遲到的判斷不變。選「不算」時，如果員工真的提早開始工作，那段時間還是要給薪。",
+          note: "只影響工時，遲到的判斷不變。選「不算」時，如果員工真的提早開始工作，那段時間還是要給薪；請確認公司有要求員工 08:00 後才開始工作。",
         }),
         extra({
           key: "excel-scope",
@@ -618,22 +638,28 @@ export function raiseTiers(rows: readonly TierFormRow[], when: "weekday_ot" | "r
   return out;
 }
 
-/** 特休年資表：每一段取「目前」與「法定」較多的天數。 */
+/**
+ * 特休年資表：每一段年資取「目前」與「法定」較多的天數，不會比兩者都多。
+ * 用「年資表＋遞增」寫得出來就用；寫不出來（例如公司自己把每年的天數都列進表裡）就把每個變動點逐列寫出，不再遞增。
+ */
 export function raiseAnnual(form: AnnualLeaveForm): Pick<AnnualLeaveForm, "tiers" | "afterMonths" | "perYearDays" | "maxDays"> {
   const mine = form.tiers.filter((t) => t.minMonths.trim() !== "" && t.days.trim() !== "" && Number.isFinite(Number(t.minMonths)) && Number.isFinite(Number(t.days))).map((t) => ({ minMonths: Number(t.minMonths), days: Number(t.days) }));
   const at = (table: readonly { minMonths: number; days: number }[], m: number) => [...table].sort((a, b) => a.minMonths - b.minMonths).filter((t) => t.minMonths <= m).at(-1)?.days ?? 0;
   const months = [...new Set([...mine, ...DEFAULT_ANNUAL_LEAVE_TABLE].map((t) => t.minMonths))].sort((a, b) => a - b);
   const legal = DEFAULT_ANNUAL_LEAVE_INCREMENT;
-  const tiers = months
-    .map((m) => ({ m, days: Math.max(at(mine, m), at(DEFAULT_ANNUAL_LEAVE_TABLE, m)) }))
-    .filter((t, i, list) => i === 0 || t.days !== list[i - 1]!.days)
-    .map((t) => ({ minMonths: String(t.m), days: String(t.days) }));
-  const better = (text: string, legalValue: number, pick: (...n: number[]) => number) => String(text.trim() !== "" && Number.isFinite(Number(text)) ? pick(Number(text), legalValue) : legalValue);
+  const compact = (list: { m: number; days: number }[]) => list.filter((t, i) => (i === 0 ? t.days > 0 || list.length === 1 : t.days !== list[i - 1]!.days)).map((t) => ({ minMonths: t.m, days: t.days }));
+  const table = compact(months.map((m) => ({ m, days: Math.max(at(mine, m), at(DEFAULT_ANNUAL_LEAVE_TABLE, m)) })));
+  const value = (text: string, fallback: number) => (text.trim() !== "" && Number.isFinite(Number(text)) ? Number(text) : fallback);
+  const own = { afterMonths: value(form.afterMonths, legal.afterMonths), perYearDays: value(form.perYearDays, legal.perYearDays), maxDays: value(form.maxDays, legal.maxDays) };
+  const target = SENIORITY_MONTHS.map((m) => Math.max(annualLeaveDaysFor(m, mine, own), annualLeaveDaysFor(m, DEFAULT_ANNUAL_LEAVE_TABLE, legal)));
+  const best = { afterMonths: Math.min(own.afterMonths, legal.afterMonths), perYearDays: Math.max(own.perYearDays, legal.perYearDays), maxDays: Math.max(own.maxDays, legal.maxDays) };
+  const increment = [best, { ...legal }].find((inc) => target.every((days, m) => annualLeaveDaysFor(m, table, inc) === days));
+  const out = increment ? { table, ...increment } : { table: compact(target.map((days, m) => ({ m, days }))), afterMonths: SENIORITY_MONTHS.length - 1, perYearDays: 0, maxDays: Math.max(...target) };
   return {
-    tiers,
-    afterMonths: better(form.afterMonths, legal.afterMonths, Math.min),
-    perYearDays: better(form.perYearDays, legal.perYearDays, Math.max),
-    maxDays: better(form.maxDays, legal.maxDays, Math.max),
+    tiers: out.table.map((t) => ({ minMonths: String(t.minMonths), days: String(t.days) })),
+    afterMonths: String(out.afterMonths),
+    perYearDays: String(out.perYearDays),
+    maxDays: String(out.maxDays),
   };
 }
 
