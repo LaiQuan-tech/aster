@@ -205,6 +205,28 @@ describe("處理", () => {
     expect((await list()).items).toHaveLength(0)
     expect((await settle({ action: "payout", payrollPeriod: "2026-12" })).body.error).toBe("already_settled")
   })
+  it("多人待處理：只處理指定的那一筆；別家公司的 id → 404", async () => {
+    const [EMP3, OLD3, NEXT3] = [id(4), id(62), id(63)]
+    fake.db.employees!.push(person({ id: EMP3, user_id: "u-3", name: "員工丙" }))
+    fake.db.leave_balances!.push(
+      balance({ id: OLD3, employee_id: EMP3, period_start: "2025-11-01", period_end: "2026-10-31", used: 24 }),
+      balance({ id: NEXT3, employee_id: EMP3, period_start: "2026-11-01", period_end: "2027-10-31" }),
+    )
+    fake.db.salary_structures!.push({ id: id(75), tenant_id: TENANT_ID, employee_id: EMP3, method: "monthly", base_salary: 45000 })
+    const paid = await settle({ action: "payout", payrollPeriod: "2026-12" }, OLD3)
+    expect(paid.status).toBe(201)
+    expect(adjustments().map((a) => a.employee_id)).toEqual([EMP3])
+    expect((await list()).items.map((i: Row) => i.balanceId)).toEqual([OLD])
+    await api("delete", `/leave-expiry/settlements/${paid.body.id}`)
+    // 金額不同也能處理第二位
+    fake.db.salary_structures!.at(-1)!.base_salary = 60000
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12", expectedAmount: 14000 }, OLD3)).status).toBe(201)
+    await api("delete", `/leave-expiry/settlements/${live()[0]!.id}`)
+    expect((await settle({ action: "defer" }, OLD3)).status).toBe(201)
+    expect([bucket(NEXT).deferred, bucket(NEXT3).deferred]).toEqual([0, 56])
+    expect((await settle({ action: "payout", payrollPeriod: "2026-12" }, id(99))).status).toBe(404)
+    expect(adjustments()).toHaveLength(0)
+  })
   it("下一年度已處理過或也到期 → 不能延過去", async () => {
     bucket(NEXT).period_end = "2026-12-20"
     expect((await list()).items.find((i: Row) => i.balanceId === OLD).canDefer).toBe(false)
@@ -231,7 +253,7 @@ describe("處理", () => {
     expect((await list()).items[0].wageNote).toContain("請核對")
     fake.db.salary_adjustments.push(adj(81, "2026-01-01", 45000))
     fake.db.salary_structures![0]!.base_salary = 60000
-    expect((await list()).items[0]).toMatchObject({ dailyWage: 1500, wageNote: "本薪 45,000 ÷ 30" })
+    expect((await list()).items[0]).toMatchObject({ dailyWage: 1500, wageNote: "本薪 45,000 ÷ 30；依 2026-01-01 的調薪紀錄推算，請核對" })
   })
   it("薪資頁改了折現金額、手動改了延期時數 → 提醒核對；延期被改成 0 仍可取消；月份太遠擋下", async () => {
     expect((await settle({ action: "payout", payrollPeriod: "2206-12" })).body.error).toBe("invalid_period")

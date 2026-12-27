@@ -181,7 +181,7 @@ async function dailyWageAt(tenantId: string, employeeId: string, date: string, h
   const after = history.find((h) => h.effective_date > date)
   const before = history.filter((h) => h.effective_date <= date).at(-1)
   const past = after ? num(after.prev_salary) || num(before?.new_salary) : 0
-  const check = after && past <= 0 ? "；到期後有調薪，這裡用的是現在的薪資，請核對" : ""
+  const check = !after || num(after.prev_salary) > 0 ? "" : past > 0 ? `；依 ${before!.effective_date} 的調薪紀錄推算，請核對` : "；到期後有調薪，這裡用的是現在的薪資，請核對"
 
   if (row.method === "hourly") {
     const hourly = num(row.hourly_wage)
@@ -502,7 +502,7 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
   const core = await loadCore(tenantId)
   const existing = core.settlements.find((s) => s.balance_id === balanceId)
   if (existing && core.states.get(existing.id)?.status !== "void") throw new LeaveExpiryError(409, "already_settled", "這筆特休已經處理過了，請重新整理")
-  const [bucket] = openBuckets(core)
+  const bucket = openBuckets(core).find((b) => b.balance.id === balanceId)
   if (!bucket) throw new LeaveExpiryError(404, "not_found", "找不到這筆到期特休，可能已經休完或處理過，請重新整理")
   const [item] = await toItems(tenantId, core, [bucket])
   if (!item!.expired) throw new LeaveExpiryError(409, "not_expired", `${item!.dueDate} 才到期，到期後才能處理`)
