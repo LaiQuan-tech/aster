@@ -22,6 +22,7 @@ describe("ESS 法定假別說明", () => {
   });
   it("產假提示年資未滿 6 個月減半；陪產不當成產假", () => {
     expect(statutoryLeaveHint({ code: "maternity", name: "產假" })?.text).toContain("未滿 6 個月減半");
+    expect(statutoryLeaveHint({ code: "maternity", name: "產假" })?.text).not.toContain("到職滿 6 個月，未滿減半");
     expect(statutoryLeaveHint({ code: "paternity", name: "陪產檢及陪產假" })?.text).toContain("陪產檢及陪產假");
   });
   it("一般自訂假別沒有說明", () => {

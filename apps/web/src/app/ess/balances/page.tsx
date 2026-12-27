@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Card, InlineError } from "@/components/ess-ui";
 import { getLeaveBalances, getLeaveTypes, type LeaveBalance, type LeaveType } from "@/lib/ess-api";
 import { balancePeriodLabel } from "@/lib/leave-balances-api";
 import { formatLeaveDuration, formatLeaveRemaining } from "@/lib/leave-duration";
 import { menstrualMergedNote } from "@/lib/leave-balance-summary";
+import { otherLeaves } from "@/lib/other-leaves";
 import { statutoryQuotaFor } from "@/lib/statutory-leave-cap";
 import { todayKey } from "@/lib/ess-format";
 
@@ -19,6 +21,8 @@ import { todayKey } from "@/lib/ess-format";
  *
  * 法定額度（2026-12-08，lib/statutory-leave-cap.ts）：事假／家庭照顧假／育嬰假／婚假沒有 HR 額度（entitled＝0 的記帳桶）時，
  * 可用改顯示法定額度（事假 14 日含家庭照顧假），剩餘＝法定額度−已請；超過顯示「超過額度」（只提示，不擋送單）。
+ *
+ * 表格下方「其他可請的假」（lib/other-leaves.ts）：額度表沒列出的假別與說明；兩支 API 都讀到才顯示。
  */
 
 export default function BalancesPage() {
@@ -28,6 +32,7 @@ export default function BalancesPage() {
   // 生理假超過全年 3 日併入病假的時數（病假桶 id → 小時；已含在該桶「已用」裡）。
   const [merged, setMerged] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     Promise.all([getLeaveBalances(), getLeaveTypes()])
@@ -36,6 +41,7 @@ export default function BalancesPage() {
         setHoursPerDay(b.dailyRegularHours);
         setMerged(b.menstrualMergedByBucket ?? {});
         setTypes(t.leaveTypes);
+        setLoaded(true);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
   }, []);
@@ -46,6 +52,9 @@ export default function BalancesPage() {
   const fmtRemaining = (hours: number) => formatLeaveRemaining(hours, hoursPerDay);
   const isOverused = (hours: number) => Math.round(hours * 60) < 0;
   const today = todayKey();
+  const others = loaded ? otherLeaves(types, balances, today) : [];
+  // 讀取失敗時上方已有錯誤訊息，不再寫「尚無資料」。
+  const emptyText = error ? null : loaded ? "尚無假別額度資料" : "載入中…";
   /** 每個桶要顯示的數字：一般＝entitled＋deferred／used；法定假別（無 HR 額度）＝法定額度／已請（事假含家庭照顧假）。 */
   const view = (b: LeaveBalance) => {
     const start = b.period_start ?? `${b.year}-01-01`;
@@ -106,7 +115,7 @@ export default function BalancesPage() {
               </article>
             );
           })}
-          {balances.length === 0 && <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無假別額度資料</p>}
+          {balances.length === 0 && emptyText && <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">{emptyText}</p>}
         </div>
         <table className="hidden w-full text-left text-sm md:table">
           <thead>
@@ -142,14 +151,47 @@ export default function BalancesPage() {
                 </tr>
               );
             })}
-            {balances.length === 0 && (
+            {balances.length === 0 && emptyText && (
               <tr>
-                <td colSpan={5} className="py-3 text-gray-400">尚無假別額度資料</td>
+                <td colSpan={5} className="py-3 text-gray-400">{emptyText}</td>
               </tr>
             )}
           </tbody>
         </table>
       </Card>
+      {others.length > 0 && (
+        <Card
+          title="其他可請的假"
+          action={
+            <Link href="/ess/requests?kind=leave" className="font-medium" style={{ color: "var(--brand)" }}>
+              去請假
+            </Link>
+          }
+        >
+          <ul className="divide-y divide-gray-100 text-sm">
+            {others.map((o) => (
+              <li key={o.key} className="py-3 first:pt-0 last:pb-0 md:grid md:grid-cols-[12rem_1fr] md:gap-4">
+                <h3 className="font-semibold text-gray-900">{o.name}</h3>
+                <div className="mt-1 space-y-1 text-gray-600 md:mt-0">
+                  {o.notBefore && <p className="font-medium text-amber-700">{`${o.notBefore} 起才能請`}</p>}
+                  {o.relations && (
+                    <ul className="text-gray-800">
+                      {o.relations.map((r) => (
+                        <li key={r.days} className="flex gap-2">
+                          <span className="shrink-0 font-medium">{`${r.days} 日`}</span>
+                          <span>{r.relations}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p>{o.detail}</p>
+                  {o.proof && <p className="text-xs text-gray-500">{`需附證明：${o.proof}`}</p>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </div>
   );
 }
