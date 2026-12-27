@@ -123,6 +123,11 @@ export function employeesHaveCompany(): Promise<boolean> {
   return columnsExist("employees", "company_id")
 }
 
+/** project_documents 軟刪除欄位（migration 0217）是否已在。 */
+export function projectDocumentsHaveSoftDelete(): Promise<boolean> {
+  return columnsExist("project_documents", "deleted_at, retain_until")
+}
+
 /** bonus_runs 送審／核准欄位（migration 0073，獎金批次核准）是否已在。 */
 export function bonusRunsHaveApproval(): Promise<boolean> {
   return columnsExist("bonus_runs", "submitted_at, approved_fingerprint, return_reason")

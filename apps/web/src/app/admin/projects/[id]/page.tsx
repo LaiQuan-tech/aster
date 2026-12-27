@@ -15,6 +15,7 @@ import {
 import { applicationSheetPlan, reportForProject, resolveSheetClient, type ProjectScopedReport, type SheetSaveContext } from "@/lib/project-application-sheet-save";
 import { unsavedChangesMessage } from "@/lib/unsaved-changes";
 import { useUnsavedChangesGuard } from "@/components/useUnsavedChangesGuard";
+import { apiErrorMessage } from "@/lib/api-client";
 import { type Department, type Employee } from "@/lib/admin-api";
 import { pickableEmployees } from "@/lib/employee-status";
 import { isAdminRole } from "@/lib/roles";
@@ -431,13 +432,13 @@ export default function AdminProjectDetailPage() {
   );
 
   const removeDoc = useCallback(async (doc: ProjectDocument) => {
-    if (!confirm(`確定刪除文件「${doc.fileName}」？`)) return;
+    if (!confirm(`確定刪除文件「${doc.fileName}」？\n刪除後檔案仍會保留，可在「專案文件」下方的「已刪除的檔案」還原。`)) return;
     setError(null);
     try {
       await deleteProjectDocument(projectId, doc.id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "刪除失敗");
+      setError(apiErrorMessage(err, "刪除失敗"));
     }
   }, [projectId, load]);
 

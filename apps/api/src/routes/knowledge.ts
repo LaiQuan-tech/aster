@@ -261,7 +261,7 @@ knowledgeRouter.post("/knowledge/documents", requireAuth, requireTenant, require
     } else {
       const { data: pd, error: pdErr } = await supabaseAdmin
         .from("project_documents")
-        .select("id, file_name, content_type, contract_id")
+        .select("*")
         .eq("tenant_id", tenantId)
         .eq("id", b.projectDocumentId)
         .maybeSingle()
@@ -269,7 +269,7 @@ knowledgeRouter.post("/knowledge/documents", requireAuth, requireTenant, require
         next(new Error(`POST /knowledge/documents (project_document): ${pdErr.message}`))
         return
       }
-      if (!pd) {
+      if (!pd || pd.deleted_at) {
         res.status(404).json({ error: "project_document_not_found" })
         return
       }
@@ -355,9 +355,9 @@ knowledgeRouter.get("/knowledge/documents/:id/download", requireAuth, requireTen
     let bucket = KNOWLEDGE_BUCKET
     let path = doc.storage_path as string | null
     if (doc.kind === "project_document") {
-      const { data: pd } = await supabaseAdmin.from("project_documents").select("storage_path, contract_id").eq("tenant_id", tenantId).eq("id", doc.project_document_id).maybeSingle()
-      // 來源是合約掃描檔（歷史殘留）：當作不存在，不發簽名網址。
-      if (pd?.contract_id) {
+      const { data: pd } = await supabaseAdmin.from("project_documents").select("*").eq("tenant_id", tenantId).eq("id", doc.project_document_id).maybeSingle()
+      // 來源是合約掃描檔（歷史殘留）或專案文件已刪除：當作不存在，不發簽名網址。
+      if (pd?.contract_id || pd?.deleted_at) {
         res.status(404).json({ error: "not_found" })
         return
       }

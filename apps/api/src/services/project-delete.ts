@@ -3,6 +3,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { isDuplicateReplacedArchive } from "./bonus-run.js"
 import { DUPLICATE_ARCHIVE_CONTEXT } from "./project-duplicate.js"
 import { isTerminal } from "./project-status.js"
+import { projectDocumentsHaveSoftDelete } from "../lib/schema-compat.js"
 
 /**
  * 刪除打錯（key 錯）的專案（2026-11-12，DELETE /projects/:id；migration 0095 ＝ sql/0085）。
@@ -163,7 +164,9 @@ export async function planProjectDelete(tenantId: string, projectId: string): Pr
       }),
       rowsOf<{ id: string }>("attendance_sheet_days", "id", tenantId, "project_id", ids),
       rowsOf<AllocationLite>("disbursement_allocations", "id, disbursement_id", tenantId, "project_id", ids),
-      rowsOf<{ id: string }>("project_documents", "id", tenantId, "project_id", ids),
+      // 已軟刪除的文件不算（0217；DB 函式 soft_delete_project 由同一支 migration 同步改）。
+      projectDocumentsHaveSoftDelete().then((soft) =>
+        rowsOf<{ id: string }>("project_documents", "id", tenantId, "project_id", ids, { notDeleted: soft })),
       rowsOf<ContractLite>("contracts", "id, signed_on, stamp_duty_paid_on", tenantId, "project_id", ids, { notDeleted: true }),
       rowsOf<SubLite>(
         "project_subcontracts",

@@ -18,6 +18,7 @@ const HEADERS = [
   "員工",
   "到職日",
   "折算月數",
+  "去年同節",
   "建議金額",
   "實發金額",
   "狀態",
@@ -31,6 +32,8 @@ export interface FestivalBonusXlsxRow {
   employeeName: string | null
   hireDate: string | null
   prorateMonths: number | null
+  /** 去年同一個節日實發；null＝去年沒領（多半是還沒到職）。 */
+  lastYearAmount: number | null
   suggestedAmount: number | null
   finalAmount: number | null
   status: string
@@ -75,7 +78,7 @@ export async function buildFestivalBonusWorkbook(
     headerRow.getCell(i + 1).value = h
   })
   applyHeaderStyle(headerRow)
-  const widths = [10, 14, 12, 10, 13, 13, 10, 12, 26]
+  const widths = [10, 14, 12, 10, 13, 13, 13, 10, 12, 26]
   widths.forEach((w, i) => {
     ws.getColumn(i + 1).width = w
   })
@@ -91,11 +94,12 @@ export async function buildFestivalBonusWorkbook(
     if (it.prorateMonths !== null && it.prorateMonths < 12) {
       row.getCell(4).font = { color: { argb: "FFC55A11" }, bold: true }
     }
-    money(row.getCell(5), it.suggestedAmount)
-    money(row.getCell(6), it.finalAmount)
-    row.getCell(7).value = STATUS_LABEL[it.status] ?? it.status
-    row.getCell(8).value = it.paidOn ?? ""
-    row.getCell(9).value = it.note ?? ""
+    money(row.getCell(5), it.lastYearAmount)
+    money(row.getCell(6), it.suggestedAmount)
+    money(row.getCell(7), it.finalAmount)
+    row.getCell(8).value = STATUS_LABEL[it.status] ?? it.status
+    row.getCell(9).value = it.paidOn ?? ""
+    row.getCell(10).value = it.note ?? ""
     r += 1
   }
 
@@ -103,9 +107,10 @@ export async function buildFestivalBonusWorkbook(
   total.getCell(1).value = `合計（${rows.length} 人）`
   ws.mergeCells(r, 1, r, 4)
   total.getCell(1).alignment = { horizontal: "right" }
-  money(total.getCell(5), sum(rows.map((x) => x.suggestedAmount)))
-  money(total.getCell(6), sum(rows.map((x) => x.finalAmount)))
-  total.getCell(7).value = paidCount > 0 ? `已發放 ${paidCount}` : ""
+  money(total.getCell(5), sum(rows.map((x) => x.lastYearAmount)))
+  money(total.getCell(6), sum(rows.map((x) => x.suggestedAmount)))
+  money(total.getCell(7), sum(rows.map((x) => x.finalAmount)))
+  total.getCell(8).value = paidCount > 0 ? `已發放 ${paidCount}` : ""
   total.eachCell({ includeEmpty: true }, (cell) => {
     cell.font = { bold: true }
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDDEBF7" } }

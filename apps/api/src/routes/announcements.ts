@@ -9,13 +9,14 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { enqueue } from "../services/notify.js"
 import { writeAuditLog } from "../services/audit.js"
 import { activeEmployeeIds, seedVersionAcknowledgements } from "../services/hire-acknowledgements.js"
+import { ANNOUNCEMENT_BUCKET, acksHaveCheckedAt, carryAttachments, checkStatusOf, filesByVersion, sheetsHaveVisibility } from "../services/announcement-files.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { dayWindowUtc } from "../lib/tz.js"
 
 export const announcementsRouter = Router()
 
 /** 掃描檔的私有 bucket。⚠️ 需先在 Supabase 建立（同 request-attachments）。 */
-const SHEET_BUCKET = "announcement-sheets"
+const SHEET_BUCKET = ANNOUNCEMENT_BUCKET
 const MAX_SHEET_BYTES = 10 * 1024 * 1024
 
 const ACK_KINDS = ["consent_to_change", "accept_on_hire"] as const
@@ -59,6 +60,8 @@ const sheetUploadSchema = z.object({
   contentType: z.string().trim().min(1).max(120),
   dataBase64: z.string().min(1),
   note: z.string().trim().min(1).max(250).optional(),
+  /** 簽完的掃描檔要不要給員工看（0218）；省略＝不給（上面有全體簽名，由 HR 明確決定）。 */
+  employeeVisible: z.boolean().optional(),
 })
 
 const acknowledgeSchema = z.object({
@@ -243,10 +246,12 @@ announcementsRouter.get(
 
       // 呼叫者自己對各現行版的查閱時間（一次 in() 查詢，非 N+1）。
       const viewedAtByVersion = new Map<string, string | null>()
+      const checkedAtByVersion = new Map<string, string | null>()
+      const canCheck = await acksHaveCheckedAt()
       if (selfEmpId && versionIds.length > 0) {
         const { data: acks, error: ackErr } = await supabaseAdmin
           .from("announcement_acknowledgements")
-          .select("version_id, viewed_at")
+          .select(canCheck ? "version_id, viewed_at, checked_at" : "version_id, viewed_at")
           .eq("tenant_id", tenantId)
           .eq("employee_id", selfEmpId)
           .in("version_id", versionIds)
@@ -254,10 +259,13 @@ announcementsRouter.get(
           next(new Error(`GET /announcements (acknowledgements): ${ackErr.message}`))
           return
         }
-        for (const a of acks ?? []) {
-          viewedAtByVersion.set(a.version_id as string, (a.viewed_at as string | null) ?? null)
+        for (const a of (acks ?? []) as unknown as Array<{ version_id: string; viewed_at: string | null; checked_at?: string | null }>) {
+          viewedAtByVersion.set(a.version_id, a.viewed_at ?? null)
+          checkedAtByVersion.set(a.version_id, a.checked_at ?? null)
         }
       }
+
+      const files = await filesByVersion(tenantId, versionIds)
 
       const announcements = rows.map((r) => {
         const versionId = (r.current_version_id as string | null) ?? null
@@ -267,6 +275,11 @@ announcementsRouter.get(
           requires_signature: v?.requires_signature ?? false,
           version_no: v?.version_no ?? null,
           viewed_at: versionId ? (viewedAtByVersion.get(versionId) ?? null) : null,
+          // 0218：我自己打勾的時間；canCheck=false＝資料庫更新未套用，前端不顯示打勾。
+          checked_at: versionId ? (checkedAtByVersion.get(versionId) ?? null) : null,
+          can_check: canCheck && selfEmpId !== null && versionId !== null,
+          attachments: versionId ? (files.attachments.get(versionId) ?? []) : [],
+          signed_sheets: versionId ? (files.sheets.get(versionId) ?? []) : [],
         }
       })
       res.status(200).json({ announcements })
@@ -387,13 +400,16 @@ announcementsRouter.get(
           pending: [],
           consentRate: null,
           activeEmployeeCount: (await activeEmployeeIds(tenantId)).length,
+          checks: null,
         })
         return
       }
 
+      const canCheck = await acksHaveCheckedAt()
+      const version = (await loadVersion(tenantId, versionId)) as unknown as { requires_signature: boolean } | null
       const { data: acks, error: ackErr } = await supabaseAdmin
         .from("announcement_acknowledgements")
-        .select("id, employee_id, kind, viewed_at, signed_at, signature_sheet_id, note")
+        .select(`id, employee_id, kind, viewed_at, signed_at, signature_sheet_id, note${canCheck ? ", checked_at" : ""}`)
         .eq("tenant_id", tenantId)
         .eq("version_id", versionId)
       if (ackErr) {
@@ -401,16 +417,27 @@ announcementsRouter.get(
         return
       }
 
-      const rows = acks ?? []
+      const rows = (acks ?? []) as unknown as Array<{
+        id: string
+        employee_id: string
+        kind: string
+        viewed_at: string | null
+        signed_at: string | null
+        signature_sheet_id: string | null
+        note: string | null
+        checked_at?: string | null
+      }>
+      // 不需簽收的公告也能打勾，打勾會長出一列；那不是「待簽」，不能算進待簽與同意率。
+      const needsSignature = version?.requires_signature ?? true
       const activeIds = new Set(await activeEmployeeIds(tenantId))
-      const isActive = (r: { employee_id: string }) => activeIds.has(r.employee_id as string)
+      const isActive = (r: { employee_id: string }) => activeIds.has(r.employee_id)
 
       const signed = rows.filter((r) => r.signed_at !== null)
       // 只有在職者才算「還沒簽」。
-      const pending = rows.filter((r) => r.signed_at === null && isActive(r))
+      const pending = needsSignature ? rows.filter((r) => r.signed_at === null && isActive(r)) : []
 
       // 同意率只看在職者的「同意變更」那一類（見上方說明）。
-      const consentRows = rows.filter((r) => r.kind === "consent_to_change" && isActive(r))
+      const consentRows = !needsSignature ? [] : rows.filter((r) => r.kind === "consent_to_change" && isActive(r))
       const consentRate =
         consentRows.length === 0
           ? null
@@ -421,7 +448,11 @@ announcementsRouter.get(
 
       res
         .status(200)
-        .json({ versionId, signed, pending, consentRate, activeEmployeeCount: activeIds.size })
+        .json({
+          versionId, signed, pending, consentRate, activeEmployeeCount: activeIds.size,
+          // 員工線上打勾盤點（0218）：誰勾了、誰沒勾；null＝資料庫更新未套用。
+          checks: canCheck ? checkStatusOf(rows, activeIds) : null,
+        })
     } catch (err) {
       next(err)
     }
@@ -715,6 +746,10 @@ announcementsRouter.patch(
           .eq("id", latest.id)
       }
 
+      // 附加檔跟著帶到新版：在切換現行版之前做，失敗就不切換，避免員工看到「附件不見了」的新版。
+      const previousVersionId = ann.current_version_id as string | null
+      const attachmentsCarried = previousVersionId ? await carryAttachments(tenantId, previousVersionId, version.id as string) : 0
+
       const { error: cacheErr } = await supabaseAdmin
         .from("announcements")
         .update({
@@ -758,7 +793,7 @@ announcementsRouter.patch(
         requiresSignature,
         isNewVersion: true,
       })
-      res.status(200).json({ id, versionId: version.id, versionNo: version.version_no, seeded, notified })
+      res.status(200).json({ id, versionId: version.id, versionNo: version.version_no, seeded, notified, attachmentsCarried })
     } catch (err) {
       next(err)
     }
@@ -896,6 +931,7 @@ announcementsRouter.post(
       }
 
       const actorEmpId = await resolveEmpId(tenantId, req.auth?.userId)
+      const hasVisibility = await sheetsHaveVisibility()
       const { data: row, error: insErr } = await supabaseAdmin
         .from("announcement_signature_sheets")
         .insert({
@@ -909,6 +945,7 @@ announcementsRouter.post(
           content_hash: crypto.createHash("sha256").update(bytes).digest("hex"),
           note: parsed.data.note ?? null,
           uploaded_by_emp_id: actorEmpId,
+          ...(hasVisibility ? { employee_visible: parsed.data.employeeVisible ?? false } : {}),
         })
         .select("id, sheet_no")
         .single()
@@ -948,7 +985,7 @@ announcementsRouter.get(
     try {
       const { data, error } = await supabaseAdmin
         .from("announcement_signature_sheets")
-        .select("id, sheet_no, file_name, storage_path, size_bytes, content_type, content_hash, note, uploaded_at")
+        .select("*")
         .eq("tenant_id", tenantId)
         .eq("version_id", vid)
         .order("sheet_no", { ascending: true })
@@ -970,6 +1007,8 @@ announcementsRouter.get(
             contentHash: r.content_hash,
             note: r.note,
             uploadedAt: r.uploaded_at,
+            /** null＝0218 未套用，還不能開放給員工看。 */
+            employeeVisible: (r.employee_visible as boolean | undefined) ?? null,
             url: signed?.signedUrl ?? null,
           }
         }),

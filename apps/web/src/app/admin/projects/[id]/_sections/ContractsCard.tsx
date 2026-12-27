@@ -3,6 +3,7 @@
 import { Fragment, useId, type RefObject } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
+import { ProjectDocLink } from "@/components/ProjectDocLink";
 import { useInvoicedAck } from "@/components/InvoicedAckDialog";
 import { conflictKindOf } from "@/lib/invoiced-ack";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
@@ -414,9 +415,7 @@ export function ContractsCard({
                         <div className="flex flex-wrap items-center gap-2">
                           {(scansByContract.get(c.id) ?? []).map((doc) => (
                             <span key={doc.id} className="inline-flex items-center gap-1">
-                              <a href={doc.url ?? "#"} target="_blank" rel="noreferrer" className="text-xs" style={{ color: "var(--brand)" }} title={`${Math.round(doc.sizeBytes / 1024)} KB`}>
-                                {doc.fileName}
-                              </a>
+                              <ProjectDocLink projectId={projectId} doc={doc} onError={setError} className="text-xs" />
                               <button type="button" className="text-xs text-gray-300 hover:text-red-600" onClick={() => removeDoc(doc)} title="刪除掃描檔">
                                 ×
                               </button>

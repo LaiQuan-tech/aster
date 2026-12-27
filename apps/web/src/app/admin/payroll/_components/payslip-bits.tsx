@@ -39,6 +39,7 @@ export const SEND_SKIP_LABEL: Record<string, string> = {
   not_finalized: "尚未定案",
   no_recipient: "沒有 email",
   send_failed: "寄送失敗",
+  already_sent: "已寄過",
 };
 
 export const OT_LABEL: Record<string, string> = {
@@ -111,6 +112,23 @@ export function printPayslip(p: Payslip, name: string) {
   if (!w) return;
   w.document.write(payslipPrintHtml(p, name));
   w.document.close();
+}
+
+/** 一次列印多張（每人一頁）；瀏覽器擋住新視窗時回 false。 */
+export function printPayslips(list: readonly Payslip[], nameOf: (employeeId: string) => string): boolean {
+  const w = window.open("", "_blank", "width=720,height=960");
+  if (!w) return false;
+  w.document.write(payslipsPrintHtml(list, nameOf));
+  w.document.close();
+  return true;
+}
+
+/** 多張薪資單合成一份列印 HTML：版面沿用單張的 payslipPrintHtml，每人換頁，最後只叫一次列印。 */
+export function payslipsPrintHtml(list: readonly Payslip[], nameOf: (employeeId: string) => string): string {
+  const pages = list.map((p) => payslipPrintHtml(p, nameOf(p.employee_id)));
+  const bodyOf = (html: string) => html.slice(html.indexOf("<body>") + 6, html.lastIndexOf("<script>"));
+  const head = (pages[0] ?? "<body>").split("<body>")[0]!.replace("</style>", ".page{break-after:page}.page:last-of-type{break-after:auto}</style>");
+  return `${head}<body>${pages.map((h) => `<div class="page">${bodyOf(h)}</div>`).join("")}<script>window.print()</script></body></html>`;
 }
 
 /** 列印版薪資單 HTML（純函式；printPayslip 寫進新視窗）。 */

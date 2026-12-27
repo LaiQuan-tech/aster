@@ -1336,6 +1336,8 @@ export interface AccountsFeatureSettings {
 export interface PayrollFeatureSettings {
   periodUnlockEmpIds?: string[];
   incomeTax?: { enabled?: boolean; method?: "table" | "flat5" };
+  /** 確認發薪後自動寄薪資條；沒設＝開。 */
+  autoEmailPayslips?: boolean;
 }
 
 /* ------------------------------------------------------------ branding ----- */
@@ -2464,6 +2466,8 @@ export interface SignatureSheet {
   note: string | null;
   uploadedAt: string;
   url: string | null;
+  /** 員工看不看得到這份；null／沒有＝後端未支援。 */
+  employeeVisible?: boolean | null;
 }
 
 export function getSignatureSheets(versionId: string) {
@@ -2471,7 +2475,7 @@ export function getSignatureSheets(versionId: string) {
 }
 
 /** 補簽後上傳新的掃描檔（加一份，不覆蓋舊的）。 */
-export async function uploadSignatureSheet(versionId: string, file: File, note?: string) {
+export async function uploadSignatureSheet(versionId: string, file: File, note?: string, employeeVisible = false) {
   const dataBase64 = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
@@ -2487,6 +2491,7 @@ export async function uploadSignatureSheet(versionId: string, file: File, note?:
         contentType: file.type || "application/octet-stream",
         dataBase64,
         note: note ?? undefined,
+        employeeVisible,
       }),
     },
   );

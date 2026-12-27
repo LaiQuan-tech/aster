@@ -7,7 +7,9 @@ import { resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
-import { FESTIVALS, computeFestivalSuggestion, festivalLabel } from "../services/festival-bonus.js"
+import { FESTIVALS, FESTIVAL_BASES, computeFestivalSuggestion, festivalLabel, halfMonthBaseOf } from "../services/festival-bonus.js"
+import { salarySelectCols, type SalaryRow } from "../services/payroll-inputs.js"
+import { applySalaryRaises } from "../services/salary-raises.js"
 import {
   festivalBonusFilename,
   festivalBonusWorkbookBuffer,
@@ -19,8 +21,8 @@ import {
  *
  * 流程＝**產生 → 逐人加減 → 一次發放**：
  *   POST /festival-bonuses/prepare {festival, year, referenceDate, baseAmount?}
- *        對全體在職員工 upsert 一列 draft。建議金額由純函式算（去年同節的
- *        final_amount 優先，否則 baseAmount；到職未滿一年按整月數折算），
+ *        對全體在職員工 upsert 一列 draft。建議金額由純函式算（basis 預設半個月本薪，
+ *        也可選去年同節；到職未滿一年按整月數折算），
  *        已經 paid 的列**不動**並列在 skipped。同一組參數重跑是冪等的
  *        （unique (tenant, employee, festival, year)）。
  *   GET   /festival-bonuses?festival=&year=        清單（含姓名／工號／到職日）
@@ -54,8 +56,10 @@ const prepareBody = z.object({
   festival: festivalSchema,
   year: yearSchema,
   referenceDate: dateKey,
-  /** 全員共用的基準金額；去年同節有 final_amount 時以去年為準。 */
+  /** 全員共用的基準金額；只在 basis 的優先來源都沒有值時用到。 */
   baseAmount: z.number().nonnegative().optional(),
+  /** 建議值基準：半個月本薪（預設）或去年同節；見 services/festival-bonus.ts。 */
+  basis: z.enum(FESTIVAL_BASES).default("half_month"),
 })
 const patchBody = z
   .object({
@@ -144,15 +148,54 @@ async function loadEmployeeMap(tenantId: string): Promise<Map<string, EmployeeLi
   return map
 }
 
-function withEmployee(row: BonusRow, emp: EmployeeLite | undefined) {
+type LastYearAmounts = Map<string, number>
+const lastYearKey = (employeeId: string, festival: string, year: number) => `${employeeId}|${festival}|${year}`
+
+/** 這些列各自「去年同一個節日」的實發金額。 */
+async function loadLastYearAmounts(tenantId: string, rows: BonusRow[]): Promise<LastYearAmounts> {
+  const out: LastYearAmounts = new Map()
+  const years = [...new Set(rows.map((r) => r.year - 1))]
+  for (const year of years) {
+    const { data, error } = await supabaseAdmin
+      .from("festival_bonuses")
+      .select("employee_id, festival, year, final_amount")
+      .eq("tenant_id", tenantId)
+      .eq("year", year)
+    if (error) throw Object.assign(new Error(`festival-bonuses (last year): ${error.message}`), { code: error.code })
+    for (const r of (data ?? []) as Array<Pick<BonusRow, "employee_id" | "festival" | "year" | "final_amount">>) {
+      const amount = num(r.final_amount)
+      if (amount !== null) out.set(lastYearKey(r.employee_id, r.festival, r.year), amount)
+    }
+  }
+  return out
+}
+
+function withEmployee(row: BonusRow, emp: EmployeeLite | undefined, lastYear: LastYearAmounts) {
   return {
     ...row,
     suggested_amount: num(row.suggested_amount),
     final_amount: num(row.final_amount),
+    /** 去年同一個節日的實發金額（並列對照）；null＝去年沒有紀錄，多半是還沒到職。 */
+    last_year_amount: lastYear.get(lastYearKey(row.employee_id, row.festival, row.year - 1)) ?? null,
     employee_name: emp?.name ?? null,
     emp_no: emp?.emp_no ?? null,
     hire_date: emp?.hire_date ?? null,
   }
+}
+
+/** 各員工的半個月本薪（該月適用的本薪，含調薪中；時薪／日薪制沒有）。 */
+async function loadHalfMonthBases(tenantId: string, period: string): Promise<Map<string, number>> {
+  const { data, error } = await supabaseAdmin.from("salary_structures").select(await salarySelectCols()).eq("tenant_id", tenantId)
+  if (error) throw new Error(`festival-bonuses (salary): ${error.message}`)
+  const byEmployee = new Map<string, SalaryRow>()
+  for (const r of (data ?? []) as unknown as SalaryRow[]) byEmployee.set(r.employee_id, r)
+  await applySalaryRaises(tenantId, period, byEmployee)
+  const out = new Map<string, number>()
+  for (const [id, row] of byEmployee) {
+    const half = halfMonthBaseOf(row)
+    if (half !== null) out.set(id, half)
+  }
+  return out
 }
 
 // ── POST /festival-bonuses/prepare — 對在職員工 upsert draft ──────────────
@@ -166,7 +209,7 @@ festivalBonusesRouter.post(
       res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
       return
     }
-    const { festival, year, referenceDate, baseAmount } = parsed.data
+    const { festival, year, referenceDate, baseAmount, basis } = parsed.data
 
     try {
       const actor = await actorEmpId(tenantId, req)
@@ -206,6 +249,8 @@ festivalBonusesRouter.post(
         lastYearByEmployee.set(r.employee_id, num(r.final_amount))
       }
 
+      const halfMonth = await loadHalfMonthBases(tenantId, referenceDate.slice(0, 7))
+
       const skipped: Array<{ employeeId: string; reason: string }> = []
       const inserts: Array<Record<string, unknown>> = []
       const updates: Array<{ id: string; patch: Record<string, unknown> }> = []
@@ -218,20 +263,25 @@ festivalBonusesRouter.post(
           continue
         }
         const { prorateMonths, suggested } = computeFestivalSuggestion({
+          basis,
+          halfMonthBase: halfMonth.get(emp.id) ?? null,
           lastYearFinal: lastYearByEmployee.get(emp.id) ?? null,
           baseAmount: baseAmount ?? null,
           hireDate: emp.hire_date,
           referenceDate,
         })
         if (prev) {
+          const prevFinal = num(prev.final_amount)
+          // 沒動過＝空的，或還等於上次帶入的建議值；換基準重新產生時這些要跟著更新。
+          const untouched = prevFinal === null || prevFinal === num(prev.suggested_amount)
           updates.push({
             id: prev.id,
             patch: {
               reference_date: referenceDate,
               suggested_amount: suggested,
               prorate_months: prorateMonths,
-              // final_amount：老闆已經手調過就不覆蓋，沒調過（null）才帶建議值。
-              ...(num(prev.final_amount) === null ? { final_amount: suggested } : {}),
+              // final_amount：老闆已經手調過就不覆蓋。
+              ...(untouched ? { final_amount: suggested } : {}),
               updated_at: now,
             },
           })
@@ -276,7 +326,7 @@ festivalBonusesRouter.post(
         tenantId,
         tableName: "festival_bonuses",
         action: "INSERT",
-        newRow: { festival, year, referenceDate, baseAmount: baseAmount ?? null, created: inserts.length, updated: updates.length, skipped: skipped.length },
+        newRow: { festival, year, referenceDate, basis, baseAmount: baseAmount ?? null, created: inserts.length, updated: updates.length, skipped: skipped.length },
         actorEmpId: actor,
         context: `POST /festival-bonuses/prepare — 產生 ${year} ${festivalLabel(festival)} 獎金草稿`,
       })
@@ -381,6 +431,7 @@ festivalBonusesRouter.get(
         employeeName: b.employee_name,
         hireDate: b.hire_date,
         prorateMonths: b.prorate_months,
+        lastYearAmount: b.last_year_amount,
         suggestedAmount: b.suggested_amount,
         finalAmount: b.final_amount,
         status: b.status,
@@ -498,7 +549,7 @@ festivalBonusesRouter.patch(
         actorEmpId: await actorEmpId(tenantId, req),
         context: "PATCH /festival-bonuses/:id — 老闆調整實發金額／備註",
       })
-      res.status(200).json({ bonus: withEmployee(row, (await loadEmployeeMap(tenantId)).get(row.employee_id)) })
+      res.status(200).json({ bonus: withEmployee(row, (await loadEmployeeMap(tenantId)).get(row.employee_id), await loadLastYearAmounts(tenantId, [row])) })
     } catch (err) {
       next(err)
     }
@@ -517,8 +568,9 @@ async function listBonuses(
   const { data, error } = await query
   if (error) throw Object.assign(new Error(`festival-bonuses list: ${error.message}`), { code: error.code })
 
-  const employees = await loadEmployeeMap(tenantId)
-  return ((data ?? []) as BonusRow[])
-    .map((r) => withEmployee(r, employees.get(r.employee_id)))
+  const rows = (data ?? []) as BonusRow[]
+  const [employees, lastYear] = await Promise.all([loadEmployeeMap(tenantId), loadLastYearAmounts(tenantId, rows)])
+  return rows
+    .map((r) => withEmployee(r, employees.get(r.employee_id), lastYear))
     .sort((a, b) => (a.emp_no ?? "").localeCompare(b.emp_no ?? "") || (a.employee_name ?? "").localeCompare(b.employee_name ?? ""))
 }

@@ -18,13 +18,14 @@ import {
   money,
   todayKey,
   type Festival,
+  type FestivalBasis,
   type FestivalBonus,
 } from "@/lib/cash-payouts-api";
 
 /**
- * 三節／節慶獎金（M6）。客戶的流程是「去年給多少先帶出來 → 到職未滿一年按月折算 →
- * 老闆逐人加減 → 一次發放」，這頁就照這個順序排：
- *   ① 上方產生器：節日／年度／折算基準日／基準金額 → 產生（可重複按，已發放的列不動）
+ * 三節／節慶獎金（M6）。客戶的流程是「先用半個月本薪帶建議值、旁邊並列去年同節 → 到職未滿一年按月折算 →
+ * 老闆逐人加減 → 一次發放」（2026-12-27），這頁就照這個順序排：
+ *   ① 上方產生器：節日／年度／折算基準日／建議值基準 → 產生（可重複按，已發放的列不動）
  *   ② 中間表格：逐人改「實發金額」與備註（只有草稿可改，離開輸入框即存）
  *   ③ 下方發放：填發放日 → 一次把全部草稿轉已發放並凍結（之後不能改）
  *
@@ -48,6 +49,7 @@ export function FestivalSection({
   const [year, setYear] = useState(currentYear);
   const [referenceDate, setReferenceDate] = useState(todayKey());
   const [baseAmount, setBaseAmount] = useState("");
+  const [basis, setBasis] = useState<FestivalBasis>("half_month");
   const [paidOn, setPaidOn] = useState(todayKey());
 
   const [rows, setRows] = useState<FestivalBonus[]>([]);
@@ -75,8 +77,9 @@ export function FestivalSection({
   }, [load, refreshKey]);
 
   const totals = useMemo(() => {
-    const t = { suggested: 0, final: 0, draft: 0, paid: 0 };
+    const t = { lastYear: 0, suggested: 0, final: 0, draft: 0, paid: 0 };
     for (const r of rows) {
+      t.lastYear += r.last_year_amount ?? 0;
       t.suggested += r.suggested_amount ?? 0;
       t.final += r.final_amount ?? r.suggested_amount ?? 0;
       if (r.status === "paid") t.paid += 1;
@@ -93,6 +96,7 @@ export function FestivalSection({
         festival,
         year,
         referenceDate,
+        basis,
         ...(baseAmount ? { baseAmount: Number(baseAmount) } : {}),
       });
       setRows(res.bonuses);
@@ -155,8 +159,8 @@ export function FestivalSection({
       <Card>
         <h2 className="mb-1 text-sm font-medium text-gray-500">產生建議金額</h2>
         <p className="mb-4 text-xs text-gray-400">
-          建議金額＝去年同一個節日的實發金額（有就優先）否則基準金額；到職未滿一年者按「到職日至折算基準日的整月數 ÷ 12」折算。
-          已發放的人不會被覆蓋。
+          建議金額自動帶半個月本薪（也可改用去年同一個節日的金額）；時薪、日薪制沒有本薪，依序改用去年金額、備用金額。
+          到職未滿一年者按「到職日至折算基準日的整月數 ÷ 12」折算。已發放與手動改過金額的人不會被覆蓋。
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <div>
@@ -192,7 +196,14 @@ export function FestivalSection({
             />
           </div>
           <div>
-            <label className={labelCls}>基準金額（每人）</label>
+            <label className={labelCls} htmlFor="festival-basis">建議值基準</label>
+            <select id="festival-basis" className={inputCls} value={basis} onChange={(e) => setBasis(e.target.value as FestivalBasis)}>
+              <option value="half_month">半個月本薪</option>
+              <option value="last_year">去年同節金額</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>備用金額（每人，選填）</label>
             <MoneyInput
               className={inputCls}
               value={baseAmount}
@@ -233,7 +244,7 @@ export function FestivalSection({
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
           <Empty>
-            {year} {FESTIVAL_LABEL[festival]} 還沒有資料——填好上面的基準金額後按「產生」。
+            {year} {FESTIVAL_LABEL[festival]} 還沒有資料——選好上面的條件後按「產生」，會自動帶入建議金額。
           </Empty>
         ) : (
           <StickyTableScroll>
@@ -243,6 +254,7 @@ export function FestivalSection({
                   <th className="py-2 pr-3">員工</th>
                   <th className="py-2 pr-3">到職日</th>
                   <th className="py-2 pr-3 text-right">折算月數</th>
+                  <th className="py-2 pr-3 text-right">去年同節</th>
                   <th className="py-2 pr-3 text-right">建議金額</th>
                   <th className="py-2 pr-3 text-right">實發金額</th>
                   <th className="py-2 pr-3">備註</th>
@@ -258,6 +270,7 @@ export function FestivalSection({
                   <td className="py-2 pr-3" colSpan={3}>
                     合計（{rows.length} 人）
                   </td>
+                  <td className="py-2 pr-3 text-right">{money(totals.lastYear)}</td>
                   <td className="py-2 pr-3 text-right">{money(totals.suggested)}</td>
                   <td className="py-2 pr-3 text-right">{money(totals.final)}</td>
                   <td colSpan={3} />
@@ -321,6 +334,9 @@ function BonusRow({
         ) : (
           <span className="text-gray-500">12 / 12</span>
         )}
+      </td>
+      <td className="py-2 pr-3 text-right text-gray-500">
+        {row.last_year_amount == null ? <span title="去年沒有這個節日的紀錄（多半是還沒到職）">—</span> : money(row.last_year_amount)}
       </td>
       <td className="py-2 pr-3 text-right text-gray-500">{money(row.suggested_amount)}</td>
       <td className="py-2 pr-3 text-right">

@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, timestamp } from "drizzle-orm/pg-core"
+import { pgTable, uuid, text, integer, timestamp, date } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 import { projects } from "./projects"
 import { contracts } from "./contracts"
@@ -28,4 +28,8 @@ export const projectDocuments = pgTable("project_documents", {
   contentType: text("content_type"),
   uploadedByEmpId: uuid("uploaded_by_emp_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** 軟刪除（0217）：實體檔留在 Storage，可還原；retainUntil＝最少保留到哪天（沒有自動清除）。 */
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedByEmpId: uuid("deleted_by_emp_id"),
+  retainUntil: date("retain_until"),
 })

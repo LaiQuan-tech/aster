@@ -1,8 +1,16 @@
 "use client";
 
-import type { RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Card, Empty } from "@/components/admin-ui";
-import { uploadProjectDocument, type ProjectDocument } from "@/lib/projects-api";
+import { apiErrorMessage } from "@/lib/api-client";
+import { ProjectDocLink } from "@/components/ProjectDocLink";
+import {
+  getDeletedProjectDocuments,
+  restoreProjectDocument,
+  uploadProjectDocument,
+  type DeletedProjectDocument,
+  type ProjectDocument,
+} from "@/lib/projects-api";
 import type { Setter } from "./shared";
 
 interface DocumentsCardProps {
@@ -55,9 +63,7 @@ export function DocumentsCard({ projectId, fileRef, projectLevelDocs, canSeeCont
           {projectLevelDocs.map((doc) => (
             <li key={doc.id} className="flex items-center justify-between py-2 text-sm">
               <div className="min-w-0">
-                <a href={doc.url ?? "#"} target="_blank" rel="noreferrer" className="font-medium" style={{ color: "var(--brand)" }}>
-                  {doc.fileName}
-                </a>
+                <ProjectDocLink projectId={projectId} doc={doc} onError={setError} />
                 <span className="ml-2 text-xs text-gray-400">{Math.round(doc.sizeBytes / 1024)} KB</span>
                 {canSeeContractDocs && doc.contractId && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">作廢合約的掃描檔（僅限有權者）</span>}
               </div>
@@ -66,6 +72,78 @@ export function DocumentsCard({ projectId, fileRef, projectLevelDocs, canSeeCont
           ))}
         </ul>
       )}
+      <DeletedDocuments projectId={projectId} setError={setError} onRestored={load} version={projectLevelDocs} />
     </Card>
+  );
+}
+
+/** 已刪除的檔案（含合約掃描檔，只列看得到的人）：展開才載入，可還原。 */
+function DeletedDocuments({ projectId, setError, onRestored, version }: {
+  projectId: string;
+  setError: Setter<string | null>;
+  onRestored: () => Promise<void>;
+  /** 文件列表換新時重新載入（剛刪掉的要馬上出現在這裡）。 */
+  version: unknown;
+}) {
+  const [open, setOpen] = useState(false);
+  const [docs, setDocs] = useState<DeletedProjectDocument[] | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    getDeletedProjectDocuments(projectId)
+      .then((r) => { if (alive) setDocs(r.documents); })
+      .catch((err) => {
+        if (!alive) return;
+        setDocs([]);
+        setError(apiErrorMessage(err, "已刪除的檔案載入失敗"));
+      });
+    return () => { alive = false; };
+  }, [open, projectId, version, setError]);
+
+  async function restore(doc: DeletedProjectDocument) {
+    setBusyId(doc.id);
+    setError(null);
+    try {
+      await restoreProjectDocument(projectId, doc.id);
+      await onRestored();
+      setDocs((list) => list?.filter((d) => d.id !== doc.id) ?? null);
+    } catch (err) {
+      setError(apiErrorMessage(err, "還原失敗"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-gray-100 pt-3">
+      <button type="button" className="text-xs text-gray-500 hover:underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {open ? "收起已刪除的檔案" : "已刪除的檔案（可還原）"}
+      </button>
+      {open && (docs === null ? (
+        <p className="mt-2 text-xs text-gray-400">載入中…</p>
+      ) : docs.length === 0 ? (
+        <p className="mt-2 text-xs text-gray-400">沒有已刪除的檔案</p>
+      ) : (
+        <ul className="mt-2 divide-y">
+          {docs.map((doc) => (
+            <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-gray-500">
+              <span className="min-w-0">
+                <span className="text-gray-700">{doc.fileName}</span>
+                {doc.contractId && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5">合約掃描檔</span>}
+                <span className="ml-2">
+                  {new Date(doc.deletedAt).toLocaleDateString("zh-TW")} {doc.deletedByName ?? ""} 刪除
+                  {doc.retainUntil ? `，保留至 ${doc.retainUntil}` : ""}
+                </span>
+              </span>
+              <button type="button" disabled={busyId !== null} onClick={() => restore(doc)} className="text-gray-700 hover:underline disabled:opacity-50">
+                {busyId === doc.id ? "還原中…" : "還原"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
   );
 }

@@ -11,6 +11,7 @@ import { Button,
   inputCls,
   labelCls,
 } from "@/components/admin-ui";
+import { apiErrorMessage } from "@/lib/api-client";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import {
   getAnnouncementVersions,
@@ -23,7 +24,16 @@ import {
   type SignatureSheet,
   type Employee,
 } from "@/lib/admin-api";
-import { getAnnouncementAckSummary, seedAnnouncementAcks } from "@/lib/people-extras-api";
+import {
+  getAnnouncementAckSummary,
+  getAnnouncementAttachments,
+  openAnnouncementFile,
+  removeAnnouncementAttachment,
+  seedAnnouncementAcks,
+  setSheetEmployeeVisible,
+  uploadAnnouncementAttachment,
+  type AnnouncementFile,
+} from "@/lib/people-extras-api";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
@@ -47,6 +57,8 @@ export default function AnnouncementDetailPage() {
   const [activeCount, setActiveCount] = useState<number | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [sheets, setSheets] = useState<SignatureSheet[]>([]);
+  const [attachments, setAttachments] = useState<AnnouncementFile[]>([]);
+  const [checks, setChecks] = useState<Awaited<ReturnType<typeof getAnnouncementAckSummary>>["checks"]>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -65,15 +77,18 @@ export default function AnnouncementDetailPage() {
   const loadVersionDetail = useCallback(async () => {
     if (!selectedVersionId) return;
     try {
-      const [acks, sh] = await Promise.all([
+      const [acks, sh, att] = await Promise.all([
         getAnnouncementAckSummary(announcementId, selectedVersionId),
         getSignatureSheets(selectedVersionId),
+        getAnnouncementAttachments(selectedVersionId),
       ]);
       setSigned(acks.signed);
       setPending(acks.pending);
       setConsentRate(acks.consentRate);
       setActiveCount(acks.activeEmployeeCount);
       setSheets(sh.sheets);
+      setChecks(acks.checks ?? null);
+      setAttachments(att.attachments);
     } catch (err) {
       setError(err instanceof Error ? err.message : "載入簽收失敗");
     }
@@ -113,6 +128,21 @@ export default function AnnouncementDetailPage() {
       setError(msg.includes("signature_not_required") ? "這一版不需簽收，無需補建名單。" : msg);
     } finally {
       setSeeding(false);
+    }
+  }
+
+  /** 附加檔與掃描檔可見性的共同動作：做完重載、失敗顯示原因。 */
+  async function runFileAction(action: () => Promise<unknown>, done: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      setMessage(done);
+      await loadVersionDetail();
+    } catch (err) {
+      setError(apiErrorMessage(err, "操作失敗"));
+    } finally {
+      setBusy(false);
     }
   }
   const empName = (id: string) =>
@@ -291,6 +321,87 @@ export default function AnnouncementDetailPage() {
             </div>
           </Card>
 
+          {checks && (
+            <Card>
+              <h2 className="mb-1 text-sm font-medium text-gray-500">員工線上打勾（我已看過）</h2>
+              <p className="mb-3 text-xs text-gray-500">
+                員工在公告頁自己按的；只代表看過，不等於紙本簽名，也不計入上面的同意率。
+              </p>
+              <div className="grid gap-6 md:grid-cols-2">
+                <section>
+                  <h3 className="mb-2 text-sm font-medium text-amber-900">還沒打勾（{checks.unchecked.length}）</h3>
+                  {checks.unchecked.length === 0 ? (
+                    <Empty>在職同仁都打勾了。</Empty>
+                  ) : (
+                    <ul className="flex flex-wrap gap-2 text-sm">
+                      {checks.unchecked.map((id) => (
+                        <li key={id} className="rounded border border-amber-200 bg-amber-50 px-2 py-1">{empName(id)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                <section>
+                  <h3 className="mb-2 text-sm font-medium text-gray-800">已打勾（{checks.checked.length}）</h3>
+                  {checks.checked.length === 0 ? (
+                    <Empty>還沒有人打勾。</Empty>
+                  ) : (
+                    <ul className="flex flex-wrap gap-2 text-sm">
+                      {checks.checked.map((c) => (
+                        <li key={c.employeeId} className="rounded border border-gray-200 px-2 py-1">
+                          {empName(c.employeeId)}
+                          <span className="ml-1 text-xs text-gray-500">{new Date(c.checkedAt).toLocaleDateString("zh-TW")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </Card>
+          )}
+
+          <Card>
+            <h2 className="mb-1 text-sm font-medium text-gray-500">附加檔（全體員工可看）</h2>
+            <p className="mb-3 text-xs text-gray-500">單檔 3 MB 以內。編輯公告產生新版時，附加檔會自動帶到新版。</p>
+            {attachments.length === 0 ? (
+              <Empty>沒有附加檔。</Empty>
+            ) : (
+              <ul className="mb-3 divide-y text-sm">
+                {attachments.map((f) => (
+                  <li key={f.id} className="flex items-center justify-between gap-3 py-2">
+                    <button
+                      type="button"
+                      className="min-w-0 break-all text-left text-blue-600 hover:underline"
+                      onClick={() => openAnnouncementFile("attachment", f.id).catch((err) => setError(apiErrorMessage(err, "開啟失敗")))}
+                    >
+                      {f.fileName}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="shrink-0 text-xs text-red-600 hover:underline disabled:opacity-50"
+                      onClick={() => {
+                        if (confirm(`移除附加檔「${f.fileName}」？員工將看不到這份檔案。`)) void runFileAction(() => removeAnnouncementAttachment(f.id), "已移除附加檔");
+                      }}
+                    >
+                      移除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <input
+              type="file"
+              aria-label="新增附加檔"
+              disabled={busy}
+              className="mt-3 w-full text-sm"
+              onChange={(e) => {
+                const input = e.target;
+                const file = input.files?.[0];
+                if (file) void runFileAction(() => uploadAnnouncementAttachment(selected.id, file), `已新增附加檔「${file.name}」`).then(() => { input.value = ""; });
+              }}
+            />
+          </Card>
+
           <PaperSignatureForm
             versionId={selected.id}
             employees={employees}
@@ -332,6 +443,20 @@ export default function AnnouncementDetailPage() {
                         開啟
                       </a>
                     ) : null}
+                    {typeof s.employeeVisible === "boolean" && (
+                      <label className="ml-3 inline-flex items-center gap-1 text-xs text-gray-600">
+                        <input
+                          type="checkbox"
+                          checked={s.employeeVisible}
+                          disabled={busy}
+                          onChange={(e) => {
+                            const visible = e.target.checked;
+                            void runFileAction(() => setSheetEmployeeVisible(s.id, visible), visible ? "員工現在看得到這份掃描檔" : "已改成員工看不到");
+                          }}
+                        />
+                        員工看得到
+                      </label>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -490,6 +615,7 @@ function SheetUploader({
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState("");
+  const [employeeVisible, setEmployeeVisible] = useState(true);
   // file input 是不受控的（值在 DOM 裡、不在 state），要清掉選好的檔案得直接動 DOM，所以留一個 ref。
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 「＋ 新增一份掃描檔」預設收起（比照員工詳細資料的學歷／證照）。收合只是 hidden、不卸載：
@@ -502,7 +628,7 @@ function SheetUploader({
     if (!file) return;
     setBusy(true);
     try {
-      const res = await uploadSignatureSheet(versionId, file, note.trim() || undefined);
+      const res = await uploadSignatureSheet(versionId, file, note.trim() || undefined, employeeVisible);
       setFile(null);
       setNote("");
       // 只清 state 的話，input 仍顯示舊檔名、按鈕卻因 file 為空變 disabled，看起來像壞掉；input 也要一併重設。
@@ -554,6 +680,10 @@ function SheetUploader({
               />
             </div>
           </div>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={employeeVisible} onChange={(e) => setEmployeeVisible(e.target.checked)} />
+            開放員工在公告頁查看這份掃描檔（上面有大家的簽名）
+          </label>
           <PrimaryButton type="submit" disabled={busy || !file}>
             {busy ? "上傳中…" : "新增一份掃描檔"}
           </PrimaryButton>

@@ -4,7 +4,9 @@
  * 客戶要的是「去年同期給多少，今年就先帶多少；到職未滿一年的按到職月數折算；
  * 老闆再逐人加減」。這裡只負責中間那段算術：
  *
- *   基準金額 = 去年同節的 final_amount（有就優先）?? 本次輸入的 baseAmount
+ *   基準金額（2026-12-27 會議 0807：先用本薪半個月算給老闆看，旁邊並列去年同節再加減）：
+ *     half_month（API 預設）＝半個月本薪 ?? 去年同節 final_amount ?? 本次輸入的 baseAmount
+ *     last_year            ＝去年同節 final_amount ?? baseAmount ?? 半個月本薪
  *   折算月數 = 到職滿 12 個月 → 12；未滿 → 到職日至基準日的**整月數**（最少 1，最多 12）
  *   建議金額 = 基準金額 × 折算月數 ÷ 12（四捨五入到元）
  *
@@ -27,7 +29,21 @@ export function festivalLabel(festival: string): string {
   return FESTIVAL_LABEL[festival as Festival] ?? festival
 }
 
+export const FESTIVAL_BASES = ["half_month", "last_year"] as const
+export type FestivalBasis = (typeof FESTIVAL_BASES)[number]
+
+/** 半個月本薪（元）：只有月薪制且本薪大於 0 才有；時薪／日薪制沒有「本薪」→ null。 */
+export function halfMonthBaseOf(salary: { method?: string | null; base_salary?: unknown } | null | undefined): number | null {
+  if (!salary || (salary.method && salary.method !== "monthly")) return null
+  const base = Number(salary.base_salary)
+  return Number.isFinite(base) && base > 0 ? Math.round(base / 2) : null
+}
+
 export interface FestivalSuggestionInput {
+  /** 以哪個金額當基準；省略＝last_year（舊行為）。 */
+  basis?: FestivalBasis
+  /** 半個月本薪；null＝沒有（時薪制、沒設薪資）。 */
+  halfMonthBase?: number | null
   /** 去年同節的實發金額（優先於 baseAmount）。 */
   lastYearFinal?: number | null
   /** 本次「產生」輸入的基準金額（全員同一個數字）。 */
@@ -43,7 +59,7 @@ export interface FestivalSuggestion {
   prorateMonths: number
   /** 建議金額（元，四捨五入）。 */
   suggested: number
-  /** 實際採用的基準金額（去年同節 ?? baseAmount ?? 0）。 */
+  /** 實際採用的基準金額（依 basis 的優先順序，都沒有＝0）。 */
   base: number
 }
 
@@ -74,9 +90,11 @@ export function wholeMonthsBetween(from: string, to: string): number {
  *   → prorateMonths 6、suggested 5000；若去年同節 final 是 12000 則改以 12000 為基準。
  */
 export function computeFestivalSuggestion(input: FestivalSuggestionInput): FestivalSuggestion {
-  const lastYear = typeof input.lastYearFinal === "number" && Number.isFinite(input.lastYearFinal) ? input.lastYearFinal : null
-  const fallback = typeof input.baseAmount === "number" && Number.isFinite(input.baseAmount) ? input.baseAmount : 0
-  const base = lastYear ?? fallback
+  const finite = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const lastYear = finite(input.lastYearFinal)
+  const typed = finite(input.baseAmount)
+  const half = finite(input.halfMonthBase)
+  const base = (input.basis === "half_month" ? (half ?? lastYear ?? typed) : (lastYear ?? typed ?? half)) ?? 0
 
   let prorateMonths = 12
   if (input.hireDate) {

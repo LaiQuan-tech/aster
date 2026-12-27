@@ -52,6 +52,8 @@ export const announcementAcknowledgements = pgTable(
     kind: text("kind").notNull().default("consent_to_change"),
     viewedAt: timestamp("viewed_at", { withTimezone: true }),
     signedAt: timestamp("signed_at", { withTimezone: true }),
+    /** 0218：員工本人按「我已看過」的時間（只記第一次）；不是簽署、不進同意率。 */
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
     signatureSheetId: uuid("signature_sheet_id").references(
       () => announcementSignatureSheets.id,
     ),

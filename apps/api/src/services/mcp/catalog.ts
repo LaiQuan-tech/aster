@@ -64,6 +64,7 @@ const SECTION_LABELS: Array<[string, string]> = [
   ["/special-leave-days", "特殊假日（颱風假等）"],
   ["/payroll-periods", "發薪期間（鎖定）"],
   ["/payroll-adjustments", "薪資加減項"],
+  ["/payroll-payments", "發薪紀錄"],
   ["/payroll", "薪資計算"],
   ["/payslips", "薪資單"],
   ["/tax-filing", "扣繳申報"],

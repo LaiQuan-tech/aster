@@ -200,7 +200,7 @@ describe.skipIf(!ready)("三節獎金 — live", () => {
     const ws = wb.getWorksheet(`${YEAR} 中秋`)
     expect(ws).toBeTruthy()
     expect(ws!.rowCount).toBe(3 + rows.length + 1)
-    expect(ws!.getRow(3).getCell(6).value).toBe("實發金額")
+    expect(ws!.getRow(3).getCell(7).value).toBe("實發金額")
   })
 
   it("pay 一次把該節全部 draft 轉 paid 並寫發放日", async () => {

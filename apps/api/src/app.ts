@@ -16,7 +16,9 @@ import { approvalFlowsRouter } from "./routes/approval-flows.js"
 import { requestsRouter } from "./routes/requests.js"
 import { vehiclesRouter } from "./routes/vehicles.js"
 import { worklogsRouter } from "./routes/worklogs.js"
+import { announcementFilesRouter } from "./routes/announcement-files.js"
 import { announcementsRouter } from "./routes/announcements.js"
+import { payrollPaymentsRouter } from "./routes/payroll-payments.js"
 import { meRouter } from "./routes/me.js"
 import { ruleConfigRouter } from "./routes/rule-config.js"
 import { salaryRouter } from "./routes/salary.js"
@@ -212,6 +214,7 @@ app.use(leaveTypesRouter)
 app.use(approvalFlowsRouter)
 app.use(requestsRouter)
 app.use(announcementsRouter)
+app.use(announcementFilesRouter)
 app.use(meRouter)
 app.use(ruleConfigRouter)
 app.use(salaryRouter)
@@ -278,6 +281,7 @@ app.use(bonusRunsRouter) // /bonus-runs/preview、/bonus-runs/summary 要在 /bo
 app.use(importsRouter) // /imports/:kind/template、/imports/:kind（批次匯入：Excel 範本下載＋上傳）
 // 2026-09-23 需求補齊
 app.use(overtimeSettlementsRouter) // /my/overtime-cap、/overtime-settlements*（M1 加班超額另計；WP1）
+app.use(payrollPaymentsRouter) // /payroll-payments*（發薪紀錄、全年加總；2026-12-27）
 app.use(festivalBonusesRouter) // /festival-bonuses*（M6 三節獎金；WP7）
 app.use(dutyRostersRouter) // /duty-rosters*（M8 值日／總機；WP8）
 app.use(dutySwapsRouter) // /duty-swaps*（值日／總機換班，sql/0206）

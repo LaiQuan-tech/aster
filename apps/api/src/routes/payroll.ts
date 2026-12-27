@@ -24,11 +24,13 @@ import {
 import { logger } from "../lib/logger.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import {
-  payslipMailSubject,
-  renderPayslipHtml,
-  renderPayslipText,
-  type PayslipBreakdownLike,
-} from "../services/payslip-html.js"
+  payslipSendCols,
+  resolveRecipients,
+  sendOnePayslip,
+  sendPayslipBatch,
+  tenantNameOf,
+  type PayslipRow,
+} from "../services/payslip-mail.js"
 import {
   loadPayrollInputs,
   nextPeriodFirstDay,
@@ -1015,113 +1017,9 @@ payrollRouter.post(
 
 const sendBatchSchema = z.object({
   period: z.string().regex(periodRe, "period must be YYYY-MM"),
+  /** true＝只寄還沒寄過最新內容的（重寄失敗的人時不會讓其他人收到第二封）。 */
+  onlyUnsent: z.boolean().optional(),
 })
-
-interface PayslipRow {
-  id: string
-  employee_id: string
-  period: string
-  base: string | number | null
-  overtime_pay: string | number | null
-  night_pay: string | number | null
-  attendance_bonus: string | number | null
-  gross: string | number | null
-  status: string
-  breakdown: PayslipBreakdownLike | null
-}
-
-interface RecipientInfo {
-  to: string | null
-  name: string
-  empNo: string | null
-}
-
-/**
- * 一次解出多位員工的收件資訊（姓名／工號／email）。auth email 要逐人查
- * （`auth.admin.getUserById` 沒有批次版），只有在 profile 兩個信箱都沒有時才查。
- */
-async function resolveRecipients(
-  tenantId: string,
-  employeeIds: string[],
-): Promise<Map<string, RecipientInfo>> {
-  const out = new Map<string, RecipientInfo>()
-  if (employeeIds.length === 0) return out
-
-  const { data: empData, error: empErr } = await supabaseAdmin
-    .from("employees")
-    .select("id, name, emp_no, user_id")
-    .eq("tenant_id", tenantId)
-    .in("id", employeeIds)
-  if (empErr) throw new Error(`resolveRecipients (employees): ${empErr.message}`)
-  const employees = (empData ?? []) as Array<{ id: string; name: string | null; emp_no: string | null; user_id: string | null }>
-
-  const { data: profData, error: profErr } = await supabaseAdmin
-    .from("employee_profiles")
-    .select("employee_id, company_email, personal_email")
-    .eq("tenant_id", tenantId)
-    .in("employee_id", employeeIds)
-  if (profErr && !isMissingTableError(profErr)) {
-    throw new Error(`resolveRecipients (profiles): ${profErr.message}`)
-  }
-  const profiles = new Map<string, { company_email: string | null; personal_email: string | null }>()
-  for (const p of (profData ?? []) as Array<{ employee_id: string; company_email: string | null; personal_email: string | null }>) {
-    profiles.set(p.employee_id, { company_email: p.company_email, personal_email: p.personal_email })
-  }
-
-  for (const e of employees) {
-    const p = profiles.get(e.id)
-    let to = p?.company_email ?? p?.personal_email ?? null
-    if (!to && e.user_id) {
-      const { data, error } = await supabaseAdmin.auth.admin.getUserById(e.user_id)
-      if (!error) to = data.user?.email ?? null
-    }
-    out.set(e.id, { to, name: e.name ?? e.id.slice(0, 8), empNo: e.emp_no })
-  }
-  return out
-}
-
-/** 寄一張並回寫 sent_at／sent_to；回傳實際收件地址。 */
-async function sendOnePayslip(
-  tenantId: string,
-  row: PayslipRow,
-  recipient: RecipientInfo,
-  tenantName: string | null,
-): Promise<{ sentAt: string; sentTo: string }> {
-  const input = {
-    payslip: row,
-    employeeName: recipient.name,
-    empNo: recipient.empNo,
-    breakdown: row.breakdown ?? {},
-    appName: tenantName,
-    onlineUrl: `${webUrl()}/ess/payslips`,
-  }
-  await sendMail({
-    to: recipient.to as string,
-    subject: payslipMailSubject(row.period),
-    text: renderPayslipText(input),
-    html: renderPayslipHtml(input),
-  })
-  const sentAt = new Date().toISOString()
-  const { error } = await supabaseAdmin
-    .from("payslips")
-    .update({ sent_at: sentAt, sent_to: recipient.to, updated_at: sentAt })
-    .eq("tenant_id", tenantId)
-    .eq("id", row.id)
-  // 欄位還沒套遷移：信已經寄出去了，不要因此回 500；記一次 log 就好。
-  if (error && !isMissingColumnError(error)) throw new Error(`payslip send (mark sent): ${error.message}`)
-  if (error) warnSchemaGapOnce("payslips.sent_at", error)
-  return { sentAt, sentTo: recipient.to as string }
-}
-
-/** 租戶名稱（信尾署名）；查不到就不署名。 */
-async function tenantNameOf(tenantId: string): Promise<string | null> {
-  const { data, error } = await supabaseAdmin.from("tenants").select("name").eq("id", tenantId).maybeSingle()
-  if (error) return null
-  return (data?.name as string | undefined) ?? null
-}
-
-const payslipSendCols =
-  "id, employee_id, period, base, overtime_pay, night_pay, attendance_bonus, gross, status, breakdown"
 
 /**
  * POST /payslips/:id/send — 把一張已定稿的薪資單寄給本人。
@@ -1186,7 +1084,7 @@ payrollRouter.post(
 /**
  * POST /payslips/send-batch {period} — 該期別所有已定稿薪資單逐張寄送。
  * 回 `{ sent, skipped:[{id, employeeId, reason}] }`；reason：`not_finalized`
- * （草稿）、`no_recipient`（沒有信箱）、`send_failed`（Resend 回錯，含訊息）。
+ * （草稿）、`no_recipient`（沒有信箱）、`send_failed`（Resend 回錯，含訊息）、`already_sent`（onlyUnsent 且已寄過最新內容）。
  * 一張失敗不影響其他張——HR 拿 skipped 清單補寄。
  */
 payrollRouter.post(
@@ -1207,51 +1105,12 @@ payrollRouter.post(
       return
     }
     try {
-      const { data, error } = await supabaseAdmin
-        .from("payslips")
-        .select(payslipSendCols)
-        .eq("tenant_id", tenantId)
-        .eq("period", period)
-      if (error) {
-        next(new Error(`POST /payslips/send-batch (select): ${error.message}`))
-        return
-      }
-      const rows = (data ?? []) as unknown as PayslipRow[]
-      const skipped: Array<{ id: string; employeeId: string; reason: string; message?: string }> = []
-      const finalized = rows.filter((r) => {
-        if (r.status === "finalized") return true
-        skipped.push({ id: r.id, employeeId: r.employee_id, reason: "not_finalized" })
-        return false
-      })
-
-      const recipients = await resolveRecipients(tenantId, finalized.map((r) => r.employee_id))
-      const tenantName = await tenantNameOf(tenantId)
-      const sentIds: string[] = []
-      for (const row of finalized) {
-        const recipient = recipients.get(row.employee_id)
-        if (!recipient?.to) {
-          skipped.push({ id: row.id, employeeId: row.employee_id, reason: "no_recipient" })
-          continue
-        }
-        try {
-          await sendOnePayslip(tenantId, row, recipient, tenantName)
-          sentIds.push(row.id)
-        } catch (err) {
-          logger.warn({ err, tenantId, payslipId: row.id, period }, "payslip send-batch: 一張寄送失敗")
-          skipped.push({
-            id: row.id,
-            employeeId: row.employee_id,
-            reason: "send_failed",
-            message: err instanceof Error ? err.message.slice(0, 200) : String(err),
-          })
-        }
-      }
-
+      const { sentIds, skipped } = await sendPayslipBatch(tenantId, { period, onlyUnsent: parsed.data.onlyUnsent })
       await writeAuditLog({
         tenantId,
         tableName: "payslips",
         action: "UPDATE",
-        newRow: { period, sent: sentIds.length, skipped: skipped.length },
+        newRow: { period, sent: sentIds.length, skipped: skipped.length, onlyUnsent: parsed.data.onlyUnsent ?? false },
         context: "POST /payslips/send-batch — 薪資條批次 Email 寄送",
       })
       res.status(200).json({ period, sent: sentIds.length, sentIds, skipped })

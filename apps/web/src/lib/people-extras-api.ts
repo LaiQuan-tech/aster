@@ -11,6 +11,7 @@
  * 型別是手抄的：web 與 api 是各自的 build 邊界。
  */
 import { apiFetch } from "./api-client";
+import { prepareUploadFile } from "./upload-prep";
 
 /* --------------------------------------------------- 值日／總機輪播 M8 -- */
 
@@ -144,6 +145,68 @@ export interface AnnouncementListItem {
   version_no: number | null;
   /** 我第一次查閱現行版的時間；null＝尚未查閱。 */
   viewed_at?: string | null;
+  /** 我按「我已看過」的時間；null＝還沒打勾。 */
+  checked_at?: string | null;
+  /** false／沒有＝後端資料庫更新 0218 未套用，不顯示打勾。 */
+  can_check?: boolean;
+  attachments?: AnnouncementFile[];
+  /** 人資開放給員工看的「簽完名的掃描檔」。 */
+  signed_sheets?: AnnouncementFile[];
+}
+
+export interface AnnouncementFile {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+/** 員工本人打勾「我已看過」（後端只記第一次）。 */
+export function checkAnnouncement(versionId: string) {
+  return apiFetch<{ versionId: string; checkedAt: string }>(`/announcement-versions/${versionId}/check`, { method: "POST" });
+}
+
+/** 開啟附加檔／簽名掃描檔：分頁在點擊當下就開，避免被瀏覽器當彈出視窗擋掉。 */
+export async function openAnnouncementFile(kind: "attachment" | "sheet", id: string): Promise<void> {
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const { url } = await apiFetch<{ url: string }>(`/${kind === "attachment" ? "announcement-attachments" : "announcement-sheets"}/${id}/open`);
+    if (tab) tab.location.href = url;
+    else window.location.assign(url);
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
+}
+
+export function getAnnouncementAttachments(versionId: string) {
+  return apiFetch<{ attachments: Array<AnnouncementFile & { uploadedAt: string }> }>(`/announcement-versions/${versionId}/attachments`);
+}
+
+/** 上傳公告附加檔（單檔 3 MB 以內；照片會先壓縮）。 */
+export async function uploadAnnouncementAttachment(versionId: string, file: File) {
+  const ready = await prepareUploadFile(file);
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
+    r.onerror = () => reject(new Error("讀取檔案失敗"));
+    r.readAsDataURL(ready);
+  });
+  return apiFetch<{ id: string; fileName: string }>(`/announcement-versions/${versionId}/attachments`, {
+    method: "POST",
+    body: JSON.stringify({ fileName: ready.name, contentType: ready.type || "application/octet-stream", dataBase64 }),
+  });
+}
+
+export function removeAnnouncementAttachment(id: string) {
+  return apiFetch<{ id: string }>(`/announcement-attachments/${id}`, { method: "DELETE" });
+}
+
+export function setSheetEmployeeVisible(sheetId: string, employeeVisible: boolean) {
+  return apiFetch<{ id: string; employeeVisible: boolean }>(`/announcement-sheets/${sheetId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ employeeVisible }),
+  });
 }
 
 /** `/announcements?year=&month=`（租戶時區歸年）。都不帶＝全部。 */
@@ -198,6 +261,8 @@ export function getAnnouncementAckSummary(id: string, versionId?: string) {
     consentRate: { signed: number; total: number } | null;
     /** 在職員工數＝「20 個人 5 個沒簽」的那個 20。 */
     activeEmployeeCount: number;
+    /** 員工線上打勾盤點（只列在職者的「還沒勾」）；null＝後端未支援。 */
+    checks?: { checked: Array<{ employeeId: string; checkedAt: string }>; unchecked: string[] } | null;
   }>(`/announcements/${id}/acknowledgements${versionId ? `?versionId=${versionId}` : ""}`);
 }
 
