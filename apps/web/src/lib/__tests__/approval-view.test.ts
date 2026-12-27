@@ -14,6 +14,7 @@ import {
   csvFileName,
   csvMatrix,
   csvText,
+  decisionLines,
   currentApproverLabel,
   currentCandidateIds,
   fallbackHrIdOf,
@@ -394,7 +395,7 @@ describe("applyClientFilters（單位＋關鍵字，client 端）", () => {
 /* ----------------------------------------------------------------- CSV --- */
 
 describe("csvMatrix／csvText", () => {
-  it("表頭 13 欄（原本 12 欄不動，最後多一欄「時數(天時)」），每列 13 格全是字串", () => {
+  it("既有 13 欄順序不動，2026-12-27 補的 6 欄接在最後；每列格數與表頭相同、全是字串", () => {
     expect(CSV_HEADER).toEqual([
       "申請日期",
       "單位",
@@ -409,12 +410,18 @@ describe("csvMatrix／csvText", () => {
       "關卡",
       "狀態",
       "時數(天時)",
+      "假別",
+      "公出/出差",
+      "出差範圍",
+      "預估花費",
+      "預支",
+      "遲到原因",
     ]);
     const matrix = csvMatrix(ALL_ROWS, LOOKUP, CTX);
     expect(matrix).toHaveLength(ALL_ROWS.length + 1);
     expect(matrix[0]).toEqual(CSV_HEADER);
     for (const row of matrix) {
-      expect(row).toHaveLength(13);
+      expect(row).toHaveLength(CSV_HEADER.length);
       expect(row.every((cell) => typeof cell === "string")).toBe(true);
     }
   });
@@ -427,7 +434,6 @@ describe("csvMatrix／csvText", () => {
     const [, leaveCells, otCells, tripCells, noHoursCells] = csvMatrix([leave, ot, trip, noHoursLeave].map((r) => ({ ...r, current_approver_emp_id: ME })), LOOKUP, CTX);
     const col = CSV_HEADER.indexOf("時數");
     const dayCol = CSV_HEADER.indexOf("時數(天時)");
-    expect(dayCol).toBe(CSV_HEADER.length - 1);
     expect([leaveCells[col], leaveCells[dayCol]]).toEqual(["15", "1 天 7 時"]);
     expect([otCells[col], otCells[dayCol]]).toEqual(["3", ""]);
     expect([tripCells[col], tripCells[dayCol]]).toEqual(["8", ""]); // 出差 8 小時不是「1 天」
@@ -457,13 +463,21 @@ describe("csvMatrix／csvText", () => {
       "第 1 關",
       "待簽核",
       "", // 補卡不是請假，「時數(天時)」留空
+      ...Array(6).fill(""),
     ]);
     expect(fallback.slice(1, 4)).toEqual(["管理部", "B001 · 老闆", "加班"]);
-    expect(fallback[7]).toBe("台中廠 / pay");
+    expect(fallback[7]).toBe("台中廠 / 加班費");
     expect(approved[11]).toBe("已核准");
     // 明確釘 Asia/Taipei：UTC 01:00 → 當地 09:00，證明不是 UTC 切字串
     expect(`${localDateKey("2026-09-18T01:00:00+00:00", "Asia/Taipei")} ${fmtHm("2026-09-18T01:00:00+00:00", "Asia/Taipei")}`).toBe("2026-09-18 09:00");
     expect(approved[9]).toBe("—");
+
+    const extra = (r: Partial<LeaveRequest> & Pick<LeaveRequest, "kind">) => csvMatrix([request(r)], LOOKUP, CTX)[1]!.slice(13);
+    expect(extra({ kind: "leave", leave_type_name: "病假" })).toEqual(["病假", "", "", "", "", ""]);
+    expect(extra({ kind: "business_trip", trip_type: "business_trip", trip_scope: "overseas", estimated_cost: "12000.00", advance_requested: 5000 })).toEqual(["", "出差", "海外", "12000", "5000", ""]);
+    expect(extra({ kind: "business_trip", trip_type: "outing", trip_scope: "local", advance_requested: 0 })).toEqual(["", "公出", "", "", "", ""]);
+    expect(extra({ kind: "fix_punch", segments: [{ date: "2026-10-12", startTime: "10:30", endTime: "10:30", type: "in", lateReason: "捷運故障" }] })).toEqual(["", "", "", "", "", "捷運故障"]);
+    expect(csvMatrix([request({ kind: "ot", payout: "comp_time" })], LOOKUP, CTX)[1]![7]).toBe("補休");
 
     const noHours = request({ hours: null, remark: "只有備註", employee_id: "nobody", current_approver_emp_id: BOSS });
     const [, cells] = csvMatrix([noHours], LOOKUP, CTX);
@@ -770,5 +784,27 @@ describe("公務車預約（2026-11-05）：vehicleBookingSummary／contentLines
     expect(lines[1]).toBe("TEST-001 · 小客車 · 測試目的地");
     expect(lines).toContain("用途：拜訪客戶");
     expect(lines).toContain("乘客：2 人");
+  });
+});
+
+describe("後台簽核列：公出／出差與簽核意見", () => {
+  const step = (n: number, decision: string, comment: string | null) => ({
+    step_order: n, approver_emp_id: `s${n}`, approver_name: `簽核人${n}`, candidate_emp_ids: [], candidate_names: [], kind: "manager", decision, comment, acted_at: null,
+  });
+  it("內容寫出公出、出差與範圍；舊單沒範圍只寫出差", () => {
+    const type = (r: Partial<LeaveRequest>) => contentLines(request({ kind: "business_trip", ...r })).filter((l) => l.startsWith("類型："));
+    expect(type({ trip_type: "outing" })).toEqual(["類型：公出"]);
+    expect(type({ trip_type: "business_trip", trip_scope: "domestic_intercity" })).toEqual(["類型：出差（跨縣市）"]);
+    expect(type({ trip_type: "business_trip", trip_scope: null })).toEqual(["類型：出差"]);
+    expect(type({ trip_type: null })).toEqual([]);
+  });
+  it("各關意見與駁回理由都列、理由只出現一次；都沒填或舊 API 沒帶 → 不列", () => {
+    expect(decisionLines(request({ kind: "leave", status: "rejected", decision_comment: "人手不足", steps: [step(1, "approved", "請交接"), step(2, "rejected", "人手不足")] }))).toEqual([
+      "駁回理由：人手不足",
+      "第 1 關・簽核人1 已核准：請交接",
+    ]);
+    expect(decisionLines(request({ kind: "leave", status: "approved", decision_comment: "同意", steps: [step(1, "approved", "同意")] }))).toEqual(["簽核人1 已核准：同意"]);
+    expect(decisionLines(request({ kind: "leave", steps: [step(1, "pending", null)] }))).toEqual([]);
+    expect(decisionLines(request({ kind: "leave" }))).toEqual([]);
   });
 });

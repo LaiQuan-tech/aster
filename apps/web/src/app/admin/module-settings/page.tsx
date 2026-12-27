@@ -33,6 +33,13 @@ import {
   type RuleConfigVersionFull,
 } from "@/lib/rule-config-api";
 import { parseEmployerRatePct, parseMealTaxFree } from "@/lib/fixed-allowances-api";
+import {
+  EDITABLE_SECTION_OPTIONS,
+  mergeFormParameters,
+  sectionEnabled,
+  type FormParameters,
+  type SectionOverrides,
+} from "@/lib/form-parameters";
 import { PunchReminderSettings } from "./_components/PunchReminderSettings";
 import { RuleConfigDiff } from "@/components/RuleConfigDiff";
 import { StatutoryInsuranceCard } from "./StatutoryInsuranceCard";
@@ -72,19 +79,6 @@ const YEAR_STATUS_META: Record<YearStatus, { label: string; cls: string }> = {
   published: { label: "已發佈", cls: "bg-green-50 text-green-700" },
   locked: { label: "已鎖定", cls: "bg-slate-100 text-slate-700" },
 };
-
-/**
- * 員工可自行修改的資料區塊。key 必須與 apps/api/src/services/profile-fields.ts 的 PROFILE_SECTIONS
- * 一致（順序也一致；api 的 __tests__/profile-fields.test.ts 會檢查）。
- */
-const FIELD_OPTIONS = [
-  { value: "basic", label: "基本資料" },
-  { value: "contact", label: "通訊資料" },
-  { value: "bank", label: "匯款帳號" },
-  { value: "education", label: "學歷" },
-  { value: "certification", label: "證照" },
-  { value: "workHistory", label: "工作經歷" },
-];
 
 /* --------------------------------------------- 加班與計薪參數（亞斯特出勤表） --- */
 /**
@@ -518,7 +512,7 @@ export default function ModuleSettingsPage() {
   const [otForm, setOtForm] = useState<OvertimeParamsForm>(DEFAULT_OT_FORM);
   const [features, setFeatures] = useState<TenantFeatures>({});
   const [myDataRequiresApproval, setMyDataRequiresApproval] = useState(true);
-  const [editableFields, setEditableFields] = useState("basic,contact,bank,education,certification,workHistory");
+  const [sectionOverrides, setSectionOverrides] = useState<SectionOverrides>({});
   const [attachmentLimitKb, setAttachmentLimitKb] = useState(String(DEFAULT_ATTACHMENT_LIMIT_KB));
   const [activeYear, setActiveYear] = useState(String(new Date().getFullYear()));
   const [yearStatus, setYearStatus] = useState<YearStatus>("published");
@@ -558,16 +552,7 @@ export default function ModuleSettingsPage() {
     return base && target ? { base, target } : null;
   }, [ruleVersions, diffBase, diffTarget]);
 
-  const parsedEditableFields = useMemo(
-    () =>
-      new Set(
-        editableFields
-          .split(",")
-          .map((field) => field.trim())
-          .filter(Boolean),
-      ),
-    [editableFields],
-  );
+  const storedFormParameters = (features.formParameters as FormParameters | undefined) ?? {};
 
   useEffect(() => {
     getRuleConfig()
@@ -590,11 +575,7 @@ export default function ModuleSettingsPage() {
     getBranding()
       .then((res) => {
         const nextFeatures = res.features ?? {};
-        const formParameters = (nextFeatures.formParameters as {
-          myDataRequiresApproval?: boolean;
-          editableFields?: string[];
-          attachmentLimitKb?: number;
-        } | undefined) ?? {};
+        const formParameters = (nextFeatures.formParameters as FormParameters | undefined) ?? {};
         const attendanceModule = (nextFeatures.attendanceModule as {
           activeYear?: string;
           yearStatus?: YearStatus;
@@ -605,7 +586,6 @@ export default function ModuleSettingsPage() {
         } | undefined) ?? {};
         setFeatures(nextFeatures);
         setMyDataRequiresApproval(formParameters.myDataRequiresApproval ?? true);
-        setEditableFields((formParameters.editableFields ?? ["basic", "contact", "bank", "education", "certification", "workHistory"]).join(","));
         setAttachmentLimitKb(String(formParameters.attachmentLimitKb ?? DEFAULT_ATTACHMENT_LIMIT_KB));
         setActiveYear(attendanceModule.activeYear ?? String(new Date().getFullYear()));
         setYearStatus(attendanceModule.yearStatus ?? "published");
@@ -915,18 +895,18 @@ export default function ModuleSettingsPage() {
     try {
       // 只送自己的鍵：API 對 features 是淺層合併（沒帶的鍵維持原值）。不要把整包 features 送回去——頁面資料可能是舊的，
       // 帶上去的老闆（approval）、解鎖名單（payroll）會被當成「有人在改」（HR 會被 403，老闆／平台管理員則會被默默改回舊值）。
+      // formParameters 本身是整鍵覆蓋，所以先讀回現值再併；讀不到就不存，免得清掉已存的區塊設定。
+      const current = ((await getBranding()).features?.formParameters as FormParameters | undefined) ?? {};
       const ownFeatures = {
-        formParameters: {
+        formParameters: mergeFormParameters(current, {
           myDataRequiresApproval,
-          editableFields: editableFields
-            .split(",")
-            .map((field) => field.trim())
-            .filter(Boolean),
           attachmentLimitKb: Number(attachmentLimitKb) || DEFAULT_ATTACHMENT_LIMIT_KB,
-        },
+          overrides: sectionOverrides,
+        }),
       };
       const saved = await saveTenantSettings({ features: ownFeatures });
       setFeatures(saved.features ?? { ...features, ...ownFeatures });
+      setSectionOverrides({});
       setMessage("表單參數已儲存");
     } catch (err) {
       setError(err instanceof Error ? err.message : "儲存表單參數失敗");
@@ -954,13 +934,6 @@ export default function ModuleSettingsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "儲存差勤模組設定失敗");
     }
-  }
-
-  function toggleEditableField(field: string) {
-    const next = new Set(parsedEditableFields);
-    if (next.has(field)) next.delete(field);
-    else next.add(field);
-    setEditableFields(Array.from(next).join(","));
   }
 
   return (
@@ -1898,30 +1871,27 @@ export default function ModuleSettingsPage() {
               My Data 修改需送審
             </label>
             <div className="sm:col-span-2">
-              <label className={labelCls}>可編輯資料區塊</label>
+              <p className={labelCls}>員工可自行修改的資料</p>
               <div className="flex flex-wrap gap-2">
-                {FIELD_OPTIONS.map((field) => (
-                  <button
-                    key={field.value}
-                    type="button"
-                    onClick={() => toggleEditableField(field.value)}
-                    className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-                      parsedEditableFields.has(field.value)
-                        ? "text-white"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    }`}
-                    style={parsedEditableFields.has(field.value) ? { backgroundColor: "var(--brand)" } : undefined}
-                  >
-                    {field.label}
-                  </button>
-                ))}
+                {EDITABLE_SECTION_OPTIONS.map((section) => {
+                  const on = sectionEnabled(section.value, storedFormParameters.editableFields, sectionOverrides, myDataRequiresApproval);
+                  return (
+                    <button
+                      key={section.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setSectionOverrides((prev) => ({ ...prev, [section.value]: !on }))}
+                      className={`rounded-full px-3 py-1.5 text-sm font-medium ${on ? "text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+                      style={on ? { backgroundColor: "var(--brand)" } : undefined}
+                    >
+                      {section.label}
+                    </button>
+                  );
+                })}
               </div>
-              <input
-                className={`${inputCls} mt-2`}
-                value={editableFields}
-                onChange={(event) => setEditableFields(event.target.value)}
-                placeholder="basic,contact,education"
-              />
+              <p className="mt-1 text-xs text-gray-400">
+                沒選的由人資維護。基本資料、通訊資料的限制在勾選「My Data 修改需送審」時才生效；匯款帳號隨時生效。
+              </p>
             </div>
             <div>
               <label className={labelCls}>附件上限 KB</label>

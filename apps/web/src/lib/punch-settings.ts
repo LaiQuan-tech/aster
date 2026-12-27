@@ -40,3 +40,9 @@ export function parseReminderTimes(input: string): string[] | null {
   const unique = Array.from(new Set(parts)).sort();
   return unique.length <= 4 ? unique : null;
 }
+
+/** 「知道了」名單分成目前這份內容與改版前的；API 沒回目前版本（舊版）→ 全部算目前的。 */
+export function splitNoticeAcks<T extends { version: string }>(acks: readonly T[], currentVersion?: string): { current: T[]; older: T[] } {
+  if (!currentVersion) return { current: [...acks], older: [] };
+  return { current: acks.filter((a) => a.version === currentVersion), older: acks.filter((a) => a.version !== currentVersion) };
+}
