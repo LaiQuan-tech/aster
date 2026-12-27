@@ -760,8 +760,46 @@ export async function uploadProjectDocument(projectId: string, file: File, contr
   }
 }
 
+/**
+ * 開啟／下載專案文件（合約掃描檔必走這條）：後端先記「誰開了哪個檔」再給短效網址。
+ * 分頁要在點擊當下同步開好，等網址回來才開會被瀏覽器當成彈出視窗擋掉。
+ */
+export async function openProjectDocument(projectId: string, docId: string, mode: "open" | "download"): Promise<void> {
+  const tab = mode === "open" ? window.open("", "_blank") : null
+  if (tab) tab.opener = null
+  try {
+    const { url } = await apiFetch<{ url: string }>(`/projects/${projectId}/documents/${docId}/open?mode=${mode}`)
+    if (tab) tab.location.href = url
+    else window.location.assign(url)
+  } catch (err) {
+    tab?.close()
+    throw err
+  }
+}
+
+/** 已刪除、可還原的專案文件。 */
+export interface DeletedProjectDocument {
+  id: string
+  contractId: string | null
+  fileName: string
+  sizeBytes: number
+  deletedAt: string
+  deletedByName: string | null
+  /** 最少保留到哪天（到期也不會自動清除）。 */
+  retainUntil: string | null
+}
+
+export function getDeletedProjectDocuments(projectId: string) {
+  return apiFetch<{ documents: DeletedProjectDocument[] }>(`/projects/${projectId}/documents/deleted`)
+}
+
+export function restoreProjectDocument(projectId: string, docId: string) {
+  return apiFetch<{ id: string }>(`/projects/${projectId}/documents/${docId}/restore`, { method: "POST" })
+}
+
+/** 軟刪除：檔案留在儲存空間，可從「已刪除的檔案」還原。 */
 export function deleteProjectDocument(projectId: string, docId: string) {
-  return apiFetch<{ id: string }>(`/projects/${projectId}/documents/${docId}`, {
+  return apiFetch<{ id: string; retainUntil: string }>(`/projects/${projectId}/documents/${docId}`, {
     method: "DELETE",
   })
 }

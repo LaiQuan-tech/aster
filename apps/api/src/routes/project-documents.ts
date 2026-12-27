@@ -7,11 +7,34 @@ import { resolveSelf, isFinanceRole, managedDeptIds } from "../middleware/scope.
 import { actorIsInactive } from "../lib/actor-status.js"
 import { canSeeContractDocs, loadProjectBossEmpId } from "../services/project-scope.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
+import { projectDocumentsHaveSoftDelete } from "../lib/schema-compat.js"
+import { writeAuditLogStrict } from "../services/audit.js"
 import { BLOCKED_DOCUMENT_EXTENSIONS, isBlockedDocument } from "../lib/blocked-upload-types.js"
 
 export const projectDocumentsRouter = Router()
 
 const BUCKET = "project-documents"
+
+/** 刪除後的保留年數（實體檔與資料列都留著）；目前沒有任何自動清除，過了保留日也不會被刪。 */
+export const DOCUMENT_RETENTION_YEARS = 7
+
+/** 刪除時刻 → 最少保留到的日期（台灣日曆日，YYYY-MM-DD）。 */
+export function retainUntilFrom(deletedAt: Date): string {
+  const d = new Date(deletedAt.getTime() + 8 * 3600_000)
+  d.setUTCFullYear(d.getUTCFullYear() + DOCUMENT_RETENTION_YEARS)
+  return d.toISOString().slice(0, 10)
+}
+
+const softDeleteMigrationBody = {
+  error: "migration_required",
+  migration: "0217",
+  message: "刪除文件要先套用資料庫更新 0217（改成可還原的刪除），套用前不能刪除",
+}
+
+/** 合約檔案開啟／下載紀錄在 audit_logs 的表名（虛擬，沒有對應實體表）。 */
+export const CONTRACT_FILE_ACCESS_TABLE = "contract_file_access"
+/** 合約檔案簽名網址有效秒數：逐次取用，不需要長效。 */
+const CONTRACT_URL_TTL_SECONDS = 120
 
 /**
  * 單檔上限（直傳）：10 MB。檔案由瀏覽器用簽名上傳網址直接送進 Supabase Storage，不經 API，
@@ -237,6 +260,7 @@ projectDocumentsRouter.get(
         .eq("tenant_id", tenantId)
         .eq("project_id", projectId)
       if (!canSeeContract) query = query.is("contract_id", null)
+      if (await projectDocumentsHaveSoftDelete()) query = query.is("deleted_at", null)
       const { data, error } = await query.order("created_at", { ascending: false })
       if (error) {
         next(new Error(`GET documents: ${error.message}`))
@@ -246,9 +270,10 @@ projectDocumentsRouter.get(
       const rows = (data ?? []).filter((r) => canSeeContract || !r.contract_id)
       const documents = await Promise.all(
         rows.map(async (r) => {
-          const { data: signed } = await supabaseAdmin.storage
-            .from(BUCKET)
-            .createSignedUrl(r.storage_path as string, 3600)
+          // 合約掃描檔不在列表直接給網址：開啟／下載要走 …/:docId/open，逐次留稽核。
+          const { data: signed } = r.contract_id
+            ? { data: null }
+            : await supabaseAdmin.storage.from(BUCKET).createSignedUrl(r.storage_path as string, 3600)
           return {
             id: r.id,
             contractId: (r.contract_id as string | null) ?? null,
@@ -464,6 +489,188 @@ projectDocumentsRouter.post(
   },
 )
 
+type DocRow = {
+  id: string
+  contract_id: string | null
+  file_name: string
+  storage_path: string
+  size_bytes: number
+  uploaded_by_emp_id: string | null
+  deleted_at?: string | null
+  deleted_by_emp_id?: string | null
+  retain_until?: string | null
+}
+
+// ── GET /projects/:id/documents/deleted — 已刪除的文件（可還原）；合約掃描檔只列給有權者 ──────────
+projectDocumentsRouter.get(
+  "/projects/:id/documents/deleted",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const projectId = req.params.id as string
+    try {
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      const project = await loadProject(tenantId, projectId)
+      if (!project) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      if (!self || !(await canWriteDocs(tenantId, self, project, projectId))) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      if (!(await projectDocumentsHaveSoftDelete())) {
+        res.status(200).json({ documents: [] })
+        return
+      }
+      const canSeeContract = await canSeeContractDocs(tenantId, self, project)
+      const { data, error } = await supabaseAdmin
+        .from("project_documents")
+        .select("*")
+        .eq("tenant_id", tenantId)
+        .eq("project_id", projectId)
+        .not("deleted_at", "is", null)
+        .order("deleted_at", { ascending: false })
+      if (error) throw new Error(`GET documents/deleted: ${error.message}`)
+      const rows = ((data ?? []) as unknown as DocRow[]).filter((r) => canSeeContract || !r.contract_id)
+      const empIds = [...new Set(rows.map((r) => r.deleted_by_emp_id).filter(Boolean))] as string[]
+      const names = new Map<string, string>()
+      if (empIds.length > 0) {
+        const { data: emps, error: empErr } = await supabaseAdmin.from("employees").select("id, name").eq("tenant_id", tenantId).in("id", empIds)
+        if (empErr) throw new Error(`GET documents/deleted (employees): ${empErr.message}`)
+        for (const e of emps ?? []) names.set(e.id as string, e.name as string)
+      }
+      res.status(200).json({
+        documents: rows.map((r) => ({
+          id: r.id,
+          contractId: r.contract_id ?? null,
+          fileName: r.file_name,
+          sizeBytes: r.size_bytes,
+          deletedAt: r.deleted_at,
+          deletedByName: (r.deleted_by_emp_id && names.get(r.deleted_by_emp_id)) || null,
+          retainUntil: r.retain_until ?? null,
+        })),
+      })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ── POST /projects/:id/documents/:docId/restore — 還原已刪除的文件（授權與刪除相同） ───────────────
+projectDocumentsRouter.post(
+  "/projects/:id/documents/:docId/restore",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const projectId = req.params.id as string
+    const docId = req.params.docId as string
+    try {
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      if (!self) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      const project = await loadProject(tenantId, projectId)
+      if (!project) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      if (!(await projectDocumentsHaveSoftDelete())) {
+        res.status(409).json(softDeleteMigrationBody)
+        return
+      }
+      const { data, error } = await supabaseAdmin
+        .from("project_documents")
+        .select("*")
+        .eq("tenant_id", tenantId)
+        .eq("project_id", projectId)
+        .eq("id", docId)
+        .maybeSingle()
+      if (error) throw new Error(`POST document restore (load): ${error.message}`)
+      const doc = data as unknown as DocRow | null
+      if (!doc || !doc.deleted_at) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const allowed = doc.contract_id
+        ? await canSeeContractDocs(tenantId, self, project)
+        : doc.uploaded_by_emp_id === self.id || (await canWriteDocs(tenantId, self, project, projectId))
+      if (!allowed) {
+        res.status(403).json({ error: "forbidden" })
+        return
+      }
+      const { error: updErr } = await supabaseAdmin
+        .from("project_documents")
+        .update({ deleted_at: null, deleted_by_emp_id: null, retain_until: null })
+        .eq("tenant_id", tenantId)
+        .eq("id", docId)
+      if (updErr) throw new Error(`POST document restore: ${updErr.message}`)
+      res.status(200).json({ id: docId })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+// ── GET /projects/:id/documents/:docId/open?mode=open|download — 逐次取短效網址；合約掃描檔先寫稽核才給 ──
+projectDocumentsRouter.get(
+  "/projects/:id/documents/:docId/open",
+  requireAuth,
+  requireTenant,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const projectId = req.params.id as string
+    const docId = req.params.docId as string
+    const mode = req.query.mode === "download" ? "download" : "open"
+    try {
+      const project = await loadProject(tenantId, projectId)
+      if (!project) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const { data, error } = await supabaseAdmin
+        .from("project_documents")
+        .select("*")
+        .eq("tenant_id", tenantId)
+        .eq("project_id", projectId)
+        .eq("id", docId)
+        .maybeSingle()
+      if (error) throw new Error(`GET document open (load): ${error.message}`)
+      const doc = data as unknown as DocRow | null
+      const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+      // 無權看合約掃描檔的人與「不存在」同樣回 404：不洩漏這個 id 是不是合約檔。
+      const visible = doc && !doc.deleted_at && (!doc.contract_id || (self !== null && (await canSeeContractDocs(tenantId, self, project))))
+      if (!doc || !visible) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const { data: signed, error: signErr } = await supabaseAdmin.storage
+        .from(BUCKET)
+        .createSignedUrl(doc.storage_path, CONTRACT_URL_TTL_SECONDS, mode === "download" ? { download: doc.file_name } : undefined)
+      if (signErr || !signed) throw new Error(`GET document open (sign): ${signErr?.message ?? "no signed url"}`)
+      if (doc.contract_id) {
+        // 稽核寫不進去就不給檔（Strict）：這條紀錄本身就是需求，不能默默漏掉。
+        await writeAuditLogStrict({
+          tenantId,
+          tableName: CONTRACT_FILE_ACCESS_TABLE,
+          recordId: doc.id,
+          action: "INSERT",
+          newRow: { document_id: doc.id, project_id: projectId, contract_id: doc.contract_id, file_name: doc.file_name, mode },
+          actorEmpId: self?.id ?? null,
+          context: mode === "download" ? "下載合約檔案" : "開啟合約檔案",
+        })
+      }
+      res.setHeader("Cache-Control", "no-store")
+      res.status(200).json({ url: signed.signedUrl })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
 // ── DELETE /projects/:id/documents/:docId — 一般文件：上傳者／有寫入權者；合約掃描：只有有權者 ────
 projectDocumentsRouter.delete(
   "/projects/:id/documents/:docId",
@@ -491,7 +698,7 @@ projectDocumentsRouter.delete(
       }
       const { data: doc, error: docErr } = await supabaseAdmin
         .from("project_documents")
-        .select("id, contract_id, storage_path, uploaded_by_emp_id")
+        .select("*")
         .eq("tenant_id", tenantId)
         .eq("project_id", projectId)
         .eq("id", docId)
@@ -500,7 +707,7 @@ projectDocumentsRouter.delete(
         next(new Error(`DELETE document (load): ${docErr.message}`))
         return
       }
-      if (!doc) {
+      if (!doc || doc.deleted_at) {
         res.status(404).json({ error: "not_found" })
         return
       }
@@ -514,17 +721,29 @@ projectDocumentsRouter.delete(
         res.status(403).json({ error: "forbidden" })
         return
       }
-      await supabaseAdmin.storage.from(BUCKET).remove([doc.storage_path as string])
-      const { error: delErr } = await supabaseAdmin
+      // 軟刪除（2026-12-27 會議 0914）：只標記、不碰 Storage——刪錯救得回來。0217 沒套用就不給刪，絕不退回真刪。
+      if (!(await projectDocumentsHaveSoftDelete())) {
+        res.status(409).json(softDeleteMigrationBody)
+        return
+      }
+      const now = new Date()
+      const retainUntil = retainUntilFrom(now)
+      const { data: gone, error: delErr } = await supabaseAdmin
         .from("project_documents")
-        .delete()
+        .update({ deleted_at: now.toISOString(), deleted_by_emp_id: self.id, retain_until: retainUntil })
         .eq("tenant_id", tenantId)
         .eq("id", docId)
+        .is("deleted_at", null)
+        .select("id")
       if (delErr) {
         next(new Error(`DELETE document: ${delErr.message}`))
         return
       }
-      res.status(200).json({ id: docId })
+      if ((gone ?? []).length === 0) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      res.status(200).json({ id: docId, retainUntil })
     } catch (err) {
       next(err)
     }

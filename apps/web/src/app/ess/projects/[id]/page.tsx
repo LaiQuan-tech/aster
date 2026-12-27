@@ -6,6 +6,7 @@ import { formatMoney3 as money } from "@/lib/money";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Card, InlineError, Pill, SectionTitle } from "@/components/ess-ui";
+import { ProjectDocLink } from "@/components/ProjectDocLink";
 import {
   getProjectMembers,
   getProjectSettings,
@@ -147,9 +148,7 @@ export default function EssProjectDetailPage() {
                 {visibleDocuments.map((doc) => (
                   <li key={doc.id} className="flex items-center justify-between py-2 text-sm">
                     <span className="min-w-0">
-                      <a href={doc.url ?? "#"} target="_blank" rel="noreferrer" className="font-medium" style={{ color: "var(--brand)" }}>
-                        {doc.fileName}
-                      </a>
+                      <ProjectDocLink projectId={projectId} doc={doc} onError={setError} />
                       {canSeeContractDocs && doc.contractId && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">合約掃描檔</span>}
                     </span>
                     <span className="text-xs text-gray-400">{Math.round(doc.sizeBytes / 1024)} KB</span>

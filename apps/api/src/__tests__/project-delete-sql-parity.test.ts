@@ -59,6 +59,7 @@ const BASE_FILES = [
   "docs/套用-2026-11-12-刪除專案-修正5.sql",
   "docs/套用-2026-11-18-刪除專案-分潤異動不擋.sql",
   "docs/套用-2026-11-19-每期獎金季發.sql",
+  "packages/db/sql/0217_project_documents_soft_delete.sql",
 ]
 
 const T = "f0000000-0000-4000-8000-0000000000f1"
@@ -133,6 +134,8 @@ const SCENARIOS: Array<{ name: string; sql: string }> = [
     INSERT INTO disbursements (id, tenant_id, disbursement_no, status, payee_kind, payee_name, paying_company_id, method, amount, paid_on)
       VALUES ($S, '${T}', 'ZZ-PAR-P-' || substr($P::text, 33), 'paid', 'other', '測試收款', '${COMPANY}', 'transfer', 100, '2026-11-01');
     INSERT INTO disbursement_allocations (tenant_id, disbursement_id, project_id, amount) VALUES ('${T}', $S, $P, 100);` },
+  { name: "只有已刪除（軟刪）的專案文件 → 兩邊都不擋（0217）", sql: `
+    INSERT INTO project_documents (tenant_id, project_id, file_name, storage_path, deleted_at) VALUES ('${T}', $P, 'c.pdf', 'x/c.pdf', now());` },
   { name: "多項同時（請款＋簽約＋代扣＋文件）", sql: `
     INSERT INTO project_billings (tenant_id, project_id, installment_no, billed_on, billed_amount) VALUES ('${T}', $P, 1, '2026-11-01', 100);
     INSERT INTO contracts (tenant_id, project_id, doc_type, title, signed_on) VALUES ('${T}', $P, 'contract', '已簽', '2026-11-01');

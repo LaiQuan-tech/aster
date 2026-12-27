@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { SHARE_PCT_ADJUSTMENT_FIELDS } from "./audit-labels.js"
-import { isMissingTableError } from "../lib/schema-compat.js"
+import { isMissingTableError, projectDocumentsHaveSoftDelete } from "../lib/schema-compat.js"
 
 /**
  * 專案筆記本（2026-12-27 業主：專案明細表＝每一個專案的筆記本，合約、數字、
@@ -325,7 +325,9 @@ export async function loadProjectNotebook(
           "id, employee_id, field, old_value, new_value, reason, changed_by_emp_id, created_at")
       : Promise.resolve([] as Row[]),
     access.contractDocs
-      ? selectAll("project_documents", tenantId, projectId, "id, contract_id, file_name, created_at")
+      ? projectDocumentsHaveSoftDelete().then(async (soft) =>
+          (await selectAll("project_documents", tenantId, projectId, `id, contract_id, file_name, created_at${soft ? ", deleted_at" : ""}`))
+            .filter((d) => !d.deleted_at))
       : Promise.resolve([] as Row[]),
     selectAll("disbursement_allocations", tenantId, projectId, "id, disbursement_id, amount, note, created_at"),
   ])

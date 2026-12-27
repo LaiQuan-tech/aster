@@ -157,6 +157,7 @@ export const SNAPSHOT_TABLES: readonly SnapshotTableSpec[] = [
   // 2026-11-19（sql/0109）：專案獎金上限比例（主鍵 project_id）；同「看分潤」權限。
   { name: "project_billing_bonus_caps", keyColumn: "project_id" },
   { name: "payslips" },
+  { name: "payroll_payments" },
   { name: "non_employee_income" },
   { name: "expense_categories" },
   { name: "expense_settings" },
@@ -200,6 +201,7 @@ export const SNAPSHOT_TABLES: readonly SnapshotTableSpec[] = [
   { name: "announcement_versions" },
   { name: "announcement_acknowledgements" },
   { name: "announcement_signature_sheets" },
+  { name: "announcement_attachments" },
   { name: "onboardings" },
   { name: "job_requisitions" },
   { name: "candidates" },

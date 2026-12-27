@@ -205,6 +205,8 @@ export const tenantSettingsSchema = z.object({
       payroll: z
         .object({
           periodUnlockEmpIds: z.array(z.string().uuid()).max(50).optional(),
+          /** 發放確認後自動寄薪資條 Email（2026-12-27；沒設＝開）。 */
+          autoEmailPayslips: z.boolean().optional(),
           /** 所得稅代扣（2026-12-27：預設啟用查表，管理員可關閉；flat5＝未填免稅額申報表 5%）。 */
           incomeTax: z
             .object({

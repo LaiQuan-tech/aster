@@ -142,6 +142,9 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "POST", path: "/payslips/:id/finalize", tier: "high", label: "薪資單定案" },
   { method: "POST", path: "/payslips/:id/send", tier: "high", label: "寄送薪資單給員工" },
   { method: "POST", path: "/payslips/send-batch", tier: "high", label: "批次寄送薪資單" },
+  { method: "POST", path: "/payroll-payments/confirm", tier: "high", label: "確認發薪（記錄給付並自動寄送薪資條）" },
+  { method: "PATCH", path: "/payroll-payments/:id", label: "修改發薪紀錄" },
+  { method: "POST", path: "/payroll-payments/:id/void", label: "作廢發薪紀錄" },
   { method: "POST", path: "/payroll/tax/compute", label: "計算所得稅扣繳" },
   { method: "POST", path: "/payroll-periods/:period/close", tier: "high", label: "完成本月發薪（鎖定期間）" },
   { method: "POST", path: "/payroll-periods/:period/reopen", tier: "high", label: "重新開放已鎖定的發薪期間" },
@@ -305,6 +308,8 @@ export const DANGEROUS_OPERATIONS: readonly DangerRule[] = [
   { method: "POST", path: "/billings/:id/bill", label: "請款" },
   { method: "POST", path: "/billings/:id/invoice", label: "開立發票" },
   { method: "PATCH", path: "/announcements/:id", label: "修改已發布公告" },
+  { method: "POST", path: "/announcement-versions/:vid/attachments", label: "新增公告附加檔（全體員工可見）" },
+  { method: "PATCH", path: "/announcement-sheets/:id", label: "開放／收回員工查看簽名掃描檔" },
   { method: "POST", path: "/attendance/scan-missing-punch", label: "掃描缺卡並通知" },
   { method: "PUT", path: "/employee-mailboxes/:employeeId", label: "修改員工信箱" },
   { method: "POST", path: "/duty-rosters/generate", label: "產生值日表" },
@@ -394,6 +399,8 @@ const PERSONAL_CONSENT_KEYS: ReadonlySet<string> = new Set(["overlimitconsent", 
 const PERSONAL_CONSENT_PATH = /^\/requests\/[^/]+\/confirm-statutory-split\/?$/i
 /** 「我已看過打卡規則」是本人的知情紀錄，AI 不能代按。 */
 const PERSONAL_NOTICE_PATH = /^\/punch\/notice\/ack\/?$/i
+/** 公告「我已看過」打勾也是本人的知情紀錄（0218）。 */
+const PERSONAL_ANNOUNCEMENT_CHECK_PATH = /^\/announcement-versions\/[^/]+\/check\/?$/i
 
 function hasConsentKey(value: unknown): boolean {
   if (typeof value === "string" && /^\s*[[{]/.test(value)) {
@@ -417,6 +424,7 @@ export function personalConsentBlock(path: string, body: unknown): string | null
   }
   const normalized = plain.replace(/\/{2,}/g, "/")
   if (PERSONAL_NOTICE_PATH.test(normalized)) return "未執行：打卡規則必須由本人登入系統、在打卡頁看過後自己按確認，AI 不能代為確認。"
+  if (PERSONAL_ANNOUNCEMENT_CHECK_PATH.test(normalized)) return "未執行：公告「我已看過」必須由本人登入系統、看過公告後自己按，AI 不能代為打勾。"
   if (!PERSONAL_CONSENT_PATH.test(normalized) && !hasConsentKey(body)) return null
   return "未執行：達法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
 }

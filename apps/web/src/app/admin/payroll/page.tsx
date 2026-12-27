@@ -14,6 +14,7 @@
  *     待簽申請、出勤月表、遲到說明、核銷／報銷、薪資單（狀態＋實發）。點選 → 明細面板（_components/EmployeeMonthPanel）。
  *   - 即時薪資（2026-12-27，_components/LivePay）：清單多一欄「即時薪資」＝系統現在算出來的實發（和正式結算同一支引擎，只算不存），
  *     點人在明細面板下方看逐項金額、和薪資單並排對照；另外讀、不擋主畫面。
+ *   - 確認發薪（_components/PayrollPaymentsCard）：發薪日、匯款／現金、確認後自動寄薪資條、全年加總匯出（2026-12-27）。
  *   - 底部：鎖定區（_components/PeriodLockCard：未全過時按鈕停用並列出卡在誰、哪一項；重新開放與權限照舊；最近 12 個月收合）、
  *     薪資加減項（前期更正，#payroll-adjustments）、工資清冊明細（原薪資單頁的全表，收合）。
  *   - 員工薪資保險資料（基本薪資、投保、勞退、固定津貼、健保眷屬、扶養親屬）搬到員工內頁的「薪資與勞健保」區
@@ -60,6 +61,7 @@ import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { IncomeTaxCard } from "./_components/IncomeTaxCard";
+import { PayrollPaymentsCard } from "./_components/PayrollPaymentsCard";
 import { SalaryGapBatchCard } from "./_components/SalaryGapBatchCard";
 import { BatchAnomalyCard } from "../attendance-statements/_components/BatchAnomalyCard";
 import { MonthCloseFlowBar } from "@/components/MonthCloseFlowBar";
@@ -415,7 +417,7 @@ export default function PayrollMonthPage() {
           : groupCounts.blocked > 0
             ? { label: `處理 ${groupCounts.blocked} 位待處理員工`, hint: "全部完成才能鎖定", run: showBlockedInGroup }
             : unsentCount > 0
-              ? { label: `寄送薪資條（${unsentCount}）`, hint: "已定案、尚未寄出", run: () => void sendBatch(), disabled: busy }
+              ? { label: `確認發薪並寄薪資條（${unsentCount}）`, hint: "記發薪日與匯款／現金，確認後自動寄出", run: () => scrollToId("payroll-payments-card") }
               : { label: "完成發薪並鎖定", hint: "全部就緒", run: () => scrollToId("payroll-lock-card") };
 
   const finalizeOne = useCallback(async (id: string) => {
@@ -720,6 +722,11 @@ export default function PayrollMonthPage() {
             )}
           </Card>
         </div>
+      </div>
+
+      {/* 確認發薪：發薪日、匯款／現金、自動寄薪資條、全年加總（2026-12-27）。鎖定後仍可記。 */}
+      <div id="payroll-payments-card" className="scroll-mt-4">
+        <PayrollPaymentsCard period={period} ready={urlReady} refreshKey={refreshKey} payslips={payslips} empName={empName} onChanged={afterChange} />
       </div>
 
       {/* 月結與發薪鎖定：全部就緒才能鎖；卡住的人點名字跳過去。重新開放與權限照舊；最近 12 個月收合。 */}

@@ -4,6 +4,7 @@
  * 「沒 AI 也能查」是刻意的，客戶不會因為金鑰沒設就找不到文件。
  */
 import { supabaseAdmin } from "../lib/supabase.js"
+import { projectDocumentsHaveSoftDelete } from "../lib/schema-compat.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { embedTexts, generateText, isGeminiConfigured } from "../lib/gemini.js"
 import { chunkText, extractText, UnsupportedFileError } from "./knowledge-text.js"
@@ -62,12 +63,12 @@ async function loadDocumentText(doc: KnowledgeDocRow & { body: string }): Promis
   if (doc.kind === "project_document") {
     const { data: pd, error } = await supabaseAdmin
       .from("project_documents")
-      .select("storage_path, content_type, file_name, contract_id")
+      .select("*")
       .eq("tenant_id", doc.tenant_id)
       .eq("id", doc.project_document_id)
       .maybeSingle()
     if (error) throw new Error(`loadDocumentText (project_document): ${error.message}`)
-    if (!pd) throw new Error("project_document_missing")
+    if (!pd || pd.deleted_at) throw new Error("project_document_missing")
     // 合約掃描檔不進知識庫（掛入端已擋；這裡擋歷史殘留的重建索引）。
     if (pd.contract_id) throw new Error("contract_document_not_allowed")
     bucket = PROJECT_DOC_BUCKET
@@ -168,6 +169,7 @@ const LINK_IN_CHUNK = 100
  * 合約掃描只給該案經理、承辦與 HR 看（services/project-scope.ts 的 canSeeContractDocs），而知識庫的
  * 搜尋／問答是全公司可用——這種文件不該被搜到、問到、列出或下載。掛入端（POST /knowledge/documents）
  * 已經禁止，這裡是讀取端的防線，擋歷史殘留（正式庫目前 0 筆）。
+ * 2026-12-27 起也含「來源專案文件已軟刪除」的知識庫文件（名稱沿用，回傳的就是一律排除的 id）。
  */
 export async function contractLinkedDocumentIds(tenantId: string): Promise<Set<string>> {
   // ① 所有「掛專案文件」的知識庫文件。分頁撈：PostgREST max-rows=1000 會靜默截斷，
@@ -191,16 +193,19 @@ export async function contractLinkedDocumentIds(tenantId: string): Promise<Set<s
 
   // ② 其中哪些指向合約掃描檔。`.in()` 分批：id 是 uuid，一批 100 個約 4 KB，查詢網址不會長到被閘道擋掉。
   const scanIds = new Set<string>()
+  const softDelete = await projectDocumentsHaveSoftDelete()
   for (let i = 0; i < linked.length; i += LINK_IN_CHUNK) {
     const ids = [...new Set(linked.slice(i, i + LINK_IN_CHUNK).map((d) => d.project_document_id))]
+    // 0217 起一併排除已軟刪除的專案文件（還原後自動恢復可搜）。
     const { data, error } = await supabaseAdmin
       .from("project_documents")
-      .select("id")
+      .select(softDelete ? "id, contract_id, deleted_at" : "id, contract_id")
       .eq("tenant_id", tenantId)
       .in("id", ids)
-      .not("contract_id", "is", null)
     if (error) throw new Error(`contractLinkedDocumentIds (scans): ${error.message}`)
-    for (const r of data ?? []) scanIds.add(r.id as string)
+    for (const r of (data ?? []) as unknown as Array<{ id: string; contract_id: string | null; deleted_at?: string | null }>) {
+      if (r.contract_id || r.deleted_at) scanIds.add(r.id)
+    }
   }
   return new Set(linked.filter((d) => scanIds.has(d.project_document_id)).map((d) => d.id))
 }

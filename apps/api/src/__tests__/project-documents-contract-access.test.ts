@@ -225,7 +225,9 @@ describe("GET /projects/:id/documents — 合約掃描檔只給 HR／該案 lead
     expect(res.body.canSeeContractDocs).toBe(true)
     expect(docsOf(res).sort()).toEqual(["doc-general", "doc-scan", "doc-voided-scan"])
     const scan = (res.body.documents as Array<Row>).find((d) => d.id === "doc-scan")!
-    expect(scan).toMatchObject({ contractId: CONTRACT, fileName: SCAN_NAME, url: `https://signed.example.test/${SCAN_PATH}` })
+    expect(scan).toMatchObject({ contractId: CONTRACT, fileName: SCAN_NAME, url: null })
+    // 合約掃描檔不在列表給網址：開啟／下載走 /open（逐次留稽核，見 project-documents-soft-delete.test.ts）。
+    expect(storage.signedFor).toEqual([GENERAL_PATH])
   })
 
   it.each([
@@ -759,12 +761,13 @@ describe("DELETE /projects/:id/documents/:docId", () => {
     ["該案 lead", T.lead],
     ["經理成員", T.manager],
     ["主辦成員", T.leadRole],
-  ])("合約掃描檔：%s 刪得了（200，Storage 與資料列一起刪）", async (_label, token) => {
+  ])("合約掃描檔：%s 刪得了（200，軟刪除：Storage 的檔與資料列都留著，列表看不到）", async (_label, token) => {
     const res = await del(token, "doc-scan")
     expect(res.status).toBe(200)
-    expect(storage.removed).toEqual([SCAN_PATH])
-    expect(deletes()).toHaveLength(1)
-    expect(fake.db.project_documents.map((d) => d.id)).not.toContain("doc-scan")
+    expect(storage.removed).toEqual([])
+    expect(deletes()).toHaveLength(0)
+    expect(fake.db.project_documents.find((d) => d.id === "doc-scan")!.deleted_at).toBeTruthy()
+    expect(docsOf(await as(T.hr, request(app).get(`/projects/${PROJECT}/documents`)))).not.toContain("doc-scan")
   })
 
   it("一般文件：上傳者本人刪得了；沒有寫入權的非成員不行；成員（有寫入權）刪得了別人的", async () => {
@@ -782,7 +785,7 @@ describe("DELETE /projects/:id/documents/:docId", () => {
     expect((await del(T.ghost, "doc-scan")).status).toBe(403)
     expect(deletes()).toHaveLength(0)
     expect((await del(T.platform, "doc-scan")).status).toBe(200)
-    expect(deletes()).toHaveLength(1)
+    expect(fake.db.project_documents.find((d) => d.id === "doc-scan")!.deleted_at).toBeTruthy()
   })
 
   it("不存在的文件 → 404", async () => {

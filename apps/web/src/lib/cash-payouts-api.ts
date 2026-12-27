@@ -31,7 +31,7 @@ export interface SendPayslipResult {
 export interface SendBatchSkipped {
   id: string;
   employeeId: string;
-  /** `not_finalized`｜`no_recipient`｜`send_failed`。 */
+  /** `not_finalized`｜`no_recipient`｜`send_failed`｜`already_sent`。 */
   reason: string;
   message?: string;
 }
@@ -48,11 +48,11 @@ export function sendPayslip(id: string) {
   return apiFetch<SendPayslipResult>(`/payslips/${id}/send`, { method: "POST" });
 }
 
-/** 整個期別批次寄送（只寄已定案的；其餘列在 skipped）。 */
-export function sendPayslipsBatch(period: string) {
+/** 整個期別批次寄送（只寄已定案的；其餘列在 skipped）。onlyUnsent＝已寄過最新內容的不重寄。 */
+export function sendPayslipsBatch(period: string, onlyUnsent = false) {
   return apiFetch<SendBatchResult>(`/payslips/send-batch`, {
     method: "POST",
-    body: JSON.stringify({ period }),
+    body: JSON.stringify(onlyUnsent ? { period, onlyUnsent } : { period }),
   });
 }
 
@@ -68,6 +68,8 @@ export const FESTIVAL_LABEL: Record<Festival, string> = {
   other: "其他",
 };
 
+export type FestivalBasis = "half_month" | "last_year";
+
 export interface FestivalBonus {
   id: string;
   employee_id: string;
@@ -78,6 +80,8 @@ export interface FestivalBonus {
   suggested_amount: number | null;
   prorate_months: number | null;
   final_amount: number | null;
+  /** 去年同一個節日的實發金額；null＝去年沒有紀錄（多半是還沒到職）。 */
+  last_year_amount?: number | null;
   /** `draft`｜`paid`。 */
   status: string;
   paid_on: string | null;
@@ -113,6 +117,8 @@ export function prepareFestivalBonuses(body: {
   year: number;
   referenceDate: string;
   baseAmount?: number;
+  /** 建議值基準：半個月本薪（後端預設）或去年同節。 */
+  basis?: FestivalBasis;
 }) {
   return apiFetch<PrepareFestivalResult>(`/festival-bonuses/prepare`, {
     method: "POST",

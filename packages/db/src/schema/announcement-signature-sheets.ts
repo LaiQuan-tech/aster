@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, integer, timestamp, uniqueIndex,
+  pgTable, uuid, text, integer, boolean, timestamp, uniqueIndex,
 } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 import { announcementVersions } from "./announcement-versions"
@@ -42,6 +42,8 @@ export const announcementSignatureSheets = pgTable(
     contentHash: text("content_hash"),
     /** 這份掃描檔的拍攝／掃描說明，例如「補入 3 位新進同仁簽名」。 */
     note: text("note"),
+    /** 0218：要不要給員工看（上面有全體簽名）；既有掃描檔預設不公開。 */
+    employeeVisible: boolean("employee_visible").notNull().default(false),
     uploadedByEmpId: uuid("uploaded_by_emp_id").references(() => employees.id),
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).notNull().defaultNow(),
   },

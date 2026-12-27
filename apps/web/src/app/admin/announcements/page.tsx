@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Button, Card, PrimaryButton, ErrorText, Empty, Pill, Segmented, inputCls, labelCls } from "@/components/admin-ui";
+import { apiErrorMessage } from "@/lib/api-client";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { updateAnnouncement, deleteAnnouncement } from "@/lib/admin-api";
 import {
   getAnnouncementYears,
   listAnnouncementsBy,
   publishAnnouncement,
+  uploadAnnouncementAttachment,
   type AnnouncementListItem,
 } from "@/lib/people-extras-api";
 
@@ -53,6 +55,9 @@ export default function AnnouncementsPage() {
   const [body, setBody] = useState("");
   const [requiresSignature, setRequiresSignature] = useState(false);
   const [isAdverseChange, setIsAdverseChange] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  // 檔案欄位不受控：發佈後換 key 讓它清空。
+  const [fileKey, setFileKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -100,6 +105,18 @@ export default function AnnouncementsPage() {
         requiresSignature,
         isAdverseChange: requiresSignature ? isAdverseChange : false,
       });
+      // 公告先發佈、再逐份傳附加檔；傳失敗的列出檔名，可到「版本與簽收」補傳（公告不會重發）。
+      const failed: string[] = [];
+      for (const f of files) {
+        try {
+          await uploadAnnouncementAttachment(res.versionId, f);
+        } catch (err) {
+          failed.push(`${f.name}（${apiErrorMessage(err, "上傳失敗")}）`);
+        }
+      }
+      setFiles([]);
+      setFileKey((k) => k + 1);
+      if (failed.length > 0) setFormError(`公告已發佈，但附加檔沒傳成功：${failed.join("、")}。請到該公告的「版本與簽收」補傳，不要重新發佈。`);
       setTitle("");
       setBody("");
       setRequiresSignature(false);
@@ -164,6 +181,17 @@ export default function AnnouncementsPage() {
               className={inputCls}
               value={body}
               onChange={(e) => setBody(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="ann-files">附加檔（可多選，單檔 3 MB 以內，全體員工可看）</label>
+            <input
+              key={fileKey}
+              id="ann-files"
+              type="file"
+              multiple
+              className="w-full text-sm"
+              onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             />
           </div>
           <div className="space-y-2">
@@ -287,6 +315,9 @@ export default function AnnouncementsPage() {
                           </div>
                         </div>
                         <p className="mt-1 whitespace-pre-wrap text-sm text-gray-600">{a.body}</p>
+                        {(a.attachments?.length ?? 0) > 0 && (
+                          <p className="mt-1 text-xs text-gray-500">附加檔：{a.attachments!.map((f) => f.fileName).join("、")}</p>
+                        )}
                         <time className="mt-1 block text-xs text-gray-400">
                           {new Date(a.created_at).toLocaleString("zh-TW")}
                         </time>

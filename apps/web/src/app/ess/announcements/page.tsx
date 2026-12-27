@@ -1,10 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { recordAnnouncementView, type Announcement } from "@/lib/ess-api";
+import { apiErrorMessage } from "@/lib/api-client";
+import { recordAnnouncementView } from "@/lib/ess-api";
 import { localDateKey } from "@/lib/ess-format";
 import { Button, Card, EmptyState, InlineError, Pill, Segmented, Skeleton } from "@/components/ess-ui";
-import { getAnnouncementYears, listAnnouncementsBy } from "@/lib/people-extras-api";
+import {
+  checkAnnouncement,
+  getAnnouncementYears,
+  listAnnouncementsBy,
+  openAnnouncementFile,
+  type AnnouncementFile,
+  type AnnouncementListItem as Announcement,
+} from "@/lib/people-extras-api";
 
 /**
  * 公告頁 `/ess/announcements`（從舊首頁的「最新公告」區獨立出來；標題由 EssShell 路由表提供）。
@@ -17,8 +25,37 @@ import { getAnnouncementYears, listAnnouncementsBy } from "@/lib/people-extras-a
  * 被動查閱紀錄（從舊首頁搬來）：每次載入（進頁、切年份）只對**需簽收且尚未查閱**的現行版呼叫
  * `recordAnnouncementView`——伺服器只保留第一次，所以已查閱（viewed_at 有值）的不重打；
  * 舊 API 沒有 viewed_at（undefined）時視為未查閱照打。這是 log 不是「勾選同意」，失敗不影響畫面。
+ *
+ * 2026-12-27：每則可看附加檔、人資開放的「簽完名的掃描檔」，並由本人按「我已看過」打勾（人資看得到誰還沒勾）。
  */
 
+/** 附加檔／掃描檔連結列。 */
+function FileLinks({ label, kind, files, onError }: {
+  label: string;
+  kind: "attachment" | "sheet";
+  files: AnnouncementFile[] | undefined;
+  onError: (message: string) => void;
+}) {
+  if (!files || files.length === 0) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className="text-xs text-gray-500">{label}</span>
+      {files.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          onClick={() => openAnnouncementFile(kind, f.id).catch((err) => onError(apiErrorMessage(err, "開啟失敗")))}
+          className="min-h-9 break-all text-left hover:underline"
+          style={{ color: "var(--brand)" }}
+        >
+          {f.fileName}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 是否尚未查閱現行版。 */
 function isUnviewed(a: Announcement): boolean {
   return a.viewed_at === null || a.viewed_at === undefined;
 }
@@ -34,6 +71,22 @@ function fmtDate(iso: string): string {
 }
 
 function AnnouncementItem({ a }: { a: Announcement }) {
+  const [checkedAt, setCheckedAt] = useState<string | null>(a.checked_at ?? null);
+  const [checking, setChecking] = useState(false);
+  const [itemError, setItemError] = useState<string | null>(null);
+
+  async function check() {
+    if (!a.current_version_id || checkedAt || checking) return;
+    setChecking(true);
+    setItemError(null);
+    try {
+      setCheckedAt((await checkAnnouncement(a.current_version_id)).checkedAt);
+    } catch (err) {
+      setItemError(apiErrorMessage(err, "打勾失敗，請再試一次"));
+    } finally {
+      setChecking(false);
+    }
+  }
   const [open, setOpen] = useState(false);
   const long = isLongBody(a.body);
   return (
@@ -52,6 +105,15 @@ function AnnouncementItem({ a }: { a: Announcement }) {
         <p className={`mt-2 whitespace-pre-wrap text-sm text-gray-700 ${open ? "" : "line-clamp-3"}`}>{a.body}</p>
         {long && <span className="mt-1 inline-block text-xs text-gray-400">{open ? "收合" : "展開全文"}</span>}
       </button>
+      <FileLinks label="附加檔" kind="attachment" files={a.attachments} onError={setItemError} />
+      <FileLinks label="已簽名的掃描檔" kind="sheet" files={a.signed_sheets} onError={setItemError} />
+      {a.can_check && (
+        <label className="mt-2 flex min-h-11 w-fit items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" className="size-5" checked={checkedAt !== null} disabled={checkedAt !== null || checking} onChange={() => void check()} />
+          {checkedAt ? `我已看過（${fmtDate(checkedAt)}）` : checking ? "儲存中…" : "我已看過這則公告"}
+        </label>
+      )}
+      {itemError && <div className="mt-2"><InlineError>{itemError}</InlineError></div>}
     </li>
   );
 }
