@@ -3,7 +3,6 @@ import type { SheetDayView } from "../../services/attendance-sheet-types.js"
 import { localParts } from "../tz.js"
 import {
   hourlyStatementColumnsFor,
-  modernizeOtTierLabels,
   monthlyStatementRateRows,
   type StatementRateRow,
 } from "../../services/attendance-sheet-notes.js"
@@ -228,11 +227,15 @@ export function statementRateRows(data: Pick<StatementData, "rules">): Statement
  * 不做（系統沒有來源）：跨檔累計（O–R 欄、各月育嬰假時數）、手寫說明（N37–N40、I43、列 46 加給歷程）、給付日期。
  */
 export function buildAttendanceStatementGrid(data: StatementData): StatementGrid {
-  // 2026-12-11 業主「時薪、月薪統一用時薪版」：所有員工、所有角色一律用 Excel 出勤統計表版型（A:I，2026-12-27 紙本 9 欄）；不依薪資制度切換。
-  return buildHourlyAttendanceStatementGrid(data)
+  // 2026-12-28 使用者：正職欄位照李瓊英紙本（日期/星期/起/迄/請假/加班/超過2/內容/外出，
+  // 下方姓名/薪資/勞保/健保/請假/加班/津貼/實領＋支出明細）；時薪／兼職維持 1-8 版型。
+  // 取代 2026-12-11「時薪、月薪統一用時薪版」。
+  const partTime = ["parttime", "part_time", "part-time", "兼職"].includes((data.employee.employmentType ?? "").trim().toLowerCase())
+  if (partTime || data.payMethod === "hourly") return buildHourlyAttendanceStatementGrid(data)
+  return buildLegacyAttendanceStatementGrid(data)
 }
 
-/** 舊月薪 14 欄版型（A:N；2026-12-11 起不再使用，保留供對照）。 */
+/** 正職紙本版型（A:N，E/F/G/K/L 隱藏；可見欄＝日期/星期/起/迄/請假/加班/超過2/內容/外出）。 */
 export function buildLegacyAttendanceStatementGrid(data: StatementData): StatementGrid {
   const g = new GridBuilder()
   const money = data.money
@@ -250,10 +253,8 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
   g.set(3, 8, { value: name, size: 14, ...center })
   for (let c = 0; c <= LAST; c += 1) g.border(3, c, { bottom: "thin" })
   // 列 5：表頭
-    // 三個加班欄名與月表同一份（2026-12-11 統一「前2小時／超過2小時／超過8小時」；依規則段位產生）。
-  const otLabels = modernizeOtTierLabels(data.attendance?.totals?.otTierLabels)
-  const [ot1Label, ot2Label, ot3Label] =
-    Array.isArray(otLabels) && otLabels.length >= 3 ? otLabels : ["前2小時", "超過2小時", "超過8小時"]
+    // 紙本欄名（2026-12-28）：加班（前 2 小時段）／超過2（第 3 小時起段）；超過8 為隱藏欄。
+  const [ot1Label, ot2Label, ot3Label] = ["加班", "超過2", "超過8小時"]
   ;["日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", ot1Label, ot2Label, ot3Label, "國定假日", "內容", "外出"].forEach((label, c) =>
     g.set(4, c, { value: label, bold: true, fill: HEADER_FILL, ...center }),
   )
@@ -342,7 +343,7 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
       ["加班", 4],
       ["請假", 7],
       ["加班", 8, 2],
-      ["加給", 10, 3],
+      ["津貼", 10, 3],
       ["實領", 13],
     ] as Array<[string, number, number?]>
   ).forEach(([label, c, span]) => g.set(H, c, { value: label, ...center, ...(span ? { colSpan: span } : {}) }))
@@ -386,14 +387,20 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
       : money && data.expenses
         ? netPay(money) + expenseTotal
         : null
-  if (pendingNote && salaryPlus != null) g.set(S, 8, { value: pendingNote, colSpan: 4, align: "right", color: RED, size: 10 })
   g.set(S, 13, {
     ...moneyCell(salaryPlus, { format: "intSp", bold: true, color: RED, ...center, fill: YELLOW }),
     ...(salaryPlus == null ? { value: null, text: MISSING_TEXT } : {}),
   })
 
-  // 列 45：備註；列 47：投保薪資
-  g.set(S + 1, 0, { value: `備註：${data.mealNote}`, colSpan: LAST + 1, align: "left" })
+  // 列 45：備註（紙本：加班半小時才算、油資 50/天、發票統編；晚餐規則接在中間）
+  const taxId = data.company?.taxId?.trim()
+  const paperNote = [
+    "加班半小時才算",
+    "每/天出勤補貼油資50",
+    data.mealNote,
+    taxId ? `發票請打公司統編NO.${taxId}` : null,
+  ].filter(Boolean).join("，")
+  g.set(S + 1, 0, { value: `備註：${paperNote}。`, colSpan: LAST + 1, align: "left" })
   // 凍結月份用到目前行事曆的假日名稱 → 加註（列 46，原檔加給歷程那列，系統不產生加給歷程）。
   if (data.attendance?.frozen && infos.some((i) => i?.label))
     g.set(S + 2, 0, { value: "註：已核准凍結版本；假日名稱為目前行事曆資料", colSpan: LAST + 1, align: "left", size: 10 })
@@ -410,7 +417,35 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
       money: true,
     })
 
-  const rowCount = S + 4 // 47
+  // 支出明細（紙本：日期｜金額｜內容(單價含稅)｜專案名稱＋小計＋製表）
+  const E = S + 4
+  g.set(E, 0, { value: "日期", ...center })
+  g.set(E, 1, { value: "金額", colSpan: 3, ...center })
+  g.set(E, 7, { value: "內容(單價含稅)", colSpan: 3, ...center })
+  g.set(E, 12, { value: "專案名稱", colSpan: 2, ...center })
+  const expenseItems = data.expenses ?? []
+  const expenseRows = Math.max(3, expenseItems.length)
+  for (let i = 0; i < expenseRows; i += 1) {
+    const e = expenseItems[i]
+    const r = E + 1 + i
+    g.set(r, 0, { value: e ? e.date : null, format: "md", ...center })
+    g.set(r, 1, { value: e ? e.amount : null, format: "intSp", colSpan: 3, ...center })
+    g.set(r, 7, { value: e ? `${e.description}${e.pending ? "（待核銷）" : ""}` : "", colSpan: 3, align: "left" })
+    g.set(r, 12, { value: e?.project ?? "", colSpan: 2, ...center })
+  }
+  const SUB = E + 1 + expenseRows
+  g.set(SUB, 0, { value: "小計", ...center })
+  g.set(SUB, 1, {
+    value: data.expenses ? expenseTotal : null,
+    text: data.expenses ? undefined : MISSING_TEXT,
+    format: "intSp",
+    colSpan: 3,
+    ...center,
+  })
+  g.thinGrid(E, 0, SUB, LAST)
+  g.set(SUB + 1, 12, { value: `製表：${name}`, colSpan: 2, align: "left" })
+
+  const rowCount = SUB + 2
   const rowHeights = Array.from({ length: rowCount }, (_, i) => (i >= DAY_ROW_START && i < T ? 21 : 22.35))
   return {
     kind: "attendance",
@@ -427,7 +462,7 @@ export function buildLegacyAttendanceStatementGrid(data: StatementData): Stateme
       printTitleRows: [1, 4],
       fit: "none",
       margins: { left: 0.51, right: 0.31, top: 0.35, bottom: 0.35 },
-      printArea: "A1:N47",
+      printArea: `A1:N${rowCount}`,
     },
   }
 }

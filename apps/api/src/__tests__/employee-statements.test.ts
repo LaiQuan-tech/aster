@@ -140,12 +140,12 @@ describe("出勤統計表格線", () => {
     const grid = buildLegacyAttendanceStatementGrid(data)
     expect(grid.columns).toHaveLength(14)
     expect(grid.hiddenColumns).toEqual([4, 5, 6, 10, 11])
-    expect(grid.page).toMatchObject({ paperSize: 9, orientation: "portrait", fit: "none", printArea: "A1:N47", printTitleRows: [1, 4] })
+    expect(grid.page).toMatchObject({ paperSize: 9, orientation: "portrait", fit: "none", printArea: "A1:N53", printTitleRows: [1, 4] })
     expect(cellAt(grid, 0, 0)).toMatchObject({ text: "測試設計顧問有限公司", colSpan: 14, size: 20 })
     expect([2, 3, 7, 8].map((c) => cellAt(grid, 3, c)?.text)).toEqual(["115年", "6月", "出勤表", "測試員工甲"])
     expect(cellAt(grid, 3, 0)?.border?.bottom).toBe("thin")
     expect(Array.from({ length: 14 }, (_, c) => cellAt(grid, 4, c)?.text)).toEqual([
-      "日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", "前2小時", "超過2小時", "超過8小時", "國定假日", "內容", "外出",
+      "日期", "星期", "起", "迄", "時數", "早退", "加班", "請假", "加班", "超過2", "超過8小時", "國定假日", "內容", "外出",
     ])
     expect(cellAt(grid, 4, 0)?.fill).toBe("#D6E3BC")
     // 逐日：6/1（一）在第 5 列；日期 m月d日、星期全寫、時間 h:mm
@@ -168,14 +168,20 @@ describe("出勤統計表格線", () => {
     expect([1, 2, 3].map((i) => cellAt(grid, T + i, 12)?.text)).toEqual(["167", "208", "334"]) // 125 × 1.334／1.667／2.67
     // 小結
     expect(cellAt(grid, H, 8)).toMatchObject({ text: "加班", colSpan: 2 })
-    expect(cellAt(grid, H, 10)).toMatchObject({ text: "加給", colSpan: 3 })
+    expect(cellAt(grid, H, 10)).toMatchObject({ text: "津貼", colSpan: 3 })
     expect(cellAt(grid, H + 1, 0)?.text).toBe("測試員工甲")
     expect(cellAt(grid, H + 1, 1)?.text).toBe("30,000")
     expect(cellAt(grid, H + 1, 7)?.fill).toBe("#FFFF00")
     expect(cellAt(grid, H + 1, 13)).toMatchObject({ bold: true, color: "#FF0000" })
     expect(cellAt(grid, H + 3, 0)?.text).toBe("支出：")
     expect(cellAt(grid, H + 3, 12)?.text).toBe("薪資+支出")
-    expect(cellAt(grid, H + 4, 0)?.text).toContain("備註：晚上加班")
+    expect(cellAt(grid, H + 4, 0)?.text).toContain("備註：加班半小時才算，每/天出勤補貼油資50")
+    // 支出明細（紙本）：日期/金額/內容(單價含稅)/專案名稱＋小計＋製表
+    expect(cellAt(grid, H + 7, 0)?.text).toBe("日期")
+    expect(cellAt(grid, H + 7, 1)?.text).toBe("金額")
+    expect(cellAt(grid, H + 7, 7)?.text).toBe("內容(單價含稅)")
+    expect(cellAt(grid, H + 7, 12)?.text).toBe("專案名稱")
+    expect(cellAt(grid, H + 11, 0)?.text).toBe("小計")
   })
 
   it("隱藏列＝沒有出勤的週末／假日與月底後；有出勤的週六不隱藏；底色照原檔", () => {
@@ -483,7 +489,7 @@ describe("xlsx 匯出版面", () => {
     expect(att.getCell("B6").numFmt).toBe("[$-404]aaaa;@")
     expect(att.getCell("C6").numFmt).toBe("h:mm")
     expect(att.getCell("H13").numFmt).toContain("#,##0.00")
-    expect(att.pageSetup).toMatchObject({ paperSize: 9, orientation: "portrait", printArea: "A1:N47", printTitlesRow: "1:4" })
+    expect(att.pageSetup).toMatchObject({ paperSize: 9, orientation: "portrait", printArea: "A1:N53", printTitlesRow: "1:4" })
     expect(att.pageSetup.margins).toMatchObject({ left: 0.51, right: 0.31, top: 0.35, bottom: 0.35 })
     expect(slip.getCell("A1").value).toBe("薪資明細表")
     expect(slip.columnCount).toBe(12)
@@ -655,7 +661,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     expect(cellAt(att, rowOf(att, "支出："), 1)?.value).toBe(1349)
     expect(att.cells.filter((c) => c.text === "（含待核銷 999）").length).toBe(1)
     // 薪資單實發（只含已核銷的報銷）＋待核銷
-    expect(cellAt(att, rowOf(att, "薪資+支出"), 8)?.value).toBe(net() + 999)
+    expect(cellAt(att, rowOf(att, "薪資+支出"), 13)?.value).toBe(net() + 999)
 
     // xlsx 同值（支出表待核銷註記、出勤頁支出合計）
     const xlsx = await request(app)
@@ -674,7 +680,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     expect(wb.worksheets[2].getCell(7 + 36, 3).value).toBe(1349)
     const spendRow = wsRowOf(wb.worksheets[0], "支出：")
     expect(wb.worksheets[0].getCell(spendRow, 2).value).toBe(1349)
-    expect(wb.worksheets[0].getCell(spendRow, 9).value).toBe(net() + 999)
+    expect(wb.worksheets[0].getCell(spendRow, 14).value).toBe(net() + 999)
 
     // 員工端已定案薪資單只列已核銷的
     const mine = await request(app).get("/my/payslip-statement?period=2026-06").use(as("target-user"))
@@ -688,7 +694,7 @@ describe("支出表含待核銷報銷（2026-11-10）", () => {
     const att = res.body.attendance.grid as StatementGrid
     expect(sheet.cells.some((c) => String(c.text ?? "").includes("待核銷"))).toBe(false)
     expect(att.cells.some((c) => String(c.text ?? "").includes("待核銷"))).toBe(false)
-    expect(cellAt(att, rowOf(att, "薪資+支出"), 8)?.value).toBe(net())
+    expect(cellAt(att, rowOf(att, "薪資+支出"), 13)?.value).toBe(net())
   })
 
   it("會計：報銷金額與待核銷註記看得到（不遮）", async () => {

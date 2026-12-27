@@ -31,6 +31,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { formatLeaveDurationMinutes } from "../lib/leave-duration.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { loadDefaultCompanyTaxId } from "../lib/letterhead.js"
 import {
   addDaysKey,
   dayWindowUtc,
@@ -2558,9 +2559,21 @@ export async function sheetViewFromRow(
   //（後台、員工端、會計、匯出同一份，驗收 2026-12-11 B #4）。薪資制度只在看得到金額時查（費率區第一列「時薪」或「本薪」），
   // 看不到金額的視圖（會計／主管）不查、不帶任何跟薪資制度有關的訊號。opts.hourlyLayout 已無作用（保留相容）。
   const out = await withHourlyLayout(tenantId, sheet, view, opts.includeMoney, personal, opts.layoutContext)
-  if (!personal.employmentType) return out
+  // 版型分流（2026-12-28 使用者：正職欄位照李瓊英紙本）：時薪／兼職用 1-8 欄位，正職月薪用紙本欄位。
+  // 薪資制度只用來決定版型、不回傳 method 本身；查不到退回正職紙本版。
+  // 看不到金額的角色（會計／主管／本人）不讀薪資結構：版型只看身分類別（兼職＝時薪版）。
+  const method = !opts.includeMoney
+    ? null
+    : opts.layoutContext?.period === sheet.period
+      ? (opts.layoutContext.methods?.get(sheet.employee_id) ?? null)
+      : await (personal.method ?? early(() => loadPayMethodOf(tenantId, sheet.employee_id))).catch(() => null)
+  const employmentType = personal.employmentType ? await personal.employmentType.catch(() => null) : null
+  const layoutKind = isPartTimeType(employmentType) || method === "hourly" ? ("hourly" as const) : ("fulltime" as const)
+  const companyTaxId = opts.includeMoney ? await loadDefaultCompanyTaxId(tenantId).catch(() => "") : null
+  const withKind: SheetView = { ...out, layoutKind, companyTaxId: companyTaxId || null }
+  if (!personal.employmentType) return withKind
   const sparse = await isSparseOf(personal.employmentType, personal.method).catch(() => false)
-  return sparse ? { ...out, sparseDays: true } : out
+  return sparse ? { ...withKind, sparseDays: true } : withKind
 }
 
 /** 時薪／兼職人員（畫面預設只列有紀錄的日子）。byMethod=false → 只看身分類別、不查薪資制度。 */

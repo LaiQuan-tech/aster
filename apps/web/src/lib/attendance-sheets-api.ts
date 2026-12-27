@@ -265,6 +265,10 @@ export interface SheetView {
   hourlyLayout?: SheetHourlyLayout;
   /** 2026-12-24 時薪／兼職人員：預設只顯示有紀錄的日子（正常打卡日也顯示）。 */
   sparseDays?: true;
+  /** 版型分流：正職月薪＝紙本欄位；時薪／兼職＝1-8 欄位。舊版 API 沒有。 */
+  layoutKind?: "fulltime" | "hourly";
+  /** 公司統編（紙本備註用；看得到金額時帶）。 */
+  companyTaxId?: string | null;
 }
 
 /**

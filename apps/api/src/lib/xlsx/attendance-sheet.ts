@@ -1,6 +1,7 @@
 import { modernizeOtTierLabels } from "../../services/attendance-sheet-notes.js"
 import type ExcelJS from "exceljs"
 import { buildHourlyAttendanceStatementGrid } from "../statements/hourly-attendance-statement.js"
+import { buildLegacyAttendanceStatementGrid } from "../statements/attendance-statement.js"
 import { hourlyLeaveRows } from "../statements/payslip-statement.js"
 import { moneyFromPreview } from "../statements/preview-money.js"
 import type { StatementData } from "../statements/types.js"
@@ -566,9 +567,15 @@ export async function buildAttendanceWorkbook(
   const usedNames = new Set<string>()
   for (const view of views) {
     const ws = wb.addWorksheet(uniqueSheetName(usedNames, view.employeeName))
-    // 2026-12-11 業主：時薪制員工（view.hourlyLayout）匯出時薪 Excel 版型，與後台出勤統計表、員工端同一份格線。
-    if (view.hourlyLayout) {
+    // 2026-12-28 版型分流：時薪／兼職匯出 1-8 版型；正職月薪匯出紙本欄位版型（李瓊英紙本）。
+    // 舊版 API 沒有 layoutKind 時退回 hourlyLayout.payMethod 判斷。
+    const kind = view.layoutKind ?? (view.hourlyLayout?.payMethod === "hourly" ? "hourly" : "fulltime")
+    if (kind === "hourly") {
       writeStatementSheet(ws, buildHourlyAttendanceStatementGrid(hourlyStatementDataOf(view, opts)))
+      continue
+    }
+    if (view.hourlyLayout) {
+      writeStatementSheet(ws, buildLegacyAttendanceStatementGrid(statementDataOf(view, opts, "monthly")))
       continue
     }
     ws.columns = COLUMN_WIDTHS.map((width) => ({ width }))
@@ -594,13 +601,13 @@ export async function buildAttendanceWorkbook(
   return wb
 }
 
-/** 月表 → 時薪制出勤統計表的輸入（沒有報銷、投保資料：支出區顯示「—」）。 */
-function hourlyStatementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions): StatementData {
+/** 月表 → 出勤統計表的輸入（沒有報銷、投保資料：支出區顯示「—」）。 */
+function statementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions, payMethod: string): StatementData {
   return {
     period: view.period,
     tz: opts.tz,
     employee: { id: view.employeeId, name: view.employeeName, empNo: view.employeeNo, title: view.title, hireDate: view.hireDate ?? null },
-    company: { name: opts.companyName, address: opts.address, phone: opts.phone },
+    company: { name: opts.companyName, address: opts.address, phone: opts.phone, taxId: view.companyTaxId ?? undefined },
     attendance: view,
     money: view.money ? moneyFromPreview(view.money) : null,
     expenses: null,
@@ -609,8 +616,12 @@ function hourlyStatementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOpt
     mealNote: "",
     payDate: null,
     insuredSince: null,
-    payMethod: "hourly",
+    payMethod,
   }
+}
+
+function hourlyStatementDataOf(view: SheetView, opts: BuildAttendanceWorkbookOptions): StatementData {
+  return statementDataOf(view, opts, "hourly")
 }
 
 /** Workbook → Buffer（可直接當 HTTP body 送出，或存檔）。 */

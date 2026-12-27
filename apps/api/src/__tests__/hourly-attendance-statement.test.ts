@@ -181,16 +181,19 @@ describe("時薪制出勤統計表版型", () => {
     ])
   })
 
-  it("月薪制也用同一 Excel 版型（2026-12-11 業主統一）；費率區第一列＝「本薪」，加班列照加班時薪基數", () => {
+  it("正職月薪用紙本欄位（2026-12-28）；時薪維持 1-8 版型", () => {
     const monthly = buildAttendanceStatementGrid(data("monthly").data)
-    expect(rowText(monthly, 4)[4]).toBe("1-8")
-    expect(monthly.columns.length).toBe(9)
-    const T = rowOf(monthly, "總時數")
-    expect([cell(monthly, T, 7)?.text, cell(monthly, T, 8)?.text]).toEqual(["1-8小時（38.5 小時）", "本薪"])
-    // 沒有薪資制度（會計：看不到金額）→ 不顯示「本薪」，金額格遮罩，不洩漏制度
+    expect(monthly.columns.length).toBe(14)
+    // 可見欄：日期/星期/起/迄/請假/加班/超過2/內容/外出（E/F/G/K/L 隱藏）
+    expect([0, 1, 2, 3, 7, 8, 9, 12, 13].map((c) => rowText(monthly, 4, 0, 13)[c])).toEqual(
+      ["日期", "星期", "起", "迄", "請假", "加班", "超過2", "內容", "外出"],
+    )
+    const hourly = buildAttendanceStatementGrid(data("hourly").data)
+    expect(hourly.columns.length).toBe(9)
+    expect(rowText(hourly, 4)[4]).toBe("1-8")
+    // 沒有薪資制度（會計：看不到金額）→ 正職紙本版，金額格遮罩
     const masked = maskMoney(buildAttendanceStatementGrid({ ...d, payMethod: null }))
-    expect(masked.columns.length).toBe(9)
-    expect(cell(masked, rowOf(masked, "總時數"), 8)?.text).toBe("—")
+    expect(masked.columns.length).toBe(14)
   })
 })
 
@@ -229,15 +232,18 @@ describe("員工端／月表匯出：SheetView.hourlyLayout 同一份版型", ()
     expect(layout.days["2026-11-11"]).toEqual({ regularMinutes: 480, segments: [480, 120, 30], earlyMorningMinutes: 90 })
     expect(layout.note).toContain("加班滿30分鐘才算加班")
   })
-  it("沒有規則／薪資制度時，有 hourlyLayout 也走時薪版（員工端月表沒有金額）", () => {
+  it("沒有薪資制度時走正職紙本版（員工端月表沒有金額）；兼職走時薪版", () => {
     const base = fakeStatementData()
     const g = buildAttendanceStatementGrid({ ...base, period: "2026-11", attendance: { ...view, hourlyLayout: layout }, money: null, rules: null, payMethod: null })
-    expect(rowText(g, 4, 0, 8)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註"])
-    expect(cell(g, 5 + 36 - 5, 8)?.text).toBe("—")
-    expect(JSON.stringify(g)).toContain("加班滿30分鐘才算加班")
+    expect([0, 1, 2, 3, 7, 8, 9, 12, 13].map((c) => rowText(g, 4, 0, 13)[c])).toEqual(
+      ["日期", "星期", "起", "迄", "請假", "加班", "超過2", "內容", "外出"],
+    )
+    expect(JSON.stringify(g)).toContain("加班半小時才算")
+    const pt = buildAttendanceStatementGrid({ ...base, period: "2026-11", employee: { ...base.employee, employmentType: "parttime" }, attendance: { ...view, hourlyLayout: layout }, money: null, rules: null, payMethod: null })
+    expect(rowText(pt, 4, 0, 8)).toEqual(["日期", "星期", "起", "迄", "1-8", "9-10", "11-12", "金額", "備註"])
   })
   it("月表 xlsx（後台／員工端下載）：時薪制員工輸出時薪 Excel 版型", async () => {
-    const wb = await buildAttendanceWorkbook([{ ...view, employeeName: "測試員工甲", hourlyLayout: layout, money: null }], {
+    const wb = await buildAttendanceWorkbook([{ ...view, employeeName: "測試員工甲", layoutKind: "hourly", hourlyLayout: layout, money: null }], {
       companyName: "測試公司",
       address: "測試地址",
       phone: "T:00",
@@ -339,7 +345,7 @@ describe("月薪套用（A，excelCalcAppliesTo='all'）：1-8 只顯示、薪�
   it("格線：費率第一列「本薪」、9-10／11-12＝加班時薪基數 × 倍率；薪資欄＝本薪；請假欄＝請假扣款", () => {
     const base = fakeStatementData()
     const otBase = 37000 / 240
-    const g = buildAttendanceStatementGrid({
+    const g = buildHourlyAttendanceStatementGrid({
       ...base,
       period: "2026-11",
       attendance: view,

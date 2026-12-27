@@ -288,6 +288,11 @@ export interface SheetView {
    * 只有看得到金額的視圖才據以帶（主管／會計看不到；本人由 GET /me 的 sparseDays 得知）。
    */
   sparseDays?: true
+  /** 版型分流（2026-12-28）：正職月薪＝紙本欄位（日期/星期/起/迄/請假/加班/超過2/內容/外出）；
+   *  時薪／兼職＝1-8 欄位。舊快照／舊版 API 沒有 → 前端退回 payMethod 判斷。 */
+  layoutKind?: "fulltime" | "hourly"
+  /** 公司統編（紙本備註「發票請打公司統編NO.…」；看得到金額時帶，沒填＝null）。 */
+  companyTaxId?: string | null
   totals: SheetTotals
   money: SheetMoney | null
   /**

@@ -1,7 +1,7 @@
 /** 時薪制月表版型（2026-12-11 業主時薪 Excel）：靜態渲染驗表頭順序。假資料。 */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AttendanceSheetTable, HOURLY_COLUMNS, dayActualMinutesTitle } from "../AttendanceSheetTable";
+import { AttendanceSheetTable, FULLTIME_COLUMNS, HOURLY_COLUMNS, dayActualMinutesTitle } from "../AttendanceSheetTable";
 import { hourlyDayRemark, hourlyRateRows, hourlySegmentsOf, type SheetDayView, type SheetView } from "@/lib/attendance-sheets-api";
 
 function day(date: string, partial: Partial<SheetDayView> = {}): SheetDayView {
@@ -73,6 +73,7 @@ function sheet(hourly: boolean): SheetView {
     ruleConfigVersion: 1,
     ...(hourly
       ? {
+          layoutKind: "hourly" as const,
           hourlyLayout: {
             labels: ["1-8", "9-10", "11-12"],
             multipliers: [1, 1.34, 1.666667],
@@ -106,16 +107,21 @@ describe("AttendanceSheetTable 時薪制版型", () => {
       { label: "11-12小時", multiplier: 1.666667, amount: 333.33 },
     ]);
   });
-  it("月薪制（沒有 hourlyLayout）：維持原本欄位", () => {
-    const h = headers(renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(false)} editable={false} showMoney />));
-    expect(h.slice(0, 8)).toEqual(["日期", "星期", "起", "迄", "請假／假別", "前2小時", "超過2小時", "超過8小時"]);
+  it("正職月薪：主欄照李瓊英紙本（日期/星期/起/迄/請假/加班/超過2/內容/外出），功能欄在右邊", () => {
+    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(false)} editable={false} showMoney />);
+    const h = headers(html);
+    expect(h.slice(0, 9)).toEqual([...FULLTIME_COLUMNS]);
+    expect(h.slice(9)).toEqual(["超過8小時", "超額(另計)", "備註", "待確認"]);
+    expect(html).toContain("津貼");
+    expect(html).toContain("實領");
+    expect(html).toContain("加班半小時才算");
   });
   it("月薪制（payMethod≠hourly）費率第一列＝「本薪」，不是時薪 ×1；看不到金額時不判斷制度", () => {
     const layout = { ...sheet(true).hourlyLayout!, payMethod: "monthly" };
     expect(hourlyRateRows(layout, { hourlyWage: 200 })[0]).toEqual({ label: "1-8小時", multiplier: 1, amount: null, text: "本薪" });
     expect(hourlyRateRows(layout, null)[0]).toEqual({ label: "1-8小時", multiplier: 1, amount: null });
-    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={{ ...sheet(true), hourlyLayout: layout }} editable={false} showMoney />);
-    expect(html).toContain("本薪");
+    const html = renderToStaticMarkup(<AttendanceSheetTable sheet={{ ...sheet(true), layoutKind: "fulltime", hourlyLayout: layout }} editable={false} showMoney />);
+    expect(headers(html).slice(0, 9)).toEqual([...FULLTIME_COLUMNS]);
   });
   it("假日照法定：segments／日別備註／假日別費率列（新 API）", () => {
     const layout = {
