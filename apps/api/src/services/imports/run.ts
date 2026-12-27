@@ -512,6 +512,8 @@ async function runHolidays(tenantId: string, rows: ParsedImportRow[], dryRun: bo
       year,
       valid.map((r) => r.value),
       "POST /imports/holidays",
+      // 已結算月份不追溯改日別（同 POST /calendar/generate）；略過的日子在 result.lockedUnchanged。
+      { skipClosedPeriods: true },
     )
     out.imported = result.imported
     out.result = result

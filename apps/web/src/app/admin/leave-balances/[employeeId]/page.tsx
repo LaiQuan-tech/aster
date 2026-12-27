@@ -382,7 +382,7 @@ function EmployeeLeaveDetailContent() {
                 )}
                 {(card.unitNonCompliantCount ?? 0) > 0 && (
                   <p className="mt-1 text-[11px] font-medium text-amber-700">
-                    單位不合規（應以日計）：{card.unitNonCompliantCount} 筆非整日育嬰假，請 HR 更正
+                    要確認：請假單位應以日計，{card.unitNonCompliantCount} 筆非整日育嬰假，請 HR 更正
                   </p>
                 )}
                 <p className="mt-1 text-[11px] text-gray-400">

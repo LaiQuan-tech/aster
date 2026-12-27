@@ -115,9 +115,9 @@ describe("算薪邏輯：加班數字來自現行規則", () => {
     const ot = section(sections, "overtime");
     expect(row(ot, "加班時間怎麼取整").text).toBe("照實際分鐘計算，不取整，也沒有最低門檻。");
     expect(row(ot, "加班中的用餐時間").text).toContain("勾選「有用公司晚餐」才扣 60 分鐘");
-    expect(row(ot, "每月加班上限")).toMatchObject({ company: "每月 54 小時", warn: "公司設定的每月上限超過法定，請確認。" });
+    expect(row(ot, "每月加班上限")).toMatchObject({ company: "每月 54 小時", warn: "要確認：公司設定的每月上限超過法定。" });
     expect(row(ot, "每月加班上限").text).toContain("薪資照算");
-    expect(row(ot, "加班要不要先核准").text).toBe("要：加班須先送加班單核准，沒有核准的會在月表標示異常。沒有核准加班單的加班時數不計入薪資。");
+    expect(row(ot, "加班要不要先核准").text).toBe("要：加班須先送加班單核准，沒有核准的會在月表標示待確認。沒有核准加班單的加班時數不計入薪資。");
     expect(row(ot, "加班的時薪基數").text).toContain("+ 當月實際發的全勤獎金）÷ 200");
     expect(row(section(sections, "wage"), "月薪換算時薪").examples).toEqual(["本薪 36,000 元 → 36,000 ÷ 200 = 每小時 180 元"]);
     const leave = section(sections, "leave");
@@ -130,7 +130,7 @@ describe("算薪邏輯：加班數字來自現行規則", () => {
       r.overtime.rules = [{ when: "weekday_ot", multiplier: 1.2 }];
     });
     const ot = section(buildPayrollLogic({ rules: low, period: "2026-12" }), "overtime");
-    expect(row(ot, "平日加班")).toMatchObject({ company: "每小時 ×1.2", warn: "公司設定的倍率有低於法定的時段，請確認。" });
+    expect(row(ot, "平日加班")).toMatchObject({ company: "每小時 ×1.2", warn: "要確認：公司設定的倍率有低於法定的時段。" });
     expect(row(ot, "休息日出勤").warn).toBe("這種出勤目前不會算加班費，請確認。");
     expect(overtimeTiersText(STATUTORY_OVERTIME_RULES.find((r) => r.when === "rest_day")!)).toBe("第 1～2 小時 ×1.334；第 3～8 小時 ×1.666667；第 9 小時起 ×2.666667");
   });

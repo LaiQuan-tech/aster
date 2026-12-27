@@ -7,12 +7,15 @@ import { CalendarImportPanel, CalendarReadinessBanner } from "@/components/Calen
 import {
   getBranding,
   getCalendar,
+  getLeaveTypes,
   putCalendarDays,
   generateCalendar,
   saveTenantSettings,
   type CalendarDay,
   type CalendarDayType,
+  type LeaveType,
 } from "@/lib/admin-api";
+import { appliesToLabel, leaveTypeColor, quotaLabel } from "@/lib/custom-leave";
 
 /**
  * 行事曆 / 假日表：維護 tenant_calendar_days——在 worktime 引擎預設工作週之上的逐日
@@ -114,6 +117,18 @@ export default function CalendarPage() {
   const [savingPolicy, setSavingPolicy] = useState(false);
   // 核准匯入草稿後，頂端「尚未核准」提醒要重抓。
   const [readinessKey, setReadinessKey] = useState(0);
+  // 假別標記圖例：公司自訂假別用自己的顏色、法定假別統一紫色，員工請假後在出勤行事曆上以此色標記。
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
+  const [customLeaveAvailable, setCustomLeaveAvailable] = useState(true);
+
+  useEffect(() => {
+    getLeaveTypes()
+      .then((res) => {
+        setLeaveTypes(res.leaveTypes);
+        setCustomLeaveAvailable(res.customLeaveAvailable !== false);
+      })
+      .catch(() => setLeaveTypes([]));
+  }, []);
 
   useEffect(() => {
     getBranding()
@@ -383,6 +398,63 @@ export default function CalendarPage() {
             );
           })}
         </div>
+      </Card>
+
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-gray-500">假別標記（員工請假後在出勤行事曆上的顏色）</h2>
+          <a href="/admin/leave-types" className="text-sm text-blue-700 hover:underline">
+            新增／管理公司假別 →
+          </a>
+        </div>
+        {!customLeaveAvailable && (
+          <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="note">
+            公司自訂假別的額度／適用對象／顏色欄位尚未套用（sql/0204 待套用）：目前只能用預設色標記，套用後可在假別管理頁設定。
+          </p>
+        )}
+        {leaveTypes.length === 0 ? (
+          <p className="text-sm text-gray-400">載入中…</p>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-gray-500">公司假別</p>
+              <div className="flex flex-wrap gap-2">
+                {leaveTypes.filter((t) => t.isCustom).length === 0 && (
+                  <span className="text-sm text-gray-400">尚未新增公司自己的假別（例如生日假、志工假）</span>
+                )}
+                {leaveTypes
+                  .filter((t) => t.isCustom)
+                  .map((t) => (
+                    <span
+                      key={t.id}
+                      className="flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700"
+                      title={`${quotaLabel(t)}・${appliesToLabel(t)}${t.note ? `・${t.note}` : ""}`}
+                    >
+                      <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: leaveTypeColor(t) }} />
+                      {t.name}
+                      <span className="text-gray-400">{quotaLabel(t)}</span>
+                    </span>
+                  ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-gray-500">法定假別</p>
+              <div className="flex flex-wrap gap-2">
+                {leaveTypes
+                  .filter((t) => !t.isCustom)
+                  .map((t) => (
+                    <span
+                      key={t.id}
+                      className="flex items-center gap-1.5 rounded-full bg-violet-50 px-2.5 py-1 text-xs text-violet-800"
+                    >
+                      <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: leaveTypeColor(t) }} />
+                      {t.name}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
     </>
   );

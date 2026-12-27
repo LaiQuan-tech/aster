@@ -348,8 +348,8 @@ export function applyOvertimeForm(base: RuleConfig, card: FormCard<OvertimeParam
   }
   if (changed("dailyCapMinutes")) ot.dailyCapMinutes = form.dailyCapMinutes.trim() === "" ? undefined : integerIn(1, Infinity, form.dailyCapMinutes, "單日加班上限（分）");
   if (changed("monthlyAlertHours")) {
-    assertSameTable(loaded.monthlyAlertHours, shown.monthlyAlertHours, "月加班警示門檻");
-    ot.monthlyAlertHours = form.monthlyAlertHours.map((v) => optionalPositive(v, "月加班警示門檻")).filter((v): v is number => v !== undefined);
+    assertSameTable(loaded.monthlyAlertHours, shown.monthlyAlertHours, "月加班提醒門檻");
+    ot.monthlyAlertHours = form.monthlyAlertHours.map((v) => optionalPositive(v, "月加班提醒門檻")).filter((v): v is number => v !== undefined);
   }
   if (changed("basis")) ot.basis = form.basis;
   if (changed("monthlyCapHours")) ot.monthlyCapHours = optionalPositive(form.monthlyCapHours, "月加班上限（小時）");
@@ -558,14 +558,14 @@ const FIELD_LABELS: Record<AnyField, string> = {
   mealAfterMinutes: "延長工時超過幾分鐘扣（門檻分）",
   mealDeductMinutes: "扣除分鐘",
   dailyCapMinutes: "單日加班上限（分）",
-  monthlyAlertHours: "月加班警示門檻",
+  monthlyAlertHours: "月加班提醒門檻",
   hourlyWageDivisor: "時薪除數",
   fixedHolidayMinChargeHours: "國定假日做 1 給 8（小時）",
   weekdayTiers: "平日加班倍率",
   restDayTiers: "休息日加班倍率",
   lateEarlyEnabled: "遲到早退扣款",
   requireApprovedSheet: "結算薪資前須出勤表已核准",
-  requireAnomalyAck: "結算薪資前須異常已確認",
+  requireAnomalyAck: "結算薪資前須待確認項目已確認",
   basis: "加班起算",
   monthlyCapHours: "月加班上限（小時）",
   beyondCap: "超過上限",
@@ -595,7 +595,7 @@ const OPTION_LABELS: Record<string, string> = {
   "mode.floor": "無條件捨去", "mode.nearest": "四捨五入", "mode.ceil": "無條件進位",
   "mealMode.auto": "自動扣", "mealMode.opt_in": "有用公司晚餐才扣",
   "basis.regularHours": "法定 8 小時", "basis.shift": "班表淨工時", "basis.anniversary": "到職日週年制", "basis.calendar": "曆年制",
-  "beyondCap.settle_separately": "另行給付", "beyondCap.warn": "僅警示", "beyondCap.pay_in_month": "當月併發",
+  "beyondCap.settle_separately": "另行給付", "beyondCap.warn": "僅提醒", "beyondCap.pay_in_month": "當月併發",
   "regularLeavePay.max_rest_day": "取高者", "regularLeavePay.statutory": "只算法定",
   "fixedHolidayPay.statutory": "做 1 給 8", "fixedHolidayPay.max_weekday": "取高者",
   "excelCalcAppliesTo.hourly": "只有時薪制員工", "excelCalcAppliesTo.all": "全部員工",

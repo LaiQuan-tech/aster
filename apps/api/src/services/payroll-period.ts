@@ -653,8 +653,8 @@ export interface PeriodEmployeeRow {
   salaryGap: { kind: SalaryGap["kind"]; label: string } | null
   /** 擋住鎖定的項目（與 closePeriod 的檢查清單一致）。 */
   blockers: ChecklistKey[]
-  /** 提醒（不擋）：pending_requests／late_reports。 */
-  reminders: Array<"pending_requests" | "late_reports">
+  /** 提醒（不擋）：pending_requests／late_reports／salary_gap（沒薪資設定或沒填完整）。 */
+  reminders: Array<"pending_requests" | "late_reports" | "salary_gap">
   /** blockers 為空＝這個人就緒。 */
   ready: boolean
 }
@@ -674,7 +674,7 @@ function countBy<T>(rows: readonly T[], key: (r: T) => string): Map<string, numb
 
 /**
  * 逐人列表（純函式）：「就緒」＝這個人不在檢查清單四項任何一項的未完成清單裡——用的是同一組 collect*，
- * 所以「全部人都就緒」⇔ 檢查清單 ready（＝closePeriod 放行）。待簽核申請與遲到說明只列提醒，與 closePeriod 一致。
+ * 所以「全部人都就緒」⇔ 檢查清單 ready（＝closePeriod 放行）。待簽核申請、遲到說明與沒薪資設定只列提醒，與 closePeriod 一致。
  * 列出：該月在職的人，加上不在職但該月有月表／假單／報銷／薪資單的人。依工號、姓名排序。
  */
 export function buildPeriodEmployeeRows(d: PeriodChecklistData, extra: PeriodEmployeesExtra): PeriodEmployeeRow[] {
@@ -732,6 +732,9 @@ export function buildPeriodEmployeeRows(d: PeriodChecklistData, extra: PeriodEmp
     const reminders: PeriodEmployeeRow["reminders"] = []
     if (pendingTotal > 0) reminders.push("pending_requests")
     if (late > 0) reminders.push("late_reports")
+    // 沒薪資設定不擋鎖定（不用發薪的人可以不理），但畫面上有紅／黃徽章，必須也算「有提醒」，
+    // 否則「有提醒 N」與逐人徽章對不起來（2026-12-27 查證：多人沒設定、有提醒卻只有 1）。
+    if (gapByEmp.has(id)) reminders.push("salary_gap")
     rows.push({
       employeeId: id,
       employeeName: d.names.get(id) || id.slice(0, 8),

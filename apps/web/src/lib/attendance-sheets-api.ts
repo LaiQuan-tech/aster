@@ -524,6 +524,80 @@ export function approveAttendanceSheet(id: string) {
   );
 }
 
+export interface BatchApproveResult {
+  approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[];
+  skipped: { id: string; reason: string; status?: SheetStatus }[];
+  approvedCount: number;
+  skippedCount: number;
+}
+
+/**
+ * 一鍵核准無異常的待核准月表（出勤統計表頁）：只送畫面上看得到的 id（公司／部門範圍），
+ * 後端逐張重查狀態與異常，不符合的略過並回原因，不整批失敗。權限同單張核准（財務角色）。
+ */
+export function batchApproveAttendanceSheets(period: string, sheetIds: string[]) {
+  return apiFetch<BatchApproveResult>("/attendance-sheets/batch-approve", {
+    method: "POST",
+    body: JSON.stringify({ period, sheetIds }),
+  });
+}
+
+
+/* ------------------------------------------------ 月結簡化：批次待確認／批次代送 --- */
+
+export interface AnomalyGroupItem {
+  sheetId: string;
+  employeeId: string;
+  employeeName: string;
+  date: string;
+  code: string;
+  message: string;
+  status: SheetStatus;
+}
+
+export interface AnomalyGroup {
+  code: string;
+  message: string;
+  count: number;
+  people: number;
+  /** 加班類可同類批次填說明；其餘真異常逐筆（後端同樣擋）。 */
+  batchable: boolean;
+  items: AnomalyGroupItem[];
+  truncated: boolean;
+}
+
+/** 待確認（error 級、未填說明）依代碼分組：同類一次看清。 */
+export function getAnomalyGroups(period: string) {
+  return apiFetch<{ period: string; total: number; groups: AnomalyGroup[] }>(
+    `/attendance-sheets/anomaly-groups?period=${encodeURIComponent(period)}`,
+  );
+}
+
+/** 同類待確認一次填同一句說明（只送勾選的；後端重查狀態與代碼，不覆寫已有說明）。 */
+export function batchAckAnomalies(period: string, code: string, ack: string, items: { sheetId: string; date: string }[]) {
+  return apiFetch<{ acked: number; skipped: { sheetId: string; date: string; reason: string }[]; skippedCount: number }>(
+    "/attendance-sheets/batch-ack",
+    { method: "POST", body: JSON.stringify({ period, code, ack, items }) },
+  );
+}
+
+export interface BatchSubmitResult {
+  submitted: { id: string; employeeId: string; employeeName: string; status: SheetStatus }[];
+  approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[];
+  skipped: { id: string; reason: string; status?: SheetStatus }[];
+  submittedCount: number;
+  approvedCount: number;
+  skippedCount: number;
+}
+
+/** 管理員批次代送草稿／退回；autoApprove＝無異常且已到核准關的一併核准（有主管的不跳關）。 */
+export function batchSubmitAttendanceSheets(period: string, sheetIds: string[], autoApprove: boolean) {
+  return apiFetch<BatchSubmitResult>("/attendance-sheets/batch-submit", {
+    method: "POST",
+    body: JSON.stringify({ period, sheetIds, autoApprove }),
+  });
+}
+
 export function returnAttendanceSheet(id: string, reason: string) {
   // warnings：從已核准退回時，超額另計已付款的警示（舊 API 不回 → undefined）。
   return apiFetch<{ id: string; status: SheetStatus; returnReason: string | null; warnings?: string[] }>(
@@ -564,7 +638,7 @@ export function exportAttendanceSheetsXlsx(period: string, filename: string, com
 const API_ERROR_MESSAGES: Record<string, string> = {
   override_reason_required: "覆寫加班時數時必須填寫原因",
   sheet_not_editable: "此月表目前狀態不可編輯（若是加班覆寫，核准後需先「重開」才能再改）",
-  anomalies_unacknowledged: "尚有需處理異常未填寫說明，請先逐項說明後再送出",
+  anomalies_unacknowledged: "尚有待確認項目未填寫說明，請先逐項說明後再送出",
   not_found: "找不到這張出勤月表",
   day_not_found: "找不到這一天的資料，或已超出本期範圍",
   invalid_transition: "目前狀態不允許這個操作",

@@ -63,9 +63,9 @@ export async function buildLeaveOverviewWorkbook(
       })
       const remainNotes: string[] = []
       if (cell.expiring) remainNotes.push(`${cell.expiring.date} 到期（剩 ${cell.expiring.hours} 小時）`)
-      if ((cell.unitNonCompliantCount ?? 0) > 0) remainNotes.push(`單位不合規（應以日計）：${cell.unitNonCompliantCount} 筆非整日育嬰假，請 HR 更正`)
+      if ((cell.unitNonCompliantCount ?? 0) > 0) remainNotes.push(`要確認：請假單位應以日計，${cell.unitNonCompliantCount} 筆非整日育嬰假，請 HR 更正`)
       if (cell.statutory) {
-        if (cell.remaining < 0) remainNotes.push(`超過法定額度 ${Math.round(-cell.remaining * 100) / 100} 小時（只提示不擋）`)
+        if (cell.remaining < 0) remainNotes.push(`要確認：已超過法定額度 ${Math.round(-cell.remaining * 100) / 100} 小時（只提示不擋）`)
         r.getCell(c + 2).note = `法定額度（${cell.statutory.label}），非 HR 給假，不計入合計`
         if ((cell.statutory.familyCareHours ?? 0) > 0) r.getCell(c + 1).note = `含家庭照顧假 ${cell.statutory.familyCareHours} 小時`
       }

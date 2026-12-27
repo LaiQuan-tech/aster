@@ -47,6 +47,8 @@ import { useLeaveCalendar } from "./use-leave-calendar";
 import { specialDayHint, useMySpecialDays } from "./use-my-special-days";
 import { BEREAVEMENT_RELATION_OPTIONS, statutoryLeaveKindOf } from "@hr/rules";
 import { BEREAVEMENT_RELATIONS, isBereavementLeaveType, statutoryEventDateLabel, statutoryLeaveHint } from "@/lib/statutory-leave-hints";
+import { essLeaveOptionSuffix, leaveTypeColor, quotaLabel } from "@/lib/custom-leave";
+import { payLabel } from "@/lib/leave-pay-option";
 
 type DateMode = "single" | "range";
 
@@ -304,10 +306,22 @@ export function LeaveForm({
             {leaveTypes.map((lt) => (
               <option key={lt.id} value={lt.id}>
                 {lt.name}
-                {lt.requiresAttachment ? "（需憑證）" : ""}
+                {essLeaveOptionSuffix(lt)}
               </option>
             ))}
           </Select>
+        )}
+        {selectedType?.isCustom && (
+          <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900" role="note">
+            <span
+              aria-hidden
+              className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full align-middle"
+              style={{ backgroundColor: leaveTypeColor(selectedType) }}
+            />
+            公司假別：{quotaLabel(selectedType)}、{payLabel({ paid: selectedType.paid, deduct_rate: selectedType.deduct_rate ?? null })}
+            {selectedType.note ? `。${selectedType.note}` : ""}
+            {requiresAttachment ? "需上傳憑證。" : ""}
+          </p>
         )}
         {legalHint && (
           <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900" role="note">

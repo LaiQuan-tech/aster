@@ -292,7 +292,7 @@ describe("buildAttendanceWorkbook — 余裕哲 115-06 fixture", () => {
       "內容",
       "外出／專案",
       "備註",
-      "異常",
+      "待確認",
     ])
   })
 

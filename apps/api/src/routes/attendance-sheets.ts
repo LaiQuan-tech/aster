@@ -46,6 +46,7 @@ export const attendanceSheetsRouter = Router()
  *   POST  /attendance-sheets/:id/submit          本人或 HR
  *   POST  /attendance-sheets/:id/review          manager_emp_id 本人或 HR
  *   POST  /attendance-sheets/:id/approve         HR
+ *   POST  /attendance-sheets/batch-approve       HR：一鍵核准無異常的待核准月表（逐張走 approveSheet，略過不符合的）
  *   POST  /attendance-sheets/:id/return          主管或 HR
  *   POST  /attendance-sheets/:id/reopen          HR（approved → draft）
  *   POST  /attendance-sheets/:id/recompute       HR（僅 draft/returned）
@@ -524,6 +525,344 @@ attendanceSheetsRouter.post(
       const next_ = await approveSheet(tenantId, id, caller.self.id)
       // warnings：超過月加班上限另計的提示（例：缺薪資資料，金額未計）；沒有就是空陣列。
       res.status(200).json({ id: next_.id, status: next_.status, approvedAt: next_.approved_at, warnings: next_.warnings })
+    } catch (err) {
+      sendSheetError(res, err, next)
+    }
+  },
+)
+
+const batchApproveSchema = z.object({
+  period: z.string().regex(periodRe, "period must be YYYY-MM"),
+  sheetIds: z.array(z.string().uuid()).min(1).max(500),
+})
+
+/**
+ * 批次核准的挑選（純函式，單元測試直接驗）：只挑「主管已審、完全無異常（error＋warn 皆 0）」，
+ * 其餘逐張回略過原因。異常數與列表同一口徑（listSheets），不信任前端送來的判斷。
+ */
+export function planBatchApprove(
+  items: readonly { id: string; status: SheetStatus; anomalyCount: { error: number; warn: number } }[],
+  sheetIds: readonly string[],
+): { readyIds: string[]; skipped: { id: string; reason: string; status?: SheetStatus }[] } {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const readyIds: string[] = []
+  const skipped: { id: string; reason: string; status?: SheetStatus }[] = []
+  for (const id of new Set(sheetIds)) {
+    const item = byId.get(id)
+    if (!item) skipped.push({ id, reason: "not_found" })
+    else if (item.status !== "manager_reviewed") skipped.push({ id, reason: "not_ready", status: item.status })
+    else if (item.anomalyCount.error + item.anomalyCount.warn > 0) skipped.push({ id, reason: "has_anomaly", status: item.status })
+    else readyIds.push(id)
+  }
+  return { readyIds, skipped }
+}
+
+/**
+ * POST /attendance-sheets/batch-approve — 一鍵核准無異常的待核准月表（出勤統計表頁）。
+ * 權限與單張核准相同（requireFinance）；已結算月整批 409 period_closed。
+ * 逐張走 approveSheet（快照、超額另計、通知、audit trigger 全照單張），單張失敗只略過該張、
+ * 回原因，不整批回滾——已核准的不會因後面一張出錯被假裝沒核准。
+ */
+attendanceSheetsRouter.post(
+  "/attendance-sheets/batch-approve",
+  requireAuth,
+  requireTenant,
+  requireFinance,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = batchApproveSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const caller = await requireCaller(req, res)
+      if (!caller) return
+      await assertPeriodOpen(tenantId, parsed.data.period)
+      const items = await listSheets(tenantId, { period: parsed.data.period })
+      const itemById = new Map(items.map((i) => [i.id, i]))
+      const { readyIds, skipped } = planBatchApprove(items, parsed.data.sheetIds)
+      const approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[] = []
+      for (const id of readyIds) {
+        const item = itemById.get(id)!
+        try {
+          // 與單張核准同一道未核銷假單檢查（租戶有開才擋），擋下就略過這張。
+          const sheet = await loadSheet(tenantId, id)
+          if ((await unsettledLeaveBlockingApprove(tenantId, sheet)).length > 0) {
+            skipped.push({ id, reason: "unsettled_leave", status: item.status })
+            continue
+          }
+          const next_ = await approveSheet(tenantId, id, caller.self.id)
+          approved.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, warnings: next_.warnings })
+        } catch (err) {
+          skipped.push({ id, reason: err instanceof SheetError ? err.code : "approve_failed", status: item.status })
+        }
+      }
+      res.status(200).json({ approved, skipped, approvedCount: approved.length, skippedCount: skipped.length })
+    } catch (err) {
+      sendSheetError(res, err, next)
+    }
+  },
+)
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 月結簡化（2026-12-27）：待確認同類批次填說明＋草稿批次代送（可連同無異常自動核准）。
+// 原則：只省「逐人逐項點選」，不省判斷——
+//   • 批次填說明只開放「加班類」待確認（加班屬實與否是同一個判斷）；缺卡、曠職、
+//     一例一休／超時等真異常逐筆處理，後端擋下批次（not_batchable）。
+//   • 已有說明的不覆寫；已鎖定的不動；逐日走 patchSheetDay（快照鏡射、audit trigger 同單筆）。
+//   • 批次代送逐張走 submitSheet（重算、待確認閘門、代送通知寫明代送人同單張）；
+//     自動核准只核「主管已審（或無主管直達）且完全無異常」的，逐張走 approveSheet。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 可同類批次填說明的待確認代碼：加班類（同一個「加班屬實」判斷）。其餘真異常逐筆。 */
+export const BATCH_ACK_CODES = new Set(["overtime_unapproved", "overtime_beyond_cap_unapproved", "monthly_ot_threshold"])
+
+export interface UnackedItem {
+  sheetId: string
+  employeeId: string
+  employeeName: string
+  date: string
+  code: string
+  message: string
+  status: SheetStatus
+}
+
+/** 批次填說明的挑選（純函式）：只挑目前仍未填說明、代碼相符、未鎖定的；其餘回略過原因。 */
+export function planBatchAck(
+  current: readonly UnackedItem[],
+  code: string,
+  requested: readonly { sheetId: string; date: string }[],
+): { ready: UnackedItem[]; skipped: { sheetId: string; date: string; reason: string }[] } {
+  const byKey = new Map(current.filter((i) => i.code === code).map((i) => [`${i.sheetId}|${i.date}`, i]))
+  const ready: UnackedItem[] = []
+  const skipped: { sheetId: string; date: string; reason: string }[] = []
+  const seen = new Set<string>()
+  for (const r of requested) {
+    const key = `${r.sheetId}|${r.date}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (!BATCH_ACK_CODES.has(code)) skipped.push({ ...r, reason: "not_batchable" })
+    else {
+      const item = byKey.get(key)
+      if (!item) skipped.push({ ...r, reason: "already_done_or_not_found" })
+      else if (item.status === "locked") skipped.push({ ...r, reason: "locked" })
+      else ready.push(item)
+    }
+  }
+  return { ready, skipped }
+}
+
+/** 批次代送的挑選（純函式）：草稿／退回可代送；主管已審且無異常可直接核准（autoApprove 時）；其餘略過。 */
+export function planBatchSubmit(
+  items: readonly { id: string; status: SheetStatus; anomalyCount: { error: number; warn: number } }[],
+  sheetIds: readonly string[],
+  autoApprove: boolean,
+): { submitIds: string[]; approveIds: string[]; skipped: { id: string; reason: string; status?: SheetStatus }[] } {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const submitIds: string[] = []
+  const approveIds: string[] = []
+  const skipped: { id: string; reason: string; status?: SheetStatus }[] = []
+  for (const id of new Set(sheetIds)) {
+    const item = byId.get(id)
+    if (!item) skipped.push({ id, reason: "not_found" })
+    else if (item.status === "draft" || item.status === "returned") submitIds.push(id)
+    else if (autoApprove && item.status === "manager_reviewed" && item.anomalyCount.error + item.anomalyCount.warn === 0) approveIds.push(id)
+    else skipped.push({ id, reason: item.status === "manager_reviewed" ? "has_anomaly" : "not_ready", status: item.status })
+  }
+  return { submitIds, approveIds, skipped }
+}
+
+/** 某月全部「error 級、未填說明」的日級待確認（與薪資閘門 unacknowledgedErrorsForPeriod 同口徑，另帶狀態與姓名）。 */
+async function unackedItemsForPeriod(tenantId: string, period: string): Promise<UnackedItem[]> {
+  const items = await listSheets(tenantId, { period })
+  if (items.length === 0) return []
+  const sheetById = new Map(items.map((i) => [i.id, i]))
+  const out: UnackedItem[] = []
+  const ids = items.map((i) => i.id)
+  for (let c = 0; c < ids.length; c += 100) {
+    const chunkIds = ids.slice(c, c + 100)
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabaseAdmin
+        .from("attendance_sheet_days")
+        .select("sheet_id, work_date, anomalies, anomaly_ack")
+        .eq("tenant_id", tenantId)
+        .in("sheet_id", chunkIds)
+        .order("work_date", { ascending: true })
+        .range(from, from + 999)
+      if (error) throw new Error(`anomaly-groups (days): ${error.message}`)
+      const rows = (data ?? []) as Array<{ sheet_id: string; work_date: string; anomalies: Array<{ code: string; severity: string; message: string }> | null; anomaly_ack: string | null }>
+      for (const d of rows) {
+        if (d.anomaly_ack && d.anomaly_ack.trim().length > 0) continue
+        const sheet = sheetById.get(d.sheet_id)
+        if (!sheet) continue
+        for (const a of Array.isArray(d.anomalies) ? d.anomalies : []) {
+          if (a.severity !== "error") continue
+          out.push({ sheetId: d.sheet_id, employeeId: sheet.employeeId, employeeName: sheet.employeeName, date: d.work_date, code: a.code, message: a.message, status: sheet.status })
+        }
+      }
+      if (rows.length < 1000) break
+    }
+  }
+  return out
+}
+
+const anomalyGroupsQuerySchema = z.object({ period: z.string().regex(periodRe, "period must be YYYY-MM") })
+
+/** GET /attendance-sheets/anomaly-groups?period= — 待確認依代碼分組（同類一次看清、一次處理）。財務角色。 */
+attendanceSheetsRouter.get(
+  "/attendance-sheets/anomaly-groups",
+  requireAuth,
+  requireTenant,
+  requireFinance,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = anomalyGroupsQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_query", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const items = await unackedItemsForPeriod(tenantId, parsed.data.period)
+      const byCode = new Map<string, UnackedItem[]>()
+      for (const i of items) byCode.set(i.code, [...(byCode.get(i.code) ?? []), i])
+      const groups = [...byCode.entries()]
+        .map(([code, list]) => ({
+          code,
+          message: list[0]?.message ?? code,
+          count: list.length,
+          people: new Set(list.map((i) => i.employeeId)).size,
+          batchable: BATCH_ACK_CODES.has(code),
+          items: list.slice(0, 500),
+          truncated: list.length > 500,
+        }))
+        .sort((a, b) => Number(b.batchable) - Number(a.batchable) || b.count - a.count)
+      res.status(200).json({ period: parsed.data.period, total: items.length, groups })
+    } catch (err) {
+      sendSheetError(res, err, next)
+    }
+  },
+)
+
+const batchAckSchema = z.object({
+  period: z.string().regex(periodRe, "period must be YYYY-MM"),
+  code: z.string().min(1).max(64),
+  ack: z.string().trim().min(1).max(250),
+  items: z.array(z.object({ sheetId: z.string().uuid(), date: z.string().regex(dateRe) })).min(1).max(500),
+})
+
+/** POST /attendance-sheets/batch-ack — 同類待確認一次填同一句說明（只限加班類；逐日 patchSheetDay，不覆寫已有說明）。 */
+attendanceSheetsRouter.post(
+  "/attendance-sheets/batch-ack",
+  requireAuth,
+  requireTenant,
+  requireFinance,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = batchAckSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      await assertPeriodOpen(tenantId, parsed.data.period)
+      const current = await unackedItemsForPeriod(tenantId, parsed.data.period)
+      const { ready, skipped } = planBatchAck(current, parsed.data.code, parsed.data.items)
+      const sheetCache = new Map<string, SheetRow>()
+      let acked = 0
+      for (const item of ready) {
+        try {
+          let sheet = sheetCache.get(item.sheetId)
+          if (!sheet) {
+            sheet = await loadSheet(tenantId, item.sheetId)
+            sheetCache.set(item.sheetId, sheet)
+          }
+          await patchSheetDay(tenantId, sheet, item.date, { anomalyAck: parsed.data.ack })
+          acked += 1
+        } catch (err) {
+          skipped.push({ sheetId: item.sheetId, date: item.date, reason: err instanceof SheetError ? err.code : "ack_failed" })
+        }
+      }
+      res.status(200).json({ acked, skipped, skippedCount: skipped.length })
+    } catch (err) {
+      sendSheetError(res, err, next)
+    }
+  },
+)
+
+const batchSubmitSchema = z.object({
+  period: z.string().regex(periodRe, "period must be YYYY-MM"),
+  sheetIds: z.array(z.string().uuid()).min(1).max(500),
+  autoApprove: z.boolean().optional().default(false),
+})
+
+/**
+ * POST /attendance-sheets/batch-submit — 管理員批次代送草稿／退回的月表；autoApprove 時，
+ * 代送後直達「主管已審」（無主管）且完全無異常的、與原本就主管已審無異常的，一併核准。
+ * 有主管的代送後等主管審（不跳關）；有待確認未填說明的，submitSheet 閘門擋下並逐張回原因。
+ */
+attendanceSheetsRouter.post(
+  "/attendance-sheets/batch-submit",
+  requireAuth,
+  requireTenant,
+  requireFinance,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    const parsed = batchSubmitSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+      return
+    }
+    try {
+      const caller = await requireCaller(req, res)
+      if (!caller) return
+      await assertPeriodOpen(tenantId, parsed.data.period)
+      const items = await listSheets(tenantId, { period: parsed.data.period })
+      const itemById = new Map(items.map((i) => [i.id, i]))
+      const plan = planBatchSubmit(items, parsed.data.sheetIds, parsed.data.autoApprove)
+      const skipped = [...plan.skipped]
+      const submitted: { id: string; employeeId: string; employeeName: string; status: SheetStatus }[] = []
+      const approveCandidates = [...plan.approveIds]
+      for (const id of plan.submitIds) {
+        const item = itemById.get(id)!
+        try {
+          const next_ = await submitSheet(tenantId, id, caller.self.id)
+          submitted.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, status: next_.status as SheetStatus })
+          if (parsed.data.autoApprove && next_.status === "manager_reviewed") approveCandidates.push(id)
+        } catch (err) {
+          skipped.push({
+            id,
+            reason: err instanceof SheetError ? err.code : "submit_failed",
+            status: item.status,
+            ...(err instanceof SheetError && err.details ? { details: err.details } : {}),
+          } as (typeof skipped)[number])
+        }
+      }
+      const approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[] = []
+      if (approveCandidates.length > 0) {
+        // 代送會重算月表，異常數要重查當下真值才核准（與 batch-approve 同口徑：error＋warn 皆 0）。
+        const fresh = new Map((await listSheets(tenantId, { period: parsed.data.period })).map((i) => [i.id, i]))
+        for (const id of approveCandidates) {
+          const item = fresh.get(id)
+          if (!item || item.status !== "manager_reviewed" || item.anomalyCount.error + item.anomalyCount.warn > 0) {
+            skipped.push({ id, reason: "has_anomaly", status: item?.status })
+            continue
+          }
+          try {
+            const sheet = await loadSheet(tenantId, id)
+            if ((await unsettledLeaveBlockingApprove(tenantId, sheet)).length > 0) {
+              skipped.push({ id, reason: "unsettled_leave", status: item.status })
+              continue
+            }
+            const next_ = await approveSheet(tenantId, id, caller.self.id)
+            approved.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, warnings: next_.warnings })
+          } catch (err) {
+            skipped.push({ id, reason: err instanceof SheetError ? err.code : "approve_failed", status: item.status })
+          }
+        }
+      }
+      res.status(200).json({ submitted, approved, skipped, submittedCount: submitted.length, approvedCount: approved.length, skippedCount: skipped.length })
     } catch (err) {
       sendSheetError(res, err, next)
     }

@@ -20,6 +20,10 @@ export interface NhiDependentDraft {
   relationship: string;
   idNumber: string;
   insured: boolean;
+  /** 加保日 'YYYY-MM-DD'，留空＝一直都在保（本月起計）。 */
+  enrolledFrom?: string;
+  /** 退保日 'YYYY-MM-DD'，留空＝仍在保。 */
+  enrolledTo?: string;
 }
 
 export interface TaxDependentDraft {
@@ -33,6 +37,9 @@ export interface TaxDependentDraft {
 export function buildNhiDependentBody(employeeId: string, draft: NhiDependentDraft): DependentSubmit<NhiDependentBody> {
   const name = draft.name.trim();
   if (!name) return { ok: false, error: "請輸入眷屬姓名" };
+  if (draft.enrolledFrom && draft.enrolledTo && draft.enrolledTo < draft.enrolledFrom) {
+    return { ok: false, error: "退保日不可早於加保日" };
+  }
   return {
     ok: true,
     body: {
@@ -41,6 +48,8 @@ export function buildNhiDependentBody(employeeId: string, draft: NhiDependentDra
       relationship: draft.relationship.trim() || undefined,
       idNumber: draft.idNumber.trim() || undefined,
       insured: draft.insured,
+      enrolledFrom: draft.enrolledFrom || undefined,
+      enrolledTo: draft.enrolledTo || undefined,
     },
   };
 }

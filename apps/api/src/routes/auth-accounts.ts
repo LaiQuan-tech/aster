@@ -18,6 +18,7 @@ import { assertCanManageCredentials, isProtectedAccount, type PrivilegeCaller } 
 import { loadPeriodUnlockPolicy } from "../services/period-lock.js"
 import { revokeMcpAccessSafely } from "../services/mcp/revoke.js"
 import { PASSWORD_TOO_LONG_REASON, passwordTooLong, passwordTooLongRejection } from "../services/password-update-error.js"
+import { writeAuditLog } from "../services/audit.js"
 import { employeesHaveCompany } from "../lib/schema-compat.js"
 import { checkProjectCompany, loadTenantCompanies } from "../services/project-company.js"
 
@@ -306,6 +307,18 @@ authAccountsRouter.post(
         email,
         currentPassword: parsed.data.currentPassword,
         newPassword: parsed.data.newPassword,
+      })
+      // 稽核（2026-12-27 盤點）：自改密碼不動任何業務表，trigger 記不到，
+      // 以前完全沒紀錄；只記「改了密碼」這件事，不記密碼本身。
+      const self = await resolveSelf(tenantId, userId)
+      await writeAuditLog({
+        tenantId,
+        tableName: "employees",
+        recordId: self?.id ?? null,
+        action: "UPDATE",
+        newRow: { password_changed: true },
+        actorEmpId: self?.id ?? null,
+        context: "POST /me/password — 本人變更密碼",
       })
       // 改密碼 → 撤銷本人所有 MCP 授權與個人金鑰（資安驗收 L4）。
       await revokeMcpAccessSafely(tenantId, userId)

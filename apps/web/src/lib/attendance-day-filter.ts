@@ -243,7 +243,7 @@ export function partitionPunchRows<T extends Pick<DayRow, "date" | "status" | "d
 export const SHEET_FILTER_TEXT = {
   showAll: (total: number) => `顯示全月（${total} 天）`,
   hidden: (hidden: number) => `已隱藏 ${hidden} 天正常出勤`,
-  emptyTitle: "本月沒有請假、加班或異常",
+  emptyTitle: "本月沒有請假、加班或待確認項目",
   emptyHint: (total: number) => `這個月的 ${total} 天都是正常出勤；打開上方「顯示全月」可以看每一天。`,
 } as const;
 

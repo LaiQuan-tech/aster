@@ -150,7 +150,7 @@ const ERROR_TEXT: Record<string, string> = {
   not_pending: "這張單已被處理過（或已撤回），請重新整理。",
   not_found: "找不到這張單，可能已被註銷。",
   attachment_required: "此假別需要附件，申請人尚未上傳，無法核准（可駁回請其補件）。",
-  [OVERTIME_CAP_CODE]: "這張加班單會超過每月加班上限或每日工時上限，無法核准。",
+  [OVERTIME_CAP_CODE]: "要確認：這張加班單會超過每月加班上限或每日工時上限，無法核准。",
   [OVERTIME_CAP_CHECK_FAILED_CODE]: `${overtimeCapCheckFailedMessage("核准")}。`,
   [OT_OVERLAPS_WORK_HOURS_CODE]: `${OT_OVERLAPS_WORK_HOURS_MESSAGE}。`,
   [OT_REQUEST_OVERLAP_CODE]: `${OT_REQUEST_OVERLAP_MESSAGE}。`,
@@ -159,7 +159,7 @@ const ERROR_TEXT: Record<string, string> = {
   current_step_not_found: "這張單的簽核關卡資料有問題，請聯絡人資。",
   internal_error: "系統暫時無法處理這張單，結果不確定，請重新整理確認。",
   no_result: "伺服器沒有回報這張單的結果，請重新整理確認。",
-  network_error: "網路連線異常，這張單的結果不確定，請重新整理確認。",
+  network_error: "網路連線不穩，這張單的結果不確定，請重新整理確認。",
   not_an_employee: "這個帳號尚未對應到員工資料，無法簽核。",
   ess_tab_disabled: "你的帳號沒有開放簽核功能。",
   unauthorized: "登入已過期，請重新登入。",
@@ -176,7 +176,7 @@ export function describeBatchError(code: string, period?: string | null): string
   if (code === PERIOD_CLOSED_CODE) return periodClosedMessage(period);
   const known = ERROR_TEXT[code];
   if (known) return known;
-  if (/^http_5\d\d$/.test(code)) return "伺服器暫時異常，這張單的結果不確定，請重新整理確認。";
+  if (/^http_5\d\d$/.test(code)) return "伺服器暫時無法回應，這張單的結果不確定，請重新整理確認。";
   return "處理失敗，請稍後再試或聯絡人資。";
 }
 

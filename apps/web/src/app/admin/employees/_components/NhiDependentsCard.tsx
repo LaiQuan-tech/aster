@@ -61,6 +61,8 @@ export function NhiDependentsCard({
   const [name, setName] = useState("");
   const [relationship, setRelationship] = useState("");
   const [idNumber, setIdNumber] = useState("");
+  const [enrolledFrom, setEnrolledFrom] = useState("");
+  const [enrolledTo, setEnrolledTo] = useState("");
   const [countInput, setCountInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +114,7 @@ export function NhiDependentsCard({
     count?.override != null ? `目前用「只填人數」（${count.override} 位）計算，扣款沒有改變；要照名單扣，請按「改用名單計算」。` : RERUN_NOTE;
 
   async function addOne(): Promise<string | null> {
-    const built = buildNhiDependentBody(employeeId, { name, relationship, idNumber, insured: true });
+    const built = buildNhiDependentBody(employeeId, { name, relationship, idNumber, insured: true, enrolledFrom, enrolledTo });
     if (!built.ok) {
       setError(built.error);
       return built.error;
@@ -133,6 +135,8 @@ export function NhiDependentsCard({
     setName("");
     setRelationship("");
     setIdNumber("");
+    setEnrolledFrom("");
+    setEnrolledTo("");
     setCountInput("");
     setError(null);
     setMode(null);
@@ -166,7 +170,7 @@ export function NhiDependentsCard({
   };
   const savedCount = count?.override != null ? String(count.override) : "";
   const pending =
-    (mode === "add" && [name, relationship, idNumber].some((v) => v.trim() !== "")) || (mode === "count" && countInput.trim() !== savedCount);
+    (mode === "add" && [name, relationship, idNumber, enrolledFrom, enrolledTo].some((v) => v.trim() !== "")) || (mode === "count" && countInput.trim() !== savedCount);
   useEffect(() => void onPendingChange?.(pending), [pending, onPendingChange]);
   useEffect(() => {
     if (!control) return;
@@ -255,6 +259,14 @@ export function NhiDependentsCard({
               <label htmlFor={`${ids}-idno`} className={labelCls}>身分證字號（選填）</label>
               <input id={`${ids}-idno`} className={inputCls} value={idNumber} onChange={(e) => setIdNumber(e.target.value.toUpperCase())} autoComplete="off" spellCheck={false} />
             </div>
+            <div>
+              <label htmlFor={`${ids}-from`} className={labelCls}>加保日（留空＝本月起計）</label>
+              <input id={`${ids}-from`} type="date" className={inputCls} value={enrolledFrom} onChange={(e) => setEnrolledFrom(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor={`${ids}-to`} className={labelCls}>退保日（留空＝仍在保）</label>
+              <input id={`${ids}-to`} type="date" className={inputCls} value={enrolledTo} onChange={(e) => setEnrolledTo(e.target.value)} />
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Button size="sm" type="submit" loading={busy}>加入</Button>
@@ -269,7 +281,7 @@ export function NhiDependentsCard({
             <ListRow
               key={d.id}
               main={d.name}
-              meta={[d.relationship, d.id_number, d.insured ? "加保中" : "已停保（不扣）"].filter(hasValue).join("｜")}
+              meta={[d.relationship, d.id_number, d.insured ? "加保中" : "已停保（不扣）", d.enrolled_from ? `${d.enrolled_from} 加保` : null, d.enrolled_to ? `${d.enrolled_to} 退保` : null].filter(hasValue).join("｜")}
               actions={
                 <>
                   <LinkButton disabled={busy} onClick={() => void toggleInsured(d)}>{d.insured ? "停保" : "恢復加保"}</LinkButton>

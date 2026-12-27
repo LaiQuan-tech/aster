@@ -5,7 +5,11 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { readTenantFeatures } from "../lib/tenant-features.js"
+import { filesAccountFor, lineNotifyConfig } from "../services/line-binding.js"
+import { notificationChannelStatus } from "../services/notification-channel-status.js"
 import { deliverPendingNotifications } from "../services/notification-delivery.js"
+import { resolvePunchReminders } from "../services/punch-reminder-settings.js"
 
 export const notificationsRouter = Router()
 
@@ -279,6 +283,35 @@ notificationsRouter.post(
         return
       }
       res.status(200).json({ id: updated.id, read: true })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
+
+/**
+ * GET /notifications/channel-status — HR：通知管道現況（站內／Email／LINE 是否真的會外送、
+ * 未打卡提醒開了沒）。只回有沒有設定與缺少的變數名稱，不回任何金鑰值。
+ * 見 services/notification-channel-status.ts。
+ */
+notificationsRouter.get(
+  "/notifications/channel-status",
+  requireAuth,
+  requireTenant,
+  requireHrAdmin,
+  async (_req: Request, res: Response, next: NextFunction) => {
+    const tenantId = res.locals.tenantId as string
+    try {
+      const { data, error } = await readTenantFeatures(tenantId)
+      if (error) throw new Error(`GET /notifications/channel-status (tenant): ${error.message}`)
+      res.status(200).json(
+        notificationChannelStatus({
+          env: process.env,
+          lineDedicatedConfigured: lineNotifyConfig() !== null,
+          lineFilesAccountAvailable: filesAccountFor(tenantId) !== null,
+          punchReminders: resolvePunchReminders(data?.features),
+        }),
+      )
     } catch (err) {
       next(err)
     }

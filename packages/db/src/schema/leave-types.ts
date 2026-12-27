@@ -37,6 +37,21 @@ export const leaveTypes = pgTable(
     statutoryKind: text("statutory_kind"),
     /** 停用時間（migration 0150）；null＝使用中。法定假別只停用、不刪除。 */
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    /**
+     * 公司自訂假別（sql/0204）：額度期間 'month'|'year'，null＝不限額（與 quotaDays 同進同出）。
+     * 法定假別不套用額度與適用對象（@hr/rules custom-leave.ts），給薪照 deductRate。
+     */
+    quotaPeriod: text("quota_period"),
+    /** 每期可請天數（可小數）；null＝不限額。 */
+    quotaDays: numeric("quota_days", { precision: 6, scale: 2 }),
+    /** 適用對象：'all' 全公司｜'departments' 指定部門｜'employees' 指定員工。 */
+    appliesTo: text("applies_to").notNull().default("all"),
+    departmentIds: uuid("department_ids").array().notNull().default([]),
+    employeeIds: uuid("employee_ids").array().notNull().default([]),
+    /** 行事曆標記顏色 #rrggbb；null＝前端預設色。 */
+    color: text("color"),
+    /** 假別說明（ESS 請假時顯示）；null＝不顯示。 */
+    note: text("note"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

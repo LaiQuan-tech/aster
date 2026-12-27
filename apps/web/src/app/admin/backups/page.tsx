@@ -18,6 +18,7 @@ import {
 } from "@/lib/backup-api";
 import { currentMonthTaipei } from "@/lib/current-month";
 import { fmtLocaleDateTime as fmtDateTime } from "@/lib/ess-format";
+import { ProjectBackupsSection } from "./_project-backups";
 
 const currentPeriod = currentMonthTaipei();
 const ROWS_PAGE_SIZE = 25;
@@ -124,6 +125,8 @@ export default function BackupsPage() {
 
   return (
     <>
+      <ProjectBackupsSection />
+
       <Card>
         <div className="flex flex-wrap items-end gap-3">
           <div>
@@ -222,6 +225,10 @@ export default function BackupsPage() {
           </li>
           <li>平台層：資料庫本體由 Supabase 託管；Free 方案無時間點還原（PITR），Pro 方案提供 7 天 PITR——目前方案待確認。</li>
           <li>還原方式：由維護人員下載該次各表 .json.gz 解壓後，依 manifest 的 schema 版本人工核對並 upsert 回資料庫；不提供一鍵還原，避免誤蓋現行資料。</li>
+          <li>
+            專案明細備份：每月 1 日 06:30 自動產生全專案明細（年度總表 Excel＋JSON 快照），紀錄在本頁上方；
+            可隨時調出檢視或下載舊備份，備份不可由一般使用者刪除。
+          </li>
           <li>出勤月表每次核准另有逐次快照歷史（月表明細頁可直接開舊版），退回／重開不會刪除既有歷史。</li>
         </ul>
       </Card>

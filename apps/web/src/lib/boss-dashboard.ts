@@ -336,7 +336,7 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
 
   const att = s?.attendance;
   const sheets = s && linkOn(bossLinks.attendanceSheets) ? bossLinks.attendanceAnomalies(s.period) : null;
-  push(sheets, att?.compliance.total, { key: "compliance", text: "合規警示（七休一、工時等）", unit: "筆", tone: "danger" });
+  push(sheets, att?.compliance.total, { key: "compliance", text: "待確認（七休一、工時等）", unit: "筆", tone: "attention" });
 
   const companyLeave = summary.outdated ? pendingLeave.data : s?.approvals.leave;
   const myRequests = mine.requests.data ?? 0;
@@ -356,14 +356,14 @@ export function todoItems(input: { summary: SummaryLoad; pendingLeave: Load<numb
   });
 
   const ot = s?.overtime;
-  push(sheets, ot?.overCapPeople, { key: "overCap", text: "加班超過月上限", unit: "人", tone: "attention" });
+  push(sheets, ot?.overCapPeople, { key: "overCap", text: "待確認：加班達月上限", unit: "人", tone: "attention" });
   push(open(bossLinks.overtimeDrafts), ot?.draftCount, {
     key: "overtimeDrafts",
     text: `加班另計待發放${whole}${ot?.draftAmount ? `・NT$ ${fmtWan(ot.draftAmount)}` : ""}${ot?.draftMissingAmount ? `（${fmtCount(ot.draftMissingAmount)} 筆未填金額）` : ""}`,
     unit: "筆",
     tone: "attention",
   });
-  push(sheets, att?.anomalies, { key: "anomalies", text: "出勤異常", unit: "件", tone: "attention" });
+  push(sheets, att?.anomalies, { key: "anomalies", text: "出勤待確認", unit: "件", tone: "attention" });
   const expiry = s?.leaveExpiry;
   if (needsAttention(expiry?.expired)) {
     const detail = needsAttention(expiry?.upcoming) ? { detail: `另有 ${fmtCount(expiry?.upcoming)} 筆 30 天內到期` } : {};

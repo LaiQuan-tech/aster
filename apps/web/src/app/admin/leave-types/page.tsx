@@ -7,6 +7,7 @@ import { STATUTORY_LEAVES, statutoryLeaveDef, statutoryLeaveKindOf, type Statuto
 import { StatutoryPresetsCard, deductRateErrorText } from "./_statutory-presets";
 import {
   getLeaveTypes,
+  getDepartments,
   createLeaveType,
   updateLeaveType,
   deleteLeaveType,
@@ -21,7 +22,20 @@ import {
   type ApprovalFlowMode,
   type ApprovalFeatureSettings,
   type Employee,
+  type Department,
 } from "@/lib/admin-api";
+import { CustomLeaveFields } from "./_custom-leave-fields";
+import {
+  EMPTY_CUSTOM_LEAVE_DRAFT,
+  appliesToLabel,
+  customLeaveBodyOf,
+  customLeaveDraftOf,
+  customLeaveDraftProblem,
+  leaveOriginLabel,
+  leaveTypeColor,
+  quotaLabel,
+  type CustomLeaveDraft,
+} from "@/lib/custom-leave";
 import { getMeCached } from "@/lib/ess-state";
 import { PAY_OPTIONS, payChoiceOf, payFieldsOf, payLabel, type PayChoice, type PayOption } from "@/lib/leave-pay-option";
 import { statutoryKindMissingWarning } from "@/lib/leave-balance-cap";
@@ -134,6 +148,8 @@ const FULL_PAY: PayChoice = { option: "full", deductPct: "" };
 
 export default function LeaveTypesPage() {
   const [types, setTypes] = useState<LeaveType[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [customLeaveAvailable, setCustomLeaveAvailable] = useState(true);
   const [flows, setFlows] = useState<ApprovalFlow[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
@@ -144,6 +160,7 @@ export default function LeaveTypesPage() {
   const [pay, setPay] = useState<PayChoice>(FULL_PAY);
   const [requiresAttachment, setRequiresAttachment] = useState(false);
   const [statutoryKind, setStatutoryKind] = useState<StatutoryKindValue>("");
+  const [customDraft, setCustomDraft] = useState<CustomLeaveDraft>(EMPTY_CUSTOM_LEAVE_DRAFT);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -153,6 +170,7 @@ export default function LeaveTypesPage() {
   const [editPay, setEditPay] = useState<PayChoice>(FULL_PAY);
   const [editRequiresAttachment, setEditRequiresAttachment] = useState(false);
   const [editStatutoryKind, setEditStatutoryKind] = useState<StatutoryKindValue>("");
+  const [editCustomDraft, setEditCustomDraft] = useState<CustomLeaveDraft>(EMPTY_CUSTOM_LEAVE_DRAFT);
 
   // approval flows: kind -> selected approver emp ids (ordered by employee list) + 簽核模式
   const [flowDraft, setFlowDraft] = useState<Record<string, string[]>>({});
@@ -176,15 +194,18 @@ export default function LeaveTypesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [ltRes, flowRes, empRes, brandRes, me] = await Promise.all([
+      const [ltRes, flowRes, empRes, brandRes, me, deptRes] = await Promise.all([
         getLeaveTypes(true),
         getApprovalFlows(),
         getEmployees(),
         getBranding(),
         getMeCached().catch(() => null),
+        getDepartments().catch(() => ({ departments: [] as Department[] })),
       ]);
       setViewer(me ? { id: me.id, role: me.role } : null);
       setTypes(ltRes.leaveTypes);
+      setCustomLeaveAvailable(ltRes.customLeaveAvailable !== false);
+      setDepartments(deptRes.departments ?? []);
       setFlows(flowRes.flows);
       setEmployees(empRes.employees);
       const draft: Record<string, string[]> = {};
@@ -218,6 +239,11 @@ export default function LeaveTypesPage() {
       setFormError("請輸入名稱");
       return;
     }
+    const draftProblem = customLeaveAvailable ? customLeaveDraftProblem(customDraft, statutoryKind !== "") : null;
+    if (draftProblem) {
+      setFormError(draftProblem);
+      return;
+    }
     setSubmitting(true);
     try {
       await createLeaveType({
@@ -225,11 +251,13 @@ export default function LeaveTypesPage() {
         ...payFieldsOf(pay),
         requiresAttachment,
         statutoryKind: toStatutoryKind(statutoryKind),
+        ...(customLeaveAvailable ? customLeaveBodyOf(customDraft, statutoryKind !== "") : {}),
       });
       setName("");
       setPay(FULL_PAY);
       setRequiresAttachment(false);
       setStatutoryKind("");
+      setCustomDraft(EMPTY_CUSTOM_LEAVE_DRAFT);
       await load();
     } catch (err) {
       setFormError(saveErrorText(err, "新增失敗"));
@@ -240,6 +268,11 @@ export default function LeaveTypesPage() {
 
   async function saveEdit(lt: LeaveType) {
     if (!editName.trim()) return;
+    const draftProblem = customLeaveAvailable ? customLeaveDraftProblem(editCustomDraft, editStatutoryKind !== "") : null;
+    if (draftProblem) {
+      setError(draftProblem);
+      return;
+    }
     try {
       await updateLeaveType(lt.id, {
         name: editName.trim(),
@@ -247,6 +280,7 @@ export default function LeaveTypesPage() {
         ...payFieldsOf(editPay, lt),
         requiresAttachment: editRequiresAttachment,
         statutoryKind: toStatutoryKind(editStatutoryKind),
+        ...(customLeaveAvailable ? customLeaveBodyOf(editCustomDraft, editStatutoryKind !== "") : {}),
       });
       setEditingId(null);
       await load();
@@ -258,7 +292,7 @@ export default function LeaveTypesPage() {
   /** 法定假別只能停用（可恢復、不會自動建回）；公司自訂的才真的刪除。 */
   async function onDelete(lt: LeaveType) {
     const statutory = kindOfType(lt) !== null;
-    if (!confirm(statutory ? `停用「${lt.name}」？員工不能再請這個假，舊假單不受影響，之後可以恢復。` : "確定刪除此假別？")) return;
+    if (!confirm(statutory ? `停用「${lt.name}」？員工不能再請這個假，舊假單不受影響，之後可以恢復。` : `刪除「${lt.name}」？已被假單用過的假別不會硬刪，會改為停用（歷史保留，之後可以恢復）。`)) return;
     try {
       await deleteLeaveType(lt.id);
       await load();
@@ -346,7 +380,7 @@ export default function LeaveTypesPage() {
       <StatutoryPresetsCard onChanged={load} />
 
       {/* Leave types */}
-      <CollapsibleCard title="新增假別">
+      <CollapsibleCard title="新增假別（公司自己的假別也從這裡建）">
         <form onSubmit={onCreate} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
@@ -382,6 +416,17 @@ export default function LeaveTypesPage() {
               </label>
             </div>
           </div>
+          <CustomLeaveFields
+            value={customDraft}
+            onChange={setCustomDraft}
+            departments={departments}
+            employees={employees}
+            statutory={statutoryKind !== ""}
+            available={customLeaveAvailable}
+          />
+          <p className="text-xs text-gray-400">
+            公司假別（不指定法定假別）會出現在員工請假選項與行事曆標記；薪資依上面的給薪比例自動連動（全薪不扣、半薪扣一半、無薪全扣、自訂比例照比例扣），薪資明細會列出天數與金額。
+          </p>
           {formError && <ErrorText>{formError}</ErrorText>}
           <PrimaryButton type="submit" disabled={submitting}>
             {submitting ? "新增中…" : "新增假別"}
@@ -401,8 +446,8 @@ export default function LeaveTypesPage() {
             {types.map((lt) => (
               <li key={lt.id} className="flex items-center justify-between gap-3 py-3">
                 {editingId === lt.id ? (
-                  <>
-                    <div className="flex flex-1 flex-wrap items-center gap-3">
+                  <div className="flex-1 space-y-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <input
                         className={inputCls}
                         value={editName}
@@ -431,15 +476,37 @@ export default function LeaveTypesPage() {
                         </select>
                       </label>
                     </div>
+                    <CustomLeaveFields
+                      value={editCustomDraft}
+                      onChange={setEditCustomDraft}
+                      departments={departments}
+                      employees={employees}
+                      statutory={editStatutoryKind !== ""}
+                      available={customLeaveAvailable}
+                    />
                     <div className="flex shrink-0 gap-2">
                       <Button variant="secondary" size="sm" onClick={() => setEditingId(null)}>取消</Button>
                       <Button size="sm" onClick={() => saveEdit(lt)}>儲存</Button>
                     </div>
-                  </>
+                  </div>
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        aria-hidden
+                        className="h-3 w-3 shrink-0 rounded-full"
+                        style={{ backgroundColor: leaveTypeColor(lt) }}
+                        title="行事曆標記顏色"
+                      />
                       <span className="font-medium text-gray-800">{lt.name}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${lt.isCustom ? "bg-orange-100 text-orange-800" : "bg-violet-100 text-violet-700"}`}>
+                        {leaveOriginLabel(lt)}
+                      </span>
+                      {lt.isCustom && (
+                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                          {quotaLabel(lt)}・{appliesToLabel(lt)}
+                        </span>
+                      )}
                       <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">{lt.code}</span>
                       <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">{payLabel(lt)}</span>
                       {lt.requiresAttachment && (
@@ -469,6 +536,7 @@ export default function LeaveTypesPage() {
                           setEditPay(payChoiceOf(lt));
                           setEditRequiresAttachment(lt.requiresAttachment ?? false);
                           setEditStatutoryKind(lt.statutoryKind ?? "");
+                          setEditCustomDraft(customLeaveDraftOf(lt));
                         }}
                         className="text-sm text-gray-600 hover:underline"
                       >

@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Card, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import type { Department, Employee } from "@/lib/admin-api";
 import type { ProjectDetail, UpdateProjectExtBody } from "@/lib/projects-ext-api";
@@ -38,40 +40,37 @@ export function ProjectSettingsCard({ project, depts, emps, parentChoices, canEd
           <details className="sm:col-span-2" open={!!project.parentProjectId || undefined}>
             <summary className="cursor-pointer text-sm text-gray-600">進階（母案）</summary>
             <label className={`${labelCls} mt-2`} htmlFor="project-parent">母案</label>
-            <select
+            <SearchableSelect
               id="project-parent"
-              className={inputCls}
+              options={parentChoices.map((choice) => ({ id: choice.id, label: choice.label, searchText: choice.label }))}
               value={project.parentProjectId ?? ""}
               disabled={!canEdit}
               title={lockedTitle}
-              onChange={(e) => {
-                const patch = parentProjectPatch(project, e.target.value);
-                if (Object.keys(patch).length > 0) saveProjectField(patch);
+              onChange={(id) => {
+                const patch = parentProjectPatch(project, id);
+                if (Object.keys(patch).length > 0) void saveProjectField(patch);
               }}
-            >
-              <option value="">未指定（可事後補上）</option>
-              {parentChoices.map((choice) => (
-                <option key={choice.id} value={choice.id}>{choice.label}</option>
-              ))}
-            </select>
+              placeholder="輸入母案編號／名稱搜尋"
+              emptyLabel="未指定（可事後補上）"
+              ariaLabel="母案"
+              footerLink={{ href: "/admin/projects", label: "＋ 新增專案（到專案頁建立，另開分頁）" }}
+            />
             <p className="mt-1 text-xs text-gray-400">母案是選填，可隨時補上或清空；只能選主案，不能選自己。</p>
           </details>
         )}
         <div>
           <label className={labelCls} htmlFor="project-dept">所屬部門</label>
-          <select
+          <SearchableSelect
             id="project-dept"
-            className={inputCls}
+            options={departmentOptionsOf(depts)}
             value={project.deptId ?? ""}
             disabled={!canEdit}
             title={lockedTitle}
-            onChange={(e) => saveProjectField({ deptId: e.target.value || null })}
-          >
-            <option value="">不指定</option>
-            {depts.map((d) => (
-              <option key={d.id} value={d.id}>{d.name}</option>
-            ))}
-          </select>
+            onChange={(id) => void saveProjectField({ deptId: id || null })}
+            placeholder="輸入部門名稱搜尋"
+            emptyLabel="不指定"
+            ariaLabel="所屬部門"
+          />
         </div>
         <div>
           <label className={labelCls} htmlFor="project-lead">專案負責人</label>

@@ -144,7 +144,13 @@ describe("考核", () => {
     routes["/kpi-reviews"] = () => ({ reviews: [] });
     const { default: Page } = await import("@/app/admin/kpi/page");
     const m = await mount(<Page />);
-    await change(m.all((n) => n.nodeName === "SELECT" && n.hasAttribute("multiple") || (n.nodeName === "SELECT" && !!(propsOf(n).multiple as unknown)))[0]!, { selectedOptions: [{ value: "a" }, { value: "b" }] });
+    // 受評者是可搜尋多選：聚焦打開清單，逐一點選員工乙、員工丙。
+    const multi = () => m.all((n) => n.getAttribute("aria-label") === "受評者（可多選）")[0]!;
+    await act(async () => void propsOf(multi()).onFocus({}));
+    for (const name of ["員工乙", "員工丙"]) {
+      const opt = m.all((n) => n.attrs.role === "option" && n.textContent.includes(name))[0]!;
+      await act(async () => void propsOf(opt).onClick({}));
+    }
     expect(m.text()).toContain("員工乙：由 主管甲 評分");
     expect(m.text()).toContain("員工丙：找不到部門主管");
     await click(m, "指派 2 人");

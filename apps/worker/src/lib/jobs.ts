@@ -61,6 +61,11 @@ export const SCHEDULED_JOBS: ScheduledJob[] = [
   { id: "monthly-snapshot", queue: ATTENDANCE_QUEUE, pattern: "0 6 1 * *", data: {},
     endpoint: "/internal/backups/monthly-snapshot", timeoutMs: DEFAULT_TIMEOUT_MS,
     opts: { attempts: 2, backoff: { type: "fixed", delay: 5 * 60_000 } }, body: () => ({}) },
+  // 每月 1 日 06:30 專案明細備份（接在 06:00 全表快照之後）：全專案明細 Excel 總表＋
+  // JSON 快照＋備份紀錄（sql/0207）。API 端冪等（同月已有 auto 完成紀錄就略過），可重試。
+  // 部署提醒：worker 在 Railway、不是 GitHub 自動部署，改完要手動 `railway up -s worker -c`。
+  { id: "monthly-project-backup", queue: ATTENDANCE_QUEUE, pattern: "30 6 1 * *", data: {},
+    endpoint: "/internal/project-backups/monthly", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: () => ({}) },
   // 特休週年制年度給假：01:30，排在每日結算之前；service 冪等。基準日這支叫 asOf。
   { id: "annual-leave-grant", queue: ATTENDANCE_QUEUE, pattern: "30 1 * * *", data: {},
     endpoint: "/internal/leave/annual-grant", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: (d) => str(d, "asOf") },

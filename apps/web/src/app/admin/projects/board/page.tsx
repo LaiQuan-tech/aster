@@ -7,6 +7,7 @@
  * 點卡片進專案明細（含分潤）。資料與權限全由後端決定（routes/project-board.ts），
  * 前端只照 canManageColumns／card.canMove 顯示操作。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useState, type DragEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -299,20 +300,20 @@ export default function AdminProjectBoardPage() {
           <p className="text-sm text-red-800">
             刪除欄位「{deleting.column.name}」？欄內卡片先移到：
           </p>
-          <select
-            className="rounded-lg border border-gray-200 px-2 py-2 text-sm"
-            value={deleting.moveTo}
-            onChange={(e) => setDeleting({ ...deleting, moveTo: e.target.value })}
-          >
-            <option value={UNCATEGORIZED_KEY}>未分類（依案情退回對應欄）</option>
-            {board.columns
-              .filter((c) => c.id !== deleting.column.id)
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-          </select>
+          <div className="min-w-56">
+            <SearchableSelect
+              options={[
+                { id: UNCATEGORIZED_KEY, label: "未分類（依案情退回對應欄）" },
+                ...board.columns.filter((c) => c.id !== deleting.column.id).map((c) => ({ id: c.id, label: c.name, searchText: c.name })),
+              ]}
+              value={deleting.moveTo}
+              onChange={(id) => setDeleting({ ...deleting, moveTo: id })}
+              placeholder="輸入欄位名稱搜尋"
+              ariaLabel="卡片移到"
+              clearable={false}
+              inputClassName="rounded-lg border border-gray-200 px-2 py-2 text-sm"
+            />
+          </div>
           <Button size="sm" variant="danger" onClick={() => void confirmDelete()} loading={busy}>
             確認刪除
           </Button>

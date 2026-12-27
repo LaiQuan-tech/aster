@@ -658,8 +658,8 @@ export default function ApprovalsPage() {
                           {row.leave_type_name && <Pill tone="blue">{row.leave_type_name}</Pill>}
                           {row.kind === "ot" && row.payout && <Pill tone="gray">{PAYOUT_LABEL[row.payout]}</Pill>}
                           {row.beyond_cap && (
-                            <Pill tone="red">
-                              超過月上限
+                            <Pill tone="amber">
+                              待確認：超過月上限
                               {row.beyond_cap_detail?.capMinutes
                                 ? `（${Math.round((row.beyond_cap_detail.capMinutes / 60) * 10) / 10} 小時）`
                                 : ""}

@@ -49,10 +49,10 @@ describe("藥丸", () => {
     expect(anomalyPills({ error: 0, warn: 0 })).toEqual([]);
     const p = anomalyPills({ error: 2, warn: 3 });
     expect(p.map((x) => [x.label, x.focus])).toEqual([
-      ["需處理 2", "anomalies-error"],
+      ["待確認 2", "anomalies-error"],
       ["提醒 3", "anomalies-warn"],
     ]);
-    expect(p[0].ariaLabel).toContain("需處理");
+    expect(p[0].ariaLabel).toContain("待確認");
   });
   it("statusPillFocus：還沒核准的狀態可點到操作區；已核准／鎖定不可點", () => {
     for (const s of ["draft", "submitted", "manager_reviewed", "returned"] as const) expect(statusPillFocus(s)).toBe("approve");
@@ -69,7 +69,7 @@ describe("核准區說明", () => {
   });
   it("草稿有需處理異常 → 「需先處理 N 項異常才能核准」並可點到異常清單", () => {
     const h = approveHint("draft", 2);
-    expect(h?.text).toContain("需先處理 2 項異常才能核准");
+    expect(h?.text).toContain("有 2 項待確認，確認後才能核准");
     expect(h?.focus).toBe("anomalies-error");
   });
   it("草稿無異常 → 說明要先送出、不可點", () => {
@@ -79,7 +79,7 @@ describe("核准區說明", () => {
   it("已送出 → 待主管審核；經理已審有異常 → 提醒先確認並可點", () => {
     expect(approveHint("submitted", 0)).toEqual({ text: "月表已送出、待主管審核；審核後才能核准", focus: null });
     expect(approveHint("submitted", 1)?.focus).toBe("anomalies-error");
-    expect(approveHint("manager_reviewed", 4)).toEqual({ text: "仍有 4 項需處理異常，核准前請先確認", focus: "anomalies-error" });
+    expect(approveHint("manager_reviewed", 4)).toEqual({ text: "仍有 4 項待確認，核准前請先確認", focus: "anomalies-error" });
   });
 });
 

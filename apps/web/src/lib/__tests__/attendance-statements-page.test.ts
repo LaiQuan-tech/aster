@@ -9,6 +9,7 @@ import {
   sheetActions,
   hasAnomaly,
   statusStats,
+  todoSummary,
 } from "../attendance-statements-page";
 
 function emp(id: string, empNo: string, name: string, extra: Partial<Employee> = {}): Employee {
@@ -146,5 +147,40 @@ describe("狀態磚與動作", () => {
     expect(sheetActions("draft")).toEqual({ submit: true, review: false, approve: false, return: false, reopen: false, recompute: true });
     expect(sheetActions("returned")).toEqual({ submit: true, review: false, approve: false, return: false, reopen: false, recompute: true });
     expect(sheetActions("locked")).toEqual({ submit: false, review: false, approve: false, return: false, reopen: false, recompute: false });
+  });
+});
+
+describe("需要處理什麼（todoSummary／只看需處理）", () => {
+  const employees = [emp("e1", "A001", "甲"), emp("e2", "A002", "乙"), emp("e3", "A003", "丙"), emp("e4", "A004", "丁"), emp("e5", "A005", "戊"), emp("e6", "A006", "己")];
+  const sheets = [
+    sheet("e1", { status: "manager_reviewed" }), // 無異常可一鍵
+    sheet("e2", { status: "manager_reviewed", anomalyCount: { error: 1, warn: 0, info: 0 } }),
+    sheet("e3", { status: "submitted" }),
+    sheet("e4", { status: "draft" }),
+    sheet("e5", { status: "approved", anomalyCount: { error: 2, warn: 0, info: 0 } }),
+    // e6 無月表
+  ];
+  const rows = buildRoster(employees, sheets);
+
+  it("數字卡：待核准／可一鍵／異常／未送出／已完成，下一步先一鍵核准", () => {
+    const t = todoSummary(rows, "");
+    expect(t).toMatchObject({
+      people: 6, noSheet: 1, notSubmitted: 1, waitingManager: 1, waitingApprove: 2,
+      anomalyPeople: 1, done: 1, todo: 5, nextStep: "batch",
+    });
+    expect(t.cleanReadyIds).toEqual(["s-e1"]);
+  });
+
+  it("只看需處理：已核准的不出現，異常在最前面", () => {
+    const out = filterRoster(rows, { status: "", dept: "", anomaly: false, query: "", todoOnly: true });
+    expect(out.map((r) => r.employeeId)).toEqual(["e2", "e1", "e3", "e4", "e6"]);
+  });
+
+  it("下一步：全無月表→產生；全核准→去月結發薪；只剩待主管審→審核中心", () => {
+    expect(todoSummary(buildRoster(employees, []), "").nextStep).toBe("generate");
+    const done = buildRoster(employees.slice(0, 2), [sheet("e1", { status: "locked" }), sheet("e2", { status: "approved" })]);
+    expect(todoSummary(done, "").nextStep).toBe("payroll");
+    const mgr = buildRoster(employees.slice(0, 1), [sheet("e1", { status: "submitted" })]);
+    expect(todoSummary(mgr, "").nextStep).toBe("manager");
   });
 });

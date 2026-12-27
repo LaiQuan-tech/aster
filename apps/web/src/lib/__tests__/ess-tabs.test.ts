@@ -201,7 +201,7 @@ describe("bottomTabs（底部分頁列）", () => {
 describe("moreGroups（更多頁分組）", () => {
   it("不限縮：四組齊全，且不含任何底列 key", () => {
     const groups = moreGroups(null);
-    expect(groups.map((g) => g.title)).toEqual(["差勤", "薪資與費用", "公司", "個人"]);
+    expect(groups.map((g) => g.title)).toEqual(["常用", "差勤", "公司", "個人"]);
     const keys = groups.flatMap((g) => g.items.map((i) => i.key));
     for (const bottom of BOTTOM_TAB_KEYS) expect(keys).not.toContain(bottom);
     expect(keys).toContain("announcements");
@@ -210,21 +210,21 @@ describe("moreGroups（更多頁分組）", () => {
 
   it("分組內順序照 MORE_GROUPS 定義，項目是完整的 EssTab（含 href／label）", () => {
     const groups = moreGroups(null);
-    expect(groups[0]?.items.map((i) => i.key)).toEqual(["punches", "sheet", "balances", "worklog"]);
-    expect(groups[0]?.items[0]).toMatchObject({ key: "punches", label: "打卡紀錄", href: "/ess/punches" });
+    expect(groups[0]?.items.map((i) => i.key)).toEqual(["balances", "payslips", "expenses", "announcements"]);
+    expect(groups[1]?.items[0]).toMatchObject({ key: "punches", label: "打卡紀錄", href: "/ess/punches" });
     expect(MORE_GROUPS.flatMap((g) => g.keys)).not.toContain("home");
   });
 
-  it("essTabs 限縮：空組整組消失、公告永遠在公司組", () => {
-    // intern 預設：punches／worklog（2026-12-07）／mydata 可見；薪資組整組沒有
+  it("essTabs 限縮：空組整組消失、公告永遠在常用組", () => {
+    // intern 預設：punches／worklog（2026-12-07）／mydata 可見；常用只剩永遠可見的公告
     const groups = moreGroups(INTERN_DEFAULT_ESS_TABS);
-    expect(groups.map((g) => g.title)).toEqual(["差勤", "公司", "個人"]);
+    expect(groups.map((g) => g.title)).toEqual(["常用", "差勤", "個人"]);
+    expect(groups.find((g) => g.title === "常用")?.items.map((i) => i.key)).toEqual(["announcements"]);
     expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "worklog"]);
-    expect(groups.find((g) => g.title === "公司")?.items.map((i) => i.key)).toEqual(["announcements"]);
     expect(groups.find((g) => g.title === "個人")?.items.map((i) => i.key)).toEqual(["mydata"]);
-    // 什麼都不開：只剩公告
+    // 什麼都不開：只剩公告（在常用組）
     expect(moreGroups([])).toEqual([
-      { title: "公司", items: [{ key: "announcements", label: "公告", short: "公告", href: "/ess/announcements" }] },
+      { title: "常用", items: [{ key: "announcements", label: "公告", short: "公告", href: "/ess/announcements" }] },
     ]);
   });
 });
@@ -301,13 +301,13 @@ describe("公務車分頁與模組開關（2026-11-05）", () => {
     const company = (groups: ReturnType<typeof moreGroups>) => groups.find((g) => g.title === "公司")?.items.map((i) => i.key);
     expect(company(moreGroups(null, {}))).not.toContain("vehicles");
     expect(company(moreGroups(null, null))).not.toContain("vehicles");
-    expect(company(moreGroups(null, ON))).toEqual(["announcements", "company", "jobs", "projects", "vehicles"]);
+    expect(company(moreGroups(null, ON))).toEqual(["company", "jobs", "projects", "vehicles"]);
     expect(company(moreGroups(null))).toContain("vehicles");
   });
 
   it("essTabs 限縮仍生效：模組開了但身分類別沒勾 vehicles → 不列", () => {
     const company = moreGroups(["home", "company"], ON).find((g) => g.title === "公司")?.items.map((i) => i.key);
-    expect(company).toEqual(["announcements", "company"]);
+    expect(company).toEqual(["company"]);
     expect(moreGroups(INTERN_DEFAULT_ESS_TABS, ON).flatMap((g) => g.items.map((i) => i.key))).not.toContain("vehicles");
   });
 
@@ -337,7 +337,7 @@ describe("工作日誌分頁與模組開關（2026-12-07）", () => {
 
   it("放在「差勤」群組；模組明確關閉才不列", () => {
     const attendance = (groups: ReturnType<typeof moreGroups>) => groups.find((g) => g.title === "差勤")?.items.map((i) => i.key);
-    expect(attendance(moreGroups(null, {}))).toEqual(["punches", "sheet", "balances", "worklog"]);
+    expect(attendance(moreGroups(null, {}))).toEqual(["punches", "sheet", "worklog"]);
     expect(attendance(moreGroups(null, OFF))).not.toContain("worklog");
   });
 

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
-import { STATUTORY_LEAVES, deductRateText, statutoryLeaveKindOf, type StatutoryLeaveKind } from "@hr/rules"
+import { STATUTORY_LEAVES, deductRateText, leaveTypeAppliesToEmployee, statutoryLeaveKindOf, type StatutoryLeaveKind } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
@@ -16,6 +16,17 @@ import {
   type ExistingLeaveTypeLike,
 } from "../services/statutory-leave-presets.js"
 import { ensureStatutoryLeaveTypes, forgetStatutorySync, tenantToday } from "../services/statutory-leave-sync.js"
+import { resolveSelf } from "../middleware/scope.js"
+import {
+  CUSTOM_LEAVE_COLS,
+  CUSTOM_LEAVE_MIGRATION_REQUIRED,
+  customLeaveFieldsOf,
+  customLeaveInputIsDefault,
+  customLeavePatchOf,
+  customLeaveSettingProblem,
+  leaveTypesHaveCustomLeave,
+  type CustomLeaveInput,
+} from "../services/custom-leave.js"
 
 export const leaveTypesRouter = Router()
 
@@ -27,7 +38,19 @@ const deductRateSchema = z.number().min(0).max(1).nullable()
 const STATUTORY_KINDS = STATUTORY_LEAVES.map((d) => d.kind) as [StatutoryLeaveKind, ...StatutoryLeaveKind[]]
 const statutoryKindSchema = z.enum(STATUTORY_KINDS).nullable()
 
+// 公司自訂假別（sql/0204）：額度／適用對象／行事曆顏色／說明。法定假別不套額度與適用對象（寫入時擋）。
+const customLeaveShape = {
+  quotaPeriod: z.enum(["month", "year"]).nullable().optional(),
+  quotaDays: z.number().positive().max(366).nullable().optional(),
+  appliesTo: z.enum(["all", "departments", "employees"]).optional(),
+  departmentIds: z.array(z.string().uuid()).max(200).optional(),
+  employeeIds: z.array(z.string().uuid()).max(1000).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+}
+
 const createSchema = z.object({
+  ...customLeaveShape,
   /** Kept optional for older API clients; new admin UI lets the server create it. */
   code: z.string().trim().min(1).optional(),
   name: z.string().trim().min(1, "name is required"),
@@ -43,6 +66,7 @@ const createSchema = z.object({
 // PATCH allows any subset; at least one field must be present.
 const updateSchema = z
   .object({
+    ...customLeaveShape,
     code: z.string().trim().min(1).optional(),
     name: z.string().trim().min(1).optional(),
     paid: z.boolean().optional(),
@@ -63,6 +87,8 @@ const listQuerySchema = z.object({
     .optional(),
   /** 後台假別管理頁才帶：連停用的一起回（多帶 disabledAt）。 */
   includeDisabled: z.enum(["true"]).optional(),
+  /** ESS 請假選項才帶：只回自己適用的假別（公司自訂假別依適用對象過濾；法定假別全回）。 */
+  applicable: z.enum(["true"]).optional(),
 })
 
 const SELECT_COLS = "id, tenant_id, code, name, paid, special, deduct_rate, requires_attachment, created_at"
@@ -90,10 +116,14 @@ leaveTypesRouter.get(
     }
     try {
       await ensureStatutoryLeaveTypes(tenantId)
-      const [hasKind, hasDisabled] = await Promise.all([leaveTypesHaveStatutoryKind(), leaveTypesHaveDisabledAt()])
+      const [hasKind, hasDisabled, hasCustom] = await Promise.all([
+        leaveTypesHaveStatutoryKind(),
+        leaveTypesHaveDisabledAt(),
+        leaveTypesHaveCustomLeave(),
+      ])
       let query = supabaseAdmin
         .from("leave_types")
-        .select(`${await leaveTypeColsWithKind(SELECT_COLS)}${hasDisabled ? ", disabled_at" : ""}`)
+        .select(`${await leaveTypeColsWithKind(SELECT_COLS)}${hasDisabled ? ", disabled_at" : ""}${hasCustom ? `, ${CUSTOM_LEAVE_COLS}` : ""}`)
         .eq("tenant_id", tenantId)
       if (parsed.data.special !== undefined) query = query.eq("special", parsed.data.special)
 
@@ -106,19 +136,34 @@ leaveTypesRouter.get(
       // requires_attachment (DB) → requiresAttachment (API)，其餘欄位維持原樣。
       // statutory_kind (DB) → statutoryKind (API)；欄位未套時病假、生理假用代碼／名稱判斷。
       const rows = (data ?? []) as unknown as Array<Record<string, unknown>>
-      const leaveTypes = rows
+      // ESS 只看自己適用的（applicable=true）：自訂假別依適用對象、法定假別全回。
+      // 查不到自己的員工列（平台管理員等）→ 只回全公司適用的，不猜身分。
+      let applicableRows = rows
+      if (parsed.data.applicable) {
+        const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId).catch(() => null) : null
+        applicableRows = rows.filter((row) =>
+          leaveTypeAppliesToEmployee(row, { id: self?.id ?? "", deptId: self?.deptId ?? null }),
+        )
+      }
+      const leaveTypes = applicableRows
         .filter((row) => parsed.data.includeDisabled || !row.disabled_at)
         .map((row) => {
-          const { requires_attachment, statutory_kind, disabled_at, ...rest } = row
+          const {
+            requires_attachment, statutory_kind, disabled_at,
+            quota_period: _qp, quota_days: _qd, applies_to: _at, department_ids: _di, employee_ids: _ei, color: _c, note: _n,
+            ...rest
+          } = row
           const statutoryKind = hasKind ? (statutory_kind ?? null) : statutoryKindOf(rest as { code?: string; name?: string })
           return {
             ...rest,
             requiresAttachment: requires_attachment === true,
             statutoryKind,
+            // 公司自訂假別欄位（0204 未套 → 預設值；customLeaveAvailable 告訴前端待套用）。
+            ...customLeaveFieldsOf(row),
             ...(parsed.data.includeDisabled ? { disabledAt: disabled_at ?? null } : {}),
           }
         })
-      res.status(200).json({ leaveTypes })
+      res.status(200).json({ leaveTypes, customLeaveAvailable: hasCustom })
     } catch (err) {
       next(err)
     }
@@ -150,6 +195,24 @@ leaveTypesRouter.post(
       }
       // 欄位未套（migration 0102）時不寫，避免整筆新增失敗。
       if (parsed.data.statutoryKind !== undefined && (await leaveTypesHaveStatutoryKind())) row.statutory_kind = parsed.data.statutoryKind
+      // 公司自訂假別（sql/0204）：設定先驗完整性；欄位未套又要設定 → 409 整筆不寫
+      // （全是預設值就照舊建立，0204 套用後再編輯補設定）。
+      const customInput: CustomLeaveInput = parsed.data
+      const customProblem = customLeaveSettingProblem({
+        ...customLeaveFieldsOf({ ...row, statutory_kind: parsed.data.statutoryKind ?? null, ...customLeavePatchOf(customInput) }),
+        name: parsed.data.name,
+      })
+      if (customProblem) {
+        res.status(400).json(customProblem)
+        return
+      }
+      if (!customLeaveInputIsDefault(customInput)) {
+        if (!(await leaveTypesHaveCustomLeave())) {
+          res.status(409).json(CUSTOM_LEAVE_MIGRATION_REQUIRED)
+          return
+        }
+        Object.assign(row, customLeavePatchOf(customInput))
+      }
       const problem = await statutoryRateProblem(tenantId, row)
       if (problem) {
         res.status(400).json(problem)
@@ -246,7 +309,14 @@ leaveTypesRouter.patch(
     if (parsed.data.deductRate !== undefined) patch.deduct_rate = parsed.data.deductRate
     if (parsed.data.requiresAttachment !== undefined) patch.requires_attachment = parsed.data.requiresAttachment
 
+    const customInput: CustomLeaveInput = parsed.data
+    const customPatch = customLeavePatchOf(customInput)
     try {
+      if (Object.keys(customPatch).length > 0 && !(await leaveTypesHaveCustomLeave())) {
+        res.status(409).json(CUSTOM_LEAVE_MIGRATION_REQUIRED)
+        return
+      }
+      Object.assign(patch, customPatch)
       if (parsed.data.statutoryKind !== undefined && (await leaveTypesHaveStatutoryKind())) patch.statutory_kind = parsed.data.statutoryKind
       if (parsed.data.disabled !== undefined) {
         if (!(await leaveTypesHaveDisabledAt())) {
@@ -266,19 +336,36 @@ leaveTypesRouter.patch(
     }
 
     try {
+      // 先讀現值：法定給薪比對與自訂假別設定完整性都要看「改完的樣子」。
+      const hasCustom = await leaveTypesHaveCustomLeave()
+      const { data: cur, error: curErr } = await supabaseAdmin
+        .from("leave_types")
+        .select(`${await leaveTypeColsWithKind("code, name, paid, deduct_rate")}${hasCustom ? `, ${CUSTOM_LEAVE_COLS}` : ""}`)
+        .eq("tenant_id", tenantId)
+        .eq("id", id)
+        .maybeSingle()
+      if (curErr) throw new Error(`PATCH /leave-types/${id} (load): ${curErr.message}`)
+      const current = cur as unknown as ({ code: string; name: string; paid: boolean | null; deduct_rate: string | number | null } & Record<string, unknown>) | null
+      if (!current) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      // 自訂假別設定完整性（額度同進同出、適用名單不可空、法定假別不可設額度／適用對象）。
+      // 改名／改代碼／指定法定種類讓它變法定、但身上還掛著額度設定時也會在這裡擋下，
+      // 請 HR 先清空額度與適用對象再指定。
+      if (hasCustom) {
+        const merged = { ...current, ...patch }
+        const customProblem = customLeaveSettingProblem({ ...customLeaveFieldsOf(merged), name: merged.name as string })
+        if (customProblem) {
+          res.status(400).json(customProblem)
+          return
+        }
+      }
       // 改到給薪或「它是哪一種假」時，用改完的樣子比對法規。
       if (["paid", "deduct_rate", "code", "name", "statutory_kind"].some((k) => k in patch)) {
-        const { data: cur, error: curErr } = await supabaseAdmin
-          .from("leave_types")
-          .select(await leaveTypeColsWithKind("code, name, paid, deduct_rate"))
-          .eq("tenant_id", tenantId)
-          .eq("id", id)
-          .maybeSingle()
-        if (curErr) throw new Error(`PATCH /leave-types/${id} (load): ${curErr.message}`)
-        const current = cur as unknown as { code: string; name: string; paid: boolean | null; deduct_rate: string | number | null } | null
-        const problem = current ? await statutoryRateProblem(tenantId, { ...current, ...patch }) : null
+        const problem = await statutoryRateProblem(tenantId, { ...current, ...patch })
         // 只改名稱、代碼而給薪原封不動的舊資料不擋（薪資本來就會改用法定）。
-        const rateTouched = current != null && effectiveRate({ ...current, ...patch }) !== effectiveRate(current)
+        const rateTouched = effectiveRate({ ...current, ...patch }) !== effectiveRate(current)
         if (problem && rateTouched) {
           res.status(400).json(problem)
           return
@@ -319,7 +406,8 @@ leaveTypesRouter.patch(
 
 const DISABLE_UNAVAILABLE = { error: "disable_unavailable", message: "資料庫尚未更新，暫時不能停用假別" }
 
-// DELETE /leave-types/:id — 公司自訂假別直接刪除；法定假別改為停用（保留列，系統不會再自動建回來，可用 PATCH disabled=false 恢復）。
+// DELETE /leave-types/:id — 沒被用過的公司自訂假別直接刪除；法定假別、或已被假單／餘額用過的
+// 一律改為停用（保留列與歷史紀錄，可用 PATCH disabled=false 恢復），不可硬刪。
 leaveTypesRouter.delete(
   "/leave-types/:id",
   requireAuth,
@@ -336,7 +424,23 @@ leaveTypesRouter.delete(
         .eq("id", id)
         .maybeSingle()
       if (curErr) throw new Error(`DELETE /leave-types/${id} (load): ${curErr.message}`)
-      if (cur && statutoryLeaveKindOf(cur as unknown as { code: string; name: string })) {
+      if (!cur) {
+        res.status(404).json({ error: "not_found" })
+        return
+      }
+      const statutory = statutoryLeaveKindOf(cur as unknown as { code: string; name: string }) !== null
+      // 已被用過（假單含軟刪除、餘額桶）→ 硬刪會弄丟歷史或撞外鍵，改停用。
+      let inUse = false
+      if (!statutory) {
+        const [reqUse, balUse] = await Promise.all([
+          supabaseAdmin.from("leave_requests").select("id").eq("tenant_id", tenantId).eq("leave_type_id", id).limit(1),
+          supabaseAdmin.from("leave_balances").select("id").eq("tenant_id", tenantId).eq("leave_type_id", id).limit(1),
+        ])
+        if (reqUse.error) throw new Error(`DELETE /leave-types/${id} (usage requests): ${reqUse.error.message}`)
+        if (balUse.error) throw new Error(`DELETE /leave-types/${id} (usage balances): ${balUse.error.message}`)
+        inUse = (reqUse.data?.length ?? 0) > 0 || (balUse.data?.length ?? 0) > 0
+      }
+      if (statutory || inUse) {
         if (!(await leaveTypesHaveDisabledAt())) {
           res.status(409).json(DISABLE_UNAVAILABLE)
           return
@@ -347,7 +451,8 @@ leaveTypesRouter.delete(
           .eq("tenant_id", tenantId)
           .eq("id", id)
         if (disErr) throw new Error(`DELETE /leave-types/${id} (disable): ${disErr.message}`)
-        res.status(200).json({ id, disabled: true })
+        forgetStatutorySync(tenantId)
+        res.status(200).json({ id, disabled: true, ...(inUse ? { inUse: true } : {}) })
         return
       }
       const { data, error } = await supabaseAdmin

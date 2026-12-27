@@ -387,6 +387,7 @@ function BillingDisbursementsPage() {
             busy={saving}
             error={saveError}
             onSubmit={handleCreate}
+            onVendorCreated={(vendor) => setVendors((cur) => (cur.some((v) => v.id === vendor.id) ? cur : [...cur, vendor]))}
             onCancel={() => {
               setFormOpen(false);
               setFormInitial(undefined);

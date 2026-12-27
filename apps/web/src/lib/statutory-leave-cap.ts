@@ -96,7 +96,7 @@ export function statutoryRemainingText(hours: number, hoursPerDay?: number): str
 /** 送單提示（超過法定額度時系統怎麼處理；實際時數送出時由 API 算給員工確認）。 */
 export function statutoryOverText(kind: StatutoryCapKind, dateKey: string): string {
   const label = statutoryCapLabel(kind, dateKey);
-  if (kind === "personal") return "超過法定事假 14 日上限，建議改請特休；仍要請事假需主管明確同意";
+  if (kind === "personal") return "要確認：事假已達法定 14 日上限，建議改請特休；仍要請事假需主管明確同意";
   if (kind === "parental") return `超過育嬰假額度（${label}），多名子女等情形由 HR 確認`;
-  return `超過${label}上限，超過的部分改以事假計（不給薪）`;
+  return `要確認：已達${label}上限，超過的部分改以事假計（不給薪）`;
 }

@@ -42,6 +42,6 @@ describe("檢查清單與逐人列表", () => {
     expect(list.items.map((i) => i.passed)).toEqual([true, true, true, true])
     expect(list.warnings).toEqual([expect.objectContaining({ code: "salary_missing", count: 1, employees: [{ employeeId: "e1", employeeName: "員工e1" }] })])
     const { employees } = await evaluatePeriodEmployees(TENANT_ID, "2026-12")
-    expect(employees[0]).toMatchObject({ salaryGap: { kind: "none", label: "還沒有薪資設定" }, blockers: [], ready: true })
+    expect(employees[0]).toMatchObject({ salaryGap: { kind: "none", label: "還沒有薪資設定" }, blockers: [], ready: true, reminders: ["salary_gap"] })
   })
 })

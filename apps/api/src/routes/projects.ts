@@ -2790,11 +2790,17 @@ projectsRouter.get(
       }
       // 驗收（2026-10-26）：看得到分潤但看不到毛利的人（經理／主辦／部門主管）濾掉獎金比例與獎金池
       // 的異動、以及別人的固定金額異動（未授權 HR 例外，金額異動保留）——這些都能反推毛利或別人的金額。自己的異動保留。
-      const HIDDEN_FOR_NON_PROFIT = new Set(["bonus_rate", "pool"])
+      const HIDDEN_FOR_NON_PROFIT = new Set(["bonus_rate", "pool", "bonus_cap_pct"])
       const visible = (data ?? []).filter((a) => {
         if (scope.canSeeProfit) return true
         if (HIDDEN_FOR_NON_PROFIT.has(a.field as string)) return false
-        if (a.field === "amount" && a.employee_id !== scope.self.id && !isHrRole(scope.self.role)) return false
+        // 金額類（固定金額／每期款分潤／本期獎金）：別人的對非 HR 隱藏（未授權 HR 例外，同既有 amount 慣例）。
+        if (
+          (a.field === "amount" || a.field === "billing_share" || a.field === "billing_bonus_amount") &&
+          a.employee_id !== scope.self.id &&
+          !isHrRole(scope.self.role)
+        )
+          return false
         return true
       })
       const adjustments = visible.map((a) => {

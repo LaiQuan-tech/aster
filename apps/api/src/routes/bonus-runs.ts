@@ -60,6 +60,11 @@ export const bonusRunsRouter = Router()
  * approve／return 不掛 requireHrAdmin（老闆不一定是 HR），身分在 service 裡比對。老闆在 ESS 簽核頁用
  * `GET /my/bonus-approvals` 看待核准批次（含明細），不必進後台。沖銷批次走同一套。
  *
+ * **撥入當月薪資（2026-12-27 業主政策）**：發放（pay）當下把每人每案金額寫成薪資
+ * 加減項進發放月薪資（services/bonus-payroll.ts），不是獨立給付／匯款單；薪資明細
+ * 逐列看得到專案來源，唯一鍵防重複撥入，沖銷批次寫負數扣回。migration 0208 未套用
+ * → 發放回 409 migration_required（不凍結、不假裝已發）。
+ *
  * **毛利欄位（2026-10-26 二修：老闆與一般 HR 分開）**：毛利／成本／獎金比例／累計獎金池屬於集團財務，只有老闆、
  * platform_admin、被授權的 hr_admin（features.seeGroupFinancials）看得到；其他 HR 照樣能試算、建立、送審、發放與
  * 匯出，但回應（含 xlsx）裡這些欄位是 null，並帶 `canSeeProfit: false` 讓前端隱藏欄位。發放所需的金額（入帳、

@@ -357,7 +357,7 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     (slot === 2 ? "三格各自四捨五入到元以下兩位，與薪資單加班費的尾差放在這一格，三格合計＝薪資單加班費。" : "")
 
   return {
-    firstIn: "起：當天第一張上班卡的時間。跨午夜的一對卡歸在上班那天；只有一張卡時照樣顯示（異常欄會標缺卡）。",
+    firstIn: "起：當天第一張上班卡的時間。跨午夜的一對卡歸在上班那天；只有一張卡時照樣顯示（待確認欄會標缺卡）。",
     lastOut: "迄：當天最後一張下班卡的時間（跨午夜時是隔天的時間）。",
     workedHours: `時數：上班卡到下班卡的在班時間，扣午休（未排班工作日預設 ${lunchText} 的重疊部分；有排班依班表午休；休息日／例假／國定假日未排班不扣午休）與打卡的休息段。${flexText}。${hourlyWorkedText}`,
     late: `遲到：應上班時間（班表上班時間；彈性上班為 ${flex ? flex.startUntil : "—"}）到第一張上班卡（秒數捨去）之間的分鐘，已核准請假與午休時段不算。`,
@@ -368,9 +368,9 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     beyondCap: `超額（另計）：${capText}`,
     dinner: `晚餐：${mealText}（從加班分鐘扣）。`,
     anomalies:
-      `異常：系統自動檢查缺卡、遲到、早退、單日加班超過 ${h(dailyCapH)} 小時、單日總工時超過 12 小時、` +
+      `待確認：系統自動檢查缺卡、遲到、早退、單日加班超過 ${h(dailyCapH)} 小時、單日總工時超過 12 小時、` +
       `月加班達 ${alertHours.map(h).join("／")} 小時提醒、超過月上限、例假出勤、特休出勤、七休一等。` +
-      (gates.requireAnomalyAck ? "錯誤等級的異常要填說明才能跑薪資。" : "錯誤等級的異常建議填寫說明。"),
+      (gates.requireAnomalyAck ? "待確認項目要填說明才能跑薪資。" : "待確認項目建議填寫說明。"),
     attendanceDays: "出勤天數：當月有工時或有在家工作的天數。",
     workedTotal: "出勤工時：逐日「時數」加總。",
     outingTotal: "外出時數：逐日外出時數加總。",
@@ -378,7 +378,7 @@ export function sheetColumnNotes(rules: RuleConfig): SheetColumnNotes {
     leaveTotal: "請假合計：逐日請假時數加總，依假別分列。",
     otTotal: `加班合計：三欄（${labels.join("／")}）各自加總；總計＝逐日有效加班分鐘（人工覆寫後的值）加總。例假／國定假日選中分段計價時，三欄合計可能小於總計（保底時數不分欄）。`,
     beyondCapTotal: `超額（另行給付）：${capText}`,
-    monthlyAlert: `月累計加班警示：當月延長工時（例假、國定假日、特休出勤只計 ${h(regularH)} 小時以外；未核准的加班也照實際工時計）累計達 ${alertHours.map(h).join("／")} 小時時顯示對應等級（與異常欄的月加班提醒同一組門檻${alertHours.some((t) => t >= 46) ? "；46 小時＝勞基法單月上限" : ""}）。`,
+    monthlyAlert: `月累計加班提醒：當月延長工時（例假、國定假日、特休出勤只計 ${h(regularH)} 小時以外；未核准的加班也照實際工時計）累計達 ${alertHours.map(h).join("／")} 小時時顯示對應等級（與待確認欄的月加班提醒同一組門檻${alertHours.some((t) => t >= 46) ? "；46 小時＝勞基法單月上限" : ""}）。`,
     otPayTier1: payTierNote(0),
     otPayTier2: payTierNote(1),
     otPayTier3: payTierNote(2),

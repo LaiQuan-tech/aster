@@ -23,6 +23,8 @@ export type { EmployeeOption } from "@/lib/employee-combobox";
  *   • `emptyLabel` 有給 → 清單第一列是空選項（例「全部員工」「請選擇」），value 為 ""
  *   • `required` → 沒選時輸入框 setCustomValidity，表單送出會被瀏覽器擋（與原生 select required 一致）
  *   • 選項可帶 group（顯示組標題，例部門／已離職）、note（右側小字）、disabled
+ *   • 底部固定「＋ 新增員工（邀請流程）」跳轉列（另開分頁到員工名冊的新增／邀請表單，
+ *     不在這裡亂建員工；`hideCreateLink` 可關掉，例篩選情境不想要時）
  *   • a11y：input role=combobox＋aria-expanded／aria-controls／aria-activedescendant；ul role=listbox；li role=option
  */
 export function EmployeeCombobox({
@@ -42,6 +44,7 @@ export function EmployeeCombobox({
   testId,
   title,
   labelledBy,
+  hideCreateLink,
 }: {
   options: readonly EmployeeOption[];
   value: string;
@@ -63,6 +66,8 @@ export function EmployeeCombobox({
   title?: string;
   /** 可見 label 的 id（有就用 aria-labelledby；有可見 label 時請不要再給 ariaLabel）。 */
   labelledBy?: string;
+  /** 關掉底部「＋ 新增員工（邀請流程）」跳轉列。 */
+  hideCreateLink?: boolean;
 }) {
   const autoId = useId();
   const inputId = id ?? `${autoId}-input`;
@@ -72,6 +77,8 @@ export function EmployeeCombobox({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [state, setState] = useState<ComboState>(CLOSED);
+  /** 鍵盤反白是否在底部新增員工列（state.active 只管選項列）。 */
+  const [footerActive, setFooterActive] = useState(false);
   // 清單用 position: fixed 依輸入框位置擺放：放在表格（overflow-x-auto）或卡片（overflow-hidden）裡也不會被裁掉。
   const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
 
@@ -86,6 +93,13 @@ export function EmployeeCombobox({
     const r = comboReduce(state, action, allOptions, value);
     setState(r.state);
     if (r.select !== undefined && r.select !== value) onChange(r.select);
+  }
+
+  const showCreateLink = !hideCreateLink;
+  function openCreateLink() {
+    setState(CLOSED);
+    setFooterActive(false);
+    window.open("/admin/employees?create=1", "_blank", "noopener");
   }
 
   // 點外面關閉
@@ -104,7 +118,7 @@ export function EmployeeCombobox({
       return;
     }
     const place = () => {
-      const r = inputRef.current?.getBoundingClientRect();
+      const r = inputRef.current?.getBoundingClientRect?.();
       if (!r) return;
       const p = placeListbox(r, window.innerHeight);
       // 輸入框捲出可視範圍 → 關閉清單（不要留一塊浮在畫面上的清單）
@@ -123,21 +137,44 @@ export function EmployeeCombobox({
   // 反白的選項捲進可視範圍
   useEffect(() => {
     if (!state.open || state.active < 0) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`#${CSS.escape(optionId(state.active))}`);
+    const el = typeof CSS !== "undefined" ? listRef.current?.querySelector<HTMLElement>(`#${CSS.escape(optionId(state.active))}`) : null;
     el?.scrollIntoView?.({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.open, state.active]);
 
   // required：沒選（value 空）就讓瀏覽器擋表單送出
   useEffect(() => {
-    inputRef.current?.setCustomValidity(required && !value ? "請選擇員工" : "");
+    inputRef.current?.setCustomValidity?.(required && !value ? "請選擇員工" : "");
   }, [required, value]);
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // 規則在 lib keyIntent（有單元測試）：Enter 一律不送出表單；Home／End 不攔截（讓游標移動）。
     const intent = keyIntent(e.key);
     if (intent.preventDefault) e.preventDefault();
-    if (intent.dispatch) dispatch({ type: "key", key: e.key });
+    if (!intent.dispatch) return;
+    // 底部新增員工列的鍵盤導覽：最後一個選項再 ↓ 到新增列，↑ 回選項，Enter 開邀請表單。
+    if (showCreateLink && state.open && footerActive) {
+      if (e.key === "Enter") return openCreateLink();
+      if (e.key === "ArrowUp") {
+        setFooterActive(false);
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        setFooterActive(false);
+        dispatch({ type: "key", key: "ArrowDown" });
+        return;
+      }
+      if (e.key === "Escape" || e.key === "Tab") setFooterActive(false);
+    } else if (showCreateLink && state.open && e.key === "ArrowDown" && state.active >= 0) {
+      const next = comboReduce(state, { type: "key", key: "ArrowDown" }, allOptions, value);
+      // 下一步會繞回第一個選項 → 先停在底部新增列。
+      if (next.state.active <= state.active) {
+        setFooterActive(true);
+        return;
+      }
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") setFooterActive(false);
+    dispatch({ type: "key", key: e.key });
   }
 
   const shownText = state.open ? state.query : (selected && selected.id !== "" ? selected.label : "");
@@ -197,17 +234,21 @@ export function EmployeeCombobox({
       </div>
       {name && <input type="hidden" name={name} value={value} />}
       {state.open && !disabled && (
+        <div
+          className="fixed z-[60] overflow-hidden rounded-md border border-gray-200 bg-white text-sm shadow-lg"
+          style={pos ? { top: pos.top, left: pos.left, width: pos.width } : { visibility: "hidden" }}
+        >
         <ul
           ref={listRef}
           id={listId}
           role="listbox"
           aria-label={ariaLabel ?? "員工"}
-          className="fixed z-[60] overflow-y-auto rounded-md border border-gray-200 bg-white py-1 text-sm shadow-lg"
-          style={pos ? { top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight } : { visibility: "hidden" }}
+          className="overflow-y-auto py-1"
+          style={pos ? { maxHeight: Math.max(80, pos.maxHeight - (showCreateLink ? 44 : 0)) } : undefined}
         >
           {list.length === 0 && (
             <li role="presentation" className="px-3 py-2 text-gray-400">
-              找不到員工
+              找不到員工（新進同仁請用下方邀請流程新增）
             </li>
           )}
           {list.map((o, i) => {
@@ -228,7 +269,7 @@ export function EmployeeCombobox({
                     o.disabled ? "cursor-not-allowed opacity-50" : "",
                   ].join(" ")}
                   onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => dispatch({ type: "hover", index: i })}
+                  onMouseEnter={() => { setFooterActive(false); dispatch({ type: "hover", index: i }); }}
                   onClick={() => {
                     if (o.disabled) return;
                     setState(CLOSED);
@@ -242,6 +283,27 @@ export function EmployeeCombobox({
             );
           })}
         </ul>
+        {showCreateLink && (
+          <div className="border-t border-gray-100">
+            <a
+              href="/admin/employees?create=1"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="employee-create-link"
+              className={["block px-3 py-2 font-medium", footerActive ? "bg-sky-50" : ""].join(" ")}
+              style={{ color: "var(--brand)" }}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setFooterActive(true)}
+              onClick={() => {
+                setState(CLOSED);
+                setFooterActive(false);
+              }}
+            >
+              ＋ 新增員工（邀請流程，另開分頁）
+            </a>
+          </div>
+        )}
+        </div>
       )}
     </div>
   );

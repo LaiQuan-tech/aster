@@ -13,7 +13,7 @@ export const STATUTORY_REVIEW_CONSENT_REQUIRED = "statutory_leave_review_require
 export const SPLIT_EMPLOYEE_CONFIRM_REQUIRED = "statutory_split_employee_confirm_required";
 
 const FALLBACK: Record<string, string> = {
-  [STATUTORY_SPLIT_CONFIRM_REQUIRED]: "這張假單超過法定額度，超過的部分會改以事假計（不給薪）。",
+  [STATUTORY_SPLIT_CONFIRM_REQUIRED]: "要確認：這張假單已達法定額度，超過的部分會改以事假計（不給薪）。",
   [PERSONAL_OVER_LIMIT_CONSENT_REQUIRED]: "這張單會讓事假一年超過 14 日，建議先請員工改請特休；要核准需由你明確同意。",
   [STATUTORY_REVIEW_CONSENT_REQUIRED]: "這張假單的請假期限或事件資料需要你確認，確認無誤再核准。",
   [SPLIT_EMPLOYEE_CONFIRM_REQUIRED]: "這張單要拆成兩段，員工還沒確認，已通知員工確認；確認後再核准。",

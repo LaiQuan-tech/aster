@@ -427,6 +427,7 @@ export function toMoneyBilling(row: BillingRow) {
     billedOn: row.billed_on,
     billedAmount: num(row.billed_amount),
     invoicedOn: row.invoiced_on ?? null,
+    invoiceNo: row.invoice_no ?? null,
     receivedOn: row.received_on ?? null,
     receivedAmount: num(row.received_amount),
   }

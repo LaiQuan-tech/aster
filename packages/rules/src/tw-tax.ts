@@ -85,6 +85,29 @@ export function salaryWithholdingFixedRate(
 }
 
 /**
+ * 薪資所得扣繳（2026-12-27 驗證補齊；所得稅法 §88、各類所得扣繳率標準 §2）：
+ * 境內居住者每月固定薪資二擇一——①填免稅額申報表依財政部「薪資所得扣繳稅額表」
+ * 查表（2026 年無配偶及受扶養親屬者起扣標準 90,501 元，扶養人數越多起扣越高；
+ * 稅額表逐年公告，本系統尚未內建查表、薪資單目前不代扣所得稅，需公司選定方式後才啟用）；
+ * ②未填申報表按全月給付總額 5% 扣繳，但每月應扣繳稅額不超過 2,000 元免予扣繳
+ * （即全月給付 40,000 元以下免扣）。非固定薪資（獎金、兼職）每次給付未達當年度
+ * 無配偶及受扶養親屬者起扣標準免扣，達起扣標準按給付總額 5% 扣繳。
+ * ⚠️ salaryWithholdingFixedRate 的 threshold 是「未超過不扣」的舊語意，
+ * 不能直接拿起扣標準（達標準就要扣）代入，邊界會差 1 元——用下面兩支。
+ */
+export function salaryWithholdingNoExemptionForm(monthlyPayment: number): number {
+  if (!(monthlyPayment > 0)) return 0
+  const tax = round(monthlyPayment * 0.05)
+  return tax <= 2000 ? 0 : tax
+}
+
+/** 非固定薪資扣繳：amount 達起扣標準 threshold（含）→ 全額 5%；未達 → 0。threshold 逐年公告、由呼叫端傳入。 */
+export function nonFixedSalaryWithholding(amount: number, threshold: number): number {
+  if (!(amount > 0) || amount < threshold) return 0
+  return round(amount * 0.05)
+}
+
+/**
  * 非居住者（非中華民國境內居住之個人）扣繳：一律按給付總額定率扣繳（薪資預設 18%）。
  */
 export function nonResidentWithholding(amount: number, rate: number = 0.18): number {

@@ -19,7 +19,7 @@ export function payrollGateText(err: unknown, nameOf: (employeeId: string) => st
   if (e.status !== 409 || e.code !== "anomalies_unacknowledged") return null;
   const body = (e.body ?? {}) as { anomalies?: unknown };
   const list = (Array.isArray(body.anomalies) ? body.anomalies : []) as PayrollGateAnomaly[];
-  const head = `尚有 ${list.length} 項出勤異常未填說明，未產生薪資單。請到出勤月表該日填寫說明（或修正出勤）後再執行`;
+  const head = `尚有 ${list.length} 項出勤待確認未填說明，未產生薪資單。請到出勤月表該日填寫說明（或修正出勤）後再執行`;
   if (list.length === 0) return head;
   const items = list.slice(0, SHOW_MAX).map((a) => `${nameOf(a.employeeId)} ${a.date}：${a.message}`);
   return `${head}：${items.join("；")}${list.length > SHOW_MAX ? `；…等 ${list.length} 項` : ""}`;

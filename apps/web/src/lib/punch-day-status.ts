@@ -216,6 +216,9 @@ export interface ApprovedRequestLike {
   segments?: ReadonlyArray<SegmentLike | null | undefined> | null;
   trip_type?: string | null;
   leave_type_name?: string | null;
+  /** 假別行事曆標記顏色（sql/0204）；沒設為 null（前端依公司／法定用預設色）。 */
+  leave_type_color?: string | null;
+  leave_type_is_custom?: boolean | null;
   /** 申請事由（選填）；有填就加在標籤／註記後面（`reasonTextOf`）。 */
   reason?: string | null;
 }
@@ -228,7 +231,7 @@ export interface DayCoverage {
    * 整天涵蓋（沒打卡也不必補卡）：`label` 如「請假・特休」「請假・特休＋公出」「公出」「在家工作」「出差」（不含事由）；
    * `reason`＝整理過的事由（`reasonTextOf`，沒填就沒有這個欄位），畫面顯示成「請假・特休（事由）」。
    */
-  full: { kind: CoverageKind; label: string; reason?: string } | null;
+  full: { kind: CoverageKind; label: string; reason?: string; color?: string } | null;
   /** 只涵蓋部分時段的請假／公出給小字註記，例如「請假・特休 13:00–18:00」「公出 14:00–17:00（拜訪客戶）」。 */
   partial: string[];
 }
@@ -259,6 +262,8 @@ interface TimePiece {
   wholeByHours: boolean;
   /** 假別名（可空；公出為空）。 */
   name: string;
+  /** 假別標記顏色（請假才有；公司假別自訂色、法定假別紫色）。 */
+  color?: string;
   /** 整理過的事由（可空）。 */
   reason: string;
   /** 小字註記（含事由）。 */
@@ -327,7 +332,7 @@ function walkDays(from: string, to: string, visit: (date: string) => void): void
 function intervalPiecesOf(
   req: ApprovedRequestLike,
   ctx: CoverageContext,
-  base: { source: TimePiece["source"]; name: string; label: string; reason: string; wholeHours?: (hours: number) => boolean },
+  base: { source: TimePiece["source"]; name: string; label: string; reason: string; color?: string; wholeHours?: (hours: number) => boolean },
   push: (date: string, piece: TimePiece) => void,
 ): void {
   const start = localPoint(req.start_at, ctx.tz);
@@ -349,6 +354,7 @@ function intervalPiecesOf(
       hours: sameDay ? hours : 0,
       wholeByHours: sameDay && !!base.wholeHours?.(hours),
       name: base.name,
+      ...(base.color ? { color: base.color } : {}),
       reason: base.reason,
       text: withReason(`${base.label} ${when}`, base.reason),
     });
@@ -358,6 +364,14 @@ function intervalPiecesOf(
 /** 一張請假單攤成每天的請假塊（只收 `[from, to]` 內的日子）。 */
 function leavePiecesOf(req: ApprovedRequestLike, ctx: CoverageContext, win: WorkWindow, push: (date: string, piece: TimePiece) => void): void {
   const name = typeof req.leave_type_name === "string" ? req.leave_type_name.trim() : "";
+  const color =
+    typeof req.leave_type_color === "string" && /^#[0-9a-fA-F]{6}$/.test(req.leave_type_color)
+      ? req.leave_type_color
+      : req.leave_type_is_custom
+        ? "#ef7d22"
+        : req.leave_type_is_custom === false
+          ? "#7c3aed"
+          : undefined;
   const label = leaveLabelOf([name]);
   const reason = reasonTextOf(req.reason);
   const wholeHours = (hours: number) => hours > 0 && hours * 60 >= win.workMinutes - TOLERANCE_MIN;
@@ -389,6 +403,7 @@ function leavePiecesOf(req: ApprovedRequestLike, ctx: CoverageContext, win: Work
         hours,
         wholeByHours: wholeHours(hours),
         name,
+        ...(color ? { color } : {}),
         reason,
         text: withReason(span ? `${label} ${normalizeHm(startTime)}–${normalizeHm(endTime)}` : label, reason),
       });
@@ -397,7 +412,7 @@ function leavePiecesOf(req: ApprovedRequestLike, ctx: CoverageContext, win: Work
   }
 
   // 舊單／匯入單：沒有 segments → start_at／end_at 換成當地時間，逐日切。
-  intervalPiecesOf(req, ctx, { source: "leave", name, label, reason, wholeHours }, push);
+  intervalPiecesOf(req, ctx, { source: "leave", name, label, reason, color, wholeHours }, push);
 }
 
 /** 在家工作／出差涵蓋到的當地日（同 API sliceWfhDates：end_at 剛好落在午夜算前一天），只收 `[from, to]` 內。 */
@@ -498,15 +513,19 @@ export function approvedCoverageByDate(
 
     // 請假自己蓋滿 → 請假標籤；要加上公出才蓋滿 → 「請假・特休＋公出」，只有公出 → 「公出」。
     // 事由：湊滿整天的那幾塊裡，時間最早、有填事由的那張（firstReasonOf）；出差／在家工作取那天的單。
-    const fullOf = (kind: CoverageKind, label: string, reason: string): DayCoverage["full"] =>
-      reason ? { kind, label, reason } : { kind, label };
+    const fullOf = (kind: CoverageKind, label: string, reason: string, color?: string): DayCoverage["full"] => ({
+      kind,
+      label,
+      ...(reason ? { reason } : {}),
+      ...(color ? { color } : {}),
+    });
     let full: DayCoverage["full"] = null;
     if (leaves.length > 0 && isWhole(leaves)) {
-      full = fullOf("leave", leaveLabel, firstReasonOf(leaves));
+      full = fullOf("leave", leaveLabel, firstReasonOf(leaves), leaves.find((p) => p.color)?.color);
     } else if (hasOuting && isWhole(pieces)) {
       full =
         leaves.length > 0
-          ? fullOf("leave", `${leaveLabel}＋${OUTING_LABEL}`, firstReasonOf(pieces))
+          ? fullOf("leave", `${leaveLabel}＋${OUTING_LABEL}`, firstReasonOf(pieces), leaves.find((p) => p.color)?.color)
           : fullOf("outing", OUTING_LABEL, firstReasonOf(pieces));
     } else if (tripDates.has(date)) {
       full = fullOf("business_trip", "出差", tripDates.get(date) ?? "");
@@ -532,6 +551,8 @@ export interface PunchRowView {
   fixType: FixPunchType | null;
   /** 小字註記（沒改標籤的已核准單，例如半天假）；沒有＝""。 */
   note: string;
+  /** 整天請假的假別標記顏色（畫面在標籤前加色點）；沒有就不帶。 */
+  color?: string;
 }
 
 const STATUS_VIEW: Record<DayRowStatus, { label: string; tone: PunchRowTone }> = {
@@ -562,7 +583,8 @@ export function punchRowView(
     return { label: holiday, tone: "blue", fixType: null, note: noteOf(full ? [fullLabel, ...partial] : partial) };
   }
   // 沒打卡、但整天都有已核准的單 → 標籤改成單的種類（含事由），不催補卡（今天也一樣）。
-  if (row.status === "none" && full) return { label: fullLabel, tone: "blue", fixType: null, note: noteOf(partial) };
+  if (row.status === "none" && full)
+    return { label: fullLabel, tone: "blue", fixType: null, note: noteOf(partial), ...(full.color ? { color: full.color } : {}) };
 
   // 請假、公出本來就有部分時段的，整天要註明「（整天）」（有事由：「（整天，家中有事）」）；在家工作、出差只有整天，不必加。
   const fullNote =

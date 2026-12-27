@@ -6,10 +6,11 @@
  * 備註（類型＋地點＋事由）、綁定出差單，並在表單頂端顯示「來自 MM/DD 公出申請」。簽核中的出差單也能綁，
  * 但只限類別沒要求出差核准的費用（lib/trip-expense.ts isCategoryUsableForTrip；API 對要求核准的回 trip_not_approved）。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
-import { Button, Card, Field, InlineError, Input, Select } from "@/components/ess-ui";
+import { Button, Card, Field, InlineError, Input } from "@/components/ess-ui";
 import {
   getMyExpenseCategories,
   getMyExpenses,
@@ -351,20 +352,8 @@ export default function EssExpensesPage() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <Field label="類別" htmlFor="cat">
-              <Select
-                id="cat"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                required
-              >
-                <option value="">請選擇</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+            <Field label="類別" htmlFor="cat" required>
+              <SearchableSelect id="cat" options={categories.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))} value={categoryId} onChange={setCategoryId} placeholder="輸入類別名稱搜尋" emptyLabel="請選擇" ariaLabel="類別" required requiredMessage="請選擇類別" />
             </Field>
             {selected?.nature === "allowance" && (
               <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -393,34 +382,15 @@ export default function EssExpensesPage() {
                   </p>
                 </Field>
               ) : (
-                <Field label="綁定出差單" htmlFor="trip" hint="此類別的費用須掛在已核准的出差之下。">
-                  <Select
-                    id="trip"
-                    value={effectiveTripId}
-                    onChange={(e) => setTripRequestId(e.target.value)}
-                    required
-                  >
-                    <option value="">請選擇</option>
-                    {approvedTrips.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {tripOptionLabel(t)}
-                      </option>
-                    ))}
-                  </Select>
+                <Field label="綁定出差單" htmlFor="trip" required hint="此類別的費用須掛在已核准的出差之下。">
+                  <SearchableSelect id="trip" options={approvedTrips.map((t) => ({ id: t.id, label: tripOptionLabel(t), searchText: tripOptionLabel(t) }))} value={effectiveTripId} onChange={setTripRequestId} placeholder="輸入日期／地點搜尋" emptyLabel="請選擇" ariaLabel="綁定出差單" required requiredMessage="請選擇出差單" />
                 </Field>
               )}
             </div>
           )}
           {selected && !selected.requires_trip_approval && trips.length > 0 && (
             <Field label="綁定出差單（選填）" htmlFor="trip-optional" hint="這筆是出差的花費就選對應那一趟；日常費用留空。">
-              <Select id="trip-optional" value={effectiveTripId} onChange={(e) => setTripRequestId(e.target.value)}>
-                <option value="">不綁定</option>
-                {trips.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {tripOptionLabel(t)}
-                  </option>
-                ))}
-              </Select>
+              <SearchableSelect id="trip-optional" options={trips.map((t) => ({ id: t.id, label: tripOptionLabel(t), searchText: tripOptionLabel(t) }))} value={effectiveTripId} onChange={setTripRequestId} placeholder="輸入日期／地點搜尋" emptyLabel="不綁定" ariaLabel="綁定出差單（選填）" />
             </Field>
           )}
 
@@ -437,19 +407,12 @@ export default function EssExpensesPage() {
                     : "用預支的錢付的，請選對應那一次，公司核銷時才算得到；自行墊付的留空即可。"
               }
             >
-              <Select id="adv" value={effectiveAdvanceId} onChange={(e) => setAdvanceId(e.target.value)}>
-                <option value="">不是預支的花費（自行墊付，隨月結報銷）</option>
-                {bindable.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {advanceOptionLabel(a)}
-                  </option>
-                ))}
-              </Select>
+              <SearchableSelect id="adv" options={bindable.map((a) => ({ id: a.id, label: advanceOptionLabel(a), searchText: advanceOptionLabel(a) }))} value={effectiveAdvanceId} onChange={setAdvanceId} placeholder="輸入預支日期／金額搜尋" emptyLabel="不是預支的花費（自行墊付，隨月結報銷）" ariaLabel="預支" />
             </Field>
           )}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="金額" htmlFor="amt">
+            <Field label="金額" htmlFor="amt" required>
               <MoneyInput fieldStyle
                 id="amt"
                 value={amount}
@@ -457,7 +420,7 @@ export default function EssExpensesPage() {
                 required
               />
             </Field>
-            <Field label="發生日期" htmlFor="date" hint="填實際發生日。該月份若已月結鎖定就不能再送出；用預支的錢付的（選了預支）會自動歸入本月。">
+            <Field label="發生日期" htmlFor="date" required hint="填實際發生日。該月份若已月結鎖定就不能再送出；用預支的錢付的（選了預支）會自動歸入本月。">
               <Input
                 id="date"
                 type="date"
@@ -561,7 +524,7 @@ export default function EssExpensesPage() {
       )}
 
       <Card
-        title="我的報銷"
+        title={`我的報銷（本期 ${claims.length} 筆）`}
         action={
           <input
             type="month"

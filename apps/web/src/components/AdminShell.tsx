@@ -3,7 +3,7 @@
 /**
  * 後台共用頁框（由 app/admin/layout.tsx 掛，包住所有 /admin 底下的頁面）。
  *
- * - 桌機（md+）：左側固定側欄列該角色可見的角色分區（首頁／審核中心／人資／會計／專案／管理，
+ * - 桌機（md+）：左側固定側欄列該角色可見的角色分區（首頁／審核中心／人資／會計／專案／總務／管理，總務區含公務車、值日／總機、公告與資訊，
  *   lib/admin-nav.ts 的 navItemsFor；平台管理員在首頁後面多一項「集團總覽」，會計的側欄會計區
  *   排在人資區前面），每個分區可折疊展開父項分頁（有 children 的 tab 只列父項一列，
  *   2026-12-27 選單合併）；目前所在分區自動展開、目前父項高亮。子分頁在內容區頂部頁籤列
@@ -77,7 +77,7 @@ const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
 /* ------------------------------------------------------------- icons --- */
 
-/** 側欄各項（6 個角色分區＋集團總覽）的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
+/** 側欄各項（角色分區＋集團總覽）的 inline SVG 路徑（24×24、stroke＝currentColor）；首頁的分區入口也用這組。 */
 export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
   home: (
     <>
@@ -120,6 +120,13 @@ export const ADMIN_ICONS: Record<AdminIconName, ReactNode> = {
       <rect x="3" y="7" width="18" height="13" rx="2" />
       <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
       <path d="M3 13h18" />
+    </>
+  ),
+  generalAffairs: (
+    <>
+      <rect x="6" y="4" width="12" height="17" rx="2" />
+      <path d="M9.5 4.5a2.5 2.5 0 0 1 5 0" />
+      <path d="M9.5 11h5M9.5 15h3.5" />
     </>
   ),
   admin: (
@@ -591,7 +598,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <ToastProvider>
       <div className="admin-shell min-h-dvh md:flex" style={brandStyle}>
-        {/* 桌機側欄：角色分區＋集團總覽，父項一列 */}
+        {/* 桌機側欄：角色分區（含總務區）＋集團總覽，父項一列 */}
         <aside className="ios-glass hidden md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-r md:border-black/[0.06]">
           <div className="px-5 pb-3 pt-5">
             <Link href="/admin" className="block truncate text-[17px] font-semibold leading-snug tracking-tight" style={{ color: "var(--brand)" }}>

@@ -75,9 +75,9 @@ export interface PillLink {
 export function anomalyPills(count: { error: number; warn: number }): PillLink[] {
   const out: PillLink[] = [];
   if (count.error > 0)
-    out.push({ label: `需處理 ${count.error}`, focus: "anomalies-error", ariaLabel: `需處理異常 ${count.error} 項：展開異常清單並只看需處理項目` });
+    out.push({ label: `待確認 ${count.error}`, focus: "anomalies-error", ariaLabel: `待確認 ${count.error} 項：展開待確認清單並只看待確認項目` });
   if (count.warn > 0)
-    out.push({ label: `提醒 ${count.warn}`, focus: "anomalies-warn", ariaLabel: `提醒 ${count.warn} 項：展開異常清單並只看提醒項目` });
+    out.push({ label: `提醒 ${count.warn}`, focus: "anomalies-warn", ariaLabel: `提醒 ${count.warn} 項：展開待確認清單並只看提醒項目` });
   return out;
 }
 
@@ -99,12 +99,12 @@ export function approveHint(status: SheetStatus, errorCount: number): { text: st
   if (status === "draft" || status === "returned") {
     const head = status === "draft" ? "月表尚未送出" : "月表已退回、待員工修正後重新送出";
     return errorCount > 0
-      ? { text: `需先處理 ${errorCount} 項異常才能核准（${head}；需處理異常要逐日填寫說明才送得出）`, focus: errFocus }
+      ? { text: `有 ${errorCount} 項待確認，確認後才能核准（${head}；待確認項目要逐日填寫說明才送得出）`, focus: errFocus }
       : { text: `${head}：送出並經主管審核後才能核准`, focus: null };
   }
   if (status === "submitted")
-    return { text: `月表已送出、待主管審核；審核後才能核准${errorCount > 0 ? `（另有 ${errorCount} 項需處理異常）` : ""}`, focus: errFocus };
-  return errorCount > 0 ? { text: `仍有 ${errorCount} 項需處理異常，核准前請先確認`, focus: errFocus } : null;
+    return { text: `月表已送出、待主管審核；審核後才能核准${errorCount > 0 ? `（另有 ${errorCount} 項待確認）` : ""}`, focus: errFocus };
+  return errorCount > 0 ? { text: `仍有 ${errorCount} 項待確認，核准前請先確認`, focus: errFocus } : null;
 }
 
 /**

@@ -56,10 +56,9 @@ describe("clientComboChange", () => {
 });
 
 describe("ClientCombo 渲染", () => {
-  it("datalist 列出名冊，選到的客戶名稱放進輸入框", () => {
+  it("可搜尋下拉（combobox），選到的客戶名稱放進輸入框", () => {
     const html = renderToStaticMarkup(<ClientCombo clients={freshRoster} clientId="c3" onChange={() => {}} />);
+    expect(html).toContain('role="combobox"');
     expect(html).toContain('value="測試新客戶乙"');
-    expect(html).toContain("<datalist");
-    expect(html).toContain('value="測試客戶甲"');
   });
 });

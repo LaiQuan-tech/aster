@@ -206,7 +206,7 @@ function RequestsView() {
     let active = true;
     (async () => {
       const [lt, bal, sh, cfg, cats, comp] = await Promise.allSettled([
-        getLeaveTypes(),
+        getLeaveTypes(true), // 只列自己適用的假別（公司自訂假別依適用對象）
         getLeaveBalances(),
         getShifts(),
         getExpenseSettingsForMe(),

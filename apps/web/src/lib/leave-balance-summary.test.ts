@@ -17,11 +17,11 @@ describe("leaveBalanceSummaryView", () => {
   });
 
   it("本單核准後超額 → 紅字", () => {
-    expect(leaveBalanceSummaryView({ ...base, remainingHours: 4, pendingHours: 0 }, 8)?.warning).toBe("本單核准後將超額 4 小時");
+    expect(leaveBalanceSummaryView({ ...base, remainingHours: 4, pendingHours: 0 }, 8)?.warning).toBe("要確認：本單核准後將超過額度 4 小時");
   });
 
   it("本單不超、加上其他簽核中會超 → 合計提醒", () => {
-    expect(leaveBalanceSummaryView({ ...base, remainingHours: 10, pendingHours: 4 }, 8)?.warning).toBe("本單＋其他簽核中合計將超額 2 小時");
+    expect(leaveBalanceSummaryView({ ...base, remainingHours: 10, pendingHours: 4 }, 8)?.warning).toBe("要確認：本單＋其他簽核中合計將超過額度 2 小時");
   });
 
   it("補休：標籤寫補休剩餘；每日工時非 8 時換算", () => {

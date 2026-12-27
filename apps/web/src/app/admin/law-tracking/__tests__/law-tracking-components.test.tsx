@@ -28,7 +28,7 @@ describe("法規追蹤元件", () => {
     expect(html).toContain("系統採用");
     expect(html).toContain("每月 40 小時");
     expect(html).toContain("每月 46 小時");
-    expect(html).toContain("公司設定的倍率有低於法定的時段，請確認。");
+    expect(html).toContain("要確認：公司設定的倍率有低於法定的時段。");
     expect(html).toContain("例：平日多做 50 分鐘 → 算 30 分鐘加班");
   });
 

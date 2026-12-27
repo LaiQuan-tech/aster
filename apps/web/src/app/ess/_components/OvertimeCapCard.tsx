@@ -31,7 +31,7 @@ function toneOf(cap: OvertimeCap): { bar: string; text: string; ring: string } {
   const usedHours = usedMinutes / 60;
   const capHours = cap.capMinutes / 60;
   const firstAlert = [...(cap.alertHours ?? [])].sort((a, b) => a - b)[0];
-  if (usedHours >= capHours) return { bar: "bg-red-500", text: "text-red-700", ring: "bg-red-100" };
+  if (usedHours >= capHours) return { bar: "bg-amber-500", text: "text-amber-700", ring: "bg-amber-100" };
   if (firstAlert != null && usedHours >= firstAlert) {
     return { bar: "bg-orange-500", text: "text-orange-700", ring: "bg-orange-100" };
   }
@@ -88,7 +88,7 @@ export function OvertimeCapCard() {
       </div>
       <p className="mt-2 text-sm text-gray-500">
         {cap.beyondCapMinutes > 0
-          ? `已超過月上限 ${hours(cap.beyondCapMinutes)} 小時，超過的部分將另行給付`
+          ? `待確認：已達月上限，超過 ${hours(cap.beyondCapMinutes)} 小時的部分將另行給付`
           : `距離月上限還有 ${hours(remaining)} 小時`}
       </p>
       {breakdown.length > 0 && <p className="mt-1 text-xs text-gray-400">{breakdown.join("・")}</p>}

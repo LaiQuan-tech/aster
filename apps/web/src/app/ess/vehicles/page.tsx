@@ -9,6 +9,7 @@
  *   下：我的預約（scope=mine），依伺服器的 canCheckout／canCancel 顯示「取車」「取消」；已取車的進用車紀錄頁還車。
  * 模組未開時 EssShell 直接顯示 GatePanel（lib/ess-tabs.ts isEssTabModuleEnabled），API 也會回 403 module_disabled。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -22,7 +23,6 @@ import {
   InlineError,
   Input,
   Pill,
-  Select,
   Skeleton,
   Textarea,
   useToast,
@@ -313,7 +313,7 @@ export default function EssVehiclesPage() {
       {loadError && <InlineError>{loadError}</InlineError>}
 
       <Card
-        title="公務車"
+        title={`公務車（${(vehicles ?? []).length} 台）`}
         action={
           <Button size="sm" onClick={() => openBook()} disabled={bookable.length === 0}>
             預約用車
@@ -471,15 +471,16 @@ export default function EssVehiclesPage() {
             }}
           >
             <Field label="車輛" required htmlFor="vb-vehicle">
-              <Select id="vb-vehicle" value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-                {bookable.length === 0 && <option value="">（沒有可預約的車）</option>}
-                {bookable.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.plateNo} · {v.model}
-                    {v.seats ? `（${v.seats} 人座）` : ""}
-                  </option>
-                ))}
-              </Select>
+              <SearchableSelect
+                id="vb-vehicle"
+                options={bookable.map((v) => ({ id: v.id, label: `${v.plateNo} · ${v.model}${v.seats ? `（${v.seats} 人座）` : ""}`, searchText: `${v.plateNo} ${v.model}` }))}
+                value={form.vehicleId}
+                onChange={(id) => setForm({ ...form, vehicleId: id })}
+                placeholder={bookable.length === 0 ? "（沒有可預約的車）" : "輸入車牌／車型搜尋"}
+                ariaLabel="車輛"
+                required
+                requiredMessage="請選擇車輛"
+              />
             </Field>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="開始" required htmlFor="vb-start">

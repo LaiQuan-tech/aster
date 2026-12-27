@@ -555,8 +555,8 @@ export async function detectAnomalies(
   if (queue && compliance.length > 0) queued += await queueComplianceNotifications(tenantId, compliance, { from, to })
   if (queue && personal.length > 0) {
     const labels: Record<string, string> = {
-      consecutive_late: "連續遲到預警",
-      frequent_missing: "頻繁缺卡預警",
+      consecutive_late: "連續遲到待確認",
+      frequent_missing: "頻繁缺卡待確認",
     }
     const employeeIds = Array.from(new Set(personal.map((a) => a.employeeId)))
     const { data: existingData, error: existingErr } = await supabaseAdmin
@@ -580,7 +580,7 @@ export async function detectAnomalies(
         employee_id: a.employeeId,
         type: "anomaly",
         title: labels[a.type],
-        body: `偵測到出勤異常：${labels[a.type]}（${from}~${to}）。`,
+        body: `出勤待確認：${labels[a.type]}（${from}~${to}）。`,
         channel: "inapp",
         status: "pending",
         payload: { anomalyType: a.type, from, to, detail: a.detail },
@@ -596,11 +596,11 @@ export async function detectAnomalies(
 }
 
 const COMPLIANCE_LABELS: Record<ComplianceFindingType, string> = {
-  seven_day_rule: "七休一違規預警",
-  regular_leave_work: "例假出勤預警",
+  seven_day_rule: "要確認：七休一",
+  regular_leave_work: "要確認：例假出勤",
   pto_work: "特休日出勤提醒",
-  daily_over_12h: "單日工時超過 12 小時預警",
-  monthly_ot_over_46h: "單月延長工時超過 46 小時預警",
+  daily_over_12h: "要確認：單日工時超過 12 小時",
+  monthly_ot_over_46h: "要確認：單月延長工時超過 46 小時",
 }
 
 /** 合規通知的內文（不含姓名——通知列表另有對象；姓名在畫面端由 subjectEmployeeId 查）。 */
@@ -618,7 +618,7 @@ function complianceBody(a: Anomaly): string {
     case "monthly_ot_over_46h":
       return `員工 ${String(d.period)} 延長工時累計已超過 46 小時（勞基法第 32 條）。`
     default:
-      return "偵測到出勤合規異常。"
+      return "要確認：出勤項目待確認。"
   }
 }
 
@@ -675,7 +675,7 @@ async function queueComplianceNotifications(
         tenant_id: tenantId,
         employee_id: recipient,
         type: "anomaly",
-        title: COMPLIANCE_LABELS[f.type as ComplianceFindingType] ?? "出勤合規預警",
+        title: COMPLIANCE_LABELS[f.type as ComplianceFindingType] ?? "要確認：出勤項目",
         body: complianceBody(f),
         channel: "inapp",
         status: "pending",

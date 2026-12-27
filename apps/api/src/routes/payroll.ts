@@ -288,7 +288,7 @@ payrollRouter.post(
       let adjustmentCount = 0 // 這次併進薪資單的一次性加減項（前期更正）筆數，回給畫面核對
       const negativeNetWarnings: Array<{
         employeeId: string
-        code: "negative_net" | "unknown_leave_type" | "maternity_hire_date_missing" | "daily_wage_leave" | "insurance_not_covered" | "approved_amount_changed" | EmploymentWarning["code"]
+        code: "negative_net" | "unknown_leave_type" | "custom_leave_quota_exceeded" | "maternity_hire_date_missing" | "daily_wage_leave" | "insurance_not_covered" | "approved_amount_changed" | EmploymentWarning["code"]
         message: string
       }> = []
       // 和月表核准快照金額不同的人（誰、核准時、現在）；定案時要 HR 確認。
@@ -430,15 +430,28 @@ payrollRouter.post(
             message: `實發為負數（${breakdown.net.toLocaleString("zh-TW")}）：請確認扣回等加減項的金額是否合理`,
           })
         }
-        // 時薪制有假別代碼查不到的請假（2026-12-11）：當不給薪，提醒 HR 確認假別。
+        const method = sal.method ?? rules.payroll.method
+        // 有假別代碼查不到的請假（2026-12-11 時薪制；2026-12-27 擴到月薪／日薪制）：
+        // 時薪制以不給薪、月薪制以不扣薪計，提醒 HR 確認假單的假別（假別被刪／改代碼常見）。
         if (breakdown.unknownLeaveCodes && breakdown.unknownLeaveCodes.length > 0) {
           negativeNetWarnings.push({
             employeeId: sal.employee_id,
             code: "unknown_leave_type",
-            message: `假別不明（${breakdown.unknownLeaveCodes.join("、")}）：時薪制以不給薪計，請確認假單的假別`,
+            message: `假別不明（${breakdown.unknownLeaveCodes.join("、")}）：${method === "hourly" ? "時薪制以不給薪計" : "以不扣薪計"}，請確認假單的假別`,
           })
         }
-        const method = sal.method ?? rules.payroll.method
+        // 公司自訂假別超額（2026-12-27）：送單時已擋，薪資這裡是最後提醒——
+        // HR 事後調降額度、或假單在額度設定前核准，都會在這裡浮出來（薪資照給薪比例算，不自動改）。
+        for (const entry of breakdown.leaveSummary ?? []) {
+          const quota = inputs.customLeaveQuotaByCode?.get(entry.code)
+          if (quota && entry.days > quota.days + 0.001) {
+            negativeNetWarnings.push({
+              employeeId: sal.employee_id,
+              code: "custom_leave_quota_exceeded",
+              message: `「${quota.name}」本月請了 ${entry.days} 天，超過公司額度（${quota.period === "year" ? "每年" : "每月"} ${quota.days} 天）；薪資已照給薪比例計算，請確認額度或假單`,
+            })
+          }
+        }
         // 日薪制的本俸只算有出勤的天數：整天請假的扣款是重複扣，有薪假、半薪假也不會補回（既有算法未改）→ 列金額請 HR 處理，定案時要確認。
         const leaveMinutes = policy.days.reduce((sum, d) => sum + (d.leaves ?? []).reduce((x, l) => x + l.minutes, 0), 0)
         let doubleDeducted = 0

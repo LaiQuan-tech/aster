@@ -21,7 +21,7 @@ export function AdjustmentsCard({ adjustments }: AdjustmentsCardProps) {
   }, []);
 
   function fieldLabel(field: string): string {
-    return ({ pct: "成員比例", amount: "固定金額", pool: "獎金池", bonus_rate: "獎金比例", role: "專案角色", member_add: "加入成員", member_remove: "移除成員", share_mode: "分潤模式" } as Record<string, string>)[field] ?? field;
+    return ({ pct: "成員比例", amount: "固定金額", pool: "獎金池", bonus_rate: "獎金比例", role: "專案角色", member_add: "加入成員", member_remove: "移除成員", share_mode: "分潤模式", billing_share: "每期款分潤金額", billing_bonus_amount: "本期獎金", bonus_cap_pct: "獎金上限比例" } as Record<string, string>)[field] ?? field;
   }
 
   function valueText(value: number | string | null): string {
@@ -32,7 +32,7 @@ export function AdjustmentsCard({ adjustments }: AdjustmentsCardProps) {
   function adjustmentValueText(field: string, value: number | string | null): string {
     if (field === "share_mode" && typeof value === "number") return ({ 1: "百分比", 2: "指定金額" } as Record<number, string>)[value] ?? String(value);
     if (field === "role" && typeof value === "number") return ({ 1: "經理", 2: "主辦", 3: "組員", 4: "支援" } as Record<number, string>)[value] ?? String(value);
-    if ((field === "pct" || field === "bonus_rate" || field === "member_add" || field === "member_remove") && typeof value === "number") return `${value}%`;
+    if ((field === "pct" || field === "bonus_rate" || field === "bonus_cap_pct" || field === "member_add" || field === "member_remove") && typeof value === "number") return `${value}%`;
     return valueText(value);
   }
 

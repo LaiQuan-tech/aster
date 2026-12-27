@@ -89,6 +89,7 @@ import {
   type PayslipAdjustmentLine,
   type PayslipBreakdown,
   type PayslipFixedAllowanceLine,
+  type PayslipLeaveSummary,
   type PayslipLine,
   type SalaryStructure,
 } from "./types.js";
@@ -715,6 +716,16 @@ export function computePayslip(
   const hourlyLeaveByCode = new Map<string, number>();
   let ptoWorkTopUpRaw = 0;
   const unknownLeaveCodes = new Set<string>();
+  // 逐假別彙總（2026-12-27）：分鐘與實際套用的扣薪比例在下面兩條計薪路徑累計，
+  // 金額在明細列定案後回填（與 lines 對帳，見 PayslipLeaveSummary）。
+  const leaveSummaryAcc = new Map<string, { minutes: number; rates: Set<number> }>();
+  const addLeaveSummary = (code: string, minutes: number, rate: number) => {
+    if (!(minutes > 0)) return;
+    const acc = leaveSummaryAcc.get(code) ?? { minutes: 0, rates: new Set<number>() };
+    acc.minutes += minutes;
+    acc.rates.add(Math.min(1, Math.max(0, rate)));
+    leaveSummaryAcc.set(code, acc);
+  };
   const agreedWeekly = salary.agreedHoursPerWeek !== undefined && salary.agreedHoursPerWeek > 0 ? salary.agreedHoursPerWeek : 0;
   const dayDueMinutes = agreedWeekly > 0 ? (agreedWeekly / 5) * 60 : Math.round(rules.payroll.dailyRegularHours * 60);
   for (const day of isHourly ? days : []) {
@@ -723,6 +734,7 @@ export function computePayslip(
       .filter((l) => !l.monthlyOnly && l.minutes > 0)
       .map((l) => ({ code: l.code, minutes: l.minutes, rate: l.unknownType ? 1 : l.deductRate }))
       .sort((a, b) => a.rate - b.rate);
+    for (const l of payable) addLeaveSummary(l.code, l.minutes, l.rate);
     // 在 roomMinutes 內依扣薪比例由低到高付假薪,回傳各假別金額。
     const payLeaves = (roomMinutes: number): { code: string; amount: number }[] => {
       let room = Math.max(0, roomMinutes);
@@ -853,6 +865,9 @@ export function computePayslip(
     for (const leave of day.leaves ?? []) {
       // monthlyOnly (無薪特殊假日):日薪制本俸已少算那一天,不再扣 (2026-11-17)。
       if (leave.monthlyOnly && method !== "monthly") continue;
+      // 全薪假（扣款 0）也要進彙總；假別不明月薪制同樣要提醒（照不扣薪計）。
+      addLeaveSummary(leave.code, leave.minutes, leave.deductRate);
+      if (leave.unknownType && leave.minutes > 0) unknownLeaveCodes.add(leave.code);
       const total = leave.wageBase === "monthly_total";
       const amount = (leave.minutes / 60) * (total ? leaveHourlyTotal : hourlyWage) * leave.deductRate;
       if (amount === 0) continue;
@@ -876,6 +891,21 @@ export function computePayslip(
       last.amount = round(last.amount + drift);
     }
   }
+  // 逐假別彙總定案：金額取明細列的定案值（尾差調整後），Σ 與 leaveDeduction／
+  // hourlyLeavePay 對得上；沒出明細列的假別（全薪、無薪時薪）金額就是 0。
+  const leaveSummary: PayslipLeaveSummary[] = [...leaveSummaryAcc.entries()].map(([code, acc]) => {
+    const hours = Math.round((acc.minutes / 60) * 100) / 100;
+    const dailyHours = rules.payroll.dailyRegularHours > 0 ? rules.payroll.dailyRegularHours : 8;
+    return {
+      code,
+      minutes: acc.minutes,
+      hours,
+      days: Math.round((hours / dailyHours) * 100) / 100,
+      deductRates: [...acc.rates].sort((a, b) => a - b),
+      deduction: 0 - (leaveLines.find((l) => l.label === `請假扣款(${code})`)?.amount ?? 0),
+      paidAmount: lines.find((l) => l.label === `給薪假工資(${code})`)?.amount ?? 0,
+    };
+  });
 
   // 遲到早退扣款 = Σ(遲到 + 早退分鐘) ÷ 60 × 時薪;只在規則開啟時計。
   // (與全勤階梯扣款是兩回事:那個扣的是全勤獎金,這個扣的是本俸。)
@@ -1003,6 +1033,7 @@ export function computePayslip(
     ...(hourlyLeavePay !== 0 ? { hourlyLeavePay } : {}),
     ...(ptoWorkTopUp !== 0 ? { ptoWorkTopUp } : {}),
     ...(unknownLeaveCodes.size > 0 ? { unknownLeaveCodes: [...unknownLeaveCodes] } : {}),
+    ...(leaveSummary.length > 0 ? { leaveSummary } : {}),
     attendanceBonus,
     attendanceDeduction,
     allowances: allowancesTotal,

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { BOUND_SUBCONTRACT_LOCKED_NOTE, useCanManageBoundSubcontracts } from "@/lib/use-bound-subcontract-permission";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Button, PrimaryButton } from "@/components/admin-ui";
@@ -1807,9 +1808,17 @@ export function ApplicationSheet({
         </div>
         <div className="mt-1 text-sm text-gray-500" data-testid="application-company-name">
           {editable && companyChoices.length > 0 ? (
-            <select aria-label="承接公司" className="max-w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm text-gray-700 hover:border-gray-300 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[var(--brand)]" value={selectedCompanyId(draft.companyId, companies)} onChange={(e) => set("companyId", e.target.value)}>
-              {companyChoices.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            <span className="inline-block w-72 max-w-full align-middle">
+              <SearchableSelect
+                ariaLabel="承接公司"
+                options={companyChoices.map((o) => ({ id: o.id, label: o.label, searchText: o.label }))}
+                value={selectedCompanyId(draft.companyId, companies)}
+                onChange={(id) => set("companyId", id)}
+                placeholder="輸入公司名稱搜尋"
+                clearable={false}
+                inputClassName="max-w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm text-gray-700 hover:border-gray-300 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+              />
+            </span>
           ) : (
             companyLabel
           )}

@@ -26,6 +26,7 @@ import {
 import { profileSaveBody, type ProfileField } from "@/lib/profile-form";
 import { accountErrorMessage, changeMyPassword } from "@/lib/auth-api";
 import { listProfileChangeRequests, type ProfileChangeRequest } from "@/lib/people-extras-api";
+import { MyNhiDependentsCard } from "./MyNhiDependentsCard";
 
 const input =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
@@ -701,6 +702,7 @@ export default function MyDataPage() {
           )}
         </Card>
       )}
+      <MyNhiDependentsCard />
       <ChangePasswordCard />
     </div>
   );

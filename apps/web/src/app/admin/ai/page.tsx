@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
 import { Card, PrimaryButton, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import {
@@ -96,12 +98,7 @@ export default function AdminAiPage() {
           </div>
           <div>
             <label className={labelCls}>單位（只影響月報）</label>
-            <select className={inputCls} value={deptId} onChange={(event) => setDeptId(event.target.value)}>
-              <option value="">全部單位</option>
-              {departments.map((department) => (
-                <option key={department.id} value={department.id}>{department.name}</option>
-              ))}
-            </select>
+            <SearchableSelect options={departmentOptionsOf(departments)} value={deptId} onChange={setDeptId} placeholder="輸入單位名稱搜尋" emptyLabel="全部單位" ariaLabel="單位" />
           </div>
         </div>
       </Card>
@@ -111,7 +108,7 @@ export default function AdminAiPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-gray-900">AI 自動月報</h2>
-              <p className="mt-1 text-sm text-gray-500">彙整出勤、請假/表單、薪資、人力、異常與通知。</p>
+              <p className="mt-1 text-sm text-gray-500">彙整出勤、請假/表單、薪資、人力、待確認與通知。</p>
             </div>
             <PrimaryButton onClick={() => void runSummary()} disabled={loading !== null}>
               {loading === "summary" ? "產生中…" : "產生月報"}

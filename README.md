@@ -19,7 +19,7 @@ Monorepo（npm workspace + Turbo）｜`apps/web` Next.js 16｜`apps/api` Express
   全部透過 API 的 `/internal/*` 端點執行。Railway 專案 `aster`（帳號 gathertaiwan@gmail.com）
   底下兩個服務：`Redis`（BullMQ 用）與 `worker`。
 
-  **9 支排程**（2026-11-05 加入 `vehicle-reminders` 後實數 9 個 id；台北時間；啟動 log 會把 `SCHEDULER_IDS` 整串印出來，數量對不上就是沒部署新版）：
+  **12 支排程**（2026-12-27 盤點實數 12 個 id，含工作日誌 2 支與未打卡提醒；台北時間；啟動 log 會把 `SCHEDULER_IDS` 整串印出來，數量對不上就是沒部署新版）：
 
   | 排程 id | 時間 | 打的端點 |
   |---|---|---|
@@ -32,6 +32,9 @@ Monorepo（npm workspace + Turbo）｜`apps/web` Next.js 16｜`apps/api` Express
   | `monthly-snapshot` | 每月 1 日 06:00 | `/internal/backups/monthly-snapshot`（分頁續打，帶 run 序號） |
   | `holiday-calendar-import` | 每日 07:30 | `/internal/calendar/holiday-import`（國定假日年度匯入草稿） |
   | `vehicle-reminders` | 每日 08:00 | `/internal/vehicles/reminders`（公務車保養／保險／牌照稅到期、逾時未還車提醒，2026-11-05；只跑開了公務車模組的租戶） |
+  | `worklog-weekly-reminder` | 週二 12:00 | `/internal/worklog/weekly-reminder`（工作日誌週計畫提醒） |
+  | `worklog-overdue-scan` | 每日 07:30 | `/internal/worklog/overdue-scan`（工作日誌缺寫掃描） |
+  | `punch-reminders` | 每 5 分鐘 | `/internal/attendance/punch-reminders`（未打卡提醒，到點與去重由 API 判斷；後台「模組設定」開啟並勾 LINE／Email 才外送，預設關閉。`deliver-pending-notifications` 開頭也會跑一次，兩邊同時跑只發一次） |
 
   - **部署方式是 `railway up`，不是 GitHub 自動部署**：這個 Railway 帳號沒接 LaiQuan-tech 這個
     GitHub 組織（`railway add --repo` 回 repo not found），所以改 worker 程式後要在 repo 根目錄跑
@@ -44,10 +47,13 @@ Monorepo（npm workspace + Turbo）｜`apps/web` Next.js 16｜`apps/api` Express
     ioredis 預設只解 IPv4，沒有 `?family=0` 會連不上）、`ENABLE_WORKER_SCHEDULERS=true`、
     `API_INTERNAL_URL=https://aster-hr-api.vercel.app`、`INTERNAL_JOB_TOKEN`；
     API 端（Vercel）要對應開 `ENABLE_INTERNAL_JOBS=true` 並設同一把 `INTERNAL_JOB_TOKEN`。
-  - 通知投遞的 email／LINE 管道尚未設定（API 沒有 `RESEND_API_KEY`／`NOTIFICATION_EMAIL_FROM`／
-    `LINE_CHANNEL_ACCESS_TOKEN`／`NOTIFICATION_DEFAULT_CHANNELS`），目前排程只會產生站內通知。
-    2026-09-23 補齊批次把薪資條 Email 一鍵寄送也接上 Resend，上線前要補設這三個
-    （見 `docs/交接-2026-09-23-需求補齊.md` §4 env 清單）。
+  - 通知外送管道看 API（Vercel）環境變數：簽核等一般通知要 `NOTIFICATION_DEFAULT_CHANNELS`
+    含 `email`／`line`，Email 另需 `RESEND_API_KEY`＋`NOTIFICATION_EMAIL_FROM`，LINE 另需
+    通知專用帳號 `LINE_CHANNEL_SECRET`＋`LINE_CHANNEL_ACCESS_TOKEN`（沿用收檔帳號 `LINE_FILES_*`
+    只發未打卡提醒，不發簽核通知）。沒設齊＝只發站內通知。後台「通知」頁上方有「通知管道狀態」
+    卡（`GET /notifications/channel-status`，只回有沒有設定、不回金鑰）可直接看現況與缺什麼；
+    未打卡提醒的開關與管道在後台「模組設定」。盤點與待提供清單見
+    `docs/系統定位盤點-2026-12-27.md`。
 
 > 舊的 `hr-theta-peach.vercel.app`（更名前的 HRLink 版本）與 Railway 上的 API
 > 皆已停用（API 現在只在 Vercel）。上面三個才是現行環境。

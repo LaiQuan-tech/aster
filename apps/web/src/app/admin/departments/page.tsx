@@ -10,6 +10,7 @@
  * platform_admin 只有 platform_admin 能指派、受保護帳號角色只有老闆/platform_admin 能改、
  * 最後一位在職管理員不能降級或停用（409 last_admin）。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type PointerEvent } from "react";
 import Link from "next/link";
 import { Button, Card, EmptyState, InlineError, PrimaryButton, Skeleton, inputCls, labelCls, useToast } from "@/components/admin-ui";
@@ -634,9 +635,8 @@ function DeptPanel({
           <>
             <div>
               <label className={labelCls}>上層部門</label>
-              <select className={inputCls} value={parentId} onChange={(e) => setParentId(e.target.value)}>
-                <option value="">根層</option>
-                {rows
+              <SearchableSelect
+                options={rows
                   .filter((r) => {
                     if (panel.kind !== "editDept") return true;
                     if (r.id === panel.dept.id) return false;
@@ -650,12 +650,13 @@ function DeptPanel({
                     }
                     return true;
                   })
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.code} · {r.name}
-                    </option>
-                  ))}
-              </select>
+                  .map((r) => ({ id: r.id, label: `${r.code} · ${r.name}`, searchText: `${r.code} ${r.name}` }))}
+                value={parentId}
+                onChange={setParentId}
+                placeholder="輸入部門編號／名稱搜尋"
+                emptyLabel="根層"
+                ariaLabel="上層部門"
+              />
             </div>
             <div>
               <label className={labelCls}>主管（依簽核順序：第 1 位＝小主管）</label>

@@ -4,10 +4,12 @@
  * 後台公務車 · 用車紀錄 `/admin/vehicles/trips`：篩選車／人／日期／未還車；點列進明細（照片、費用與報銷狀態、更正）。
  * 「人」的篩選在前端做（API 沒有 employeeId 參數）。`?vehicleId=` 預選車輛。
  */
+import { EmployeeCombobox } from "@/components/EmployeeCombobox";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Card, EmptyState, Field, InlineError, Input, Pill, Select, Skeleton } from "@/components/admin-ui";
+import { Card, EmptyState, Field, InlineError, Input, Pill, Skeleton } from "@/components/admin-ui";
 import { addDays, fmtDateTime, fmtMoney, todayKey } from "@/lib/ess-format";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { fmtKm, localInputToIso, vehicleErrorMessage } from "@/lib/vehicle-view";
@@ -66,24 +68,10 @@ function TripsInner() {
       <Card>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <Field label="車輛" htmlFor="tp-vehicle">
-            <Select id="tp-vehicle" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-              <option value="">全部</option>
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.plateNo} · {v.model}
-                </option>
-              ))}
-            </Select>
+            <SearchableSelect id="tp-vehicle" options={vehicles.map((v) => ({ id: v.id, label: `${v.plateNo} · ${v.model}`, searchText: `${v.plateNo} ${v.model}` }))} value={vehicleId} onChange={setVehicleId} placeholder="輸入車牌／車型搜尋" emptyLabel="全部" ariaLabel="車輛" />
           </Field>
           <Field label="用車人" htmlFor="tp-emp">
-            <Select id="tp-emp" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-              <option value="">全部</option>
-              {people.map(([pid, name]) => (
-                <option key={pid} value={pid}>
-                  {name}
-                </option>
-              ))}
-            </Select>
+            <EmployeeCombobox id="tp-emp" options={people.map(([pid, name]) => ({ id: pid, label: name, searchText: name }))} value={employeeId} onChange={setEmployeeId} emptyLabel="全部" ariaLabel="用車人" />
           </Field>
           <Field label="起" htmlFor="tp-from">
             <Input id="tp-from" type="date" value={from} disabled={openOnly} onChange={(e) => setFrom(e.target.value)} />

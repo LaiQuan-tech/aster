@@ -755,6 +755,8 @@ expensesRouter.post(
     const note = typeof req.body?.note === "string" ? req.body.note.trim() : null
 
     try {
+      // 發薪已鎖定的月份不能再核銷：核銷了也進不了已結算的薪資，錢會卡在 settled 出不來。
+      await assertPeriodOpen(tenantId, period)
       if (await periodIsSettled(tenantId, period)) {
         res.status(409).json({ error: "already_settled", period })
         return
@@ -802,6 +804,8 @@ expensesRouter.post(
       }
 
       if (rows.length > 0) {
+        // 只核銷上面讀到、已計入合計的那批 id：讀取後新送出的單不能被順便核銷
+        // （合計沒算它、批次 claim_count 也對不起來），留到下次處理／改歸屬期。
         const { error: upErr } = await supabaseAdmin
           .from("expense_claims")
           .update({
@@ -810,7 +814,7 @@ expensesRouter.post(
             updated_at: new Date().toISOString(),
           })
           .eq("tenant_id", tenantId)
-          .eq("period", period)
+          .in("id", rows.map((r) => r.id as string))
           .eq("status", "submitted")
         if (upErr) {
           next(new Error(`POST settle (claims update): ${upErr.message}`))

@@ -115,7 +115,7 @@ describe("TYPE_LABEL／typeLabel", () => {
     expect(TYPE_LABEL.approval).toBe("簽核");
     expect(TYPE_LABEL.missing_punch).toBe("忘打卡");
     expect(TYPE_LABEL.attendance_sheet).toBe("出勤月表");
-    expect(TYPE_LABEL.anomaly).toBe("出勤異常");
+    expect(TYPE_LABEL.anomaly).toBe("出勤待確認");
     expect(TYPE_LABEL.announcement).toBe("公告");
     expect(typeLabel("report")).toBe("通知");
     expect(typeLabel(undefined)).toBe("通知");
@@ -219,7 +219,7 @@ describe("notificationLink — 公務車（2026-11-05）", () => {
     expect(notificationLink(notif("vehicle_reminder", { vehicleId: "v1", kind: "overdue_return", tripId: "t9" }))).toBe("/admin/vehicles/trips/t9");
     expect(notificationLink(notif("vehicle_reminder", {}))).toBe("/admin/vehicles");
     expect(TYPE_LABEL.vehicle_reminder).toBe("公務車提醒");
-    expect(TYPE_LABEL.vehicle_condition).toBe("車況異常");
+    expect(TYPE_LABEL.vehicle_condition).toBe("車況待確認");
     expect(TYPE_LABEL.vehicle_booking_cancelled).toBe("用車取消");
   });
 });

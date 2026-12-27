@@ -104,14 +104,14 @@ function minguoPeriod(period: string): { year: number; month: number } {
 }
 
 const SEVERITY_STYLE: Record<SheetAnomaly["severity"], string> = {
-  error: "border border-red-200 bg-red-100 text-red-700",
+  error: "border border-amber-300 bg-amber-100 text-amber-900",
   warn: "border border-amber-200 bg-amber-100 text-amber-700",
   info: "border border-gray-200 bg-gray-100 text-gray-600",
 };
 
 /** 嚴重度的文字（給螢幕報讀；畫面上靠顏色區分，與日級異常一致）。 */
 const SEVERITY_TEXT: Record<SheetAnomaly["severity"], string> = {
-  error: "需處理",
+  error: "待確認",
   warn: "提醒",
   info: "資訊",
 };
@@ -123,7 +123,7 @@ const SEVERITY_TEXT: Record<SheetAnomaly["severity"], string> = {
 function alertStyle(alert: SheetTotals["overtimeMonthlyAlert"]): string {
   if (alert === "none") return "bg-gray-100 text-gray-500";
   const hours = Number(alert);
-  if (hours >= 46) return "bg-red-100 text-red-700";
+  if (hours >= 46) return "bg-amber-100 text-amber-900";
   if (hours >= 40) return "bg-orange-100 text-orange-700";
   return "bg-amber-100 text-amber-700";
 }
@@ -134,7 +134,7 @@ function alertLabel(alert: SheetTotals["overtimeMonthlyAlert"]): string {
 }
 
 function rowTone(day: SheetDayView, noPunch = false): string {
-  if (day.anomalies.some((a) => a.severity === "error")) return "bg-red-50/70";
+  if (day.anomalies.some((a) => a.severity === "error")) return "bg-amber-50/70";
   if (day.anomalies.some((a) => a.severity === "warn")) return "bg-amber-50/70";
   // 「無打卡紀錄」只是畫面上的提示：琥珀底只上螢幕，列印維持原本（只標上班日，原本沒有底色）。
   if (noPunch) return "bg-amber-50/70 print:bg-transparent";
@@ -164,8 +164,8 @@ export function SheetMonthAnomalies({
   const items = visibleMonthAnomalies(anomalies, audience).filter((i) => !severity || i.severity === severity);
   if (items.length === 0) return null;
   return (
-    <section aria-label="本月異常" className="no-print rounded-xl border border-gray-100 p-3">
-      <p className="mb-2 text-xs font-medium text-gray-500">本月異常</p>
+    <section aria-label="本月待確認" className="no-print rounded-xl border border-gray-100 p-3">
+      <p className="mb-2 text-xs font-medium text-gray-500">本月待確認</p>
       <ul className="space-y-1.5">
         {items.map((item, i) => (
           <li key={`${item.code}-${i}`} className={`rounded-lg px-3 py-2 text-xs font-medium ${SEVERITY_STYLE[item.severity]}`}>
@@ -310,7 +310,7 @@ export function AttendanceSheetTable({
               <th className="py-2 pr-2">內容<ColumnNote text={notes?.dinner} /></th>
               <th className="py-2 pr-2">外出／專案</th>
               <th className="py-2 pr-2">備註</th>
-              <th className="py-2 pr-3">異常<ColumnNote text={notes?.anomalies} /></th>
+              <th className="py-2 pr-3">待確認<ColumnNote text={notes?.anomalies} /></th>
             </tr>
             )}
           </thead>
@@ -412,7 +412,7 @@ function HourlyHeader({
       </th>
       <th className={th}>外出／專案</th>
       <th className={th}>附註</th>
-      <th className="py-2 pr-3">異常<ColumnNote text={notes?.anomalies} /></th>
+      <th className="py-2 pr-3">待確認<ColumnNote text={notes?.anomalies} /></th>
     </tr>
   );
 }
@@ -1054,7 +1054,7 @@ function SummaryRow({
         {beyondCap > 0 && <p className="mt-1 text-[11px] text-orange-500">超過月上限，不計加班費</p>}
       </div>
       <div className={`rounded-xl p-4 ${alertStyle(totals.overtimeMonthlyAlert)}`}>
-        <p className="text-xs opacity-80">月累計加班警示<ColumnNote text={notes?.monthlyAlert} /></p>
+        <p className="text-xs opacity-80">月累計加班提醒<ColumnNote text={notes?.monthlyAlert} /></p>
         <p className="mt-1 text-xl font-semibold">{alertLabel(totals.overtimeMonthlyAlert)}</p>
       </div>
     </div>

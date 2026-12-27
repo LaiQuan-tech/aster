@@ -384,10 +384,15 @@ async function transition(
       .update({ status: nextStatus, updated_at: new Date().toISOString() })
       .eq("tenant_id", tenantId)
       .eq("id", id)
+      .eq("status", review.status)
       .select("id, status")
-      .single()
-    if (upErr || !updated) {
-      next(new Error(`POST /kpi-reviews/${id}/${action} (update): ${upErr?.message}`))
+      .maybeSingle()
+    if (upErr) {
+      next(new Error(`POST /kpi-reviews/${id}/${action} (update): ${upErr.message}`))
+      return
+    }
+    if (!updated) {
+      res.status(409).json({ error: action === "submit" ? "not_draft" : "not_submitted" })
       return
     }
     res.status(200).json({ id: updated.id, status: updated.status })

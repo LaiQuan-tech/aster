@@ -5,6 +5,9 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { isMissingTableError } from "../lib/schema-compat.js"
+import { assertPeriodOpen, isRealDateKey } from "../services/period-lock.js"
+import type { DateKey } from "../lib/tz.js"
+import { recalcSpecialDayRange, type RecalcResult } from "./special-leave-days.js"
 import {
   CalendarNotMigratedError,
   CalendarSchemaNotReadyError,
@@ -46,7 +49,8 @@ const yearQuerySchema = z.object({
 })
 
 const daySchema = z.object({
-  date: z.string().regex(dateRe, "date must be YYYY-MM-DD"),
+  // 不只格式：2026-02-30 這種不存在的日期要在這裡擋（400），不要進 DB 才 500。
+  date: z.string().regex(dateRe, "date must be YYYY-MM-DD").refine(isRealDateKey, "date must be a real calendar date"),
   dayType: z.enum(DAY_TYPES),
   label: z.string().trim().max(120).nullable().optional(),
 })
@@ -79,6 +83,21 @@ function notMigrated(res: Response, err: { code?: string | null; message?: strin
   if (!isMissingTableError(err)) return false
   res.status(503).json({ error: "calendar_not_migrated", detail: "tenant_calendar_days is not available yet (packages/db migration 0038)" })
   return true
+}
+
+/**
+ * 日別改了之後把受影響月份的出勤結算＋草稿月表重算（同特殊假日的 recalcSpecialDayRange）。
+ * 不重算的話 attendance_days（薪資即時路徑）是舊日別、月表畫面（即時 facts）是新日別，兩邊對不起來。
+ * 逐月呼叫（該函式一次最多展開 3 個月）；重算失敗不擋寫入，回應 recalc 標 failed。
+ */
+async function recalcCalendarDates(tenantId: string, dates: readonly string[]): Promise<RecalcResult[]> {
+  const periods = [...new Set(dates.map((d) => d.slice(0, 7)))].sort()
+  const out: RecalcResult[] = []
+  for (const period of periods) {
+    const inPeriod = dates.filter((d) => d.startsWith(period)).sort()
+    out.push(...(await recalcSpecialDayRange(tenantId, [{ from: inPeriod[0] as DateKey, to: inPeriod[inPeriod.length - 1] as DateKey }], null)))
+  }
+  return out
 }
 
 calendarRouter.get(
@@ -137,6 +156,8 @@ calendarRouter.put(
       source: "manual",
     }))
     try {
+      // 發薪鎖定：已結算月份的日別不可改（同特殊假日；改了薪資已發、結算又不重跑，帳會對不起來）。
+      await assertPeriodOpen(tenantId, rows.map((r) => r.date))
       const { data, error } = await supabaseAdmin
         .from("tenant_calendar_days")
         .upsert(rows, { onConflict: "tenant_id,date" })
@@ -150,7 +171,8 @@ calendarRouter.put(
         next(new Error(`PUT /calendar/days: ${error.message}`))
         return
       }
-      res.status(200).json({ upserted: rows.length, days: data ?? [] })
+      const recalc = await recalcCalendarDates(tenantId, rows.map((r) => r.date))
+      res.status(200).json({ upserted: rows.length, days: data ?? [], recalc })
     } catch (err) {
       next(err)
     }
@@ -175,7 +197,7 @@ calendarRouter.post(
     // HR can PUT the days later). 週末→rest_day、假日→fixed_holiday 的邏輯在
     // services/imports/writers.ts 的 generateTenantCalendar（xlsx 匯入 POST /imports/holidays 共用）。
     try {
-      const result = await generateTenantCalendar(tenantId, year, parsed.data.holidays, "POST /calendar/generate")
+      const result = await generateTenantCalendar(tenantId, year, parsed.data.holidays, "POST /calendar/generate", { skipClosedPeriods: true })
       res.status(200).json(result)
     } catch (err) {
       if (err instanceof CalendarNotMigratedError) {
@@ -199,11 +221,12 @@ calendarRouter.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const date = req.params.date
-    if (typeof date !== "string" || !dateRe.test(date)) {
+    if (typeof date !== "string" || !dateRe.test(date) || !isRealDateKey(date)) {
       res.status(400).json({ error: "invalid_date" })
       return
     }
     try {
+      await assertPeriodOpen(tenantId, date)
       const { data, error } = await supabaseAdmin
         .from("tenant_calendar_days")
         .delete()
@@ -219,7 +242,8 @@ calendarRouter.delete(
         res.status(404).json({ error: "not_found" })
         return
       }
-      res.status(200).json({ deleted: data.length })
+      const recalc = await recalcCalendarDates(tenantId, [date])
+      res.status(200).json({ deleted: data.length, recalc })
     } catch (err) {
       next(err)
     }

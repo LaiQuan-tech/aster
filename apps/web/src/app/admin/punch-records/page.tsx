@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Segmented, Skeleton } from "@/components/ess-ui";
@@ -121,12 +123,7 @@ function PunchViews({ tab }: { tab: Tab }) {
           <div className="flex flex-wrap items-end gap-3">
             <div className="w-40">
               <label className={labelCls}>單位</label>
-              <select className={inputCls} value={fDept} onChange={(e) => setFDept(e.target.value)}>
-                <option value="">全部</option>
-                {departments.map((dept) => (
-                  <option key={dept.id} value={dept.id}>{dept.name}</option>
-                ))}
-              </select>
+              <SearchableSelect options={departmentOptionsOf(departments)} value={fDept} onChange={setFDept} placeholder="輸入單位名稱搜尋" emptyLabel="全部" ariaLabel="單位" />
             </div>
             <div className="w-44">
               <label className={labelCls}>員工</label>

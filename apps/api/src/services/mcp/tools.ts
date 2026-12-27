@@ -146,6 +146,25 @@ export async function runApi(
       body: target.body ?? call.body,
       summary: `${danger.label}｜${method} ${call.path}`.slice(0, 500),
     })
+    // 稽核摘要（2026-12-27 盤點）：待確認操作建立本身以前沒紀錄（只有執行後
+    // 的 mcp_calls）；表不掛整列 trigger（body 是待執行 payload，不複製進
+    // 稽核），這裡只記誰、哪個用戶端、要做什麼，不記 body。
+    await writeAuditLog({
+      tenantId: identity.tenantId,
+      tableName: "mcp_pending_actions",
+      recordId: pending.id,
+      action: "INSERT",
+      actorEmpId: identity.employeeId,
+      context: `[mcp:${viaLabel(identity.clientName)}] 建立待確認操作`,
+      newRow: {
+        client_name: identity.clientName,
+        grant_id: identity.grant.id,
+        method,
+        path: call.path,
+        summary: `${danger.label}｜${method} ${call.path}`.slice(0, 500),
+        status: "pending",
+      },
+    })
     const url = `${webBaseUrl()}/mcp/confirm/${pending.id}`
     return textResult(
       [
@@ -375,8 +394,8 @@ export function createMcpServer(ctx: ToolContext, sdk: Pick<McpSdk, "McpServer">
 
   reg(
     "attendance_anomalies",
-    "出勤異常",
-    "查期間內的出勤異常（缺卡、遲到、早退等；HR 權限）。",
+    "出勤待確認",
+    "查期間內的出勤待確認（缺卡、遲到、早退等；HR 權限）。",
     { from: dateKey.optional(), to: dateKey.optional(), ...paging },
     READ,
     async (a) => runApi(ctx, "attendance_anomalies", { method: "GET", path: "/attendance/anomalies", query: { from: a.from, to: a.to } }, { paging: a }),

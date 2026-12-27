@@ -104,6 +104,8 @@ export {
 export * from "./types.js";
 // 2026-12-24 台灣法定假別（依生效日分版；額度、給薪、拆段共用這一份）
 export * from "./statutory-leave-tw.js";
+// 2026-12-27 公司自訂假別（非法定假別的額度／適用對象；給薪沿用 deduct_rate）
+export * from "./custom-leave.js";
 export {
   computeAttendanceDay,
   applyOvertimePipeline,
@@ -164,6 +166,8 @@ export {
   bonusSupplementaryPremium,
   otherIncomeSupplementaryPremium,
   salaryWithholdingFixedRate,
+  salaryWithholdingNoExemptionForm,
+  nonFixedSalaryWithholding,
   nonResidentWithholding,
   nhiEmployeePremium,
   premiumShare,

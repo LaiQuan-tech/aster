@@ -5,6 +5,7 @@
  * HR 可代為取消（理由必填，API 會通知本人）。簽核本身仍在「出勤與簽核」（種類篩「公務車預約」）。
  * `?vehicleId=` 預選車輛（車輛資料頁的「全部」連結）。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -90,14 +91,7 @@ function BookingsInner() {
       <Card>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="車輛" htmlFor="bk-vehicle">
-            <Select id="bk-vehicle" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-              <option value="">全部</option>
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.plateNo} · {v.model}
-                </option>
-              ))}
-            </Select>
+            <SearchableSelect id="bk-vehicle" options={vehicles.map((v) => ({ id: v.id, label: `${v.plateNo} · ${v.model}`, searchText: `${v.plateNo} ${v.model}` }))} value={vehicleId} onChange={setVehicleId} placeholder="輸入車牌／車型搜尋" emptyLabel="全部" ariaLabel="車輛" />
           </Field>
           <Field label="狀態" htmlFor="bk-status">
             <Select id="bk-status" value={status} onChange={(e) => setStatus(e.target.value as "" | BookingStatus)}>

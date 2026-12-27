@@ -1,7 +1,8 @@
 /**
  * 後台（/admin）導覽的單一來源（純函式、無 React；全部有 vitest）。
  *
- * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS；2026-12-27 改角色分區 6 個：首頁／審核中心／人資／會計／專案／管理），每區用分頁（ADMIN_TABS）
+ * 2026-09 後台簡化：側欄 48 項收成 9 個分區（ADMIN_SECTIONS；2026-12-27 改角色分區：首頁／審核中心／人資／會計／專案／總務／管理，
+ * 總務同日新增：公務車由管理區搬入，值日／總機與公告與資訊由人資區搬入，給總務職位集中管理），每區用分頁（ADMIN_TABS）
  * 切換，既有網址全部保留；7 個沒在用的模組（ADMIN_MODULES）預設不列在分頁列與首頁，
  * 「管理 → 站台設定 → 進階功能」把 tenants.features.adminModules[key] 勾成 true 才出現，直開網址不擋
  * （AdminShell 用 tabsForSection(…, { includeTab }) 把它塞回分頁列並標「未啟用」）。
@@ -43,7 +44,7 @@ import { moduleValueEnabled } from "./ess-tabs";
 
 export { LEGACY_TAB_ALIASES };
 
-export type AdminSectionKey = "home" | "review" | "hr" | "finance" | "projects" | "admin";
+export type AdminSectionKey = "home" | "review" | "hr" | "finance" | "projects" | "generalAffairs" | "admin";
 
 export type AdminModuleKey =
   | "recruitment"
@@ -170,8 +171,11 @@ export interface ResolvedAdminRoute {
 /* --------------------------------------------------------------- 分區 --- */
 
 /**
- * 5 個角色分區，順序＝側欄順序（會計的側欄把「會計」排在「人資」前面，見 sectionsForRole）：
- * 首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／人資／會計（記帳放款）／專案（案子狀態＋團隊分潤）／管理（設定＋系統）。
+ * 角色分區，順序＝側欄順序（會計的側欄把「會計」排在「人資」前面，見 sectionsForRole）：
+ * 首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／人資／會計（記帳放款）／專案（案子狀態＋團隊分潤）／
+ * 總務（2026-12-27 新增，放在專案與管理之間；管理是設定＋系統，放最後）／管理。
+ * 總務區收公務車（原管理區）、值日／總機與公告與資訊（原人資區）；廠商名冊、知識庫、專屬 Email、
+ * 行事曆等也屬總務範疇，但分別與會計名冊、文件制度、員工帳號、出勤規則綁在一起，先不搬（見各分頁原區）。
  * 網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來，不擴權。
  * 可見範圍沿用既有權限：會計只看得到會計範圍內的分區與子分頁（人資區只開員工、出勤統計表），
  * HR／平台管理員看全部（款項往來等 groupOverview 頁仍只給平台管理員）。
@@ -179,9 +183,10 @@ export interface ResolvedAdminRoute {
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "待處理事項與公司總覽" },
   { key: "review", label: "審核中心", icon: "review", href: "/admin/review", desc: "待我處理的審核，一頁看清" },
-  { key: "hr", label: "人資", icon: "hr", href: "/admin/employees", desc: "員工、組織圖、出勤、薪資、招募、考核與公告" },
+  { key: "hr", label: "人資", icon: "hr", href: "/admin/employees", desc: "員工、組織圖、出勤、薪資、招募與考核" },
   { key: "finance", label: "會計", icon: "finance", href: "/admin/finance", desc: "老闆總覽、請款放款、費用與名冊" },
   { key: "projects", label: "專案", icon: "projects", href: "/admin/projects", desc: "每個案子的狀態與團隊分潤" },
+  { key: "generalAffairs", label: "總務", icon: "generalAffairs", href: "/admin/vehicles", desc: "公務車、值日／總機、公告與公司資訊" },
   { key: "admin", label: "管理", icon: "admin", href: "/admin/leave-types", desc: "出勤規則、站台設定、報表與系統維運" },
 ];
 
@@ -293,7 +298,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/attendance-statements",
           title: "出勤統計表",
           // 2026-11-09 原「出勤月表與月結」（/admin/attendance-sheets，key sheets）併入這頁；舊網址走 ADMIN_REDIRECTS。
-          desc: "依月份與部門看全員月表狀態、異常與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
+          desc: "依月份與部門看全員月表狀態、待確認項目與月結進度，點員工即看出勤統計表（出勤／請假單／支出表）並核准／退回／重開；可產生月表、匯出整批 Excel",
         },
         {
           // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
@@ -335,13 +340,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           hrOnly: true,
         },
       ],
-    },
-    {
-      key: "duty",
-      label: "值日／總機",
-      href: "/admin/duty-rosters",
-      title: "值日生／總機輪播排班",
-      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
     },
     {
       key: "law",
@@ -391,28 +389,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       href: "/admin/kpi",
       desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
       module: "kpi",
-    },
-    {
-      key: "announceInfo",
-      label: "公告與資訊",
-      href: "/admin/announcements",
-      children: [
-        {
-          key: "announcements",
-          label: "公告",
-          href: "/admin/announcements",
-          title: "公佈欄",
-          desc: "發佈內部公告",
-          detail: { title: "公告版本與簽收" },
-        },
-        {
-          key: "companyInfo",
-          label: "公司資訊頁",
-          href: "/admin/company-info",
-          title: "公司福利 / 職安資訊",
-          desc: "長期有效的說明頁：員工在員工端「公司資訊」讀取。公告類請用公告。",
-        },
-      ],
     },
     {
       key: "knowledge",
@@ -573,6 +549,80 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       desc: "上方是季發放儀表板與發放批次（試算、送審、核准、發放、匯出）；下方是專案獎金總表（管理檢視／公司格式，公司格式的期別就是發放批次）",
     },
   ],
+  generalAffairs: [
+    {
+      // 2026-12-27 業主：「把系統裡面公務車的這個功能擺到左邊選項中」＋左選單新增「總務」區（總管事物）：
+      // 公務車由管理區搬入總務區並排第一，左欄點「總務」直達車輛頁，車輛／預約總覽／用車紀錄／設定在頁面頂部頁籤切換。
+      // 模組關閉時公務車分頁不列、總務入口改走值日／總機（sectionsForRole）；/admin/vehicles* 頁面本身也由
+      // app/admin/vehicles/layout.tsx 擋下（比其他隱藏模組嚴格）。
+      key: "vehicles",
+      label: "公務車",
+      href: "/admin/vehicles",
+      module: "vehicles",
+      children: [
+        {
+          key: "list",
+          label: "車輛",
+          href: "/admin/vehicles",
+          title: "公務車 · 車輛",
+          desc: "車輛主檔、保養／保險／牌照稅到期與目前里程；改成維修中或停用時會列出受影響的預約",
+          detail: { title: "車輛資料" },
+        },
+        {
+          key: "bookings",
+          label: "預約總覽",
+          href: "/admin/vehicles/bookings",
+          title: "公務車 · 預約總覽",
+          desc: "全公司的用車預約；簽核本身在審核中心（種類選「公務車預約」），這裡可代為取消並通知本人",
+        },
+        {
+          key: "trips",
+          label: "用車紀錄",
+          href: "/admin/vehicles/trips",
+          title: "公務車 · 用車紀錄",
+          desc: "取車／還車里程、車況照片、費用與報銷狀態；可更正里程（需填理由）",
+          detail: { title: "用車紀錄" },
+        },
+        {
+          key: "settings",
+          label: "設定",
+          href: "/admin/vehicles/settings",
+          title: "公務車 · 設定",
+          desc: "費用對應的報銷類別、到期提醒、單次預約上限與提前取車時間",
+          narrow: true,
+        },
+      ],
+    },
+    {
+      key: "duty",
+      label: "值日／總機",
+      href: "/admin/duty-rosters",
+      title: "值日生／總機輪播排班",
+      desc: "選參與者與起訖日一鍵輪播排班（只排工作日），點格子可換人；員工端首頁顯示今日值日與總機",
+    },
+    {
+      key: "announceInfo",
+      label: "公告與資訊",
+      href: "/admin/announcements",
+      children: [
+        {
+          key: "announcements",
+          label: "公告",
+          href: "/admin/announcements",
+          title: "公佈欄",
+          desc: "發佈內部公告",
+          detail: { title: "公告版本與簽收" },
+        },
+        {
+          key: "companyInfo",
+          label: "公司資訊頁",
+          href: "/admin/company-info",
+          title: "公司福利 / 職安資訊",
+          desc: "長期有效的說明頁：員工在員工端「公司資訊」讀取。公告類請用公告。",
+        },
+      ],
+    },
+  ],
   admin: [
     {
       key: "attendanceRules",
@@ -639,47 +689,6 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       desc: "在 Claude、ChatGPT 等 AI 工具以你本人的身分操作系統：連接網址、個人存取金鑰、已授權的 AI 應用（隨時可撤銷）",
       narrow: true,
       personal: true,
-    },
-    {
-      // 2026-11-05 公務車管理：放在管理區（原設定分區）。
-      // 模組關閉時分頁不列；/admin/vehicles* 頁面本身也由 app/admin/vehicles/layout.tsx 擋下（比其他隱藏模組嚴格）。
-      key: "vehicles",
-      label: "公務車",
-      href: "/admin/vehicles",
-      module: "vehicles",
-      children: [
-        {
-          key: "list",
-          label: "車輛",
-          href: "/admin/vehicles",
-          title: "公務車 · 車輛",
-          desc: "車輛主檔、保養／保險／牌照稅到期與目前里程；改成維修中或停用時會列出受影響的預約",
-          detail: { title: "車輛資料" },
-        },
-        {
-          key: "bookings",
-          label: "預約總覽",
-          href: "/admin/vehicles/bookings",
-          title: "公務車 · 預約總覽",
-          desc: "全公司的用車預約；簽核本身在審核中心（種類選「公務車預約」），這裡可代為取消並通知本人",
-        },
-        {
-          key: "trips",
-          label: "用車紀錄",
-          href: "/admin/vehicles/trips",
-          title: "公務車 · 用車紀錄",
-          desc: "取車／還車里程、車況照片、費用與報銷狀態；可更正里程（需填理由）",
-          detail: { title: "用車紀錄" },
-        },
-        {
-          key: "settings",
-          label: "設定",
-          href: "/admin/vehicles/settings",
-          title: "公務車 · 設定",
-          desc: "費用對應的報銷類別、到期提醒、單次預約上限與提前取車時間",
-          narrow: true,
-        },
-      ],
     },
     {
       key: "reportCenter",
@@ -811,9 +820,9 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
   {
     key: "vehicles",
     label: "公務車",
-    desc: "車輛主檔、預約、取還車紀錄、保養與到期提醒；關閉時後台與員工端的公務車頁面一併隱藏",
+    desc: "車輛主檔、預約、取還車紀錄、保養與到期提醒；開啟後出現在後台左選單「總務」區，關閉時後台與員工端的公務車頁面一併隱藏",
     href: "/admin/vehicles",
-    section: "admin",
+    section: "generalAffairs",
   },
   {
     key: "worklog",
@@ -1112,7 +1121,7 @@ export function roleNavOf(role: string | null | undefined, features: Record<stri
   if (scope === ACCOUNTANT_DEFAULT_SCOPE) return ACCOUNTANT_DEFAULT_NAV;
   const tabs: RoleNavConfig["tabs"] = {};
   for (const [key, value] of Object.entries(scope.tabs)) if (isSectionKey(key)) tabs[key] = value;
-  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "admin"];
+  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "generalAffairs", "admin"];
   return { sections: order.filter((key) => scope.sections.includes(key)), tabs };
 }
 
@@ -1344,15 +1353,23 @@ export function subTabsFor(
 }
 
 /**
- * 某角色可見的分區（順序照側欄）：null＝全部（HR／平台管理員，人資區在會計區前面）。
+ * 某角色可見的分區（順序照側欄）：null＝全部（HR／平台管理員，人資區在會計區前面）；
+ * 總務區入口平常直達公務車，公務車模組未開啟時改走該區第一個可見分頁（值日／總機），
+ * 不會點進被 vehicles/layout.tsx 擋下的頁面。
  * 有限縮（會計）時會計區排到人資區前面，每個分區的 href 改成該角色在該區**第一個可見分頁**
  * （會計的人資區入口是 /admin/employees、管理區入口是 /admin/settings/ai-access）；
  * 一個分頁都不剩的分區不列。home 永遠在。
  */
 export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modules?: AdminModulesConfig | null): AdminSection[] {
-  if (!roleNav) return [...ADMIN_SECTIONS];
+  if (!roleNav) {
+    return ADMIN_SECTIONS.map((section) => {
+      if (section.key !== "generalAffairs") return section;
+      const first = tabsForSection("generalAffairs", modules ?? null)[0];
+      return first && first.href !== section.href ? { ...section, href: first.href } : section;
+    });
+  }
   const allowed = new Set<AdminSectionKey>(["home", ...roleNav.sections]);
-  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "admin"];
+  const order: AdminSectionKey[] = ["home", "review", "finance", "projects", "hr", "generalAffairs", "admin"];
   const out: AdminSection[] = [];
   for (const key of order) {
     const section = ADMIN_SECTIONS.find((s) => s.key === key);

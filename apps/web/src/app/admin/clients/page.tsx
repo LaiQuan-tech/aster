@@ -1,4 +1,5 @@
 "use client";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
@@ -104,17 +105,17 @@ export default function ClientsPage() {
       <Card>
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <input className={`${inputCls} max-w-xs`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋名稱 / 簡稱 / 統編 / 承辦 / 電話" />
-          <select
-            className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as ClientCategory | "")}
-            aria-label="客戶分類篩選"
-          >
-            <option value="">全部分類</option>
-            {categories.items.map((item) => (
-              <option key={item.code} value={item.code}>{item.label}{item.isActive ? "" : OPTION_INACTIVE_MARK}</option>
-            ))}
-          </select>
+          <div className="w-48">
+            <SearchableSelect
+              options={categories.items.map((item) => ({ id: item.code, label: `${item.label}${item.isActive ? "" : OPTION_INACTIVE_MARK}`, searchText: item.label }))}
+              value={categoryFilter}
+              onChange={(id) => setCategoryFilter(id as ClientCategory | "")}
+              placeholder="輸入分類搜尋"
+              emptyLabel="全部分類"
+              ariaLabel="客戶分類篩選"
+              inputClassName="rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
+            />
+          </div>
           <ManageOptionsButton listKey="client_category" label="管理分類" />
           {categories.error && (
             <button type="button" onClick={categories.reload} className="text-xs text-red-600 underline">分類載入失敗，點此重試</button>

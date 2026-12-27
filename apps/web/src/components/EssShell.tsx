@@ -63,8 +63,8 @@ function Badge({ count, label, inline }: { count: number; label: string; inline?
     <span
       className={
         inline
-          ? "ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-500 px-1.5 text-xs font-semibold leading-5 text-white"
-          : "absolute -right-2 -top-1 inline-flex min-w-[1.125rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-[1.125rem] text-white"
+          ? "ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--ios-red)] px-1.5 text-xs font-semibold leading-5 text-white"
+          : "absolute -right-2 -top-1 inline-flex min-w-[1.125rem] items-center justify-center rounded-full bg-[var(--ios-red)] px-1 text-[10px] font-semibold leading-[1.125rem] text-white"
       }
       aria-label={`${count} ${label}`}
     >

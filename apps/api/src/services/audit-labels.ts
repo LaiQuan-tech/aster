@@ -52,6 +52,8 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   project_share_adjustments: "專案分潤調整",
   project_billings: "專案請款",
   project_documents: "專案文件",
+  project_notes: "專案筆記本",
+  project_backup_records: "專案備份紀錄",
   project_subcontracts: "外包合約",
   project_subcontract_payments: "外包付款",
   contracts: "合約",
@@ -81,6 +83,60 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   knowledge_chunks: "文件庫",
   notifications: "通知",
   request_attachments: "申請單附件",
+  // 2026-12-27 稽核盤點：以下表早已掛 trigger／寫摘要稽核，但一直沒中文名，
+  // 篩選器與列表只能顯示英文表名；一次補齊（防漏測試守門：掛 trigger 的表
+  // 都要有中文名）。
+  birthday_gifts: "生日禮金",
+  bonus_runs: "獎金批次",
+  bonus_run_items: "獎金批次明細",
+  bonus_run_billing_items: "獎金批次每期分潤帶入（摘要，不含金額）",
+  calendar_import_drafts: "國定假日匯入草稿",
+  candidates: "招募候選人",
+  company_pages: "公司規章／福利頁",
+  disbursement_approval_steps: "匯款簽核關卡",
+  duty_rosters: "值日／總機排班",
+  duty_swap_requests: "值日／總機換班申請",
+  employee_certifications: "員工證照",
+  employee_educations: "員工學歷",
+  employee_job_history: "員工職務歷程",
+  employee_profile_change_requests: "員工個資變更申請",
+  employee_work_history: "員工工作經歷",
+  expense_claim_attachments: "費用申請附件",
+  festival_bonuses: "三節獎金",
+  income_tax_dependents: "所得稅扶養親屬",
+  interviews: "招募面試",
+  knowledge_documents: "文件庫文件",
+  late_reports: "遲到說明",
+  line_bind_codes: "LINE 綁定碼",
+  line_file_backups: "LINE 收檔備份",
+  nhi_dependents: "健保眷屬",
+  offers: "招募錄用",
+  overtime_settlements: "加班結算",
+  project_billing_bonus_caps: "專案獎金上限（摘要，不含比例）",
+  project_billing_bonus_dates: "每期款發獎金日（摘要）",
+  project_statuses: "專案看板欄位",
+  punch_notice_acks: "打卡宣導確認",
+  punch_reminder_log: "未打卡提醒紀錄",
+  salary_raises: "調薪",
+  special_leave_days: "特殊假日",
+  attendance_sheet_snapshots: "出勤月表快照",
+  vendor_bank_change_requests: "廠商收款帳號變更申請",
+  vehicles: "公務車",
+  vehicle_bookings: "公務車預約",
+  vehicle_maintenance_logs: "公務車保養紀錄",
+  vehicle_reminder_log: "公務車提醒紀錄",
+  vehicle_settings: "公務車設定",
+  vehicle_trip_costs: "公務車行程費用",
+  vehicle_trip_photos: "公務車行程照片",
+  vehicle_trips: "公務車行程",
+  work_logs: "工作日誌",
+  work_plans: "每週計畫",
+  worklog_interviews: "工作日誌面談",
+  // 應用層摘要稽核（表本身不掛整列 trigger，見 sql/0205 檔頭豁免清單）
+  law_watch_changes: "法規更新處理",
+  mcp_calls: "AI 連接（MCP）寫入呼叫",
+  mcp_grants: "AI 連接授權／金鑰",
+  mcp_pending_actions: "AI 連接待確認操作",
 }
 
 /** 欄位名 → 中文。跨表共用同名欄位就給通用的字（如 method → 方式）。 */
@@ -238,6 +294,9 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   // 薪資加減項（payroll_adjustments；2026-10-11）
   taxable: "課稅（併入薪資所得）",
   related_period: "更正月份",
+  bonus_run_id: "季獎金批次來源",
+  payroll_period: "寫入薪資月份",
+  payroll_rows: "寫入薪資列數",
   // 員工固定津貼（employee_fixed_allowances；2026-11-08）
   insurable: "計入投保薪資",
   tax_type: "課稅方式",
@@ -256,6 +315,26 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   amount_before: "原合約金額（未稅）",
   amount_after: "新合約金額（未稅）",
   superseded_at: "被取代時間",
+  // 摘要稽核（分潤／MCP／法規；2026-12-27）
+  people: "人數",
+  items_count: "明細列數",
+  has_cap: "有設獎金上限",
+  has_bonus_paid_on: "有設發獎金日",
+  has_bonus_amount: "有設本期獎金",
+  has_formula_note: "有設計算說明",
+  client_name: "AI 用戶端",
+  grant_id: "授權／金鑰",
+  tool: "工具",
+  path: "端點路徑",
+  confirmed: "確認方式",
+  pending_action_id: "待確認操作",
+  summary: "摘要",
+  revoked: "已撤銷",
+  run_id: "獎金批次",
+  billing_id: "請款期別",
+  source_id: "法規來源",
+  resolved_by_emp_id: "處理者",
+  resolve_note: "處理備註",
 }
 
 export function tableLabel(table: string): string {
@@ -267,6 +346,48 @@ export function fieldLabel(field: string): string {
 }
 
 type Row = Record<string, unknown> | null | undefined
+
+/**
+ * 顯示遮罩的敏感欄位（2026-12-27 稽核盤點）：audit_logs 整列存證據不變，
+ * 但稽核頁／抽屜回傳 diff 時，身分證與銀行帳號只留末 4 碼——看得出「有改、
+ * 改成哪個帳戶的尾碼」，不把完整號碼再散佈一份。薪資欄位不遮：稽核頁只有
+ * HR／platform_admin 看得到，薪資作業本來就是 HR 權限，「誰把誰的薪水從
+ * 多少改成多少」正是稽核要回答的問題；利潤類金額則走既有慣例（摘要稽核
+ * 不含金額，見 sql/0081）。巢狀 jsonb（features／snapshot 等）裡的同名鍵
+ * 一併遮罩。
+ */
+const SENSITIVE_KEYS = new Set([
+  "national_id",
+  "bank_account",
+  "bank_account_number",
+  "payee_bank_account",
+  "payee_bank_account_number",
+  "paying_bank_account",
+  "token_hash",
+  "client_secret_hash",
+  "code_hash",
+  "args_hash",
+  "password",
+  "password_hash",
+])
+
+function maskSensitiveValue(v: unknown): unknown {
+  if (typeof v !== "string" || v === "") return v
+  const tail = v.slice(-4)
+  return v.length > 4 ? `••••${tail}` : "••••"
+}
+
+/** 依鍵名遮罩敏感值（遞迴進巢狀物件／陣列）；非敏感原樣回傳。 */
+export function maskAuditValue(field: string, v: unknown): unknown {
+  if (SENSITIVE_KEYS.has(field)) return maskSensitiveValue(v)
+  if (Array.isArray(v)) return v.map((item) => maskAuditValue("", item))
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = maskAuditValue(k, val)
+    return out
+  }
+  return v
+}
 
 /** 永遠不列進 diff 的欄位（自動維護、無稽核價值）。 */
 const SKIP_ALWAYS = new Set(["updated_at"])
@@ -306,7 +427,12 @@ export function computeAuditDiff(action: string, oldRow: unknown, newRow: unknow
       const before = o?.[k]
       const after = n?.[k]
       if (same(before, after)) continue
-      out.push({ field: k, label: fieldLabel(k), before: before ?? null, after: after ?? null })
+      out.push({
+        field: k,
+        label: fieldLabel(k),
+        before: maskAuditValue(k, before ?? null),
+        after: maskAuditValue(k, after ?? null),
+      })
     }
     return out
   }
@@ -316,8 +442,8 @@ export function computeAuditDiff(action: string, oldRow: unknown, newRow: unknow
     .slice(0, LISTING_MAX)
     .map(([k, v]) =>
       action === "INSERT"
-        ? { field: k, label: fieldLabel(k), before: null, after: v }
-        : { field: k, label: fieldLabel(k), before: v, after: null },
+        ? { field: k, label: fieldLabel(k), before: null, after: maskAuditValue(k, v) }
+        : { field: k, label: fieldLabel(k), before: maskAuditValue(k, v), after: null },
     )
 }
 

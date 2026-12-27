@@ -1,4 +1,5 @@
 "use client";
+import { SearchableMultiSelect, SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, labelCls } from "@/components/admin-ui";
@@ -380,9 +381,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className={labelCls}>範本</label>
-                <select className={inputCls} value={aTemplate} onChange={(e) => setATemplate(e.target.value)}>
-                  {activeTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
+                <SearchableSelect options={activeTemplates.map((t) => ({ id: t.id, label: t.name, searchText: t.name }))} value={aTemplate} onChange={setATemplate} placeholder="輸入範本名稱搜尋" ariaLabel="範本" clearable={false} />
               </div>
               <div>
                 <label className={labelCls}>考核者（評分的人）</label>
@@ -397,9 +396,13 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
               </div>
               <div>
                 <label className={labelCls}>受評者（可多選）</label>
-                <select multiple className={`${inputCls} h-32`} value={aEmployees} onChange={(e) => setAEmployees(Array.from(e.target.selectedOptions).map((o) => o.value))}>
-                  {pickableEmployees(employees, aEmployees).filter((e) => e.id !== aReviewer).map((e) => <option key={e.id} value={e.id}>{empName(e.id)}</option>)}
-                </select>
+                <SearchableMultiSelect
+                  options={pickableEmployees(employees, aEmployees).filter((e) => e.id !== aReviewer).map((e) => ({ id: e.id, label: empName(e.id), searchText: `${e.emp_no ?? ""} ${e.name}` }))}
+                  values={aEmployees}
+                  onChange={setAEmployees}
+                  placeholder="輸入工號／姓名搜尋後勾選"
+                  ariaLabel="受評者（可多選）"
+                />
               </div>
             </div>
             {aEmployees.length > 0 && (

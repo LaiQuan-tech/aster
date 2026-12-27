@@ -63,6 +63,14 @@ import {
   type SummaryRunInput,
 } from "./bonus-run.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
+import {
+  BonusPayrollSchemaError,
+  bonusRunPayrollSummary,
+  postBonusRunToPayroll,
+  removeBonusRunFromPayroll,
+  type BonusPayrollItemInput,
+  type BonusPayrollResult,
+} from "./bonus-payroll.js"
 
 /**
  * 獎金季發放批次的 IO（bonus_runs／bonus_run_items）。算法在 bonus-run.ts（純函式），
@@ -1269,6 +1277,12 @@ export type RunDetail = {
   billingItems?: SerializedRunBillingItem[]
   /** 未入帳、暫不列入的每期款獎金（取自最近一次試算的快照）。 */
   pendingBillingItems?: SerializedRunBillingItem[]
+  /**
+   * 本批獎金寫進哪個月薪資（2026-12-27 季獎金入薪資連動，services/bonus-payroll.ts）。
+   * payRun 回應帶寫入結果；getRun 對已發放批次查 payroll_adjustments 來源列。
+   * null／省略＝還沒發放，或連動上線前發放的舊批次（沒有薪資列）。
+   */
+  payroll?: BonusPayrollResult | { periods: string[]; rowCount: number; total: number } | null
 }
 
 export async function getRun(tenantId: string, id: string): Promise<RunDetail | null> {
@@ -1277,7 +1291,8 @@ export async function getRun(tenantId: string, id: string): Promise<RunDetail | 
   const items = (await loadItemRows(tenantId, id)).filter((r) => !isStale(r)).map(serializeItem)
   items.sort(compareItems)
   const billingItems = (await loadRunBillingItemRows(tenantId, [id])).map(serializeRunBillingItem).sort(compareBillingItems)
-  return { run: serializeRun(row, await reversalOf(tenantId, id)), items, snapshot: row.snapshot, billingItems, pendingBillingItems: pendingOf(row.snapshot) }
+  const payroll = row.status === "paid" ? await bonusRunPayrollSummary(tenantId, id) : null
+  return { run: serializeRun(row, await reversalOf(tenantId, id)), items, snapshot: row.snapshot, billingItems, pendingBillingItems: pendingOf(row.snapshot), payroll }
 }
 
 function pendingOf(snapshot: Record<string, unknown> | null): SerializedRunBillingItem[] {
@@ -1812,6 +1827,36 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
     }
   }
 
+  // 季獎金撥入當月薪資（2026-12-27 業主政策，services/bonus-payroll.ts）：
+  // 狀態改 paid 之前先把每人每案金額寫成薪資加減項（發放日所在月，鎖定／
+  // 定稿順延下月；唯一鍵防重複）。寫不進去就整批不發放——不讓「批次已
+  // 凍結、錢沒進薪資」發生；migration 0208 未套用 → 409 明講。
+  const payrollItems: BonusPayrollItemInput[] = [
+    ...items.map((r) => ({
+      projectId: r.project_id,
+      employeeId: r.employee_id,
+      amount: num(r.amount) ?? 0,
+      projectCode: r.snapshot?.projectCode ?? null,
+      projectName: r.snapshot?.projectName ?? null,
+      source: "pool" as const,
+    })),
+    ...billingRows.map((b) => ({
+      projectId: b.project_id,
+      employeeId: b.employee_id,
+      amount: num(b.amount) ?? 0,
+      projectCode: b.snapshot?.projectCode ?? null,
+      projectName: b.snapshot?.projectName ?? null,
+      source: "billing" as const,
+    })),
+  ]
+  let payroll: BonusPayrollResult
+  try {
+    payroll = await postBonusRunToPayroll(tenantId, { id, label: current.label, kind: current.kind }, payrollItems, paidOn, actor.empId)
+  } catch (err) {
+    if (err instanceof BonusPayrollSchemaError) throw new BonusRunError(409, "migration_required", { migration: "0208" })
+    throw err
+  }
+
   // 原子更新：WHERE 帶 status='approved' 且用 .select() 拿回受影響列數，取代先前的
   // 「check-then-update」——兩個併發 pay 都通過前面的 current.status 檢查後，
   // 只有先落地的那個真的把列改成 paid；另一個的 WHERE 子句因為列已經不是 approved
@@ -1825,6 +1870,10 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
     .eq("status", "approved")
     .select("id")
   if (error) {
+    // 狀態沒改成 paid → 剛寫進薪資的列要清掉（批次未發放，錢不能先進薪資）。
+    // 先確認不是併發的另一位發放者已成功（那時列是正確的，不能清）。
+    const after = await loadRun(tenantId, id).catch(() => null)
+    if (after && after.status !== "paid") await removeBonusRunFromPayroll(tenantId, id)
     // migration 0120 觸發器：同一期同一人已在別批發放、或核准後每期分潤被改過 → 不發（請重算）。
     if (error.code === BILLING_BONUS_PAID_ERRCODE) throw new BonusRunError(409, "stale_billing_items")
     throw new Error(`bonus-run payRun: ${error.message}`)
@@ -1838,11 +1887,19 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
     recordId: id,
     action: "UPDATE",
     oldRow: { status: "approved", paid_on: null },
-    newRow: { status: "paid", paid_on: paidOn, paid_by_emp_id: actor.empId, totals: current.totals },
+    newRow: {
+      status: "paid",
+      paid_on: paidOn,
+      paid_by_emp_id: actor.empId,
+      totals: current.totals,
+      payroll_period: payroll.period,
+      payroll_rows: payroll.rowCount,
+    },
     actorEmpId: actor.empId,
     context: "POST /bonus-runs/:id/pay",
   })
-  return getRun(tenantId, id)
+  const detail = await getRun(tenantId, id)
+  return detail ? { ...detail, payroll } : detail
 }
 
 /**

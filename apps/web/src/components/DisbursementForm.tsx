@@ -2,15 +2,17 @@
 
 import { splitAccountSnapshot } from "@/lib/payee-account";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, inputCls, labelCls, PrimaryButton, ErrorText } from "@/components/admin-ui";
-import { vendorOptionLabel, type Vendor } from "@/lib/company-api";
+import type { Vendor } from "@/lib/company-api";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { QuickNewVendorForm } from "@/components/QuickNewVendorForm";
+import { companySearchOptions, projectOptionsOf, vendorOptionsOf } from "@/lib/entity-options";
 import {
   bankAccountOptionLabel, bankAccountsBlockMessage, bankAccountsState, defaultBankAccountId, listVendorBankAccounts, nonPrimaryAccountNotice, selectableBankAccounts, vendorWithBankAccount, type BankAccountsLoad,
 } from "@/lib/vendor-bank-accounts";
-import { companyOptions } from "@/lib/company-options";
 import {
   PAYING_COMPANY_SOURCE_TEXT, allocationTotals, amountsFollowAllocations, suggestPayingCompany, suggestReceiptIssuer, withAllocations, withInvoiceNo,
 } from "@/lib/disbursement-autofill";
@@ -243,6 +245,7 @@ export default function DisbursementForm({
   error,
   onSubmit,
   onCancel,
+  onVendorCreated,
 }: {
   vendors: Vendor[];
   /** 全部公司（含已停用）；下拉只列啟用的，加上這張單目前已選的（見 lib/company-options.ts）。 */
@@ -261,6 +264,8 @@ export default function DisbursementForm({
   error?: string | null;
   onSubmit: (body: DisbursementInput) => void | Promise<void>;
   onCancel?: () => void;
+  /** 下拉快速新增廠商建好後通知呼叫端更新名冊（沒給也沒關係，表單自己記住新廠商）。 */
+  onVendorCreated?: (vendor: Vendor) => void;
 }) {
   const [state, setState] = useState(() => initFromDisbursement(initial));
   /** 實付／代扣／毛額被人改過（或載入時就跟分攤對不上）→ 之後改分攤不再自動加總。 */
@@ -279,6 +284,13 @@ export default function DisbursementForm({
   const [forceReason, setForceReason] = useState("");
   // 第五輪第 5 項：登錄廠商零分攤、廠商仍有未付期款 → 勾選「確定為非期款支出」才送（後端 409 vendor_has_unpaid_installments 為準）。
   const [confirmNonInstallment, setConfirmNonInstallment] = useState(false);
+  /** 下拉快速新增剛建的廠商（呼叫端名冊還沒更新前先自己記住，選中與帶入帳戶都靠它）。 */
+  const [extraVendors, setExtraVendors] = useState<Vendor[]>([]);
+  const [newVendorName, setNewVendorName] = useState<string | null>(null);
+  const allVendors = useMemo(() => {
+    const ids = new Set(vendors.map((v) => v.id));
+    return [...vendors, ...extraVendors.filter((v) => !ids.has(v.id))];
+  }, [vendors, extraVendors]);
 
   const set = <K extends keyof typeof state>(k: K, v: (typeof state)[K]) => setState((s) => ({ ...s, [k]: v }));
   /** 手動收款的帳號／戶名有沒有被改過（沒改就原樣回送既有快照，驗收第三輪）。 */
@@ -338,7 +350,7 @@ export default function DisbursementForm({
     vendorPickedRef.current = true;
     preselectAccountRef.current = true;
     setVendorBankAccountId(null);
-    const v = vendors.find((x) => x.id === vendorId);
+    const v = allVendors.find((x) => x.id === vendorId);
     setState((s) => ({
       ...s,
       vendorId,
@@ -353,7 +365,7 @@ export default function DisbursementForm({
 
   /** 選帳號：銀行四欄整組換成該帳號（唯讀，後端以帳號 id 重讀為準）。 */
   function applyBankAccount(id: string | null, list = bankAccounts ?? []) {
-    const roster = vendors.find((x) => x.id === state.vendorId);
+    const roster = allVendors.find((x) => x.id === state.vendorId);
     if (!roster) return;
     const v = vendorWithBankAccount(roster, list.find((a) => a.id === id));
     setVendorBankAccountId(id);
@@ -421,7 +433,7 @@ export default function DisbursementForm({
   const withheldNum = toNum(state.withheldAmount);
   // 付錯人防線（2026-11-16，後端 400 allocation_vendor_mismatch 為準）：收款方是登錄廠商時，
   // 分攤到的期款必須屬於同一家廠商——從乙的應付開單後把廠商改成甲，這裡就標紅並鎖住儲存。
-  const rosterVendor = state.payeeKind === "vendor" ? vendors.find((v) => v.id === state.vendorId) : undefined;
+  const rosterVendor = state.payeeKind === "vendor" ? allVendors.find((v) => v.id === state.vendorId) : undefined;
   const chosenAccount = vendorBankAccountId ? bankAccounts?.find((a) => a.id === vendorBankAccountId) : undefined;
   const selectedVendor = rosterVendor && vendorWithBankAccount(rosterVendor, chosenAccount);
   const accountOptions = selectableBankAccounts(bankAccounts ?? [], vendorBankAccountId);
@@ -604,7 +616,7 @@ export default function DisbursementForm({
                   onChange={() => {
                     // 驗收第六輪：切換邏輯在純函式 switchPayeeKind（有單元測試）——其他 → 廠商先暫存四欄，
                     // 沒選廠商就切回其他 → 還原（dirty 也還原）；選過廠商或原本是廠商單 → 清空並標 dirty（存檔送兩欄 null）。
-                    const r = switchPayeeKind(state, k, vendors, {
+                    const r = switchPayeeKind(state, k, allVendors, {
                       dirty: manualAccountDirty,
                       stash: payeeStashRef.current,
                       vendorPicked: vendorPickedRef.current,
@@ -627,14 +639,48 @@ export default function DisbursementForm({
         <div />
 
         {state.payeeKind === "vendor" ? (
-          <div>
+          <div className={newVendorName !== null ? "sm:col-span-2" : undefined}>
             <label className={labelCls}>廠商</label>
-            <select className={inputCls} value={state.vendorId} onChange={(e) => handleVendorSelect(e.target.value)}>
-              <option value="">選擇廠商…</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>{vendorOptionLabel(v)}</option>
-              ))}
-            </select>
+            <SearchableSelect
+              options={vendorOptionsOf(allVendors)}
+              value={state.vendorId}
+              onChange={handleVendorSelect}
+              placeholder="輸入廠商簡稱／名稱搜尋"
+              emptyLabel="選擇廠商…"
+              notFoundText="名冊裡找不到這家廠商"
+              ariaLabel="廠商"
+              onQuickCreate={(typed) => setNewVendorName(typed)}
+              quickCreateLabel={(typed) => `＋ 新增廠商「${typed}」`}
+            />
+            {newVendorName !== null && (
+              <QuickNewVendorForm
+                key={newVendorName}
+                className="mt-2"
+                vendors={allVendors}
+                initialName={newVendorName}
+                onCancel={() => setNewVendorName(null)}
+                onPicked={(vendor, created) => {
+                  if (created) {
+                    setExtraVendors((cur) => [...cur, vendor]);
+                    onVendorCreated?.(vendor);
+                  }
+                  setNewVendorName(null);
+                  // 建好自動選中並帶入名冊帳戶（新廠商帳戶待覆核時，表單下方會提示只能存草稿）。
+                  vendorPickedRef.current = true;
+                  preselectAccountRef.current = true;
+                  setVendorBankAccountId(null);
+                  setState((cur) => ({
+                    ...cur,
+                    vendorId: vendor.id,
+                    payeeName: vendor.name,
+                    payeeBankName: vendor.bankName ?? "",
+                    payeeBankAccount: vendor.bankAccount ?? "",
+                    payeeAccountHolder: vendor.accountHolder ?? "",
+                    payeeBankCode: vendor.bankCode ?? "",
+                  }));
+                }}
+              />
+            )}
           </div>
         ) : (
           <div>
@@ -726,12 +772,14 @@ export default function DisbursementForm({
 
         <div>
           <label className={labelCls}>付款公司 *</label>
-          <select className={inputCls} value={state.payingCompanyId} aria-label="付款公司" onChange={(e) => { setCompanyManual(true); set("payingCompanyId", e.target.value); }}>
-            <option value="">選擇付款公司…</option>
-            {companyOptions(companies, state.payingCompanyId, { markDefault: true }).map((o) => (
-              <option key={o.id} value={o.id}>{o.label}</option>
-            ))}
-          </select>
+          <SearchableSelect
+            options={companySearchOptions(companies, state.payingCompanyId, { markDefault: true })}
+            value={state.payingCompanyId}
+            onChange={(id) => { setCompanyManual(true); set("payingCompanyId", id); }}
+            placeholder="輸入公司名稱搜尋"
+            emptyLabel="選擇付款公司…"
+            ariaLabel="付款公司"
+          />
           {companyHint && <p className={`mt-1 text-xs ${state.payingCompanyId ? "text-gray-400" : "text-amber-700"}`}>{companyHint}</p>}
         </div>
         <div>
@@ -796,12 +844,14 @@ export default function DisbursementForm({
 
         <div>
           <label className={labelCls}>收據抬頭</label>
-          <select className={inputCls} value={state.receiptIssuerCompanyId} aria-label="收據抬頭" onChange={(e) => { setIssuerManual(true); set("receiptIssuerCompanyId", e.target.value); }}>
-            <option value="">—</option>
-            {companyOptions(companies, state.receiptIssuerCompanyId).map((o) => (
-              <option key={o.id} value={o.id}>{o.label}</option>
-            ))}
-          </select>
+          <SearchableSelect
+            options={companySearchOptions(companies, state.receiptIssuerCompanyId)}
+            value={state.receiptIssuerCompanyId}
+            onChange={(id) => { setIssuerManual(true); set("receiptIssuerCompanyId", id); }}
+            placeholder="輸入公司名稱搜尋"
+            emptyLabel="—"
+            ariaLabel="收據抬頭"
+          />
         </div>
         <div>
           <label className={labelCls}>收據編號</label>
@@ -867,12 +917,16 @@ export default function DisbursementForm({
                         {r.fromPayable ? (
                           <span className="text-gray-700">{proj ? `${proj.code ?? ""} ${proj.name}` : r.projectId}</span>
                         ) : (
-                          <select className={`${inputCls} text-xs`} value={r.projectId} onChange={(e) => patchRow(r.key, { projectId: e.target.value })}>
-                            <option value="">選擇專案…</option>
-                            {projects.map((p) => (
-                              <option key={p.id} value={p.id}>{p.code ? `${p.code} ` : ""}{p.name}</option>
-                            ))}
-                          </select>
+                          <SearchableSelect
+                            options={projectOptionsOf(projects)}
+                            value={r.projectId}
+                            onChange={(id) => patchRow(r.key, { projectId: id })}
+                            placeholder="輸入專案編號／名稱搜尋"
+                            emptyLabel="選擇專案…"
+                            ariaLabel="分攤專案"
+                            inputClassName={`${inputCls} text-xs`}
+                            footerLink={{ href: "/admin/projects", label: "＋ 新增專案（到專案頁建立，另開分頁）" }}
+                          />
                         )}
                       </td>
                       <td className="py-1.5 pr-2 text-xs text-gray-500">
@@ -902,23 +956,32 @@ export default function DisbursementForm({
         <div className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-gray-200 p-3">
           <div>
             <label className={labelCls}>從應付清單帶入 · 專案</label>
-            <select className={`${inputCls} text-xs`} value={pickProjectId} onChange={(e) => { setPickProjectId(e.target.value); setPickPaymentId(""); }}>
-              <option value="">選擇專案…</option>
-              {pickableProjects.map((p) => (
-                <option key={p.id} value={p.id}>{p.code ? `${p.code} ` : ""}{p.name}</option>
-              ))}
-            </select>
+            <SearchableSelect
+              options={projectOptionsOf(pickableProjects)}
+              value={pickProjectId}
+              onChange={(id) => { setPickProjectId(id); setPickPaymentId(""); }}
+              placeholder="輸入專案編號／名稱搜尋"
+              emptyLabel="選擇專案…"
+              ariaLabel="應付清單專案"
+              inputClassName={`${inputCls} text-xs`}
+            />
           </div>
           <div>
             <label className={labelCls}>期款</label>
-            <select className={`${inputCls} text-xs`} value={pickPaymentId} onChange={(e) => setPickPaymentId(e.target.value)} disabled={!pickProjectId}>
-              <option value="">選擇期款…</option>
-              {availablePayablesForProject.map((p) => (
-                <option key={p.subcontractPaymentId} value={p.subcontractPaymentId}>
-                  第 {p.installmentNo} 期・{p.vendorName ?? "—"}・淨額 {fmtMoney(p.netAmount)}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              options={availablePayablesForProject.map((p) => ({
+                id: p.subcontractPaymentId,
+                label: `第 ${p.installmentNo} 期・${p.vendorName ?? "—"}・淨額 ${fmtMoney(p.netAmount)}`,
+                searchText: `${p.installmentNo} ${p.vendorName ?? ""}`,
+              }))}
+              value={pickPaymentId}
+              onChange={setPickPaymentId}
+              placeholder="輸入期別／廠商搜尋"
+              emptyLabel="選擇期款…"
+              ariaLabel="應付期款"
+              disabled={!pickProjectId}
+              inputClassName={`${inputCls} text-xs`}
+            />
           </div>
           <button type="button" onClick={addPickedPayable} disabled={!pickPaymentId} className="rounded-md border border-gray-300 px-3 py-2 text-xs text-gray-700 disabled:opacity-50">
             ＋ 加入這筆期款

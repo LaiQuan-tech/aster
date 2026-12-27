@@ -135,7 +135,7 @@ const area = (m: Mounted) => m.all((n) => n.nodeName === "TEXTAREA")[0]!;
 describe("規則參數頁：總覽", () => {
   it("一進來就是對照表：總結、目前版本、已排定的下一版、每列的目前設定與法規建議", async () => {
     const m = await show();
-    expect(m.text()).toMatch(/\d+ 項不符法定、要調整，\d+ 項要人工確認；其餘 \d+ 項沒有問題/);
+    expect(m.text()).toMatch(/\d+ 項要確認，\d+ 項要人工確認；其餘 \d+ 項沒有問題/);
     expect(m.text()).toContain("目前採用：第 1 版，2020-01 起");
     expect(m.text()).toContain("已排定：第 2 版 2098-05 起採用");
     expect(rowText(m, "ot-weekday_ot")).toContain("第 1～2 小時 ×1.334\n第 3 小時起 ×1.667");
@@ -567,7 +567,7 @@ describe("規則參數頁：修改一項", () => {
   it("低於法定的項目有「填入法規建議值」：只填表單、不送出；按儲存後只有那一段改變", async () => {
     const m = await show();
     // 休息日第 3～8 小時法定 1⅔、超過 8 小時 2⅔；測試資料存的偏低。
-    expect(rowText(m, "ot-rest_day")).toContain("低於法定");
+    expect(rowText(m, "ot-rest_day")).toContain("要確認");
     await edit(m, "休息日出勤");
     await click(m, "填入法規建議值");
     expect(puts).toEqual([]);

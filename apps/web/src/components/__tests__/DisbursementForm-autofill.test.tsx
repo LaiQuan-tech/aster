@@ -26,6 +26,13 @@ async function open(initial: object, payables: Payable[] = []) {
 const byLabel = (m: Mounted, label: string) => m.all((n) => n.attrs["aria-label"] === label)[0]!;
 const click = (m: Mounted, text: string) => act(async () => void propsOf(m.all((n) => n.nodeName === "BUTTON" && n.textContent === text)[0]!).onClick({}));
 const change = (m: Mounted, label: string, value: string) => act(async () => void propsOf(byLabel(m, label)).onChange({ target: { value } }));
+/** 可搜尋下拉（付款公司／收據抬頭）：聚焦打開清單，點選項文字（公司 id 對照顯示名）。 */
+const COMPANY_NAME: Record<string, string> = { c1: "預設公司", c2: "專案公司" };
+const pickCompany = async (m: Mounted, label: string, companyId: string) => {
+  await act(async () => void propsOf(byLabel(m, label)).onFocus({}));
+  const opt = m.all((n) => n.attrs.role === "option" && n.textContent.includes(COMPANY_NAME[companyId]!))[0]!;
+  await act(async () => void propsOf(opt).onClick({}));
+};
 
 const saved = {
   id: "d1", payeeKind: "other", payeeName: "測試收款人", payingCompanyId: "c2", method: "transfer", amount: 700, withheldAmount: 0,
@@ -65,7 +72,7 @@ describe("DisbursementForm", () => {
     );
     expect(m.text()).toContain("依專案承接公司帶入");
     expect(m.text()).toContain("三格依下方分攤自動加總");
-    await change(m, "付款公司", "c1");
+    await pickCompany(m, "付款公司", "c1");
     expect(m.text()).not.toContain("依專案承接公司帶入");
     await click(m, "送出測試");
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({ payingCompanyId: "c1", amount: 900, withheldAmount: 100 });
@@ -94,10 +101,15 @@ describe("DisbursementForm", () => {
   const draft = { payeeKind: "other", payeeName: "測試工作室", method: "transfer", amount: 900, withheldAmount: 100 };
   const value = (m: Mounted, label: string) => propsOf(byLabel(m, label)).value as unknown;
   const removeFirst = (m: Mounted) => act(async () => void propsOf(m.all((n) => n.nodeName === "BUTTON" && n.textContent === "移除")[0]!).onClick({}));
-  const selectWith = (m: Mounted, option: string) => m.all((n) => n.nodeName === "SELECT" && n.textContent.includes(option))[0]!;
-  const addPayable = async (m: Mounted, id: string) => {
-    await act(async () => void propsOf(selectWith(m, "選擇專案…")).onChange({ target: { value: "p1" } }));
-    await act(async () => void propsOf(selectWith(m, "選擇期款…")).onChange({ target: { value: id } }));
+  /** 從應付清單帶入：專案與期款都是可搜尋下拉，聚焦後點選項。 */
+  const pickFrom = async (m: Mounted, label: string, optionText: string) => {
+    await act(async () => void propsOf(byLabel(m, label)).onFocus({}));
+    const opt = m.all((n) => n.attrs.role === "option" && n.textContent.includes(optionText))[0]!;
+    await act(async () => void propsOf(opt).onClick({}));
+  };
+  const addPayable = async (m: Mounted, _id: string) => {
+    await pickFrom(m, "應付清單專案", "測試專案");
+    await pickFrom(m, "應付期款", "第 1 期");
     await click(m, "＋ 加入這筆期款");
   };
 
@@ -105,10 +117,10 @@ describe("DisbursementForm", () => {
     const { m } = await open({ ...draft, payingCompanyId: "", allocations: [row("pay-1"), row("pay-2")] }, [payable("pay-1", "c1"), payable("pay-2", "c2")]);
     expect(m.text()).toContain("分屬不同公司");
     await removeFirst(m);
-    expect(value(m, "付款公司")).toBe("c2");
+    expect(value(m, "付款公司")).toContain("專案公司");
     expect(m.text()).toContain("依專案承接公司帶入");
     await removeFirst(m);
-    expect(value(m, "付款公司")).toBe("c1");
+    expect(value(m, "付款公司")).toContain("預設公司");
     expect(m.text()).not.toContain("依專案承接公司帶入");
     await m.unmount();
   });
@@ -120,14 +132,14 @@ describe("DisbursementForm", () => {
     await addPayable(m, "pay-2");
     expect(value(m, "收據抬頭")).toBe("");
     await removeFirst(m);
-    expect(value(m, "收據抬頭")).toBe("c2");
+    expect(value(m, "收據抬頭")).toContain("專案公司");
     await m.unmount();
     const manual = await open(initial, list);
-    await change(manual.m, "收據抬頭", "c1");
-    await change(manual.m, "付款公司", "c1");
+    await pickCompany(manual.m, "收據抬頭", "c1");
+    await pickCompany(manual.m, "付款公司", "c1");
     await addPayable(manual.m, "pay-2");
     await removeFirst(manual.m);
-    expect([value(manual.m, "收據抬頭"), value(manual.m, "付款公司")]).toEqual(["c1", "c1"]);
+    expect([value(manual.m, "收據抬頭"), value(manual.m, "付款公司")].every((v) => String(v).includes("預設公司"))).toBe(true);
     await manual.m.unmount();
   });
 });

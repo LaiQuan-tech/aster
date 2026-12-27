@@ -388,7 +388,7 @@ describe("文案", () => {
   it("月表：與會議決議的字面一致", () => {
     expect(SHEET_FILTER_TEXT.showAll(30)).toBe("顯示全月（30 天）");
     expect(SHEET_FILTER_TEXT.hidden(22)).toBe("已隱藏 22 天正常出勤");
-    expect(SHEET_FILTER_TEXT.emptyTitle).toBe("本月沒有請假、加班或異常");
+    expect(SHEET_FILTER_TEXT.emptyTitle).toBe("本月沒有請假、加班或待確認項目");
     expect(SHEET_FILTER_TEXT.emptyHint(30)).toContain("顯示全月");
   });
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { projectOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { DinnerToggle, InlineTextCell } from "@/components/AttendanceSheetTable";
@@ -165,23 +167,22 @@ function EssDayEditor({
       </div>
       <label className="flex items-center gap-2">
         <span className={label}>專案</span>
-        <select
-          className="min-h-9 flex-1 rounded border border-gray-300 bg-white px-2 text-sm"
-          value={day.projectId ?? ""}
-          onChange={(e) => void onPatch({ projectId: e.target.value || null })}
-          aria-label={`${day.date} 專案`}
-        >
-          <option value="">（無）</option>
-          {day.projectId && !(projects ?? []).some((p) => p.id === day.projectId) && (
-            <option value={day.projectId}>{day.projectName ?? "目前專案"}</option>
-          )}
-          {(projects ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.code ? `${p.code} ` : ""}
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <span className="min-w-0 flex-1">
+          <SearchableSelect
+            options={[
+              ...(day.projectId && !(projects ?? []).some((p) => p.id === day.projectId)
+                ? [{ id: day.projectId, label: day.projectName ?? "目前專案" }]
+                : []),
+              ...projectOptionsOf(projects ?? []),
+            ]}
+            value={day.projectId ?? ""}
+            onChange={(id) => void onPatch({ projectId: id || null })}
+            placeholder="輸入專案編號／名稱搜尋"
+            emptyLabel="（無）"
+            ariaLabel={`${day.date} 專案`}
+            inputClassName="min-h-9 w-full rounded border border-gray-300 bg-white px-2 text-sm"
+          />
+        </span>
       </label>
       <div className="flex items-center gap-2">
         <span className={label}>晚餐</span>
@@ -194,7 +195,7 @@ function EssDayEditor({
       </div>
       {needsAck && (
         <div className="flex items-start gap-2">
-          <span className={label}>異常說明</span>
+          <span className={label}>待確認說明</span>
           <InlineTextCell value={day.anomalyAck} editable placeholder="請填說明" onSave={(v) => onPatch({ anomalyAck: v })} />
         </div>
       )}

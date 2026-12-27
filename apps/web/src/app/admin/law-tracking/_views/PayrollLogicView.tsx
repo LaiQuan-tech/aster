@@ -34,7 +34,7 @@ export function PayrollLogicView() {
           </p>
           <p>
             <span className="font-medium text-gray-900">公司設定和法定不一樣時</span>
-            ：兩個都列出來，並標明系統實際用哪一個。勞健保費率與級距一律照政府公告；加班、工時等公司可以自己訂的項目照公司設定，低於法定的地方會用黃色提醒。
+            ：兩個都列出來，並標明系統實際用哪一個。勞健保費率與級距一律照政府公告；加班、工時等公司可以自己訂的項目照公司設定，要確認的地方會用黃色提醒，明細會寫明法定標準。
           </p>
           <p>舉例一律用月薪 {EXAMPLE_BASE_SALARY.toLocaleString("zh-TW")} 元示範，不是任何人的實際薪資。</p>
         </div>

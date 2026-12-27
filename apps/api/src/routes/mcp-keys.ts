@@ -260,6 +260,16 @@ mcpKeysRouter.post("/me/mcp/pending/:id/decision", ...guards, async (req: Reques
       return
     }
     if (!approve) {
+      // 稽核摘要（2026-12-27 盤點）：拒絕以前沒紀錄；只記決策，不記 body。
+      await writeAuditLog({
+        tenantId,
+        tableName: "mcp_pending_actions",
+        recordId: id,
+        action: "UPDATE",
+        oldRow: { status: "pending" },
+        newRow: { status: "rejected", client_name: claimed.client_name, method: claimed.method, path: claimed.path },
+        context: "POST /me/mcp/pending/:id/decision — 本人拒絕待確認操作",
+      })
       res.json(pendingView(claimed))
       return
     }

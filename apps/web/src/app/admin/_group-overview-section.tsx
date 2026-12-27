@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
@@ -119,14 +120,15 @@ export function GroupOverviewSection({
             {data && (
               <div>
                 <label className={labelCls} htmlFor="go-trend">月趨勢對象</label>
-                <select id="go-trend" className={inputCls} value={trendValue} onChange={(e) => setTrendTarget(e.target.value)}>
-                  <option value="group">集團合計</option>
-                  {data.companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  id="go-trend"
+                  options={[{ id: "group", label: "集團合計" }, ...data.companies.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))]}
+                  value={trendValue}
+                  onChange={setTrendTarget}
+                  placeholder="輸入公司名稱搜尋"
+                  ariaLabel="月趨勢對象"
+                  clearable={false}
+                />
               </div>
             )}
           </div>

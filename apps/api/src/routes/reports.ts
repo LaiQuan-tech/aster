@@ -522,7 +522,7 @@ reportsRouter.get(
       })
 
       // Aggregate by kind × status.
-      const aggKey = (k: string, s: string) => `${k} ${s}`
+      const aggKey = (k: string, s: string) => `${k}\u0000${s}`
       const aggMap = new Map<string, { kind: string; status: string; count: number; hours: number }>()
       for (const r of inWindow) {
         const key = aggKey(r.kind, r.status)

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Button, Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
@@ -146,26 +147,12 @@ export function CashflowView({
           {(multiCompany || filters.companyId) && (
             <label>
               <span className={labelCls}>公司</span>
-              <select className={inputCls} value={filters.companyId} onChange={(e) => set({ companyId: e.target.value })}>
-                <option value="">全集團</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect options={companies.map((c) => ({ id: c.id, label: c.label, searchText: c.label }))} value={filters.companyId} onChange={(id) => set({ companyId: id })} placeholder="輸入公司名稱搜尋" emptyLabel="全集團" ariaLabel="公司" />
             </label>
           )}
           <label>
             <span className={labelCls}>專案</span>
-            <select className={inputCls} value={filters.projectId} onChange={(e) => set({ projectId: e.target.value })}>
-              <option value="">全部</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect options={projects.map((p) => ({ id: p.id, label: p.label, searchText: p.label }))} value={filters.projectId} onChange={(id) => set({ projectId: id })} placeholder="輸入專案編號／名稱搜尋" emptyLabel="全部" ariaLabel="專案" />
           </label>
           <label className="col-span-2">
             <span className={labelCls}>關鍵字</span>

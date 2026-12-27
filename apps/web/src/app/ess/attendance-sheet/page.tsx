@@ -193,7 +193,7 @@ export default function AttendanceSheetPage() {
       <Card>
         <div className="no-print mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <p className="text-sm text-gray-500">
-            每月出勤自動彙整，補填內容／備註／異常說明後送出，經主管與人事覆核後鎖定。
+            每月出勤自動彙整，補填內容／備註／待確認說明後送出，經主管與人事覆核後鎖定。
           </p>
           <MonthPicker value={period} onChange={setPeriod} disabled={loading} />
         </div>
@@ -228,8 +228,8 @@ export default function AttendanceSheetPage() {
                 </p>
               )}
               {editable && blockers.length > 0 && (
-                <div className="no-print rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                  <p className="mb-1 font-medium">送出前請先在表格中說明以下需處理異常：</p>
+                <div className="no-print rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  <p className="mb-1 font-medium">送出前請先在表格中說明以下待確認項目：</p>
                   <ul className="list-disc space-y-0.5 pl-4">
                     {blockers.map((b, i) => (
                       <li key={`${b.date}-${i}`}>
@@ -271,7 +271,7 @@ export default function AttendanceSheetPage() {
                 </span>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                   {row.anomalyCount.error > 0 && (
-                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-700">需處理 {row.anomalyCount.error}</span>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">待確認 {row.anomalyCount.error}</span>
                   )}
                   {row.anomalyCount.warn > 0 && (
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-700">提醒 {row.anomalyCount.warn}</span>

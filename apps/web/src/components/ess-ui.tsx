@@ -51,7 +51,7 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className={cx("ios-card rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5", className)}>
+    <section className={cx("ios-card rounded-[20px] border border-gray-100 bg-white p-4 shadow-sm sm:p-5", className)}>
       {(title || action) && (
         <div className="mb-3 flex items-center justify-between gap-3">
           {title ? <h2 className="text-[17px] font-semibold leading-snug tracking-tight text-gray-900">{title}</h2> : <span />}
@@ -81,7 +81,7 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: "text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:brightness-[1.06] active:brightness-95",
   secondary:
     "bg-white text-gray-800 shadow-[0_0_0_0.5px_rgba(60,60,67,0.2),0_1px_2px_rgba(0,0,0,0.05)] hover:bg-gray-50 active:bg-gray-100",
-  danger: "bg-red-600 text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:bg-red-700",
+  danger: "bg-[var(--ios-red)] text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:brightness-[1.06] active:brightness-95",
   ghost: "text-gray-600 hover:bg-[var(--ios-fill)] active:bg-black/[0.08]",
 };
 
@@ -138,12 +138,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export type PillTone = "gray" | "green" | "amber" | "red" | "blue" | "brand";
 
+/* iOS 語意色淡底（與後台同一語言：綠＝完成、藍＝進行、橘＝待注意、紅＝異常）。 */
 const PILL_TONE: Record<PillTone, string> = {
-  gray: "bg-gray-100 text-gray-600",
-  green: "bg-green-50 text-green-700",
-  amber: "bg-amber-50 text-amber-700",
-  red: "bg-red-50 text-red-700",
-  blue: "bg-blue-50 text-blue-700",
+  gray: "bg-[var(--ios-fill)] text-gray-600",
+  green: "bg-[color-mix(in_srgb,var(--ios-green)_14%,white)] text-[#1d7a3a]",
+  amber: "bg-[color-mix(in_srgb,var(--ios-orange)_16%,white)] text-[#9a5b00]",
+  red: "bg-[color-mix(in_srgb,var(--ios-red)_12%,white)] text-[#c81e1e]",
+  blue: "bg-[color-mix(in_srgb,var(--ios-blue)_12%,white)] text-[#0058c7]",
   brand: "",
 };
 
@@ -172,7 +173,7 @@ export function Pill({ tone, children, className }: { tone: PillTone; children: 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center">
-      <span aria-hidden="true" className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--ios-fill)] text-gray-400">
+      <span aria-hidden="true" className="mb-1.5 flex h-12 w-12 items-center justify-center rounded-2xl text-[var(--brand)]" style={{ backgroundColor: "color-mix(in srgb, var(--brand) 10%, white)" }}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="h-5 w-5">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
@@ -497,8 +498,8 @@ export function useToast(): ToastApi {
 }
 
 const TOAST_TONE: Record<ToastTone, string> = {
-  success: "bg-green-600/95",
-  error: "bg-red-600/95",
+  success: "bg-[color-mix(in_srgb,var(--ios-green)_92%,black)]/95",
+  error: "bg-[var(--ios-red)]/95",
   info: "bg-gray-900/85",
 };
 
@@ -570,7 +571,20 @@ export type IconName =
   | "check"
   | "paperclip"
   | "chevron"
-  | "logout";
+  | "logout"
+  | "wallet"
+  | "receipt"
+  | "megaphone"
+  | "list"
+  | "notebook"
+  | "building"
+  | "briefcase"
+  | "folder"
+  | "car"
+  | "chart"
+  | "user"
+  | "coin"
+  | "link";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   clock: (
@@ -618,6 +632,81 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
       <path d="M16 17l5-5-5-5" />
       <path d="M21 12H9" />
+    </>
+  ),
+  wallet: (
+    <>
+      <rect x="3" y="6" width="18" height="13" rx="2.5" />
+      <path d="M3 10h18" />
+      <circle cx="16.5" cy="14.5" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  receipt: (
+    <>
+      <path d="M6 3h12v18l-2-1.4L14 21l-2-1.4L10 21l-2-1.4L6 21z" />
+      <path d="M9 8h6M9 12h6" />
+    </>
+  ),
+  megaphone: (
+    <>
+      <path d="m4 11 14-5v12L4 13z" />
+      <path d="M7 13v5a1.5 1.5 0 0 0 3 0v-4" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" strokeWidth={2.6} />
+    </>
+  ),
+  notebook: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 3v18M12.5 8H16M12.5 12H16" />
+    </>
+  ),
+  building: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="1.5" />
+      <path d="M9 7h2M13 7h2M9 11h2M13 11h2M10 21v-3h4v3" />
+    </>
+  ),
+  briefcase: (
+    <>
+      <rect x="3" y="8" width="18" height="12" rx="2" />
+      <path d="M9 8V6a3 3 0 0 1 6 0v2M3 13h18" />
+    </>
+  ),
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  car: (
+    <>
+      <path d="m5 11 1.6-4.5A2 2 0 0 1 8.5 5h7a2 2 0 0 1 1.9 1.5L19 11" />
+      <rect x="3" y="11" width="18" height="6" rx="1.5" />
+      <circle cx="7.5" cy="17.5" r="1.6" />
+      <circle cx="16.5" cy="17.5" r="1.6" />
+    </>
+  ),
+  chart: (
+    <>
+      <path d="M4 20V10M10 20V4M16 20v-8M21 20H3" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c1.2-3 3.8-4.5 7-4.5s5.8 1.5 7 4.5" />
+    </>
+  ),
+  coin: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v10M15 9.2c-.6-.8-1.7-1.2-3-1.2-1.7 0-3 .9-3 2s1.2 1.8 3 2.1 3 1 3 2.1-1.3 2-3 2c-1.3 0-2.4-.5-3-1.3" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 1 0-6-6l-1.5 1.5" />
+      <path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 1 0 6 6L12.5 17.5" />
     </>
   ),
 };

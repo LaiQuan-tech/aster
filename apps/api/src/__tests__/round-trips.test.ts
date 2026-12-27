@@ -244,7 +244,7 @@ describe("POST /punch — 遲到與假日通知", () => {
     expect(result.status).toBe(201)
     expect(result.body.overtimeNotice.kind).toBe("regular_leave_day")
     expect(fake.db.notifications).toHaveLength(1)
-    expect(fake.db.notifications[0]).toMatchObject({ employee_id: E.mgr, title: "員工甲 例假日出勤未經核准" })
+    expect(fake.db.notifications[0]).toMatchObject({ employee_id: E.mgr, title: "待確認：員工甲 例假日出勤" })
     dumpTrips("punch holiday", waves, { notice: result.body.overtimeNotice, n: fake.db.notifications.map((n: Row) => [n.employee_id, n.title, n.body]) })
   })
 })

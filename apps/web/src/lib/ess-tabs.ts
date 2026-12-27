@@ -196,11 +196,16 @@ export interface EssMoreGroupDef {
  * moreGroups() 也會剔除）；內部連結那組來自 tenants.features.internalLinks，
  * 由頁面自己接在後面。
  */
+/**
+ * 2026-12-27 員工角度重排：每月都會看的（假別額度、薪資單、報銷、公告）置頂成「常用」，
+ * 進「更多」第一眼就到、不用捲；分潤／考核這種久久看一次的收進「個人」。
+ * 每個 key 只出現一次（不重複入口）；舊網址不變，只是入口位置換了。
+ */
 export const MORE_GROUPS: readonly EssMoreGroupDef[] = [
-  { title: "差勤", keys: ["punches", "sheet", "balances", "worklog"] },
-  { title: "薪資與費用", keys: ["payslips", "expenses", "bonus"] },
-  { title: "公司", keys: ["announcements", "company", "jobs", "projects", "vehicles"] },
-  { title: "個人", keys: ["kpi", "mydata"] },
+  { title: "常用", keys: ["balances", "payslips", "expenses", "announcements"] },
+  { title: "差勤", keys: ["punches", "sheet", "worklog"] },
+  { title: "公司", keys: ["company", "jobs", "projects", "vehicles"] },
+  { title: "個人", keys: ["bonus", "kpi", "mydata"] },
 ];
 
 export interface EssMoreGroup {

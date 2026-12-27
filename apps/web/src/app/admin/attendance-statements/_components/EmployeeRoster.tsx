@@ -81,7 +81,7 @@ export function EmployeeRoster({
                     aria-label={`${row.name}：${p.ariaLabel}`}
                     className={`cursor-pointer rounded-full px-1.5 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 ${
                       p.focus === "anomalies-error"
-                        ? "bg-red-100 text-red-700 hover:bg-red-200 focus-visible:ring-red-400"
+                        ? "bg-amber-100 text-amber-900 hover:bg-amber-200 focus-visible:ring-amber-400"
                         : "bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:ring-amber-400"
                     }`}
                   >

@@ -48,6 +48,8 @@ export interface AuditLogsQuery {
 export interface AuditLogsPage {
   logs: AuditLog[];
   nextCursor: string | null;
+  /** 符合篩選條件的總筆數（只在第一頁回傳；翻頁為 null，沿用第一頁的值）。 */
+  total: number | null;
 }
 
 export interface AuditTable {

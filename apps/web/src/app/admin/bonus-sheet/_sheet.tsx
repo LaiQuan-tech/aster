@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Card, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -265,13 +266,18 @@ export function BonusSheetPanel({
             <>
               <div className="min-w-72">
                 <label className={labelCls} htmlFor="bonus-sheet-source">本次（獎金批次）</label>
-                <select id="bonus-sheet-source" className={inputCls} value={sourceValue} onChange={(e) => onSource(e.target.value)}>
-                  <option value="">最新批次（預設）</option>
-                  {(data?.runs ?? []).map((r) => (
-                    <option key={r.id} value={r.id}>{runOptionLabel(r)}</option>
-                  ))}
-                  <option value="__asof">依基準日即時試算…</option>
-                </select>
+                <SearchableSelect
+                  id="bonus-sheet-source"
+                  options={[
+                    ...(data?.runs ?? []).map((r) => ({ id: r.id, label: runOptionLabel(r), searchText: runOptionLabel(r) })),
+                    { id: "__asof", label: "依基準日即時試算…" },
+                  ]}
+                  value={sourceValue}
+                  onChange={onSource}
+                  placeholder="輸入批次名稱搜尋"
+                  emptyLabel="最新批次（預設）"
+                  ariaLabel="本次（獎金批次）"
+                />
               </div>
               {data?.source === "run" && data.run && (
                 <Link href={`/admin/bonus-runs/${data.run.id}`} className="inline-flex min-h-10 items-center text-sm font-medium" style={{ color: "var(--brand)" }}>

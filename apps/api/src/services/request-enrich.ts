@@ -20,6 +20,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { approvalStepsHaveCandidates, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isBossStep, stepCandidates, stepSelectCols } from "./approval-steps.js"
 import { bossSignerChecker } from "../lib/boss.js"
+import { isCustomLeaveType } from "@hr/rules"
 import { logger } from "../lib/logger.js"
 
 export interface EnrichStep {
@@ -36,7 +37,7 @@ export interface EnrichStep {
 
 export interface EnrichLookups {
   employeesById: Map<string, { name: string; emp_no: string | null; dept_id?: string | null }>
-  leaveTypesById: Map<string, { name: string; requires_attachment: boolean }>
+  leaveTypesById: Map<string, { name: string; requires_attachment: boolean; color?: string | null; is_custom?: boolean }>
   attachmentCountByRequest: Map<string, number>
   stepsByRequest: Map<string, EnrichStep[]>
   /** 部門名（申請人的 department_name 用）；沒給就一律 null。 */
@@ -88,6 +89,10 @@ export interface EnrichedFields {
   leave_type_name: string | null
   /** 該假別是否必附憑證（leave_types.requires_attachment）；無假別為 false。 */
   requires_attachment: boolean
+  /** 假別行事曆標記顏色（sql/0204）；沒設／無假別為 null（前端用預設色）。 */
+  leave_type_color: string | null
+  /** true＝公司自訂假別、false＝法定假別；無假別為 null。 */
+  leave_type_is_custom: boolean | null
   attachment_count: number
   /** 簽核鏈總關數；沒有任何關卡資料時退化為 current_step。 */
   total_steps: number
@@ -192,6 +197,8 @@ export function mergeEnrichment<T extends EnrichableRow>(
       department_name: deptId ? (lookups.departmentNameById?.get(deptId) ?? null) : null,
       leave_type_name: leaveType?.name ?? null,
       requires_attachment: leaveType?.requires_attachment ?? false,
+      leave_type_color: leaveType?.color ?? null,
+      leave_type_is_custom: leaveType ? (leaveType.is_custom ?? null) : null,
       attachment_count: lookups.attachmentCountByRequest.get(row.id) ?? 0,
       total_steps: totalSteps,
       current_approver_emp_id: current?.approver_emp_id ?? null,
@@ -291,30 +298,39 @@ async function loadAttachmentCounts(tenantId: string, requestIds: string[]): Pro
 async function loadLeaveTypes(
   tenantId: string,
   leaveTypeIds: string[],
-): Promise<Map<string, { name: string; requires_attachment: boolean }>> {
-  const byId = new Map<string, { name: string; requires_attachment: boolean }>()
+): Promise<Map<string, { name: string; requires_attachment: boolean; color?: string | null; is_custom?: boolean }>> {
+  const byId = new Map<string, { name: string; requires_attachment: boolean; color?: string | null; is_custom?: boolean }>()
   if (leaveTypeIds.length === 0) return byId
   for (const ids of chunk(leaveTypeIds, IN_CHUNK)) {
     // requires_attachment 是較晚的 migration 才加的欄位：欄位不存在就退回只讀
     // 名稱（schema-compat 慣例，與 routes/requests.ts loadRequestContext 同）。
     let rows: Array<Record<string, unknown>> | null = null
+    // color（sql/0204）／statutory_kind（0102）未套就退回舊欄位集（顏色回 null、公司／法定用名稱代碼判斷）。
     let { data, error } = await supabaseAdmin
       .from("leave_types")
-      .select("id, name, requires_attachment")
+      .select("id, code, name, requires_attachment, color, statutory_kind")
       .eq("tenant_id", tenantId)
       .in("id", ids)
     rows = data
     if (error && isMissingColumnError(error)) {
-      warnSchemaGapOnce("leave_types.requires_attachment", error)
-      const retry = await supabaseAdmin.from("leave_types").select("id, name").eq("tenant_id", tenantId).in("id", ids)
+      warnSchemaGapOnce("leave_types.color", error)
+      const retry = await supabaseAdmin.from("leave_types").select("id, code, name, requires_attachment").eq("tenant_id", tenantId).in("id", ids)
       rows = retry.data
       error = retry.error
+      if (error && isMissingColumnError(error)) {
+        warnSchemaGapOnce("leave_types.requires_attachment", error)
+        const legacy = await supabaseAdmin.from("leave_types").select("id, code, name").eq("tenant_id", tenantId).in("id", ids)
+        rows = legacy.data
+        error = legacy.error
+      }
     }
     if (error) throw new Error(`enrich requests (leave_types): ${error.message}`)
     for (const lt of rows ?? []) {
       byId.set(lt.id as string, {
         name: (lt.name as string | null) ?? "",
         requires_attachment: (lt.requires_attachment as boolean | undefined) ?? false,
+        color: typeof lt.color === "string" && /^#[0-9a-fA-F]{6}$/.test(lt.color) ? lt.color : null,
+        is_custom: isCustomLeaveType(lt as { code?: string | null; name?: string | null; statutory_kind?: string | null }),
       })
     }
   }

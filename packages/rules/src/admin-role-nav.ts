@@ -3,8 +3,12 @@
  * 純函式，web（lib/admin-nav.ts roleNavOf）與 API（services/boss-summary.ts）共用這一份，兩端對同一筆設定的解讀才會一致。
  *
  * 2026-12-27 左選單改角色分區：首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／
- * 人資（hr：員工、組織圖、出勤、薪資、招募、考核、公告）／會計（finance，key 沿用：老闆總覽、
- * 請款放款、款項往來、費用與給付、名冊）／專案（projects：案子狀態＋團隊分潤，含獎金分潤）／管理（admin：設定＋系統）。
+ * 人資（hr：員工、組織圖、出勤、薪資、招募、考核）／會計（finance，key 沿用：老闆總覽、
+ * 請款放款、款項往來、費用與給付、名冊）／專案（projects：案子狀態＋團隊分潤，含獎金分潤）／
+ * 總務（generalAffairs：2026-12-27 新增，公務車由管理區、值日／總機與公告與資訊由人資區搬入）／管理（admin：設定＋系統）。
+ * 搬家前勾過的設定（settings／admin 裡的公務車、hr／attendance／announce 裡的值日與公告、
+ * 整個人資區或管理區開放）讀的時候歸位到 generalAffairs 分區，看得到的頁不變、不擴權；
+ * 會計預設範圍不含總務區。
  * 有 children 的 tab 左欄只列父項，子分頁在頁面頂部；tabs 清單的 key 可以是父項（整個群組）
  * 或單一子分頁／葉分頁 key。舊分頁 key 全部保留成子分頁 key（employees、statements…），
  * 父項 key 刻意不與子分頁同名（員工群組 employeeRecords、子分頁 employees），
@@ -31,7 +35,7 @@ export interface AccountantNavScope {
 }
 
 /** 現行分區 key。 */
-export const ADMIN_SECTION_KEYS: readonly string[] = ["home", "review", "hr", "finance", "projects", "admin"];
+export const ADMIN_SECTION_KEYS: readonly string[] = ["home", "review", "hr", "finance", "projects", "generalAffairs", "admin"];
 
 /**
  * 舊分區 key → 承接它的新分區（section＝主要新家，tabs 清單為空時分區仍保留），
@@ -45,7 +49,7 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
   },
   attendance: {
     section: "hr",
-    tabs: { punches: "punches", statements: "statements", worklog: "worklog", settlement: "attendanceSettlement", duty: "duty" },
+    tabs: { punches: "punches", statements: "statements", worklog: "worklog", settlement: "attendanceSettlement", duty: "generalAffairs/duty" },
   },
   attendanceApprovals: {
     section: "hr",
@@ -57,7 +61,7 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
       balances: "balances",
       settlement: "settlement",
       attendanceSettlement: "attendanceSettlement",
-      duty: "duty",
+      duty: "generalAffairs/duty",
     },
   },
   payroll: {
@@ -81,7 +85,7 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
   },
   announce: {
     section: "hr",
-    tabs: { announcements: "announcements", companyInfo: "companyInfo", knowledge: "knowledge" },
+    tabs: { announcements: "generalAffairs/announcements", companyInfo: "generalAffairs/companyInfo", knowledge: "knowledge" },
   },
   settings: {
     section: "admin",
@@ -92,7 +96,7 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
       rules: "rules",
       essTabs: "essTabs",
       aiAccess: "aiAccess",
-      vehicles: "vehicles",
+      vehicles: "generalAffairs/vehicles", // 2026-12-27 公務車搬入總務區
       advanced: "advanced",
     },
   },
@@ -237,7 +241,8 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
   }
 
   // 現行分區明列的 tabs：沒列在 sections 的不算數（sections 缺席的舊設定例外，取交集限縮）；
-  // 與舊分區展開重疊時取交集，不可以比舊 key 寬。搬家的 key（hr 裡的 approvals／expenses）先歸位。
+  // 與舊分區展開重疊時取交集，不可以比舊 key 寬。搬家的 key（hr 裡的 approvals／expenses、
+  // hr 裡的值日／公告、admin 裡的公務車 vehicles 與其子分頁 list／bookings／trips／settings）先歸位到總務區。
   const explicit = new Map<string, string[]>();
   /** explicit 來自「有列在 sections 的分區」的目標分區（搬家的頁歸位後，分區也要跟著開）。 */
   const explicitListed = new Set<string>();
@@ -258,7 +263,11 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
             ? ["finance", "expenses"]
             : section === "finance" && (key === "projects" || key === "bonus")
               ? ["projects", key]
-              : [section, key];
+              : section === "hr" && ["duty", "announceInfo", "announcements", "companyInfo"].includes(key)
+                ? ["generalAffairs", key]
+                : section === "admin" && ["vehicles", "list", "bookings", "trips", "settings"].includes(key)
+                  ? ["generalAffairs", key]
+                  : [section, key];
       explicit.set(targetSection, [...new Set([...(explicit.get(targetSection) ?? []), targetKey])]);
       if (listed.has(section)) {
         sections.add(targetSection);
@@ -289,6 +298,21 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     sections.add("projects");
     if (!explicit.has("projects")) explicit.set("projects", ["projects", "bonus"]);
     explicitListed.add("projects");
+  }
+
+  // 同理，整個人資區／管理區開放（列了、沒列 tabs、也沒有舊分區限縮）時，值日／公告與公務車
+  // 當時分別在人資區與管理區裡：總務區沒被明列就補上那幾頁，不多不少。明列了總務區（哪怕 tabs 空）
+  // 就照明列的，不補；有舊分區（attendance／announce／settings…）限縮時，搬家的頁已由舊對照歸位，不再補。
+  const supplementGeneralAffairs = (keys: string[]) => {
+    sections.add("generalAffairs");
+    explicit.set("generalAffairs", [...new Set([...(explicit.get("generalAffairs") ?? []), ...keys])]);
+    explicitListed.add("generalAffairs");
+  };
+  if (listed.has("hr") && !rawTabs.has("hr") && !listed.has("generalAffairs") && !legacyMain.has("hr")) {
+    supplementGeneralAffairs(["duty", "announceInfo"]);
+  }
+  if (listed.has("admin") && !rawTabs.has("admin") && !listed.has("generalAffairs") && !legacyMain.has("admin")) {
+    supplementGeneralAffairs(["vehicles"]);
   }
 
   const tabs: Record<string, string[]> = {};

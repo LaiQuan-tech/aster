@@ -19,6 +19,9 @@
  * 純函式（解析／分桶／篩選／統計／CSV／操作表）在 `@/lib/approval-view`，有單元測試。
  * 頁框（標題「簽核」／分頁列／Toast）由 admin/layout 的 AdminShell 提供，本檔只回內容。
  */
+import { employeeOptionsOf } from "@/lib/employee-combobox";
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -101,7 +104,7 @@ import {
 } from "@/lib/approval-view";
 
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
-import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
+import { employedInPeriod } from "@/lib/employee-status";
 import { LeaveBalanceSummaryText, LeaveTypeBalanceList } from "@/components/LeaveBalanceSummary";
 import { AttachmentToggle, showAttachmentToggle } from "@/components/AttachmentToggle";
 import { visibleColumns } from "@/lib/visible-columns";
@@ -611,29 +614,21 @@ function ApprovalsView() {
             <label className={labelCls} htmlFor="approvals-dept">
               單位
             </label>
-            <Select id="approvals-dept" value={deptId} onChange={(event) => setDeptId(event.target.value)}>
-              <option value="">全部單位</option>
-              {departments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.name}
-                </option>
-              ))}
-            </Select>
+            <SearchableSelect id="approvals-dept" options={departmentOptionsOf(departments)} value={deptId} onChange={setDeptId} placeholder="輸入單位名稱搜尋" emptyLabel="全部單位" ariaLabel="單位" />
           </div>
           <div className="lg:col-span-2">
             <label className={labelCls} htmlFor="approvals-employee">
               工號 / 姓名
             </label>
-            <Select id="approvals-employee" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
-              <option value="">全部人員</option>
-              {/* 查歷史：在職者＋申請期間仍在職的離職者（沒填起日＝全列），離職者標「已離職」。 */}
-              {employedInPeriod(staff ? employees.filter((e) => staff.has(e.id)) : employees, from, to, [employeeId]).map((employee) => (
-                <option key={employee.id} value={employee.id}>
-                  {employeeLabel(employee)}
-                  {employeeStatusNote(employee) ? `（${employeeStatusNote(employee)}）` : ""}
-                </option>
-              ))}
-            </Select>
+            {/* 查歷史：在職者＋申請期間仍在職的離職者（沒填起日＝全列），離職者標「已離職」。 */}
+            <EmployeeCombobox
+              id="approvals-employee"
+              options={employeeOptionsOf(employedInPeriod(staff ? employees.filter((e) => staff.has(e.id)) : employees, from, to, [employeeId]))}
+              value={employeeId}
+              onChange={setEmployeeId}
+              emptyLabel="全部人員"
+              ariaLabel="工號 / 姓名"
+            />
           </div>
           <div>
             <label className={labelCls} htmlFor="approvals-from">

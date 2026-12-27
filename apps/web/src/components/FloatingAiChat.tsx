@@ -36,7 +36,7 @@ export function FloatingAiChat() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      text: "嗨，我是 HR AI 助理。你可以直接問我出勤、請假、薪資、人力或異常資料；我會依照你的登入權限讀資料。",
+      text: "嗨，我是 HR AI 助理。你可以直接問我出勤、請假、薪資、人力或待確認資料；我會依照你的登入權限讀資料。",
     },
   ]);
   const scrollRef = useRef<HTMLDivElement | null>(null);

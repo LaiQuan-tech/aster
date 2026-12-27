@@ -76,6 +76,7 @@ import { BillingsCard as BillingsCardBase } from "./_sections/BillingsCard";
 import { SubcontractsCard as SubcontractsCardBase } from "./_sections/SubcontractsCard";
 import { StatusCard as StatusCardBase } from "./_sections/StatusCard";
 import { DocumentsCard as DocumentsCardBase } from "./_sections/DocumentsCard";
+import { ProjectNotebookCard } from "./_sections/ProjectNotebookCard";
 
 // 首屏以下的卡片（變更歷史、獎金分潤、分潤歷程、刪除）與複製對話框改成按需載入；
 // 首屏主體 ApplicationSheet 仍靜態載入。卸載重掛時用已快取的 chunk，不會重新下載。
@@ -520,6 +521,11 @@ export default function AdminProjectDetailPage() {
             團隊分潤
           </a>
         )}
+        {canFinance && (
+          <a href="#project-notebook" className={buttonClass("secondary", "sm")}>
+            專案筆記本
+          </a>
+        )}
         <Link href={`/admin/projects/${project.id}/application`} className={buttonClass("secondary", "sm")}>
           列印申請單
         </Link>
@@ -545,6 +551,9 @@ export default function AdminProjectDetailPage() {
           尚未設定獎金比例：這個新階段入帳不會計算季獎金，請老闆在下方「獎金分潤」設定（只發每期款獎金的案子可不設）。
         </p>
       )}
+
+      {/* ⓪ 專案筆記本（2026-12-27）：合約／數字／撥款／分潤歷程／記事集中一卡，一頁看完本案全部歷程。 */}
+      {canFinance && <ProjectNotebookCard projectId={project.id} />}
 
       {/* ① 專案申請單（版面照公司 Word 申請單；格子內直接編輯，只送有變的欄位） */}
       {versionError && <ErrorText>{versionError}</ErrorText>}

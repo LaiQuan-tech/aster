@@ -587,7 +587,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
     statutory: "一天正常工時不得超過 8 小時（勞基法第 30 條）",
     company: `一天 ${num(regularHours)} 小時`,
     applied: "照公司設定",
-    ...(regularHours > 8 ? { warn: "公司設定的每日正常工時超過法定 8 小時，請確認。" } : {}),
+    ...(regularHours > 8 ? { warn: "要確認：公司設定的每日正常工時超過法定 8 小時。" } : {}),
   });
 
   rows.push({
@@ -671,8 +671,8 @@ function overtimeSection(rules: RuleConfig): StandardSection {
       company,
       ...(legal ? { statutory: overtimeTiersText(legal) } : {}),
       applied: higher ?? (flatApplies ? "照公司設定的固定時薪" : "照公司設定（上面那一行）"),
-      ...(below ? { warn: "公司設定的倍率有低於法定的時段，請確認。" } : {}),
-      ...(flatApplies ? { warn: (flat ?? 0) > 0 ? "固定時薪不乘倍率，是否不低於法定倍率換算的金額，請自行確認。" : "固定加班時薪不是正數，系統算出來的加班費會是 0 元或負數，低於法定，請立刻確認。" } : {}),
+      ...(below ? { warn: "要確認：公司設定的倍率有低於法定的時段。" } : {}),
+      ...(flatApplies ? { warn: (flat ?? 0) > 0 ? "固定時薪不乘倍率，是否不低於法定倍率換算的金額，請自行確認。" : "要確認：固定加班時薪不是正數，系統算出來的加班費會是 0 元或負數，低於法定。" } : {}),
       examples,
     });
   }
@@ -689,7 +689,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
     company: `每月 ${num(cap)} 小時`,
     statutory: `每月 ${STATUTORY_OVERTIME_MONTHLY_CAP_HOURS} 小時（勞基法第 32 條）`,
     applied: "照公司設定",
-    ...(cap > STATUTORY_OVERTIME_MONTHLY_CAP_HOURS ? { warn: "公司設定的每月上限超過法定，請確認。" } : {}),
+    ...(cap > STATUTORY_OVERTIME_MONTHLY_CAP_HOURS ? { warn: "要確認：公司設定的每月上限超過法定。" } : {}),
   });
 
   rows.push({
@@ -699,7 +699,7 @@ function overtimeSection(rules: RuleConfig): StandardSection {
 
   rows.push({
     label: "加班要不要先核准",
-    text: `${resolveOvertimeRequirePreApproval(rules) ? "要：加班須先送加班單核准，沒有核准的會在月表標示異常。" : "不強制：沒有加班單也不會標示異常。"}${
+    text: `${resolveOvertimeRequirePreApproval(rules) ? "要：加班須先送加班單核准，沒有核准的會在月表標示待確認。" : "不強制：沒有加班單也不會標示待確認。"}${
       resolveOvertimeExcludeUnapproved(rules) ? "沒有核准加班單的加班時數不計入薪資。" : "沒有加班單的加班，仍照打卡時數計薪。"
     }`,
   });

@@ -371,7 +371,12 @@ export default function PunchesPage() {
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <p className="shrink-0 text-sm font-semibold text-gray-900">{fmtDateWithWeekday(row.date)}</p>
                           <Pill tone={view.tone}>
-                            <span className="whitespace-normal">{view.label}</span>
+                            <span className="whitespace-normal">
+                              {view.color && (
+                                <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ backgroundColor: view.color }} />
+                              )}
+                              {view.label}
+                            </span>
                           </Pill>
                         </div>
                         {view.note && <p className="mt-1 text-xs text-gray-500">{view.note}</p>}
@@ -427,7 +432,12 @@ export default function PunchesPage() {
                             <td className="py-2.5">
                               <div className="flex items-center gap-3">
                                 <Pill tone={view.tone}>
-                                  <span className="whitespace-normal">{view.label}</span>
+                                  <span className="whitespace-normal">
+                              {view.color && (
+                                <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ backgroundColor: view.color }} />
+                              )}
+                              {view.label}
+                            </span>
                                 </Pill>
                                 {view.fixType && (
                                   <Link

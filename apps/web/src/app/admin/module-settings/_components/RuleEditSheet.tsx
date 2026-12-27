@@ -176,7 +176,7 @@ function OvertimeFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings 
     case "alerts":
       return (
         <fieldset>
-          <legend className={labelCls}>月加班警示門檻（小時，由小到大）</legend>
+          <legend className={labelCls}>月加班提醒門檻（小時，由小到大）</legend>
           <div className="flex gap-2">
             {form.monthlyAlertHours.map((hours, i) => (
               <NumberInput
@@ -194,7 +194,7 @@ function OvertimeFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings 
         </fieldset>
       );
     case "preApproval":
-      return <Check label="加班須事前核准" checked={form.requirePreApproval} onChange={(on) => patch({ requirePreApproval: on })} hint="沒有核准的假日出勤、延長工時，會在月表列為異常。" />;
+      return <Check label="加班須事前核准" checked={form.requirePreApproval} onChange={(on) => patch({ requirePreApproval: on })} hint="沒有核准的假日出勤、延長工時，會在月表列為待確認。" />;
     case "unapproved":
       return (
         <>
@@ -213,7 +213,7 @@ function OvertimeFields({ editKey, s }: { editKey: RuleEditKey; s: RuleSettings 
     case "approvedSheet":
       return <Check label="結算薪資前須出勤表已核准" checked={form.requireApprovedSheet} onChange={(on) => patch({ requireApprovedSheet: on })} />;
     case "anomalyAck":
-      return <Check label="結算薪資前須異常已確認" checked={form.requireAnomalyAck} onChange={(on) => patch({ requireAnomalyAck: on })} />;
+      return <Check label="結算薪資前須待確認項目已確認" checked={form.requireAnomalyAck} onChange={(on) => patch({ requireAnomalyAck: on })} />;
     case "hourlyRounding":
       return (
         <Check

@@ -30,7 +30,7 @@ const dataTypeLabels: Record<DataType, string> = {
   late: "遲到",
   overtime: "加班",
   night: "夜間",
-  anomaly: "異常",
+  anomaly: "待確認",
 };
 
 const settlementStatusLabels: Record<SettlementStatus, string> = {
@@ -77,7 +77,7 @@ function downloadCsv(
     "加班分鐘",
     "夜間分鐘",
     "日別",
-    "異常",
+    "待確認",
   ];
   const csvRows = rows.map((row) => [
     options.payrollMonth,
@@ -268,7 +268,7 @@ export default function AttendanceSettlementPage() {
                 <option value="late">遲到</option>
                 <option value="overtime">加班</option>
                 <option value="night">夜間</option>
-                <option value="anomaly">異常</option>
+                <option value="anomaly">待確認</option>
               </select>
             </div>
             <div>
@@ -330,12 +330,12 @@ export default function AttendanceSettlementPage() {
           )}
           {!loading && anomalyCount > 0 && dataType !== "anomaly" && (
             <button type="button" onClick={() => setDataType("anomaly")} className="text-sm font-medium text-orange-700 underline">
-              只看異常 {anomalyCount} 筆
+              只看待確認 {anomalyCount} 筆
             </button>
           )}
         </div>
         {!loading && (
-          <ListCount total={filteredRows.length} extra={[{ label: "異常", value: anomalyCount, alert: true }]} />
+          <ListCount total={filteredRows.length} extra={[{ label: "待確認", value: anomalyCount, alert: true }]} />
         )}
         {loading ? (
           <Empty>載入中…</Empty>
@@ -353,7 +353,7 @@ export default function AttendanceSettlementPage() {
                   <th className="py-2 pr-4">加班</th>
                   <th className="py-2 pr-4">夜間</th>
                   <th className="py-2 pr-4">日別</th>
-                  <th className="py-2">異常</th>
+                  <th className="py-2">待確認</th>
                 </tr>
               </thead>
               <tbody>

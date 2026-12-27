@@ -418,7 +418,7 @@ export function personalConsentBlock(path: string, body: unknown): string | null
   const normalized = plain.replace(/\/{2,}/g, "/")
   if (PERSONAL_NOTICE_PATH.test(normalized)) return "未執行：打卡規則必須由本人登入系統、在打卡頁看過後自己按確認，AI 不能代為確認。"
   if (!PERSONAL_CONSENT_PATH.test(normalized) && !hasConsentKey(body)) return null
-  return "未執行：超過法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
+  return "未執行：達法定額度的同意與拆分確認，必須由本人登入系統、在畫面上看過說明後自己按（員工在「我的申請」，簽核人在簽核頁）。請不要帶 overLimitConsent 或 acknowledgeStatutorySplit。"
 }
 
 /** list_endpoints 用：靜態 pattern 是不是危險（不看 body）。 */

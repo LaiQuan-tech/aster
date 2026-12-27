@@ -1,5 +1,7 @@
 "use client";
 
+import { projectOptionsOf, vendorOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
@@ -211,24 +213,15 @@ export default function RecordsView({
           </div>
           <div>
             <label className={labelCls}>廠商</label>
-            <select className={inputCls} value={fVendorId} onChange={(e) => setFVendorId(e.target.value)}>
-              <option value="">全部</option>
-              {vendors.map((v) => <option key={v.id} value={v.id}>{vendorOptionLabel(v)}</option>)}
-            </select>
+            <SearchableSelect options={vendorOptionsOf(vendors)} value={fVendorId} onChange={setFVendorId} placeholder="輸入廠商簡稱／名稱搜尋" emptyLabel="全部" ariaLabel="廠商" />
           </div>
           <div>
             <label className={labelCls}>專案</label>
-            <select className={inputCls} value={fProjectId} onChange={(e) => setFProjectId(e.target.value)}>
-              <option value="">全部</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.code ? `${p.code} ` : ""}{p.name}</option>)}
-            </select>
+            <SearchableSelect options={projectOptionsOf(projects)} value={fProjectId} onChange={setFProjectId} placeholder="輸入專案編號／名稱搜尋" emptyLabel="全部" ariaLabel="專案" />
           </div>
           <div>
             <label className={labelCls}>付款公司</label>
-            <select className={inputCls} value={fCompanyId} onChange={(e) => setFCompanyId(e.target.value)}>
-              <option value="">全集團</option>
-              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <SearchableSelect options={companies.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))} value={fCompanyId} onChange={setFCompanyId} placeholder="輸入公司名稱搜尋" emptyLabel="全集團" ariaLabel="付款公司" />
           </div>
           <div>
             <label className={labelCls}>狀態</label>

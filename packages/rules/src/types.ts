@@ -324,6 +324,32 @@ export interface PayslipLine {
 }
 
 /**
+ * 逐假別的請假彙總（2026-12-27 公司自訂假別薪資連動）：薪資明細要看得出
+ * 「這個假別請了幾天、扣（或給）了多少錢」，不只是一條扣款總額。
+ * 全薪假（扣款 0）也列——月薪制本來就不出扣款列，沒有這份彙總就看不到它。
+ * 金額與 lines 對帳：月薪／日薪制 Σ deduction = leaveDeduction；
+ * 時薪制 Σ paidAmount = hourlyLeavePay − (ptoWorkTopUp ?? 0)。
+ */
+export interface PayslipLeaveSummary {
+  /** 假別代碼（leave_types.code；特殊假日是名稱代碼）。 */
+  code: string;
+  /** 假別中文名稱（API relabel 時補；引擎只知代碼，沒補就不帶）。 */
+  name?: string;
+  /** 本期請假分鐘（計薪口徑：monthlyOnly 對非月薪制不計）。 */
+  minutes: number;
+  /** 請假時數（分鐘 ÷ 60，四捨五入到小數 2 位）。 */
+  hours: number;
+  /** 請假天數（時數 ÷ 每日正常工時，四捨五入到小數 2 位）。 */
+  days: number;
+  /** 本期實際套用的扣薪比例（0 全薪／0.5 半薪／1 無薪；法定拆段時可能不只一個）。 */
+  deductRates: number[];
+  /** 請假扣款（正值；月薪／日薪制）。全薪假為 0。 */
+  deduction: number;
+  /** 給薪假工資（正值；時薪制，已含在 gross）。無薪假為 0。 */
+  paidAmount: number;
+}
+
+/**
  * 薪資一次性加減項的輸入(前期更正:已匯款的月份不改原薪資單,於下月補發或扣回)。
  * 資料來源是 payroll_adjustments 表(HR 在薪資作業頁逐人維護),不是薪資結構——逐期事件,放進哪一期的薪資單
  * 由那一列的 period 決定。
@@ -451,8 +477,10 @@ export interface PayslipBreakdown {
    * (明細另列「特休日出勤補足」)。已含在 hourlyLeavePay 與 gross;沒有就不帶。顯示端用 hourlyLeavePay − 它 = 給薪假工資。
    */
   ptoWorkTopUp?: number;
-  /** 時薪制本期有假別代碼查不到 (unknownType) 的請假 → 當不給薪,預覽提示「假別不明」。沒有就不帶。 */
+  /** 本期有假別代碼查不到 (unknownType) 的請假 → 時薪制當不給薪、月薪制當不扣薪,預覽提示「假別不明」。沒有就不帶。 */
   unknownLeaveCodes?: string[];
+  /** 逐假別請假彙總（天數＋金額，見 PayslipLeaveSummary）。本期沒請假就不帶，舊薪資單輸出不變。 */
+  leaveSummary?: PayslipLeaveSummary[];
   /**
    * 遲到早退扣款 (正值) = Σ(遲到 + 早退分鐘) ÷ 60 × 時薪;
    * 僅 rules.leave_deduction.lateEarly.enabled 時計,否則 0。

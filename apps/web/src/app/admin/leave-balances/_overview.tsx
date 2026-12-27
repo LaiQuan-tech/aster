@@ -191,7 +191,7 @@ export function LeaveOverviewPanel({
                                 className="text-[10px] whitespace-nowrap text-amber-600"
                                 title="育嬰假應以日申請；既有非整日的假單請 HR 人工更正"
                               >
-                                單位不合規（應以日計）{cell.unitNonCompliantCount} 筆
+                                要確認：單位應以日計 {cell.unitNonCompliantCount} 筆
                               </p>
                             )}
                             {cell.noActivePeriod && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/admin-ui";
@@ -51,20 +52,21 @@ export function ApplicationVersionControls({
 
   return (
     <span className="flex flex-wrap items-center gap-2 text-xs" data-testid="application-version-controls">
-      <select
-        aria-label="申請單版本"
-        className="max-w-[22rem] rounded-md border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
-        value={selected ?? current?.value ?? 0}
-        onChange={(e) => {
-          const no = Number(e.target.value);
-          const opt = options.find((o) => o.value === no);
-          onSelect(!opt || opt.current ? null : no);
-        }}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
+      <span className="inline-block w-72 max-w-[22rem] align-middle">
+        <SearchableSelect
+          ariaLabel="申請單版本"
+          options={options.map((o) => ({ id: String(o.value), label: o.label, searchText: o.label }))}
+          value={String(selected ?? current?.value ?? 0)}
+          onChange={(id) => {
+            const no = Number(id);
+            const opt = options.find((o) => o.value === no);
+            onSelect(!opt || opt.current ? null : no);
+          }}
+          placeholder="輸入版本搜尋"
+          clearable={false}
+          inputClassName="max-w-[22rem] rounded-md border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--brand)]"
+        />
+      </span>
       {selected === null && canCreate && !asking && (
         <Button type="button" variant="ghost" size="sm" onClick={() => setAsking(true)} title="把目前已儲存的申請單內容存成新的一版（之後的修改都算新版）">
           另存新版本

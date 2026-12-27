@@ -7,6 +7,7 @@
  * 本期合計（實報實銷／定額補貼分開）、待確認項目、本期單據（可展開憑證）、報銷類別設定、一次性核銷本期。
  * 期別由合併頁頂部的月份選擇決定。逐筆退件在合併頁的明細面板。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -634,10 +635,7 @@ function CategoryManager({
               <label className={labelCls} htmlFor="cat-choice">
                 選擇既有類別
               </label>
-              <select id="cat-choice" value={categoryId} onChange={(e) => selectCategory(e.target.value)} className={inputCls}>
-                <option value="">新增類別</option>
-                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </select>
+              <SearchableSelect id="cat-choice" options={categories.map((category) => ({ id: category.id, label: category.name, searchText: category.name }))} value={categoryId} onChange={selectCategory} placeholder="輸入類別名稱搜尋" emptyLabel="新增類別" ariaLabel="選擇既有類別" />
             </div>
             <div>
               <label className={labelCls} htmlFor="cat-name">

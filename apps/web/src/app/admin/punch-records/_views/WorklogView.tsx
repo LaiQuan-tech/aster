@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
@@ -166,12 +168,7 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
           </div>
           <div>
             <label className={labelCls}>單位</label>
-            <select className={inputCls} value={deptId} onChange={(e) => { setDeptId(e.target.value); setEmpId(""); }}>
-              <option value="">全部</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
+            <SearchableSelect options={departmentOptionsOf(departments)} value={deptId} onChange={(id) => { setDeptId(id); setEmpId(""); }} placeholder="輸入單位名稱搜尋" emptyLabel="全部" ariaLabel="單位" />
           </div>
           <div>
             <label className={labelCls}>員工</label>
@@ -359,12 +356,7 @@ function PlansPanel({ staff, departments }: { staff: Staff; departments: Departm
           </div>
           <div className="w-40">
             <label className={labelCls}>單位</label>
-            <select className={inputCls} value={deptId} onChange={(e) => setDeptId(e.target.value)}>
-              <option value="">全部</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
+            <SearchableSelect options={departmentOptionsOf(departments)} value={deptId} onChange={setDeptId} placeholder="輸入單位名稱搜尋" emptyLabel="全部" ariaLabel="單位" />
           </div>
           {!loading && !error && listed.length > 0 && (
             <p className="text-sm text-gray-500">已交 {submitted}／{listed.length} 人</p>

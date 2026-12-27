@@ -281,7 +281,7 @@ export function buildReviewQueue(src: ReviewSources): ReviewItem[] {
       subject: join([row.employeeName, row.department]) || row.employeeName,
       summary: join([
         financeStage ? "主管已審・待財務核准" : "待主管審核",
-        anomalies > 0 ? `異常 ${anomalies} 筆` : null,
+        anomalies > 0 ? `待確認 ${anomalies} 筆` : null,
         row.otTotalMinutes > 0 ? `加班 ${Math.round((row.otTotalMinutes / 60) * 10) / 10} 小時` : null,
       ]),
       statusNote: null,

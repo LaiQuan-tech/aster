@@ -367,7 +367,7 @@ export function statutoryPlanMessage(plan: StatutoryPlan, hourly: number | null 
     const rate = plan.kind === "family_care" ? 1 : 0
     const cost = (h: number, r: number) => (hourly && r > 0 ? `，扣薪${money(h * hourly * r)}` : "")
     lines.push(
-      `「${plan.typeName}」超過法定上限 ${dur(plan.split.capHours)}，這張單會分成兩段：` +
+      `要確認：「${plan.typeName}」已達法定上限 ${dur(plan.split.capHours)}，這張單會分成兩段：` +
         (within > EPS ? `${plan.typeName} ${dur(within)}（${deductRateText(rate)}${cost(within, rate)}）、` : `${plan.typeName}已無剩餘、`) +
         `${plan.split.personalName} ${dur(plan.split.hours)}（不給薪${cost(plan.split.hours, 1)}）。`,
     )

@@ -113,12 +113,12 @@ const show = (who: Who, n = 3) => {
 
 const HR_TODOS = [
   "逾期未收款 /admin/disbursements",
-  "合規警示（七休一、工時等） /admin/attendance-statements",
+  "待確認（七休一、工時等） /admin/attendance-statements",
   "假單待簽核 /admin/approvals",
   "放款單待你簽核 /admin/disbursements/approvals",
-  "加班超過月上限 /admin/attendance-statements",
+  "待確認：加班達月上限 /admin/attendance-statements",
   "加班另計待發放 /admin/overtime-settlements",
-  "出勤異常 /admin/attendance-statements",
+  "出勤待確認 /admin/attendance-statements",
   "法規檢查有 2 個來源逾期未檢查 /admin/settings/law-watch",
 ];
 const BOSS_TODOS = [HR_TODOS[0], "獎金批次待你核准 /admin/bonus-sheet", "遲到說明待你決定 /admin/punch-records", ...HR_TODOS.slice(1)];

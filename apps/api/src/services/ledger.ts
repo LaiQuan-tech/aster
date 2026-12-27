@@ -370,7 +370,8 @@ export async function reconcilePtoWorkCompTime(
   const dayOf = (employeeId: string, date: string): CompDay | undefined =>
     dayByKey.get(`${employeeId}|${date}`) ?? (settledEmpty(employeeId, date) ? { ptoWork: false, overtimeMinutes: 0, otWindows: [] } : undefined)
   for (const { r, split, spans, minutes } of managed) {
-    const rulePeriod = r.start_at.slice(0, 7)
+    // 規則月份以租戶時區歸月（start_at 是 UTC，月初凌晨的加班切字串會拿到上個月規則）。
+    const rulePeriod = localDateKey(r.start_at, tz).slice(0, 7)
     let rules = rulesByPeriod.get(rulePeriod)
     if (!rules) {
       rules = (await loadRuleConfigFor(tenantId, rulePeriod)).rules
@@ -982,8 +983,8 @@ export async function applyApprovalEffects(
       // C4：現金 vs 補休的判斷要用「這筆加班發生的那個月」當時生效的規則，不是
       // 「今天」的規則——否則 HR 調整 compTime 設定（即使排了下個月才生效）會讓
       // 這個月已經用舊規則發過現金的加班，核准時又被新規則判定要再記一次補休，
-      // 造成雙重給付。period 取 start_at 的月份（UTC，簡化同本檔 getYearFromReq）。
-      const period = req.start_at.slice(0, 7)
+      // 造成雙重給付。period 以租戶時區歸月（start_at 是 UTC，月初凌晨切字串會拿到上個月）。
+      const period = localDateKey(req.start_at, await getTenantTimezone(tenantId)).slice(0, 7)
       const { rules } = await loadRuleConfigFor(tenantId, period)
       // Explicit 給付方式 on the request wins (加班費/補休 choice);
       // only when the filer didn't choose do we fall back to the rule config.

@@ -174,6 +174,9 @@ export function notificationLink(n: NotificationLinkInput): string | null {
     }
     case "overtime_unapproved_punch":
       return "/ess/approvals"
+    // 值日／總機換班（sql/0206）：員工去 ESS 換班頁同意／認領；管理員看後台排班頁紀錄。
+    case "duty_swap":
+      return role === "hr" ? "/admin/duty-rosters" : "/ess/duty"
     // 2026-12-07 工作日誌：員工提醒 → ESS 工作日誌頁；面談紀錄（給主管＋老闆）→ 後台打卡紀錄的工作日誌分頁。
     case "worklog_reminder":
       return "/ess/worklog"
@@ -219,6 +222,8 @@ export function notificationNeedsAction(n: NotificationLinkInput): boolean {
     case "law_watch_failed":
     case "law_watch_annual":
       return true
+    case "duty_swap":
+      return event === "requested"
     case "attendance_sheet":
       return action === "submitted" || action === "manager_reviewed" || action === "returned" || action === "reopened" || action === "beyond_cap_settlement"
     case "bonus_run":

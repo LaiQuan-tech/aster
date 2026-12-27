@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isFullyReceived, overdueDays, receivableState, summarizeContracts } from "../services/project-money"
+import { computeMoney, isFullyReceived, overdueDays, receivableState, summarizeContracts } from "../services/project-money"
 
 /**
  * B5：請款三段狀態顏色／未收款篩選／逾期基準可設定——純函式部分。
@@ -177,5 +177,22 @@ describe("overdueDays／receivableState：部分入帳仍可逾期（B 批次問
   it("向下相容：不帶 unreceived 的舊呼叫，有入帳日即視為已收", () => {
     expect(overdueDays(null, receivedOn, today, "billed", billedOn)).toBeNull()
     expect(receivableState({ billedOn, invoicedOn: null, receivedOn, overdueDays: 365 })).toBe("received")
+  })
+})
+
+describe("computeMoney：已開票口徑（2026-12-27 全系統連動審計）", () => {
+  it("有發票號碼、沒開票日期也算已開票（同 isInvoicedBilling，與請款頁 summary 一致）", () => {
+    const money = computeMoney({
+      amountUntaxed: 1_000_000,
+      amountSource: "contract",
+      vatRate: 0.05,
+      billings: [
+        { kind: "installment", effectiveAmount: 400_000, billedOn: "2026-09-01", billedAmount: 400_000, invoicedOn: null, invoiceNo: "AB12345678", receivedOn: null, receivedAmount: null },
+        { kind: "installment", effectiveAmount: 600_000, billedOn: null, billedAmount: null, invoicedOn: null, invoiceNo: "  ", receivedOn: null, receivedAmount: null },
+      ],
+      subcontracts: [],
+      otherExpenses: 0,
+    })
+    expect(money.invoicedTotal).toBe(400_000)
   })
 })

@@ -28,8 +28,14 @@ const sb = vi.hoisted(() => {
     // requireHrAdmin 查呼叫者角色
     builder.maybeSingle = () =>
       Promise.resolve<Result>(table === "employees" ? { data: { id: EMP_ID, role: "hr_admin" }, error: null } : { data: null, error: null })
-    builder.then = (resolve: (value: Result) => unknown, reject: (reason: unknown) => unknown) =>
-      Promise.resolve<Result>({ data: table === "audit_logs" ? (auditPages.shift() ?? []) : [], error: null }).then(resolve, reject)
+    builder.then = (resolve: (value: Result & { count?: number }) => unknown, reject: (reason: unknown) => unknown) => {
+      // 總筆數查詢（select id + count exact + head）：不消耗 auditPages，回固定總數。
+      const isCount = chain.calls.some(
+        (c) => c.method === "select" && (c.args[1] as { count?: string } | undefined)?.count === "exact",
+      )
+      if (isCount) return Promise.resolve({ data: null, error: null, count: 123 }).then(resolve, reject)
+      return Promise.resolve<Result>({ data: table === "audit_logs" ? (auditPages.shift() ?? []) : [], error: null }).then(resolve, reject)
+    }
     return builder
   }
   return { TENANT, chains, auditPages, from }
@@ -130,7 +136,8 @@ describe("GET /audit-logs?cursor= — 合法游標照舊翻頁，or() 格式不�
     const res = await getLogs({ cursor: encodeCursor({ at, id: ID }) })
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ logs: [], nextCursor: null })
+    // 翻頁（帶 cursor）不重查總筆數，total 為 null（前端沿用第一頁的值）。
+    expect(res.body).toEqual({ logs: [], nextCursor: null, total: null })
     const chains = auditChains()
     expect(chains).toHaveLength(1)
     expect(argsOf(chains[0], "eq")).toContainEqual(["tenant_id", sb.TENANT])
@@ -148,10 +155,14 @@ describe("GET /audit-logs?cursor= — 合法游標照舊翻頁，or() 格式不�
     expect(first.status).toBe(200)
     expect((first.body.logs as Array<{ id: string }>).map((log) => log.id)).toEqual([ID_A])
     expect(first.body.nextCursor).toBe(encodeCursor({ at: AT_A, id: ID_A }))
+    // 第一頁回總筆數（同篩選條件的 count exact 查詢）。
+    expect(first.body.total).toBe(123)
 
     const second = await getLogs({ limit: "1", cursor: first.body.nextCursor as string })
     expect(second.status).toBe(200)
-    expect(auditChains()).toHaveLength(2)
-    expect(argsOf(auditChains()[1], "or")).toEqual([[keysetOr(AT_A, ID_A)]])
+    expect(second.body.total).toBeNull()
+    // 第一頁：清單＋總筆數兩支 audit_logs 查詢；第二頁只查清單。
+    expect(auditChains()).toHaveLength(3)
+    expect(argsOf(auditChains()[2], "or")).toEqual([[keysetOr(AT_A, ID_A)]])
   })
 })

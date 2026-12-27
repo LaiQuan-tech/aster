@@ -1,4 +1,6 @@
 "use client";
+import { projectOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
@@ -199,10 +201,7 @@ export default function KnowledgePage() {
         {add === "project" && (
           <div className="mb-4 rounded-lg border border-gray-200 p-3">
             <label className={labelCls}>專案</label>
-            <select className={`${inputCls} max-w-sm`} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="">選擇專案</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.code ? `${p.code} ` : ""}{p.name}</option>)}
-            </select>
+            <div className="max-w-sm"><SearchableSelect options={projectOptionsOf(projects)} value={projectId} onChange={setProjectId} placeholder="輸入專案編號／名稱搜尋" emptyLabel="選擇專案" ariaLabel="專案" footerLink={{ href: "/admin/projects", label: "＋ 新增專案（到專案頁建立，另開分頁）" }} /></div>
             {projectId && (projectDocs.length === 0 ? <p className="mt-2 text-sm text-gray-400">這個專案沒有文件</p> : (
               <ul className="mt-2 divide-y">
                 {projectDocs.map((pd) => (

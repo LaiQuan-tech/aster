@@ -395,7 +395,7 @@ export default function BonusRunDetailPage() {
               <PrimaryButton onClick={pay} disabled={busy !== null || !fPaidOn}>
                 {busy === "pay" ? "發放中…" : "確認發放（凍結）"}
               </PrimaryButton>
-              <span className="text-xs text-gray-500">發放後不可改、不可刪；下一季會自動扣掉這批已發金額。</span>
+              <span className="text-xs text-gray-500">確認發放＝把每人每案金額寫進發放日當月薪資（該月已鎖定／定稿會順延下月），薪資明細逐列看得到專案來源；發放後不可改、不可刪，下一季會自動扣掉這批已發金額。</span>
             </div>
           )}
         </Card>
@@ -404,6 +404,9 @@ export default function BonusRunDetailPage() {
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-sm text-gray-600">
               已發放批次是凍結快照：不能修改或刪除。
+              {detail.payroll
+                ? `本批已寫入 ${(detail.payroll.periods ?? (detail.payroll.period ? [detail.payroll.period] : [])).join("、")} 薪資（${detail.payroll.rowCount} 列，合計 ${fmtMoney(detail.payroll.total)} 元），薪資執行後在員工薪資明細逐列看得到專案來源。`
+                : "本批在季獎金入薪資連動上線前發放，沒有自動寫入薪資的紀錄。"}
               {run.kind === "regular" && !run.reversedByRunId && "發錯了可以「沖銷」：另開一批金額取負的批次，發放後這批在累計口徑上歸零。"}
             </p>
             {run.kind === "regular" && !run.reversedByRunId && (

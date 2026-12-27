@@ -168,7 +168,7 @@ export function overtimeNoticeFor(dayType: DayType, hasApprovedOt: boolean): Ove
       kind: "regular_leave_day",
       dayType,
       message:
-        "今天是例假日：依勞基法第 40 條，例假除天災、事變或突發事件等緊急情況外不得出勤。" +
+        "待確認：今天是例假日，依勞基法第 40 條，例假除天災、事變或突發事件等緊急情況外不得出勤。" +
         (hasApprovedOt ? "" : "今天沒有已核准的加班單，已提醒你的主管；請補送加班單並說明緊急原因。"),
     }
   }
@@ -177,7 +177,7 @@ export function overtimeNoticeFor(dayType: DayType, hasApprovedOt: boolean): Ove
     return {
       kind: "unapproved_overtime_day",
       dayType,
-      message: `今天是${label}，尚無已核准的加班單。打卡照常記錄，但假日出勤需事先經主管核准，請盡快補送加班單。`,
+      message: `待確認：今天是${label}，尚無已核准的加班單。打卡照常記錄，但假日出勤需事先經主管核准，請盡快補送加班單。`,
     }
   }
   return null
@@ -248,7 +248,7 @@ export async function notifyManagerUnapprovedOtPunch(input: {
     tenantId,
     employeeIds: [manager],
     type: UNAPPROVED_OT_PUNCH_NOTIFICATION,
-    title: `${name} ${dayLabel}出勤未經核准`,
+    title: `待確認：${name} ${dayLabel}出勤`,
     body:
       `${name} 於 ${workDate}（${dayLabel}）打卡上班，當天沒有已核准的加班單。` +
       (notice.kind === "regular_leave_day"

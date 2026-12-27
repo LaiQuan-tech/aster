@@ -1,12 +1,13 @@
 "use client";
 
+import { companySearchOptions } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { BOUND_SUBCONTRACT_LOCKED_NOTE, useCanManageBoundSubcontracts } from "@/lib/use-bound-subcontract-permission";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Fragment, useState } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import Link from "next/link";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls } from "@/components/admin-ui";
-import { companyOptions } from "@/lib/company-options";
 import {
   putProjectSubcontractsWithRebind,
   putSubcontractPayments,
@@ -284,10 +285,7 @@ export function SubcontractsCard({
                     </td>
                     <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(row.amount)}</td>
                     <td className="py-1.5 pr-2">
-                      <select className={inputCls} aria-label="專業科目" value={row.discipline ?? ""} onChange={(e) => patchSub(idx, { discipline: e.target.value || null })}>
-                        <option value="">未指定</option>
-                        {subcontractDisciplineOptions(disciplineItems, row.discipline).map((label) => <option key={label} value={label}>{label}</option>)}
-                      </select>
+                      <SearchableSelect options={subcontractDisciplineOptions(disciplineItems, row.discipline).map((label) => ({ id: label, label, searchText: label }))} value={row.discipline ?? ""} onChange={(id) => patchSub(idx, { discipline: id || null })} placeholder="輸入專業科目搜尋" emptyLabel="未指定" ariaLabel="專業科目" />
                     </td>
                     <td className="py-1.5 pr-2">
                       <select
@@ -473,20 +471,14 @@ export function SubcontractsCard({
                                       {p.disbursementId ? (
                                         <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">{companies.find((c) => c.id === p.payingCompanyId)?.name ?? "—"}</span>
                                       ) : (
-                                        <select className="rounded border border-gray-300 px-1 py-0.5" value={p.payingCompanyId ?? ""} onChange={(e) => patchPayment(row.id as string, pIdx, { payingCompanyId: e.target.value || null })}>
-                                          <option value="">—</option>
-                                          {companyOptions(companies, p.payingCompanyId).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                                        </select>
+                                        <SearchableSelect options={companySearchOptions(companies, p.payingCompanyId)} value={p.payingCompanyId ?? ""} onChange={(id) => patchPayment(row.id as string, pIdx, { payingCompanyId: id || null })} placeholder="輸入公司搜尋" emptyLabel="—" ariaLabel="付款公司" inputClassName="rounded border border-gray-300 px-1 py-0.5" />
                                       )}
                                     </td>
                                     <td className="py-1 pr-2">
                                       {p.disbursementId ? (
                                         <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">{companies.find((c) => c.id === p.receiptIssuerCompanyId)?.name ?? "—"}</span>
                                       ) : (
-                                        <select className="rounded border border-gray-300 px-1 py-0.5" value={p.receiptIssuerCompanyId ?? ""} onChange={(e) => patchPayment(row.id as string, pIdx, { receiptIssuerCompanyId: e.target.value || null })}>
-                                          <option value="">—</option>
-                                          {companyOptions(companies, p.receiptIssuerCompanyId).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                                        </select>
+                                        <SearchableSelect options={companySearchOptions(companies, p.receiptIssuerCompanyId)} value={p.receiptIssuerCompanyId ?? ""} onChange={(id) => patchPayment(row.id as string, pIdx, { receiptIssuerCompanyId: id || null })} placeholder="輸入公司搜尋" emptyLabel="—" ariaLabel="收據抬頭" inputClassName="rounded border border-gray-300 px-1 py-0.5" />
                                       )}
                                     </td>
                                     <td className="py-1 pr-2">

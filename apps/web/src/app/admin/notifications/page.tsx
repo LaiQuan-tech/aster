@@ -12,6 +12,7 @@ import {
 } from "@/lib/admin-api";
 import { fmtLocaleDateTime as fmt } from "@/lib/ess-format";
 import { appendNotificationPage, nextOffsetOf } from "@/lib/notification-paging";
+import { NotificationChannelStatusCard } from "./_channel-status";
 
 const STATUS_LABEL: Record<NotificationStatus, string> = {
   pending: "待處理",
@@ -21,7 +22,7 @@ const STATUS_LABEL: Record<NotificationStatus, string> = {
 
 const TYPE_LABEL: Record<string, string> = {
   missing_punch: "忘打卡",
-  anomaly: "異常出勤",
+  anomaly: "出勤待確認",
   approval: "簽核提醒",
   report: "報表通知",
   announcement: "公告",
@@ -129,7 +130,8 @@ export default function AdminNotificationsPage() {
   }
 
   return (
-    <>
+    <div className="space-y-4">
+      <NotificationChannelStatusCard />
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -249,6 +251,6 @@ export default function AdminNotificationsPage() {
           </div>
         )}
       </Card>
-    </>
+    </div>
   );
 }

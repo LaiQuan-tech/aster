@@ -881,15 +881,39 @@ export interface LeaveType {
   statutoryKind?: StatutoryLeaveKind | null;
   /** 停用時間（只有 getLeaveTypes(true) 會回）；null＝使用中。 */
   disabledAt?: string | null;
+  /** 公司自訂假別（sql/0204）：額度期間，null＝不限額。舊 API 缺席。 */
+  quotaPeriod?: "month" | "year" | null;
+  quotaDays?: number | null;
+  appliesTo?: "all" | "departments" | "employees";
+  departmentIds?: string[];
+  employeeIds?: string[];
+  /** 行事曆標記顏色 #rrggbb；null＝預設色。 */
+  color?: string | null;
+  note?: string | null;
+  /** true＝公司自訂假別；false＝法定假別。 */
+  isCustom?: boolean;
   created_at: string;
+}
+
+/** 公司自訂假別的可寫欄位（建立／編輯共用）。 */
+export interface CustomLeaveBody {
+  quotaPeriod?: "month" | "year" | null;
+  quotaDays?: number | null;
+  appliesTo?: "all" | "departments" | "employees";
+  departmentIds?: string[];
+  employeeIds?: string[];
+  color?: string | null;
+  note?: string | null;
 }
 
 /** includeDisabled：假別管理頁才用，連停用的一起回。 */
 export function getLeaveTypes(includeDisabled = false) {
-  return apiFetch<{ leaveTypes: LeaveType[] }>(`/leave-types${includeDisabled ? "?includeDisabled=true" : ""}`);
+  return apiFetch<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
+    `/leave-types${includeDisabled ? "?includeDisabled=true" : ""}`,
+  );
 }
 
-export function createLeaveType(body: {
+export function createLeaveType(body: CustomLeaveBody & {
   name: string;
   paid?: boolean;
   special?: boolean;
@@ -905,7 +929,7 @@ export function createLeaveType(body: {
 
 export function updateLeaveType(
   id: string,
-  body: {
+  body: CustomLeaveBody & {
     code?: string;
     name?: string;
     paid?: boolean;
@@ -1579,6 +1603,8 @@ export interface NhiDependent {
   relationship: string | null;
   id_number: string | null;
   insured: boolean;
+  enrolled_from: string | null;
+  enrolled_to: string | null;
 }
 
 export function getNhiDependents(employeeId: string) {
@@ -1593,6 +1619,8 @@ export function addNhiDependent(body: {
   relationship?: string;
   idNumber?: string;
   insured?: boolean;
+  enrolledFrom?: string;
+  enrolledTo?: string;
 }) {
   return apiFetch<{ id: string }>("/nhi-dependents", {
     method: "POST",
@@ -2126,6 +2154,11 @@ export interface PayslipBreakdown {
   /** 遲到早退扣款（正值）；僅 leave_deduction.lateEarly.enabled 時計，否則 0；舊資料沒有此欄。 */
   lateEarlyDeduction?: number;
   lines?: { label: string; amount: number }[];
+  /** 逐假別請假彙總（天數＋扣款／給薪金額；2026-12-27，舊薪資單沒有）。 */
+  leaveSummary?: Array<{
+    code: string; name?: string; minutes: number; hours: number; days: number;
+    deductRates: number[]; deduction: number; paidAmount: number;
+  }>;
   overtimeSegments?: { when: string; multiplier: number; hours: number; amount: number }[];
 }
 

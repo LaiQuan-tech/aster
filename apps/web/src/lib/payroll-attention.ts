@@ -124,7 +124,7 @@ export function reviewItems(prev: readonly SlipLike[], cur: readonly SlipLike[])
 /* ------------------------------------------------- 其他清單 --- */
 
 const BLOCK_TEXT: Record<RunBlockReason, string> = {
-  anomalies_unacknowledged: "出勤異常還沒填說明",
+  anomalies_unacknowledged: "出勤待確認還沒填說明",
   beyond_cap_sheet_not_approved: "有「超過加班上限另外給付」的紀錄，但月表還沒核准，照算會重複給付",
   sheet_not_approved: "出勤月表還沒核准",
 };

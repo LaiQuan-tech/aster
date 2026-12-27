@@ -226,6 +226,11 @@ export interface BonusRunDetail {
    * bonusPool 等欄位是 null，畫面要整欄隱藏而不是顯示「—」。舊 API 沒有＝看得到。
    */
   canSeeProfit?: boolean
+  /**
+   * 本批獎金寫進哪個月薪資（2026-12-27 季獎金入薪資）：發放回應帶 period，
+   * 已發放批次明細帶 periods；null／省略＝還沒發放或連動上線前的舊批次。
+   */
+  payroll?: { period?: string; periods?: string[]; rowCount: number; total: number } | null
 }
 
 export interface BonusRunPreview {
@@ -425,6 +430,7 @@ const BONUS_ERRORS: Record<string, string> = {
   amount_changed: "送審後金額有變動：老闆請按「退回」；HR 請按「重算」（會自動退回草稿）後重新送審",
   status_changed: "狀態剛被別人改過，請重新整理",
   schema_not_ready: "資料庫尚未套用獎金核准（migration 0073），請先通知管理員套用",
+  migration_required: "資料庫尚未套用季獎金入薪資（migration 0208），獎金還沒寫進薪資、批次也未發放，請先通知管理員套用後再發放",
   stale_paid_before: "這份草稿建立後又有別的批次發放了，累計已發已過期——請先「重算」再發放",
   stale_billing_items: "每期款獎金在核准後有變動或已在別批發放，請先重算",
   not_paid: "只有已發放的批次才能沖銷；草稿直接刪除即可",

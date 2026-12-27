@@ -130,7 +130,7 @@ function headersFor(labels: [string, string, string]): string[] {
     "內容",
     "外出／專案",
     "備註",
-    "異常",
+    "待確認",
   ]
 }
 
@@ -392,7 +392,7 @@ function writeSummarySection(
     "出勤天數",
     "遲到分鐘",
     "早退分鐘",
-    "月累計加班警示",
+    "月累計加班提醒",
     "出勤工時",
     "外出時數",
     "請假合計(天時)",

@@ -217,7 +217,7 @@ describe("已排定的未來版與現行版不同：只寫真的改過的欄", (
   it("倍率表、年資表、警示門檻兩版不同：擋下；載入未來版後就能改", () => {
     const rows = hydrateOvertimeForm(now).weekdayTiers.map((r, i) => (i === 1 ? { ...r, multiplier: "1.7" } : r));
     expect(() => ot({ weekdayTiers: rows })).toThrow(/平日加班倍率.*不一樣/);
-    expect(() => ot({ monthlyAlertHours: ["30", "40", "46"] })).toThrow(/月加班警示門檻.*不一樣/);
+    expect(() => ot({ monthlyAlertHours: ["30", "40", "46"] })).toThrow(/月加班提醒門檻.*不一樣/);
     expect(() => al({ tiers: [{ minMonths: "6", days: "5" }] })).toThrow(/年資對照表.*不一樣/);
     expect(() => ot({ mealDeductMinutes: "40" })).toThrow(/晚餐扣除方式.*不一樣/);
     const loaded = hydrateOvertimeForm(later);
@@ -274,7 +274,7 @@ describe("合理上限與必填日期", () => {
   it("數字框裡不是數字：每一種數字欄都當錯誤，不當留空", () => {
     const c = cfg("三段＋國定假日保底");
     for (const key of ["monthlyCapHours", "fixedHolidayMinChargeHours"] as const) expect(() => edit(c, { [key]: BAD_NUMBER }), key).toThrow();
-    expect(() => edit(c, { monthlyAlertHours: [BAD_NUMBER, "40", "46"] })).toThrow("月加班警示門檻");
+    expect(() => edit(c, { monthlyAlertHours: [BAD_NUMBER, "40", "46"] })).toThrow("月加班提醒門檻");
     expect(() => edit(c, { weekdayTiers: [{ uptoHours: BAD_NUMBER, multiplier: "1.5" }] })).toThrow("第 1 段的上限");
     const al = hydrateAnnualLeaveForm(c);
     expect(() => applyAnnualLeaveForm(c, card(al, { maxDays: BAD_NUMBER }))).toThrow("加給上限");

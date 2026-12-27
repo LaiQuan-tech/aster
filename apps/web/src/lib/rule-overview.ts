@@ -323,7 +323,7 @@ export function buildRuleOverview(input: {
     company: holidayRaw?.compTime ? "改給補休，不適用" : appliedMin > 0 ? `${num(minStatus === "auto" ? rawMin : appliedMin)} 小時` : "沒有設定",
     statutory: "8 小時（加發一日工資）",
     status: holidayRaw?.compTime ? "custom" : minStatus,
-    statusText: holidayRaw?.compTime ? "不適用" : statusLabel(minStatus, minStatus === "fix" ? "低於法定" : "合格"),
+    statusText: holidayRaw?.compTime ? "不適用" : statusLabel(minStatus, minStatus === "fix" ? "要確認" : "合格"),
     edit: "holidayMin",
     fillable: !holidayRaw?.compTime && minStatus !== "ok",
     law: "勞基法第 39 條",
@@ -441,7 +441,7 @@ export function buildRuleOverview(input: {
           item: "加班要先核准",
           company: resolveOvertimeRequirePreApproval(rules) ? "要先核准" : "不用",
           edit: "preApproval",
-          note: "開啟後，沒有核准加班單的加班會在月表標示異常。只影響提醒；要不要付錢看「沒核准的加班」。",
+          note: "開啟後，沒有核准加班單的加班會在月表標示待確認。只影響提醒；要不要付錢看「沒核准的加班」。",
         }),
         row("ot-exclude-unapproved"),
       ],
@@ -475,7 +475,7 @@ export function buildRuleOverview(input: {
           company: `每月 ${money(taxFree)} 元`,
           statutory: `每月 ${money(DEFAULT_MEAL_TAX_FREE_MONTHLY)} 元`,
           status: taxFree > DEFAULT_MEAL_TAX_FREE_MONTHLY ? "fix" : taxFree < DEFAULT_MEAL_TAX_FREE_MONTHLY ? "manual" : "ok",
-          ...(taxFree > DEFAULT_MEAL_TAX_FREE_MONTHLY ? { statusText: "超過法定" } : {}),
+          ...(taxFree > DEFAULT_MEAL_TAX_FREE_MONTHLY ? { statusText: "要確認" } : {}),
           fillable: taxFree !== DEFAULT_MEAL_TAX_FREE_MONTHLY,
           edit: "mealTaxFree",
           law: "營利事業所得稅查核準則第 88 條（112 年起）",
@@ -487,7 +487,7 @@ export function buildRuleOverview(input: {
                 : "固定津貼裡課稅方式選「伙食費」的，每人每月合計在這個金額內免稅，超過的部分要課稅。",
         }),
         extra({ key: "approved-sheet", item: "結薪前要先核准出勤表", company: gates.requireApprovedSheet ? "要" : "不用", edit: "approvedSheet", note: "開啟後，出勤月表還沒核准的員工不能結算薪資。" }),
-        extra({ key: "anomaly-ack", item: "結薪前要先確認異常", company: gates.requireAnomalyAck ? "要" : "不用", edit: "anomalyAck", note: "開啟後，出勤異常還沒確認的員工不能結算薪資。" }),
+        extra({ key: "anomaly-ack", item: "結薪前待確認項目先確認", company: gates.requireAnomalyAck ? "要" : "不用", edit: "anomalyAck", note: "開啟後，出勤待確認項目還沒確認的員工不能結算薪資。" }),
       ],
     },
     {
@@ -602,7 +602,7 @@ export function buildRuleOverview(input: {
   const all = groups.flatMap((g) => g.rows);
   const fix = all.filter((r) => r.status === "fix");
   const manual = all.filter((r) => r.status === "manual");
-  const parts = [fix.length > 0 && `${fix.length} 項不符法定、要調整`, manual.length > 0 && `${manual.length} 項要人工確認`].filter(Boolean);
+  const parts = [fix.length > 0 && `${fix.length} 項要確認`, manual.length > 0 && `${manual.length} 項要人工確認`].filter(Boolean);
   return {
     groups,
     fix,

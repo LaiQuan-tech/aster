@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
 import { BatchImportButton } from "@/components/BatchImport";
@@ -335,12 +337,7 @@ export function RecordsView({
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
           <div>
             <label className={labelCls}>單位</label>
-            <select className={inputCls} value={fDept} onChange={(e) => setFDept(e.target.value)}>
-              <option value="">全部</option>
-              {departments.map((dept) => (
-                <option key={dept.id} value={dept.id}>{dept.name}</option>
-              ))}
-            </select>
+            <SearchableSelect options={departmentOptionsOf(departments)} value={fDept} onChange={setFDept} placeholder="輸入單位名稱搜尋" emptyLabel="全部" ariaLabel="單位" />
           </div>
           <div>
             <label className={labelCls}>員工</label>

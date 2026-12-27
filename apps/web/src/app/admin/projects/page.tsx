@@ -354,6 +354,7 @@ export default function AdminProjectsPage() {
           apiError={error}
           onSubmit={submit}
           onCreateClient={submitNewClient}
+          onVendorCreated={(vendor) => setVendors((cur) => (cur.some((v) => v.id === vendor.id) ? cur : [...cur, vendor]))}
           scopeCompanyId={company.companyId}
           onRefreshClients={async () => setClients((await listClients()).clients)}
         />}

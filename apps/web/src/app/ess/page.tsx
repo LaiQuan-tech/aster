@@ -1349,12 +1349,12 @@ export default function EssHome() {
         overtimeNotice={overtimeNotice}
         onDismissOvertimeNotice={() => setOvertimeNotice(null)}
       />
+      <AnnouncementHint count={hintCount} />
       <TodayTimes summary={summary} loading={loading} />
       <LineBindHint />
       <OvertimeCapCard />
       <WorklogStatusCard refreshKey={worklogRefresh} />
       <DutyTodayCard />
-      <AnnouncementHint count={hintCount} />
       <WorklogPromptSheet
         prompt={worklogQueue.queue[0] ?? null}
         hasMore={worklogQueue.queue.length > 1}

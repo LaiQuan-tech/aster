@@ -38,12 +38,11 @@ import { LateDecisionControls, LateDecisionStatus, useLateDecider } from "@/app/
 import { bd, fmtSentAt, money, n, netOf, PayslipDetailGrid, printPayslip, type PayslipRow } from "./payslip-bits";
 import { PERSONAL_OVER_LIMIT_CONSENT_REQUIRED, statutoryPromptText } from "@/lib/statutory-split-prompt";
 
-function monthBounds(period: string): { from: string; to: string; startMs: number; endMs: number } {
+function monthBounds(period: string): { to: string; startMs: number; endMs: number } {
   const [y, m] = period.split("-").map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
   return {
-    from: prev, // 跨月的單：起日可能在上個月
+    // 只給 to（起日上限）：起日可能在很久以前（長假），給 from 會漏掉期間碰到本月的單、與待簽數字對不起來。
     to: `${period}-${String(last).padStart(2, "0")}`,
     // 與 API 同樣用重疊判斷；台灣時區 +8，月界抓寬一點（前後各 14 小時）不會漏，多出來的只是顯示。
     startMs: Date.UTC(y, m - 1, 1) - 14 * 3600_000,
@@ -105,7 +104,7 @@ export function EmployeeMonthPanel({
     const tasks: Promise<void>[] = [];
     if (row.pendingRequests.total > 0) {
       tasks.push(
-        getRequests({ status: "pending", employeeId, from: b.from, to: b.to })
+        getRequests({ status: "pending", employeeId, to: b.to })
           .then((res) =>
             setRequests(
               res.requests.filter(
@@ -223,6 +222,7 @@ export function EmployeeMonthPanel({
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {row.ready ? <Pill tone="green">已完成</Pill> : <Pill tone="red">待處理</Pill>}
             {!row.employedInPeriod && <Pill tone="gray">本月非在職</Pill>}
+            {row.salaryGap && <Pill tone="amber">{row.salaryGap.label}（提醒，不擋鎖定）</Pill>}
             {row.blockers.map((k) => (
               <Pill key={k} tone="red">
                 {BLOCKER_LABEL[k]}

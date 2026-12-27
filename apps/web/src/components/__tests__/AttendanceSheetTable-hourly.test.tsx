@@ -93,7 +93,7 @@ describe("AttendanceSheetTable 時薪制版型", () => {
     const html = renderToStaticMarkup(<AttendanceSheetTable sheet={sheet(true)} editable={false} showMoney />);
     const h = headers(html);
     expect(h.slice(0, 10)).toEqual([...HOURLY_COLUMNS]);
-    expect(h.slice(10)).toEqual(["請假／假別", "超額(另計)", "外出／專案", "附註", "異常"]);
+    expect(h.slice(10)).toEqual(["請假／假別", "超額(另計)", "外出／專案", "附註", "待確認"]);
     expect(html).toContain("1-8小時");
     expect(html).toContain("9-10小時");
     expect(html).toContain("11-12小時");

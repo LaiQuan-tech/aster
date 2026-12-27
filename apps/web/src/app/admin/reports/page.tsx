@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
@@ -213,12 +215,7 @@ export default function ReportsPage() {
           </div>
           <div>
             <label className={labelCls}>出勤報表單位</label>
-            <select className={inputCls} value={deptId} onChange={(event) => setDeptId(event.target.value)}>
-              <option value="">全部單位</option>
-              {departments.map((department) => (
-                <option key={department.id} value={department.id}>{department.name}</option>
-              ))}
-            </select>
+            <SearchableSelect options={departmentOptionsOf(departments)} value={deptId} onChange={setDeptId} placeholder="輸入單位名稱搜尋" emptyLabel="全部單位" ariaLabel="出勤報表單位" />
           </div>
         </div>
       </Card>

@@ -459,9 +459,14 @@ overtimeSettlementsRouter.patch(
         .update(patch)
         .eq("tenant_id", tenantId)
         .eq("id", id)
+        .eq("status", "draft")
         .select(SELECT_COLS)
-        .single()
+        .maybeSingle()
       if (error) throw new Error(`overtime-settlements (patch): ${error.message}`)
+      if (!data) {
+        res.status(409).json({ error: "settlement_paid" })
+        return
+      }
       const emps = await loadEmployees(tenantId, [row.employee_id])
       res.status(200).json({ settlement: serialize(data as unknown as SettlementRow, emps.get(row.employee_id)) })
     } catch (err) {
@@ -516,9 +521,14 @@ overtimeSettlementsRouter.post(
         .update(patch)
         .eq("tenant_id", tenantId)
         .eq("id", id)
+        .eq("status", "draft")
         .select(SELECT_COLS)
-        .single()
+        .maybeSingle()
       if (error) throw new Error(`overtime-settlements (pay): ${error.message}`)
+      if (!data) {
+        res.status(409).json({ error: "settlement_paid" })
+        return
+      }
       const emps = await loadEmployees(tenantId, [row.employee_id])
       res.status(200).json({ settlement: serialize(data as unknown as SettlementRow, emps.get(row.employee_id)) })
     } catch (err) {

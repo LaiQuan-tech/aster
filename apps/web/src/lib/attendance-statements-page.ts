@@ -117,16 +117,38 @@ export function rosterOption(row: RosterRow): EmployeeOption {
  * 篩選：部門（以月表的 deptId 為準、無月表才用員工主檔的 dept_id；與狀態磚同口徑）、狀態（只留該狀態的月表）、只看異常
  * （error＋warn > 0，與 API anomaly=1 同一條件）、關鍵字。
  */
+/**
+ * 這一列還需不需要管理員處理（預設清單只看這些，已核准／已鎖定的乾淨月表不佔版面）：
+ * 無月表、未送出（草稿／退回）、待主管審、待核准，或未完成且有需處理異常。
+ */
+export function isTodoRow(row: RosterRow): boolean {
+  const s = row.sheet;
+  if (!s) return row.active;
+  if (s.status === "approved" || s.status === "locked") return false;
+  return true;
+}
+
+/** 待辦排序：需處理異常在前 → 待核准 → 待主管審 → 未送出／無月表；同級維持原順序。 */
+function todoRank(row: RosterRow): number {
+  const s = row.sheet;
+  if (s && s.anomalyCount.error > 0 && s.status !== "approved" && s.status !== "locked") return 0;
+  if (s?.status === "manager_reviewed") return 1;
+  if (s?.status === "submitted") return 2;
+  return 3;
+}
+
 export function filterRoster(
   rows: readonly RosterRow[],
-  f: { status: SheetStatus | ""; dept: string; anomaly: boolean; query: string },
+  f: { status: SheetStatus | ""; dept: string; anomaly: boolean; query: string; todoOnly?: boolean },
 ): RosterRow[] {
   let out = rows.filter((r) => {
     if (f.dept && (r.sheet?.deptId ?? r.deptId ?? null) !== f.dept) return false;
     if (f.status && r.sheet?.status !== f.status) return false;
     if (f.anomaly && !hasAnomaly(r.sheet)) return false;
+    if (f.todoOnly && !isTodoRow(r)) return false;
     return true;
   });
+  if (f.todoOnly) out = [...out].sort((a, b) => todoRank(a) - todoRank(b));
   if (f.query.trim()) {
     const keep = new Set(filterEmployeeOptions(out.map(rosterOption), f.query).map((o) => o.id));
     out = out.filter((r) => keep.has(r.employeeId));
@@ -156,6 +178,77 @@ export function statusStats(sheets: readonly SheetListItem[], dept: string): Sta
     if (hasAnomaly(s)) anyAnomaly += 1;
   }
   return { total, byStatus, hasError, anyAnomaly };
+}
+
+export interface TodoSummary {
+  /** 篩選範圍內的人數（部門篩選後）。 */
+  people: number;
+  /** 還沒產生月表（在職）。 */
+  noSheet: number;
+  /** 草稿＋退回：員工還沒（再）送出。 */
+  notSubmitted: number;
+  /** 已送出、等主管審。 */
+  waitingManager: number;
+  /** 主管已審、等核准。 */
+  waitingApprove: number;
+  /** 待核准且完全無異常（error＋warn 皆 0）：可一鍵批次核准的月表 id。 */
+  cleanReadyIds: string[];
+  /** 未完成且有需處理異常（error > 0）的人數，要逐筆看。 */
+  anomalyPeople: number;
+  /** 已核准＋已鎖定。 */
+  done: number;
+  /** 還需處理的人數（isTodoRow）。 */
+  todo: number;
+  /**
+   * 下一步（頁面只給一顆主要按鈕）：generate 產生月表／batch 一鍵核准無異常／
+   * anomaly 逐筆看異常／manager 到審核中心等主管審／chase 看未送出／payroll 去月結發薪鎖定。
+   */
+  nextStep: "generate" | "batch" | "anomaly" | "manager" | "chase" | "payroll";
+}
+
+/** 「需要處理什麼」總覽：吃部門篩選後的員工清單（與清單同一口徑）。 */
+export function todoSummary(rows: readonly RosterRow[], dept: string): TodoSummary {
+  const scoped = dept ? rows.filter((r) => (r.sheet?.deptId ?? r.deptId ?? null) === dept) : rows;
+  const out: TodoSummary = {
+    people: scoped.length,
+    noSheet: 0,
+    notSubmitted: 0,
+    waitingManager: 0,
+    waitingApprove: 0,
+    cleanReadyIds: [],
+    anomalyPeople: 0,
+    done: 0,
+    todo: 0,
+    nextStep: "payroll",
+  };
+  for (const r of scoped) {
+    if (isTodoRow(r)) out.todo += 1;
+    const s = r.sheet;
+    if (!s) {
+      if (r.active) out.noSheet += 1;
+      continue;
+    }
+    if (s.status === "draft" || s.status === "returned") out.notSubmitted += 1;
+    else if (s.status === "submitted") out.waitingManager += 1;
+    else if (s.status === "manager_reviewed") {
+      out.waitingApprove += 1;
+      if (s.anomalyCount.error + s.anomalyCount.warn === 0) out.cleanReadyIds.push(s.id);
+    } else out.done += 1;
+    if (s.anomalyCount.error > 0 && s.status !== "approved" && s.status !== "locked") out.anomalyPeople += 1;
+  }
+  out.nextStep =
+    out.people > 0 && out.noSheet === out.people
+      ? "generate"
+      : out.cleanReadyIds.length > 0
+        ? "batch"
+        : out.anomalyPeople > 0 || out.waitingApprove > 0
+          ? "anomaly"
+          : out.waitingManager > 0
+            ? "manager"
+            : out.notSubmitted + out.noSheet > 0
+              ? "chase"
+              : "payroll";
+  return out;
 }
 
 /** 依月表狀態可用的簽核動作（與原 /admin/attendance-sheets/[id] 相同；後端仍會再擋）。 */

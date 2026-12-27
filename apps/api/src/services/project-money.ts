@@ -87,6 +87,8 @@ export type MoneyBillingInput = {
   billedOn: string | null
   billedAmount: number | null
   invoicedOn: string | null
+  /** 發票號碼（有號碼沒日期也算已開票，同 services/invoiced-guard.ts isInvoicedBilling）。 */
+  invoiceNo?: string | null
   receivedOn: string | null
   receivedAmount: number | null
 }
@@ -152,8 +154,10 @@ export function computeMoney(input: {
   let receivedTotal = 0
   for (const b of input.billings) {
     if (b.billedOn) billedTotal += b.billedAmount ?? b.effectiveAmount ?? 0
-    // 開票沒有自己的金額欄：開的是這一期的有效金額。
-    if (b.invoicedOn) invoicedTotal += b.effectiveAmount ?? 0
+    // 開票沒有自己的金額欄：開的是這一期的有效金額。已開票＝日期或號碼任一有值
+    // （同 isInvoicedBilling；只看日期會讓「有號碼沒日期」的舊列在專案頁少算、
+    // 與請款頁 summary 的 invoicedTotal 對不起來）。
+    if (b.invoicedOn || (b.invoiceNo ?? "").trim() !== "") invoicedTotal += b.effectiveAmount ?? 0
     if (b.receivedOn) receivedTotal += b.receivedAmount ?? 0
   }
 

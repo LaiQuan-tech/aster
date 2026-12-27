@@ -323,6 +323,14 @@ export interface LeaveType {
   requiresAttachment?: boolean;
   /** HR 指定的法定假別種類；null＝沒指定（只認內建代碼與精確名稱）；舊 API 缺席。 */
   statutoryKind?: import("@hr/rules").StatutoryLeaveKind | null;
+  /** 扣薪比例 0–1（字串）；null＝依 paid 推算。顯示給薪用。 */
+  deduct_rate?: string | null;
+  /** 公司自訂假別（sql/0204）；舊 API 缺席。 */
+  isCustom?: boolean;
+  quotaPeriod?: "month" | "year" | null;
+  quotaDays?: number | null;
+  color?: string | null;
+  note?: string | null;
   created_at: string;
 }
 
@@ -1045,8 +1053,11 @@ export function deleteWorkHistory(id: string) {
   return apiFetch<{ id: string }>(`/work-history/${id}`, { method: "DELETE" });
 }
 
-export function getLeaveTypes() {
-  return apiFetch<{ leaveTypes: LeaveType[] }>("/leave-types");
+/** applicable=true（請假頁）：只回自己適用的假別；額度頁要看全部就不要帶。 */
+export function getLeaveTypes(applicable = false) {
+  return apiFetch<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
+    `/leave-types${applicable ? "?applicable=true" : ""}`,
+  );
 }
 
 export interface MyPayslip {

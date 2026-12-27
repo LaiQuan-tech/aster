@@ -61,6 +61,7 @@ export default function AuditLogsPage() {
   // 已送出的查詢條件（翻頁沿用）
   const [applied, setApplied] = useState<AuditLogsQuery>({});
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +89,7 @@ export default function AuditLogsPage() {
     try {
       const page = await listAuditLogs({ ...query, limit: PAGE_SIZE, cursor: next });
       setLogs((prev) => (next ? [...prev, ...page.logs] : page.logs));
+      if (!next) setTotal(page.total);
       setCursor(page.nextCursor);
     } catch (err) {
       setError(err instanceof Error ? err.message : "查詢失敗");
@@ -175,6 +177,10 @@ export default function AuditLogsPage() {
 
   return (
     <div className="space-y-6">
+      <p className="text-sm text-gray-600">
+        系統所有資料的新增／修改／刪除都自動記錄在稽核表（audit_logs）：誰、何時、改了哪筆、舊值→新值。
+        紀錄由資料庫層自動寫入，任何人（含系統管理員）都無法修改或刪除；身分證與銀行帳號只顯示末 4 碼。
+      </p>
       <Card>
         {/* 篩選選項載入失敗：放在折疊區外面，收起時也看得到。 */}
         {metaError ? <div className="mb-3"><ErrorText>{metaError}</ErrorText></div> : null}
@@ -274,7 +280,16 @@ export default function AuditLogsPage() {
 
       <Card>
         <p role="status" className="mb-3 text-sm text-gray-600">
-          已載入 <strong className="text-gray-900">{logs.length}</strong> 筆
+          {total !== null ? (
+            <>
+              符合條件共 <strong className="text-gray-900">{total.toLocaleString()}</strong> 筆，已載入{" "}
+              <strong className="text-gray-900">{logs.length}</strong> 筆
+            </>
+          ) : (
+            <>
+              已載入 <strong className="text-gray-900">{logs.length}</strong> 筆
+            </>
+          )}
           {cursor ? <span className="text-amber-700">，還有更多（捲到底按「載入更多」）</span> : logs.length > 0 ? "，已全部載入" : ""}
         </p>
         <ErrorText>{error}</ErrorText>

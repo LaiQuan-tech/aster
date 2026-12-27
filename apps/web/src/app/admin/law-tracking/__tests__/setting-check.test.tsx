@@ -14,8 +14,10 @@ const OK: RuleOverview = { groups: [], fix: [], manual: [], total: 3, headline: 
 
 describe("SettingCheckSummary", () => {
   it("一行摘要＋連到規則參數；不再放整張表", () => {
-    const html = renderToStaticMarkup(<SettingCheckSummary overview={{ ...OK, headline: "1 項不符法定、要調整；其餘 2 項沒有問題", notices: ["這裡比對的是系統預設值"] }} error={null} />);
-    expect(html).toContain("1 項不符法定、要調整；其餘 2 項沒有問題");
+    const html = renderToStaticMarkup(<SettingCheckSummary overview={{ ...OK, headline: "1 項要確認；其餘 2 項沒有問題", notices: ["這裡比對的是系統預設值"] }} error={null} />);
+    expect(html).toContain("1 項要確認；其餘 2 項沒有問題");
+    // 用語降噪：要確認是黃色，不出現紅色警示
+    expect(html).not.toContain("text-red-700");
     expect(html).toContain("這裡比對的是系統預設值");
     expect(html).toContain('href="/admin/module-settings"');
     expect(html).not.toContain("<table");

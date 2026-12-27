@@ -1,5 +1,8 @@
 "use client";
 
+import { DutySwapRecords } from "./_swap-records";
+import { employeeOptionsOf } from "@/lib/employee-combobox";
+import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import {
@@ -307,6 +310,10 @@ export default function DutyRostersPage() {
         )}
       </Card>
 
+      <div className="mt-4">
+        <DutySwapRecords />
+      </div>
+
       {/* 換人／清空 */}
       <BottomSheet
         open={!!cell}
@@ -316,15 +323,7 @@ export default function DutyRostersPage() {
         {cell && (
           <div className="space-y-4">
             <Field label="指派給">
-              <Select value={cellEmpId} onChange={(e) => setCellEmpId(e.target.value)}>
-                <option value="">請選擇</option>
-                {pickableEmployees(employees, [cellEmpId]).map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                    {isEmployeeActive(e) ? "" : "（已離職）"}
-                  </option>
-                ))}
-              </Select>
+              <EmployeeCombobox options={employeeOptionsOf(pickableEmployees(employees, [cellEmpId]))} value={cellEmpId} onChange={setCellEmpId} emptyLabel="請選擇" ariaLabel="指派給" />
             </Field>
             <div className="flex gap-2">
               <Button block onClick={() => void saveCell()} loading={busy} disabled={!cellEmpId}>
@@ -395,17 +394,19 @@ export default function DutyRostersPage() {
           </Field>
 
           <Field label="從誰開始" hint="留空＝名單第一位">
-            <Select value={genStartEmpId} onChange={(e) => {
+            <EmployeeCombobox
+              options={genParticipants.map((id) => {
+                const emp = employees.find((e) => e.id === id);
+                return { id, label: emp?.name ?? id.slice(0, 8), searchText: `${emp?.emp_no ?? ""} ${emp?.name ?? ""}` };
+              })}
+              value={genStartEmpId}
+              onChange={(id) => {
                 setGenEdited(true);
-                setGenStartEmpId(e.target.value);
-              }}>
-              <option value="">名單第一位</option>
-              {genParticipants.map((id) => (
-                <option key={id} value={id}>
-                  {employees.find((e) => e.id === id)?.name ?? id.slice(0, 8)}
-                </option>
-              ))}
-            </Select>
+                setGenStartEmpId(id);
+              }}
+              emptyLabel="名單第一位"
+              ariaLabel="從誰開始"
+            />
           </Field>
 
           <label className="flex items-start gap-2 text-sm text-gray-700">

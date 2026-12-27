@@ -2,6 +2,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
 import { isMissingColumnError, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { runPeriod } from "./bonus-run.js"
+import { writeAuditLog } from "./audit.js"
 
 /**
  * 每期款獎金 × 季獎金（2026-11-19，migration 0119）。
@@ -587,6 +588,22 @@ export async function replaceRunBillingItems(
     e.code = error.code ?? undefined
     throw e
   }
+  // 稽核摘要（2026-12-27 盤點）：bonus_run_billing_items 不掛整列 trigger
+  // （金額屬利潤，HR 看得到稽核），整批更換以前完全沒紀錄；比照分潤摘要
+  // 慣例只記批次、列數、人數，不記金額與人名。actor／context 由請求情境補
+  // （排程重算時 actor 為空、context 記本函式名，仍看得出是系統重算）。
+  await writeAuditLog({
+    tenantId,
+    tableName: RUN_BILLING_ITEMS_TABLE,
+    recordId: runId,
+    action: "UPDATE",
+    newRow: {
+      run_id: runId,
+      items_count: items.length,
+      people: new Set(items.map((i) => i.employeeId)).size,
+    },
+    context: "replaceRunBillingItems（獎金批次每期分潤帶入列整批更換）",
+  })
 }
 
 export type SerializedRunBillingItem = {

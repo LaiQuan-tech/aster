@@ -14,7 +14,7 @@ import { RuleFeedback } from "./RuleFeedback";
 import type { RuleSettings } from "./useRuleSettings";
 
 const STATUS_CLS: Record<OverviewRow["status"], string> = {
-  fix: "rounded-full bg-red-600 px-2 py-0.5 text-white",
+  fix: "rounded-full bg-amber-100 px-2 py-0.5 text-amber-900 ring-1 ring-amber-300",
   manual: "rounded-full bg-amber-100 px-2 py-0.5 text-amber-900",
   auto: "rounded-full bg-sky-50 px-2 py-0.5 text-sky-800",
   ok: "text-gray-600",
@@ -158,12 +158,12 @@ export function RuleOverviewPanel({ s }: { s: RuleSettings }) {
   return (
     <>
       <Card>
-        <p role="status" className={`text-lg font-semibold leading-snug ${overview.fix.length > 0 ? "text-red-700" : "text-gray-900"}`}>
+        <p role="status" className={`text-lg font-semibold leading-snug ${overview.fix.length > 0 ? "text-amber-900" : "text-gray-900"}`}>
           {overview.headline}
         </p>
         <div className="mt-2 space-y-2">
-          {nameList("要調整", overview.fix, "bg-red-50 text-red-800 hover:bg-red-100")}
-          {nameList("要確認", overview.manual, "bg-amber-50 text-amber-900 hover:bg-amber-100")}
+          {nameList("要確認", overview.fix, "bg-amber-50 text-amber-900 hover:bg-amber-100")}
+          {nameList("要人工確認", overview.manual, "bg-amber-50 text-amber-900 hover:bg-amber-100")}
         </div>
         {overview.notices.map((text) => (
           <p key={text} className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{text}</p>
@@ -205,7 +205,7 @@ export function RuleOverviewPanel({ s }: { s: RuleSettings }) {
                       id={`rule-${row.key}`}
                       role="row"
                       data-status={row.status}
-                      className={`grid grid-cols-4 gap-x-2 gap-y-2 border-t border-gray-100 px-4 py-3 md:table-row md:p-0 md:align-top ${row.status === "fix" ? "bg-red-50/60" : ""}`}
+                      className={`grid grid-cols-4 gap-x-2 gap-y-2 border-t border-gray-100 px-4 py-3 md:table-row md:p-0 md:align-top ${row.status === "fix" ? "bg-amber-50/40" : ""}`}
                     >
                       <th role="rowheader" scope="row" className="order-1 col-span-3 flex items-start justify-between gap-2 !whitespace-normal font-medium md:table-cell md:py-2.5 md:pl-5 md:pr-3">
                         <button

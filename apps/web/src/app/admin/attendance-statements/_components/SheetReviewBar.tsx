@@ -363,7 +363,7 @@ export function SheetReviewBar({
             data-testid={`sheet-pill-${p.focus}`}
             className={`${PILL_LINK} ${
               p.focus === "anomalies-error"
-                ? "bg-red-100 text-red-700 hover:bg-red-200 focus-visible:ring-red-400"
+                ? "bg-amber-100 text-amber-900 hover:bg-amber-200 focus-visible:ring-amber-400"
                 : "bg-amber-100 text-amber-700 hover:bg-amber-200 focus-visible:ring-amber-400"
             }`}
           >
@@ -435,7 +435,7 @@ export function SheetReviewBar({
               onClick={() => requestSheetFocus(hint.focus!)}
               className="cursor-pointer text-left underline hover:text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
-              {hint.text} → 查看異常清單
+              {hint.text} → 查看待確認清單
             </button>
           ) : (
             hint.text
@@ -451,7 +451,7 @@ export function SheetReviewBar({
           className="text-sm font-medium hover:underline"
           style={{ color: "var(--brand)" }}
         >
-          {showAnomalies ? "▾" : "▸"} 異常清單（本月 {sheet.monthAnomalies.length}、逐日 {allDayAnomalies.length}）
+          {showAnomalies ? "▾" : "▸"} 待確認清單（本月 {sheet.monthAnomalies.length}、逐日 {allDayAnomalies.length}）
         </button>
         <button
           type="button"
@@ -465,10 +465,10 @@ export function SheetReviewBar({
       </div>
 
       {showAnomalies && (
-        <div ref={anomaliesRef} id="anomalies" tabIndex={-1} className="mt-3 scroll-mt-24 space-y-3 focus:outline-none" aria-label="異常清單">
+        <div ref={anomaliesRef} id="anomalies" tabIndex={-1} className="mt-3 scroll-mt-24 space-y-3 focus:outline-none" aria-label="待確認清單">
           {severity && (
             <p className="flex flex-wrap items-center gap-2 text-xs text-gray-600" data-testid="anomaly-filter">
-              <span>只看{severity === "error" ? "需處理" : "提醒"}項目</span>
+              <span>只看{severity === "error" ? "待確認" : "提醒"}項目</span>
               <button type="button" onClick={() => setSeverity(null)} className="underline hover:text-gray-900">
                 顯示全部
               </button>
@@ -481,8 +481,8 @@ export function SheetReviewBar({
             hrefFor={(code) => monthAnomalyHref(code, sheet.employeeId)}
           />
           {dayAnomalies.length > 0 ? (
-            <section aria-label="逐日異常" className="rounded-xl border border-gray-100 p-3">
-              <p className="mb-2 text-xs font-medium text-gray-500">逐日異常</p>
+            <section aria-label="逐日待確認" className="rounded-xl border border-gray-100 p-3">
+              <p className="mb-2 text-xs font-medium text-gray-500">逐日待確認</p>
               <ul className="space-y-1">
                 {dayAnomalies.map(({ date, a, key }) => (
                   <li key={key} className="flex flex-wrap items-center gap-2 text-xs">
@@ -497,7 +497,7 @@ export function SheetReviewBar({
                     <span
                       className={`rounded-full px-2 py-0.5 font-medium ${
                         a.severity === "error"
-                          ? "bg-red-100 text-red-700"
+                          ? "bg-amber-100 text-amber-900"
                           : a.severity === "warn"
                             ? "bg-amber-100 text-amber-700"
                             : "bg-gray-100 text-gray-600"
@@ -511,7 +511,7 @@ export function SheetReviewBar({
             </section>
           ) : (
             filterBySeverity(sheet.monthAnomalies, severity).length === 0 && (
-              <p className="text-xs text-gray-400">{severity ? "沒有符合篩選的異常" : "本月沒有異常"}</p>
+              <p className="text-xs text-gray-400">{severity ? "沒有符合篩選的待確認項目" : "本月沒有待確認項目"}</p>
             )
           )}
         </div>

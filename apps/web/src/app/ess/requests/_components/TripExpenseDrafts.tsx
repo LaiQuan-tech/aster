@@ -10,9 +10,10 @@
  * 要求出差核准的類別在公出還沒核准前不能用（API 回 trip_not_approved），選單裡顯示但停用。
  * 驗證與送出編排在 lib/trip-expense.ts（有單元測試）；本元件只管畫面狀態。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useId, useRef, useState } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
-import { Button, Field, Icon, Input, Select } from "@/components/ess-ui";
+import { Button, Field, Icon, Input } from "@/components/ess-ui";
 import type { MyExpenseCategory } from "@/lib/ess-api";
 import { fmtMoney } from "@/lib/ess-format";
 import { isBlankDraft, isCategoryUsableForTrip, newExpenseDraft, type ExpenseDraft } from "@/lib/trip-expense";
@@ -114,23 +115,21 @@ export function TripExpenseDrafts({ categories, drafts, onChange, tripDate, defa
                   </Button>
                 </div>
                 <Field label="類別" required htmlFor={`${id}-cat`}>
-                  <Select
+                  <SearchableSelect
                     id={`${id}-cat`}
+                    options={active.map((c) => {
+                      const usable = isCategoryUsableForTrip(c);
+                      return { id: c.id, label: `${c.name}${usable ? "" : "（須出差核准後再報）"}`, searchText: c.name, disabled: !usable };
+                    })}
                     value={d.categoryId}
                     disabled={disabled}
-                    onChange={(e) => update(d.key, { categoryId: e.target.value })}
-                  >
-                    <option value="">請選擇</option>
-                    {active.map((c) => {
-                      const usable = isCategoryUsableForTrip(c);
-                      return (
-                        <option key={c.id} value={c.id} disabled={!usable}>
-                          {c.name}
-                          {usable ? "" : "（須出差核准後再報）"}
-                        </option>
-                      );
-                    })}
-                  </Select>
+                    onChange={(catId) => update(d.key, { categoryId: catId })}
+                    placeholder="輸入類別名稱搜尋"
+                    emptyLabel="請選擇"
+                    ariaLabel="類別"
+                    required
+                    requiredMessage="請選擇類別"
+                  />
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="金額（元）" required htmlFor={`${id}-amt`}>

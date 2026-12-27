@@ -1,5 +1,7 @@
 "use client";
 
+import { companySearchOptions, departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
@@ -55,7 +57,6 @@ import { isBulkInviteResult } from "@/lib/import-view";
 import { listCompanies, type Company } from "@/lib/projects-ext-api";
 import { setCompanyScope, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { CompanyHiddenNote } from "@/components/CompanySwitcher";
-import { companyOptions } from "@/lib/company-options";
 import {
   UNASSIGNED_FILTER,
   companyLabel,
@@ -523,6 +524,11 @@ export default function EmployeesPage() {
     // 只在第一次進頁面時處理；canManage 從快取同步取得，之後變動不重開。
   }, []);
 
+  // 員工下拉底部「＋ 新增員工（邀請流程）」帶 ?create=1：直接展開新增帳號／邀請表單。
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("create") === "1" && canManage) setCreateOpen(true);
+  }, [canManage]);
+
   // 招募頁「轉為員工」帶 ?fromOffer=<錄用單 id>（網址不含個資）：等名冊載入後讀錄用單預填新增表單，由人資確認才建立。
   useEffect(() => {
     const offerId = new URLSearchParams(window.location.search).get("fromOffer");
@@ -910,18 +916,12 @@ export default function EmployeesPage() {
               </div>
               <div>
                 <label className={labelCls}>單位</label>
-                <select className={inputCls} value={deptId} onChange={(event) => setDeptId(event.target.value)}>
-                  <option value="">不指定</option>
-                  {depts.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
-                </select>
+                <SearchableSelect options={departmentOptionsOf(depts)} value={deptId} onChange={setDeptId} placeholder="輸入單位名稱搜尋" emptyLabel="不指定" ariaLabel="單位" />
               </div>
               {companies.length > 0 && (
                 <div>
                   <label className={labelCls} htmlFor="emp-create-company">所屬公司</label>
-                  <select id="emp-create-company" className={inputCls} value={createCompanyId} onChange={(event) => setCreateCompany(event.target.value)}>
-                    <option value="">{createCompany === null && companies.filter((c) => c.isActive !== false).length === 1 ? "自動帶入" : "未指派"}</option>
-                    {companyOptions(companies).map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                  </select>
+                  <SearchableSelect id="emp-create-company" options={companySearchOptions(companies)} value={createCompanyId} onChange={setCreateCompany} placeholder="輸入公司名稱搜尋" emptyLabel={createCompany === null && companies.filter((c) => c.isActive !== false).length === 1 ? "自動帶入" : "未指派"} ariaLabel="所屬公司" />
                 </div>
               )}
               <div>
@@ -969,21 +969,22 @@ export default function EmployeesPage() {
           <div className="mb-3 flex flex-wrap items-end gap-3">
             <div>
               <label className={labelCls} htmlFor="emp-company-filter">所屬公司</label>
-              <select
+              <SearchableSelect
                 id="emp-company-filter"
-                className={inputCls}
+                options={[
+                  { id: UNASSIGNED_FILTER, label: "未指派" },
+                  ...companies.map((company) => ({
+                    id: company.id,
+                    label: `${company.name}${company.isActive === false ? "（已停用）" : ""}`,
+                    searchText: company.name,
+                  })),
+                ]}
                 value={companyFilter}
-                onChange={(event) => setCompanyFilter(event.target.value)}
-              >
-                <option value="">全集團</option>
-                <option value={UNASSIGNED_FILTER}>未指派</option>
-                {companies.map((company) => (
-                  <option key={company.id} value={company.id}>
-                    {company.name}
-                    {company.isActive === false ? "（已停用）" : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setCompanyFilter}
+                placeholder="輸入公司名稱搜尋"
+                emptyLabel="全集團"
+                ariaLabel="所屬公司"
+              />
             </div>
             <div>
               <label className={labelCls} htmlFor="emp-status-filter">在職狀態</label>
@@ -1022,17 +1023,9 @@ export default function EmployeesPage() {
             {canManage && selectedVisibleIds.length > 0 && (
               <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 px-3 py-2" data-testid="batch-company-bar">
                 <span className="self-center text-sm text-gray-700">已選 {selectedVisibleIds.length} 人，指派到</span>
-                <select
-                  aria-label="批次指派的公司"
-                  className={inputCls}
-                  value={batchCompanyId}
-                  onChange={(event) => setBatchCompanyId(event.target.value)}
-                >
-                  <option value="">未指派</option>
-                  {companyOptions(companies).map((option) => (
-                    <option key={option.id} value={option.id}>{option.label}</option>
-                  ))}
-                </select>
+                <div className="min-w-48">
+                  <SearchableSelect options={companySearchOptions(companies)} value={batchCompanyId} onChange={setBatchCompanyId} placeholder="輸入公司名稱搜尋" emptyLabel="未指派" ariaLabel="批次指派的公司" />
+                </div>
                 <Button onClick={() => void applyBatchCompany()} disabled={batchBusy}>
                   {batchBusy ? "指派中…" : "套用"}
                 </Button>
@@ -1411,10 +1404,7 @@ export default function EmployeesPage() {
                         <option>調部門</option>
                         <option>資料調整</option>
                       </select>
-                      <select className={inputCls} value={jobDraft.deptId} onChange={(event) => setJobDraft((draft) => ({ ...draft, deptId: event.target.value }))}>
-                        <option value="">沿用目前直屬單位</option>
-                        {depts.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
-                      </select>
+                      <SearchableSelect options={departmentOptionsOf(depts)} value={jobDraft.deptId} onChange={(id) => setJobDraft((draft) => ({ ...draft, deptId: id }))} placeholder="輸入單位名稱搜尋" emptyLabel="沿用目前直屬單位" ariaLabel="單位" />
                       <input className={inputCls} value={jobDraft.grade} onChange={(event) => setJobDraft((draft) => ({ ...draft, grade: event.target.value }))} placeholder="職等" />
                       <input className={inputCls} value={jobDraft.title} onChange={(event) => setJobDraft((draft) => ({ ...draft, title: event.target.value }))} placeholder="職稱" />
                       <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增職務經歷</button>

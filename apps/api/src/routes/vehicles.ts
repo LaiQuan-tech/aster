@@ -993,7 +993,7 @@ vehiclesRouter.post(
           tenantId,
           employeeIds: recipients,
           type: "vehicle_condition",
-          title: `公務車車況異常：${vehicleAfter.plate_no}`,
+          title: `公務車車況待確認：${vehicleAfter.plate_no}`,
           body: parsed.data.conditionNote ?? null,
           payload: { channels: [], vehicleId: trip.vehicle_id, plateNo: vehicleAfter.plate_no, bookingId: trip.booking_id, tripId: id },
         })

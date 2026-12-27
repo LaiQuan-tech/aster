@@ -350,7 +350,8 @@ describe("雇主勞退提撥（公司負擔）", () => {
 });
 
 describe("回歸：沒有固定津貼的員工與改動前完全一致", () => {
-  const EMPLOYER_KEYS = ["employerPension", "employerPensionRate", "pensionWage", "pensionWageSource"];
+  // leaveSummary（2026-12-27 逐假別請假彙總）是後來加的明細欄位：金額欄位與改動前一致即可，彙總本身在 custom-leave.test.ts 驗。
+  const EMPLOYER_KEYS = ["employerPension", "employerPensionRate", "pensionWage", "pensionWageSource", "leaveSummary"];
   for (const s of REGRESSION_SCENARIOS) {
     it(s.name, () => {
       const now = computePayslip(s.days, s.salary, parseRuleConfig(s.rules), s.expenses, s.allowances, s.adjustments) as unknown as Record<string, unknown>;

@@ -13,6 +13,7 @@
  * 存檔：修改後留在內頁並顯示「已儲存」（比照員工內頁）；新增成功後換到這家客戶的內頁。
  * 未儲存就離開（側欄、返回鍵、上一頁、關分頁）會先問（components/useUnsavedChangesGuard.ts）。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -255,17 +256,15 @@ export default function ClientDetailPage() {
             <label className={labelCls} htmlFor="client-category">分類</label>
             <ManageOptionsButton listKey="client_category" label="管理分類" />
           </div>
-          <select
+          <SearchableSelect
             id="client-category"
-            className={inputCls}
+            options={optionChoices(categories.items, form.category).map((choice) => ({ id: choice.code, label: choice.label, searchText: choice.label }))}
             value={form.category}
-            onChange={(e) => setForm((f) => ({ ...f, category: e.target.value as ClientCategory | "" }))}
-          >
-            <option value="">未分類</option>
-            {optionChoices(categories.items, form.category).map((choice) => (
-              <option key={choice.code} value={choice.code}>{choice.label}</option>
-            ))}
-          </select>
+            onChange={(id) => setForm((f) => ({ ...f, category: id as ClientCategory | "" }))}
+            placeholder="輸入分類搜尋"
+            emptyLabel="未分類"
+            ariaLabel="分類"
+          />
           {categories.error && (
             <button type="button" onClick={categories.reload} className="mt-1 text-xs text-red-600 underline">分類載入失敗，點此重試</button>
           )}

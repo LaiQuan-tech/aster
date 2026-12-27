@@ -285,6 +285,51 @@ export async function hasQuarterlyShares(tenantId: string, projectId: string): P
   )
 }
 
+/** 每期款分潤變更史一列（寫進 project_share_adjustments，專案頁「分潤版本歷程」顯示）。 */
+export interface BillingShareChangeRow {
+  employeeId: string | null
+  field: "billing_share" | "billing_bonus_amount" | "bonus_cap_pct"
+  oldValue: number | null
+  newValue: number | null
+}
+
+/**
+ * 每期款分潤存檔前後的差異（純函式，2026-12-27 分潤修改全程紀錄）：
+ * 逐期逐人比金額（新增 old=null、移除 new=null、改額 old→new），
+ * 本期獎金（bonusAmount）有帶且變了也一列。沒變的不寫，歷程不灌水。
+ * 金額只進 project_share_adjustments（專案頁、看得到分潤的人才看得到），
+ * 不進 audit_logs——稽核頁 HR 看得到，利潤金額走摘要慣例（sql/0081）。
+ */
+export function billingShareChangeRows(
+  current: readonly BillingShareSet[],
+  incoming: readonly ShareSetInput[],
+): BillingShareChangeRow[] {
+  const byId = new Map(current.map((b) => [b.billingId.toLowerCase(), b]))
+  const rows: BillingShareChangeRow[] = []
+  const cents = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 100))
+  for (const item of incoming) {
+    const saved = byId.get(item.billingId.toLowerCase())
+    if (!saved) continue
+    const oldByEmp = new Map(saved.shares.map((s) => [s.employeeId.toLowerCase(), s]))
+    const newByEmp = new Map(item.shares.map((s) => [s.employeeId.toLowerCase(), s]))
+    for (const empId of new Set([...oldByEmp.keys(), ...newByEmp.keys()])) {
+      const oldShare = oldByEmp.get(empId)
+      const newShare = newByEmp.get(empId)
+      if (cents(oldShare?.amount) === cents(newShare?.amount)) continue
+      rows.push({
+        employeeId: newShare?.employeeId ?? oldShare?.employeeId ?? null,
+        field: "billing_share",
+        oldValue: oldShare?.amount ?? null,
+        newValue: newShare?.amount ?? null,
+      })
+    }
+    if (item.bonusAmount !== undefined && cents(saved.bonusAmount) !== cents(item.bonusAmount)) {
+      rows.push({ employeeId: null, field: "billing_bonus_amount", oldValue: saved.bonusAmount, newValue: item.bonusAmount })
+    }
+  }
+  return rows
+}
+
 export type ShareSetInput = {
   billingId: string
   bonusPaidOn: string | null

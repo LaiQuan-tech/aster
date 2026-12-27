@@ -142,38 +142,65 @@ auditLogsRouter.get(
         return
       }
 
-      let query = supabaseAdmin.from("audit_logs").select(AUDIT_COLS).eq("tenant_id", tenantId)
-      if (tables.length) query = query.in("table_name", tables)
-      if (p.recordId) query = query.eq("record_id", p.recordId)
-      if (p.action) query = query.eq("action", p.action)
-      if (p.actorEmpId) query = query.eq("actor_emp_id", p.actorEmpId)
-      if (from.iso) query = query.gte("at", from.iso)
-      // 'YYYY-MM-DD' 的 to 是「隔天 00:00」的開區間；ISO datetime 則含端點。
-      if (to.iso) query = isDateKey(p.to) ? query.lt("at", to.iso) : query.lte("at", to.iso)
-
-      const kw = p.q ? keywordSafe(p.q) : ""
-      if (kw) {
-        if (UUID_RE.test(kw)) {
-          query = query.or(`record_id.eq.${kw},actor_emp_id.eq.${kw}`)
-        } else {
-          const like = `ilike.*${kw}*`
-          query = query.or(
-            [
-              `context.${like}`,
-              `new_row->>name.${like}`,
-              `old_row->>name.${like}`,
-              `new_row->>title.${like}`,
-              `new_row->>code.${like}`,
-              `new_row->>emp_no.${like}`,
-              `new_row->>disbursement_no.${like}`,
-              `new_row->>payee_name.${like}`,
-              `new_row->>reason.${like}`,
-            ].join(","),
-          )
-        }
+      // 篩選條件套用到清單與總筆數兩支查詢（總筆數不含 cursor：翻頁時沿用
+      // 第一頁的 total，前端顯示「符合條件共 N 筆」）。兩支查詢的 builder
+      // 型別不同（select 欄位／count head），用結構型別收斂共用部分。
+      interface Filterable {
+        eq(column: string, value: string): Filterable
+        in(column: string, values: string[]): Filterable
+        gte(column: string, value: string): Filterable
+        lt(column: string, value: string): Filterable
+        lte(column: string, value: string): Filterable
+        or(filters: string): Filterable
       }
+      const applyFilters = <Q extends Filterable>(base: Q): Q => {
+        let query: Filterable = base.eq("tenant_id", tenantId)
+        if (tables.length) query = query.in("table_name", tables)
+        if (p.recordId) query = query.eq("record_id", p.recordId)
+        if (p.action) query = query.eq("action", p.action)
+        if (p.actorEmpId) query = query.eq("actor_emp_id", p.actorEmpId)
+        if (from.iso) query = query.gte("at", from.iso)
+        // 'YYYY-MM-DD' 的 to 是「隔天 00:00」的開區間；ISO datetime 則含端點。
+        if (to.iso) query = isDateKey(p.to) ? query.lt("at", to.iso) : query.lte("at", to.iso)
+        const kw = p.q ? keywordSafe(p.q) : ""
+        if (kw) {
+          if (UUID_RE.test(kw)) {
+            query = query.or(`record_id.eq.${kw},actor_emp_id.eq.${kw}`)
+          } else {
+            const like = `ilike.*${kw}*`
+            query = query.or(
+              [
+                `context.${like}`,
+                `new_row->>name.${like}`,
+                `old_row->>name.${like}`,
+                `new_row->>title.${like}`,
+                `new_row->>code.${like}`,
+                `new_row->>emp_no.${like}`,
+                `new_row->>disbursement_no.${like}`,
+                `new_row->>payee_name.${like}`,
+                `new_row->>reason.${like}`,
+              ].join(","),
+            )
+          }
+        }
+        return query as Q
+      }
+
+      const listQuery = supabaseAdmin.from("audit_logs").select(AUDIT_COLS)
+      let query = applyFilters(listQuery as unknown as Filterable) as unknown as typeof listQuery
       if (cursor) {
         query = query.or(`at.lt.${cursor.at},and(at.eq.${cursor.at},id.lt.${cursor.id})`)
+      }
+
+      // 總筆數只在第一頁查（count exact 走索引；查失敗不擋清單，total 回 null）。
+      let total: number | null = null
+      if (!cursor) {
+        const countQuery = supabaseAdmin.from("audit_logs").select("id", { count: "exact", head: true })
+        const counted = await (applyFilters(countQuery as unknown as Filterable) as unknown as PromiseLike<{
+          count: number | null
+          error: unknown
+        }>)
+        total = counted.error ? null : (counted.count ?? null)
       }
 
       const { data, error } = await query
@@ -235,7 +262,7 @@ auditLogsRouter.get(
         }
       })
 
-      res.status(200).json({ logs, nextCursor })
+      res.status(200).json({ logs, nextCursor, total })
     } catch (err) {
       next(err)
     }

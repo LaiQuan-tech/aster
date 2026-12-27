@@ -111,6 +111,25 @@ function relatedPeriodError(relatedPeriod: string | null | undefined, period: st
   return relatedPeriod && relatedPeriod > period ? "relatedPeriod 不能晚於薪資單所屬月份" : null
 }
 
+/**
+ * 季獎金來源的加減項（bonus_run_id 有值，sql/0208）不可在薪資頁改／刪：
+ * 金額是已核准、已凍結的獎金批次事實，改了會跟批次對不起來；要更正走
+ * 獎金批次的沖銷（負數列同樣寫進薪資）。migration 未套用（欄不存在）＝
+ * 沒有這種列，不擋。
+ */
+async function bonusSourcedBlock(tenantId: string, id: string): Promise<{ error: string; message: string } | null> {
+  const { data, error } = await supabaseAdmin
+    .from("payroll_adjustments")
+    .select("bonus_run_id")
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .maybeSingle()
+  if (error) return null
+  return (data as { bonus_run_id?: string | null } | null)?.bonus_run_id
+    ? { error: "bonus_sourced_adjustment", message: "這筆是季獎金批次撥入的薪資加項，不能在薪資頁修改或刪除；要更正請到獎金批次開沖銷批次" }
+    : null
+}
+
 async function callerEmpId(req: Request, tenantId: string): Promise<string | null> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
@@ -275,6 +294,11 @@ payrollAdjustmentsRouter.patch(
         return
       }
       const before = toAdjustmentView(existing as unknown as AdjustmentRow)
+      const bonusBlock = await bonusSourcedBlock(tenantId, before.id)
+      if (bonusBlock) {
+        res.status(409).json(bonusBlock)
+        return
+      }
       const relatedError = relatedPeriodError(body.relatedPeriod, before.period)
       if (relatedError) {
         res.status(400).json({ error: "invalid_related_period", message: relatedError })
@@ -386,6 +410,11 @@ payrollAdjustmentsRouter.delete(
         return
       }
       const before = toAdjustmentView(existing as unknown as AdjustmentRow)
+      const bonusBlock = await bonusSourcedBlock(tenantId, before.id)
+      if (bonusBlock) {
+        res.status(409).json(bonusBlock)
+        return
+      }
       await assertPeriodOpen(tenantId, before.period)
       const blocked = await finalizedBlock(tenantId, before.employeeId, before.period)
       if (blocked) {

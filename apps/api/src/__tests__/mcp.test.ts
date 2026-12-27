@@ -833,7 +833,7 @@ describe("薪資單定案（2026-12-24）：金額差異只給使用者本人在
     fake.db.attendance_sheet_days = [{ id: "sd1", tenant_id: TENANT_ID, sheet_id: "sh1", work_date: "2026-11-05", anomalies: [{ code: "missing_out", severity: "error", message: "缺下班卡" }], anomaly_ack: null }]
     const res = await finalize()
     expect(res.isError).toBe(true)
-    expect(res.text).toContain("還有 1 項出勤異常沒有填說明（11-05 缺下班卡）")
+    expect(res.text).toContain("還有 1 項出勤待確認沒有填說明（11-05 缺下班卡）")
     expect(fake.db.mcp_pending_actions ?? []).toHaveLength(0)
   })
 

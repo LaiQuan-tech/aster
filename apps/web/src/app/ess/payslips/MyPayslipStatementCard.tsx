@@ -71,19 +71,36 @@ export function MyPayslipStatementCard() {
     };
   }, [period]);
 
-  async function exportPdf() {
-    if (!data) return;
+  const [exportingPeriod, setExportingPeriod] = useState<string | null>(null);
+  async function exportPdf(targetPeriod?: string) {
+    const target = targetPeriod ?? period;
+    if (!target) return;
     setExporting(true);
+    setExportingPeriod(target);
     try {
-      if (hourlySheet) {
-        await downloadStatementPdf(hourlySheet.attendance.grid, attendanceStatementFilename(hourlySheet.period, hourlySheet.employee.empNo, "pdf"));
+      // 下載指定月份：與畫面顯示同一份明細表（時薪制用出勤統計表），不依賴目前選到的月份。
+      if (target === period && data) {
+        if (hourlySheet) {
+          await downloadStatementPdf(hourlySheet.attendance.grid, attendanceStatementFilename(hourlySheet.period, hourlySheet.employee.empNo, "pdf"));
+        } else {
+          await downloadStatementPdf(data.payslip.grid, payslipPdfFilename(data.period, data.employee.empNo));
+        }
+        return;
+      }
+      const [statement, attendance] = await Promise.all([
+        getMyPayslipStatement(target),
+        getMyAttendanceStatement(target).catch(() => null),
+      ]);
+      if (attendance?.hourly && attendance.canSeeMoney) {
+        await downloadStatementPdf(attendance.attendance.grid, attendanceStatementFilename(attendance.period, attendance.employee.empNo, "pdf"));
       } else {
-        await downloadStatementPdf(data.payslip.grid, payslipPdfFilename(data.period, data.employee.empNo));
+        await downloadStatementPdf(statement.payslip.grid, payslipPdfFilename(statement.period, statement.employee.empNo));
       }
     } catch (err) {
       toast.show(apiErrorMessage(err, "PDF 產生失敗"), "error");
     } finally {
       setExporting(false);
+      setExportingPeriod(null);
     }
   }
 
@@ -94,7 +111,9 @@ export function MyPayslipStatementCard() {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold text-gray-900">{hourlySheet ? "出勤統計表" : "薪資明細表"}</h2>
-          <p className="text-xs text-gray-400">只顯示已定案的月份</p>
+          <p className="text-xs text-gray-400">
+            只顯示已定案的月份{periods ? `，共 ${periods.length} 個月可下載` : ""}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           {periods && periods.length > 0 && (
@@ -111,6 +130,32 @@ export function MyPayslipStatementCard() {
           </Button>
         </div>
       </div>
+      {periods && periods.length > 0 && (
+        <ul className="mb-3 divide-y divide-gray-100" data-testid="my-payslip-periods">
+          {periods.map((p) => (
+            <li key={p} className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <span className={`text-sm ${p === period ? "font-semibold text-gray-900" : "text-gray-700"}`}>
+                {rocPeriodLabel(p).replace("-", " 年 ")} 月薪資明細
+              </span>
+              <span className="flex gap-2">
+                <Button variant="ghost" size="sm" className="min-h-11" disabled={p === period} onClick={() => setPeriod(p)}>
+                  {p === period ? "顯示中" : "查看"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="min-h-11"
+                  loading={exporting && exportingPeriod === p}
+                  disabled={exporting}
+                  onClick={() => void exportPdf(p)}
+                >
+                  下載 PDF
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && <InlineError className="mb-3">{error}</InlineError>}
       {data && (
         <div className={loading ? "opacity-60" : undefined}>

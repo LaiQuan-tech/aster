@@ -48,12 +48,17 @@ it("換客戶：仍是舊客戶預設的換掉、人改過的保留；換回原�
   const dirty = () => applicationSheetPlan({ project, canFinance: true, canEditClient: true, disciplines: [], client: A, money: null, contracts: [], billings: [], subcontracts: [], vendors: [], billingShares: null }, latest).dirtyCount
   const m = await mount(<Host />)
   expect(dirty()).toBe(0)
-  const name = input(m, (l) => l === "輸入客戶名稱搜尋")
-  await change(name, "")
+  const name = () => input(m, (l) => l === "客戶")
+  const pickClient = async (label: string) => {
+    await act(async () => void propsOf(name()).onFocus({}))
+    const opt = m.all((n) => n.attrs.role === "option" && n.textContent.includes(label))[0]!
+    await act(async () => void propsOf(opt).onClick({}))
+  }
+  await pickClient("不指定客戶")
   expect(latest).toMatchObject({ clientId: "", closingDay: "每月 5 日" })
-  await change(name, "測試客戶乙")
+  await pickClient("測試客戶乙")
   expect(latest).toMatchObject({ clientId: "b", closingDay: "每月 25 日", paymentDay: "月底" })
-  await change(name, "測試客戶甲")
+  await pickClient("測試客戶甲")
   expect(latest).toMatchObject({ clientId: "a", closingDay: "每月 5 日", paymentDay: "月底" })
   expect(dirty()).toBe(0)
   await m.unmount()
@@ -123,7 +128,7 @@ it("新增專案：進階預設收起；改開案日歸屬年度跟著換；選�
   await change(input(m, (l) => l === "開案日期"), "2031-01-05")
   expect(m.all((n) => n.nodeName === "INPUT").map(propsOf).filter((p) => String(p.max) === "2100").map((p) => p.value)).toEqual(["2031"])
   await act(async () => void propsOf(m.all((n) => "data-pick-lead" in n.attrs)[0]!).onClick({}))
-  expect(m.all((n) => n.nodeName === "SELECT").some((n) => propsOf(n).value as unknown === "d1")).toBe(true)
+  expect(String(propsOf(input(m, (l) => l === "所屬部門")).value)).toContain("測試部")
   // 清空再填：年度與部門仍跟著換；人改過的不動。
   const year = () => m.all((n) => n.nodeName === "INPUT").find((n) => String(propsOf(n).max) === "2100")!
   await change(input(m, (l) => l === "開案日期"), "")
@@ -138,10 +143,10 @@ it("新增專案：進階預設收起；改開案日歸屬年度跟著換；選�
     await act(async () => void propsOf(m.all((n) => "data-pick-lead" in n.attrs)[0]!).onClick({}))
     delete (globalThis as { pickLead?: string }).pickLead
   }
-  const deptIs = (id: string) => m.all((n) => n.nodeName === "SELECT").some((n) => (propsOf(n).value as unknown) === id)
+  const deptIs = (name: string) => String(propsOf(input(m, (l) => l === "所屬部門")).value).includes(name)
   await pick("")
   await pick("e2")
-  expect(deptIs("d2")).toBe(true)
+  expect(deptIs("另一部")).toBe(true)
   const code = m.all((n) => n.attrs.placeholder === "留空由系統自動產生")[0]!
   await change(code, "T-1")
   expect(advanced.hasAttribute("open")).toBe(true)

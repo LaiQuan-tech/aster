@@ -59,7 +59,7 @@ describe("對照表", () => {
       expect([!!r.edit, !!r.engineer, !!r.link].filter(Boolean), r.key).toHaveLength(1);
     }
     expect(o.fix).toEqual(rows.filter((r) => r.status === "fix"));
-    expect(o.headline).toBe(`${o.fix.length} 項不符法定、要調整，${o.manual.length} 項要人工確認；其餘 ${rows.length - o.fix.length - o.manual.length} 項沒有問題`);
+    expect(o.headline).toBe(`${o.fix.length} 項要確認，${o.manual.length} 項要人工確認；其餘 ${rows.length - o.fix.length - o.manual.length} 項沒有問題`);
   });
 
   it("需要調整的排在該組最前面", () => {
@@ -81,7 +81,7 @@ describe("對照表", () => {
   it("特休假別不見了、伙食費超過免稅上限：要調整", () => {
     const o = build(rules((r) => { r.leave = { ...r.leave, annualLeaveTypeCode: "gone" } as RuleConfig["leave"]; r.allowance = { ...r.allowance, mealTaxFreeMonthly: 5000 } as RuleConfig["allowance"]; }));
     expect(row(o, "annual-type").status).toBe("fix");
-    expect(row(o, "meal-tax-free")).toMatchObject({ status: "fix", statusText: "超過法定" });
+    expect(row(o, "meal-tax-free")).toMatchObject({ status: "fix", statusText: "要確認" });
   });
 
   it("國定假日保底不足：算在「至少算幾小時」那一列，倍率那列維持符合", () => {

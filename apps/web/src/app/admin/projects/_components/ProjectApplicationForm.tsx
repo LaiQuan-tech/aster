@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf, projectOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatMoney3 as money } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -93,6 +95,8 @@ interface ProjectApplicationFormProps {
   apiError: string | null;
   onSubmit: (body: CreateProjectExtBody) => Promise<void>;
   onCreateClient: (body: ClientInput) => Promise<Client>;
+  /** 協力廠商下拉快速新增建好後通知呼叫端更新名冊。 */
+  onVendorCreated?: (vendor: Vendor) => void;
   /** 重新抓客戶名冊（客戶名稱格聚焦時呼叫：別的分頁剛新增的客戶才選得到）。 */
   onRefreshClients?: () => Promise<void>;
   /** 後台左下角目前切在哪家公司；null／省略＝全集團（預設公司）。 */
@@ -117,6 +121,7 @@ export function ProjectApplicationForm({
   apiError,
   onSubmit,
   onCreateClient,
+  onVendorCreated,
   onRefreshClients,
   scopeCompanyId,
 }: ProjectApplicationFormProps) {
@@ -195,21 +200,19 @@ export function ProjectApplicationForm({
             <img src="/brand/aster-logo.svg" alt="ASTER" className="h-6 w-auto" />
             {/* 左上角：這案由哪間公司承接（名冊 → 公司主體）。只有一間也照樣顯示成只有一個選項的下拉。 */}
             <label className={`${labelCls} mt-1`} htmlFor="project-company">承接公司</label>
-            <select
-              id="project-company"
-              className={`${inputCls} min-w-[16rem] max-w-full text-sm font-medium`}
-              value={companyId}
-              onChange={(event) => patch("companyId", event.target.value)}
-              disabled={companyChoices.length === 0}
-            >
-              {companyChoices.length === 0 ? (
-                <option value="">尚未設定公司主體</option>
-              ) : (
-                companyChoices.map((option) => (
-                  <option key={option.id} value={option.id}>{option.label}</option>
-                ))
-              )}
-            </select>
+            <div className="min-w-[16rem] max-w-full">
+              <SearchableSelect
+                id="project-company"
+                options={companyChoices.map((option) => ({ id: option.id, label: option.label, searchText: option.label }))}
+                value={companyId}
+                onChange={(id) => patch("companyId", id)}
+                disabled={companyChoices.length === 0}
+                placeholder={companyChoices.length === 0 ? "尚未設定公司主體" : "輸入公司名稱搜尋"}
+                ariaLabel="承接公司"
+                inputClassName={`${inputCls} text-sm font-medium`}
+                clearable={false}
+              />
+            </div>
           </div>
           <h2 className={sheet.title}>專案申請單</h2>
           <div className="grid grid-cols-[auto_12rem] items-center gap-2 text-sm">
@@ -351,7 +354,7 @@ export function ProjectApplicationForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {disciplines.map((discipline) => {
             const assignment = draft.engineers[discipline] ?? { vendorId: "", name: "", amount: "" };
-            return <div key={discipline}><p className="mb-1 text-sm font-medium text-slate-600">{disciplineLabel(discipline)}</p><VendorCombo vendors={vendors} vendorId={assignment.vendorId || null} name={assignment.name || null} onChange={(value) => patch("engineers", { ...draft.engineers, [discipline]: { ...assignment, vendorId: value.vendorId ?? "", name: value.name ?? "" } })} />{visibility.showFinanceFields ? <MoneyInput className={`${inputCls} mt-1 text-xs`} value={assignment.amount} onValueChange={(v) => patch("engineers", { ...draft.engineers, [discipline]: { ...assignment, amount: v } })} placeholder="預估發包／技師金額" /> : null}</div>;
+            return <div key={discipline}><p className="mb-1 text-sm font-medium text-slate-600">{disciplineLabel(discipline)}</p><VendorCombo vendors={vendors} vendorId={assignment.vendorId || null} name={assignment.name || null} onVendorCreated={onVendorCreated} onChange={(value) => patch("engineers", { ...draft.engineers, [discipline]: { ...assignment, vendorId: value.vendorId ?? "", name: value.name ?? "" } })} />{visibility.showFinanceFields ? <MoneyInput className={`${inputCls} mt-1 text-xs`} value={assignment.amount} onValueChange={(v) => patch("engineers", { ...draft.engineers, [discipline]: { ...assignment, amount: v } })} placeholder="預估發包／技師金額" /> : null}</div>;
           })}
         </div>
       </Section>
@@ -368,7 +371,7 @@ export function ProjectApplicationForm({
           <div><label className={labelCls}>歸屬年度</label><input className={inputCls} type="number" min="1" max="2100" value={draft.fiscalYear} onChange={(event) => patch("fiscalYear", event.target.value)} placeholder={FISCAL_YEAR_HINT} /></div>
           <div><label className={labelCls}>案件類型</label><select className={inputCls} value={draft.kind} onChange={(event) => patch("kind", event.target.value as ProjectApplicationDraft["kind"])}>{PROJECT_KIND_ORDER.map((kind) => <option key={kind} value={kind}>{PROJECT_KIND_LABELS[kind]}</option>)}</select></div>
           <div><label className={labelCls}>專案負責人</label><EmployeeCombobox options={employees.map((employee) => ({ id: employee.id, label: `${employee.name}${employee.emp_no ? `（${employee.emp_no}）` : ""}`, searchText: `${employee.emp_no ?? ""} ${employee.name}` }))} value={draft.leadEmpId} onChange={changeLead} emptyLabel="不指定" ariaLabel="專案負責人" /></div>
-          <div><label className={labelCls}>所屬部門</label><select className={inputCls} value={draft.deptId} onChange={(event) => patch("deptId", event.target.value)}><option value="">不指定</option>{departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></div>
+          <div><label className={labelCls}>所屬部門</label><SearchableSelect options={departmentOptionsOf(departments)} value={draft.deptId} onChange={(id) => patch("deptId", id)} placeholder="輸入部門名稱搜尋" emptyLabel="不指定" ariaLabel="所屬部門" /></div>
           <div className="sm:col-span-2"><label className={labelCls}>說明</label><textarea className={inputCls} rows={3} value={draft.description} onChange={(event) => patch("description", event.target.value)} /></div>
         </div>
       </Section>
@@ -389,7 +392,7 @@ export function ProjectApplicationForm({
             <label className={labelCls}>設計面積</label>
             <div className="flex items-center gap-2"><input className={inputCls} type="number" min="0" step="any" value={draft.siteAreaM2} onChange={(event) => patch("siteAreaM2", event.target.value)} /><span className="shrink-0 text-sm text-slate-500">{SITE_AREA_UNIT}</span></div>
           </div>
-          {draft.kind !== "main" ? <div><label className={labelCls}>母案</label><select className={inputCls} value={draft.parentProjectId} onChange={(event) => patch("parentProjectId", event.target.value)}><option value="">先不選（之後可在專案明細補）</option>{mainProjects.map((project) => <option key={project.id} value={project.id}>{project.code ? `${project.code}　` : ""}{project.name}</option>)}</select></div> : null}
+          {draft.kind !== "main" ? <div><label className={labelCls}>母案</label><SearchableSelect options={projectOptionsOf(mainProjects)} value={draft.parentProjectId} onChange={(id) => patch("parentProjectId", id)} placeholder="輸入母案編號／名稱搜尋" emptyLabel="先不選（之後可在專案明細補）" ariaLabel="母案" /></div> : null}
           {visibility.showFinanceFields ? (
             <div>
               <label className={labelCls} htmlFor="new-project-guild-repayment">審迄還款（技師公會代墊）</label>

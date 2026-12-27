@@ -19,7 +19,7 @@ export interface StatutoryCapInfo {
 }
 
 /** 育嬰假非整日的標示（既有資料不改，供 HR 人工更正）。 */
-export const UNIT_NON_COMPLIANT_TEXT = "單位不合規（應以日計）";
+export const UNIT_NON_COMPLIANT_TEXT = "要確認：請假單位應以日計";
 
 /** 「（含家庭照顧假 8 小時）」；沒有 → 空字串。 */
 function familyCareNote(info: StatutoryCapInfo | undefined): string {
@@ -125,8 +125,8 @@ export function leaveBalanceSummaryView(
   const self = round2(num(requestHours));
   const after = round2(remaining - self);
   let warning: string | null = null;
-  if (after < -0.001) warning = `本單核准後將超額 ${round2(-after)} 小時`;
-  else if (round2(after - pending) < -0.001) warning = `本單＋其他簽核中合計將超額 ${round2(pending - after)} 小時`;
+  if (after < -0.001) warning = `要確認：本單核准後將超過額度 ${round2(-after)} 小時`;
+  else if (round2(after - pending) < -0.001) warning = `要確認：本單＋其他簽核中合計將超過額度 ${round2(pending - after)} 小時`;
   if (unitWarn) warning = warning ? `${warning} · ${unitWarn}` : unitWarn;
   return { text, warning };
 }

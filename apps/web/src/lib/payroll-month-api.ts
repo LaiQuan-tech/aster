@@ -5,7 +5,7 @@
  * services/payroll-period.ts 的 PeriodEmployeeRow——web 與 api 是各自的 build 邊界）。
  * 每位員工一列：月表、待簽申請、未核銷假單、遲到說明、未月結報銷、未核銷預支、薪資單；`ready`＝四項會擋鎖定的
  * 檢查（月表／假單核銷／報銷月結／薪資單定稿）都過——與「完成發薪並鎖定」的檢查清單同一組判定。
- * 待簽申請與遲到說明只是提醒（reminders），不擋鎖定。
+ * 待簽申請、遲到說明與沒薪資設定只是提醒（reminders），不擋鎖定。
  *
  * 純函式（篩選、步驟進度、鎖定卡住清單、儲存格文字）都有單元測試：__tests__/payroll-month.test.ts。
  */
@@ -38,7 +38,7 @@ export interface PeriodEmployeeRow {
   /** 在職但沒有薪資設定（none）或設定沒填完整（incomplete）；舊 API 沒有。提醒、不擋鎖定。 */
   salaryGap?: { kind: "none" | "incomplete"; label: string } | null;
   blockers: ChecklistKey[];
-  reminders: Array<"pending_requests" | "late_reports">;
+  reminders: Array<"pending_requests" | "late_reports" | "salary_gap">;
   ready: boolean;
 }
 
@@ -86,15 +86,20 @@ export function filterRoster(rows: readonly PeriodEmployeeRow[], filter: RosterF
   return rows.filter((r) => {
     if (filter === "blocked" && r.ready) return false;
     if (filter === "ready" && !r.ready) return false;
-    if (filter === "reminders" && r.reminders.length === 0) return false;
+    if (filter === "reminders" && !hasReminder(r)) return false;
     if (!kw) return true;
     return `${r.empNo ?? ""} ${r.employeeName}`.toLowerCase().includes(kw);
   });
 }
 
+/** 有提醒：待簽／遲到／沒薪資設定（舊 API 的 reminders 沒有 salary_gap，用 salaryGap 補）。 */
+export function hasReminder(r: PeriodEmployeeRow): boolean {
+  return r.reminders.length > 0 || !!r.salaryGap;
+}
+
 /** 管理員先看要處理的人：未就緒 → 有提醒 → 已就緒；同組維持原順序（穩定排序）。 */
 export function sortRosterForAdmin(rows: readonly PeriodEmployeeRow[]): PeriodEmployeeRow[] {
-  const rank = (r: PeriodEmployeeRow) => (!r.ready ? 0 : r.reminders.length > 0 || r.salaryGap ? 1 : 2);
+  const rank = (r: PeriodEmployeeRow) => (!r.ready ? 0 : hasReminder(r) ? 1 : 2);
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -103,7 +108,7 @@ export function rosterCounts(rows: readonly PeriodEmployeeRow[]): Record<RosterF
     all: rows.length,
     blocked: rows.filter((r) => !r.ready).length,
     ready: rows.filter((r) => r.ready).length,
-    reminders: rows.filter((r) => r.reminders.length > 0).length,
+    reminders: rows.filter(hasReminder).length,
   };
 }
 
@@ -150,9 +155,9 @@ export function stepViews(rows: readonly PeriodEmployeeRow[], periodStatus: Peri
   const locked = periodStatus === "closed";
   const mk = (key: StepKey, no: number, progress: string, done: boolean): StepView => ({ key, no, label: STEP_LABEL[key], progress, done });
   return [
-    mk("check", 1, `${checkDone}/${rows.length}`, checkDone === rows.length),
-    mk("run", 2, `${generated}/${required.length}`, generated === required.length),
-    mk("finalize", 3, `${finalized}/${required.length}`, finalized === required.length),
+    mk("check", 1, `${checkDone}/${rows.length}`, rows.length > 0 && checkDone === rows.length),
+    mk("run", 2, `${generated}/${required.length}`, required.length > 0 && generated === required.length),
+    mk("finalize", 3, `${finalized}/${required.length}`, required.length > 0 && finalized === required.length),
     mk("send", 4, `${sent}/${finalizedAll.length}`, finalizedAll.length > 0 && sent === finalizedAll.length),
     mk("lock", 5, locked ? "已鎖定" : periodStatus === "reopened" ? "已重新開放" : "未鎖定", locked),
   ];
@@ -225,6 +230,33 @@ export function payslipCell(r: PeriodEmployeeRow): Cell {
   const net = r.payslip.net != null ? ` ${r.payslip.net.toLocaleString("zh-TW")}` : "";
   if (r.payslip.status === "finalized") return { text: `已定案${net}`, tone: "ok" };
   if (r.payslip.status === "draft") return { text: `${r.payslip.stale.length > 0 ? "需重算" : "草稿"}${net}`, tone: r.payslip.required ? "bad" : "warn" };
-  if (r.salaryGap?.kind === "none") return { text: "沒有薪資設定", tone: "warn" };
+  if (r.salaryGap) return { text: r.salaryGap.label, tone: r.payslip.required ? "bad" : "warn" };
   return r.payslip.required ? { text: "未產生", tone: "bad" } : { text: "—", tone: "none" };
+}
+
+/* ------------------------------------------------------------ 狀態徽章 --- */
+
+export interface RowBadge {
+  text: string;
+  tone: "bad" | "warn" | "ok";
+}
+
+/**
+ * 員工列狀態徽章：擋鎖定的四項（月表／假單／報銷／薪資單）用紅、只提醒的（沒薪資設定／待簽／遲到）用黃。
+ * 沒薪資設定不擋鎖定，所以 ready 的人也可能帶黃徽章——這時不另外加「✓ 已完成」，免得同列又綠又紅；
+ * 薪資單未產生／未定案（應有薪資單的人）一定要有徽章，否則整列只剩一句沒原因的「待處理」。
+ */
+export function rowBadges(r: PeriodEmployeeRow): RowBadge[] {
+  const out: RowBadge[] = [];
+  if (r.salaryGap) out.push({ text: r.salaryGap.kind === "none" ? "沒薪資設定" : "薪資設定未填完整", tone: "warn" });
+  if (r.sheet && !r.sheet.ready) out.push({ text: `月表${sheetCell(r).text}`, tone: "bad" });
+  if (r.unsettledLeaves > 0) out.push({ text: `假單 ${r.unsettledLeaves} 未核銷`, tone: "bad" });
+  if (r.submittedExpenses.count > 0) out.push({ text: `報銷 ${r.submittedExpenses.count} 未月結`, tone: "bad" });
+  if (r.payslip.stale.length > 0) out.push({ text: "薪資單需重算", tone: "bad" });
+  else if (r.payslip.required && r.payslip.status === "none") out.push({ text: "薪資單未產生", tone: "bad" });
+  else if (r.payslip.required && r.payslip.status === "draft") out.push({ text: "薪資單未定案", tone: "bad" });
+  if (r.pendingRequests.total > 0) out.push({ text: `待簽 ${r.pendingRequests.total}`, tone: "warn" });
+  if (r.undecidedLateReports > 0) out.push({ text: `遲到 ${r.undecidedLateReports} 未決定`, tone: "warn" });
+  if (out.length === 0) out.push({ text: r.ready ? "✓ 已完成" : "待處理", tone: r.ready ? "ok" : "warn" });
+  return out;
 }

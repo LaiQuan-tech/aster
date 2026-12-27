@@ -17,7 +17,10 @@ import { isMissingColumnError } from "../lib/schema-compat.js"
 import {
   NHI_DEPENDENTS_OVERRIDE_MAX,
   NHI_DEPENDENTS_OVERRIDE_MIN,
+  countNhiDependentsForPeriod,
+  loadNhiDependentsOverrides,
   loadNhiPeriodImpacts,
+  nhiDependentsHaveEnrollmentDates,
   resolveNhiDependents,
 } from "../services/nhi-dependents-count.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -116,38 +119,318 @@ function hrCrud<C extends z.ZodTypeAny, U extends z.ZodTypeAny>(opts: {
 
 const optStr = z.string().trim().nullish()
 
-/* ---- 健保眷屬 nhi-dependents ---- */
-hrCrud({
-  segment: "nhi-dependents",
-  table: "nhi_dependents",
-  cols: "id, tenant_id, employee_id, name, relationship, id_number, insured, created_at",
-  listFilters: { employeeId: "employee_id" },
-  create: z.object({
-    employeeId: z.string().uuid(),
-    name: z.string().trim().min(1),
-    relationship: optStr,
-    idNumber: optStr,
-    insured: z.boolean().optional(),
-  }),
-  update: z.object({
-    name: z.string().trim().min(1).optional(),
-    relationship: z.string().trim().nullable().optional(),
-    insured: z.boolean().optional(),
-  }),
-  toRow: (d) => ({
-    employee_id: d.employeeId,
+/* ---- 健保眷屬 nhi-dependents（HR）＋ /my/nhi-dependents（員工自助，2026-12-27）----
+ * 明細逐筆帶關係／加保日 enrolledFrom／退保日 enrolledTo（sql/0210）；薪資結算
+ * （loadPayrollInputs）依薪資月份逐月計費：加保當月起計、退保當月免計（月底最後
+ * 一日退保照計），試算與正式執行同一條路 → 新增眷屬後下一次結算自動計入健保自付額。
+ * 已定案薪資單不追溯；草稿需重跑——回應帶 impacts（本月／上月狀態）給前端提示。
+ * 異動稽核：DB audit_all trigger（sql/0041）記整列，這裡另寫語意稽核（操作者＋來源端點）。
+ * sql/0210 未套用：清單照常（日期回 null、enrollmentDatesAvailable=false）；
+ * 帶日期的寫入回 503，不默默吞掉日期；不帶日期的舊寫入照常。
+ * 員工自助只動自己（resolveSelf 綁 employee_id，不收 body 的 employeeId）；
+ * 若 HR 有填直接輸入人數（override），明細不會影響結算——回應 overrideActive 明示，
+ * 前端要提醒員工洽 HR 清除直接輸入，明細才會連動。 */
+const nhiDate = z.string().regex(dateRe).nullish()
+const nhiDependentCreate = z.object({
+  employeeId: z.string().uuid(),
+  name: z.string().trim().min(1),
+  relationship: optStr,
+  idNumber: optStr,
+  insured: z.boolean().optional(),
+  enrolledFrom: nhiDate,
+  enrolledTo: nhiDate,
+})
+const nhiDependentUpdate = z.object({
+  name: z.string().trim().min(1).optional(),
+  relationship: z.string().trim().nullable().optional(),
+  idNumber: z.string().trim().nullable().optional(),
+  insured: z.boolean().optional(),
+  enrolledFrom: nhiDate,
+  enrolledTo: nhiDate,
+})
+const nhiDependentSelfCreate = nhiDependentCreate.omit({ employeeId: true })
+
+type NhiDependentRow = Record<string, unknown> & {
+  id: string
+  employee_id: string
+  insured: boolean | null
+  enrolled_from?: string | null
+  enrolled_to?: string | null
+}
+
+const NHI_DEP_BASE_COLS = "id, tenant_id, employee_id, name, relationship, id_number, insured, created_at"
+const nhiDepCols = (withDates: boolean) =>
+  withDates ? `${NHI_DEP_BASE_COLS}, enrolled_from, enrolled_to` : NHI_DEP_BASE_COLS
+const withNullDates = (row: NhiDependentRow): NhiDependentRow => ({
+  enrolled_from: null,
+  enrolled_to: null,
+  ...row,
+})
+
+/** 加保／退保日先後驗證；回錯誤字或 null。 */
+function nhiEnrollmentError(from: string | null | undefined, to: string | null | undefined): string | null {
+  if (from && to && to < from) return "退保日不可早於加保日"
+  return null
+}
+
+async function nhiAudit(
+  tenantId: string,
+  actorEmpId: string | null,
+  action: "INSERT" | "UPDATE" | "DELETE",
+  recordId: string,
+  oldRow: unknown,
+  newRow: unknown,
+  context: string,
+) {
+  await writeAuditLog({ tenantId, tableName: "nhi_dependents", recordId, action, oldRow, newRow, actorEmpId, context })
+}
+
+/** 存檔後提示＋目前計算採用口數（員工自助與 HR 共用回應形狀）。 */
+async function nhiDependentView(tenantId: string, employeeId: string) {
+  const currentPeriod = todayKey(await getTenantTimezone(tenantId)).slice(0, 7)
+  const [impacts, overrides, withDates] = await Promise.all([
+    loadNhiPeriodImpacts(tenantId, employeeId, currentPeriod),
+    loadNhiDependentsOverrides(tenantId, [employeeId]),
+    nhiDependentsHaveEnrollmentDates(),
+  ])
+  const { data } = await supabaseAdmin
+    .from("nhi_dependents")
+    .select(nhiDepCols(withDates))
+    .eq("tenant_id", tenantId)
+    .eq("employee_id", employeeId)
+    .order("created_at", { ascending: false })
+  const rows = ((data ?? []) as unknown as unknown as NhiDependentRow[]).map(withNullDates)
+  const detailCount = countNhiDependentsForPeriod(rows, currentPeriod)
+  const override = overrides.get(employeeId) ?? null
+  const effective = resolveNhiDependents(override, detailCount)
+  return {
+    dependents: rows,
+    currentPeriod,
+    detailCount,
+    override,
+    overrideActive: override != null,
+    effective,
+    billable: Math.min(effective, 3),
+    enrollmentDatesAvailable: withDates,
+    impacts,
+  }
+}
+
+async function createNhiDependent(
+  tenantId: string,
+  employeeId: string,
+  d: z.infer<typeof nhiDependentSelfCreate>,
+  actorEmpId: string | null,
+  context: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const rangeError = nhiEnrollmentError(d.enrolledFrom, d.enrolledTo)
+  if (rangeError) return { status: 400, body: { error: "invalid_enrollment_range", message: rangeError } }
+  const withDates = await nhiDependentsHaveEnrollmentDates()
+  if (!withDates && (d.enrolledFrom || d.enrolledTo)) {
+    return {
+      status: 503,
+      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
+    }
+  }
+  const row: Record<string, unknown> = {
+    tenant_id: tenantId,
+    employee_id: employeeId,
     name: d.name,
     relationship: d.relationship ?? null,
     id_number: d.idNumber ?? null,
     insured: d.insured ?? true,
-  }),
-  toPatch: (d) => {
-    const p: Record<string, unknown> = {}
-    if (d.name !== undefined) p.name = d.name
-    if (d.relationship !== undefined) p.relationship = d.relationship
-    if (d.insured !== undefined) p.insured = d.insured
-    return p
-  },
+  }
+  if (withDates) {
+    row.enrolled_from = d.enrolledFrom ?? null
+    row.enrolled_to = d.enrolledTo ?? null
+  }
+  const { data, error } = await supabaseAdmin.from("nhi_dependents").insert(row).select("id").single()
+  if (error || !data) throw new Error(`POST nhi-dependents: ${error?.message}`)
+  await nhiAudit(tenantId, actorEmpId, "INSERT", data.id, null, row, context)
+  return { status: 201, body: { id: data.id, ...(await nhiDependentView(tenantId, employeeId)) } }
+}
+
+async function patchNhiDependent(
+  tenantId: string,
+  employeeId: string | null,
+  id: string,
+  d: z.infer<typeof nhiDependentUpdate>,
+  actorEmpId: string | null,
+  context: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const withDates = await nhiDependentsHaveEnrollmentDates()
+  if (!withDates && (d.enrolledFrom !== undefined || d.enrolledTo !== undefined)) {
+    return {
+      status: 503,
+      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
+    }
+  }
+  let beforeQ = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
+  if (employeeId) beforeQ = beforeQ.eq("employee_id", employeeId)
+  const { data: before, error: beforeErr } = await beforeQ.maybeSingle()
+  if (beforeErr) throw new Error(`PATCH nhi-dependents (read): ${beforeErr.message}`)
+  if (!before) return { status: 404, body: { error: "not_found" } }
+  const beforeRow = withNullDates(before as unknown as NhiDependentRow)
+  const nextFrom = d.enrolledFrom !== undefined ? d.enrolledFrom : (beforeRow.enrolled_from as string | null)
+  const nextTo = d.enrolledTo !== undefined ? d.enrolledTo : (beforeRow.enrolled_to as string | null)
+  const rangeError = nhiEnrollmentError(nextFrom, nextTo)
+  if (rangeError) return { status: 400, body: { error: "invalid_enrollment_range", message: rangeError } }
+  const patch: Record<string, unknown> = {}
+  if (d.name !== undefined) patch.name = d.name
+  if (d.relationship !== undefined) patch.relationship = d.relationship
+  if (d.idNumber !== undefined) patch.id_number = d.idNumber
+  if (d.insured !== undefined) patch.insured = d.insured
+  if (withDates && d.enrolledFrom !== undefined) patch.enrolled_from = d.enrolledFrom
+  if (withDates && d.enrolledTo !== undefined) patch.enrolled_to = d.enrolledTo
+  if (Object.keys(patch).length === 0) return { status: 400, body: { error: "no_fields_to_update" } }
+  const { data, error } = await supabaseAdmin
+    .from("nhi_dependents")
+    .update(patch)
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle()
+  if (error) throw new Error(`PATCH nhi-dependents: ${error.message}`)
+  if (!data) return { status: 404, body: { error: "not_found" } }
+  await nhiAudit(tenantId, actorEmpId, "UPDATE", id, beforeRow, { ...beforeRow, ...patch }, context)
+  return { status: 200, body: { id, ...(await nhiDependentView(tenantId, beforeRow.employee_id)) } }
+}
+
+async function deleteNhiDependent(
+  tenantId: string,
+  employeeId: string | null,
+  id: string,
+  actorEmpId: string | null,
+  context: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const withDates = await nhiDependentsHaveEnrollmentDates()
+  let beforeQ = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId).eq("id", id)
+  if (employeeId) beforeQ = beforeQ.eq("employee_id", employeeId)
+  const { data: before, error: beforeErr } = await beforeQ.maybeSingle()
+  if (beforeErr) throw new Error(`DELETE nhi-dependents (read): ${beforeErr.message}`)
+  if (!before) return { status: 404, body: { error: "not_found" } }
+  const beforeRow = withNullDates(before as unknown as NhiDependentRow)
+  const { data, error } = await supabaseAdmin
+    .from("nhi_dependents")
+    .delete()
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle()
+  if (error) throw new Error(`DELETE nhi-dependents: ${error.message}`)
+  if (!data) return { status: 404, body: { error: "not_found" } }
+  await nhiAudit(tenantId, actorEmpId, "DELETE", id, beforeRow, null, context)
+  return { status: 200, body: { id, ...(await nhiDependentView(tenantId, beforeRow.employee_id)) } }
+}
+
+/* HR：清單／新增／修改／刪除（回應形狀與舊 hrCrud 相容：清單 { "nhi-dependents": [...] }、寫入 { id, ... }） */
+payrollTaxRouter.get("/nhi-dependents", requireAuth, requireTenant, requireHrAdmin, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const withDates = await nhiDependentsHaveEnrollmentDates()
+    let q = supabaseAdmin.from("nhi_dependents").select(nhiDepCols(withDates)).eq("tenant_id", tenantId)
+    const employeeId = req.query.employeeId
+    if (typeof employeeId === "string" && employeeId.length > 0) q = q.eq("employee_id", employeeId)
+    const { data, error } = await q.order("created_at", { ascending: false })
+    if (error) return next(new Error(`GET /nhi-dependents: ${error.message}`))
+    const rows = ((data ?? []) as unknown as unknown as NhiDependentRow[]).map(withNullDates)
+    res.status(200).json({ "nhi-dependents": rows, enrollmentDatesAvailable: withDates })
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.post("/nhi-dependents", requireAuth, requireTenant, requireHrAdmin, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = nhiDependentCreate.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+  try {
+    const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+    const { employeeId, ...rest } = parsed.data
+    const out = await createNhiDependent(tenantId, employeeId, rest, self?.id ?? null, "POST /nhi-dependents — HR 新增健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.patch("/nhi-dependents/:id", requireAuth, requireTenant, requireHrAdmin, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = nhiDependentUpdate.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+  try {
+    const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+    const out = await patchNhiDependent(tenantId, null, String(req.params.id), parsed.data, self?.id ?? null, "PATCH /nhi-dependents/:id — HR 修改健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.delete("/nhi-dependents/:id", requireAuth, requireTenant, requireHrAdmin, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+    const out = await deleteNhiDependent(tenantId, null, String(req.params.id), self?.id ?? null, "DELETE /nhi-dependents/:id — HR 刪除健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
+})
+
+/* 員工自助：只看／只改自己的眷屬（ESS「我的資料」）。 */
+async function selfEmployeeId(req: Request, res: Response): Promise<string | null> {
+  const tenantId = res.locals.tenantId as string
+  const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+  if (!self) {
+    res.status(403).json({ error: "no_employee_record", message: "找不到你的員工資料，請洽人資" })
+    return null
+  }
+  return self.id
+}
+payrollTaxRouter.get("/my/nhi-dependents", requireAuth, requireTenant, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const employeeId = await selfEmployeeId(req, res)
+    if (!employeeId) return
+    res.status(200).json(await nhiDependentView(tenantId, employeeId))
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.post("/my/nhi-dependents", requireAuth, requireTenant, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = nhiDependentSelfCreate.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+  try {
+    const employeeId = await selfEmployeeId(req, res)
+    if (!employeeId) return
+    const out = await createNhiDependent(tenantId, employeeId, parsed.data, employeeId, "POST /my/nhi-dependents — 員工自助新增健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.patch("/my/nhi-dependents/:id", requireAuth, requireTenant, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  const parsed = nhiDependentUpdate.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
+  try {
+    const employeeId = await selfEmployeeId(req, res)
+    if (!employeeId) return
+    const out = await patchNhiDependent(tenantId, employeeId, String(req.params.id), parsed.data, employeeId, "PATCH /my/nhi-dependents/:id — 員工自助修改健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
+})
+payrollTaxRouter.delete("/my/nhi-dependents/:id", requireAuth, requireTenant, async (req, res, next) => {
+  const tenantId = res.locals.tenantId as string
+  try {
+    const employeeId = await selfEmployeeId(req, res)
+    if (!employeeId) return
+    const out = await deleteNhiDependent(tenantId, employeeId, String(req.params.id), employeeId, "DELETE /my/nhi-dependents/:id — 員工自助刪除健保眷屬")
+    res.status(out.status).json(out.body)
+  } catch (err) {
+    next(err)
+  }
 })
 
 /* ---- 健保眷屬人數「直接輸入」nhi-dependents-count（2026-11-17，migration 0108）----
@@ -166,14 +449,19 @@ const nhiCountBody = z.object({
 })
 
 async function nhiCountView(tenantId: string, employeeId: string, override: number | null) {
+  // 明細筆數＝本月（租戶時區）計費口數，與薪資結算同一判斷（加保／退保日，sql/0210）。
+  const currentPeriod = todayKey(await getTenantTimezone(tenantId)).slice(0, 7)
+  const withDates = await nhiDependentsHaveEnrollmentDates()
   const { data, error } = await supabaseAdmin
     .from("nhi_dependents")
-    .select("id")
+    .select(withDates ? "insured, enrolled_from, enrolled_to" : "insured")
     .eq("tenant_id", tenantId)
     .eq("employee_id", employeeId)
-    .eq("insured", true)
   if (error) throw new Error(`nhi-dependents-count (detail): ${error.message}`)
-  const detailCount = (data ?? []).length
+  const detailCount = countNhiDependentsForPeriod(
+    (data ?? []) as unknown as Array<{ insured: boolean | null; enrolled_from?: string | null; enrolled_to?: string | null }>,
+    currentPeriod,
+  )
   const effective = resolveNhiDependents(override, detailCount)
   return { override, detailCount, effective, billable: Math.min(effective, NHI_BILLABLE_MAX) }
 }

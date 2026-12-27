@@ -13,6 +13,7 @@ import { fmtLocaleDateTime } from "@/lib/ess-format";
 import type { Payslip, PayslipBreakdown } from "@/lib/admin-api";
 import type { PayslipSendFields } from "@/lib/cash-payouts-api";
 import { payslipInsuranceNote, pensionDaysNote } from "@/lib/payroll-insurance";
+import { leavePayRateLabel, leaveSummaryAmountLabel, leaveSummaryOf } from "@/lib/leave-summary";
 import { adjustmentDisplayOf, adjustmentPrintRows, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
 import {
   hourlyRateText,
@@ -138,6 +139,10 @@ export function payslipPrintHtml(p: Payslip, name: string): string {
 <tr><td>雇主勞退提撥（月提繳工資 ${money(n(b.pensionWage))} × ${pensionRatePct(b.employerPensionRate)}${pensionDaysNote(b.pensionDays)}）</td><td style="text-align:right">${money(b.employerPension)}</td></tr>
 <tr class="sum"><td>公司負擔合計</td><td style="text-align:right">${money(b.employerPension)}</td></tr></table>`
       : "";
+  const leaveRows = leaveSummaryOf(b).map(
+    (e) =>
+      `<tr><td>${esc(e.name ?? e.code)}（${esc(leavePayRateLabel(e))}）</td><td style="text-align:right">${e.days} 天（${e.hours} 小時）</td><td style="text-align:right">${esc(leaveSummaryAmountLabel(e, money))}</td></tr>`,
+  );
   const ot = (b.overtimeSegments ?? []).map(
     (s) =>
       `<tr><td>${esc(OT_LABEL[s.when] ?? s.when)} × ${s.multiplier}</td><td style="text-align:right">${s.hours} 小時</td><td style="text-align:right">${money(s.amount)}</td></tr>`,
@@ -174,6 +179,7 @@ ${adjustmentPrintRows(b, "non_taxable", { money, esc })}
 ${fixedTaxFreeRows}
 <tr class="sum"><td>實發金額</td><td style="text-align:right">${money(netOf(p))}</td></tr></table>
 ${employerSection}
+${leaveRows.length ? `<h2>請假明細（逐假別）</h2><table>${leaveRows.join("")}</table>` : ""}
 ${ot.length ? `<h2>加班費分段</h2><table>${ot.join("")}</table>` : ""}
 ${lines.length ? `<h2>逐項明細</h2><table>${lines.join("")}</table>` : ""}
 <script>window.print()</script></body></html>`;
@@ -187,11 +193,12 @@ export function esc(s: string): string {
 /** 薪資單逐項明細（加班費分段、加減項、固定津貼、公司負擔、逐項明細）；工資清冊展開列與月結發薪頁的員工明細共用。 */
 export function PayslipDetailGrid({ b }: { b: Breakdown }) {
   const lines = b.lines ?? [];
+  const leaveSummary = leaveSummaryOf(b);
   const ot = b.overtimeSegments ?? [];
   const adjustments = adjustmentDisplayOf(b);
   const fixed = fixedAllowanceDisplayOf(b);
   const hasEmployer = typeof b.employerPension === "number";
-  if (lines.length === 0 && ot.length === 0 && adjustments.all.length === 0 && fixed.length === 0 && !hasEmployer) {
+  if (lines.length === 0 && ot.length === 0 && adjustments.all.length === 0 && fixed.length === 0 && !hasEmployer && leaveSummary.length === 0) {
     return <p className="text-xs text-gray-400">沒有逐項明細（舊資料）</p>;
   }
   return (
@@ -206,6 +213,25 @@ export function PayslipDetailGrid({ b }: { b: Breakdown }) {
                   <td className="py-0.5 pr-3 text-gray-700">{OT_LABEL[s.when] ?? s.when} × {s.multiplier}</td>
                   <td className="py-0.5 pr-3 text-right text-gray-500">{s.hours} 小時</td>
                   <td className="py-0.5 text-right">{money(s.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {leaveSummary.length > 0 && (
+        <div data-testid="payslip-leave-summary-block">
+          <p className="mb-1 text-xs font-semibold text-gray-500">請假明細（逐假別）</p>
+          <table className="w-full text-xs">
+            <tbody>
+              {leaveSummary.map((e) => (
+                <tr key={e.code}>
+                  <td className="py-0.5 pr-3 text-gray-700">
+                    {e.name ?? e.code}
+                    <span className="text-gray-400">（{leavePayRateLabel(e)}）</span>
+                  </td>
+                  <td className="py-0.5 pr-3 text-right text-gray-500">{e.days} 天（{e.hours} 小時）</td>
+                  <td className="py-0.5 text-right">{leaveSummaryAmountLabel(e, money)}</td>
                 </tr>
               ))}
             </tbody>
@@ -306,6 +332,7 @@ export function PayslipLedgerRow({
   onSend: () => void;
 }) {
   const lines = b.lines ?? [];
+  const leaveSummary = leaveSummaryOf(b);
   const ot = b.overtimeSegments ?? [];
   // 一次性加減項（前期更正）：薪資單逐項列出，標「(更正 YYYY-MM)」；舊薪資單沒有。
   const adjustments = adjustmentDisplayOf(b);

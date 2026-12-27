@@ -6,6 +6,8 @@
 import type { LeaveType } from "./ess-api";
 import { isCompLeaveType } from "./leave-balance-cap";
 import { statutoryLeaveHint } from "./statutory-leave-hints";
+import { quotaLabel } from "./custom-leave";
+import { payLabel } from "./leave-pay-option";
 
 export interface OtherLeave {
   key: string;
@@ -19,7 +21,7 @@ export interface OtherLeave {
   notBefore?: string;
 }
 
-type LeaveTypeLike = Pick<LeaveType, "id" | "code" | "name" | "paid" | "requiresAttachment" | "statutoryKind">;
+type LeaveTypeLike = Pick<LeaveType, "id" | "code" | "name" | "paid" | "requiresAttachment" | "statutoryKind" | "isCustom" | "quotaPeriod" | "quotaDays" | "note" | "deduct_rate">;
 
 export const CUSTOM_LEAVE_DETAIL = "天數與給薪依公司規定，請洽人資。";
 export const COMP_LEAVE_DETAIL = "用加班換來的補休時數請假，剩餘時數在請假頁選「補休」就會顯示。";
@@ -49,7 +51,11 @@ export function otherLeaves(
       }
       continue;
     }
-    const detail = hint?.detail ?? (isCompLeaveType(type) ? COMP_LEAVE_DETAIL : CUSTOM_LEAVE_DETAIL);
+    // 公司自訂假別：直接寫額度與給薪（薪資依給薪比例連動），不再叫員工去問人資。
+    const customDetail = type.isCustom
+      ? `公司假別：${quotaLabel(type)}、${payLabel({ paid: type.paid, deduct_rate: type.deduct_rate ?? null })}${type.note ? `。${type.note}` : ""}`
+      : CUSTOM_LEAVE_DETAIL;
+    const detail = hint?.detail ?? (isCompLeaveType(type) ? COMP_LEAVE_DETAIL : customDetail);
     items.push({ key: type.id, name: type.name, detail, ...proof, ...(notBefore ? { notBefore } : {}) });
   }
   // 現在就能請的在前，還沒生效的排最後。

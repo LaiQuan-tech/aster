@@ -181,6 +181,8 @@ export const SNAPSHOT_TABLES: readonly SnapshotTableSpec[] = [
   { name: "project_subcontracts" },
   { name: "project_subcontract_payments" },
   { name: "project_documents" },
+  { name: "project_notes" }, // 專案筆記本記事（sql/0207；未套用的環境記 skipped）
+  { name: "project_backup_records" }, // 專案明細每月備份紀錄（sql/0207；未套用的環境記 skipped）
   { name: "clients" },
   { name: "vendors" },
   // 廠商額外收款帳號與帳戶變更覆核紀錄（sql/0117、0093；未套用的環境記 skipped）。讀取權限與 vendors 相同（hr_admin）。

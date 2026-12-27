@@ -145,3 +145,14 @@ describe("工作日誌（2026-12-07）", () => {
     expect(notificationNeedsAction(n("announcement", { requiresSignature: false }))).toBe(false)
   })
 })
+
+describe("值日換班（sql/0206）", () => {
+  it("員工 → /ess/duty；管理員 → 後台排班頁；只有「被要求換班」算待辦", () => {
+    expect(notificationLink(n("duty_swap", { event: "requested", recipientRole: "employee" }))).toBe("/ess/duty")
+    expect(notificationLink(n("duty_swap", { event: "accepted", recipientRole: "hr" }))).toBe("/admin/duty-rosters")
+    expect(notificationNeedsAction(n("duty_swap", { event: "requested" }))).toBe(true)
+    expect(notificationNeedsAction(n("duty_swap", { event: "accepted" }))).toBe(false)
+    // 相鄰類型不受影響（fallthrough 回歸守門）
+    expect(notificationNeedsAction(n("worklog_reminder", {}))).toBe(true)
+  })
+})

@@ -101,7 +101,7 @@ export async function loadStatutoryInfo(tenantId: string, input: readonly object
           const done = parseStatutorySplit(r.statutory_split)
           if (done && done.hours > 0) {
             info.splitHours = done.hours
-            info.message = `超過法定額度的 ${formatLeaveDuration(done.hours, hpd)}改以「${byId.get(done.toLeaveTypeId)?.name ?? "事假"}」計。`
+            info.message = `要確認：超過法定額度的 ${formatLeaveDuration(done.hours, hpd)}改以「${byId.get(done.toLeaveTypeId)?.name ?? "事假"}」計。`
           }
         }
         infoById.set(r.id, info)

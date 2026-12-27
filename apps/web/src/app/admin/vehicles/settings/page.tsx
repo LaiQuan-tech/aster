@@ -6,8 +6,9 @@
  *     類別的性質決定稅務：定額補貼（allowance）會算進薪資所得，油資／過路／停車建議用實報實銷。
  *   - 到期提醒提前天數、保養提前公里、額外提醒對象（員工多選）、單次預約上限時數、提前取車分鐘。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Field, InlineError, Input, Select, Skeleton, useToast } from "@/components/admin-ui";
+import { Button, Card, Field, InlineError, Input, Skeleton, useToast } from "@/components/admin-ui";
 import { getEmployees, getExpenseCategories, type Employee, type ExpenseCategory } from "@/lib/admin-api";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { COST_TYPES, COST_TYPE_LABEL, vehicleErrorMessage } from "@/lib/vehicle-view";
@@ -113,19 +114,15 @@ export default function AdminVehicleSettingsPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {COST_TYPES.map((t) => (
             <Field key={t} label={COST_TYPE_LABEL[t]} htmlFor={`vs-${t}`}>
-              <Select
+              <SearchableSelect
                 id={`vs-${t}`}
+                options={usable.map((c) => ({ id: c.id, label: `${c.name}${c.nature === "allowance" ? "（定額補貼）" : ""}`, searchText: c.name }))}
                 value={settings[CATEGORY_KEY[t]] ?? ""}
-                onChange={(e) => setSettings({ ...settings, [CATEGORY_KEY[t]]: e.target.value || null })}
-              >
-                <option value="">（未指定）</option>
-                {usable.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {c.nature === "allowance" ? "（定額補貼）" : ""}
-                  </option>
-                ))}
-              </Select>
+                onChange={(id) => setSettings({ ...settings, [CATEGORY_KEY[t]]: id || null })}
+                placeholder="輸入類別名稱搜尋"
+                emptyLabel="（未指定）"
+                ariaLabel={COST_TYPE_LABEL[t]}
+              />
             </Field>
           ))}
         </div>
@@ -158,7 +155,7 @@ export default function AdminVehicleSettingsPage() {
       </Card>
 
       <Card title="額外提醒對象">
-        <p className="mb-2 text-sm text-gray-500">除了 HR，到期提醒與還車車況異常也會通知這些人（例如總務）。</p>
+        <p className="mb-2 text-sm text-gray-500">除了 HR，到期提醒與還車車況待確認也會通知這些人（例如總務）。</p>
         <ul className="mb-3 flex flex-wrap gap-2">
           {settings.reminderEmpIds.length === 0 && <li className="text-sm text-gray-400">（沒有）</li>}
           {settings.reminderEmpIds.map((eid) => (

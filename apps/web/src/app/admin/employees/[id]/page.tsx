@@ -14,6 +14,8 @@
  * 權限：HR／平台管理員可編輯（PATCH／PUT 在 API 都是 requireHrAdmin）；會計看得到這頁但整頁唯讀、沒有儲存與帳號動作。
  * 「可看集團財務」只有老闆／平台管理員看得到、改得動（API 對其他人回 403 group_financials_grant_forbidden）。
  */
+import { companySearchOptions, departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -30,7 +32,6 @@ import {
   type EmployeeWithProfile,
   type Shift,
 } from "@/lib/admin-api";
-import { companyOptions } from "@/lib/company-options";
 import { employeeActionsFor } from "@/lib/employee-actions";
 import {
   EMPLOYEE_ROLES,
@@ -654,14 +655,7 @@ export default function EmployeeDetailPage() {
               <input id="emp-no" className={inputCls} value={form.empNo} onChange={(e) => set("empNo", e.target.value)} />
             </Row>
             <Row label="單位" htmlFor="emp-dept">
-              <select id="emp-dept" className={inputCls} value={form.deptId} onChange={(e) => set("deptId", e.target.value)}>
-                <option value="">不指定</option>
-                {depts.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect id="emp-dept" options={departmentOptionsOf(depts)} value={form.deptId} onChange={(id) => set("deptId", id)} placeholder="輸入單位名稱搜尋" emptyLabel="不指定" ariaLabel="單位" />
             </Row>
             {form.deptId !== (employee.dept_id ?? "") && (
               <Row label="調部門生效日" htmlFor="emp-dept-date" hint="存檔會自動記一筆「調部門」職務經歷；近期已有生效日相近的同一筆就不重複記。">
@@ -678,14 +672,7 @@ export default function EmployeeDetailPage() {
               </select>
             </Row>
             <Row label="所屬公司" htmlFor="emp-company" hint="集團總覽依它歸屬在職人數與人事成本；未指派不分攤。">
-              <select id="emp-company" className={inputCls} value={form.companyId} onChange={(e) => set("companyId", e.target.value)}>
-                <option value="">未指派</option>
-                {companyOptions(companies, employee.company_id ?? "").map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect id="emp-company" options={companySearchOptions(companies, employee.company_id ?? "")} value={form.companyId} onChange={(id) => set("companyId", id)} placeholder="輸入公司名稱搜尋" emptyLabel="未指派" ariaLabel="所屬公司" />
             </Row>
             <Row
               label="角色"
@@ -751,17 +738,24 @@ export default function EmployeeDetailPage() {
                 wide
                 hint="這位員工平日的上下班時間（遲到、應下班、缺卡都照它）；「依公司規則」＝照公司的彈性上班規則。"
               >
-                <select id="emp-shift" className={inputCls} value={form.defaultShiftId} onChange={(e) => set("defaultShiftId", e.target.value)}>
-                  <option value="">依公司規則</option>
-                  {shifts.map((shift) => (
-                    <option key={shift.id} value={shift.id}>
-                      {shift.name}（{shift.start_time.slice(0, 5)}–{shift.end_time.slice(0, 5)}）
-                    </option>
-                  ))}
-                  {form.defaultShiftId && !shifts.some((shift) => shift.id === form.defaultShiftId) && (
-                    <option value={form.defaultShiftId}>（已刪除的班別）</option>
-                  )}
-                </select>
+                <SearchableSelect
+                  id="emp-shift"
+                  options={[
+                    ...shifts.map((shift) => ({
+                      id: shift.id,
+                      label: `${shift.name}（${shift.start_time.slice(0, 5)}–${shift.end_time.slice(0, 5)}）`,
+                      searchText: shift.name,
+                    })),
+                    ...(form.defaultShiftId && !shifts.some((shift) => shift.id === form.defaultShiftId)
+                      ? [{ id: form.defaultShiftId, label: "（已刪除的班別）" }]
+                      : []),
+                  ]}
+                  value={form.defaultShiftId}
+                  onChange={(id) => set("defaultShiftId", id)}
+                  placeholder="輸入班別名稱搜尋"
+                  emptyLabel="依公司規則"
+                  ariaLabel="預設班別"
+                />
               </Row>
             </Section>
 

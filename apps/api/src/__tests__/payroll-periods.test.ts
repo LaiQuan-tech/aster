@@ -651,10 +651,11 @@ describe("GET /payroll-periods/:period/employees — 月結發薪頁的逐人列
     })
     expect(rowOf(res.body, EMP2)).toMatchObject({ ready: false, blockers: ["expense_settlement"], submittedExpenses: { count: 1, amount: 500 }, unsettledLeaves: 0 })
     // 提醒不擋：HR2 有兩張待簽（公務車不算）、BOSS 有一筆本月未決定的遲到說明、DESIGNEE 有未核銷預支。
-    expect(rowOf(res.body, HR2)).toMatchObject({ ready: true, blockers: [], reminders: ["pending_requests"], pendingRequests: { total: 2, byKind: { ot: 1, leave: 1 } } })
-    expect(rowOf(res.body, BOSS)).toMatchObject({ ready: true, reminders: ["late_reports"], undecidedLateReports: 1 })
-    expect(rowOf(res.body, DESIGNEE)).toMatchObject({ ready: true, reminders: [], openAdvances: 1 })
-    expect(res.body.summary).toMatchObject({ total: 6, ready: 3, blocked: 3, withReminders: 2 })
+    expect(rowOf(res.body, HR2)).toMatchObject({ ready: true, blockers: [], reminders: ["pending_requests", "salary_gap"], pendingRequests: { total: 2, byKind: { ot: 1, leave: 1 } } })
+    expect(rowOf(res.body, BOSS)).toMatchObject({ ready: true, reminders: ["late_reports", "salary_gap"], undecidedLateReports: 1 })
+    expect(rowOf(res.body, DESIGNEE)).toMatchObject({ ready: true, reminders: ["salary_gap"], openAdvances: 1 })
+    // withReminders 含沒薪資設定：種子 6 人都沒有完整設定（2 人缺本薪、4 人沒結構），所以 6 人都有提醒。
+    expect(res.body.summary).toMatchObject({ total: 6, ready: 3, blocked: 3, withReminders: 6 })
   })
 
   it("離職但當月有資料的人也列出；只看自己租戶的資料", async () => {

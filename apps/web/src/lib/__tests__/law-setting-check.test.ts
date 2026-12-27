@@ -63,7 +63,7 @@ describe("正式環境目前的設定", () => {
   const result = check(rules());
 
   it("總結：1 項需要調整（加班取整）、2 項需人工確認（用餐扣除、假日出勤扣休息），需要調整的排最前面", () => {
-    expect(result.summary).toBe("目前有 1 項設定需要調整。另有 2 項系統判斷不了，需要人工確認。");
+    expect(result.summary).toBe("目前有 1 項設定要確認。另有 2 項系統判斷不了，需要人工確認。");
     expect(result.notice).toBeNull();
     expect([result.fixCount, result.manualCount]).toEqual([1, 2]);
     expect(result.rows.map((r) => `${r.key}:${r.status}`)).toEqual([
@@ -112,7 +112,7 @@ describe("正式環境目前的設定", () => {
 
   it("加班起算與取整：低於法定；舉例是引擎實算（25 分算 0、50 分算 30）；欄位名稱照畫面；不寫死老闆已同意", () => {
     const row = result.rows[0]!;
-    expect(row).toMatchObject({ item: "加班起算與取整", company: "滿 30 分鐘才算、以 30 分鐘為單位無條件捨去", status: "fix", statusText: "低於法定" });
+    expect(row).toMatchObject({ item: "加班起算與取整", company: "滿 30 分鐘才算、以 30 分鐘為單位無條件捨去", status: "fix", statusText: "要確認" });
     expect(row.note).toContain("加班 25 分鐘算 0 分鐘、加班 50 分鐘算 30 分鐘");
     expect(row.note).toContain("若公司決定沿用，請了解有補發風險");
     expect(row.note).toContain("把「取整單位（分）」改成 1、「最低計入（分）」改成 0");
@@ -165,7 +165,7 @@ describe("加班倍率", () => {
 
   it("平日 1.33 → 低於法定，直接寫每小時差多少（月薪 36,000）；1.333333 與 1.34 合格；1.3333 不合格", () => {
     const low = rowOf(rules((r) => setTiers(r, "weekday_ot", [{ uptoHours: 2, multiplier: 1.33 }, { multiplier: 1.666667 }])), "ot-weekday_ot");
-    expect(low).toMatchObject({ status: "fix", statusText: "低於法定" });
+    expect(low).toMatchObject({ status: "fix", statusText: "要確認" });
     expect(low.note).toContain("前 2 小時公司是 ×1.33，法定至少 ×1⅓（約 1.3333）；以月薪 36,000 元（時薪 150 元）為例，這一段每小時少付 0.5 元");
     expect(low.where).toEqual({ href: "/admin/module-settings", label: "設定 → 規則參數", hint: "「總覽」裡「平日加班」那一列的「修改」" });
     for (const [m, status] of [[1.333333, "ok"], [1.34, "ok"], [1.3333, "fix"]] as const) {
@@ -228,13 +228,13 @@ describe("加班倍率", () => {
     // 引擎：加班 5 小時和 4 小時領一樣多
     expect(otPay(r, 300)).toBe(otPay(r, 240));
     const row = rowOf(r, "ot-weekday_ot");
-    expect(row).toMatchObject({ status: "fix", statusText: "低於法定", company: "第 1～2 小時 ×1.334；第 3～4 小時 ×1.666667；超過 4 小時的部分系統不算加班費" });
+    expect(row).toMatchObject({ status: "fix", statusText: "要確認", company: "第 1～2 小時 ×1.334；第 3～4 小時 ×1.666667；超過 4 小時的部分系統不算加班費" });
     expect(row.note).toContain("超過 4 小時的部分系統不算加班費（倍率的最後一段設了上限），法定至少 ×1⅔");
     expect(row.note).toContain("每小時少付 250 元");
     expect(row.note).toContain("請把最後一段的上限拿掉");
     expect(overtimeTiersText(ruleOf(r, "weekday_ot"))).toBe("第 1～2 小時 ×1.334；第 3～4 小時 ×1.666667；超過 4 小時的部分系統不算加班費");
     const warn = buildPayrollLogic({ rules: r, period: "2026-12" }).find((s) => s.key === "overtime")!.rows.find((x) => x.label.startsWith("平日加班"))!.warn;
-    expect(warn).toBe("公司設定的倍率有低於法定的時段，請確認。");
+    expect(warn).toBe("要確認：公司設定的倍率有低於法定的時段。");
   });
 
   it("國定假日設定 ×0.5 或保底 4 小時：照法定計價（預設）時系統自動補到法定；照公司設定計價時 → 低於法定。去哪裡調指對地方", () => {
@@ -247,7 +247,7 @@ describe("加班倍率", () => {
     expect(autoMin.status).toBe("auto");
     expect(autoMin.where?.hint).toBe("「總覽」裡「國定假日至少算幾小時」那一列的「修改」");
     const lowRate = rowOf(rules((r) => { holiday(r).multiplier = 0.5; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
-    expect(lowRate).toMatchObject({ status: "fix", statusText: "低於法定" });
+    expect(lowRate).toMatchObject({ status: "fix", statusText: "要確認" });
     expect(lowRate.where?.hint).toBe("畫面上不能改，要請工程人員調整國定假日的倍率與分段");
     const lowMin = rowOf(rules((r) => { holiday(r).minChargeHours = 4; r.overtime.holidayPricing = "rule"; }), "ot-fixed_holiday");
     expect(lowMin.status).toBe("fix");
@@ -277,13 +277,13 @@ describe("加班倍率", () => {
     const zero = check(zeroRules).rows.filter((r) => r.item.startsWith("加班倍率"));
     expect(zero).toHaveLength(4);
     for (const row of zero) {
-      expect(row).toMatchObject({ status: "fix", statusText: "低於法定", company: "每小時固定 0 元，不乘倍率" });
+      expect(row).toMatchObject({ status: "fix", statusText: "要確認", company: "每小時固定 0 元，不乘倍率" });
       expect(row.note).toContain("算出來的加班費就是 0 元");
     }
     // 算薪邏輯頁同樣條件
     const logic = buildPayrollLogic({ rules: zeroRules, period: "2026-12" }).find((s) => s.key === "overtime")!;
     expect(logic.rows.find((x) => x.label === "加班的時薪基數")!.text).toContain("加班一律以固定時薪 0 元計算（公司設定），不用月薪換算。固定時薪不是正數");
-    expect(logic.rows.find((x) => x.label.startsWith("平日加班"))!).toMatchObject({ company: "每小時固定 0 元，不乘倍率", warn: "固定加班時薪不是正數，系統算出來的加班費會是 0 元或負數，低於法定，請立刻確認。" });
+    expect(logic.rows.find((x) => x.label.startsWith("平日加班"))!).toMatchObject({ company: "每小時固定 0 元，不乘倍率", warn: "要確認：固定加班時薪不是正數，系統算出來的加班費會是 0 元或負數，低於法定。" });
   });
 });
 
@@ -314,7 +314,7 @@ describe("加班時薪有沒有算進全勤", () => {
 describe("其他項目", () => {
   it("每月上限 50 → 超過法定（提到勞資會議 54／138）；60 → 連 54 都超過；46 → 合格", () => {
     const fifty = rowOf(rules((r) => { r.overtime.monthlyCapHours = 50; }), "ot-monthly-cap");
-    expect(fifty).toMatchObject({ status: "fix", statusText: "超過法定", company: "每月 50 小時" });
+    expect(fifty).toMatchObject({ status: "fix", statusText: "要確認", company: "每月 50 小時" });
     expect(fifty.note).toContain("如果公司沒有開過勞資會議同意，請調回 46 小時以下");
     expect(fifty.where?.hint).toBe("「總覽」裡「每月加班上限」那一列的「修改」");
     expect(rowOf(rules((r) => { r.overtime.monthlyCapHours = 60; }), "ot-monthly-cap").note).toContain("連 54 小時都超過");
@@ -324,7 +324,7 @@ describe("其他項目", () => {
   it("每日上限：300 分 → 超過法定；270 分寫成「4 小時 30 分」；180 分 → 合格且較嚴格", () => {
     expect([hoursMinutesText(240), hoursMinutesText(270), hoursMinutesText(30), hoursMinutesText(750)]).toEqual(["4 小時", "4 小時 30 分", "30 分", "12 小時 30 分"]);
     const over = rowOf(rules((r) => { r.overtime.dailyCapMinutes = 300; }), "ot-daily-cap");
-    expect(over).toMatchObject({ status: "fix", statusText: "超過法定" });
+    expect(over).toMatchObject({ status: "fix", statusText: "要確認" });
     expect(over.note).toContain("請把「單日加班上限（分）」調到 240 分（4 小時）以下");
     const half = rowOf(rules((r) => { r.overtime.dailyCapMinutes = 270; }), "ot-daily-cap");
     expect(half).toMatchObject({ status: "fix", company: "單日加班上限 4 小時 30 分（正常工時 8 小時 + 加班 4 小時 30 分 = 一天 12 小時 30 分）" });
@@ -379,7 +379,7 @@ describe("其他項目", () => {
 
   it("每日正常工時 9 → 超過法定（只能改原始 JSON）；未核准加班不計薪 → 需人工確認", () => {
     const nine = rowOf(rules((r) => { r.payroll.dailyRegularHours = 9; }), "daily-regular-hours");
-    expect(nine).toMatchObject({ status: "fix", statusText: "超過法定" });
+    expect(nine).toMatchObject({ status: "fix", statusText: "要確認" });
     expect(nine.where?.hint).toContain("要請工程人員調整");
     expect(rowOf(rules((r) => { r.overtime.excludeUnapproved = true; }), "ot-exclude-unapproved")).toMatchObject({ status: "manual" });
   });
@@ -394,7 +394,7 @@ describe("其他項目", () => {
       }),
       "annual-leave",
     );
-    expect(low).toMatchObject({ status: "fix", statusText: "低於法定" });
+    expect(low).toMatchObject({ status: "fix", statusText: "要確認" });
     expect(low.company).toContain("滿 3 年 12 日");
     expect(low.note).toContain("年資滿 3 年～未滿 5 年：公司 12 日、法定 14 日");
     expect(low.where?.hint).toBe("「總覽」裡「特休天數」那一列的「修改」");
@@ -435,10 +435,10 @@ describe("假別", () => {
     const missing = result.rows.filter((r) => r.key.startsWith("leave-missing-"));
     expect(missing).toHaveLength(available.length);
     expect(missing.length).toBeGreaterThan(5);
-    for (const row of missing) expect(row).toMatchObject({ status: "fix", statusText: "需要調整", company: "找不到這個假別，員工請不到", where: { href: "/admin/leave-types" } });
+    for (const row of missing) expect(row).toMatchObject({ status: "fix", statusText: "要確認", company: "找不到這個假別，員工請不到", where: { href: "/admin/leave-types" } });
     expect(result.rows.find((r) => r.key === "leave-ok")).toBeUndefined();
     expect(result.fixCount).toBe(available.length + 1);
-    expect(result.summary).toContain(`目前有 ${available.length + 1} 項設定需要調整。`);
+    expect(result.summary).toContain(`目前有 ${available.length + 1} 項設定要確認。`);
     for (const def of STATUTORY_LEAVES.filter((d) => !statutoryLeaveAvailable(d.kind, TODAY))) {
       expect(result.rows.find((r) => r.key === `leave-missing-${def.kind}`)).toBeUndefined();
     }
@@ -475,11 +475,11 @@ describe("假別", () => {
     expect(pay).toMatchObject({ item: `請假扣薪比例：${sick.name}`, status: "auto", statusText: "系統已自動照法定", where: { href: "/admin/leave-types" } });
     expect(pay.note).toContain("員工不會被多扣");
     const disabled = result.rows.find((r) => r.key.startsWith("leave-disabled-"))!;
-    expect(disabled).toMatchObject({ item: `法定假別被停用：${marriage.name}`, status: "fix", statusText: "需要調整", where: { href: "/admin/leave-types" } });
+    expect(disabled).toMatchObject({ item: `法定假別被停用：${marriage.name}`, status: "fix", statusText: "要確認", where: { href: "/admin/leave-types" } });
     expect(result.rows.find((r) => r.key === "leave-ok")).toBeUndefined();
     expect(result.rows.filter((r) => r.key.startsWith("leave-missing-"))).toEqual([]);
     expect(result.fixCount).toBe(2);
-    expect(result.summary).toBe("目前有 2 項設定需要調整。另有 2 項系統判斷不了，需要人工確認。");
+    expect(result.summary).toBe("目前有 2 項設定要確認。另有 2 項系統判斷不了，需要人工確認。");
   });
 });
 
@@ -489,18 +489,18 @@ describe("總結與預設值說明", () => {
       r.overtime.rounding = { unitMinutes: 1, mode: "floor", minimumMinutes: 0 };
       r.overtime.mealBreak = null;
     }));
-    expect(clean.summary).toBe("目前沒有需要調整的設定。另有 1 項系統判斷不了，需要人工確認。");
+    expect(clean.summary).toBe("目前沒有要確認的設定。另有 1 項系統判斷不了，需要人工確認。");
     expect([clean.fixCount, clean.manualCount]).toEqual([0, 1]);
     const none = check(rules((r) => {
       r.overtime.rounding = { unitMinutes: 1, mode: "floor", minimumMinutes: 0 };
       r.overtime.mealBreak = null;
       r.attendance = { ...r.attendance, offDayBreak: null };
     }));
-    expect(none.summary).toBe("目前沒有需要調整的設定。");
+    expect(none.summary).toBe("目前沒有要確認的設定。");
   });
 
   it("超過法定（每月上限 50）也算進「需要調整」的數字", () => {
-    expect(check(rules((r) => { r.overtime.monthlyCapHours = 50; })).summary).toBe("目前有 2 項設定需要調整。另有 2 項系統判斷不了，需要人工確認。");
+    expect(check(rules((r) => { r.overtime.monthlyCapHours = 50; })).summary).toBe("目前有 2 項設定要確認。另有 2 項系統判斷不了，需要人工確認。");
   });
 
   it("規則是系統預設值時講明：還沒存過／內容讀不出來", () => {

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { supabaseAdmin } from "../lib/supabase.js"
 import { isReplacedLocked, REPLACED_LOCKED_BODY } from "../services/project-lock.js"
 import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod"
@@ -5,6 +7,7 @@ import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { loadScope } from "./projects.js"
 import {
+  billingShareChangeRows,
   billingSharesAvailable,
   employeesOutsideTenant,
   hasAtMostTwoDecimals,
@@ -17,7 +20,7 @@ import {
   saveBillingShareSets,
   validateBillingShares,
 } from "../services/billing-shares.js"
-import { BILLING_BONUS_PAID_ERRCODE, SHARES_EXCEED_BONUS_ERRCODE, billingBonusQuarterReady, saveCapPct } from "../services/billing-bonus.js"
+import { BILLING_BONUS_PAID_ERRCODE, SHARES_EXCEED_BONUS_ERRCODE, billingBonusQuarterReady, loadCapPct, saveCapPct } from "../services/billing-bonus.js"
 import { scheduleBonusRecompute } from "../services/bonus-run-store.js"
 
 /**
@@ -84,6 +87,8 @@ const putSchema = z.object({
     .refine((n) => /^\d+(\.\d{1,3})?$/.test(String(n)), { message: "at_most_3_decimals" })
     .nullable()
     .optional(),
+  /** 變更原因（寫進分潤版本歷程）；未填自動記「每期款分潤調整（未填原因）」。 */
+  reason: z.string().trim().max(500).optional(),
 }).refine((b) => b.billings.length > 0 || b.capPct !== undefined, { message: "empty" })
 
 async function scopeOf(req: Request, res: Response) {
@@ -222,6 +227,7 @@ billingSharesRouter.put(
         res.status(400).json({ error: "invalid_shares", reason: "employee_not_in_tenant" })
         return
       }
+      const oldCapPct = parsed.data.capPct !== undefined ? await loadCapPct(ctx.tenantId, ctx.projectId).catch(() => null) : null
       try {
         if (parsed.data.billings.length > 0) {
           await saveBillingShareSets(
@@ -257,6 +263,39 @@ billingSharesRouter.put(
           return
         }
         throw err
+      }
+      // 分潤變更史（誰、何時、舊→新、原因，2026-12-27）：與季獎金比例制同一張
+      // project_share_adjustments，專案頁「分潤版本歷程」看得到；金額不進 audit_logs
+      // （HR 看得到稽核頁，利潤走摘要慣例 sql/0081）。寫失敗不擋已存好的分潤，記 log。
+      const changeRows = billingShareChangeRows(
+        current,
+        parsed.data.billings.map((b) => ({
+          billingId: b.billingId,
+          bonusPaidOn: b.bonusPaidOn ?? null,
+          shares: b.shares,
+          ...(b.bonusAmount !== undefined ? { bonusAmount: b.bonusAmount } : {}),
+        })),
+      )
+      if (parsed.data.capPct !== undefined && oldCapPct !== parsed.data.capPct) {
+        changeRows.push({ employeeId: null, field: "bonus_cap_pct", oldValue: oldCapPct, newValue: parsed.data.capPct })
+      }
+      if (changeRows.length > 0) {
+        const changeSetId = randomUUID()
+        const reason = parsed.data.reason?.trim() || "每期款分潤調整（未填原因）"
+        const { error: adjErr } = await supabaseAdmin.from("project_share_adjustments").insert(
+          changeRows.map((r) => ({
+            tenant_id: ctx.tenantId,
+            project_id: ctx.projectId,
+            employee_id: r.employeeId,
+            change_set_id: changeSetId,
+            field: r.field,
+            old_value: r.oldValue,
+            new_value: r.newValue,
+            reason,
+            changed_by_emp_id: ctx.scope.self.id,
+          })),
+        )
+        if (adjErr) console.error(`PUT billing-shares (share adjustments): ${adjErr.message}`)
       }
       // 每期分潤有改 → 未發放的季獎金批次重算（自動帶入／移除；非同步、合併，不拖慢回應）。
       if (parsed.data.billings.length > 0) scheduleBonusRecompute(ctx.tenantId, "PUT /projects/:id/billing-shares")

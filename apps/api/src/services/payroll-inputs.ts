@@ -1,6 +1,6 @@
 import { dayFlagsOf } from "./day-flags.js"
 import { specialUnpaidLeaveCode } from "./special-leave-days.js"
-import { loadNhiDependentsOverrides, resolveNhiDependents } from "./nhi-dependents-count.js"
+import { loadNhiDependentDetailCounts, loadNhiDependentsOverrides, resolveNhiDependents } from "./nhi-dependents-count.js"
 import {
   computePayslip,
   parseRuleConfig,
@@ -36,6 +36,7 @@ import {
 import { applyEmployeeSalaryPolicy, applyNightPolicy, loadEmployeeFeaturesMap, type EmployeeFeatures } from "./employee-features.js"
 import { asDayTypeOrWorkday } from "./day-type.js"
 import { applySalaryRaises, type SalaryRowRaise } from "./salary-raises.js"
+import { loadCustomLeaveQuotaByCode } from "./custom-leave.js"
 
 /**
  * Payroll inputs — everything `computePayslip` needs besides the AttendanceDay[]
@@ -445,6 +446,8 @@ export interface PayrollInputs {
   maternityHireDateMissing?: string[]
   /** 假別 code → 中文名稱（薪資單明細「請假扣款(…)」「給薪假工資(…)」顯示用）。 */
   leaveNameByCode?: Map<string, string>
+  /** 公司自訂假別 code → 額度（薪資執行超額提醒用；2026-12-27，sql/0204）。 */
+  customLeaveQuotaByCode?: Map<string, { period: "month" | "year"; days: number; name: string }>
   /** 健保眷屬人數：有直接輸入值（employees.nhi_dependents_override）用它，否則明細 insured=true 的筆數。 */
   dependentsByEmployee: Map<string, number>
   /** 本期加在實發的非所得項：已核銷實報實銷 ＋ 預支差額為正（公司補給員工）。 */
@@ -500,21 +503,17 @@ export async function loadPayrollInputs(
   // 請假扣款比例：leave_breakdown 的 key 是假別 code → 假別主檔的 deduct_rate
   // （NULL 時 paid→0、unpaid→1）。
   const deductRateP = noScope ? null : early(() => loadDeductRateByCode(tenantId))
+  const customQuotaP = noScope ? null : early(() => loadCustomLeaveQuotaByCode(tenantId))
   const legacyLeave = period < STATUTORY_LEAVE_PAY_FROM
   const startScopeReads = (scopeIds: string[]) => ({
     // 2025-12 以前重算要和當時相同 → 走舊的請假算法。
     legacyLeavePay: legacyLeave ? early(() => loadLegacyLeavePay(tenantId, period, scopeIds, deductRateP!)) : null,
     leavePay: legacyLeave ? null : early(() => loadLeavePayRaw(tenantId, period, scopeIds)),
-    // --- 健保眷屬人數（僅計 insured = true）--------------------------------
+    // --- 健保眷屬人數（依加保／退保日逐月計費，sql/0210）-------------------
     // 眷口數影響健保自付額（本人 + 眷口，法定上限 3 口由引擎裁切）。
-    dep: early(() =>
-      supabaseAdmin
-        .from("nhi_dependents")
-        .select("employee_id")
-        .eq("tenant_id", tenantId)
-        .in("employee_id", scopeIds)
-        .eq("insured", true),
-    ),
+    // 明細逐月判斷在 services/nhi-dependents-count.ts（加保當月起計、退保當月免計）；
+    // 欄位未套用時退回舊行為（insured=true 全計）。
+    dep: early(() => loadNhiDependentDetailCounts(tenantId, scopeIds, period)),
     overrides: early(() => loadNhiDependentsOverrides(tenantId, scopeIds)),
     insuredPeriods: early(() => loadInsuredPeriods(tenantId, scopeIds)),
     exp: early(() =>
@@ -600,13 +599,8 @@ export async function loadPayrollInputs(
       )
     : (legacy?.ratesByEmployee ?? new Map())
 
-  // --- 健保眷屬人數（僅計 insured = true）--------------------------------
-  const { data: depData, error: depErr } = await reads.dep
-  if (depErr) throw new Error(`loadPayrollInputs (nhi_dependents): ${depErr.message}`)
-  const detailCountByEmployee = new Map<string, number>()
-  for (const row of (depData ?? []) as Array<{ employee_id: string }>) {
-    detailCountByEmployee.set(row.employee_id, (detailCountByEmployee.get(row.employee_id) ?? 0) + 1)
-  }
+  // --- 健保眷屬人數（該月份計費口數；加保／退保日判斷見 nhi-dependents-count.ts）---
+  const detailCountByEmployee = await reads.dep
   // 2026-11-17 直接輸入的眷屬人數（employees.nhi_dependents_override）：有填以此為準，沒填沿用明細筆數
   // （services/nhi-dependents-count.ts；migration 0108 未套用 → 只看明細）。試算與薪資執行都經這裡，健保欄一致。
   const overrideByEmployee = await reads.overrides
@@ -687,6 +681,7 @@ export async function loadPayrollInputs(
     leavePayByEmployee,
     maternityHireDateMissing,
     leaveNameByCode,
+    customLeaveQuotaByCode: customQuotaP ? await customQuotaP : undefined,
     dependentsByEmployee,
     expensesByEmployee,
     allowancesByEmployee,
@@ -797,12 +792,19 @@ export async function buildPayrollInputs(
  * 薪資單明細的「請假扣款(code)」「給薪假工資(code)」改顯示假別中文名稱（2026-12-11 驗收）。就地改 lines 的 label；
  * 對不到名稱（特殊假日、已刪的假別）保留原字。
  */
-export function relabelLeaveLines<T extends { lines: Array<{ label: string }> }>(breakdown: T, nameByCode: Map<string, string> | undefined): T {
+export function relabelLeaveLines<
+  T extends { lines: Array<{ label: string }>; leaveSummary?: Array<{ code: string; name?: string }> },
+>(breakdown: T, nameByCode: Map<string, string> | undefined): T {
   if (!nameByCode || nameByCode.size === 0) return breakdown
   for (const line of breakdown.lines) {
     const m = /^(請假扣款|給薪假工資)\((.+)\)$/.exec(line.label)
     const name = m ? nameByCode.get(m[2]!) : undefined
     if (m && name) line.label = `${m[1]}(${name})`
+  }
+  // 逐假別彙總（2026-12-27）同樣補中文名稱，明細顯示「生日假 1 天」而不是代碼。
+  for (const entry of breakdown.leaveSummary ?? []) {
+    const name = nameByCode.get(entry.code)
+    if (name) entry.name = name
   }
   return breakdown
 }

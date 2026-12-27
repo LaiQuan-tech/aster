@@ -30,6 +30,7 @@ import {
   type MenstrualViolation,
 } from "../services/menstrual-leave.js"
 import { otOverlapMessage, otOverlapsNormalHours } from "../services/settlement.js"
+import { checkCustomLeaveForCreate } from "../services/custom-leave.js"
 import { checkOtRequestCaps, findOverlappingOtRequest, otRequestOverlapMessage, splitMinutesByLocalDay, validateOtRequestTimes, type OtCapExceeded } from "../services/overtime-approval.js"
 import { findSheet, recomputeSheet } from "../services/attendance-sheets.js"
 import { resolveApproverChain, type StepKind } from "../services/approval-chain.js"
@@ -1091,6 +1092,21 @@ requestsRouter.post(
         }
         if (menstrual) {
           res.status(400).json(menstrual)
+          return
+        }
+        // 公司自訂假別（2026-12-27，sql/0204）：適用對象不符、或超過公司額度（已核准＋簽核中＋本單）→ 400。
+        // 法定假別不套用；欄位未套退回舊行為。檢查失敗同額度桶：503 可重試，不默默放行。
+        try {
+          const customProblem = await checkCustomLeaveForCreate({
+            tenantId, employeeId: self.id, deptId: self.deptId, leaveTypeId, startAt, endAt, hours: hours ?? null, segments: segments ?? null,
+          })
+          if (customProblem) {
+            res.status(400).json(customProblem)
+            return
+          }
+        } catch (capErr) {
+          logger.warn({ err: capErr, tenantId, employeeId: self.id }, "POST /requests: custom leave check failed")
+          res.status(503).json({ error: LEAVE_BALANCE_CHECK_FAILED })
           return
         }
         // 超過法定額度（2026-12-24，services/statutory-leave-split.ts）：家庭照顧、婚、喪、產檢、陪產超過的部分改以事假計，
@@ -3477,12 +3493,22 @@ requestsRouter.post(
       // 發薪鎖定：這張單碰到已結算月 → 撤回不得（409 period_closed）。
       await assertRequestOpen(tenantId, lr)
 
-      const { error: upErr } = await supabaseAdmin
+      // 狀態條件寫在 UPDATE 上（CAS）：讀到 pending 之後、更新之前若已被核准
+      // （額度已扣），不能把 approved 蓋成 cancelled 讓帳與單不一致。
+      const { data: cancelledRows, error: upErr } = await supabaseAdmin
         .from("leave_requests")
         .update({ status: "cancelled" })
+        .eq("tenant_id", tenantId)
         .eq("id", requestId)
+        .eq("status", "pending")
+        .is("deleted_at", null)
+        .select("id")
       if (upErr) {
         next(new Error(`POST /requests/${requestId}/cancel (update): ${upErr.message}`))
+        return
+      }
+      if (!cancelledRows || cancelledRows.length === 0) {
+        res.status(409).json({ error: "not_pending" })
         return
       }
       await releaseMenstrualMergeOnExit(tenantId, requestId, lr.kind, "cancel")
@@ -3671,7 +3697,8 @@ requestsRouter.delete(
       // 發薪鎖定：這張單碰到已結算月 → 註銷不得（409 period_closed）。
       await assertRequestOpen(tenantId, lr)
 
-      const { error: delErr } = await supabaseAdmin
+      // 同 cancel：條件寫在 UPDATE 上，讀取後被核准／已註銷的單不能被蓋掉。
+      const { data: deletedRows, error: delErr } = await supabaseAdmin
         .from("leave_requests")
         .update({
           deleted_at: new Date().toISOString(),
@@ -3680,8 +3707,15 @@ requestsRouter.delete(
         })
         .eq("tenant_id", tenantId)
         .eq("id", requestId)
+        .neq("status", "approved")
+        .is("deleted_at", null)
+        .select("id")
       if (delErr) {
         next(new Error(`DELETE /requests/${requestId}: ${delErr.message}`))
+        return
+      }
+      if (!deletedRows || deletedRows.length === 0) {
+        res.status(409).json({ error: "approved_request_cannot_be_deleted" })
         return
       }
       await releaseMenstrualMergeOnExit(tenantId, requestId, lr.kind, "delete")

@@ -494,6 +494,7 @@ export default function DisbursementDetailPage() {
                 submitLabel="儲存"
                 busy={saving}
                 onSubmit={handleEditSubmit}
+                onVendorCreated={(vendor) => setVendors((cur) => (cur.some((v) => v.id === vendor.id) ? cur : [...cur, vendor]))}
                 onCancel={() => setEditing(false)}
               />
             </div>

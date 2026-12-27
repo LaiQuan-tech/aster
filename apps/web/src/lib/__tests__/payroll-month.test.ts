@@ -4,6 +4,7 @@ import {
   lockBlockersOf,
   payslipCell,
   rosterCounts,
+  rowBadges,
   sortRosterForAdmin,
   settlementCell,
   sheetCell,
@@ -82,5 +83,45 @@ describe("月結發薪：鎖定卡住清單與儲存格", () => {
     expect(payslipCell(row("y", { payslip: { id: null, status: "none", required: true, stale: [], sentAt: null, net: null } }))).toEqual({ text: "未產生", tone: "bad" });
     expect(settlementCell(row("z", { unsettledLeaves: 1, submittedExpenses: { count: 2, amount: 9 } }))).toEqual({ text: "假單 1、報銷 2 未處理", tone: "bad" });
     expect(settlementCell(row("w", { openAdvances: 1 }))).toEqual({ text: "預支 1 未沖", tone: "ok" });
+  });
+});
+
+describe("月結發薪：沒薪資設定＝提醒、徽章與明細一致（2026-12-27 查證）", () => {
+  const gapNone = { kind: "none" as const, label: "還沒有薪資設定" };
+  const gapIncomplete = { kind: "incomplete" as const, label: "月薪制缺本薪" };
+
+  it("沒薪資設定的人算「有提醒」（篩選與計數），但不影響待處理／已完成", () => {
+    const list = [row("1"), row("2", { salaryGap: gapNone, payslip: { id: null, status: "none", required: false, stale: [], sentAt: null, net: null } })];
+    expect(filterRoster(list, "reminders", "").map((r) => r.employeeId)).toEqual(["2"]);
+    expect(rosterCounts(list)).toEqual({ all: 2, blocked: 0, ready: 2, reminders: 1 });
+    // 舊 API reminders 已帶 salary_gap 時一樣只算一次。
+    expect(rosterCounts([row("3", { salaryGap: gapNone, reminders: ["salary_gap"] })]).reminders).toBe(1);
+  });
+
+  it("徽章：沒設定＝黃色提醒、不加「已完成」；設定未填完整不寫成沒設定", () => {
+    expect(rowBadges(row("1", { salaryGap: gapNone }))).toEqual([{ text: "沒薪資設定", tone: "warn" }]);
+    expect(rowBadges(row("2", { salaryGap: gapIncomplete, ready: false, blockers: ["payslips"], payslip: { id: null, status: "none", required: true, stale: [], sentAt: null, net: null } }))).toEqual([
+      { text: "薪資設定未填完整", tone: "warn" },
+      { text: "薪資單未產生", tone: "bad" },
+    ]);
+  });
+
+  it("徽章：薪資單未產生／草稿未定案要有原因，不只寫「待處理」", () => {
+    const base = { ready: false, blockers: ["payslips" as const] };
+    expect(rowBadges(row("1", { ...base, payslip: { id: null, status: "none", required: true, stale: [], sentAt: null, net: null } }))).toEqual([{ text: "薪資單未產生", tone: "bad" }]);
+    expect(rowBadges(row("2", { ...base, payslip: { id: "p2", status: "draft", required: true, stale: [], sentAt: null, net: 1 } }))).toEqual([{ text: "薪資單未定案", tone: "bad" }]);
+    expect(rowBadges(row("3"))).toEqual([{ text: "✓ 已完成", tone: "ok" }]);
+  });
+
+  it("薪資單欄：沒設定／未填完整直接寫原因，應有薪資單的人用紅色", () => {
+    const none = { id: null, status: "none" as const, stale: [], sentAt: null, net: null };
+    expect(payslipCell(row("1", { salaryGap: gapNone, payslip: { ...none, required: false } }))).toEqual({ text: "還沒有薪資設定", tone: "warn" });
+    expect(payslipCell(row("2", { salaryGap: gapIncomplete, payslip: { ...none, required: true } }))).toEqual({ text: "月薪制缺本薪", tone: "bad" });
+  });
+
+  it("步驟條 0/0 不算完成（沒有應有薪資單的人時，執行／定案不能亮綠）", () => {
+    const steps = stepViews([row("1", { salaryGap: gapNone, payslip: { id: null, status: "none", required: false, stale: [], sentAt: null, net: null } })], "open");
+    expect(steps.slice(1, 3).map((x) => [x.progress, x.done])).toEqual([["0/0", false], ["0/0", false]]);
+    expect(stepViews([], "open")[0]).toMatchObject({ progress: "0/0", done: false });
   });
 });

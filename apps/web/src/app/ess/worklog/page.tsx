@@ -10,6 +10,7 @@
  * 模組未開時 EssShell 直接顯示 GatePanel（lib/ess-tabs.ts）；API 404（後端未上線）、403 module_disabled、
  * 503 worklog_not_migrated 時頁面只顯示「尚未開放」（isWorklogUnavailable）。
  */
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -21,7 +22,6 @@ import {
   Input,
   Pill,
   Segmented,
-  Select,
   Skeleton,
   useToast,
 } from "@/components/ess-ui";
@@ -449,14 +449,9 @@ function PlanTab({ projects, initialWeek }: { projects: WorklogProject[]; initia
                   <label htmlFor="plan-add-project" className="sr-only">
                     加入專案
                   </label>
-                  <Select id="plan-add-project" value={adding} onChange={(e) => setAdding(e.target.value)}>
-                    <option value="">選擇要加入的專案…</option>
-                    {available.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {projectLabel(p)}
-                      </option>
-                    ))}
-                  </Select>
+                  <div className="min-w-0 flex-1">
+                    <SearchableSelect id="plan-add-project" options={available.map((p) => ({ id: p.id, label: projectLabel(p), searchText: projectLabel(p) }))} value={adding} onChange={setAdding} placeholder="輸入專案編號／名稱搜尋" emptyLabel="選擇要加入的專案…" ariaLabel="加入專案" />
+                  </div>
                   <Button
                     variant="secondary"
                     disabled={!adding}

@@ -310,10 +310,12 @@ describe("GET／PUT /nhi-dependents-count/:employeeId", () => {
     const get = await as(T.hr).get(`/nhi-dependents-count/${EMP}`)
     expect(get.status, JSON.stringify(get.body)).toBe(200)
     expect(get.body).toMatchObject({ available: false, override: null, detailCount: 1, effective: 1 })
+    // PUT 是寫入：requireTenant 會先解一次呼叫者（稽核 actor，2026-12-27），
+    // 加上 requireHrAdmin 共 2 次 employees 查詢，之後才是本路由的查詢。
     fake.injectError({
       table: "employees",
       action: "select",
-      skip: AUTH_SELECTS,
+      skip: AUTH_SELECTS + 1,
       error: { code: "42703", message: "column employees.nhi_dependents_override does not exist" },
     })
     const put = await as(T.hr).put(`/nhi-dependents-count/${EMP}`).send({ count: 2 })

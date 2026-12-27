@@ -1,5 +1,7 @@
 "use client";
 
+import { departmentOptionsOf } from "@/lib/entity-options";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
@@ -365,10 +367,7 @@ export default function RecruitmentPage() {
             </div>
             <div>
               <label className={labelCls}>部門</label>
-              <select className={inputCls} value={deptId} onChange={(event) => setDeptId(event.target.value)}>
-                <option value="">未指定</option>
-                {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
-              </select>
+              <SearchableSelect options={departmentOptionsOf(departments)} value={deptId} onChange={setDeptId} placeholder="輸入部門名稱搜尋" emptyLabel="未指定" ariaLabel="部門" />
             </div>
             <div>
               <label className={labelCls}>用工型態</label>
@@ -493,10 +492,7 @@ export default function RecruitmentPage() {
           </div>
           <div>
             <label className={labelCls}>對應職缺</label>
-            <select className={inputCls} value={candReq} onChange={(event) => setCandReq(event.target.value)}>
-              <option value="">不指定</option>
-              {reqs.map((req) => <option key={req.id} value={req.id}>{req.title}</option>)}
-            </select>
+            <SearchableSelect options={reqs.map((req) => ({ id: req.id, label: req.title, searchText: req.title }))} value={candReq} onChange={setCandReq} placeholder="輸入職缺名稱搜尋" emptyLabel="不指定" ariaLabel="對應職缺" />
           </div>
           <div className="flex items-end">
             <PrimaryButton type="submit">加入人才庫</PrimaryButton>
@@ -556,10 +552,7 @@ export default function RecruitmentPage() {
         <form onSubmit={onCreateInterview} className="grid grid-cols-1 gap-4 lg:grid-cols-5">
           <div>
             <label className={labelCls}>候選人</label>
-            <select className={inputCls} value={interviewCandidateId} onChange={(event) => setInterviewCandidateId(event.target.value)}>
-              <option value="">請選擇</option>
-              {cands.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-            </select>
+            <SearchableSelect options={cands.map((candidate) => ({ id: candidate.id, label: candidate.name, searchText: candidate.name }))} value={interviewCandidateId} onChange={setInterviewCandidateId} placeholder="輸入候選人姓名搜尋" emptyLabel="請選擇" ariaLabel="候選人" />
           </div>
           <div>
             <label className={labelCls}>面試官</label>
@@ -635,10 +628,7 @@ export default function RecruitmentPage() {
         <form onSubmit={onCreateOffer} className="grid grid-cols-1 gap-4 lg:grid-cols-5">
           <div>
             <label className={labelCls}>候選人</label>
-            <select className={inputCls} value={offerCandidateId} onChange={(event) => setOfferCandidateId(event.target.value)}>
-              <option value="">請選擇</option>
-              {cands.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-            </select>
+            <SearchableSelect options={cands.map((candidate) => ({ id: candidate.id, label: candidate.name, searchText: candidate.name }))} value={offerCandidateId} onChange={setOfferCandidateId} placeholder="輸入候選人姓名搜尋" emptyLabel="請選擇" ariaLabel="候選人" />
           </div>
           <div>
             <label className={labelCls}>核薪</label>

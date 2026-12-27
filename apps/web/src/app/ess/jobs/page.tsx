@@ -26,11 +26,11 @@ export default function JobsPage() {
                 <span className="text-xs text-gray-500">需 {j.headcount} 人</span>
               </div>
               {j.description && <p className="mt-1 text-sm text-gray-600">{j.description}</p>}
-              <p className="mt-1 text-xs text-gray-400">有興趣請洽人資</p>
             </li>
           ))}
           {jobs.length === 0 && <li className="py-3 text-sm text-gray-400">目前無開放中的內部職缺</li>}
         </ul>
+        {jobs.length > 0 && <p className="mt-3 text-xs text-gray-400">有興趣請洽人資</p>}
       </Card>
     </div>
   );

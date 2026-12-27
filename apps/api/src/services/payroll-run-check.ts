@@ -76,7 +76,7 @@ export function finalizeGateConflict(
     return {
       error: "anomalies_unacknowledged",
       period,
-      message: `${period} 還有 ${anomalies.length} 項出勤異常沒有填說明（${shown.join("、")}${anomalies.length > shown.length ? " 等" : ""}），不能定案。請先到出勤月表填寫說明或修正出勤，重新執行薪資後再定案`,
+      message: `${period} 還有 ${anomalies.length} 項出勤待確認沒有填說明（${shown.join("、")}${anomalies.length > shown.length ? " 等" : ""}），不能定案。請先到出勤月表填寫說明或修正出勤，重新執行薪資後再定案`,
       count: anomalies.length,
       anomalies,
     }

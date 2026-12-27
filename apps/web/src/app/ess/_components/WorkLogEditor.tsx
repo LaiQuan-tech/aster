@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Field, Input, Select, Textarea } from "@/components/ess-ui";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { Button, Field, Input, Textarea } from "@/components/ess-ui";
 import {
   OTHER_PROJECT_LABEL,
   OTHER_PROJECT_VALUE,
@@ -48,20 +49,21 @@ export function WorkLogEditor({
               <label htmlFor={`${idPrefix}-p-${idx}`} className="sr-only">
                 專案
               </label>
-              <Select
-                id={`${idPrefix}-p-${idx}`}
-                value={row.project}
-                disabled={disabled}
-                onChange={(e) => setRow(idx, { project: e.target.value })}
-              >
-                <option value="">選擇專案…</option>
-                {options.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {projectLabel(p)}
-                  </option>
-                ))}
-                <option value={OTHER_PROJECT_VALUE}>{OTHER_PROJECT_LABEL}</option>
-              </Select>
+              <div className="min-w-0 flex-1">
+                <SearchableSelect
+                  id={`${idPrefix}-p-${idx}`}
+                  options={[
+                    ...options.map((p) => ({ id: p.id, label: projectLabel(p), searchText: projectLabel(p) })),
+                    { id: OTHER_PROJECT_VALUE, label: OTHER_PROJECT_LABEL },
+                  ]}
+                  value={row.project}
+                  disabled={disabled}
+                  onChange={(id) => setRow(idx, { project: id })}
+                  placeholder="輸入專案編號／名稱搜尋"
+                  emptyLabel="選擇專案…"
+                  ariaLabel="專案"
+                />
+              </div>
               {value.rows.length > 1 && (
                 <button
                   type="button"

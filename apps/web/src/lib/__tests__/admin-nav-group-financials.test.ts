@@ -100,8 +100,8 @@ describe("側欄「集團總覽」：首頁之後第二項，只有平台管理�
   const labels = (role: string, flag?: boolean) => navItemsFor(roleNavOf(role, null), null, canSeeGroupOverviewOf({ role, canSeeGroupOverview: flag })).map((i) => i.label);
 
   it("各角色看到的項目；其他角色與原本的分區完全相同", () => {
-    expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "審核中心", "人資", "會計", "專案", "管理"]);
-    expect(labels("hr_admin", true)).toEqual(["首頁", "審核中心", "人資", "會計", "專案", "管理"]);
+    expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "審核中心", "人資", "會計", "專案", "總務", "管理"]);
+    expect(labels("hr_admin", true)).toEqual(["首頁", "審核中心", "人資", "會計", "專案", "總務", "管理"]);
     expect(labels("accountant", true)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
     expect(labels("platform_admin", false)).not.toContain("集團總覽");
     for (const role of ["hr_admin", "accountant"]) expect(navItemsFor(roleNavOf(role, null), null, false)).toEqual(sectionsForRole(roleNavOf(role, null)));

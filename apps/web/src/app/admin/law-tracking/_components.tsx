@@ -85,7 +85,7 @@ function AnnualTable({ annual }: { annual: NonNullable<LeaveStandard["annual"]> 
               <td className="py-1 pr-2 text-gray-800">{tier.seniority}</td>
               <td className={`py-1 pr-2 ${tier.below ? "font-medium text-amber-800" : "text-gray-900"}`}>
                 {tier.company}
-                {tier.below ? "（低於法定）" : ""}
+                {tier.below ? "（要確認）" : ""}
               </td>
               <td className="py-1 text-gray-800">{tier.statutory}</td>
             </tr>
@@ -105,7 +105,7 @@ export function LeaveStandardItem({ item }: { item: LeaveStandard }) {
         <h3 className="text-sm font-semibold text-gray-900">{item.name}</h3>
         <Pill tone="gray">{item.quota}</Pill>
         {item.startsOn && <Pill tone="amber">{item.startsOn} 起才有</Pill>}
-        {item.disabled && <Pill tone="red">公司已停用，目前無法申請</Pill>}
+        {item.disabled && <Pill tone="amber">要確認：公司已停用，目前無法申請</Pill>}
       </div>
       {item.law && <p className="mt-0.5 text-xs text-gray-500">依據：{item.law}</p>}
       <p className="mt-1 break-words text-sm leading-6 text-gray-800">{item.rule}</p>

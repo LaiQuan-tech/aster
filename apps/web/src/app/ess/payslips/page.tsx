@@ -9,6 +9,7 @@ import type { PayslipSendFields } from "@/lib/cash-payouts-api";
 import { adjustmentDisplayOf, signedMoney, TREATMENT_LABEL } from "@/lib/payroll-adjustments-api";
 import { MyPayslipStatementCard } from "./MyPayslipStatementCard";
 import { fixedAllowanceDisplayOf, pensionRatePct, type BreakdownAllowanceFields } from "@/lib/fixed-allowances-api";
+import { leavePayRateLabel, leaveSummaryAmountLabel, leaveSummaryOf } from "@/lib/leave-summary";
 
 /** 薪資單 breakdown 上員工端用得到的欄位（API 的 GET /payslips?scope=mine 本來就帶 breakdown；舊資料可能是 {}）。 */
 interface MyBreakdown extends BreakdownAllowanceFields {
@@ -17,6 +18,7 @@ interface MyBreakdown extends BreakdownAllowanceFields {
   expenses?: number;
   net?: number;
   lines?: Array<{ label: string; amount: number }>;
+  leaveSummary?: unknown;
 }
 
 /** M3：`sent_at`／`sent_to` 在 migration 0050 之後才有（lib/ess-api.ts 是 WP0 的檔，不改）。 */
@@ -34,9 +36,10 @@ function fmt(n: number): string {
 function PayslipDetail({ p }: { p: MyPayslipRow }) {
   const b = p.breakdown ?? null;
   const adjustments = adjustmentDisplayOf(b);
+  const leaveSummary = leaveSummaryOf(b);
   const lines = b?.lines ?? [];
   const fixed = fixedAllowanceDisplayOf(b);
-  if (!b || (lines.length === 0 && adjustments.all.length === 0 && fixed.length === 0)) {
+  if (!b || (lines.length === 0 && adjustments.all.length === 0 && fixed.length === 0 && leaveSummary.length === 0)) {
     return <p className="text-sm text-gray-400">這張薪資單沒有逐項明細。</p>;
   }
   return (
@@ -50,6 +53,23 @@ function PayslipDetail({ p }: { p: MyPayslipRow }) {
                 <span className="text-gray-800">{a.label}</span>
                 <span className="text-xs text-gray-400">{TREATMENT_LABEL[a.treatment]}</span>
                 <span className={`tabular-nums ${a.signed < 0 ? "text-rose-700" : "text-emerald-700"}`}>{signedMoney(a.signed)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {leaveSummary.length > 0 && (
+        <div data-testid="my-payslip-leave-summary">
+          <p className="mb-1 text-xs font-semibold text-gray-500">請假明細（逐假別）</p>
+          <ul className="divide-y divide-gray-100">
+            {leaveSummary.map((e) => (
+              <li key={e.code} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1">
+                <span className="text-gray-800">
+                  {e.name ?? e.code}
+                  <span className="text-xs text-gray-400">（{leavePayRateLabel(e)}）</span>
+                </span>
+                <span className="text-xs text-gray-400">{e.days} 天（{e.hours} 小時）</span>
+                <span className="tabular-nums">{leaveSummaryAmountLabel(e, fmt)}</span>
               </li>
             ))}
           </ul>

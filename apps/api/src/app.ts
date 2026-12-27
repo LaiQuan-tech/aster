@@ -61,6 +61,8 @@ import { billingSharesRouter } from "./routes/billing-shares.js"
 import { billingsRouter } from "./routes/billings.js"
 import { projectsAnnualRouter } from "./routes/projects-annual.js"
 import { projectBoardRouter } from "./routes/project-board.js"
+import { projectNotebookRouter } from "./routes/project-notebook.js"
+import { projectBackupsRouter } from "./routes/project-backups.js"
 import { subcontractsRouter } from "./routes/subcontracts.js"
 import { clientsRouter } from "./routes/clients.js"
 import { companiesRouter } from "./routes/companies.js"
@@ -81,6 +83,7 @@ import { importsRouter } from "./routes/imports.js"
 import { overtimeSettlementsRouter } from "./routes/overtime-settlements.js"
 import { festivalBonusesRouter } from "./routes/festival-bonuses.js"
 import { dutyRostersRouter } from "./routes/duty-rosters.js"
+import { dutySwapsRouter } from "./routes/duty-swaps.js"
 import { specialLeaveDaysRouter } from "./routes/special-leave-days.js"
 import { profileChangeRequestsRouter } from "./routes/profile-change-requests.js"
 import { internalCronRouter } from "./routes/internal-cron.js"
@@ -242,6 +245,8 @@ app.use(personalNotesRouter)
 app.use(preferencesRouter)
 app.use(projectsAnnualRouter) // /projects/annual、/projects/receivables 要在 /projects/:id 之前
 app.use(projectBoardRouter) // /projects/board、/projects/statuses* 同上，要在 /projects/:id 之前
+app.use(projectNotebookRouter) // /projects/:id/notebook、/projects/:id/notes（專案筆記本，sql/0207）
+app.use(projectBackupsRouter) // /project-backups*、/internal/project-backups/monthly（專案明細每月備份）
 app.use(projectsRouter)
 app.use(projectDuplicateRouter) // /projects/:id/duplicate、/projects/:id/lineage（C2 複製專案）
 app.use(projectDocumentsRouter)
@@ -269,6 +274,7 @@ app.use(importsRouter) // /imports/:kind/template、/imports/:kind（批次匯�
 app.use(overtimeSettlementsRouter) // /my/overtime-cap、/overtime-settlements*（M1 加班超額另計；WP1）
 app.use(festivalBonusesRouter) // /festival-bonuses*（M6 三節獎金；WP7）
 app.use(dutyRostersRouter) // /duty-rosters*（M8 值日／總機；WP8）
+app.use(dutySwapsRouter) // /duty-swaps*（值日／總機換班，sql/0206）
 app.use(specialLeaveDaysRouter) // /special-leave-days*（2026-11-17 特殊假日：颱風假等，有薪／無薪）
 app.use(profileChangeRequestsRouter) // /profile-change-requests*（W6 員工改資料審核；WP8）
 app.use(internalCronRouter) // /internal/leave/annual-grant、/internal/calendar/holiday-import（WP9；排程端點）

@@ -203,7 +203,8 @@ advancesRouter.post(
         return
       }
 
-      const { error } = await supabaseAdmin
+      // CAS：兩人同時按撥款只有一個成功，另一個回 409，不覆寫撥款管道／經手人。
+      const { data: paidRows, error } = await supabaseAdmin
         .from("advances")
         .update({
           status: "paid",
@@ -215,8 +216,14 @@ advancesRouter.post(
         })
         .eq("tenant_id", tenantId)
         .eq("id", id)
+        .eq("status", "requested")
+        .select("id")
       if (error) {
         next(new Error(`POST pay: ${error.message}`))
+        return
+      }
+      if (!paidRows || paidRows.length === 0) {
+        res.status(409).json({ error: "not_payable" })
         return
       }
 

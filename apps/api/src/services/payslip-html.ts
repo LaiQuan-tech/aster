@@ -70,6 +70,11 @@ export interface PayslipBreakdownLike {
   expenses?: number
   net?: number
   overtimeSegments?: Array<{ when: string; multiplier: number; hours: number; amount: number }>
+  /** 逐假別請假彙總（天數＋扣款／給薪金額；2026-12-27，舊薪資單沒有）。 */
+  leaveSummary?: Array<{
+    code: string; name?: string; minutes: number; hours: number; days: number
+    deductRates: number[]; deduction: number; paidAmount: number
+  }>
   lines?: Array<{ label: string; amount: number }>
   /** 調薪中（2026-11-17）：本薪列顯示 prevBase，另列「調薪差額」diff（base＝新本薪）。 */
   salaryRaise?: { prevBase: number; newBase: number; diff: number; since?: string }
@@ -218,8 +223,28 @@ function hourlyLeaveHtmlRows(b: PayslipBreakdownLike): Row[] {
   return rows
 }
 
+/** 逐假別請假明細列（2026-12-27）：「生日假（全薪）1 天」→「全薪不扣款」；舊薪資單沒有 leaveSummary 就不出段。 */
+function leaveSummaryRows(b: PayslipBreakdownLike): Row[] {
+  return (b.leaveSummary ?? [])
+    .filter((e) => e && typeof e.code === "string" && n(e.minutes) > 0)
+    .map((e) => {
+      const rates = (e.deductRates ?? []).map((r) => (r === 0 ? "全薪" : r === 0.5 ? "半薪" : r === 1 ? "無薪" : `扣薪 ${Math.round(r * 100)}%`))
+      const amount =
+        n(e.deduction) > 0
+          ? `扣款 ${money(n(e.deduction))}`
+          : n(e.paidAmount) > 0
+            ? `給薪 ${money(n(e.paidAmount))}`
+            : rates.length === 1 && rates[0] === "全薪"
+              ? "全薪不扣款"
+              : rates.length === 1 && rates[0] === "無薪"
+                ? "無薪"
+                : money(0)
+      return [`${e.name ?? e.code}（${rates.join("＋")}）${n(e.days)} 天（${n(e.hours)} 小時）`, amount] as Row
+    })
+}
+
 /** 三段（應發／應扣／實發）的資料列——html 與純文字共用同一份，兩版不會走鐘。 */
-function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: string; rows: Row[] }> {
+function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: string; rows: Row[]; sumLast?: boolean }> {
   return [
     {
       title: "應發",
@@ -262,6 +287,8 @@ function sections(p: PayslipLike, b: PayslipBreakdownLike): Array<{ title: strin
         ["實發金額", money(netOf(p, b))],
       ],
     },
+    // 請假明細（2026-12-27）：逐假別天數與金額；沒有請假彙總的舊薪資單不出段。
+    ...(leaveSummaryRows(b).length > 0 ? [{ title: "請假明細（逐假別）", rows: leaveSummaryRows(b), sumLast: false }] : []),
     // 公司負擔（2026-11-08）：雇主勞退提撥，不從實發扣除。舊薪資單／沒有投保薪資的沒有這段。
     ...(typeof b.employerPension === "number"
       ? [
@@ -296,7 +323,7 @@ export function renderPayslipHtml(input: RenderPayslipInput): string {
   )
 
   for (const s of sections(p, b)) {
-    parts.push(`<h2 ${h2}>${s.title}</h2>`, tableHtml(s.rows, s.rows.length - 1))
+    parts.push(`<h2 ${h2}>${s.title}</h2>`, tableHtml(s.rows, s.sumLast === false ? -1 : s.rows.length - 1))
   }
 
   const ot = b.overtimeSegments ?? []

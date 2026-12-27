@@ -381,6 +381,56 @@ departmentsRouter.delete(
         return
       }
 
+      // 其他引用（子部門、專案、職缺、任職歷程…）以前沒擋，刪下去撞外鍵變 500，
+      // 使用者看不懂；先查清楚回 409。陣列引用（特殊假日／自訂假別的指定部門）
+      // 沒有外鍵可擋，刪掉後該設定會靜默失效——一併擋下請 HR 先改設定。
+      const refChecks: Array<[string, string, string]> = [
+        ["departments", "parent_id", "子部門"],
+        ["projects", "dept_id", "專案"],
+        ["job_requisitions", "dept_id", "職缺需求"],
+        ["employee_job_history", "dept_id", "任職歷程"],
+        ["onboardings", "dept_id", "到職流程"],
+      ]
+      for (const [table, col, label] of refChecks) {
+        const { data: ref, error: refErr } = await supabaseAdmin
+          .from(table)
+          .select("id")
+          .eq("tenant_id", tenantId)
+          .eq(col, id)
+          .limit(1)
+        if (refErr) {
+          // 表不存在（舊庫未套遷移）不擋刪除；其他錯誤照丟。
+          if ((refErr as { code?: string }).code === "42P01" || /does not exist|schema cache/i.test(refErr.message)) continue
+          next(new Error(`DELETE /departments/${id} (${table}): ${refErr.message}`))
+          return
+        }
+        if ((ref ?? []).length > 0) {
+          res.status(409).json({ error: "department_in_use", message: `此部門仍被${label}引用，不能刪除` })
+          return
+        }
+      }
+      for (const table of ["special_leave_days", "leave_types"]) {
+        let refQuery = supabaseAdmin
+          .from(table)
+          .select("id")
+          .eq("tenant_id", tenantId)
+          .contains("department_ids", [id])
+        if (table === "special_leave_days") refQuery = refQuery.is("deleted_at", null)
+        const { data: ref, error: refErr } = await refQuery.limit(1)
+        if (refErr) {
+          if ((refErr as { code?: string }).code === "42703" || /does not exist|schema cache/i.test(refErr.message)) continue
+          next(new Error(`DELETE /departments/${id} (${table}): ${refErr.message}`))
+          return
+        }
+        if ((ref ?? []).length > 0) {
+          res.status(409).json({
+            error: "department_in_use",
+            message: table === "special_leave_days" ? "此部門仍被特殊假日的適用對象引用，請先改設定再刪除" : "此部門仍被假別的適用對象引用，請先改設定再刪除",
+          })
+          return
+        }
+      }
+
       const { data, error } = await supabaseAdmin
         .from("departments")
         .delete()

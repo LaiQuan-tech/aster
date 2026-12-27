@@ -115,6 +115,8 @@ const CASES: Array<[string, Saved | null]> = [
   ["只帶 tabs", { tabs: { people: ["departments"] } }],
   ["空物件", {}],
   ["空的 sections", { sections: [] }],
+  ["設定區勾公務車", { sections: ["settings"], tabs: { settings: ["vehicles"] } }],
+  ["設定區全開", { sections: ["settings"] }],
 ];
 const ALL_ON: AdminModulesConfig = Object.fromEntries(ADMIN_MODULES.map((m) => [m.key, true]));
 const MODULES: AdminModulesConfig[] = [{}, ALL_ON, { worklog: false }];
@@ -150,7 +152,8 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
 
   it("設定頁只動一個分頁時，存回去的範圍只差那一個", () => {
     const nav = navOf({ sections: ["attendance"] });
-    const saved = { sections: nav.sections, tabs: { ...nav.tabs, hr: nextRoleTabs("hr", nav.tabs.hr, "duty", false) } };
+    // 值日／總機已搬入總務區：設定頁在總務區取消它
+    const saved = { sections: nav.sections, tabs: { ...nav.tabs, generalAffairs: nextRoleTabs("generalAffairs", nav.tabs.generalAffairs, "duty", false) } };
     expect(visible(navOf(saved), {})).toEqual(visible(nav, {}).filter((href) => href !== "/admin/duty-rosters"));
   });
 
@@ -174,7 +177,8 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
     // 沒有 sections＝舊的預設分區（不含假單與簽核），再取新清單的交集
     expect(tabs({ tabs: { peoplePayroll: ["departments"], attendanceApprovals: ["approvals", "statements"] } })).toEqual({
       hr: ["statements", "departments"],
-      admin: ["leaveTypes", "shifts", "calendar", "rules", "essTabs", "aiAccess", "vehicles", "advanced"], // site／optionLists 頁已移除，對照不列
+      admin: ["leaveTypes", "shifts", "calendar", "rules", "essTabs", "aiAccess", "advanced"], // site／optionLists 頁已移除，對照不列
+      generalAffairs: ["duty", "vehicles"], // 公務車與值日／總機搬入總務區（settings 全開＋attendanceApprovals 限縮）
       projects: ["projects", "bonus"],
     });
   });

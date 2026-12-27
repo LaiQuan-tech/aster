@@ -203,7 +203,7 @@ describe("待處理事項 todoItems", () => {
       ["anomalies", "27 件"],
     ]);
     expect(items[0]).toMatchObject({ text: "逾期未收款", tone: "danger", href: bossLinks.receivables });
-    expect(items[1]).toMatchObject({ tone: "danger", href: bossLinks.attendanceAnomalies("2026-10") });
+    expect(items[1]).toMatchObject({ tone: "attention", href: bossLinks.attendanceAnomalies("2026-10") });
     expect(items[2]).toMatchObject({ text: "假單待簽核", detail: "10 張等你簽", href: bossLinks.leaveApprovals });
     expect(items.find((i) => i.key === "overtimeDrafts")).toMatchObject({ text: "加班另計待發放・NT$ 1.2 萬", href: bossLinks.overtimeDrafts });
     expect(items.find((i) => i.key === "disbursements")?.text).toBe("放款單待你簽核・NT$ 12.3 萬");
@@ -229,7 +229,7 @@ describe("待處理事項 todoItems", () => {
     expect(todoItems({ summary: s(zero), pendingLeave: NONE, linkOn: HR_LINK, mine: MINE })).toEqual([]);
   });
 
-  it("會計：沒有全公司假單、加班另計；只列輪到自己簽的假單與放款單；開不了的頁不列", () => {
+  it("會計：沒有全公司假單、加班另計；只列輪到自己簽的假單（連審核中心）與放款單；開不了的頁不列", () => {
     const acc = (mine: MyApprovals, linkOn = ACC_LINK) => todoItems({ summary: s(accSummary()), pendingLeave: NONE, linkOn, mine });
     expect(acc(MINE).map((i) => i.key)).toEqual(["overdue", "compliance", "anomalies"]);
     const items = acc(mineOf(2, 1, 50_000));

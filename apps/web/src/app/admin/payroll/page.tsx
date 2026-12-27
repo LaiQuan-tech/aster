@@ -37,6 +37,8 @@ import {
   payslipCell,
   rosterCounts,
   rosterLabel,
+  rowBadges,
+  type RowBadge,
   sortRosterForAdmin,
   sheetCell,
   stepViews,
@@ -54,6 +56,9 @@ import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSu
 import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
+import { SalaryGapBatchCard } from "./_components/SalaryGapBatchCard";
+import { BatchAnomalyCard } from "../attendance-statements/_components/BatchAnomalyCard";
+import { MonthCloseFlowBar } from "@/components/MonthCloseFlowBar";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
 import { currentMonthTaipei } from "@/lib/current-month";
 import { makeEmpNameLookup, sortByEmpName } from "@/lib/payroll-emp-name";
@@ -99,27 +104,13 @@ function CellView({ cell }: { cell: Cell }) {
 }
 
 
-type Badge = { text: string; tone: "bad" | "warn" | "ok" };
-const BADGE_CLASS: Record<Badge["tone"], string> = {
+const BADGE_CLASS: Record<RowBadge["tone"], string> = {
   bad: "bg-red-50 text-red-700 ring-red-200",
   warn: "bg-amber-50 text-amber-700 ring-amber-200",
   ok: "bg-green-50 text-green-700 ring-green-200",
 };
 
-/** 員工列狀態徽章：只列要處理的事，明細點開面板看。 */
-function rowBadges(r: PeriodEmployeeRow): Badge[] {
-  const out: Badge[] = [];
-  if (r.salaryGap) out.push({ text: "沒薪資設定", tone: "bad" });
-  if (r.sheet && !r.sheet.ready) out.push({ text: `月表${sheetCell(r).text}`, tone: "bad" });
-  if (r.unsettledLeaves > 0) out.push({ text: `假單 ${r.unsettledLeaves} 未核銷`, tone: "bad" });
-  if (r.submittedExpenses.count > 0) out.push({ text: `報銷 ${r.submittedExpenses.count} 未月結`, tone: "bad" });
-  if (r.payslip.stale.length > 0) out.push({ text: "薪資單需重算", tone: "bad" });
-  if (r.pendingRequests.total > 0) out.push({ text: `待簽 ${r.pendingRequests.total}`, tone: "warn" });
-  if (r.undecidedLateReports > 0) out.push({ text: `遲到 ${r.undecidedLateReports} 未決定`, tone: "warn" });
-  if (out.length === 0) out.push({ text: r.ready ? "✓ 已完成" : "待處理", tone: r.ready ? "ok" : "warn" });
-  return out;
-}
-
+/** 員工列狀態徽章（判斷在 lib/payroll-month-api.ts rowBadges）：只列要處理的事，明細點開面板看。 */
 function Badges({ row }: { row: PeriodEmployeeRow }) {
   return (
     <span className="flex flex-wrap gap-1">
@@ -409,7 +400,7 @@ export default function PayrollMonthPage() {
   const nextStep: { label: string; hint: string; run: () => void; disabled?: boolean } = locked
     ? { label: "已鎖定", hint: `${period} 已完成發薪`, run: () => scrollToId("payroll-lock-card") }
     : hardTotal > 0
-      ? { label: `先處理 ${hardTotal} 項異常`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: () => scrollToId("payroll-attention-card") }
+      ? { label: `先確認 ${hardTotal} 項待確認`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: () => scrollToId("batch-anomalies") }
       : payslips.length === 0
         ? { label: "執行薪資", hint: "還沒有薪資單", run: () => void runAll(), disabled: busy || !urlReady }
         : groupTotals.draft > 0
@@ -507,13 +498,21 @@ export default function PayrollMonthPage() {
             </Button>
           </div>
         </div>
-        <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。異常提醒與沒有薪資設定的人數也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
+        <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。待確認提醒與沒有薪資設定的人數也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
         {runMsg && (
           <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
             {runMsg.text}
           </p>
         )}
         {sendMsg && <p className="mt-2 break-words text-sm text-gray-600">{sendMsg}</p>}
+
+        <div className="mt-4">
+          <MonthCloseFlowBar
+            period={period}
+            current={locked ? "lock" : hardTotal > 0 ? "anomalies" : salaryGapCount > 0 && payslips.length === 0 ? "salary" : "payroll"}
+            counts={{ anomalies: hardTotal, salary: salaryGapCount, payroll: groupTotals.draft }}
+          />
+        </div>
 
         {/* 待處理總覽：數字一眼看清，點數字直達處理處（一步） */}
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="payroll-overview">
@@ -526,18 +525,18 @@ export default function PayrollMonthPage() {
               onClick: showBlocked,
             },
             {
-              label: "異常提醒",
+              label: "待確認提醒",
               value: attentionTotal,
-              sub: hardTotal > 0 ? `須處理 ${hardTotal} 項` : attentionTotal > 0 ? "僅提醒" : "無異常",
+              sub: hardTotal > 0 ? `待確認 ${hardTotal} 項` : attentionTotal > 0 ? "僅提醒" : "無待確認項目",
               alert: hardTotal > 0,
-              onClick: () => scrollToId("payroll-attention-card"),
+              onClick: () => scrollToId("batch-anomalies"),
             },
             {
               label: "沒薪資設定",
               value: salaryGapCount,
-              sub: salaryGapCount > 0 ? "點此查看名單" : "全員已設定",
+              sub: salaryGapCount > 0 ? "點此一頁補齊" : "全員已設定",
               alert: salaryGapCount > 0,
-              onClick: () => scrollToId("payroll-attention-card"),
+              onClick: () => scrollToId("salary-gap-batch"),
             },
             {
               label: "薪資單",
@@ -597,6 +596,9 @@ export default function PayrollMonthPage() {
         <PayrollAttentionCard groups={groups} notes={notes} loading={!current} errors={attentionErrors} nameOf={empName} onPick={pickFromAttention} />
         </div>
       )}
+
+      {!locked && <BatchAnomalyCard period={period} refreshKey={refreshKey} onChanged={() => void afterChange()} onPickEmployee={pickFromAttention} />}
+      {!locked && <SalaryGapBatchCard people={rows.filter((r) => r.salaryGap)} onChanged={() => void afterChange()} />}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <div id="payroll-roster-card" className="min-w-0 scroll-mt-4">

@@ -89,6 +89,8 @@ const ROUTE_TABS: readonly RouteTabRule[] = [
   { path: "/expense-settlements", tab: "expenses" },
   { path: "/advances", tab: "expenses" },
   // 「我的分潤」讀的是分潤資料，不是專案知識庫。
+  // 員工自助健保眷屬（ESS「我的資料」）：只動自己的明細，結算逐月連動。
+  { path: "/my/nhi-dependents", tab: "mydata" },
   { path: "/my/bonus-history", tab: "bonus" },
   { path: "/my/project-shares", tab: "bonus" },
   { path: "/projects", tab: "projects" },
