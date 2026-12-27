@@ -249,7 +249,7 @@ async function loadExpenses(tenantId: string, employeeId: string, period: string
       .eq("period", period)
       .in("status", ["settled", "submitted"])
   let { data, error } = await query("id, category_id, nature, amount, incurred_on, note, advance_id, status, project_id")
-  // migration 0212 未套用（project_id 欄不存在）→ 降級查舊欄位，支出明細照常顯示、專案欄空白。
+  // migration 0215 未套用（project_id 欄不存在）→ 降級查舊欄位，支出明細照常顯示、專案欄空白。
   if (error && /project_id/.test(error.message))
     ({ data, error } = await query("id, category_id, nature, amount, incurred_on, note, advance_id, status"))
   if (error) throw new Error(error.message)

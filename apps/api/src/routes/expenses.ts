@@ -653,7 +653,7 @@ expensesRouter.get(
       let { data: claims, error } = await claimsQuery(
         "id, employee_id, category_id, nature, amount, incurred_on, status, advance_id, trip_request_id, note, project_id, vehicle_booking_id",
       )
-      // migration 0212 未套用 → 降級舊欄位（專案/公務車比對自動略過綁定資訊）。
+      // migration 0215 未套用 → 降級舊欄位（專案/公務車比對自動略過綁定資訊）。
       if (error && /project_id|vehicle_booking_id/.test(error.message))
         ({ data: claims, error } = await claimsQuery(
           "id, employee_id, category_id, nature, amount, incurred_on, status, advance_id, trip_request_id, note",
