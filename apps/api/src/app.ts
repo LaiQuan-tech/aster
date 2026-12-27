@@ -54,6 +54,7 @@ import { internalJobsRouter } from "./routes/internal-jobs.js"
 import { personalNotesRouter } from "./routes/personal-notes.js"
 import { preferencesRouter } from "./routes/preferences.js"
 import { projectsRouter } from "./routes/projects.js"
+import { projectTasksRouter } from "./routes/project-tasks.js"
 import { projectDocumentsRouter } from "./routes/project-documents.js"
 import { projectDuplicateRouter } from "./routes/project-duplicate.js"
 import { contractsRouter } from "./routes/contracts.js"
@@ -249,6 +250,7 @@ app.use(projectsAnnualRouter) // /projects/annual、/projects/receivables 要在
 app.use(projectBoardRouter) // /projects/board、/projects/statuses* 同上，要在 /projects/:id 之前
 app.use(projectNotebookRouter) // /projects/:id/notebook、/projects/:id/notes（專案筆記本，sql/0207）
 app.use(projectBackupsRouter) // /project-backups*、/internal/project-backups/monthly（專案明細每月備份）
+app.use(projectTasksRouter)
 app.use(projectsRouter)
 app.use(projectDuplicateRouter) // /projects/:id/duplicate、/projects/:id/lineage（C2 複製專案）
 app.use(projectDocumentsRouter)
