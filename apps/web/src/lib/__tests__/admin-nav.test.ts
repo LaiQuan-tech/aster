@@ -28,6 +28,7 @@ import {
   subTabsFor,
   tabsForSection,
   type AdminSectionKey,
+  type RoleNavConfig,
 } from "../admin-nav";
 
 const SECTION_KEYS: AdminSectionKey[] = [
@@ -195,6 +196,29 @@ describe("resolveAdminPath：最長前綴", () => {
     ]);
     expect(ADMIN_SECTIONS.find((s) => s.key === "settings")?.href).toBe("/admin/leave-types");
     expect(tabsForSection("settings", null).map((t) => t.key)).toContain("optionLists");
+  });
+
+  it("假單與簽核有四個分頁：簽核｜假別餘額｜月底核銷｜法規追蹤（2026-12-27）；原本三個的 key／href 不變", () => {
+    expect(tabsForSection("approvals", null).map((t) => [t.key, t.label, t.href])).toEqual([
+      ["approvals", "簽核", "/admin/approvals"],
+      ["balances", "假別餘額", "/admin/leave-balances"],
+      ["settlement", "月底核銷", "/admin/leave-settlement"],
+      ["lawTracking", "法規追蹤", "/admin/law-tracking"],
+    ]);
+    expect(resolveAdminPath("/admin/law-tracking?view=payroll")).toMatchObject({ section: "approvals", tab: "lawTracking", title: "法規追蹤", isDetail: false });
+  });
+
+  it("法規追蹤只給 HR／平台管理員（比照法規更新）：會計的分頁列不列、直開網址被擋（含自訂成開放整個簽核分區）", () => {
+    const wholeSection: RoleNavConfig = { sections: ["approvals"], tabs: {} };
+    for (const roleNav of [ACCOUNTANT_DEFAULT_NAV, wholeSection]) {
+      expect(tabsForSection("approvals", null, { roleNav }).map((t) => t.key)).not.toContain("lawTracking");
+      expect(isAdminPathAllowed({ pathname: "/admin/law-tracking", roleNav, modules: {} })).toBe(false);
+      expect(isAdminPathAllowed({ pathname: "/admin/law-tracking?view=updates", roleNav, modules: {} })).toBe(false);
+    }
+    // 開放整個分區的會計仍看得到原本三個分頁
+    expect(tabsForSection("approvals", null, { roleNav: wholeSection }).map((t) => t.key)).toEqual(["approvals", "balances", "settlement"]);
+    expect(isAdminPathAllowed({ pathname: "/admin/law-tracking", roleNav: null, modules: {} })).toBe(true);
+    expect(isHrOnlyAdminPath("/admin/law-tracking")).toBe(true);
   });
 
   it("相似前綴不互相污染：payroll／leave-*／attendance-*", () => {
@@ -545,7 +569,8 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
   it("hrOnly 目前只有「未核准加班」報表（2026-11；集團總覽 2026-10-27 移到首頁；獎金分潤同日併入、改在頁內區塊守門，見 lib/bonus-page-access.ts）", () => {
     const hrOnlyKeys = (Object.values(ADMIN_TABS).flat() as Array<{ key: string; hrOnly?: boolean }>).filter((t) => t.hrOnly).map((t) => t.key);
     // 2026-11-17：特殊假別（API requireHrAdmin）也是 hrOnly；2026-12-24 法規更新同。
-    expect(hrOnlyKeys).toEqual(["special", "payroll", "lawWatch", "unapprovedOvertime"]);
+    // 2026-12-27：法規追蹤（重用法規更新的 API，同樣 requireHrAdmin）。
+    expect(hrOnlyKeys).toEqual(["lawTracking", "special", "payroll", "lawWatch", "unapprovedOvertime"]);
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
     expect(ADMIN_TABS.finance.find((t) => t.key === "bonus")).not.toHaveProperty("groupFinancials");
@@ -943,7 +968,7 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
   });
 
   it("目前的 hrOnly 分頁是月結發薪＋系統／未核准加班（2026-11；下面的路徑與提示測試會自動涵蓋）", () => {
-    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["attendance/special", "payroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
+    expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual(["approvals/lawTracking", "attendance/special", "payroll/payroll", "settings/lawWatch", "system/unapprovedOvertime"]);
   });
 
   it("isHrOnlyAdminPath：HR 限定頁（含 query／尾斜線／子路徑）→ true；其他頁、首頁、未知路徑 → false", () => {

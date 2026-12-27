@@ -282,6 +282,15 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       title: "假單月底核銷",
       desc: "每月月底檢視當月已核准假單、核對憑證，逐筆或整批標記已核銷",
     },
+    {
+      // 2026-12-27 法規追蹤：記假標準、算薪邏輯（讀 @hr/rules 與現行規則）、法規更新紀錄（重用 law-watch，API requireHrAdmin → hrOnly）。唯讀。
+      key: "lawTracking",
+      label: "法規追蹤",
+      href: "/admin/law-tracking",
+      title: "法規追蹤",
+      desc: "系統現在照什麼標準記假、算薪水，以及每月自動查法規的紀錄；這裡只供查看，不會更改任何設定",
+      hrOnly: true,
+    },
   ],
   attendance: [
     {
