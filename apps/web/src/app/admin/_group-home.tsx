@@ -77,7 +77,7 @@ function ProjectsCard({ loading, data, multiCompany }: BlockProps<NonNullable<Gr
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block text-sm tabular-nums text-gray-900">{p.receivedPct === null ? "已收 —" : `已收 ${Math.round(p.receivedPct)}%`}</span>
+                  <span className="block text-sm tabular-nums text-gray-900">{p.receivedPct === null ? "已收 —" : `已收 ${Math.floor(p.receivedPct)}%`}</span>
                   {p.overdueDays !== null ? <span className="block text-xs tabular-nums text-red-600">逾期 {fmtCount(p.overdueDays)} 天</span> : null}
                 </span>
               </Link>
@@ -124,6 +124,12 @@ function PeopleCard({
       ) : data.dayOff ? (
         <p className="mt-4 text-sm text-gray-700">
           今天休假日（{data.dayOff}）{data.holidayWork > 0 ? `，${fmtCount(data.holidayWork)} 人出勤` : ""}
+        </p>
+      ) : data.expected === 0 ? (
+        <p className="mt-4 text-sm text-gray-700">
+          今天沒有應到人員
+          {data.onLeave > 0 ? `，${fmtCount(data.onLeave)} 人請假或出差` : ""}
+          {data.holidayWork > 0 ? `，${fmtCount(data.holidayWork)} 人休假日出勤` : ""}
         </p>
       ) : (
         <>
@@ -257,6 +263,7 @@ export function GroupHome({
   onPeriodChange,
   thisYear,
   status,
+  qualityIssues,
   tiles,
   people,
   todo,
@@ -265,16 +272,21 @@ export function GroupHome({
   onPeriodChange: (p: HomePeriod) => void;
   thisYear: number;
   status: Load<GroupStatus>;
+  /** 選定期間裡待核對的資料筆數。 */
+  qualityIssues: number;
   tiles: HeadlineTile[];
   people: Load<{ active: number; hires: number; exits: number }>;
   todo: { items: TodoItem[]; state: Pick<Load<unknown>, "loading" | "error">; incomplete: boolean };
 }) {
-  const g = status.error ? null : status.data;
-  const loading = status.loading && !g;
-  const issues = g?.money?.qualityIssues ?? 0;
+  const g = status.data;
+  const loading = status.loading;
+  const busy = loading || people.loading || tiles.some((t) => t.loading || t.stale);
   const selectCls = `${inputCls} !w-auto`;
   return (
     <div id={GROUP_OVERVIEW_ANCHOR} className="scroll-mt-20 space-y-4">
+      <p role="status" className="sr-only">
+        {busy ? "集團狀況載入中" : ""}
+      </p>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="mr-auto text-xl font-bold tracking-tight text-gray-900 md:text-2xl">集團狀況</h1>
         <select aria-label="年度" className={selectCls} value={period.year} onChange={(e) => onPeriodChange({ ...period, year: Number(e.target.value) })}>
@@ -299,7 +311,7 @@ export function GroupHome({
         <Link href={bossLinks.groupOverview(period)} className={LINK_CLS} style={BRAND}>
           看明細
         </Link>
-        {issues > 0 ? <span className="text-xs text-amber-700">{fmtCount(issues)} 筆資料待核對</span> : null}
+        {qualityIssues > 0 ? <span className="text-xs text-amber-700">{fmtCount(qualityIssues)} 筆資料待核對</span> : null}
       </div>
 
       <HeadlineGrid tiles={tiles} />

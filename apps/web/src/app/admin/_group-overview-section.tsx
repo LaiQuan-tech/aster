@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
 import type { ApiError } from "@/lib/api-client";
+import { currentYearTaipei } from "@/lib/current-month";
 import { getGroupOverview, getGroupOverviewDetail, type GroupOverviewResult } from "@/lib/group-overview-api";
 import {
   MONTH_OPTIONS,
@@ -13,6 +14,7 @@ import {
   toggleExcluded,
   yearOptions,
 } from "@/lib/group-overview";
+import { loadErrorText } from "@/lib/load-error";
 import { CompanyTable, DataQualityNotice, StatCards, TrendCard, type DetailState } from "./_group-overview-components";
 
 /**
@@ -31,7 +33,7 @@ import { CompanyTable, DataQualityNotice, StatCards, TrendCard, type DetailState
 
 function errorText(err: unknown): string {
   if ((err as ApiError | undefined)?.status === 403) return "集團總覽只開放給平台管理員，這個帳號沒有權限。";
-  return err instanceof Error ? err.message : "載入失敗";
+  return loadErrorText(err);
 }
 
 export function GroupOverviewSection({
@@ -40,7 +42,7 @@ export function GroupOverviewSection({
   /** 首頁「看明細」帶過來的期間與要先展開的公司；省略＝今年全年、都不展開。 */
   initial?: { year: number | null; month: number | null; companyId: string | null };
 } = {}) {
-  const thisYear = new Date().getFullYear();
+  const [thisYear] = useState(() => currentYearTaipei());
   const years = useMemo(() => yearOptions(thisYear), [thisYear]);
 
   const [year, setYear] = useState(initial?.year ?? thisYear);

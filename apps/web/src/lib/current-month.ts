@@ -10,3 +10,8 @@ import { TAIPEI_TZ, todayKey } from "./ess-format";
 export function currentMonthTaipei(now: Date | number | string = new Date()): string {
   return todayKey(TAIPEI_TZ, now).slice(0, 7);
 }
+
+/** 「今年」（台北時區）：元旦台北 00:00–07:59，或人在別的時區時，瀏覽器的年份會差一年。 */
+export function currentYearTaipei(now: Date | number | string = new Date()): number {
+  return Number(currentMonthTaipei(now).slice(0, 4));
+}

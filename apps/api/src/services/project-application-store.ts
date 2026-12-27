@@ -2,6 +2,7 @@ import { supabaseAdmin } from "../lib/supabase.js"
 import { columnsExist } from "../lib/schema-compat.js"
 import { isOurContract } from "../lib/contract-role.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { selectAllPages } from "../lib/select-all-pages.js"
 import { localDateKey, DEFAULT_TIMEZONE } from "../lib/tz.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { BILLING_COLS, num, type BillingRow } from "./billing-store.js"
@@ -696,6 +697,8 @@ export async function buildAnnualRows(
   projects: AnnualProjectRow[],
   settings: P3Settings,
   tzIn?: string,
+  /** 呼叫端已經讀過的合約／期款／客戶；省略＝自己讀。 */
+  loaded?: ProjectMoneyRows,
 ): Promise<AnnualRow[]> {
   if (projects.length === 0) return []
   const tz = tzIn ?? (await getTenantTimezone(tenantId).catch(() => DEFAULT_TIMEZONE))
@@ -704,11 +707,9 @@ export async function buildAnnualRows(
 
   const successorIds = uniq(projects.filter(isReplacedLocked).map((p) => p.replaced_by_project_id))
   const hasSource = successorIds.length > 0 && (await columnsExist("project_subcontracts", SUBCONTRACT_SOURCE_COL))
-  const [contracts, billings, subcontracts, clients, employees, children, successorSubs] = await Promise.all([
-    batch<ContractLite & { project_id: string }>("contracts", CONTRACT_LITE_COLS, tenantId, ids, "project_id", true),
-    batch<BillingRow>("project_billings", BILLING_COLS, tenantId, ids, "project_id", true),
+  const [{ contracts, billings, clients }, subcontracts, employees, children, successorSubs] = await Promise.all([
+    loaded ?? loadProjectMoneyRows(tenantId, projects),
     batch<SubcontractRow>("project_subcontracts", SUBCONTRACT_COLS, tenantId, ids, "project_id", true),
-    batch<{ id: string; name: string }>("clients", "id, name", tenantId, uniq(projects.map((p) => p.client_id)), "id", false),
     batch<{ id: string; name: string }>("employees", "id, name", tenantId, uniq(projects.map((p) => p.lead_emp_id)), "id", false),
     // C2 防呆用：哪些母案底下掛了子案（子案可能在別的歸屬年度或已封存，所以另查，不從本年的列推）。
     batch<{ parent_project_id: string }>("projects", "parent_project_id", tenantId, ids, "parent_project_id", true),
@@ -921,7 +922,24 @@ export function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
   return m
 }
 
-/** `.in()` 有 URL 長度上限，分批撈。放款專區（services/disbursements.ts）也用這三個 helper。 */
+type ReadResult = { data: unknown; error: { message: string } | null; count?: number | null }
+type ReadQuery = PromiseLike<ReadResult> & { order(column: string, opts: { ascending: boolean }): { range(from: number, to: number): PromiseLike<ReadResult> } }
+
+/**
+ * 讀完整個查詢，不受 PostgREST max-rows（1000）靜默截斷。`query()` 每次要回新的 builder，並帶 count: "exact"。
+ *
+ * 一次讀得完就照原本的查詢回傳，不加排序：同簽訂日、同建立時間的合約是取先讀到的那張（project-money.ts newer），
+ * 硬改成依 id 排序可能讓分母換一張。讀不完才改用 selectAllPages 依 id 分頁重讀。
+ */
+async function readAll<T>(query: () => unknown, label: string): Promise<T[]> {
+  const { data, error, count } = await (query() as ReadQuery)
+  if (error) throw new Error(`${label}: ${error.message}`)
+  const rows = (data ?? []) as T[]
+  if (typeof count !== "number" || count <= rows.length) return rows
+  return selectAllPages<T>((from, to) => (query() as ReadQuery).order("id", { ascending: true }).range(from, to), label)
+}
+
+/** `.in()` 有 URL 長度上限，分批撈；每批都讀完（一批 200 案的期別可能超過 1000 列）。放款專區（services/disbursements.ts）也用這三個 helper。 */
 export async function batch<T>(
   table: string,
   cols: string,
@@ -933,11 +951,11 @@ export async function batch<T>(
   const out: T[] = []
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200)
-    let q = supabaseAdmin.from(table).select(cols).eq("tenant_id", tenantId).in(column, chunk)
-    if (softDeleted) q = q.is("deleted_at", null)
-    const { data, error } = await q
-    if (error) throw new Error(`annual batch(${table}): ${error.message}`)
-    out.push(...((data ?? []) as unknown as T[]))
+    const rows = await readAll<T>(() => {
+      const q = supabaseAdmin.from(table).select(cols, { count: "exact" }).eq("tenant_id", tenantId).in(column, chunk)
+      return softDeleted ? q.is("deleted_at", null) : q
+    }, `annual batch(${table})`)
+    out.push(...rows)
   }
   return out
 }
@@ -976,26 +994,52 @@ export type ReceivableRow = {
   archived: boolean
 }
 
-export async function buildReceivables(
-  tenantId: string,
-  opts: { projectIds: Set<string> | null; status: "open" | "all"; today: string; settings: P3Settings },
-): Promise<ReceivableRow[]> {
-  const { data: projData, error: projErr } = await supabaseAdmin
-    .from("projects")
-    .select("id, name, code, project_no, client_id, archived_at, replaced_by_project_id")
-    .eq("tenant_id", tenantId)
-    .is("deleted_at", null)
-  if (projErr) throw new Error(`buildReceivables (projects): ${projErr.message}`)
-  const projects = ((projData ?? []) as Array<{ id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null; replaced_by_project_id: string | null }>)
-    .filter((p) => opts.projectIds === null || opts.projectIds.has(p.id))
-  const ids = projects.map((p) => p.id)
-  if (ids.length === 0) return []
+type ReceivableProject = { id: string; name: string; code: string | null; project_no?: string | null; client_id: string | null; archived_at: string | null; replaced_by_project_id?: string | null }
 
+/** 一批專案算錢要用的合約、期款、客戶名。 */
+export type ProjectMoneyRows = {
+  contracts: Array<ContractLite & { project_id: string }>
+  billings: BillingRow[]
+  clients: Array<{ id: string; name: string }>
+}
+
+export async function loadProjectMoneyRows(tenantId: string, projects: ReadonlyArray<{ id: string; client_id: string | null }>): Promise<ProjectMoneyRows> {
+  const ids = projects.map((p) => p.id)
   const [contracts, billings, clients] = await Promise.all([
     batch<ContractLite & { project_id: string }>("contracts", CONTRACT_LITE_COLS, tenantId, ids, "project_id", true),
     batch<BillingRow>("project_billings", BILLING_COLS, tenantId, ids, "project_id", true),
     batch<{ id: string; name: string }>("clients", "id, name", tenantId, uniq(projects.map((p) => p.client_id)), "id", false),
   ])
+  return { contracts, billings, clients }
+}
+
+export async function buildReceivables(
+  tenantId: string,
+  opts: {
+    projectIds: Set<string> | null
+    status: "open" | "all"
+    today: string
+    settings: P3Settings
+    /** 呼叫端已經讀過的專案與合約／期款／客戶（首頁專案卡與 buildAnnualRows 共用）；省略＝自己讀。 */
+    loaded?: { projects: readonly ReceivableProject[]; rows: ProjectMoneyRows }
+  },
+): Promise<ReceivableRow[]> {
+  const all =
+    opts.loaded?.projects ??
+    (await readAll<ReceivableProject>(
+      () =>
+        supabaseAdmin
+          .from("projects")
+          .select("id, name, code, project_no, client_id, archived_at, replaced_by_project_id", { count: "exact" })
+          .eq("tenant_id", tenantId)
+          .is("deleted_at", null),
+      "buildReceivables (projects)",
+    ))
+  const projects = all
+    .filter((p) => opts.projectIds === null || opts.projectIds.has(p.id))
+  if (projects.length === 0) return []
+
+  const { contracts, billings, clients } = opts.loaded?.rows ?? (await loadProjectMoneyRows(tenantId, projects))
   const clientName = new Map(clients.map((c) => [c.id, c.name]))
   const contractsBy = groupBy(contracts, (c) => c.project_id)
   const billingsBy = groupBy(billings, (b) => b.project_id)

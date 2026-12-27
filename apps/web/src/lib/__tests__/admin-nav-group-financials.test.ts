@@ -83,6 +83,8 @@ describe("集團總覽明細、款項往來：只給在職平台管理員（2026
     const keys = (canSeeGroupOverview: boolean) => tabsForSection("finance", null, { canSeeGroupOverview }).map((t) => t.key);
     expect(keys(true)).toContain("cashflow");
     expect(keys(false)).toEqual(["projects", "disbursements", "bonus", "directory"]);
+    // 直開網址（includeTab）時，手機頂列也不列出來
+    expect(tabsForSection("finance", null, { canSeeGroupOverview: false, includeTab: "cashflow" }).map((t) => t.key)).not.toContain("cashflow");
     const nav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: { finance: ["projects", "cashflow"] } };
     expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key)).toEqual(["projects"]);
     expect(open("hr_admin", false, "/admin")).toBe(true);

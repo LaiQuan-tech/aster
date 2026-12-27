@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { HeadlineTile, Load } from "@/lib/boss-dashboard";
-import { EMPTY_CASHFLOW_FILTERS, type Cashflow, type CashflowRow, type GroupStatus } from "@/lib/group-status";
+import { EMPTY_CASHFLOW_FILTERS, type Cashflow, type CashflowFilters, type CashflowRow, type GroupStatus } from "@/lib/group-status";
 import { GroupHome } from "../_group-home";
 import { CashflowView } from "../cashflow/_view";
 
@@ -27,11 +27,8 @@ const row = (id: string, over: Partial<CashflowRow> = {}): CashflowRow => ({
   ...over,
 });
 const base: GroupStatus = {
-  period: { year: 2026, month: null },
   today: "2026-03-10",
   multiCompany: false,
-  money: { received: 1, paidOut: 1, qualityIssues: 0 },
-  pendingOut: null,
   projects: { active: 2, attention: [{ id: "p1", code: "T01", name: "測試案一", companyName: "甲公司", contractAmount: 860_000, receivedPct: 24.4, overdueDays: 8 }] },
   attendance: { dayOff: null, expected: 9, arrived: 5, onLeave: 1, late: 2, absent: 3, notYet: 0, holidayWork: 0 },
   payroll: { latest: { period: "2026-02", people: 8, drafts: 0, gross: 300_000, net: 250_000 }, previous: { period: "2026-01", people: 7, drafts: 0, gross: 280_000, net: 240_000 } },
@@ -46,6 +43,7 @@ function home(status: Load<GroupStatus>, over: Partial<ComponentProps<typeof Gro
       onPeriodChange={() => {}}
       thisYear={2026}
       status={status}
+      qualityIssues={0}
       tiles={[tile]}
       people={{ loading: false, error: null, data: { active: 9, hires: 1, exits: 0 } }}
       todo={{ items: [], state: { loading: false, error: null }, incomplete: false }}
@@ -69,7 +67,7 @@ describe("首頁集團狀況", () => {
     expect(t).toContain("已定案，8 人");
     expect(t).toContain("|+1,000|");
     expect(t).not.toContain("待核對");
-    expect(text(ok({ money: { ...base.money!, qualityIssues: 3 } }))).toContain("3 筆資料待核對");
+    expect(text(home({ loading: false, error: null, data: base }, { qualityIssues: 3 }))).toContain("3 筆資料待核對");
   });
 
   it("單塊讀不到只影響那一塊，不會顯示 0", () => {
@@ -87,6 +85,16 @@ describe("首頁集團狀況", () => {
     expect(t).not.toMatch(/尚無薪資單|還沒有收款|沒有進行中/);
   });
 
+  it("上班日但沒有應到人員：寫清楚，不列一排 0；比例無條件捨去；載入中有給讀屏的文字", () => {
+    const none = { ...base.attendance!, expected: 0, arrived: 0, late: 0, absent: 0, onLeave: 2 };
+    const t = text(ok({ attendance: none }));
+    expect(t).toContain("今天沒有應到人員，2 人請假或出差");
+    expect(t).not.toMatch(/未打卡|應到 0 人/);
+    expect(text(ok({ projects: { active: 1, attention: [{ ...base.projects!.attention[0], receivedPct: 99.6 }] } }))).toContain("已收 99%");
+    expect(home({ loading: true, error: null, data: null })).toMatch(/role="status"[^>]*>集團狀況載入中</);
+    expect(ok()).toMatch(/role="status"[^>]*><\/p>/);
+  });
+
   it("休假日、尚無薪資單、沒有款項、沒有專案各有自己的說法", () => {
     const t = text(ok({ attendance: { ...base.attendance!, dayOff: "休息日", holidayWork: 2 }, payroll: { latest: null, previous: null }, recent: [], projects: { active: 0, attention: [] } }));
     expect(t).toContain("今天休假日（休息日），2 人出勤");
@@ -98,20 +106,20 @@ describe("首頁集團狀況", () => {
 });
 
 describe("款項往來頁", () => {
-  const view = (rows: CashflowRow[], over: Partial<Cashflow> = {}, state: Partial<Load<Cashflow>> = {}) =>
-    text(
+  const html = (rows: CashflowRow[], over: Partial<Cashflow> = {}, state: Partial<Load<Cashflow>> = {}, filters: Partial<CashflowFilters> = {}) =>
       renderToStaticMarkup(
         <CashflowView
           state={{ loading: false, error: null, data: { period: { year: 2026, month: null }, today: "2026-03-10", companies: [{ id: "a", name: "甲公司" }], rows, outsideOpen: { count: 0, amount: 0 }, ...over }, ...state }}
           period={{ year: 2026, month: null }}
           onPeriodChange={() => {}}
           thisYear={2026}
-          filters={EMPTY_CASHFLOW_FILTERS}
+          filters={{ ...EMPTY_CASHFLOW_FILTERS, ...filters }}
           onFiltersChange={() => {}}
+          names={new Map([["old", "去年的專案"], ["b", "乙公司"]])}
           onExport={() => {}}
         />,
-      ),
-    );
+      );
+  const view = (...args: Parameters<typeof html>) => text(html(...args));
 
   it("合計、逐筆、沒有日期另成一組；單一公司不列公司欄", () => {
     const t = view([row("a"), row("b", { direction: "out", status: "paid", amount: 300 }), row("c", { date: null, status: "unbilled", counted: false, amount: null })]);
@@ -130,5 +138,32 @@ describe("款項往來頁", () => {
     const failed = view([], {}, { error: "boom", data: null });
     expect(failed).toContain("款項讀不到：boom");
     expect(failed).not.toContain("收入合計");
+  });
+
+  it("換年度後選中的專案不在新清單：已套用條件仍寫名稱，空清單說「沒有符合條件」而不是「沒有款項」", () => {
+    const t = view([row("a")], {}, {}, { projectId: "old" });
+    expect(t).toContain("專案：去年的專案");
+    expect(t).toContain("沒有符合條件的款項");
+    expect(t).not.toContain("2026 年全年沒有款項");
+    // 名稱不明（重新整理後）也不會假裝沒選
+    expect(view([row("a")], {}, {}, { projectId: "gone" })).toContain("專案：已選的專案");
+    expect(view([row("a")], {}, {}, { companyId: "b" })).toContain("公司：乙公司");
+  });
+
+  it("載入中不能匯出，也有給讀屏的文字；載入完可以匯出", () => {
+    const button = (h: string) => /<button[^>]*>(?:(?!<\/button>).)*匯出 CSV/.exec(h)![0].split("<button").at(-1)!;
+    const busy = html([row("a")], {}, { loading: true });
+    expect(button(busy)).toContain("disabled=\"\"");
+    expect(busy).toMatch(/role="status"[^>]*>款項載入中</);
+    expect(button(html([row("a")]))).not.toContain("disabled=\"\"");
+  });
+
+  it("填了入帳金額、沒填入帳日：說明首頁與應收頁仍算未收", () => {
+    const undated = row("u", { date: null, counted: false, amount: 500 });
+    expect(view([row("a"), undated])).toContain("有 1 筆收款（500 元）填了入帳金額、沒填入帳日：這裡列在「沒有日期」，首頁與應收頁仍算未收款");
+    // 篩「未收」時那筆不在清單裡，更需要說明；看「付」時無關
+    expect(view([undated], {}, {}, { status: "open" })).toContain("仍算未收款");
+    expect(view([undated], {}, {}, { dir: "out" })).not.toContain("仍算未收款");
+    expect(view([row("a")])).not.toContain("仍算未收款");
   });
 });

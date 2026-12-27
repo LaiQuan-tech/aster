@@ -9,13 +9,13 @@
  *   • hr／finance：4 個大數字＋「需要你處理」清單。
  *       一般 HR：待簽核／本月出勤異常／未收款／在職人數；會計：本月放款支出／待簽核／未收款／本月出勤異常。
  * 「需要你處理」（todoItems）只列數量 > 0 的項目，一行一項。
- * 資料：GET /dashboard/boss-summary（全部角色）＋ GET /dashboard/group-status（僅 group 版），各一次。
+ * 資料：GET /dashboard/boss-summary（全部角色）；group 版另有 GET /dashboard/group-money（跟著期間）與 /dashboard/group-status（與期間無關）。
  * 每格各自降級：讀不到就顯示「—」不擋其他格；boss-summary 404（API 舊版）時待簽核退回只算假單。
  */
 import { ADMIN_TABS, GROUP_OVERVIEW_PATH, isModuleEnabled, resolveAdminPath, type AdminModulesConfig } from "./admin-nav";
 import type { BossSummary } from "./dashboard-api";
 import { fmtMoney, yearOptions } from "./group-overview";
-import type { GroupStatus } from "./group-status";
+import type { PendingOut, PeriodMoney } from "./group-status";
 
 /* ------------------------------------------------------------- 格式 --- */
 
@@ -128,7 +128,7 @@ export interface HeadlineTile {
  * 首頁版本（2026-10-26 業主：老闆與一般 HR 分開；2026-10-27 起 group 只給平台管理員）：
  *   • group＝在職 platform_admin（/me.canSeeGroupOverview）：已收款／已匯出／未收款／待匯出＋專案、出缺勤、發薪、最近款項；
  *   • hr＝其他 HR（含不是 platform_admin 的老闆、被授權看集團財務的 HR）：待簽核／本月出勤異常／未收款／在職人數——
- *     不顯示收入，也不打 /dashboard/group-status；
+ *     不顯示收入，也不打集團的 API；
  *   • finance＝會計（維持現狀）：本月放款支出／待簽核／未收款／本月出勤異常。
  * 老闆專屬待辦不看版本，看 summary.bossTodo（後端 scope.isBoss＝老闆或 platform_admin 才給；todoItems）。
  */
@@ -137,7 +137,7 @@ export type HomeViewer = "group" | "hr" | "finance";
 /**
  * 決定首頁版本。可不可以看集團總覽：先看 /me.canSeeGroupOverview（最早知道，收入那格不用等 boss-summary），
  * 沒有就看 boss-summary 的 scope.groupFinancials（2026-10-27 起後端同樣只給在職 platform_admin）；兩個都還沒有 → null
- * （畫骨架、先不打 /dashboard/group-status）。舊 API／boss-summary 失敗 → 退回「角色是 platform_admin」（不再含一般 HR；
+ * （畫骨架、先不打集團的 API）。舊 API／boss-summary 失敗 → 退回「角色是 platform_admin」（不再含一般 HR；
  * 真正的防線是 API 的 403）。會計（及其他非 HR 角色）一律 finance。
  * 刻意不看 /me.canSeeGroupFinancials（那是專案毛利／獎金分潤的授權，老闆與授權 HR 也是 true）。
  */
@@ -179,30 +179,32 @@ type ScopeKey = keyof BossSummary["scope"];
 export function headlineTiles(input: {
   viewer: HomeViewer;
   summary: SummaryLoad;
-  /** 只有 group 版會用到（其他版本不打 /dashboard/group-status）。 */
-  status: Load<GroupStatus>;
+  /** 選定期間的已收、已匯出；只有 group 版會用到（其他版本不打集團的 API）。 */
+  money?: Load<PeriodMoney>;
+  /** 待匯出，與期間無關；同樣只有 group 版用。 */
+  pendingOut?: Load<PendingOut>;
   /** boss-summary 404 時退回的待簽假單數。 */
   pendingLeave: Load<number>;
   linkOn: LinkOn;
   /** group 版目前選的期間（連到款項往來用）。 */
   period?: { year: number; month: number | null };
 }): HeadlineTile[] {
-  const { viewer, summary, status, pendingLeave, linkOn, period } = input;
+  const { viewer, summary, pendingLeave, linkOn, period } = input;
   const s = summary.outdated || summary.error ? null : summary.data;
   const href = (path: string, gate = path) => (linkOn(gate) ? path : null);
   const visible = (key: ScopeKey, gate: string) => (s ? s.scope[key] !== false : linkOn(gate));
   const tile = (t: HeadlineTile): HeadlineTile => t;
 
-  const g = status.error ? null : status.data;
+  const { loading: moneyLoading = false, data: money = null } = input.money ?? {};
   // 連結不經 linkOn：看得到這幾格的人（group 版）一定開得了款項往來。
   const received = (): HeadlineTile => ({
     key: "received",
     label: "已收款",
-    loading: status.loading && !g,
-    stale: status.loading && !!g,
-    value: fmtWan(g?.money?.received),
-    sub: g?.money ? "未稅" : null,
-    title: g?.money ? `${fmtMoney(g.money.received)} 元（實際入帳、未稅，不含關係企業往來）` : undefined,
+    loading: moneyLoading && !money,
+    stale: moneyLoading && !!money,
+    value: fmtWan(money?.received),
+    sub: money ? "未稅，不含關係企業" : null,
+    title: money ? `${fmtMoney(money.received)} 元（實際入帳、未稅，不含關係企業往來）` : undefined,
     href: bossLinks.cashflow({ ...period, dir: "in", status: "received" }),
     tone: "normal",
   });
@@ -210,31 +212,33 @@ export function headlineTiles(input: {
   const paidOut = (): HeadlineTile => ({
     key: "paidOut",
     label: "已匯出",
-    loading: status.loading && !g,
-    stale: status.loading && !!g,
-    value: fmtWan(g?.money?.paidOut),
-    sub: !g?.money ? null : g.money.paidOut === 0 ? "尚無支出紀錄" : "代扣前金額",
-    title: g?.money ? `${fmtMoney(g.money.paidOut)} 元（已匯款、代扣前，不含關係企業往來）` : undefined,
+    loading: moneyLoading && !money,
+    stale: moneyLoading && !!money,
+    value: fmtWan(money?.paidOut),
+    sub: !money ? null : money.paidOut !== 0 ? "代扣前，不含關係企業" : money.affiliatePaidOut !== 0 ? "只付過關係企業，未計入" : "尚無支出紀錄",
+    title: money
+      ? `${fmtMoney(money.paidOut)} 元（已匯款、代扣前，不含關係企業往來${money.affiliatePaidOut !== 0 ? ` ${fmtMoney(money.affiliatePaidOut)} 元` : ""}）`
+      : undefined,
     href: bossLinks.cashflow({ ...period, dir: "out", status: "paid" }),
     tone: "normal",
   });
 
   // 不隨年度／月份變：現在還沒匯出的放款單。
   const pendingOut = (): HeadlineTile => {
-    const p = g?.pendingOut;
+    const p = input.pendingOut?.data ?? null;
     return {
       key: "pendingOut",
       label: "待匯出",
-      loading: status.loading && !g,
+      loading: input.pendingOut?.loading ?? false,
       value: fmtWan(p ? p.approved.amount + p.pendingApproval.amount : null),
       sub: !p
         ? null
         : p.approved.count + p.pendingApproval.count === 0
           ? "目前沒有"
           : p.pendingApproval.count === 0
-            ? `${fmtCount(p.approved.count)} 筆已核准`
-            : `共 ${fmtCount(p.approved.count + p.pendingApproval.count)} 筆，${fmtCount(p.pendingApproval.count)} 筆待簽核`,
-      title: p ? `已核准 ${fmtMoney(p.approved.amount)} 元、待簽核 ${fmtMoney(p.pendingApproval.amount)} 元（代扣前）` : undefined,
+            ? `${fmtCount(p.approved.count)} 筆已核准，含關係企業`
+            : `共 ${fmtCount(p.approved.count + p.pendingApproval.count)} 筆，${fmtCount(p.pendingApproval.count)} 筆待簽核，含關係企業`,
+      title: p ? `已核准 ${fmtMoney(p.approved.amount)} 元、待簽核 ${fmtMoney(p.pendingApproval.amount)} 元（代扣前，含關係企業）` : undefined,
       href: bossLinks.cashflow({ dir: "out", status: "payable" }),
       tone: "normal",
     };
@@ -366,7 +370,7 @@ export const TODO_LIMIT = 6;
 /**
  * 「需要你處理」：只列數量 > 0、且這個角色／模組開得了目標頁的項目，先急後緩
  * （逾期未收款 → 老闆專屬待辦 → 合規 → 簽核 → 加班 → 出勤異常 → 法規檢查提醒）。
- * `group`（只有 group 版帶）：多列「逾期未收款」，假單那行補上「N 張等你簽」——全公司待簽（boss-summary）與
+ * `group`（只有 group 版帶）：多列「逾期未收款」與最後一行法規檢查提醒，假單那行補上「N 張等你簽」——全公司待簽（boss-summary）與
  * 輪到我簽（側欄紅點 ess-state.pendingApprovals）是兩個不同的數字，寫在一起才不會看起來對不上。
  * 老闆專屬待辦只看 summary.bossTodo（後端 scope.isBoss＝老闆或 platform_admin 才給）：獎金批次待核准、遲到說明待決定；
  * 後台那頁開不了時改連 ESS 簽核頁（老闆在那裡也能核准／決定），所以一定列得出來。
@@ -429,7 +433,8 @@ export function todoItems(input: {
     tone: "attention",
   });
   push(bossLinks.attendanceSheets, att?.anomalies, { key: "anomalies", text: "出勤異常", unit: "件", href: sheets, tone: "attention" });
-  if (s.lawWatchNotice && linkOn(bossLinks.lawWatch)) {
+  // HR、會計版的法規提醒是頂部橫幅（page.tsx），不進清單。
+  if (group && s.lawWatchNotice && linkOn(bossLinks.lawWatch)) {
     items.push({ key: "lawWatch", text: lawWatchText(s.lawWatchNotice), title: s.lawWatchNotice, count: "", href: bossLinks.lawWatch, tone: "quiet" });
   }
   return items;

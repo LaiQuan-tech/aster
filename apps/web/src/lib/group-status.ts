@@ -59,13 +59,30 @@ export interface AttendanceStatus {
   holidayWork: number;
 }
 
-/** 每一塊 null＝那一塊讀不到（不是 0）。 */
-export interface GroupStatus {
+export interface PeriodMoney {
+  received: number;
+  paidOut: number;
+  /** 付給關係企業的，不在 paidOut 裡。 */
+  affiliatePaidOut: number;
+  qualityIssues: number;
+}
+
+export interface PendingOut {
+  approved: { count: number; amount: number };
+  pendingApproval: { count: number; amount: number };
+}
+
+/** null＝讀不到；pendingOut 沒要求就沒有這個欄位。 */
+export interface GroupMoney {
   period: { year: number; month: number | null };
+  money: PeriodMoney | null;
+  pendingOut?: PendingOut | null;
+}
+
+/** 與年度／月份無關的幾塊；每一塊 null＝那一塊讀不到（不是 0）。 */
+export interface GroupStatus {
   today: string;
   multiCompany: boolean;
-  money: { received: number; paidOut: number; qualityIssues: number } | null;
-  pendingOut: { approved: { count: number; amount: number }; pendingApproval: { count: number; amount: number } } | null;
   projects: { active: number; attention: AttentionProject[] } | null;
   attendance: AttendanceStatus | null;
   payroll: { latest: PayrollPeriod | null; previous: PayrollPeriod | null } | null;
@@ -82,8 +99,13 @@ export interface Cashflow {
 
 const periodQuery = (year: number, month: number | null) => `?year=${year}${month === null ? "" : `&month=${month}`}`;
 
-export function getGroupStatus(year: number, month: number | null): Promise<GroupStatus> {
-  return apiFetch<GroupStatus>(`/dashboard/group-status${periodQuery(year, month)}`);
+/** `pending`：要不要一起查待匯出（與期間無關，拿到一次就不用再查）。 */
+export function getGroupMoney(year: number, month: number | null, pending: boolean): Promise<GroupMoney> {
+  return apiFetch<GroupMoney>(`/dashboard/group-money${periodQuery(year, month)}${pending ? "&pending=1" : ""}`);
+}
+
+export function getGroupStatus(): Promise<GroupStatus> {
+  return apiFetch<GroupStatus>("/dashboard/group-status");
 }
 
 export function getCashflow(year: number, month: number | null): Promise<Cashflow> {
@@ -142,12 +164,23 @@ export interface CashflowFilters {
 
 export const EMPTY_CASHFLOW_FILTERS: CashflowFilters = { dir: "", status: "", companyId: "", projectId: "", keyword: "" };
 
-/** 首頁帶過來的篩選；不認得的值當沒帶。 */
+/** 網址上的篩選（首頁帶過來、或這一頁自己寫的）；不認得的值當沒帶。關鍵字可能是人名或公司名，不進網址。 */
 export function readCashflowFilters(search: string): CashflowFilters {
   const q = new URLSearchParams(search);
   const dir = q.get("dir");
   const status = CASHFLOW_STATUS_FILTERS.find((f) => f.key === q.get("status"))?.key;
-  return { ...EMPTY_CASHFLOW_FILTERS, dir: dir === "in" || dir === "out" ? dir : "", status: status ?? "" };
+  return { ...EMPTY_CASHFLOW_FILTERS, dir: dir === "in" || dir === "out" ? dir : "", status: status ?? "", companyId: q.get("company") ?? "", projectId: q.get("project") ?? "" };
+}
+
+/** 目前的期間與篩選 → 網址 query（不含「?」）；關鍵字不寫。 */
+export function cashflowSearch(period: { year: number; month: number | null }, f: CashflowFilters): string {
+  const q = new URLSearchParams({ year: String(period.year) });
+  if (period.month !== null) q.set("month", String(period.month));
+  if (f.dir) q.set("dir", f.dir);
+  if (f.status) q.set("status", f.status);
+  if (f.companyId) q.set("company", f.companyId);
+  if (f.projectId) q.set("project", f.projectId);
+  return q.toString();
 }
 
 export function filterCashflow(rows: readonly CashflowRow[], f: CashflowFilters): CashflowRow[] {
@@ -161,6 +194,24 @@ export function filterCashflow(rows: readonly CashflowRow[], f: CashflowFilters)
       (!f.projectId || r.projects.some((p) => p.id === f.projectId)) &&
       (!kw || [r.party, r.item, r.companyName, ...r.projects.flatMap((p) => [p.name, p.code ?? ""])].some((t) => t.toLowerCase().includes(kw))),
   );
+}
+
+/** 有沒有套用任何篩選（看篩選值本身，不看下拉選項裡找不找得到）。 */
+export const hasCashflowFilter = (f: CashflowFilters): boolean => !!(f.dir || f.status || f.companyId || f.projectId || f.keyword.trim());
+
+/** 選中的那一項不在這個期間的選項裡 → 補在最前面，下拉才不會變成顯示「全部」。 */
+export function keepSelectedOption(options: Array<{ id: string; label: string }>, id: string, label: string): Array<{ id: string; label: string }> {
+  return !id || options.some((o) => o.id === id) ? options : [{ id, label: `${label}（這個期間沒有）` }, ...options];
+}
+
+/**
+ * 填了入帳金額、沒填入帳日的收款。首頁與應收頁的規則是「有入帳日才算收到」，所以仍把它算在未收款，
+ * 這一頁則列成已收、沒有日期；只依目前選的公司、專案、關鍵字算，不受狀態篩選影響。
+ */
+export function undatedReceivedOf(rows: readonly CashflowRow[], f: CashflowFilters): { count: number; amount: number } {
+  if (f.dir === "out") return { count: 0, amount: 0 };
+  const hit = filterCashflow(rows, { ...f, dir: "in", status: "received" }).filter((r) => r.date === null);
+  return { count: hit.length, amount: hit.reduce((s, r) => s + cents(r.amount), 0) / 100 };
 }
 
 const cents = (n: number | null) => Math.round((n ?? 0) * 100);

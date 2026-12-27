@@ -13,7 +13,7 @@ import { logger } from "../lib/logger.js"
 import { lawWatchNotice } from "../services/law-watch/health.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
 import { requireGroupOverview, resolvePeriod } from "./group-overview.js"
-import { buildGroupStatus } from "../services/group-status.js"
+import { buildGroupMoney, buildGroupStatus } from "../services/group-status.js"
 import { buildCashflow } from "../services/cashflow.js"
 
 export const dashboardRouter = Router()
@@ -187,11 +187,12 @@ dashboardRouter.get(
 )
 
 /**
- * GET /dashboard/group-status?year=&month= — 首頁「集團狀況」（已收／已匯出／待匯出、專案、出缺勤、最近一期發薪、最近款項）。
+ * GET /dashboard/group-money?year=&month=[&pending=1] — 首頁已收／已匯出（帶 pending=1 再加待匯出）；換年月只重打這支。
+ * GET /dashboard/group-status              — 首頁專案、出缺勤、最近一期發薪、最近款項（與期間無關）。
  * GET /dashboard/cashflow?year=&month=     — 款項往來：每筆收入與匯出。
  * 都是唯讀，權限與 /group-overview 完全相同（在職 platform_admin，其他人 403）。口徑見 services/group-status.ts、cashflow.ts 檔頭。
  */
-function groupView<T>(build: (input: { tenantId: string; year: number; month: number | null; today: string; features: unknown }) => Promise<T>) {
+function groupView<T>(build: (input: { tenantId: string; year: number; month: number | null; today: string; features: unknown; pending: boolean }) => Promise<T>) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
@@ -202,12 +203,13 @@ function groupView<T>(build: (input: { tenantId: string; year: number; month: nu
       }
       // features 讀不到 → 逾期起算日用預設（請款日），與 boss-summary 相同。
       const features = tenant.error ? null : ((tenant.data as { features?: unknown } | null)?.features ?? null)
-      res.status(200).json(await build({ tenantId, year: period.year, month: period.month, today: period.today, features }))
+      res.status(200).json(await build({ tenantId, year: period.year, month: period.month, today: period.today, features, pending: req.query.pending === "1" }))
     } catch (err) {
       next(err)
     }
   }
 }
 
+dashboardRouter.get("/dashboard/group-money", requireAuth, requireTenant, requireGroupOverview, groupView(buildGroupMoney))
 dashboardRouter.get("/dashboard/group-status", requireAuth, requireTenant, requireGroupOverview, groupView(buildGroupStatus))
 dashboardRouter.get("/dashboard/cashflow", requireAuth, requireTenant, requireGroupOverview, groupView(buildCashflow))

@@ -5,14 +5,16 @@ import { overdueBasisOf } from "./boss-summary.js"
 import { buildRecentCashflow, loadOpenDisbursements, type CashflowRow } from "./cashflow.js"
 import { buildGroupModel, companyResolver, loadGroupOverviewData, summarizeGroupOverview, UNASSIGNED_COMPANY_NAME } from "./group-overview.js"
 import { netOf } from "./payslip-html.js"
-import { ANNUAL_PROJECT_COLS, buildAnnualRows, buildReceivables, loadP3Settings, type AnnualProjectRow, type AnnualRow } from "./project-application-store.js"
+import { ANNUAL_PROJECT_COLS, buildAnnualRows, buildReceivables, loadP3Settings, loadProjectMoneyRows, type AnnualProjectRow, type AnnualRow } from "./project-application-store.js"
 import { loadTenantCompanies, type CompanyLite } from "./project-company.js"
 import { disbursementGrossCents } from "./project-gross-profit.js"
 import { overdueDays } from "./project-money.js"
 import { buildPunchOverview, type OverviewDay, type PunchOverview } from "./punch-overview.js"
 
 /**
- * 後台首頁「集團狀況」（2026-12-27 業主：首頁要方便了解各專案、人員、發薪、出缺勤與每筆款項）一次回傳。
+ * 後台首頁「集團狀況」（2026-12-27 業主：首頁要方便了解各專案、人員、發薪、出缺勤與每筆款項）。分兩支：
+ *   GET /dashboard/group-money ：money（跟著首頁選的年度／月份）＋ pendingOut（帶 pending=1 才查，首次載入用）；
+ *   GET /dashboard/group-status：projects、attendance、payroll、recent——都與期間無關，換年月不必重查。
  * 唯讀；每一塊各自讀取、失敗只讓那一塊回 null（前端顯示「讀不到」），數字全部重用既有頁面的算法：
  *   • money       ＝集團總覽（group-overview.ts）同期間的集團合計；
  *   • pendingOut  ＝放款單「已核准」「待簽核」的代扣前毛額；
@@ -39,6 +41,7 @@ export type AttentionProject = {
   companyName: string
   /** 合約金額（未稅）；還沒有合約或報價 → null。 */
   contractAmount: number | null
+  /** 已收÷合約金額，無條件捨去到整數（99.6% 還沒收完，不能顯示 100%）。 */
   receivedPct: number | null
   /** 最久的一筆逾期幾天；沒有逾期 → null。 */
   overdueDays: number | null
@@ -46,7 +49,7 @@ export type AttentionProject = {
 
 /** 純函式：逾期未收的在前（最久的先），其餘依未收比例由高到低；已收足、金額不明且沒逾期的不列。 */
 export function pickAttention(
-  rows: ReadonlyArray<Pick<AnnualRow, "projectId" | "code" | "name" | "amountUntaxed" | "receiptProgressPct" | "unreceivedPct">>,
+  rows: ReadonlyArray<Pick<AnnualRow, "projectId" | "code" | "name" | "amountUntaxed" | "receivedTotal" | "unreceivedPct">>,
   overdueByProject: ReadonlyMap<string, number>,
   companyNameOf: (projectId: string) => string,
   limit = ATTENTION_LIMIT,
@@ -66,7 +69,7 @@ export function pickAttention(
       name: r.name,
       companyName: companyNameOf(r.projectId),
       contractAmount: r.amountUntaxed,
-      receivedPct: r.receiptProgressPct,
+      receivedPct: r.amountUntaxed ? Math.floor((r.receivedTotal * 100) / r.amountUntaxed) : null,
       overdueDays: overdueByProject.get(r.projectId) ?? null,
     }))
 }
@@ -159,9 +162,10 @@ async function loadProjects(tenantId: string, today: string, features: unknown, 
   ])
   const ids = new Set(projects.map((p) => p.id))
   if (ids.size === 0) return { active: 0, attention: [] }
+  const money = await loadProjectMoneyRows(tenantId, projects)
   const [rows, receivables] = await Promise.all([
-    buildAnnualRows(tenantId, projects, settings),
-    buildReceivables(tenantId, { projectIds: ids, status: "open", today, settings }),
+    buildAnnualRows(tenantId, projects, settings, undefined, money),
+    buildReceivables(tenantId, { projectIds: ids, status: "open", today, settings, loaded: { projects, rows: money } }),
   ])
   const basis = overdueBasisOf(features)
   const overdue = new Map<string, number>()
@@ -190,6 +194,8 @@ async function loadMoney(tenantId: string, year: number, month: number | null, t
   return {
     received: group.revenue,
     paidOut: group.expense,
+    /** 同期間付給關係企業的金額，不在 paidOut 裡。 */
+    affiliatePaidOut: group.eliminated.expense,
     qualityIssues: dataQuality.undatedReceived.count + dataQuality.receivedOverEffective.count,
   }
 }
@@ -207,46 +213,42 @@ async function settle<T>(part: string, run: () => Promise<T>): Promise<T | null>
   }
 }
 
-export type GroupStatus = {
+export type GroupMoney = {
   period: { year: number; month: number | null }
+  money: Awaited<ReturnType<typeof loadMoney>> | null
+  /** 沒有要求（換年月時）就不帶這個欄位；null＝讀不到。 */
+  pendingOut?: Awaited<ReturnType<typeof loadPendingOut>> | null
+}
+
+export async function buildGroupMoney(input: { tenantId: string; year: number; month: number | null; today: string; pending: boolean }): Promise<GroupMoney> {
+  const { tenantId, year, month, today } = input
+  const [money, pendingOut] = await Promise.all([
+    settle("money", () => loadMoney(tenantId, year, month, today)),
+    input.pending ? settle("pendingOut", () => loadPendingOut(tenantId)) : undefined,
+  ])
+  return { period: { year, month }, money, ...(pendingOut === undefined ? {} : { pendingOut }) }
+}
+
+export type GroupStatus = {
   today: string
   /** 啟用中的公司不只一家（首頁要不要顯示公司名）。 */
   multiCompany: boolean
-  money: Awaited<ReturnType<typeof loadMoney>> | null
-  pendingOut: Awaited<ReturnType<typeof loadPendingOut>> | null
   projects: Awaited<ReturnType<typeof loadProjects>> | null
   attendance: AttendanceStatus | null
   payroll: Awaited<ReturnType<typeof loadPayroll>> | null
   recent: CashflowRow[] | null
 }
 
-export async function buildGroupStatus(input: {
-  tenantId: string
-  year: number
-  month: number | null
-  today: string
-  features: unknown
-}): Promise<GroupStatus> {
-  const { tenantId, year, month, today, features } = input
+export async function buildGroupStatus(input: { tenantId: string; today: string; features: unknown }): Promise<GroupStatus> {
+  const { tenantId, today, features } = input
+  // 公司名冊只讀一次，三個地方共用。
   const companies = loadTenantCompanies(tenantId)
-  const [roster, money, pendingOut, projects, attendance, payroll, recent] = await Promise.all([
+  const [roster, projects, attendance, payroll, recent] = await Promise.all([
     settle("companies", () => companies),
-    settle("money", () => loadMoney(tenantId, year, month, today)),
-    settle("pendingOut", () => loadPendingOut(tenantId)),
     settle("projects", () => loadProjects(tenantId, today, features, companies)),
     settle("attendance", () => loadAttendance(tenantId, today)),
     settle("payroll", () => loadPayroll(tenantId)),
-    settle("recent", () => buildRecentCashflow(tenantId, today, RECENT_LIMIT)),
+    settle("recent", () => buildRecentCashflow(tenantId, today, RECENT_LIMIT, companies)),
   ])
-  return {
-    period: { year, month },
-    today,
-    multiCompany: (roster ?? []).filter((c) => c.isActive).length > 1,
-    money,
-    pendingOut,
-    projects,
-    attendance,
-    payroll,
-    recent,
-  }
+  return { today, multiCompany: (roster ?? []).filter((c) => c.isActive).length > 1, projects, attendance, payroll, recent }
 }

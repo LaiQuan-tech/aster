@@ -21,7 +21,7 @@ import {
 } from "../boss-dashboard";
 import { isAdminPathAllowed, roleNavOf } from "../admin-nav";
 import type { BossSummary } from "../dashboard-api";
-import type { GroupStatus } from "../group-status";
+import type { PendingOut, PeriodMoney } from "../group-status";
 
 // ⚠️ 數字、名稱都是明顯的假值（repo 是公開的）。
 
@@ -80,20 +80,8 @@ function accSummary(extra: Partial<BossSummary> = {}): BossSummary {
   });
 }
 
-function status(extra: Partial<GroupStatus> = {}): GroupStatus {
-  return {
-    period: { year: 2026, month: null },
-    today: "2026-10-25",
-    multiCompany: false,
-    money: { received: 12_345_678, paidOut: 4_000_000, qualityIssues: 0 },
-    pendingOut: { approved: { count: 2, amount: 300_000 }, pendingApproval: { count: 1, amount: 50_000 } },
-    projects: { active: 3, attention: [] },
-    attendance: null,
-    payroll: null,
-    recent: [],
-    ...extra,
-  };
-}
+const MONEY: PeriodMoney = { received: 12_345_678, paidOut: 4_000_000, affiliatePaidOut: 0, qualityIssues: 0 };
+const PENDING: PendingOut = { approved: { count: 2, amount: 300_000 }, pendingApproval: { count: 1, amount: 50_000 } };
 
 const s = (data: BossSummary): SummaryLoad => done(data);
 
@@ -123,18 +111,18 @@ describe("格式", () => {
 });
 
 describe("頂部大數字 headlineTiles", () => {
-  const groupTiles = (summary: SummaryLoad, st: Load<GroupStatus>) =>
-    headlineTiles({ viewer: "group", summary, status: st, pendingLeave: NONE, linkOn: HR_LINK, period: { year: 2026, month: 10 } });
+  const groupTiles = (summary: SummaryLoad, money: Load<PeriodMoney> = done(MONEY), pendingOut: Load<PendingOut> = done(PENDING)) =>
+    headlineTiles({ viewer: "group", summary, money, pendingOut, pendingLeave: NONE, linkOn: HR_LINK, period: { year: 2026, month: 10 } });
 
   it("平台管理員：已收款／已匯出／未收款／待匯出，各自帶期間連到明細", () => {
-    const tiles = groupTiles(s(hrSummary()), done(status()));
+    const tiles = groupTiles(s(hrSummary()));
     expect(tiles.map((t) => t.key)).toEqual(["received", "paidOut", "receivables", "pendingOut"]);
     const [received, paidOut, recv, pendingOut] = tiles;
-    expect(received).toMatchObject({ value: "1,234.6 萬", sub: "未稅", href: "/admin/cashflow?year=2026&month=10&dir=in&status=received" });
+    expect(received).toMatchObject({ value: "1,234.6 萬", sub: "未稅，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=in&status=received" });
     expect(received.title).toContain("12,345,678 元");
-    expect(paidOut).toMatchObject({ value: "400 萬", sub: "代扣前金額", href: "/admin/cashflow?year=2026&month=10&dir=out&status=paid" });
+    expect(paidOut).toMatchObject({ value: "400 萬", sub: "代扣前，不含關係企業", href: "/admin/cashflow?year=2026&month=10&dir=out&status=paid" });
     expect(recv).toMatchObject({ value: "250 萬", sub: "目前逾期 4 筆", subTone: "danger", tone: "normal", href: bossLinks.receivables });
-    expect(pendingOut).toMatchObject({ value: "35 萬", sub: "共 3 筆，1 筆待簽核", href: "/admin/cashflow?dir=out&status=payable" });
+    expect(pendingOut).toMatchObject({ value: "35 萬", sub: "共 3 筆，1 筆待簽核，含關係企業", href: "/admin/cashflow?dir=out&status=payable" });
     // 只有逾期會標色
     expect(tiles.every((t) => t.tone === "normal")).toBe(true);
   });
@@ -143,10 +131,11 @@ describe("頂部大數字 headlineTiles", () => {
     const none = { count: 0, amount: 0 };
     const tiles = groupTiles(
       s(hrSummary({ receivables: { unreceivedTotal: 0, overdueCount: 0 } })),
-      done(status({ money: { received: 10, paidOut: 0, qualityIssues: 0 }, pendingOut: { approved: none, pendingApproval: none } })),
+      done({ ...MONEY, received: 10, paidOut: 0 }),
+      done({ approved: none, pendingApproval: none }),
     );
     expect(tiles.map((t) => [t.value, t.sub])).toEqual([
-      ["10", "未稅"],
+      ["10", "未稅，不含關係企業"],
       ["0", "尚無支出紀錄"],
       ["0", "目前沒有逾期"],
       ["0", "目前沒有"],
@@ -156,21 +145,30 @@ describe("頂部大數字 headlineTiles", () => {
   });
 
   it("平台管理員：某塊讀不到只有那格「—」，不會變成 0", () => {
-    const values = (summary: SummaryLoad, st: Load<GroupStatus>) => groupTiles(summary, st).map((t) => t.value);
-    expect(values(s(hrSummary()), done(status({ money: null })))).toEqual(["—", "—", "250 萬", "35 萬"]);
-    expect(values(s(hrSummary()), done(status({ pendingOut: null })))).toEqual(["1,234.6 萬", "400 萬", "250 萬", "—"]);
-    expect(values(failed(), done(status()))).toEqual(["1,234.6 萬", "400 萬", "—", "35 萬"]);
-    expect(values(s(hrSummary()), failed())).toEqual(["—", "—", "250 萬", "—"]);
+    const none = { loading: false, error: null, data: null };
+    const values = (...args: Parameters<typeof groupTiles>) => groupTiles(...args).map((t) => t.value);
+    expect(values(s(hrSummary()), none)).toEqual(["—", "—", "250 萬", "35 萬"]);
+    expect(values(s(hrSummary()), done(MONEY), none)).toEqual(["1,234.6 萬", "400 萬", "250 萬", "—"]);
+    expect(values(failed())).toEqual(["1,234.6 萬", "400 萬", "—", "35 萬"]);
+    expect(values(s(hrSummary()), failed(), failed())).toEqual(["—", "—", "250 萬", "—"]);
+  });
+
+  it("平台管理員：只付過關係企業時不說「尚無支出紀錄」", () => {
+    const paid = groupTiles(s(hrSummary()), done({ ...MONEY, paidOut: 0, affiliatePaidOut: 20_000 }))[1];
+    expect(paid).toMatchObject({ value: "0", sub: "只付過關係企業，未計入" });
+    expect(paid.title).toContain("20,000 元");
   });
 
   it("平台管理員：換期間時留著上一份數字並標成淡化，不退回骨架", () => {
-    const tiles = groupTiles(s(hrSummary()), { loading: true, error: null, data: status() });
+    const tiles = groupTiles(s(hrSummary()), { loading: true, error: null, data: MONEY });
+    // 待匯出與期間無關，不跟著淡化
+    expect(tiles[3].stale).toBeUndefined();
     expect(tiles[0]).toMatchObject({ loading: false, stale: true, value: "1,234.6 萬" });
-    expect(groupTiles(loading(), loading()).every((t) => t.loading)).toBe(true);
+    expect(groupTiles(loading(), loading(), loading()).every((t) => t.loading)).toBe(true);
   });
 
   it("會計：本月放款支出／待簽核（只有放款）／未收款／本月出勤異常；不見集團與人事", () => {
-    const tiles = headlineTiles({ viewer: "finance", summary: s(accSummary()), status: loading(), pendingLeave: NONE, linkOn: ACC_LINK });
+    const tiles = headlineTiles({ viewer: "finance", summary: s(accSummary()), pendingLeave: NONE, linkOn: ACC_LINK });
     expect(tiles.map((t) => t.key)).toEqual(["monthDisbursements", "approvals", "receivables", "attendance"]);
     const [disb, appr, , att] = tiles;
     expect(disb).toMatchObject({ label: "本月放款支出", value: "88 萬", sub: "6 筆已匯款", href: bossLinks.disbursements });
@@ -183,46 +181,46 @@ describe("頂部大數字 headlineTiles", () => {
     const sum = accSummary({
       attendance: { sheetCount: 0, anomalies: 0, anomalySheets: 0, compliance: { total: 0, sevenDayRule: 0, regularLeaveWork: 0, dailyOver12h: 0, monthlyOtOver46h: 0 } },
     });
-    const tiles = headlineTiles({ viewer: "finance", summary: s(sum), status: loading(), pendingLeave: NONE, linkOn: ACC_LINK });
+    const tiles = headlineTiles({ viewer: "finance", summary: s(sum), pendingLeave: NONE, linkOn: ACC_LINK });
     expect(tiles.find((t) => t.key === "attendance")?.sub).toBe("本月月表尚未產生");
     const noRecv = accSummary({ scope: { ...accSummary().scope, receivables: false }, receivables: null });
-    expect(headlineTiles({ viewer: "finance", summary: s(noRecv), status: loading(), pendingLeave: NONE, linkOn: ACC_LINK }).map((t) => t.key)).not.toContain(
+    expect(headlineTiles({ viewer: "finance", summary: s(noRecv), pendingLeave: NONE, linkOn: ACC_LINK }).map((t) => t.key)).not.toContain(
       "receivables",
     );
   });
 
   it("一般 HR 載入中：格子先畫（骨架）；boss-summary 失敗：每格「—」", () => {
-    const l = headlineTiles({ viewer: "hr", summary: loading(), status: loading(), pendingLeave: loading(), linkOn: HR_LINK });
+    const l = headlineTiles({ viewer: "hr", summary: loading(), pendingLeave: loading(), linkOn: HR_LINK });
     expect(l.map((t) => t.key)).toEqual(["approvals", "attendance", "receivables", "people"]);
     expect(l.every((t) => t.loading)).toBe(true);
-    const e = headlineTiles({ viewer: "hr", summary: failed(), status: loading(), pendingLeave: NONE, linkOn: HR_LINK });
+    const e = headlineTiles({ viewer: "hr", summary: failed(), pendingLeave: NONE, linkOn: HR_LINK });
     expect(e.map((t) => t.value)).toEqual(["—", "—", "—", "—"]);
-    const sub = headlineTiles({ viewer: "hr", summary: s(hrSummary({ receivables: null })), status: loading(), pendingLeave: NONE, linkOn: HR_LINK });
+    const sub = headlineTiles({ viewer: "hr", summary: s(hrSummary({ receivables: null })), pendingLeave: NONE, linkOn: HR_LINK });
     expect(sub.find((t) => t.key === "receivables")).toMatchObject({ value: "—", sub: null });
     expect(sub.find((t) => t.key === "approvals")?.value).toBe("47");
   });
 
   it("待簽核：任一有權限的子項查詢失敗 → 整格「—」，副標只列查得到的部分", () => {
     const partial = hrSummary({ approvals: { leave: null, disbursements: 3, disbursementAmount: 1, total: 3 } });
-    const tile = headlineTiles({ viewer: "hr", summary: s(partial), status: loading(), pendingLeave: NONE, linkOn: HR_LINK }).find(
+    const tile = headlineTiles({ viewer: "hr", summary: s(partial), pendingLeave: NONE, linkOn: HR_LINK }).find(
       (t) => t.key === "approvals",
     );
     expect(tile).toMatchObject({ value: "—", sub: "放款 3", tone: "normal" });
     // 會計沒有假單權限 → 假單 null 不算失敗
-    const acc = headlineTiles({ viewer: "finance", summary: s(accSummary()), status: loading(), pendingLeave: NONE, linkOn: ACC_LINK }).find(
+    const acc = headlineTiles({ viewer: "finance", summary: s(accSummary()), pendingLeave: NONE, linkOn: ACC_LINK }).find(
       (t) => t.key === "approvals",
     );
     expect(acc?.value).toBe("3");
     // 兩個都失敗 → 「—」、沒有副標
     const both = hrSummary({ approvals: { leave: null, disbursements: null, disbursementAmount: null, total: null } });
     expect(
-      headlineTiles({ viewer: "hr", summary: s(both), status: loading(), pendingLeave: NONE, linkOn: HR_LINK }).find((t) => t.key === "approvals"),
+      headlineTiles({ viewer: "hr", summary: s(both), pendingLeave: NONE, linkOn: HR_LINK }).find((t) => t.key === "approvals"),
     ).toMatchObject({ value: "—", sub: null });
   });
 
   it("舊 API（boss-summary 404）：待簽核退回只算假單；未收款／在職「—」", () => {
     const outdated: SummaryLoad = { loading: false, error: null, data: null, outdated: true };
-    const tiles = headlineTiles({ viewer: "hr", summary: outdated, status: loading(), pendingLeave: done(12), linkOn: HR_LINK });
+    const tiles = headlineTiles({ viewer: "hr", summary: outdated, pendingLeave: done(12), linkOn: HR_LINK });
     expect(tiles.find((t) => t.key === "approvals")).toMatchObject({ value: "12", sub: "假單 12", href: bossLinks.leaveApprovals });
     expect(tiles.find((t) => t.key === "receivables")?.value).toBe("—");
     expect(tiles.find((t) => t.key === "people")?.value).toBe("—");
@@ -231,7 +229,7 @@ describe("頂部大數字 headlineTiles", () => {
   it("上一版 API（scope 沒有 receivables 欄、也沒有 receivables 值）→ 未收款格照畫、顯示「—」", () => {
     const { receivables: _r, monthDisbursements: _m, ...scope } = hrSummary().scope;
     const old = hrSummary({ scope, receivables: undefined });
-    const tile = headlineTiles({ viewer: "hr", summary: s(old), status: loading(), pendingLeave: NONE, linkOn: HR_LINK }).find(
+    const tile = headlineTiles({ viewer: "hr", summary: s(old), pendingLeave: NONE, linkOn: HR_LINK }).find(
       (t) => t.key === "receivables",
     );
     expect(tile?.value).toBe("—");
@@ -332,6 +330,8 @@ describe("平台管理員的待辦清單", () => {
       tone: "quiet",
     });
     expect(items(hrSummary({ lawWatchNotice: null })).some((i) => i.key === "lawWatch")).toBe(false);
+    // HR、會計版是頂部橫幅，不進清單
+    expect(todoItems({ summary: s(hrSummary({ lawWatchNotice: notice })), pendingLeave: NONE, linkOn: HR_LINK }).some((i) => i.key === "lawWatch")).toBe(false);
     expect(lawWatchText("法規檢查已關閉，目前無法確認法規有沒有變動")).toBe("法規檢查已關閉");
     expect(lawWatchText("法規檢查已停擺 9 天")).toBe("法規檢查已停擺 9 天");
   });
@@ -416,7 +416,7 @@ describe("依身分分版（2026-10-26：老闆／一般 HR／會計／平台管
   });
 
   it("一般 HR：待簽核／本月出勤異常／未收款／在職人數（+新進/−離職）；沒有收入、毛利率；清單沒有老闆專屬項", () => {
-    const tiles = headlineTiles({ viewer: "hr", summary: s(plainHrSum), status: loading(), pendingLeave: NONE, linkOn: HR_LINK });
+    const tiles = headlineTiles({ viewer: "hr", summary: s(plainHrSum), pendingLeave: NONE, linkOn: HR_LINK });
     expect(tiles.map((t) => t.key)).toEqual(["approvals", "attendance", "receivables", "people"]);
     const [appr, att, recv, people] = tiles;
     expect(appr).toMatchObject({ value: "47", sub: "假單 44・放款 3", href: bossLinks.leaveApprovals });
@@ -424,7 +424,7 @@ describe("依身分分版（2026-10-26：老闆／一般 HR／會計／平台管
     expect(recv).toMatchObject({ value: "250 萬" });
     expect(people).toMatchObject({ value: "38", sub: "本月 +2 / −1" });
     expect(tiles.some((t) => t.label.includes("收入") || (t.sub ?? "").includes("毛利"))).toBe(false);
-    // status 不論狀態都不影響（一般 HR 不打 /dashboard/group-status）
+    // 一般 HR 不打集團的 API
     expect(tiles.every((t) => !t.loading)).toBe(true);
     const items = todoItems({ summary: s(plainHrSum), pendingLeave: NONE, linkOn: HR_LINK });
     expect(items.some((i) => i.key === "bonusRuns" || i.key === "lateReports")).toBe(false);
@@ -432,7 +432,7 @@ describe("依身分分版（2026-10-26：老闆／一般 HR／會計／平台管
   });
 
   it("會計：維持現狀（本月放款支出／待簽核／未收款／本月出勤異常），清單沒有老闆專屬項", () => {
-    const tiles = headlineTiles({ viewer: "finance", summary: s(accountantSum), status: loading(), pendingLeave: NONE, linkOn: ACC_LINK });
+    const tiles = headlineTiles({ viewer: "finance", summary: s(accountantSum), pendingLeave: NONE, linkOn: ACC_LINK });
     expect(tiles.map((t) => t.key)).toEqual(["monthDisbursements", "approvals", "receivables", "attendance"]);
     expect(todoItems({ summary: s(accountantSum), pendingLeave: NONE, linkOn: ACC_LINK }).map((i) => i.key)).toEqual([
       "compliance",

@@ -365,9 +365,9 @@ export async function buildCashflow(input: {
 }
 
 /** 首頁「最近款項」：不分年度，最近 `limit` 筆實際收到／匯出的錢（日期不晚於今天）。 */
-export async function buildRecentCashflow(tenantId: string, today: string, limit: number): Promise<CashflowRow[]> {
+export async function buildRecentCashflow(tenantId: string, today: string, limit: number, roster: Promise<CompanyLite[]> = loadTenantCompanies(tenantId)): Promise<CashflowRow[]> {
   const [companies, billingRes, disbursementRes] = await Promise.all([
-    loadTenantCompanies(tenantId),
+    roster,
     supabaseAdmin.from("project_billings").select(BILLING_COLS).eq("tenant_id", tenantId).is("deleted_at", null)
       .not("received_on", "is", null).lte("received_on", today)
       .order("received_on", { ascending: false }).order("id", { ascending: true }).limit(limit),

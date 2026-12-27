@@ -7,10 +7,13 @@ const punch = vi.hoisted(() => ({ run: vi.fn() }))
 vi.mock("../services/punch-overview.js", async (original) => ({ ...(await original<object>()), buildPunchOverview: punch.run }))
 
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
+import { projectsAnnualRouter } from "../routes/projects-annual.js"
 import { dashboardRouter } from "../routes/dashboard.js"
 import { groupOverviewRouter } from "../routes/group-overview.js"
 import { cashflowRows, cashflowTotals, type CashflowRow } from "../services/cashflow.js"
 import { attendanceStatus, payrollPeriodOf, pickAttention } from "../services/group-status.js"
+import { buildPayables } from "../services/disbursements.js"
+import { batch } from "../services/project-application-store.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /** 首頁集團狀況與款項往來（services/group-status.ts、cashflow.ts）。全部是假資料，金額皆未稅。 */
@@ -18,6 +21,7 @@ import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supab
 const app = express()
 app.use(groupOverviewRouter)
 app.use(dashboardRouter)
+app.use(projectsAnnualRouter)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
 })
@@ -47,14 +51,18 @@ const slip = (id: string, period: string, over: Row = {}): Row => ({
 
 function seed() {
   const emp = (id: string, user: string, role: string, status = "active"): Row => ({ id, tenant_id: TENANT_ID, user_id: user, role, status, dept_id: null, features: {} })
-  fake.db.tenants = [{ id: TENANT_ID, timezone: "Asia/Taipei", features: {} }]
+  fake.db.tenants = [{ id: TENANT_ID, timezone: "Asia/Taipei", features: { approval: { fallbackApproverEmpId: "e7" } } }]
   fake.db.employees = [
     emp("e1", "platform-user", "platform_admin"),
     emp("e2", "inactive-platform-user", "platform_admin", "inactive"),
     { ...emp("e3", "hr-user", "hr_admin"), features: { seeGroupFinancials: true } },
     emp("e4", "accountant-user", "accountant"),
     emp("e5", "staff-user", "employee"),
+    emp("e6", "manager-user", "manager"),
+    emp("e7", "boss-user", "hr_admin"),
+    ...["terminated", "suspended", "on_leave", "Active", ""].map((status, i) => emp(`x${i}`, `status-${i}`, "platform_admin", status)),
   ]
+  fake.db.departments = [{ id: "dep", tenant_id: TENANT_ID, name: "測試部", manager_emp_id: "e6" }]
   fake.db.companies = [
     { id: CO_A, tenant_id: TENANT_ID, name: "測試公司A", is_default: true, is_active: true },
     { id: CO_B, tenant_id: TENANT_ID, name: "測試公司B", is_default: false, is_active: true },
@@ -134,9 +142,9 @@ afterEach(() => {
 })
 
 describe("權限與 /group-overview 相同", () => {
-  it.each(["/dashboard/group-status", "/dashboard/cashflow", "/group-overview"])("%s 只給在職平台管理員", async (path) => {
+  it.each(["/dashboard/group-status", "/dashboard/group-money", "/dashboard/cashflow", "/group-overview"])("%s 只給在職平台管理員（主管、不是平台管理員的老闆、任何非在職狀態都擋）", async (path) => {
     expect((await get(path)).status).toBe(200)
-    for (const token of ["inactive-platform-user", "hr-user", "accountant-user", "staff-user"]) {
+    for (const token of ["inactive-platform-user", "status-0", "status-1", "status-2", "status-3", "status-4", "hr-user", "accountant-user", "staff-user", "manager-user", "boss-user", "nobody"]) {
       const res = await get(path, token)
       expect([token, res.status, res.body.error]).toEqual([token, 403, "group_overview_forbidden"])
     }
@@ -144,13 +152,13 @@ describe("權限與 /group-overview 相同", () => {
   })
   it("年度月份格式不對 → 400", async () => {
     expect((await get("/dashboard/cashflow?year=26")).status).toBe(400)
-    expect((await get("/dashboard/group-status?month=13")).status).toBe(400)
+    expect((await get("/dashboard/group-money?month=13")).status).toBe(400)
   })
 })
 
 describe("GET /dashboard/cashflow", () => {
   it.each(["year=2026", "year=2026&month=3", "year=2026&month=4", "year=2026&month=6", "year=2025"])("合計與 /group-overview 的集團合計完全相等（%s）", async (q) => {
-    const [flow, overview, status] = await Promise.all([get(`/dashboard/cashflow?${q}`), get(`/group-overview?${q}`), get(`/dashboard/group-status?${q}`)])
+    const [flow, overview, status] = await Promise.all([get(`/dashboard/cashflow?${q}`), get(`/group-overview?${q}`), get(`/dashboard/group-money?${q}`)])
     const { revenue, expense } = overview.body.group
     expect([flow.body.totals.income, flow.body.totals.expense]).toEqual([revenue, expense])
     expect([status.body.money.received, status.body.money.paidOut]).toEqual([revenue, expense])
@@ -191,8 +199,11 @@ describe("GET /dashboard/cashflow", () => {
 describe("GET /dashboard/group-status", () => {
   it("一次給齊各塊", async () => {
     const { body } = await get("/dashboard/group-status?year=2026")
-    expect(body).toMatchObject({ today: "2026-06-22", multiCompany: true, period: { year: 2026, month: null } })
-    expect(body.pendingOut).toEqual({ approved: { count: 1, amount: 60000 }, pendingApproval: { count: 1, amount: 30000 } })
+    expect(body).toMatchObject({ today: "2026-06-22", multiCompany: true })
+    expect(body).not.toHaveProperty("money")
+    const money = (await get("/dashboard/group-money?year=2026&pending=1")).body
+    expect(money.period).toEqual({ year: 2026, month: null })
+    expect(money.pendingOut).toEqual({ approved: { count: 1, amount: 60000 }, pendingApproval: { count: 1, amount: 30000 } })
     // 進行中只算未封存、未結案、本租戶；逾期最久的在前，其餘依未收比例。
     expect(body.projects.active).toBe(3)
     expect(body.projects.attention.map((p: { id: string; overdueDays: number | null }) => [p.id, p.overdueDays])).toEqual([[PJ2, 233], [PJ1, 52]])
@@ -221,7 +232,7 @@ describe("GET /dashboard/group-status", () => {
     const { status, body } = await get("/dashboard/group-status")
     expect(status).toBe(200)
     expect(body.attendance).toBeNull()
-    expect(body.money).not.toBeNull()
+    expect(body.projects.active).toBe(3)
     expect(body.payroll.latest.people).toBe(2)
   })
 
@@ -231,11 +242,104 @@ describe("GET /dashboard/group-status", () => {
     expect(body.payroll).toEqual({ latest: null, previous: null })
     expect(body.projects).toEqual({ active: 0, attention: [] })
     expect(body.recent).toEqual([])
-    expect(body.money).toEqual({ received: 0, paidOut: 0, qualityIssues: 0 })
+    expect((await get("/dashboard/group-money")).body.money).toEqual({ received: 0, paidOut: 0, affiliatePaidOut: 0, qualityIssues: 0 })
+  })
+})
+
+describe("GET /dashboard/group-money", () => {
+  it("待匯出要帶 pending=1 才查；讀不到是 null，不影響已收、已匯出", async () => {
+    expect((await get("/dashboard/group-money?year=2026")).body).not.toHaveProperty("pendingOut")
+    fake.injectError({ table: "disbursements", action: "select", error: { message: "boom" }, skip: 1 })
+    const { status, body } = await get("/dashboard/group-money?year=2026&pending=1")
+    expect(status).toBe(200)
+    expect(body.pendingOut).toBeNull()
+    expect(body.money.received).toBeGreaterThan(0)
+  })
+  it("只付過關係企業：已匯出是 0，但另外告訴前端付了多少", async () => {
+    fake.db.disbursements = [disb("D2", { vendor_id: "v2", amount: 20000 })]
+    fake.db.project_subcontract_payments = []
+    expect((await get("/dashboard/group-money?year=2026")).body.money).toMatchObject({ paidOut: 0, affiliatePaidOut: 20000 })
+  })
+  it("同一次請求不重複讀公司名冊與專案的合約、期款", async () => {
+    const count = async (path: string) => {
+      const from = vi.spyOn(fake, "from")
+      await get(path)
+      const n = (t: string) => from.mock.calls.filter(([x]) => x === t).length
+      const out = { companies: n("companies"), contracts: n("contracts"), total: from.mock.calls.length }
+      from.mockRestore()
+      return out
+    }
+    expect(await count("/dashboard/group-status")).toMatchObject({ companies: 1, contracts: 1 })
+    // 換年月只重打這支：不碰合約、出缺勤、薪資
+    const money = await count("/dashboard/group-money?year=2026&month=3")
+    expect(money).toMatchObject({ companies: 1, contracts: 0 })
+    expect(money.total).toBeLessThan(20)
+  })
+})
+
+describe("超過 PostgREST 1000 列上限也要完整", () => {
+  const pid = (i: number) => `big-${String(i).padStart(4, "0")}`
+  const big = (projects: number, per: number) => {
+    fake.limits.maxRows = 1000
+    fake.db.projects = Array.from({ length: projects }, (_, i) => project(pid(i), { code: pid(i), name: pid(i) }))
+    fake.db.contracts = fake.db.projects.map((p) => ({ id: `k-${p.id}`, tenant_id: TENANT_ID, project_id: p.id, doc_type: "contract", our_role: "contractor", amount: "1000", is_primary: true, signed_on: "2026-01-01", created_at: "2026-01-01T00:00:00Z", deleted_at: null }))
+    fake.db.project_billings = fake.db.projects.flatMap((p, i) =>
+      Array.from({ length: per }, (_, n) =>
+        // 最後一案請款最早：逾期最久，且它的期別在 1000 列之後
+        bill(`${String(p.id)}-${n}`, { project_id: p.id, installment_no: n + 1, billed_on: i === projects - 1 ? "2026-01-02" : "2026-05-01", billed_amount: "100" }),
+      ),
+    )
+    fake.db.disbursements = []
+    fake.db.project_subcontract_payments = []
+  }
+
+  it("150 案 × 8 期未收：款項往來、應收頁、首頁未收款、專案卡一致", async () => {
+    big(150, 8)
+    const [flow, recv, boss, status] = await Promise.all([
+      get("/dashboard/cashflow?year=2026"), get("/projects/receivables?status=open"), get("/dashboard/boss-summary"), get("/dashboard/group-status"),
+    ])
+    expect(flow.body.rows).toHaveLength(1200)
+    expect(recv.body.items ?? recv.body.receivables ?? recv.body.rows).toHaveLength(1200)
+    expect(boss.body.receivables).toEqual({ unreceivedTotal: 120_000, overdueCount: 1200 })
+    expect(status.body.projects.active).toBe(150)
+    expect(status.body.projects.attention[0]).toMatchObject({ id: pid(149), overdueDays: 171, contractAmount: 1000 })
+  })
+
+  it("1100 案各 1 期：專案本身超過 1000 筆也不漏", async () => {
+    big(1100, 1)
+    const [recv, boss] = await Promise.all([get("/projects/receivables?status=open"), get("/dashboard/boss-summary")])
+    expect(recv.body.items ?? recv.body.receivables ?? recv.body.rows).toHaveLength(1100)
+    expect(boss.body.receivables.unreceivedTotal).toBe(110_000)
+  })
+
+  it("batch()：同一批 id 底下 2500 列也讀完，依 id 排序、不重複；應付清單跟著完整", async () => {
+    fake.limits.maxRows = 1000
+    fake.db.project_subcontracts = Array.from({ length: 125 }, (_, i) => ({ id: `s-${i}`, tenant_id: TENANT_ID, project_id: PJ1, vendor_id: "v1", vendor_name: null, kind: "subcontract", amount: "2000", deleted_at: null }))
+    const ids = Array.from({ length: 2500 }, (_, n) => `pay-${String(n).padStart(5, "0")}`)
+    // 存放順序打亂（倒序），確認分頁靠 id 排序而不是存放順序
+    fake.db.project_subcontract_payments = ids
+      .map((id, n): Row => ({ id, tenant_id: TENANT_ID, subcontract_id: `s-${n % 125}`, installment_no: Math.floor(n / 125) + 1, percentage: null, amount: "100", override_amount: "100", paid_on: null, billed_on: null }))
+      .reverse()
+    const rows = await batch<{ id: string }>("project_subcontract_payments", "id, subcontract_id", TENANT_ID, fake.db.project_subcontracts.map((x) => String(x.id)), "subcontract_id", false)
+    expect(rows.map((x) => x.id)).toEqual(ids)
+    const payables = await buildPayables(TENANT_ID, {})
+    expect(payables.summary).toMatchObject({ count: 2500, grossTotal: 250_000 })
+  })
+
+  it("1000 列以內照原本的順序讀：簽訂日與建立時間都相同的兩張報價單，仍取先讀到的那張", async () => {
+    const quote = (id: string, amount: string): Row => ({ id, tenant_id: TENANT_ID, project_id: PJ1, doc_type: "quotation", our_role: "contractor", amount, is_primary: false, signed_on: null, created_at: "2026-01-01T00:00:00Z", deleted_at: null })
+    fake.db.contracts = [quote("z", "500000"), quote("a", "900000")]
+    const { body } = await get("/dashboard/group-status")
+    expect(body.projects.attention.find((p: { id: string }) => p.id === PJ1).contractAmount).toBe(500000)
   })
 })
 
 describe("純函式", () => {
+  it("已收比例無條件捨去：99.6% 是 99，收足才是 100", () => {
+    const row = (id: string, receivedTotal: number, amountUntaxed: number | null) => ({ projectId: id, code: id, name: id, amountUntaxed, receivedTotal, unreceivedPct: 1 })
+    const pct = (received: number, amount: number | null) => pickAttention([row("p", received, amount)], new Map(), () => "A")[0].receivedPct
+    expect([pct(996, 1000), pct(999_999, 1_000_000), pct(1000, 1000), pct(29, 100), pct(0, 100), pct(0, null)]).toEqual([99, 99, 100, 29, 0, null])
+  })
   it("休假日：全員都不是工作日才算，且不會把人算成未打卡", () => {
     const off = { expected: 0, arrived: 0, late: 0, absent: 0, onLeave: 0, notYet: 0, holidayWork: 2 }
     const run = (types: string[], s = off) => attendanceStatus({ employees: types.map(day), stats: stats(s) } as never, "2026-06-22")
@@ -245,7 +349,7 @@ describe("純函式", () => {
     expect(run([]).dayOff).toBeNull()
   })
   it("需要注意的專案：最多 5 案，已收足的不列", () => {
-    const row = (i: number, pct: number | null) => ({ projectId: `p${i}`, code: `${i}`, name: `專案${i}`, amountUntaxed: 100, receiptProgressPct: pct === null ? null : 100 - pct, unreceivedPct: pct })
+    const row = (i: number, pct: number | null) => ({ projectId: `p${i}`, code: `${i}`, name: `專案${i}`, amountUntaxed: 100, receivedTotal: pct === null ? 0 : 100 - pct, unreceivedPct: pct })
     const picked = pickAttention([row(1, 0), row(2, 40), row(3, 90), row(4, 10), row(5, null), row(6, 60), row(7, 20), row(8, 30)], new Map([["p4", 9]]), () => "A")
     expect(picked.map((p) => p.id)).toEqual(["p4", "p3", "p6", "p2", "p8"])
   })

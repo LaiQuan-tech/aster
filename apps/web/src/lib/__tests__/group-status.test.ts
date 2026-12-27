@@ -4,9 +4,12 @@ import {
   cashflowHref,
   cashflowProjectOptions,
   cashflowProjectText,
+  cashflowSearch,
   cashflowStatusLabel,
   EMPTY_CASHFLOW_FILTERS,
   filterCashflow,
+  hasCashflowFilter,
+  keepSelectedOption,
   payrollStateLabel,
   periodLabel,
   readCashflowFilters,
@@ -64,6 +67,23 @@ describe("款項往來", () => {
   it("首頁帶來的篩選；不認得的值當沒帶", () => {
     expect(readCashflowFilters("dir=out&status=payable")).toEqual({ ...EMPTY_CASHFLOW_FILTERS, dir: "out", status: "payable" });
     expect(readCashflowFilters("dir=x&status=hack")).toEqual(EMPTY_CASHFLOW_FILTERS);
+  });
+
+  it("期間與篩選寫回網址、讀回來一樣；關鍵字不進網址", () => {
+    const f = { dir: "in", status: "open", companyId: "a", projectId: "p1", keyword: "測試業主" } as const;
+    const q = cashflowSearch({ year: 2025, month: 3 }, f);
+    expect(q).toBe("year=2025&month=3&dir=in&status=open&company=a&project=p1");
+    expect(readCashflowFilters(q)).toEqual({ ...f, keyword: "" });
+    expect(cashflowSearch({ year: 2026, month: null }, EMPTY_CASHFLOW_FILTERS)).toBe("year=2026");
+  });
+
+  it("選中的值不在選項裡時補回去；有沒有篩選看值本身", () => {
+    const options = [{ id: "a", label: "甲公司" }];
+    expect(keepSelectedOption(options, "", "")).toBe(options);
+    expect(keepSelectedOption(options, "a", "甲公司")).toBe(options);
+    expect(keepSelectedOption(options, "b", "乙公司")).toEqual([{ id: "b", label: "乙公司（這個期間沒有）" }, ...options]);
+    expect(hasCashflowFilter(EMPTY_CASHFLOW_FILTERS)).toBe(false);
+    expect(hasCashflowFilter({ ...EMPTY_CASHFLOW_FILTERS, projectId: "gone" })).toBe(true);
   });
 
   it("狀態、專案文字與原單據連結", () => {

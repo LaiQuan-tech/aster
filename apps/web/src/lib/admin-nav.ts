@@ -1022,12 +1022,13 @@ export function tabsForSection(
   const noGroupFinancials = opts?.canSeeGroupFinancials === false;
   return ADMIN_TABS[section].filter(
     (tab) =>
-      tab.key === keep ||
-      (isModuleEnabled(modules, tab.module) &&
-        (!allowedSet || allowedSet.has(tab.key) || tab.personal === true) &&
-        !(restricted && tab.hrOnly) &&
-        !(noGroupFinancials && tab.groupFinancials) &&
-        !(opts?.canSeeGroupOverview === false && tab.groupOverview)),
+      // 集團收支頁對其他人連直開網址（includeTab）都不列：這一頁沒有「請管理者開放」這回事。
+      !(opts?.canSeeGroupOverview === false && tab.groupOverview) &&
+      (tab.key === keep ||
+        (isModuleEnabled(modules, tab.module) &&
+          (!allowedSet || allowedSet.has(tab.key) || tab.personal === true) &&
+          !(restricted && tab.hrOnly) &&
+          !(noGroupFinancials && tab.groupFinancials))),
   );
 }
 

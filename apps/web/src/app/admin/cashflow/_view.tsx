@@ -16,7 +16,10 @@ import {
   cashflowStatusLabel,
   EMPTY_CASHFLOW_FILTERS,
   filterCashflow,
+  hasCashflowFilter,
+  keepSelectedOption,
   sumCashflow,
+  undatedReceivedOf,
   type Cashflow,
   type CashflowFilters,
   type CashflowRow,
@@ -41,6 +44,7 @@ export function CashflowView({
   thisYear,
   filters,
   onFiltersChange,
+  names,
   onExport,
 }: {
   state: Load<Cashflow>;
@@ -49,15 +53,23 @@ export function CashflowView({
   thisYear: number;
   filters: CashflowFilters;
   onFiltersChange: (f: CashflowFilters) => void;
+  /** 看過的公司、專案名稱；選中的那一項不在這個期間時用來顯示。 */
+  names: ReadonlyMap<string, string>;
   onExport: (rows: CashflowRow[]) => void;
 }) {
   const [limit, setLimit] = useState(PAGE);
   const data = state.error ? null : state.data;
   const rows = useMemo(() => filterCashflow(data?.rows ?? [], filters), [data, filters]);
   const sums = useMemo(() => sumCashflow(rows), [rows]);
-  const projects = useMemo(() => cashflowProjectOptions(data?.rows ?? []), [data]);
-  const companies = data?.companies ?? [];
-  const multiCompany = companies.length > 1;
+  const projectName = names.get(filters.projectId) ?? "已選的專案";
+  const companyName = names.get(filters.companyId) ?? "已選的公司";
+  const projects = useMemo(
+    () => keepSelectedOption(cashflowProjectOptions(data?.rows ?? []), filters.projectId, projectName),
+    [data, filters.projectId, projectName],
+  );
+  const multiCompany = (data?.companies.length ?? 0) > 1;
+  const companies = keepSelectedOption((data?.companies ?? []).map((c) => ({ id: c.id, label: c.name })), filters.companyId, companyName);
+  const undatedReceived = undatedReceivedOf(data?.rows ?? [], filters);
   const undated = rows.filter((r) => r.date === null).length;
   const shown = rows.slice(0, limit);
   const firstUndated = shown.findIndex((r) => r.date === null);
@@ -66,8 +78,8 @@ export function CashflowView({
   const applied = appliedFilters([
     ["收／付", filters.dir === "in" ? "收" : filters.dir === "out" ? "付" : ""],
     ["狀態", CASHFLOW_STATUS_FILTERS.find((s) => s.key === filters.status)?.label],
-    ["公司", companies.find((c) => c.id === filters.companyId)?.name],
-    ["專案", projects.find((p) => p.id === filters.projectId)?.label],
+    ["公司", filters.companyId ? companyName : ""],
+    ["專案", filters.projectId ? projectName : ""],
     ["關鍵字", filters.keyword],
   ]);
   const notCounted = [sums.openIn > 0 ? `未收 ${fmtMoney(sums.openIn)}` : "", sums.payableOut > 0 ? `待匯出 ${fmtMoney(sums.payableOut)}` : ""].filter(Boolean).join("、");
@@ -75,13 +87,16 @@ export function CashflowView({
 
   return (
     <Card>
+      <p role="status" className="sr-only">
+        {state.loading ? "款項載入中" : ""}
+      </p>
       <CollapsibleFilters
         pageKey="cashflow"
         scope={periodText}
         applied={applied}
         onClear={() => onFiltersChange(EMPTY_CASHFLOW_FILTERS)}
         actions={
-          <Button variant="secondary" onClick={() => onExport(rows)} disabled={rows.length === 0}>
+          <Button variant="secondary" onClick={() => onExport(rows)} disabled={state.loading || rows.length === 0}>
             匯出 CSV
           </Button>
         }
@@ -126,14 +141,15 @@ export function CashflowView({
               ))}
             </select>
           </label>
-          {multiCompany && (
+          {/* 只剩一家公司時平常不用選；但已經選了就要看得到、清得掉。 */}
+          {(multiCompany || filters.companyId) && (
             <label>
               <span className={labelCls}>公司</span>
               <select className={inputCls} value={filters.companyId} onChange={(e) => set({ companyId: e.target.value })}>
                 <option value="">全部</option>
                 {companies.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.label}
                   </option>
                 ))}
               </select>
@@ -191,9 +207,15 @@ export function CashflowView({
             ) : null}
           </p>
 
+          {undatedReceived.count > 0 ? (
+            <p className="mt-1 text-xs leading-5 text-amber-700">
+              有 {fmtCount(undatedReceived.count)} 筆收款（{fmtMoney(undatedReceived.amount)} 元）填了入帳金額、沒填入帳日：這裡列在「沒有日期」，首頁與應收頁仍算未收款。補上入帳日後就會一致。
+            </p>
+          ) : null}
+
           {rows.length === 0 ? (
             <div className="mt-6">
-              <Empty>{applied.length > 0 ? "沒有符合條件的款項" : `${periodText}沒有款項`}</Empty>
+              <Empty>{hasCashflowFilter(filters) ? "沒有符合條件的款項" : `${periodText}沒有款項`}</Empty>
             </div>
           ) : (
             <>

@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { canSeeGroupOverviewOf } from "@/lib/admin-nav";
 import { readOverviewParams } from "@/lib/boss-dashboard";
+import { currentYearTaipei } from "@/lib/current-month";
 import { useEssState } from "@/lib/ess-state";
 import { GroupOverviewSection } from "../_group-overview-section";
 
@@ -12,7 +13,7 @@ function GroupOverview() {
   const { me } = useEssState();
   const search = useSearchParams().toString();
   if (!canSeeGroupOverviewOf(me)) return null;
-  return <GroupOverviewSection initial={readOverviewParams(search, new Date().getFullYear())} />;
+  return <GroupOverviewSection initial={readOverviewParams(search, currentYearTaipei())} />;
 }
 
 export default function GroupOverviewPage() {

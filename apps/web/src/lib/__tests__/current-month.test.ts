@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentMonthTaipei } from "../current-month";
+import { currentMonthTaipei, currentYearTaipei } from "../current-month";
 import { currentSheetPeriod } from "../attendance-sheets-api";
 
 describe("currentMonthTaipei：本月以台北時區判斷", () => {
@@ -28,5 +28,12 @@ describe("currentMonthTaipei：本月以台北時區判斷", () => {
     for (const iso of ["2026-11-30T16:00:00Z", "2026-11-30T15:59:59Z", "2026-07-15T04:00:00Z", "2026-12-31T19:00:00Z"]) {
       expect(currentMonthTaipei(iso)).toBe(currentSheetPeriod(iso));
     }
+  });
+});
+
+describe("currentYearTaipei", () => {
+  it("元旦台北清晨是新的一年，前一刻仍是舊的一年", () => {
+    expect(currentYearTaipei("2026-12-31T16:00:00Z")).toBe(2027);
+    expect(currentYearTaipei("2026-12-31T15:59:59Z")).toBe(2026);
   });
 });

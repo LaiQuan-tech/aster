@@ -33,8 +33,8 @@ function Tile({ tile }: { tile: HeadlineTile }) {
       ) : (
         <div className={tile.stale ? "opacity-40 transition-opacity" : undefined} aria-busy={tile.stale || undefined}>
           <p className={`mt-1 truncate text-2xl font-semibold tabular-nums sm:text-3xl ${VALUE_TONE[tile.tone]}`}>{tile.value}</p>
-          {/* 沒有小字也佔一行，四格才會等高、載入前後不跳版。 */}
-          <p className={`mt-1 h-4 truncate text-xs leading-4 ${tile.subTone === "danger" ? "text-red-600" : "text-gray-500"}`}>
+          {/* 沒有小字也佔一行，載入前後不跳版；手機放不下就換行，不截斷口徑。 */}
+          <p className={`mt-1 min-h-4 text-xs leading-4 ${tile.subTone === "danger" ? "text-red-600" : "text-gray-500"}`}>
             {tile.value === "—" ? "暫時讀不到" : tile.sub}
           </p>
         </div>
