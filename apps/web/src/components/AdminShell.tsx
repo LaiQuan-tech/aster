@@ -3,8 +3,10 @@
 /**
  * 後台共用頁框（由 app/admin/layout.tsx 掛，包住所有 /admin 底下的頁面）。
  *
- * - 桌機（md+）：左側固定側欄只列該角色可見的分區（lib/admin-nav.ts 的 sectionsForRole，HR 是全部 7 個）；分區內的分頁
- *   在內容區頂部以 tab 列切換，有 children 的分頁再多一列子分頁膠囊——全部依路由表渲染。
+ * - 桌機（md+）：左側固定側欄列該角色可見的分區（lib/admin-nav.ts 的 sectionsForRole，HR 是全部 7 個），
+ *   每個分區可折疊展開子選項（＝原內容區頂部的分頁，2026-12-27 業主指定移入左選單）；目前所在分區自動展開、
+ *   目前分頁高亮，有 children 的分頁在展開時再列一層子分頁。折疊狀態存 localStorage。
+ *   內容區頂部不再畫分頁列（與左選單重複）；手機版保留頂部橫捲分頁列（抽屜只有分區，靠分頁列切換）。
  * - 手機（<md）：頂列「漢堡／頁標題／員工端」＋橫捲 tab 列（＋子分頁列）；漢堡開 BottomSheet
  *   抽屜列 7 個分區，pathname 一變就自動關。
  * - 頁首（h1／desc／返回鍵）由這裡依路由表畫，頁面本身不再放 PageHeader；detail 頁
@@ -157,6 +159,18 @@ function MenuIcon({ className = "h-6 w-6" }: { className?: string }) {
     </svg>
   );
 }
+
+function ChevronIcon({ open, className = "h-4 w-4" }: { open: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+      className={`${className} transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" focusable="false">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+/** 桌機側欄折疊狀態的 localStorage key（存展開中的分區 key 陣列）。 */
+const NAV_OPEN_KEY = "aster-admin-nav-open";
 
 /* ------------------------------------------------------------- parts --- */
 
@@ -408,6 +422,43 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     ? ({ ["--brand" as string]: state.branding.primaryColor } as CSSProperties)
     : undefined;
   const drawerOpen = drawerPath === pathname;
+  // 桌機側欄折疊：預設只展開目前分區；使用者手動開關的記在 localStorage，換分區時目前分區強制展開。
+  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set([resolved.section]));
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(NAV_OPEN_KEY) ?? "[]") as unknown;
+      if (Array.isArray(saved)) {
+        setOpenSections(new Set([...saved.filter((k): k is string => typeof k === "string"), resolved.section]));
+      }
+    } catch { /* localStorage 不可用就用預設 */ }
+    // 只在掛載時讀一次；resolved.section 由下面 effect 保證展開。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    setOpenSections((prev) => (prev.has(resolved.section) ? prev : new Set([...prev, resolved.section])));
+  }, [resolved.section]);
+  // 兩步到達輔助：側欄搜尋框跨分區篩子選項（打字＋點結果＝兩步），不用先想它在哪個大選項底下。
+  const [navQuery, setNavQuery] = useState("");
+  const navMatches = navQuery.trim()
+    ? sections.flatMap((section) =>
+        section.key === "home"
+          ? []
+          : tabsForSection(section.key, modules, { roleNav, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) })
+              .flatMap((tab) => [
+                { sectionLabel: section.label, label: tab.label, href: tab.href },
+                ...(tab.children ?? []).map((sub) => ({ sectionLabel: `${section.label}／${tab.label}`, label: sub.label, href: sub.href })),
+              ])
+              .filter((item) => item.label.includes(navQuery.trim()) || item.sectionLabel.includes(navQuery.trim())),
+      )
+    : null;
+  const toggleSection = (key: string) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      try { window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...next])); } catch { /* 忽略 */ }
+      return next;
+    });
+  };
   const backLabel = resolved.parentPath ? backLabelFor(resolved.parentPath) : null;
   const closeDrawer = () => setDrawerPath(null);
 
@@ -433,25 +484,125 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               {appName}
             </Link>
           </div>
+          <div className="px-3 pb-2">
+            <input
+              type="search"
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              placeholder="搜尋功能…"
+              aria-label="搜尋功能"
+              className="h-9 w-full rounded-[10px] bg-black/[0.05] px-3 text-sm text-gray-800 outline-none placeholder:text-gray-400 focus:bg-black/[0.07]"
+            />
+          </div>
           <nav aria-label="後台分區" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
-            {sections.map((section) => {
+            {navMatches !== null ? (
+              navMatches.length === 0 ? (
+                <p className="px-3 py-2 text-sm text-gray-400">找不到「{navQuery.trim()}」</p>
+              ) : (
+                <ul className="space-y-0.5" aria-label="搜尋結果">
+                  {navMatches.map((item) => (
+                    <li key={item.href + item.label}>
+                      <Link href={item.href} onClick={() => setNavQuery("")} className="block rounded-[8px] px-3 py-2 transition-colors hover:bg-gray-100">
+                        <span className="block truncate text-sm font-medium text-gray-800">{item.label}</span>
+                        <span className="block truncate text-xs text-gray-400">{item.sectionLabel}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : sections.map((section) => {
               const active = section.key === resolved.section;
+              const sectionTabs = section.key === "home" ? [] : tabsForSection(section.key, modules, {
+                includeTab: active ? activeTabKey : null,
+                roleNav,
+                canSeeGroupFinancials,
+                canSeeGroupOverview: canSeeGroupOverviewOf(me),
+              });
+              const open = openSections.has(section.key) && sectionTabs.length > 0;
+              const sectionAllowed = roleNav?.tabs[section.key] ? new Set<string>(roleNav.tabs[section.key] as string[]) : null;
               return (
-                <Link
-                  key={section.key}
-                  href={section.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-[15px] transition-colors ${
-                    active ? "font-semibold" : "font-medium text-gray-700 hover:bg-gray-100"
-                  }`}
-                  style={active ? SIDEBAR_ACTIVE : undefined}
-                >
-                  <SectionIcon name={section.icon} className="h-5 w-5 shrink-0" />
-                  <span className="truncate">{section.label}</span>
-                  {section.href === APPROVALS_HREF && (
-                    <Badge count={state.pendingApprovals} label="張待簽核" className="ml-auto" />
+                <div key={section.key}>
+                  <div
+                    className={`flex min-h-10 items-center rounded-[10px] pr-1 text-[15px] transition-colors ${
+                      active ? "font-semibold" : "font-medium text-gray-700 hover:bg-gray-100"
+                    }`}
+                    style={active ? SIDEBAR_ACTIVE : undefined}
+                  >
+                    <Link
+                      href={section.href}
+                      aria-current={active && !activeTabKey ? "page" : undefined}
+                      onClick={() => { if (!openSections.has(section.key)) toggleSection(section.key); }}
+                      className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
+                    >
+                      <SectionIcon name={section.icon} className="h-5 w-5 shrink-0" />
+                      <span className="truncate">{section.label}</span>
+                      {section.href === APPROVALS_HREF && (
+                        <Badge count={state.pendingApprovals} label="張待簽核" className="ml-auto" />
+                      )}
+                    </Link>
+                    {sectionTabs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSection(section.key)}
+                        aria-expanded={open}
+                        aria-label={`${open ? "收合" : "展開"}「${section.label}」子選項`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-black/[0.05] hover:text-gray-700"
+                      >
+                        <ChevronIcon open={open} />
+                      </button>
+                    )}
+                  </div>
+                  {open && (
+                    <ul className="mb-1 ml-[1.65rem] space-y-0.5 border-l border-black/[0.07] pl-2 pt-0.5" aria-label={`${section.label}子選項`}>
+                      {sectionTabs.map((tab) => {
+                        const tabActive = active && tab.key === activeTabKey;
+                        const disabled = !isModuleEnabled(modules, tab.module);
+                        const hrOnly = !disabled && roleNav !== null && tab.hrOnly === true;
+                        const offLimits = !disabled && !hrOnly && !!sectionAllowed && !sectionAllowed.has(tab.key);
+                        return (
+                          <li key={tab.key}>
+                            <Link
+                              href={tab.href}
+                              aria-current={tabActive && !resolved.sub ? "page" : undefined}
+                              className={`flex min-h-9 items-center rounded-[8px] px-2.5 py-1.5 text-sm transition-colors ${
+                                tabActive ? "font-semibold" : "font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                              }`}
+                              style={tabActive ? SIDEBAR_ACTIVE : undefined}
+                            >
+                              <span className="truncate">{tab.label}</span>
+                              {tabBadges[tab.key]}
+                              {disabled && <Pill tone="gray" className="ml-1.5">未啟用</Pill>}
+                              {hrOnly && <Pill tone="gray" className="ml-1.5">僅限 HR／管理者</Pill>}
+                              {offLimits && <Pill tone="gray" className="ml-1.5">未開放給會計</Pill>}
+                            </Link>
+                            {/* 兩下原則：子分頁直接攤平列出，展開大選項後點子分頁即直達，不需先點分頁再點子分頁。 */}
+                            {(tab.children?.length ?? 0) > 0 && (
+                              <ul className="ml-3 space-y-0.5 border-l border-black/[0.07] pl-2 pt-0.5" aria-label={`${tab.label}子分頁`}>
+                                {tab.children!.map((sub) => {
+                                  const subActive = sub.key === resolved.sub;
+                                  return (
+                                    <li key={sub.key}>
+                                      <Link
+                                        href={sub.href}
+                                        aria-current={subActive ? "page" : undefined}
+                                        className={`flex min-h-8 items-center rounded-[8px] px-2.5 py-1 text-[13px] transition-colors ${
+                                          subActive ? "font-semibold" : "font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                                        }`}
+                                        style={subActive ? SIDEBAR_ACTIVE : undefined}
+                                      >
+                                        <span className="truncate">{sub.label}</span>
+                                      </Link>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
-                </Link>
+                </div>
               );
             })}
           </nav>
@@ -541,12 +692,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     )}
                     <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{pageTitle}</h1>
                     {pageDesc && <p className="mt-1 text-[15px] text-gray-500">{pageDesc}</p>}
-                    {tabs.length >= 2 && (
-                      <div className="mt-4">
-                        <TabBar tabs={tabs} activeKey={activeTabKey} modules={modules} allowedTabKeys={allowedTabKeys} restricted={roleNav !== null} badges={tabBadges} />
-                      </div>
-                    )}
-                    {subTabs.length > 0 && <SubTabBar subTabs={subTabs} activeKey={resolved.sub} />}
+                    {/* 分頁／子分頁已移入左選單子選項（2026-12-27），桌機頁首不再重複畫分頁列；手機版保留頂部分頁列。 */}
                   </header>
                 )}
                 {resolved.parentPath && backLabel !== null && (
