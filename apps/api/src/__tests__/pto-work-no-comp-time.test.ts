@@ -7,7 +7,7 @@ vi.mock("../lib/supabase.js", async () => (await import("./helpers/fake-supabase
 import { computePayslip, parseRuleConfig } from "@hr/rules"
 import { settleAttendance } from "../services/settlement.js"
 import { toAttendanceDay } from "../services/payroll-inputs.js"
-import { applyApprovalEffects, NO_OT_COMP_MARKER_NOTE, PTO_COMP_MARKER_NOTE } from "../services/ledger.js"
+import { applyApprovalEffects, FAILED_COMP_MARKER_NOTE, NO_OT_COMP_MARKER_NOTE, PTO_COMP_MARKER_NOTE } from "../services/ledger.js"
 import { isFullDayPto } from "../services/pto-work-day.js"
 import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { zonedTimeToUtc } from "../lib/tz.js"
@@ -143,6 +143,58 @@ describe("isFullDayPto（唯一門檻）", () => {
     expect(isFullDayPto({ ptoMinutes: 420, dayRegularMinutes: 480 })).toBe(false)
     expect(isFullDayPto({ ptoMinutes: 240, dayRegularMinutes: 480, agreedDailyMinutes: 240 })).toBe(true)
     expect(isFullDayPto({ ptoMinutes: 0, dayRegularMinutes: 0 })).toBe(false)
+  })
+})
+
+describe("核准當下入帳失敗（2026-12-28）", () => {
+  const boom = (table: string, action: "insert") => fake.injectError({ table, action, error: { message: "boom", code: "XX000" } })
+  it("補休沒寫進去 → 回警告、通知人資、留待補標記；結算補入一次，重跑不重複", async () => {
+    await settle()
+    boom("comp_time_ledger", "insert")
+    expect(await approve("r-ot-normal")).toMatchObject({ code: "approval_effect_failed", kind: "ot", autoRetry: true })
+    expect(ledgerFor("r-ot-normal").map((x) => x.note)).toEqual([FAILED_COMP_MARKER_NOTE])
+    expect(fake.db.notifications.filter((n) => n.employee_id === HR && n.type === "approval_effect_failed")).toHaveLength(1)
+    await settle()
+    expect(netHours("r-ot-normal")).toBe(2)
+    await settle()
+    expect(netHours("r-ot-normal")).toBe(2)
+    expect(ledgerFor("r-ot-normal")).toHaveLength(2)
+  })
+  it("連標記列都寫不進去 → 記在 audit_logs，結算照樣補入一次", async () => {
+    await settle()
+    boom("comp_time_ledger", "insert")
+    boom("comp_time_ledger", "insert")
+    expect(await approve("r-ot-normal")).toMatchObject({ autoRetry: true })
+    expect(ledgerFor("r-ot-normal")).toHaveLength(0)
+    await settle()
+    await settle()
+    expect(netHours("r-ot-normal")).toBe(2)
+  })
+  it("待補的單後來作廢或改發現金 → 不補", async () => {
+    await settle()
+    for (const over of [{ status: "canceled" }, { payout: "pay" }, { deleted_at: "2026-09-10T00:00:00Z" }] as Row[]) {
+      fake.db.comp_time_ledger = []
+      fake.db.leave_requests = [ot("r-ot-normal", EMP, "2026-09-07", "18:00", "20:00", 2, "comp_time")]
+      boom("comp_time_ledger", "insert")
+      await approve("r-ot-normal")
+      Object.assign(req("r-ot-normal"), over)
+      await settle()
+      expect(netHours("r-ot-normal"), JSON.stringify(over)).toBe(0)
+    }
+  })
+  it("沒有失敗紀錄、帳上也沒有列的舊單 → 不動；已定案的月份也不補", async () => {
+    await settle()
+    expect(ledgerFor("r-ot-normal")).toHaveLength(0)
+    boom("comp_time_ledger", "insert")
+    await approve("r-ot-normal")
+    fake.db.payslips = [{ tenant_id: TENANT_ID, employee_id: EMP, period: "2026-09", status: "finalized" }]
+    await settle()
+    expect(netHours("r-ot-normal")).toBe(0)
+  })
+  it("成功 → 沒有警告、不通知", async () => {
+    await settle()
+    expect(await approve("r-ot-normal")).toBeNull()
+    expect(fake.db.notifications).toHaveLength(0)
   })
 })
 

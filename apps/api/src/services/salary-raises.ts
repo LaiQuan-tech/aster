@@ -21,6 +21,7 @@
  */
 import { resolveHourlyWageDivisor } from "@hr/rules"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import type { SalaryRow } from "./payroll-inputs.js"
 
@@ -170,25 +171,46 @@ export async function applySalaryRaises(
 ): Promise<void> {
   const ids = Array.from(salaryByEmployee.keys())
   if (ids.length === 0) return
-  const divisor = rules ? resolveHourlyWageDivisor(rules) : 240
+  applySalaryRaiseRows(await loadSalaryRaiseRows(tenantId, ids), period, salaryByEmployee, rules)
+}
+
+/** 這些員工調薪中／已完成的調薪列。salary_raises 未套用 → []；其他查詢錯誤丟出。 */
+export async function loadSalaryRaiseRows(tenantId: string, employeeIds: string[]): Promise<SalaryRaiseRow[]> {
   const all: SalaryRaiseRow[] = []
   // 員工 id 每 100 筆一批（PostgREST URL 長度）。
-  for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await supabaseAdmin
-      .from(SALARY_RAISE_TABLE)
-      .select(SALARY_RAISE_COLS)
-      .eq("tenant_id", tenantId)
-      .in("employee_id", ids.slice(i, i + 100))
-      .in("status", ["pending", "completed"])
+  for (const ids of chunk(employeeIds)) {
+    const { data, error } = await fetchAllPages<SalaryRaiseRow>(
+      (from, to) =>
+        supabaseAdmin
+          .from(SALARY_RAISE_TABLE)
+          .select(SALARY_RAISE_COLS)
+          .eq("tenant_id", tenantId)
+          .in("employee_id", ids)
+          .in("status", ["pending", "completed"])
+          .order("id", { ascending: true })
+          .range(from, to),
+      "applySalaryRaises",
+    )
     if (error) {
       if (isMissingTableError(error)) {
         warnSchemaGapOnce("salary_raises", error)
-        return
+        return []
       }
       throw new Error(`applySalaryRaises: ${error.message}`)
     }
-    all.push(...((data ?? []) as unknown as SalaryRaiseRow[]))
+    all.push(...data)
   }
+  return all
+}
+
+/** applySalaryRaises 的計算段（純函式、就地改 Map）：批次算多個月份時調薪列只讀一次。 */
+export function applySalaryRaiseRows(
+  all: SalaryRaiseRow[],
+  period: string,
+  salaryByEmployee: Map<string, SalaryRow>,
+  rules?: Parameters<typeof resolveHourlyWageDivisor>[0],
+): void {
+  const divisor = rules ? resolveHourlyWageDivisor(rules) : 240
   const byEmp = new Map<string, SalaryRaiseRow[]>()
   for (const r of all) {
     const list = byEmp.get(r.employee_id) ?? []

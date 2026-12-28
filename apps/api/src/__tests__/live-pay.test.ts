@@ -47,6 +47,7 @@ const id = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, "0")
 const HR = id(1)
 const [LEAVE, OVERTIME, NO_SALARY, HOURLY, PLAIN, MANAGER, ACCOUNTANT, INSURED] = [id(11), id(12), id(13), id(14), id(15), id(16), id(17), id(18)] as [string, string, string, string, string, string, string, string]
 const FOREIGN = id(90)
+const HIGH = id(19)
 
 const live = (period = PERIOD, token = "u-hr") => request(server).get(`/payroll-periods/${period}/live-pay`).set("Authorization", `Bearer ${token}`)
 const run = (token = "u-hr") => request(server).post("/payroll/run").set("Authorization", `Bearer ${token}`).send({ period: PERIOD })
@@ -78,6 +79,7 @@ function seed(): void {
     emp(MANAGER, "u-mgr", "manager"),
     emp(ACCOUNTANT, "u-acct", "accountant"),
     emp(INSURED, "u-ins", "employee"),
+    emp(HIGH, "u-high", "employee"),
     emp(FOREIGN, "u-foreign", "employee", OTHER_TENANT_ID),
   ]
   fake.db.leave_types = [
@@ -90,6 +92,8 @@ function seed(): void {
     salary(PLAIN, { base_salary: "36000" }),
     // 有投保薪資、勞退自提 6%，並遲到 30 分鐘
     salary(INSURED, { base_salary: "42000", labor_insured_salary: "42000", health_insured_salary: "42000", pension_voluntary_rate: "0.06" }),
+    // 高薪：會代扣所得稅
+    salary(HIGH, { base_salary: "130000", pension_voluntary_rate: "0.06" }),
     salary(FOREIGN, { base_salary: "99000" }, OTHER_TENANT_ID),
   ]
   fake.db.attendance_days = [
@@ -105,6 +109,7 @@ function seed(): void {
     day(HOURLY, "05", { worked_minutes: 300 }),
     day(PLAIN, "01"),
     day(INSURED, "04", { late_minutes: 30 }),
+    day(HIGH, "03", { worked_minutes: 0, leave_minutes: 480, leave_breakdown: { personal: 480 } }),
     // 別家公司的人：有加班，不能算進來
     day(FOREIGN, "02", { worked_minutes: 720, overtime_minutes: 240 }, OTHER_TENANT_ID),
   ]
@@ -128,7 +133,7 @@ describe("和執行薪資的結果一致（同一支引擎、同一份輸入）"
 
     const ran = await run()
     expect(ran.status, JSON.stringify(ran.body)).toBe(201)
-    expect(ran.body.generated).toBe(5)
+    expect(ran.body.generated).toBe(6)
 
     for (const slip of fake.db.payslips ?? []) {
       const e = byId(before.body, slip.employee_id)
@@ -138,9 +143,16 @@ describe("和執行薪資的結果一致（同一支引擎、同一份輸入）"
       expect(payItemAmounts(slip.breakdown)).toEqual(payItemAmounts(e!.breakdown))
     }
 
+    // 高薪、請假、勞退自提的人有代扣所得稅，兩邊實發相同
+    const highSlip = fake.db.payslips!.find((s) => s.employee_id === HIGH)!
+    const highLive = byId(before.body, HIGH)
+    expect(highSlip.breakdown.incomeTax).toBeGreaterThan(0)
+    expect(amount(highLive, "incomeTax")).toBe(highSlip.breakdown.incomeTax)
+    expect(highLive!.breakdown!.net).toBe(highSlip.breakdown.net)
+
     // 有薪資單之後再看：全部一致、沒有差異
     const after = await live()
-    for (const employeeId of [LEAVE, OVERTIME, HOURLY, PLAIN, INSURED]) {
+    for (const employeeId of [LEAVE, OVERTIME, HOURLY, PLAIN, INSURED, HIGH]) {
       const e = byId(after.body, employeeId)
       expect(e?.payslip?.status).toBe("draft")
       expect(e?.payslip?.matches, employeeId).toBe(true)

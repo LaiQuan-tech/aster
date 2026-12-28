@@ -4,11 +4,12 @@ import { logger } from "../lib/logger.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { createHash } from "node:crypto"
 import { addDaysKey, localDateKey, todayKey, zonedTimeToUtc } from "../lib/tz.js"
-import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
+import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { allocateOtToWorkDates, compDayOf, compUsableByDate, loadWorkSpans, type CompDay, type WorkSpan } from "./ot-workdate.js"
 import { isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isPeriodClosed } from "./period-lock.js"
 import { enqueue } from "./notify.js"
+import { writeAuditLogStrict } from "./audit.js"
 import { attachPunchToLateReport, notifyLateReport, recordLateReport } from "./late-reports.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
@@ -199,7 +200,8 @@ export function reconcileRowId(tenantId: string, requestId: string): string {
  *     （該轉補休的單才有：選補休，或沒選而加班當月規則轉補休）。
  *   • 每張單只有一列「對帳列」（固定 id，reconcileRowId），upsert 寫「目標 − 其他列加總」。重算、並發重算都只覆寫這一列
  *     → 冪等，不會重複沖回；不需要新索引／DDL（PK 就是唯一性）。
- *   • 只管「補休帳已有這張單的列」的單（核准時入帳的、或特休日寫的標記列）；沒有任何列的舊單不動。
+ *   • 只管「補休帳已有這張單的列」的單（核准時入帳的、特休日或入帳失敗時寫的標記列），以及入帳失敗時在 audit_logs
+ *     留了待補紀錄的單；其他沒有任何列的舊單不動（分不出是漏記、還是補休帳上線前就已用別的方式結清）。
  *   • 涉及月份已鎖定／該員工該月薪資單已定案／該月月表已核准或鎖定（薪資讀快照）→ 不動帳，回 warning。
  *   • 沖回後補休餘額為負 → 回 warning（balance_negative）。
  * `days`：這次結算寫出的 (員工, 日期, ptoWork)；加班單碰到的其他日子讀 attendance_days 已存的 ptoWork。
@@ -305,7 +307,10 @@ export async function reconcilePtoWorkCompTime(
     if (x.id === reconcileRowId(tenantId, x.source_request_id)) current.set(x.source_request_id, amount)
     else others.set(x.source_request_id, (others.get(x.source_request_id) ?? 0) + amount)
   }
-  const managed = candidates.filter(({ r }) => others.has(r.id) || current.has(r.id))
+  // 帳上沒有任何列的單：只有「核准當下入帳失敗」留了待補紀錄的才補；其他舊單分不出是漏記還是早已結清，不動。
+  const unlisted = candidates.filter(({ r }) => !others.has(r.id) && !current.has(r.id)).map(({ r }) => r.id)
+  const pending = unlisted.length > 0 ? await pendingCompCreditIds(supabase, tenantId, unlisted) : new Set<string>()
+  const managed = candidates.filter(({ r }) => others.has(r.id) || current.has(r.id) || pending.has(r.id))
   if (managed.length === 0) return { adjusted: 0, warnings }
 
   // 加班單碰到、但這次沒結算的日子 → 讀已存的 attendance_days（ptoWork／加班分鐘／加班段）；沒有列＝還沒結算（照分配的分鐘）。
@@ -961,8 +966,9 @@ async function recordFixPunchLateReport(supabase: SupabaseClient, tenantId: stri
  *     `advances` row（模組三第 2、3 條的「放款」起點）。
  *   • anything else → no-op.
  *
- * MUST be best-effort: a ledger failure logs and returns without throwing so it
- * can never turn a successful approval into a 500. Reject/cancel never call this.
+ * MUST be best-effort: a ledger failure never throws, so it can never turn a
+ * successful approval into a 500. Reject/cancel never call this.
+ * 失敗不再只記 log（2026-12-28）：通知人資、加班補休留待補紀錄，並回傳警告給核准回應；成功回 null。
  *
  * `opts.leaveAlreadyDebited`：最終核准時已經扣過（有額度的「檢查＋扣」、不限額的 debitUncappedLeave；失敗會退回核准），
  * 呼叫端傳 true，這裡就不再扣。
@@ -972,66 +978,186 @@ export async function applyApprovalEffects(
   tenantId: string,
   req: ApprovedRequest,
   opts: { leaveAlreadyDebited?: boolean } = {},
-): Promise<void> {
+): Promise<ApprovalEffectWarning | null> {
   try {
-    const hours = resolveHours(req)
-
-    if (req.kind === "leave" && req.leave_type_id) {
-      // 有額度假別：核准時已由 services/leave-balance-cap.ts 以樂觀鎖「檢查＋扣」一起做掉，這裡不能再扣一次。
-      if (opts.leaveAlreadyDebited) return
-      await debitUncappedLeave(supabase, tenantId, req)
-      return
-    }
-
-    if (req.kind === "ot") {
-      if (hours <= 0) return
-      if (req.payout === "pay") return
-      // C4：現金 vs 補休的判斷要用「這筆加班發生的那個月」當時生效的規則，不是
-      // 「今天」的規則——否則 HR 調整 compTime 設定（即使排了下個月才生效）會讓
-      // 這個月已經用舊規則發過現金的加班，核准時又被新規則判定要再記一次補休，
-      // 造成雙重給付。period 以租戶時區歸月（start_at 是 UTC，月初凌晨切字串會拿到上個月）。
-      const period = localDateKey(req.start_at, await getTenantTimezone(tenantId)).slice(0, 7)
-      const { rules } = await loadRuleConfigFor(tenantId, period)
-      // Explicit 給付方式 on the request wins (加班費/補休 choice);
-      // only when the filer didn't choose do we fall back to the rule config.
-      const wantsComp = req.payout === "comp_time" || overtimeIsCompTime(rules)
-      if (!wantsComp) return
-      // 特休出勤日一律付現金、不入補休帳（2026-12-15）。依出勤日歸屬算目標值（otCompTargetHours，與結算對帳同口徑）：
-      // 全落在特休出勤日 → 寫一列 0 小時標記（之後特休被取消時由 reconcilePtoWorkCompTime 補入）；部分 → 只入非特休那段。
-      const { hours: target, ptoDay } = await otCompTargetHours(supabase, tenantId, req, hours)
-      if (target <= 0) {
-        const { error: markErr } = await supabase.from("comp_time_ledger").insert({
-          tenant_id: tenantId,
-          employee_id: req.employee_id,
-          source_request_id: req.id,
-          hours_earned: 0,
-          hours_used: 0,
-          note: ptoDay ? PTO_COMP_MARKER_NOTE : NO_OT_COMP_MARKER_NOTE,
-        })
-        if (markErr) throw new Error(`ledger PTO-day marker: ${markErr.message}`)
-        logger.info({ requestId: req.id, tenantId }, "ledger: OT on PTO day → paid in cash, comp-time not credited")
-        return
-      }
-      await creditCompTime(supabase, tenantId, req, target)
-      return
-    }
-
-    if (req.kind === "fix_punch") {
-      await materializeFixPunch(supabase, tenantId, req)
-      return
-    }
-
-    if (req.kind === "business_trip") {
-      await openAdvance(supabase, tenantId, req, "trip")
-      return
-    }
-
-    if (req.kind === "petty_cash") {
-      await openAdvance(supabase, tenantId, req, "petty_cash")
-      return
-    }
+    await runApprovalEffects(supabase, tenantId, req, opts)
+    return null
   } catch (err) {
     // Never propagate — the approval itself already succeeded.
-    logger.error({ err, requestId: req.id, tenantId }, "applyApprovalEffects failed")
+    logger.error({ err, requestId: req.id, tenantId, kind: req.kind }, "applyApprovalEffects failed")
+    return await reportApprovalEffectFailure(supabase, tenantId, req).catch((reportErr: unknown) => {
+      logger.error({ err: reportErr, requestId: req.id, tenantId }, "applyApprovalEffects: failure report FAILED")
+      return { code: "approval_effect_failed" as const, kind: req.kind, autoRetry: false, message: effectFailureText(req.kind, false) }
+    })
+  }
+}
+
+/** 核准已生效、但後續入帳失敗（2026-12-28）：核准回應的 warnings 帶這個。 */
+export interface ApprovalEffectWarning {
+  code: "approval_effect_failed"
+  kind: string
+  /** true＝已留下待補紀錄，之後結算這幾天時會自動補入，不必手動補。 */
+  autoRetry: boolean
+  message: string
+}
+
+/** 核准入帳失敗、等結算對帳補入的 0 小時補休標記列。 */
+export const FAILED_COMP_MARKER_NOTE = "核准時補休入帳失敗：等結算對帳自動補入"
+/** 連標記列都寫不進去時，改記在 audit_logs 的待補紀錄（context 前綴，對帳時據此認單）。 */
+export const COMP_PENDING_CONTEXT = "comp_time_credit_pending"
+
+const EFFECT_KIND_LABEL: Record<string, string> = { ot: "加班單", fix_punch: "補打卡單", business_trip: "出差單", petty_cash: "零用金單", leave: "請假單" }
+
+function effectFailureText(kind: string, autoRetry: boolean): string {
+  if (kind === "ot") {
+    return autoRetry
+      ? "單子已核准，但補休時數沒有入帳；系統會在下次結算該月出勤時自動補入，請勿手動加補休"
+      : "單子已核准，但補休時數沒有入帳，請人資到補休帳手動補入"
+  }
+  if (kind === "fix_punch") return "單子已核准，但補打卡沒有寫入出勤紀錄，請人資到打卡紀錄手動補登"
+  if (kind === "business_trip" || kind === "petty_cash") return "單子已核准，但預支款沒有建立，請人資處理預支"
+  if (kind === "leave") return "單子已核准，但假別時數沒有扣到，請人資到假別時數手動調整"
+  return "單子已核准，但後續處理沒有完成，請人資確認"
+}
+
+/**
+ * 入帳失敗的善後：①加班單留「待補」紀錄（先試補休帳 0 小時標記列；寫不進去再記 audit_logs），結算對帳
+ * reconcilePtoWorkCompTime 看得到就會補到目標值；②通知人資（既有 enqueue 機制）。
+ * 只有失敗當下寫了紀錄的單會被自動補；沒有紀錄的舊單（系統上線前、已用其他方式結清）一律不動。
+ */
+async function reportApprovalEffectFailure(supabase: SupabaseClient, tenantId: string, req: ApprovedRequest): Promise<ApprovalEffectWarning> {
+  let autoRetry = false
+  if (req.kind === "ot") {
+    const { error } = await supabase.from("comp_time_ledger").insert({
+      tenant_id: tenantId,
+      employee_id: req.employee_id,
+      source_request_id: req.id,
+      hours_earned: 0,
+      hours_used: 0,
+      note: FAILED_COMP_MARKER_NOTE,
+    })
+    autoRetry = !error
+    if (error) {
+      autoRetry = await writeAuditLogStrict({
+        tenantId,
+        tableName: "leave_requests",
+        recordId: req.id,
+        action: "UPDATE",
+        newRow: { compTimeCreditPending: true, employee_id: req.employee_id },
+        context: `${COMP_PENDING_CONTEXT}：${FAILED_COMP_MARKER_NOTE}`,
+      }).then(
+        () => true,
+        (err: unknown) => {
+          logger.error({ err, tenantId, requestId: req.id }, "ledger: comp-time pending record FAILED — 需人工補入補休")
+          return false
+        },
+      )
+    }
+  }
+  const message = effectFailureText(req.kind, autoRetry)
+  const { data: hr, error: hrErr } = await supabaseAdmin
+    .from("employees")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("status", "active")
+    .in("role", ["hr_admin", "platform_admin"])
+  if (hrErr) logger.error({ err: hrErr, tenantId, requestId: req.id }, "ledger: approval effect failure — HR lookup failed")
+  const { data: emp } = await supabaseAdmin.from("employees").select("name").eq("tenant_id", tenantId).eq("id", req.employee_id).maybeSingle()
+  const who = ((emp as { name?: string | null } | null)?.name ?? "").trim() || "員工"
+  await enqueue({
+    tenantId,
+    employeeIds: ((hr ?? []) as Array<{ id: string }>).map((e) => e.id),
+    type: "approval_effect_failed",
+    title: "核准後入帳失敗，請確認",
+    body: `${who} ${localDateKey(req.start_at, await getTenantTimezone(tenantId))} 的${EFFECT_KIND_LABEL[req.kind] ?? "申請單"}：${message}`,
+    payload: { requestId: req.id, employeeId: req.employee_id, kind: req.kind, autoRetry },
+  })
+  return { code: "approval_effect_failed", kind: req.kind, autoRetry, message }
+}
+
+/** 這些加班單裡，哪些有「入帳失敗待補」的 audit_logs 紀錄。 */
+async function pendingCompCreditIds(supabase: SupabaseClient, tenantId: string, requestIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  for (const ids of chunk(requestIds)) {
+    const rows = await selectAllPages<{ record_id: string }>(
+      (from, to) =>
+        supabase
+          .from("audit_logs")
+          .select("id, record_id")
+          .eq("tenant_id", tenantId)
+          .eq("table_name", "leave_requests")
+          .in("record_id", ids)
+          .like("context", `${COMP_PENDING_CONTEXT}%`)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "ledger pendingCompCreditIds",
+    )
+    for (const r of rows) out.add(r.record_id)
+  }
+  return out
+}
+
+/** applyApprovalEffects 的本體（會丟錯）。 */
+async function runApprovalEffects(
+  supabase: SupabaseClient,
+  tenantId: string,
+  req: ApprovedRequest,
+  opts: { leaveAlreadyDebited?: boolean },
+): Promise<void> {
+  const hours = resolveHours(req)
+
+  if (req.kind === "leave" && req.leave_type_id) {
+    // 有額度假別：核准時已由 services/leave-balance-cap.ts 以樂觀鎖「檢查＋扣」一起做掉，這裡不能再扣一次。
+    if (opts.leaveAlreadyDebited) return
+    await debitUncappedLeave(supabase, tenantId, req)
+    return
+  }
+
+  if (req.kind === "ot") {
+    if (hours <= 0) return
+    if (req.payout === "pay") return
+    // C4：現金 vs 補休的判斷要用「這筆加班發生的那個月」當時生效的規則，不是
+    // 「今天」的規則——否則 HR 調整 compTime 設定（即使排了下個月才生效）會讓
+    // 這個月已經用舊規則發過現金的加班，核准時又被新規則判定要再記一次補休，
+    // 造成雙重給付。period 以租戶時區歸月（start_at 是 UTC，月初凌晨切字串會拿到上個月）。
+    const period = localDateKey(req.start_at, await getTenantTimezone(tenantId)).slice(0, 7)
+    const { rules } = await loadRuleConfigFor(tenantId, period)
+    // Explicit 給付方式 on the request wins (加班費/補休 choice);
+    // only when the filer didn't choose do we fall back to the rule config.
+    const wantsComp = req.payout === "comp_time" || overtimeIsCompTime(rules)
+    if (!wantsComp) return
+    // 特休出勤日一律付現金、不入補休帳（2026-12-15）。依出勤日歸屬算目標值（otCompTargetHours，與結算對帳同口徑）：
+    // 全落在特休出勤日 → 寫一列 0 小時標記（之後特休被取消時由 reconcilePtoWorkCompTime 補入）；部分 → 只入非特休那段。
+    const { hours: target, ptoDay } = await otCompTargetHours(supabase, tenantId, req, hours)
+    if (target <= 0) {
+      const { error: markErr } = await supabase.from("comp_time_ledger").insert({
+        tenant_id: tenantId,
+        employee_id: req.employee_id,
+        source_request_id: req.id,
+        hours_earned: 0,
+        hours_used: 0,
+        note: ptoDay ? PTO_COMP_MARKER_NOTE : NO_OT_COMP_MARKER_NOTE,
+      })
+      if (markErr) throw new Error(`ledger PTO-day marker: ${markErr.message}`)
+      logger.info({ requestId: req.id, tenantId }, "ledger: OT on PTO day → paid in cash, comp-time not credited")
+      return
+    }
+    await creditCompTime(supabase, tenantId, req, target)
+    return
+  }
+
+  if (req.kind === "fix_punch") {
+    await materializeFixPunch(supabase, tenantId, req)
+    return
+  }
+
+  if (req.kind === "business_trip") {
+    await openAdvance(supabase, tenantId, req, "trip")
+    return
+  }
+
+  if (req.kind === "petty_cash") {
+    await openAdvance(supabase, tenantId, req, "petty_cash")
+    return
   }
 }

@@ -192,9 +192,14 @@ describe("一張單多段、日期不連續 — 月結與年度請假表", () =>
     expect(slices.reduce((sum, s) => sum + s.minutes, 0)).toBe(21 * 60)
   })
 
-  it("對照：同樣起訖但沒有 segments 的舊式單，才會把中間每個上班日都算進去（證明上面的結果來自 segments）", () => {
+  it("對照：同樣起訖但沒有 segments 的舊式單，從首日起依日期填滿 21 小時、會用到空檔日（證明上面的結果來自 segments）", () => {
     const legacy = __internal.sliceLeave({ ...req, segments: null }, ctx)
-    expect(legacy.map((s) => s.date)).toEqual(["2027-06-08", "2027-06-09", "2027-06-10", "2027-06-11", "2027-06-14", "2027-06-15", "2027-06-16"])
+    // 2026-12-28 起合計必須等於 hours（21 小時＝1,260 分）；以前 7 個上班日各算一整天＝56 小時，多扣 35 小時。
+    expect(legacy).toEqual([
+      { date: "2027-06-08", minutes: 480 },
+      { date: "2027-06-09", minutes: 480 },
+      { date: "2027-06-10", minutes: 300 },
+    ])
   })
 
   it("leaveIntervalsOf（遲到／早退抵減）：只掛在三個請假日、時段就是各段起訖，空檔日沒有請假時段", () => {

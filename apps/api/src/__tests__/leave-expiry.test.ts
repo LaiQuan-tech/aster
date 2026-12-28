@@ -11,7 +11,12 @@ import { clearTenantTimezoneCache } from "../lib/tenant-tz.js"
 import { rejectImplausibleDates } from "../middleware/date-guard.js"
 import { periodClosedErrorHandler } from "../middleware/period-closed.js"
 import { leaveExpiryRouter } from "../routes/leave-expiry.js"
-import { BELOW_STATUTORY_WARNING, countLeaveExpiry, dueDateOf, payoutAmount, remainingOf, settlementsHaveOverride } from "../services/annual-leave-expiry.js"
+import { overtimeBaseAllowanceTotal, parseRuleConfig } from "@hr/rules"
+import { setPageSizeForTests } from "../lib/select-all-pages.js"
+import { supabaseAdmin } from "../lib/supabase.js"
+import { loadFixedAllowancesByEmployee } from "../services/fixed-allowances.js"
+import { effectiveSalaryRowFor } from "../services/salary-raises.js"
+import { BELOW_STATUTORY_WARNING, countLeaveExpiry, dailyWageOf, dueDateOf, loadWageSource, payoutAmount, remainingOf, settlementsHaveOverride } from "../services/annual-leave-expiry.js"
 import { fake, OTHER_TENANT_ID, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 
 /** 特休到期與未休折現。⚠️ 識別碼、名稱、金額都是假值（repo 公開）。今天固定為 2026-12-27。 */
@@ -119,6 +124,101 @@ describe("GET /leave-expiry", () => {
     fake.db.payslips = [{ id: id(72), tenant_id: TENANT_ID, employee_id: EMP, period: "2026-12", status: "finalized" }]
     fake.db.period_closes = [{ id: id(73), tenant_id: TENANT_ID, period: "2027-01", status: "closed" }]
     expect((await list()).items[0].suggestedPeriod).toBe("2027-02")
+  })
+})
+
+describe("一日工資批次讀取（2026-12-28）", () => {
+  const RULES = parseRuleConfig({ attendance_bonus: { base: 0, tiers: [{ lateMinutesUpTo: null, deduct: 0 }] }, overtime: { rules: [{ when: "weekday_ot", multiplier: 1.34 }] }, night: { window: { from: "22:00", to: "06:00" }, multiplier: 0.2 }, payroll: { method: "monthly", dailyRegularHours: 8 } })
+  const num = (v: unknown) => Number(v ?? 0) || 0
+  const SALARY_RAISE_TABLE = "salary_raises"
+  /** 改批次之前的逐筆算法（commit 7439b769 的 dailyWageAt 原樣搬來當對照）。 */
+  async function dailyWageAt(tenantId: string, employeeId: string, date: string, hoursPerDay: number, rules: typeof RULES): Promise<{ wage: number | null; note: string }> {
+    const period = date.slice(0, 7)
+    const row = await effectiveSalaryRowFor(tenantId, employeeId, period, rules)
+    if (!row) return { wage: null, note: "還沒有薪資資料" }
+    const fmt = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 })
+
+    // 到期後才生效的調薪不算。先找到期日之後第一筆調薪的「原本薪」，沒有就用到期日以前最近一筆的「新本薪」。
+    const { data, error } = await supabaseAdmin
+      .from("salary_adjustments")
+      .select("effective_date, prev_salary, new_salary")
+      .eq("tenant_id", tenantId)
+      .eq("employee_id", employeeId)
+      .order("effective_date", { ascending: true })
+      .order("created_at", { ascending: true })
+    if (error) throw new Error(`leave-expiry (salary_adjustments): ${error.message}`)
+    const history = (data ?? []) as Array<{ effective_date: string; prev_salary: unknown; new_salary: unknown }>
+    const after = history.find((h) => h.effective_date > date)
+    const before = history.filter((h) => h.effective_date <= date).at(-1)
+    const past = after ? num(after.prev_salary) || num(before?.new_salary) : 0
+    const check = !after || num(after.prev_salary) > 0 ? "" : past > 0 ? `；依 ${before!.effective_date} 的調薪紀錄推算，請核對` : "；到期後有調薪，這裡用的是現在的薪資，請核對"
+
+    if (row.method === "hourly") {
+      const hourly = num(row.hourly_wage)
+      return hourly > 0
+        ? { wage: hourly * hoursPerDay, note: `時薪 ${fmt(hourly)} × ${hoursPerDay} 小時${after ? "；到期後有調薪，這裡用的是現在的時薪，請核對" : ""}` }
+        : { wage: null, note: "還沒填時薪" }
+    }
+    if (row.method === "by_attendance_days") {
+      const daily = num(row.daily_wage)
+      return daily > 0 ? { wage: daily, note: `日薪 ${fmt(daily)}${after ? "；到期後有調薪，這裡用的是現在的日薪，請核對" : ""}` } : { wage: null, note: "還沒填日薪" }
+    }
+    let base = past > 0 ? past : num(row.base_salary)
+    // 調薪中（還沒按完成）整個月都套新本薪；生效日在到期日之後就用舊本薪，和完成後算出來的一樣。
+    const raise = row.salary_raise
+    if (past <= 0 && raise && raise.mode !== "revert" && raise.prev_base > 0) {
+      const { data: raiseRow, error: raiseErr } = await supabaseAdmin.from(SALARY_RAISE_TABLE).select("effective_on").eq("tenant_id", tenantId).eq("id", raise.raise_id).maybeSingle()
+      if (raiseErr) throw new Error(`leave-expiry (salary_raises): ${raiseErr.message}`)
+      if (((raiseRow as { effective_on: string | null } | null)?.effective_on ?? "") > date) base = raise.prev_base
+    }
+    if (base <= 0) return { wage: null, note: "還沒填本薪" }
+    const allowances = overtimeBaseAllowanceTotal((await loadFixedAllowancesByEmployee(tenantId, period, [employeeId])).get(employeeId) ?? [])
+    return {
+      wage: (base + allowances) / 30,
+      note: (allowances > 0 ? `（本薪 ${fmt(base)} ＋ 固定津貼 ${fmt(allowances)}）÷ 30` : `本薪 ${fmt(base)} ÷ 30`) + check,
+    }
+  }
+  const people = Array.from({ length: 24 }, (_, i) => id(200 + i))
+  beforeEach(() => {
+    fake.db.salary_structures = people.slice(1).map((e, i) => ({ id: id(300 + i), tenant_id: TENANT_ID, employee_id: e, ...(i % 6 === 0 ? { method: "hourly", hourly_wage: "200" } : { method: "monthly", base_salary: String(40000 + i * 1000) }) }))
+    fake.db.salary_adjustments = people.flatMap((e, i) => (i % 3 === 0 ? [] : [
+      { id: id(400 + i), tenant_id: TENANT_ID, employee_id: e, effective_date: "2026-03-01", prev_salary: 30000 + i, new_salary: 35000 + i, created_at: "2026-03-01T00:00:00Z" },
+      ...(i % 3 === 1 ? [{ id: id(450 + i), tenant_id: TENANT_ID, employee_id: e, effective_date: "2026-11-15", prev_salary: 35000 + i, new_salary: 39000 + i, created_at: "2026-11-15T00:00:00Z" }] : []),
+    ]))
+    fake.db.salary_raises = people.filter((_, i) => i % 4 === 0).map((e, i) => ({ id: id(500 + i), tenant_id: TENANT_ID, employee_id: e, status: "pending", effective_on: "2026-10-20", start_period: "2026-10", new_base_salary: "60000", created_at: "2026-10-01T00:00:00Z" }))
+    fake.db.employee_fixed_allowances = people.filter((_, i) => i % 2 === 0).map((e, i) => ({ id: id(600 + i), tenant_id: TENANT_ID, employee_id: e, name: "職務津貼", amount: "3000", insurable: false, tax_type: "taxable", overtime_base: i % 3 !== 0, effective_from: "2026-10-01", effective_to: i % 2 === 0 ? "2026-10-31" : null, note: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z", deleted_at: null }))
+  })
+  it("各種身分（時薪、調薪前後、調薪中、固定津貼起訖）× 三個到期月份：金額和逐筆算完全相同", async () => {
+    const targets = people.flatMap((employeeId) => ["2026-02-28", "2026-10-15", "2026-10-31", "2026-11-30"].map((date) => ({ employeeId, date })))
+    const source = await loadWageSource(TENANT_ID, targets)
+    const got = targets.map((t) => dailyWageOf(source, t.employeeId, t.date, 8, RULES))
+    const want = []
+    for (const t of targets) want.push(await dailyWageAt(TENANT_ID, t.employeeId, t.date, 8, RULES))
+    expect(got).toEqual(want)
+    expect(new Set(got.map((g) => g.wage)).size).toBeGreaterThan(20)
+    expect(got.slice(0, 4).map((g) => g.wage)).toEqual([null, null, null, null])
+  })
+  it("查詢次數不隨人數增加", async () => {
+    const count = async (n: number) => {
+      const before = fake.reads.length
+      await loadWageSource(TENANT_ID, people.slice(0, n).map((employeeId) => ({ employeeId, date: "2026-10-31" })))
+      return fake.reads.length - before
+    }
+    await count(1)
+    const one = await count(1)
+    expect(one).toBeGreaterThan(0)
+    expect(await count(24)).toBe(one)
+  })
+  it("簽核中的特休與已定稿薪資單超過一頁也不漏", async () => {
+    fake.db.leave_requests = Array.from({ length: 7 }, (_, i) => ({ id: id(700 + i), tenant_id: TENANT_ID, employee_id: i === 6 ? EMP : STAFF, leave_type_id: TYPE, status: "pending", deleted_at: null, start_at: "2026-10-30T01:00:00Z" }))
+    fake.db.payslips = Array.from({ length: 7 }, (_, i) => ({ id: id(720 + i), tenant_id: TENANT_ID, employee_id: i === 6 ? EMP : id(800 + i), period: "2026-12", status: "finalized" }))
+    fake.limits.maxRows = 3
+    setPageSizeForTests(3)
+    try {
+      expect((await list()).items[0]).toMatchObject({ pendingRequests: 1, suggestedPeriod: "2027-01" })
+    } finally {
+      setPageSizeForTests()
+    }
   })
 })
 

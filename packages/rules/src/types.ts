@@ -471,6 +471,8 @@ export interface PayslipBreakdown {
   pensionVoluntary: number;
   /** 本期預支 (正值)。 */
   advance: number;
+  /** 所得稅代扣 (正值);沒有代扣 = 不帶。扣繳基礎 = 應發 − 勞退自提 − 請假扣款 − 遲到早退扣款 (不小於 0)。 */
+  incomeTax?: number;
   /** 請假扣款 (正值) = Σ 請假分鐘 ÷ 60 × 時薪 × deductRate。 */
   leaveDeduction: number;
   /**

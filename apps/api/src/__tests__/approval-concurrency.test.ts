@@ -144,6 +144,18 @@ async function pettyAtBossStep(): Promise<string> {
   return id
 }
 
+describe("核准後入帳失敗（2026-12-28）", () => {
+  it("預支沒建成 → 仍核准（200），回應帶 warnings 並通知人資", async () => {
+    const id = await pettyAtBossStep()
+    fake.injectError({ table: "advances", action: "insert", error: { message: "boom", code: "XX000" } })
+    const res = await post(`/requests/${id}/approve`, BOSS_TOKEN).send({})
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.status).toBe("approved")
+    expect(res.body.warnings).toEqual([expect.objectContaining({ code: "approval_effect_failed", kind: "petty_cash", autoRetry: false })])
+    expect((fake.db.notifications ?? []).filter((n) => n.employee_id === PA_ID && n.type === "approval_effect_failed")).toHaveLength(1)
+  })
+})
+
 describe("申請單：同時簽核只有一次成功", () => {
   it("老闆與平台管理員同時核准老闆關 → 一個 200、一個 409 not_pending；預支只開一筆、通知與稽核各一次", async () => {
     const id = await pettyAtBossStep()

@@ -1,7 +1,6 @@
 import { early } from "../lib/parallel.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
-import { applyEmployeeSalaryPolicy, applyNightPolicy } from "../services/employee-features.js"
 import { z } from "zod"
 import {
   insurableFixedAllowanceTotal,
@@ -36,8 +35,9 @@ import {
   loadPayrollInputs,
   nextPeriodFirstDay,
   relabelLeaveLines,
-  toSalaryStructure,
 } from "../services/payroll-inputs.js"
+import { payslipEngineArgs } from "../services/payslip-engine-args.js"
+import { writeDraftPayslips } from "../services/payslip-draft-write.js"
 import { dailyWageDoubleDeducted, loadEngineDays } from "../services/payroll-days.js"
 import { ensureStatutoryLeaveTypes } from "../services/statutory-leave-sync.js"
 import { SheetError, lockApprovedSheetFor } from "../services/attendance-sheets.js"
@@ -193,11 +193,8 @@ payrollRouter.post(
       const {
         rules,
         deductRateByCode,
-        dependentsByEmployee,
         expensesByEmployee,
         allowancesByEmployee,
-        advanceRecoveryByEmployee,
-        adjustmentsByEmployee,
       } = inputs
       const salaries = Array.from(inputs.salaryByEmployee.values())
       const employeeIds = salaries.map((s) => s.employee_id)
@@ -341,32 +338,8 @@ payrollRouter.post(
         ) {
           missingInsuredSalary.push(sal.employee_id)
         }
-        // 個人開關「不計夜間加給」（employees.features.noNightPremium）：夜間分鐘歸 0、倍率 0——連已核准月表快照
-        // 裡殘留的夜間分鐘也不計（services/employee-features.ts applyNightPolicy，月表試算用同一支）。
-        const policy = applyNightPolicy(
-          inputs.featuresByEmployee?.get(sal.employee_id),
-          daysByEmployee.get(sal.employee_id) ?? [],
-          rules,
-        )
-        const salaryInput = applyEmployeeSalaryPolicy(
-          inputs.featuresByEmployee?.get(sal.employee_id),
-          toSalaryStructure(
-            sal,
-            dependentsByEmployee.get(sal.employee_id) ?? 0,
-            advanceRecoveryByEmployee.get(sal.employee_id) ?? 0,
-          ),
-        )
-        const engineArgs: Parameters<typeof computePayslip> = [
-          policy.days,
-          salaryInput,
-          policy.rules,
-          expensesByEmployee.get(sal.employee_id) ?? 0,
-          allowancesByEmployee.get(sal.employee_id) ?? 0,
-          // 一次性加減項（前期更正）：課稅補發進 gross、扣回進應扣、不課稅補發只加實發（引擎檔頭）。
-          adjustmentsByEmployee.get(sal.employee_id) ?? [],
-          // 員工固定津貼（2026-11-08）：當月有效的自動帶入；應稅進 gross、伙食費 2,400 內免稅只加實發（引擎檔頭）。
-          { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(sal.employee_id) ?? [], period, incomeTax: inputs.incomeTaxByEmployee?.get(sal.employee_id) },
-        ]
+        // 引擎參數和即時薪資共用同一支（services/payslip-engine-args.ts）。
+        const { policy, salaryInput, args: engineArgs } = payslipEngineArgs(inputs, sal, daysByEmployee.get(sal.employee_id) ?? [], period)
         let breakdown: ReturnType<typeof computePayslip>
         try {
           breakdown = computePayslip(...engineArgs)
@@ -505,14 +478,12 @@ payrollRouter.post(
         })
       }
 
-      if (rows.length > 0) {
-        const { error: upErr } = await supabaseAdmin
-          .from("payslips")
-          .upsert(rows, { onConflict: "tenant_id,employee_id,period" })
-        if (upErr) {
-          next(new Error(`POST /payroll/run (upsert): ${upErr.message}`))
-          return
-        }
+      // 寫入時逐列再確認「還不是已定案」：算到一半別人剛好定案的那幾張不覆寫，列進 skipped（reason＝finalized）。
+      const { blockedEmployeeIds: finalizedDuringRun } = await writeDraftPayslips(tenantId, period, rows)
+      const lateBlocked = new Set(finalizedDuringRun)
+      for (const id of finalizedDuringRun) {
+        skipped.push(id)
+        skippedDetails.push({ employeeId: id, reason: "finalized" })
       }
 
       // 定額補貼屬薪資所得，可能使該員需重新申報勞健保投保薪資。引擎不會
@@ -548,15 +519,17 @@ payrollRouter.post(
       }
 
       res.status(201).json({
-        generated: rows.length,
+        generated: rows.length - finalizedDuringRun.length,
         skipped,
         skippedDetails,
+        // 執行途中被別人定案、所以沒有覆寫的人（也列在 skipped／skippedDetails）；沒有＝[]。
+        finalizedDuringRun,
         // 整批執行時被略過的人的細節（沒有＝[]）。
         anomalies: gates.anomalies,
         settlements: gates.settlements,
         missingInsuredSalary,
         autoInsuredSalary,
-        approvedDiffs,
+        approvedDiffs: approvedDiffs.filter((d) => !lateBlocked.has(d.employeeId)),
         missingPensionWage,
         allowanceReview,
         insuredSalaryReview,
@@ -565,7 +538,7 @@ payrollRouter.post(
         adjustmentCount,
         unapprovedSheets,
         // 只提醒這次有產生薪資單的人（已定案／略過的不列）。
-        warnings: [...employeeIds.filter((id) => !skipped.includes(id)).flatMap(lateWarningFor), ...negativeNetWarnings],
+        warnings: [...employeeIds.filter((id) => !skipped.includes(id)).flatMap(lateWarningFor), ...negativeNetWarnings.filter((w) => !lateBlocked.has(w.employeeId))],
       })
     } catch (err) {
       next(err)

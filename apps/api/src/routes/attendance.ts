@@ -1,3 +1,4 @@
+import { fetchAllPages } from "../lib/select-all-pages.js"
 import { actorRoleOf } from "../lib/actor-status.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
@@ -112,7 +113,7 @@ attendanceRouter.get(
       // 有效角色：非在職降成 employee（lib/actor-status.ts）。
       const isHr = !!me && ["hr_admin", "platform_admin"].includes(actorRoleOf(me.id as string, me.role as string, (me as { status?: string | null }).status))
 
-      const buildQuery = (cols: string) => {
+      const buildQuery = (cols: string, pageFrom: number, pageTo: number) => {
         let query = supabaseAdmin.from("attendance_days").select(cols).eq("tenant_id", tenantId)
         if (isHr) {
           if (employeeId) query = query.eq("employee_id", employeeId)
@@ -123,13 +124,15 @@ attendanceRouter.get(
         }
         if (from) query = query.gte("work_date", from)
         if (to) query = query.lte("work_date", to)
-        return query.order("work_date", { ascending: true })
+        return query.order("work_date", { ascending: true }).order("id", { ascending: true }).range(pageFrom, pageTo)
       }
 
-      let result = await buildQuery(SELECT_COLS_P0)
+      // 全公司一個月很容易超過 1000 列（PostgREST 會靜默截斷）→ 分頁讀完。
+      const readAll = (cols: string) => fetchAllPages((pageFrom, pageTo) => buildQuery(cols, pageFrom, pageTo), "GET /attendance-days")
+      let result = await readAll(SELECT_COLS_P0)
       if (result.error && isMissingColumnError(result.error)) {
         warnSchemaGapOnce("attendance_days.p0_columns", result.error)
-        result = await buildQuery(SELECT_COLS)
+        result = await readAll(SELECT_COLS)
       }
       if (result.error) {
         next(new Error(`GET /attendance-days: ${result.error.message}`))

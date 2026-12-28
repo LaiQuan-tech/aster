@@ -122,3 +122,39 @@ describe("薪資所得扣繳稅額表（查表，115/116 年度）", () => {
     expect(incomeTaxSettingsOf({ payroll: { incomeTax: { method: "flat5" } } }).method).toBe("flat5")
   })
 })
+
+import { computePayslip } from "../payroll-engine.js"
+import { parseRuleConfig } from "../rules-schema.js"
+import type { AttendanceDay, SalaryStructure } from "../types.js"
+describe("月薪所得稅扣繳基礎：請假扣款、遲到早退扣款先減掉（2026-12-28）", () => {
+  const rules = parseRuleConfig({
+    attendance_bonus: { base: 0, tiers: [{ lateMinutesUpTo: null, deduct: 0 }] },
+    overtime: { rules: [{ when: "weekday_ot", multiplier: 1.34 }] },
+    night: { window: { from: "22:00", to: "06:00" }, multiplier: 0.2 },
+    payroll: { method: "monthly", dailyRegularHours: 8 },
+    leave_deduction: { lateEarly: { enabled: true } },
+  })
+  const day = (over: Partial<AttendanceDay>): AttendanceDay => ({ date: "2026-12-01", workedMinutes: 480, lateMinutes: 0, earlyLeaveMinutes: 0, overtimeMinutes: 0, nightMinutes: 0, dayType: "workday", ...over }) as AttendanceDay
+  const unpaid = (hours: number) => day({ workedMinutes: 0, leaves: [{ code: "personal", minutes: hours * 60, deductRate: 1 }] } as Partial<AttendanceDay>)
+  const slip = (base: number, days: AttendanceDay[], method: "table" | "flat5" = "table", over: Partial<SalaryStructure> = {}) =>
+    computePayslip(days, { method: "monthly", baseSalary: base, ...over } as SalaryStructure, rules, 0, 0, [], { period: "2026-12", incomeTax: { enabled: true, method, dependents: 0 } })
+  it("沒請假：基礎＝應發，和以前相同", () => {
+    expect(slip(96000, [day({})]).incomeTax).toBe(salaryWithholdingByTable(96000, 0, 2026))
+  })
+  it("96,000 請事假 2 天（扣 6,400）→ 用 89,600 查表＝0，不再扣 2,270", () => {
+    const s = slip(96000, [unpaid(16)])
+    expect(s.leaveDeduction).toBe(6400)
+    expect(s.gross).toBe(96000)
+    expect(salaryWithholdingByTable(96000, 0, 2026)).toBe(2270)
+    expect(s.incomeTax ?? 0).toBe(0)
+    expect(s.net).toBe(89600)
+  })
+  it("固定 5%：遲到扣款與勞退自提也先減", () => {
+    const s = slip(48000, [day({ lateMinutes: 60 }), unpaid(8)], "flat5", { pensionVoluntaryRate: 0.06 })
+    expect(s.lateEarlyDeduction).toBeGreaterThan(0)
+    expect(s.incomeTax).toBe(Math.round((s.gross - s.pensionVoluntary - s.leaveDeduction - s.lateEarlyDeduction) * 0.05))
+  })
+  it("整月沒領到薪水 → 稅 0，不會變負", () => {
+    expect(slip(48000, [unpaid(400)], "flat5").incomeTax ?? 0).toBe(0)
+  })
+})
