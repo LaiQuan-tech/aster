@@ -6,7 +6,6 @@ import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { MoneyInput } from "@/components/MoneyInput";
 import Link from "next/link";
 import { Button, Card, Empty, ErrorText, inputCls } from "@/components/admin-ui";
-import { FitToWidth } from "@/components/FitToWidth";
 import {
   BILLING_KIND_LABELS,
   receivableBadges,
@@ -34,7 +33,7 @@ import { useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { columnHasData } from "@/lib/visible-columns";
 
 /** 兩張子表固定欄寬比例（colgroup 合計 1074px＝外框最小寬 1100 扣邊框與內距），所有專案上下對齊；
- * 容器比 1100 寬時外框 w-full 填滿、欄寬等比放大（table-fixed），比 1100 窄時由 FitToWidth 縮放。 */
+ * 外框 w-full 填滿、欄寬等比縮放（table-fixed），不設最小寬，金額欄不被擠出畫面。 */
 const TABLE_W = "w-full table-fixed text-[13px]";
 const TH = "py-1.5 pr-2 font-normal";
 
@@ -248,8 +247,8 @@ export default function LedgerView({
         ) : shown.length === 0 ? (
           <Empty>{q.trim() || chip !== "all" ? "沒有符合條件的專案" : "目前沒有未完成的請款或放款"}</Empty>
         ) : (
-          <FitToWidth baseFontPx={13}>
-            <div className="w-full min-w-[1100px] space-y-6">
+          // 業主 2026-12-28：資料攤開不要左右捲——拿掉最小寬與實際大小縮放，欄寬等比縮進畫面，金額欄直接看得到。
+          <div className="w-full space-y-6">
               {shown.map((p) => (
                 <ProjectBlock
                   key={p.projectId}
@@ -261,7 +260,6 @@ export default function LedgerView({
                 />
               ))}
             </div>
-          </FitToWidth>
         )}
       </Card>
 
