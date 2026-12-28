@@ -1,11 +1,14 @@
 "use client";
 
 import { SHEET_STATUS_LABEL } from "@/lib/attendance-sheets-api";
-import { otAlertClass, type RosterRow } from "@/lib/attendance-statements-page";
+import { otAlertClass, sheetStatusTitle, type RosterRow } from "@/lib/attendance-statements-page";
+import type { PayStatusKey } from "@/lib/payroll-month-api";
+import { PayStatusTag } from "../../payroll/_components/PayStatusTag";
 import { anomalyPills, type SheetFocus } from "@/lib/sheet-focus";
 
 /**
  * 出勤統計表合併頁左側的員工清單（2026-11-09；取代原「出勤月表」列表頁的每員工一列）：
+ * 2026-12-28：每人多一個「薪資」狀態標籤（未產生／草稿／已定案／已鎖定…）；月表與薪資標籤滑鼠移上去都顯示意思與下一步。
  * 工號姓名、月表狀態、異常數（需處理紅／提醒黃）、加班累計與 36／40／46 小時警示、送出／核准時間；點選＝右側顯示該員工。
  */
 
@@ -19,7 +22,10 @@ export function EmployeeRoster({
   selectedId,
   onSelect,
   deptName,
+  payStatusById,
 }: {
+  /** 每人這個月的薪資狀態（草稿／已定案／已鎖定…）；沒給（非人資、還沒載入）就只顯示月表狀態。 */
+  payStatusById?: ReadonlyMap<string, PayStatusKey> | null;
   rows: readonly RosterRow[];
   selectedId: string;
   /** focus：點的是「需處理／提醒」藥丸（直接到該員工的異常清單）。 */
@@ -33,6 +39,7 @@ export function EmployeeRoster({
         const s = row.sheet;
         const selected = row.employeeId === selectedId;
         const dept = deptName(row.deptId ?? s?.deptId ?? null) ?? s?.department ?? null;
+        const pay = payStatusById?.get(row.employeeId) ?? null;
         return (
           <li key={row.employeeId}>
             <button
@@ -48,11 +55,18 @@ export function EmployeeRoster({
                   {!row.active && <span className="ml-1 text-xs font-normal text-gray-400">已離職</span>}
                 </span>
                 <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${s ? "bg-gray-100 text-gray-700" : "bg-white text-gray-400 ring-1 ring-gray-200"}`}
+                  title={sheetStatusTitle(s ? s.status : "none", s ? SHEET_STATUS_LABEL[s.status] : "無月表")}
+                  className={`shrink-0 cursor-help rounded-full px-2 py-0.5 text-[11px] ${s ? "bg-gray-100 text-gray-700" : "bg-white text-gray-400 ring-1 ring-gray-200"}`}
                 >
                   {s ? SHEET_STATUS_LABEL[s.status] : "無月表"}
                 </span>
               </div>
+              {pay && (
+                <div className="mt-1 flex items-center gap-1.5 text-[11px]" data-testid={`roster-pay-status-${row.employeeId}`}>
+                  <span className="text-gray-400">薪資</span>
+                  <PayStatusTag status={pay} size="sm" />
+                </div>
+              )}
               {s && (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                   {dept && <span className="text-gray-400">{dept}</span>}

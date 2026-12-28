@@ -7,6 +7,9 @@ import {
   filterRoster,
   readStatementsQuery,
   sheetActions,
+  SHEET_STATUS_HELP,
+  sheetStatusTitle,
+  STATEMENT_STATUS_TILES,
   hasAnomaly,
   statusStats,
   todoSummary,
@@ -174,6 +177,15 @@ describe("需要處理什麼（todoSummary／只看需處理）", () => {
   it("只看需處理：已核准的不出現，異常在最前面", () => {
     const out = filterRoster(rows, { status: "", dept: "", anomaly: false, query: "", todoOnly: true });
     expect(out.map((r) => r.employeeId)).toEqual(["e2", "e1", "e3", "e4", "e6"]);
+  });
+
+  it("月表狀態說明：每個狀態（含無月表）都有意思＋下一步，給滑鼠提示用", () => {
+    for (const st of [...STATEMENT_STATUS_TILES, "none" as const]) {
+      const h = SHEET_STATUS_HELP[st];
+      expect(h.meaning && h.next).toBeTruthy();
+      expect(sheetStatusTitle(st, "標籤")).toBe(`出勤月表・標籤：${h.meaning}\n下一步：${h.next}`);
+    }
+    expect(sheetStatusTitle("locked", "已鎖定")).toContain("不能再改");
   });
 
   it("下一步：全無月表→產生；全核准→去月結發薪；只剩待主管審→審核中心", () => {

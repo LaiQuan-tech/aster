@@ -260,3 +260,98 @@ export function rowBadges(r: PeriodEmployeeRow): RowBadge[] {
   if (out.length === 0) out.push({ text: r.ready ? "✓ 已完成" : "待處理", tone: r.ready ? "ok" : "warn" });
   return out;
 }
+
+/* ------------------------------------------------------------ 薪資狀態 --- */
+
+/**
+ * 每人一個「薪資狀態」標籤（2026-12-28 業主：「怎麼知道誰的薪資資料表已鎖定？或是在哪狀態」）。
+ * 由薪資單狀態＋該月是否已鎖定推導，一人只會落在一個狀態；順序＝流程由前到後。
+ */
+export type PayStatusKey = "no_setup" | "none" | "stale" | "draft" | "finalized" | "sent" | "locked" | "not_required";
+
+export const PAY_STATUS_ORDER: readonly PayStatusKey[] = ["no_setup", "none", "stale", "draft", "finalized", "sent", "locked", "not_required"];
+
+export interface PayStatusInfo {
+  label: string;
+  tone: "bad" | "warn" | "info" | "ok" | "none";
+  /** 這個狀態是什麼意思。 */
+  meaning: string;
+  /** 下一步要做什麼。 */
+  next: string;
+}
+
+export const PAY_STATUS_INFO: Record<PayStatusKey, PayStatusInfo> = {
+  no_setup: {
+    label: "沒薪資設定",
+    tone: "bad",
+    meaning: "這位在職，但還沒有薪資設定（或沒填完整），系統算不出薪資。",
+    next: "在「沒薪資設定」補上本薪或時薪，再執行薪資。",
+  },
+  none: {
+    label: "未產生",
+    tone: "bad",
+    meaning: "這個月還沒有算出這位的薪資單。",
+    next: "按「執行薪資」產生；如果被略過，先處理「需要處理」列出的原因。",
+  },
+  stale: {
+    label: "需重算",
+    tone: "bad",
+    meaning: "薪資單是草稿，但之後固定津貼或勞退設定改過，金額已經不是最新的。",
+    next: "再按一次「執行薪資」重算，核對後定案。",
+  },
+  draft: {
+    label: "草稿",
+    tone: "warn",
+    meaning: "薪資已算出來，還可以修改、重算，還沒定案。",
+    next: "核對金額沒問題後按「定案」。",
+  },
+  finalized: {
+    label: "已定案",
+    tone: "info",
+    meaning: "金額已確認定案，但薪資條還沒寄給本人。",
+    next: "確認發薪並寄送薪資條，全部完成後鎖定這個月。",
+  },
+  sent: {
+    label: "已寄送",
+    tone: "info",
+    meaning: "薪資單已定案，薪資條也寄給本人了；這個月還沒鎖定。",
+    next: "全員完成後按「完成發薪並鎖定」。",
+  },
+  locked: {
+    label: "已鎖定",
+    tone: "ok",
+    meaning: "這個月已完成發薪並鎖定，薪資單與出勤月表都不能再改。",
+    next: "不用再處理；要更正請用「前期更正」，或由老闆（或老闆指定的人）重新開放。",
+  },
+  not_required: {
+    label: "不需發薪",
+    tone: "none",
+    meaning: "這個月不用產生薪資單（例如不在職期間）。",
+    next: "不用處理。",
+  },
+};
+
+/** 一位員工的薪資狀態；periodStatus＝該月月結狀態（closed＝已鎖定）。 */
+export function payStatusOf(r: Pick<PeriodEmployeeRow, "payslip" | "salaryGap">, periodStatus: PeriodStatus | null): PayStatusKey {
+  const p = r.payslip;
+  if (p.status === "finalized") return periodStatus === "closed" ? "locked" : p.sentAt ? "sent" : "finalized";
+  if (p.status === "draft") return p.stale.length > 0 ? "stale" : "draft";
+  if (r.salaryGap) return "no_setup";
+  return p.required ? "none" : "not_required";
+}
+
+/** 滑鼠移到標籤上顯示的說明：意思＋下一步。 */
+export function payStatusTitle(key: PayStatusKey): string {
+  const info = PAY_STATUS_INFO[key];
+  return `${info.label}：${info.meaning}\n下一步：${info.next}`;
+}
+
+/** 各狀態人數（上方統計用）。 */
+export function payStatusCounts(
+  rows: readonly Pick<PeriodEmployeeRow, "payslip" | "salaryGap">[],
+  periodStatus: PeriodStatus | null,
+): Record<PayStatusKey, number> {
+  const out = Object.fromEntries(PAY_STATUS_ORDER.map((k) => [k, 0])) as Record<PayStatusKey, number>;
+  for (const r of rows) out[payStatusOf(r, periodStatus)] += 1;
+  return out;
+}

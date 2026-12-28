@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card } from "@/components/admin-ui";
 import type { AttentionGroup, AttentionItem } from "@/lib/payroll-attention";
@@ -46,7 +47,7 @@ function Rows({ items, nameOf, onPick }: { items: readonly AttentionItem[]; name
 }
 
 /**
- * 月結發薪頁「需要處理」：先看計數（一眼），點開分組才看誰、什麼事、去哪裡處理。
+ * 月結發薪頁「需要處理」：預設收合成一行（總項數＋各類計數），展開後點開分組才看誰、什麼事、去哪裡處理。
  * 說明文字收進分組內（hint），預設不佔版面。判斷都在 lib/payroll-attention.ts。
  */
 export function PayrollAttentionCard({
@@ -56,7 +57,10 @@ export function PayrollAttentionCard({
   errors,
   nameOf,
   onPick,
+  openKey = 0,
 }: {
+  /** 變動（>0）＝從頁面頂列的數字點進來，把收合的明細打開。 */
+  openKey?: number;
   groups: readonly AttentionGroup[];
   /** 剛執行薪資那一次的其他提醒（收合）。 */
   notes: readonly AttentionItem[];
@@ -69,27 +73,47 @@ export function PayrollAttentionCard({
 }) {
   const clear = !loading && groups.length === 0 && errors.length === 0;
   const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const hasDetail = groups.length > 0 || notes.length > 0;
+  // 2026-12-28 業主：「這下面好複雜，簡化他」——整張預設收合成一行（項數＋各類計數），要處理才展開。
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (openKey > 0) setOpen(true);
+  }, [openKey]);
   return (
     <Card>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-gray-900">需要處理</h2>
         {!loading && total > 0 && (
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-red-700">{total} 項</span>
         )}
-        {clear && <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700">全部就緒</span>}
+        {loading && groups.length === 0 && <span className="text-xs text-gray-400">檢查中…</span>}
+        {clear && <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700">✓ 沒有需要處理的項目</span>}
+        {groups.length > 0 && (
+          <span className="min-w-0 truncate text-xs text-gray-400">{groups.map((g) => `${g.title} ${g.items.length}`).join("・")}</span>
+        )}
+        {hasDetail && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="ml-auto shrink-0 rounded-md border border-gray-200 px-3 py-1 text-xs font-medium"
+            data-testid="payroll-attention-toggle"
+          >
+            {open ? "收合" : "展開明細"}
+          </button>
+        )}
       </div>
-      <div className="mt-2" data-testid="payroll-attention">
-        {errors.map((e) => (
-          <p key={e} role="alert" className="py-1 text-sm text-red-600">
-            {e}
-          </p>
-        ))}
-        {loading && groups.length === 0 && <p className="text-sm text-gray-400">檢查中…</p>}
-        {clear && <p className="text-sm text-green-700">✓ 沒有需要處理的項目</p>}
+      {errors.map((e) => (
+        <p key={e} role="alert" className="mt-1 py-1 text-sm text-red-600">
+          {e}
+        </p>
+      ))}
+      {/* 收合時明細仍在畫面結構裡（hidden），展開不用重抓。 */}
+      <div className={open ? "mt-2" : "hidden"} data-testid="payroll-attention">
         {groups.length > 0 && (
           <div className="divide-y divide-gray-100">
-            {groups.map((g, idx) => (
-              <details key={g.key} open={idx === 0} data-testid={`attention-${g.key}`} className="group py-1">
+            {groups.map((g) => (
+              <details key={g.key} data-testid={`attention-${g.key}`} className="group py-1">
                 <summary className="flex cursor-pointer select-none items-center gap-2 py-1.5" title={g.hint}>
                   <span className={`h-2 w-2 shrink-0 rounded-full ${GROUP_TONE[g.key]}`} aria-hidden />
                   <span className="text-sm font-medium text-gray-900">

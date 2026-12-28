@@ -80,16 +80,22 @@ const LEAF_HREFS: Record<string, string[]> = {
   approvals: ["/admin/approvals"],
 };
 const leafHrefsOf = (tab: OldTab): string[] => LEAF_HREFS[tab.key] ?? [tab.href];
-/** 現在看得到的葉頁（子分頁 href 去掉 ?status=all 這類檢視參數；工作日誌的 ?view=worklog 是頁面本身，保留）。 */
-const visible = (roleNav: RoleNavConfig, modules: AdminModulesConfig) =>
-  sectionsForRole(roleNav, modules)
-    .flatMap((s) =>
-      tabsForSection(s.key, modules, { roleNav }).flatMap((t) =>
-        t.children && t.children.length > 0 ? t.children.map((c) => c.href) : [t.href],
-      ),
-    )
-    .map((href) => href.replace("?status=all", ""))
-    .sort();
+/**
+ * 現在看得到的葉頁（子分頁 href 去掉 ?status=all 這類檢視參數；工作日誌的 ?view=worklog 是頁面本身，保留）。
+ * 2026-12-28 會計選單合併：請款與放款頁（/admin/disbursements）的四個檢視拆成請款／放款底下的子分頁（?view=），
+ * 都是同一頁（合併前的 disbursements／list），去掉 ?view= 後去重再比。
+ */
+const visible = (roleNav: RoleNavConfig, modules: AdminModulesConfig) => [
+  ...new Set(
+    sectionsForRole(roleNav, modules)
+      .flatMap((s) =>
+        tabsForSection(s.key, modules, { roleNav }).flatMap((t) =>
+          t.children && t.children.length > 0 ? t.children.map((c) => c.href) : [t.href],
+        ),
+      )
+      .map((href) => href.replace("?status=all", "").replace(/^\/admin\/disbursements\?view=(receivables|payables|records)$/, "/admin/disbursements")),
+  ),
+].sort();
 
 const PRODUCTION: Saved = {
   sections: ["home", "finance", "attendance", "payroll", "people", "settings"],
@@ -178,21 +184,24 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
     });
     expect(tabs({ sections: ["finance"], tabs: { peoplePayroll: ["employees"], system: ["reports"] } })).toEqual({
       projects: ["projects", "bonus"], // finance 整區開放時專案與獎金分潤本來就在區內
+      generalAffairs: ["directory"], // 名冊當時也在會計區裡（2026-12-28 搬到總務區），總務區其他頁不補
     });
     // 沒有 sections＝舊的預設分區（不含假單與簽核），再取新清單的交集
     expect(tabs({ tabs: { peoplePayroll: ["departments"], attendanceApprovals: ["approvals", "statements"] } })).toEqual({
       hr: ["statements", "departments"],
       admin: ["leaveTypes", "shifts", "calendar", "rules", "essTabs", "aiAccess", "advanced"], // site／optionLists 頁已移除，對照不列
-      generalAffairs: ["duty", "vehicles"], // 公務車與值日／總機搬入總務區（settings 全開＋attendanceApprovals 限縮）
+      generalAffairs: ["directory", "duty", "vehicles"], // 名冊（finance 全開）、公務車與值日／總機搬入總務區（settings 全開＋attendanceApprovals 限縮）
       projects: ["projects", "bonus"],
     });
   });
 
   it("正式站目前的設定換算後的結果固定", () => {
     expect(navOf(PRODUCTION)).toEqual({
-      sections: ["home", "finance", "projects", "hr", "admin"],
+      // 2026-12-28 會計選單合併：disbursements 換成請款／放款底下的六個子分頁，名冊歸位總務區（看得到的頁不變）
+      sections: ["home", "finance", "projects", "hr", "generalAffairs", "admin"],
       tabs: {
-        finance: ["disbursements", "directory", "expenses"],
+        finance: ["ledger", "collection", "payables", "records", "approvals", "pivot", "expenses"],
+        generalAffairs: ["directory"],
         projects: ["projects"],
         hr: ["statements", "employees"],
         admin: ["aiAccess"], // 正式站勾的選項清單頁已移除，換算後管理區只剩個人頁 AI 連接
@@ -208,7 +217,8 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
     for (const key of ["hr", "finance"] as const) nav = toggleRoleSection(toggleRoleSection(nav, key, false), key, true);
     const reread = navOf(nav);
     expect(reread.sections).toEqual(expect.arrayContaining(["hr", "finance"]));
-    expect(sectionsForRole(reread, ALL_ON).map((s) => s.key)).toEqual(["home", "review", "projects", "admin"]);
+    // 總務區（預設只有名冊）沒被取消，照舊在
+    expect(sectionsForRole(reread, ALL_ON).map((s) => s.key)).toEqual(["home", "review", "projects", "generalAffairs", "admin"]);
     for (const { key, href } of [...BEFORE.approvals, ...BEFORE.attendance, ...BEFORE.payroll, ...BEFORE.people]) {
       // 簽核紀錄在審核中心（沒被取消），其餘人資／費用頁都關了
       if (href !== "/admin/approvals") {
@@ -217,12 +227,13 @@ describe("側欄合併前後，會計的範圍完全相同", () => {
       for (const section of ["hr", "finance"]) expect(accountantTabAllowed(featuresOf(nav), section, key), key).toBe(false);
     }
     const one = navOf({ sections: reread.sections, tabs: { ...reread.tabs, finance: nextRoleTabs("finance", reread.tabs.finance, "expenses", true) } });
-    expect(tabsForSection("finance", ALL_ON, { roleNav: one }).map((t) => t.key)).toEqual(["expenses"]);
+    // 費用與給付是「放款」的子分頁：只開那一頁
+    expect(tabsForSection("finance", ALL_ON, { roleNav: one }).map((t) => [t.key, t.children?.map((c) => c.key)])).toEqual([["payout", ["expenses"]]]);
   });
 
   it("會計的側欄入口：審核中心置頂、會計區在人資區前面；人資區進員工、管理區進 AI 連接", () => {
     const sections = sectionsForRole(ACCOUNTANT_DEFAULT_NAV);
-    expect(sections.map((s) => s.label)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
+    expect(sections.map((s) => s.label)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "總務", "管理"]);
     expect(Object.fromEntries(sections.map((s) => [s.label, s.href]))).toMatchObject({
       審核中心: "/admin/review",
       人資: "/admin/employees",
@@ -263,6 +274,12 @@ it("HR／平台管理員：合併前的每一頁都還在，也沒有多（新�
     "/admin/projects/board", // 專案看板（2026-12-27 新增）
     "/admin/departments?view=org", // 組織圖子分頁
     "/admin/permissions", // 權限設定
-  ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch" && href !== "/admin/leave-settlement" && href !== "/admin/special-leave-days"); // 法規更新併入法規追蹤；月底核銷／特殊假別併入假別頁籤
+    // 2026-12-28 會計選單合併：請款與放款頁的檢視、款項往來的收入／匯出成為請款／放款的子分頁（同一頁，href 帶檢視參數）
+    "/admin/disbursements?view=receivables",
+    "/admin/disbursements?view=payables",
+    "/admin/disbursements?view=records",
+    "/admin/cashflow?dir=in",
+    "/admin/cashflow?dir=out",
+  ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch" && href !== "/admin/leave-settlement" && href !== "/admin/special-leave-days" && href !== "/admin/cashflow" && href !== "/admin/payroll"); // 法規更新併入法規追蹤；月底核銷／特殊假別併入假別頁籤；款項往來改列收入／匯出兩個子分頁；月結發薪併入發薪水頁
   expect([...now].sort()).toEqual(expected.sort());
 });

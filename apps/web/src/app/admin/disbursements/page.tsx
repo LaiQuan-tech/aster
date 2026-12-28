@@ -4,7 +4,7 @@ import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Card, Empty, ErrorText, Segmented, inputCls } from "@/components/admin-ui";
+import { Card, Empty, ErrorText, inputCls } from "@/components/admin-ui";
 import { listVendors, type Vendor } from "@/lib/company-api";
 import { defaultActiveCompanyId, isCompanyActive } from "@/lib/company-options";
 import { belongsToCompany, currentCompanyId, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
@@ -26,7 +26,6 @@ import {
   type Payable,
 } from "@/lib/disbursements-api";
 import {
-  BILLING_DISBURSEMENT_VIEWS,
   buildLedger,
   parseBillingDisbursementView,
   type BillingDisbursementView,
@@ -38,7 +37,18 @@ import ReceivablesView from "./_views/ReceivablesView";
 import PayablesView, { type PayableGroupView } from "./_views/PayablesView";
 import RecordsView from "./_views/RecordsView";
 
+/** 各檢視在頁內的小標（子分頁列的名稱見 lib/admin-nav.ts 的 billing／payout）。 */
+const VIEW_HEADINGS: Record<BillingDisbursementView, string> = {
+  ledger: "客戶請款 × 廠商付款對照",
+  receivables: "應收催收",
+  payables: "應付建單",
+  records: "放款紀錄",
+};
+
 /**
+ * 2026-12-28 會計選單合併：這一頁的四個檢視分屬左選單「請款」（ledger／receivables）與「放款」（payables／records），
+ * 由 AdminShell 的子分頁列切換（網址不變，仍是 ?view=）。以下是原說明。
+ *
  * 請款與放款（2026-10-27 業主：「把請款與未收款跟放款融合，讓會計一目瞭然請款細節，並且打勾放款」）。
  * 原本兩個分頁——「請款與未收款」（/admin/projects/receivables）與「放款」（本頁）——合成一頁：
  *
@@ -314,13 +324,8 @@ function BillingDisbursementsPage() {
 
       <Card>
         <div className="flex flex-wrap items-center gap-3">
-          <Segmented
-            options={BILLING_DISBURSEMENT_VIEWS.map((v) => ({ value: v.value, label: v.label }))}
-            value={view}
-            onChange={setView}
-            className="w-full md:w-auto"
-            aria-label="請款與放款檢視切換"
-          />
+          {/* 2026-12-28 會計選單合併：檢視切換改由頁面頂部的子分頁列負責（請款＝客戶請款／應收催收，放款＝應付建單／放款紀錄…），這裡只留目前檢視名稱與關鍵字。 */}
+          <h2 className="text-sm font-semibold text-gray-700">{VIEW_HEADINGS[view]}</h2>
           <div className="grow" />
           {view !== "records" && (
             <input

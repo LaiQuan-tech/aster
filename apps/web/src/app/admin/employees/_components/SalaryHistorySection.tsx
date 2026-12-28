@@ -4,7 +4,7 @@
  * 員工內頁「薪資與勞健保」區的「調薪歷程」＋「勞健保調整歷程」（2026-11-10）。只是紀錄：不改目前本薪／級距、不影響薪資計算。
  *   • 存「員工薪資保險資料」時本薪或投保有變 → API 自動寫一筆（生效日／原因由 EmployeePayrollPanel 的對話框帶）
  *   • 「＋ 補登調薪紀錄」「＋ 補登投保調整」補歷史（紙本上的 114.3.26 投保薪資調整 33000 這類）
- *   • 投保調整紀錄可刪除（軟刪）；調薪紀錄的修改／刪除在「費用與給付 → 稅務」的調薪紀錄
+ *   • 投保調整紀錄可刪除（軟刪）；調薪紀錄的修改／刪除在「放款 → 費用與給付 → 稅務」的調薪紀錄
  * 只給 HR（員工內頁 canManage；API requireHrAdmin）。
  */
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
@@ -148,7 +148,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
         {/* 調薪歷程 */}
         <SectionRow
           title="調薪歷程"
-          tip="存「員工薪資保險資料」時本薪有變會自動記一筆；補登只寫歷史紀錄，不會改目前的本薪。修改／刪除在「費用與給付 → 稅務」的調薪紀錄。"
+          tip="存「員工薪資保險資料」時本薪有變會自動記一筆；補登只寫歷史紀錄，不會改目前的本薪。修改／刪除在「放款 → 費用與給付 → 稅務」的調薪紀錄。"
           summary={countText(salaryRows.length)}
           actions={
             <LinkButton

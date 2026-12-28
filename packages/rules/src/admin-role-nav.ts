@@ -3,12 +3,14 @@
  * 純函式，web（lib/admin-nav.ts roleNavOf）與 API（services/boss-summary.ts）共用這一份，兩端對同一筆設定的解讀才會一致。
  *
  * 2026-12-27 左選單改角色分區：首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／
- * 人資（hr：員工、組織圖、出勤、薪資、招募、考核）／會計（finance，key 沿用：老闆總覽、
- * 請款放款、款項往來、費用與給付、名冊）／專案（projects：案子狀態＋團隊分潤，含獎金分潤）／
+ * 人資（hr：員工、組織圖、出勤、薪資、招募、考核）／會計（finance，key 沿用：財務總覽、請款、放款）／專案（projects：案子狀態＋團隊分潤，含獎金分潤）／
  * 總務（generalAffairs：2026-12-27 新增，公務車由管理區、值日／總機與公告與資訊由人資區搬入）／管理（admin：設定＋系統）。
  * 搬家前勾過的設定（settings／admin 裡的公務車、hr／attendance／announce 裡的值日與公告、
  * 整個人資區或管理區開放）讀的時候歸位到 generalAffairs 分區，看得到的頁不變、不擴權；
- * 會計預設範圍不含總務區。
+ * 2026-12-28 會計選單合併：會計區只剩財務總覽（overview，原老闆總覽）／請款（billing）／放款（payout）；
+ * 原「請款與放款」（disbursements：list／approvals／pivot）、款項往來（cashflow）、費用與給付（expenses）
+ * 拆進請款與放款的子分頁，名冊（directory）搬到總務區。舊 key 讀的時候換算（LEGACY_FINANCE_TAB_EXPANSIONS、
+ * 名冊歸位到 generalAffairs），看得到的頁不變、不擴權；會計預設範圍的總務區只開名冊。
  * 有 children 的 tab 左欄只列父項，子分頁在頁面頂部；tabs 清單的 key 可以是父項（整個群組）
  * 或單一子分頁／葉分頁 key。舊分頁 key 全部保留成子分頁 key（employees、statements…），
  * 父項 key 刻意不與子分頁同名（員工群組 employeeRecords、子分頁 employees），
@@ -114,6 +116,20 @@ export const MERGED_ADMIN_SECTIONS: Readonly<Record<string, { section: string; t
  *   同 lateReports **刻意不設別名**：對應過去會把只勾過 HR 專屬功能的自訂角色放大成可見頁，舊 key 直接丟棄。
  * lateReports（遲到說明）併入打卡紀錄，但**刻意不設別名**：打卡紀錄是整頁打卡資料，把只勾遲到說明的自訂角色放大成它會越權，舊 key 直接丟棄。
  */
+/**
+ * 2026-12-28 會計選單合併：會計區（finance）已拆掉的舊分頁 key → 承接它的子分頁 key（一對多，只在 finance 分區套用）。
+ *   disbursements（原「請款與放款」父項＝整個群組）→ 對照／應收催收／應付建單／放款紀錄／待簽核／年度總覽，
+ *     **不含**費用與給付（expenses 原本是另一個 key）與款項往來（平台管理員限定）。
+ *   list（原「請款與放款」主頁，含四個檢視）→ 那四個檢視；approvals／pivot／expenses 的 key 沿用。
+ */
+export const LEGACY_FINANCE_TAB_EXPANSIONS: Readonly<Record<string, readonly string[]>> = {
+  disbursements: ["ledger", "collection", "payables", "records", "approvals", "pivot"],
+  list: ["ledger", "collection", "payables", "records"],
+};
+
+/** 2026-12-28 名冊從會計區搬到總務區：finance 裡的這些 key 讀的時候歸位到 generalAffairs。 */
+const DIRECTORY_TAB_KEYS: readonly string[] = ["directory", "clients", "vendors", "companies"];
+
 export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
   receivables: "disbursements",
   sheets: "statements",
@@ -129,12 +145,15 @@ export const LEGACY_TAB_ALIASES: Readonly<Record<string, string>> = {
  * 管理區一頁都不開（admin: []，選項清單頁移除後只剩個人頁「AI 連接」，personal 任何角色都有）。
  */
 export const ACCOUNTANT_DEFAULT_SCOPE: AccountantNavScope = {
-  sections: ["home", "review", "finance", "projects", "hr", "admin"],
+  sections: ["home", "review", "finance", "projects", "hr", "generalAffairs", "admin"],
   tabs: {
     review: ["review"],
-    finance: ["overview", "disbursements", "expenses", "directory"],
+    // 2026-12-28：財務總覽＋請款＋放款（父項＝整個群組；款項往來子分頁是平台管理員限定，會計仍看不到）。
+    finance: ["overview", "billing", "payout"],
     projects: ["projects"],
     hr: ["employees", "statements"],
+    // 名冊 2026-12-28 搬到總務區：會計照舊看得到名冊，總務區其他頁不開。
+    generalAffairs: ["directory"],
     admin: [],
   },
 };
@@ -154,7 +173,8 @@ export const ADMIN_TAB_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   law: ["lawTracking", "lawWatch"],
   announceInfo: ["announcements", "companyInfo"],
   knowledge: ["docs", "ask"],
-  disbursements: ["list", "approvals", "pivot"],
+  billing: ["ledger", "collection", "cashflowIn"],
+  payout: ["payables", "records", "approvals", "pivot", "expenses", "cashflowOut"],
   projects: ["projectList", "board"],
   directory: ["clients", "vendors", "companies"],
   attendanceRules: ["leaveTypes", "shifts", "calendar", "rules"],
@@ -183,6 +203,11 @@ const currentTabKey = (key: string): string => own(LEGACY_TAB_ALIASES, key) ?? k
 function splitTarget(target: string, fallbackSection: string): [string, string] {
   const slash = target.indexOf("/");
   return slash > 0 ? [target.slice(0, slash), target.slice(slash + 1)] : [fallbackSection, target];
+}
+
+/** 會計區的舊分頁 key 換成現行子分頁 key（一對多）；現行 key 原樣保留，重跑結果不變。 */
+function expandFinanceTabs(keys: readonly string[]): string[] {
+  return [...new Set(keys.flatMap((key) => own(LEGACY_FINANCE_TAB_EXPANSIONS, key) ?? [key]))];
 }
 
 /**
@@ -265,6 +290,8 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
             ? ["finance", "expenses"]
             : section === "finance" && (key === "projects" || key === "bonus")
               ? ["projects", key]
+              : section === "finance" && DIRECTORY_TAB_KEYS.includes(key)
+              ? ["generalAffairs", key] // 2026-12-28 名冊搬入總務區
               : section === "hr" && ["duty", "announceInfo", "announcements", "companyInfo"].includes(key)
                 ? ["generalAffairs", key]
                 : section === "admin" && ["vehicles", "list", "bookings", "trips", "settings"].includes(key)
@@ -317,6 +344,13 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     supplementGeneralAffairs(["vehicles"]);
   }
 
+  // 2026-12-28 名冊搬到總務區：整個會計區開放（列了、沒列 tabs）時名冊當時在會計區裡。
+  // 總務區沒被明列就補上名冊，不多不少（同上面值日／公告、公務車的補法）。明列了總務區就照明列的，不補：
+  // 換算結果存回去後總務區一定是明列的，之後在設定頁取消名冊才不會每次讀取又被補回來。
+  if (listed.has("finance") && !rawTabs.has("finance") && !listed.has("generalAffairs")) {
+    supplementGeneralAffairs(["directory"]);
+  }
+
   const tabs: Record<string, string[]> = {};
   for (const section of sections) {
     if (section === "home") continue;
@@ -337,7 +371,7 @@ export function accountantNavScope(features: unknown): AccountantNavScope {
     } else if (!listed.has(section)) {
       keys = []; // 只因舊分區的主要新家被加進來、實際一頁都沒開（payroll 只列 HR 限定頁）→ 空清單，不是整區
     }
-    if (keys) tabs[section] = keys;
+    if (keys) tabs[section] = section === "finance" ? expandFinanceTabs(keys) : keys;
   }
   return { sections: [...sections], tabs };
 }
@@ -352,9 +386,13 @@ export function accountantTabAllowed(features: unknown, section: string, tab: st
   if (!scope.sections.includes(section)) return false;
   const listed = own(scope.tabs, section);
   if (!listed) return true;
-  const key = currentTabKey(tab);
-  if (listed.includes(key)) return true;
-  const children = own(ADMIN_TAB_CHILDREN, key);
-  if (children) return children.some((child) => listed.includes(child));
-  return Object.entries(ADMIN_TAB_CHILDREN).some(([parent, subs]) => subs.includes(key) && listed.includes(parent));
+  const current = currentTabKey(tab);
+  // 會計區的舊 key（disbursements／list）查的是它拆出去的那幾頁：任一頁有開就算有開。
+  const keys = section === "finance" ? (own(LEGACY_FINANCE_TAB_EXPANSIONS, current) ?? [current]) : [current];
+  return keys.some((key) => {
+    if (listed.includes(key)) return true;
+    const children = own(ADMIN_TAB_CHILDREN, key);
+    if (children) return children.some((child) => listed.includes(child));
+    return Object.entries(ADMIN_TAB_CHILDREN).some(([parent, subs]) => subs.includes(key) && listed.includes(parent));
+  });
 }

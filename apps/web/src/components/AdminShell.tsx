@@ -461,6 +461,10 @@ function BackLink({ href, label }: { href: string; label: string }) {
 function backLabelFor(parentPath: string): string {
   const parent = resolveAdminPath(parentPath);
   if (parent.isDetail) return parent.title;
+  // 帶 query 的返回目標（放款單明細 → 放款紀錄檢視）：依 query 判定是哪個子分頁。
+  const q = parentPath.indexOf("?");
+  const queryNav = q >= 0 ? queryNavFor(parent.section, parentPath, parentPath.slice(q + 1)) : null;
+  if (queryNav) return queryNav.sub?.label ?? queryNav.tab.label;
   const tab = parent.tab ? ADMIN_TABS[parent.section].find((t) => t.key === parent.tab) : undefined;
   const sub = parent.sub ? tab?.children?.find((c) => c.key === parent.sub) : undefined;
   return (sub?.label ?? tab?.label ?? parent.title) || "首頁";

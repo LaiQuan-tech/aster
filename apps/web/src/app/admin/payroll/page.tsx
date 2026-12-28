@@ -4,6 +4,8 @@
  * 後台「月結發薪」（2026-11-09 業主核准：原「薪資資料與執行」/admin/payroll 與「薪資單」/admin/payslips 合併成一頁）。
  * 一頁看到當月每位員工還有什麼沒就緒，在列表逐一處理，全部就緒才「完成 YYYY-MM 發薪並鎖定」。
  *
+ *   - 2026-12-28 簡化：頂列只留鎖定狀態、待處理數字、下一步一顆按鈕，其餘動作與流程進度收進「更多」；
+ *     「需要處理」與「沒薪資設定補齊」預設收合；員工清單每人一個薪資狀態標籤（滑鼠移上去看說明）＋各狀態人數。
  *   - 頂部：月份；步驟條 ①檢查待辦 ②執行薪資 ③核對並定案 ④寄送薪資條 ⑤鎖定（lib/payroll-month-api.ts stepViews）；
  *     合計卡（原薪資單頁）；「執行薪資（全部）」「全部定案」「批次寄送 Email」「匯出工資清冊 CSV」（原邏輯與錯誤處理，
  *     含 period_closed 等閘門訊息）。
@@ -37,6 +39,8 @@ import {
   getPeriodEmployees,
   getRunCheck,
   lockBlockersOf,
+  payStatusCounts,
+  payStatusOf,
   payslipCell,
   rosterCounts,
   rosterLabel,
@@ -46,6 +50,7 @@ import {
   sheetCell,
   stepViews,
   type Cell,
+  type PayStatusKey,
   type PeriodEmployeeRow,
   type PeriodEmployeesResponse,
   type RosterFilter,
@@ -63,6 +68,7 @@ import { PeriodLockCard } from "./_components/PeriodLockCard";
 import { IncomeTaxCard } from "./_components/IncomeTaxCard";
 import { PayrollPaymentsCard } from "./_components/PayrollPaymentsCard";
 import { SalaryGapBatchCard } from "./_components/SalaryGapBatchCard";
+import { PayStatusStats, PayStatusTag } from "./_components/PayStatusTag";
 import { BatchAnomalyCard } from "../attendance-statements/_components/BatchAnomalyCard";
 import { MonthCloseFlowBar } from "@/components/MonthCloseFlowBar";
 import { SEND_SKIP_LABEL, money, payslipTotalsOf, PayslipLedgerTable, type PayslipRow } from "./_components/payslip-bits";
@@ -129,7 +135,18 @@ function Badges({ row }: { row: PeriodEmployeeRow }) {
   );
 }
 
-export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: string } = {}) {
+export default function PayrollMonthPage({
+  embeddedPeriod,
+  externalRefreshKey,
+  onData,
+}: {
+  /** 嵌入「發薪水」頁時由上方帶月份。 */
+  embeddedPeriod?: string;
+  /** 嵌入時：上方（待確認批次、月表簽核）有變動就加一，這裡跟著重抓。 */
+  externalRefreshKey?: number;
+  /** 嵌入時：逐人列表載入後回報給上方（左側員工清單顯示每人薪資狀態用）；請傳穩定的函式。 */
+  onData?: (data: PeriodEmployeesResponse) => void;
+} = {}) {
   const [period, setPeriod] = useState(() => currentMonthTaipei());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [urlReady, setUrlReady] = useState(false);
@@ -153,6 +170,13 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
   const [refreshKey, setRefreshKey] = useState(0);
   const [lockKey, setLockKey] = useState(0);
   const [adjFocus, setAdjFocus] = useState<{ employeeId: string; period: string; nonce: number } | null>(null);
+  /** 依薪資狀態篩選員工清單（點上方狀態人數）；null＝不篩。 */
+  const [payFilter, setPayFilter] = useState<PayStatusKey | null>(null);
+  /** 次要動作（執行薪資／全部定案／批次寄送／匯出）與流程進度收在「更多」。 */
+  const [showMore, setShowMore] = useState(false);
+  /** 從頂列數字點進來時，把收合的卡片打開。 */
+  const [gapOpenKey, setGapOpenKey] = useState(0);
+  const [attentionOpenKey, setAttentionOpenKey] = useState(0);
 
   // 嵌入「發薪水」頁（2026-12-28 合併）：月份跟上方出勤確認同步，不讀寫網址。
   useEffect(() => {
@@ -241,6 +265,17 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
     return load();
   }, [load]);
 
+  // 嵌入時：上方的待確認／簽核有變動 → 這裡的清單與「需要處理」跟著重抓（第一次掛載不算）。
+  const externalSeen = useRef(externalRefreshKey);
+  useEffect(() => {
+    if (externalSeen.current === externalRefreshKey) return;
+    externalSeen.current = externalRefreshKey;
+    void afterChange();
+  }, [externalRefreshKey, afterChange]);
+  useEffect(() => {
+    if (data) onData?.(data);
+  }, [data, onData]);
+
   // 顯示名稱：一次建 Map（lib/payroll-emp-name.ts），輸出與舊版 employees.find／roster.find 逐字相同。
   const empName = useMemo(() => makeEmpNameLookup(employees, data?.employees), [employees, data]);
 
@@ -256,7 +291,12 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
     const assigned = new Set(employees.filter((e) => e.company_id).map((e) => e.id));
     return rows.filter((r) => !assigned.has(r.employeeId)).length;
   }, [employees, rows]);
-  const visible = useMemo(() => sortRosterForAdmin(filterRoster(companyRows, filter, deferredKeyword)), [companyRows, filter, deferredKeyword]);
+  const periodStatus = data?.status ?? null;
+  const payCounts = useMemo(() => payStatusCounts(companyRows, periodStatus), [companyRows, periodStatus]);
+  const visible = useMemo(() => {
+    const base = sortRosterForAdmin(filterRoster(companyRows, filter, deferredKeyword));
+    return payFilter ? base.filter((r) => payStatusOf(r, periodStatus) === payFilter) : base;
+  }, [companyRows, filter, deferredKeyword, payFilter, periodStatus]);
   const counts = useMemo(() => rosterCounts(companyRows), [companyRows]);
   const groupCounts = useMemo(() => rosterCounts(rows), [rows]);
   const steps = useMemo(() => stepViews(rows, data?.status ?? null), [rows, data]);
@@ -399,7 +439,21 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
   function scrollToId(id: string) {
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
+  /** 待確認：上方有「待確認批次處理」就到那裡，沒有就打開本區的「需要處理」。 */
+  function goToAnomalies() {
+    if (document.getElementById("batch-anomalies")) scrollToId("batch-anomalies");
+    else openAttention();
+  }
+  function openAttention() {
+    setAttentionOpenKey((k) => k + 1);
+    scrollToId("payroll-attention-card");
+  }
+  function openSalaryGap() {
+    setGapOpenKey((k) => k + 1);
+    scrollToId("salary-gap-batch");
+  }
   function showBlocked() {
+    setPayFilter(null);
     setFilter("blocked");
     scrollToId("payroll-roster-card");
   }
@@ -414,7 +468,7 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
   const nextStep: { label: string; hint: string; run: () => void; disabled?: boolean } = locked
     ? { label: "已鎖定", hint: `${period} 已完成發薪`, run: () => scrollToId("payroll-lock-card") }
     : hardTotal > 0
-      ? { label: `先確認 ${hardTotal} 項待確認`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: () => scrollToId("batch-anomalies") }
+      ? { label: `先確認 ${hardTotal} 項待確認`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: goToAnomalies }
       : payslips.length === 0
         ? { label: "執行薪資", hint: "還沒有薪資單", run: () => void runAll(), disabled: busy || !urlReady }
         : groupTotals.draft > 0
@@ -459,8 +513,9 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
       {error && <ErrorText>{error}</ErrorText>}
 
       <Card>
-        {/* 頂列：月份＋鎖定狀態＋下一步（主要動作只給一個）＋其他動作 */}
-        <div className="flex flex-wrap items-end gap-3">
+        {/* 頂列（2026-12-28 業主：「這下面好複雜，簡化他」）：鎖定狀態＋待處理數字＋下一步一顆按鈕；
+            其餘動作（執行薪資／全部定案／批次寄送／匯出）與流程進度收進「更多」。 */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {!embeddedPeriod && (<label className="block text-xs font-medium text-gray-500">
             發薪月份
             <Input
@@ -478,40 +533,116 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
             />
           </label>)}
           <span
-            className={`mb-1 rounded-full px-2.5 py-1 text-xs font-semibold ${locked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}
+            className={`cursor-help rounded-full px-2.5 py-1 text-xs font-semibold ${locked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}
+            title={
+              locked
+                ? `${period} 已完成發薪並鎖定：薪資單與出勤月表都不能再改。\n下一步：不用再處理；要更正請用前期更正或重新開放。`
+                : `${period} 還沒鎖定：薪資還可以執行、修改、定案。\n下一步：照「下一步」按鈕做，全部完成後鎖定。`
+            }
             data-testid="payroll-lock-badge"
           >
             {locked ? "🔒 已鎖定" : "未鎖定"}
           </span>
-          <div className="mb-0.5 min-w-0">
-            <Button onClick={nextStep.run} disabled={nextStep.disabled} data-testid="payroll-next-step">
-              下一步：{nextStep.label}
-            </Button>
-            <p className="mt-1 max-w-md truncate text-xs text-gray-400" title={nextStep.hint}>{nextStep.hint}</p>
+          {/* 待處理：只有數字，點數字直達處理處 */}
+          <div className="flex flex-wrap items-center gap-1 text-sm" data-testid="payroll-overview">
+            <span className="text-xs text-gray-400">待處理</span>
+            {[
+              { label: "員工", value: counts.blocked, alert: counts.blocked > 0, title: `共 ${companyRows.length} 人，已完成 ${counts.ready} 人。點一下只看待處理的人。`, onClick: showBlocked },
+              {
+                label: "待確認",
+                value: attentionTotal,
+                alert: hardTotal > 0,
+                title: hardTotal > 0 ? `待確認 ${hardTotal} 項，要先處理。點一下看是誰、什麼事。` : attentionTotal > 0 ? "只有提醒，不擋發薪。點一下看明細。" : "沒有待確認項目。",
+                onClick: openAttention,
+              },
+              { label: "沒薪資設定", value: salaryGapCount, alert: salaryGapCount > 0, title: salaryGapCount > 0 ? "點一下展開補齊表。" : "全員已設定。", onClick: openSalaryGap },
+              {
+                label: "草稿",
+                value: totals.draft,
+                alert: totals.draft > 0,
+                title: `草稿待定案 ${totals.draft} 張・已定案 ${totals.finalized} 張・未寄 ${companySlips.filter((x) => x.status === "finalized" && !x.sent_at).length} 張`,
+                onClick: () => scrollToId("payroll-roster-card"),
+              },
+              ...(locked
+                ? []
+                : [
+                    {
+                      label: "卡住鎖定",
+                      value: blockers?.length ?? 0,
+                      alert: (blockers?.length ?? 0) > 0,
+                      title: (blockers?.length ?? 0) > 0 ? "這些人還有項目沒完成，不能鎖定。點一下看卡在誰。" : "可以鎖定。",
+                      onClick: () => scrollToId("payroll-lock-card"),
+                    },
+                  ]),
+            ].map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                onClick={t.onClick}
+                title={t.title}
+                className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${t.alert ? "bg-red-50 font-semibold text-red-700 hover:bg-red-100" : "bg-gray-50 text-gray-500 hover:bg-gray-100"}`}
+              >
+                {t.label} {loading && !data ? "…" : t.value}
+              </button>
+            ))}
           </div>
-          <div className="mb-0.5 flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
-              執行薪資（全部）
-            </Button>
-            <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
-              全部定案（{groupTotals.draft}）
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => void sendBatch()}
-              disabled={busy || groupTotals.finalized === 0}
-              title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
-            >
-              批次寄送 Email（{groupTotals.finalized}）
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
-            >
-              匯出 CSV
-            </Button>
-          </div>
+          <Button onClick={nextStep.run} disabled={nextStep.disabled} title={nextStep.hint} data-testid="payroll-next-step">
+            下一步：{nextStep.label}
+          </Button>
+          <button
+            type="button"
+            onClick={() => setShowMore((v) => !v)}
+            aria-expanded={showMore}
+            className="ml-auto rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700"
+            data-testid="payroll-more"
+          >
+            更多 {showMore ? "▴" : "▾"}
+          </button>
         </div>
+        <p className="mt-1 truncate text-xs text-gray-400" title={nextStep.hint}>{nextStep.hint}</p>
+
+        {showMore && (
+          <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
+                執行薪資（全部）
+              </Button>
+              <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
+                全部定案（{groupTotals.draft}）
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void sendBatch()}
+                disabled={busy || groupTotals.finalized === 0}
+                title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
+              >
+                批次寄送 Email（{groupTotals.finalized}）
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
+              >
+                匯出 CSV
+              </Button>
+            </div>
+            <MonthCloseFlowBar
+              period={period}
+              current={locked ? "lock" : hardTotal > 0 ? "anomalies" : salaryGapCount > 0 && payslips.length === 0 ? "salary" : "payroll"}
+              counts={{ anomalies: hardTotal, salary: salaryGapCount, payroll: groupTotals.draft }}
+            />
+            {/* 步驟進度：一行小徽章 */}
+            <ol className="flex flex-wrap gap-1.5" data-testid="payroll-steps">
+              {steps.map((s) => (
+                <li
+                  key={s.key}
+                  className={`rounded-full px-2.5 py-1 text-xs tabular-nums ${s.done ? "bg-green-50 font-medium text-green-700" : "bg-gray-50 text-gray-500"}`}
+                >
+                  {"①②③④⑤"[s.no - 1]} {s.label} {loading && !data ? "…" : s.progress}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
         <WholeGroupNote className="mt-2">執行薪資、全部定案、批次寄送與下方的鎖定，都會處理全集團所有人；步驟進度也是全集團。待確認提醒與沒有薪資設定的人數也是全集團。清單、合計與匯出只有這家公司。</WholeGroupNote>
         {runMsg && (
           <p role={runMsg.ok ? "status" : "alert"} className={`mt-3 whitespace-pre-line break-words text-sm ${runMsg.ok ? "text-green-700" : "text-red-600"}`}>
@@ -519,78 +650,6 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
           </p>
         )}
         {sendMsg && <p className="mt-2 break-words text-sm text-gray-600">{sendMsg}</p>}
-
-        <div className="mt-4">
-          <MonthCloseFlowBar
-            period={period}
-            current={locked ? "lock" : hardTotal > 0 ? "anomalies" : salaryGapCount > 0 && payslips.length === 0 ? "salary" : "payroll"}
-            counts={{ anomalies: hardTotal, salary: salaryGapCount, payroll: groupTotals.draft }}
-          />
-        </div>
-
-        {/* 待處理總覽：數字一眼看清，點數字直達處理處（一步） */}
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="payroll-overview">
-          {[
-            {
-              label: "待處理員工",
-              value: counts.blocked,
-              sub: `共 ${companyRows.length} 人 · 已完成 ${counts.ready}`,
-              alert: counts.blocked > 0,
-              onClick: showBlocked,
-            },
-            {
-              label: "待確認提醒",
-              value: attentionTotal,
-              sub: hardTotal > 0 ? `待確認 ${hardTotal} 項` : attentionTotal > 0 ? "僅提醒" : "無待確認項目",
-              alert: hardTotal > 0,
-              onClick: () => scrollToId("batch-anomalies"),
-            },
-            {
-              label: "沒薪資設定",
-              value: salaryGapCount,
-              sub: salaryGapCount > 0 ? "點此一頁補齊" : "全員已設定",
-              alert: salaryGapCount > 0,
-              onClick: () => scrollToId("salary-gap-batch"),
-            },
-            {
-              label: "薪資單",
-              value: totals.draft,
-              sub: `草稿待定案 · 已定案 ${totals.finalized} · 未寄 ${companySlips.filter((x) => x.status === "finalized" && !x.sent_at).length}`,
-              alert: totals.draft > 0,
-              onClick: () => scrollToId("payroll-roster-card"),
-            },
-            {
-              label: "鎖定",
-              value: locked ? "已鎖定" : (blockers?.length ?? 0),
-              sub: locked ? "本月已完成" : (blockers?.length ?? 0) > 0 ? "人卡住，不能鎖" : "可以鎖定",
-              alert: !locked && (blockers?.length ?? 0) > 0,
-              onClick: () => scrollToId("payroll-lock-card"),
-            },
-          ].map((t) => (
-            <button
-              key={t.label}
-              type="button"
-              onClick={t.onClick}
-              className={`rounded-xl border p-3 text-left transition hover:shadow-sm ${t.alert ? "border-red-200 bg-red-50/60" : "border-gray-100 bg-slate-50"}`}
-            >
-              <p className="text-xs font-medium text-gray-500">{t.label}</p>
-              <p className={`mt-0.5 text-2xl font-bold tabular-nums ${t.alert ? "text-red-700" : "text-gray-900"}`}>{loading && !data ? "…" : t.value}</p>
-              <p className="mt-0.5 truncate text-xs text-gray-400" title={t.sub}>{t.sub}</p>
-            </button>
-          ))}
-        </div>
-
-        {/* 步驟進度：一行小徽章，不佔版面 */}
-        <ol className="mt-3 flex flex-wrap gap-1.5" data-testid="payroll-steps">
-          {steps.map((s) => (
-            <li
-              key={s.key}
-              className={`rounded-full px-2.5 py-1 text-xs tabular-nums ${s.done ? "bg-green-50 font-medium text-green-700" : "bg-gray-50 text-gray-500"}`}
-            >
-              {"①②③④⑤"[s.no - 1]} {s.label} {loading && !data ? "…" : s.progress}
-            </li>
-          ))}
-        </ol>
 
         {/* 金額合計：一行，實發最醒目 */}
         <div className="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t border-gray-100 pt-3 text-sm" data-testid="payroll-totals">
@@ -607,13 +666,14 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
 
       {!(error && data?.period !== period) && (
         <div id="payroll-attention-card" className="scroll-mt-4">
-        <PayrollAttentionCard groups={groups} notes={notes} loading={!current} errors={attentionErrors} nameOf={empName} onPick={pickFromAttention} />
+        <PayrollAttentionCard openKey={attentionOpenKey} groups={groups} notes={notes} loading={!current} errors={attentionErrors} nameOf={empName} onPick={pickFromAttention} />
         </div>
       )}
 
       <IncomeTaxCard />
-      {!locked && <BatchAnomalyCard period={period} refreshKey={refreshKey} onChanged={() => void afterChange()} onPickEmployee={pickFromAttention} />}
-      {!locked && <SalaryGapBatchCard people={rows.filter((r) => r.salaryGap)} onChanged={() => void afterChange()} />}
+      {/* 嵌入「發薪水」頁時，同一張「待確認批次處理」已在頁面上方，這裡不重複。 */}
+      {!locked && !embeddedPeriod && <BatchAnomalyCard period={period} refreshKey={refreshKey} onChanged={() => void afterChange()} onPickEmployee={pickFromAttention} />}
+      {!locked && <SalaryGapBatchCard openKey={gapOpenKey} people={rows.filter((r) => r.salaryGap)} onChanged={() => void afterChange()} />}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <div id="payroll-roster-card" className="min-w-0 scroll-mt-4">
@@ -624,6 +684,10 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
               共 {companyRows.length} 人{counts.blocked > 0 ? ` · 待處理 ${counts.blocked}` : " · 全部完成"}
             </span>
             <span className="text-xs text-gray-300">待處理排前面，點人看明細</span>
+          </div>
+          {/* 各薪資狀態人數（點＝只看該狀態；滑鼠移上去看說明） */}
+          <div className="mb-3">
+            <PayStatusStats counts={payCounts} selected={payFilter} onSelect={setPayFilter} legend />
           </div>
           <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="搜尋工號或姓名" className="sm:w-56" aria-label="搜尋員工" />
@@ -656,7 +720,10 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate font-medium text-gray-900">{rosterLabel(r)}</span>
-                        <span className="shrink-0 text-xs tabular-nums"><CellView cell={payslipCell(r)} /></span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+                          <PayStatusTag status={payStatusOf(r, periodStatus)} />
+                          <CellView cell={payslipCell(r)} />
+                        </span>
                       </div>
                       <div className="mt-1.5"><Badges row={r} /></div>
                       <div className="mt-1.5 flex items-start justify-between gap-2 text-xs tabular-nums">
@@ -673,7 +740,8 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
                   <thead>
                     <tr className="border-b border-gray-200 text-xs text-gray-500">
                       <th className="py-2 pr-3">員工</th>
-                      <th className="py-2 pr-3">狀態</th>
+                      <th className="py-2 pr-3" title="這位這個月的薪資單在哪個階段；滑鼠移到標籤上看說明">薪資狀態</th>
+                      <th className="py-2 pr-3">待處理事項</th>
                       <th className="py-2 pr-3 text-right" title="系統現在算出來的實發金額，只供核對，不會存檔">即時薪資</th>
                       <th className="py-2 text-right">薪資單（實發）</th>
                     </tr>
@@ -691,6 +759,7 @@ export default function PayrollMonthPage({ embeddedPeriod }: { embeddedPeriod?: 
                             {rosterLabel(r)}
                           </button>
                         </td>
+                        <td className="py-2.5 pr-3"><PayStatusTag status={payStatusOf(r, periodStatus)} /></td>
                         <td className="py-2.5 pr-3"><Badges row={r} /></td>
                         <td className="py-2.5 pr-3 text-right tabular-nums"><LivePayCellView view={livePay} employeeId={r.employeeId} /></td>
                         <td className="py-2.5 text-right tabular-nums"><CellView cell={payslipCell(r)} /></td>

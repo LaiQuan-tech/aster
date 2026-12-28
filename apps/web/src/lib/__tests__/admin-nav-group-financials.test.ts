@@ -84,13 +84,25 @@ describe("集團總覽明細、款項往來：只給在職平台管理員（2026
   });
 
   it("款項往來分頁：不是平台管理員就不列；會計自訂範圍勾了也不列；其他頁不受影響", () => {
-    const keys = (canSeeGroupOverview: boolean) => tabsForSection("finance", null, { canSeeGroupOverview }).map((t) => t.key);
-    expect(keys(true)).toContain("cashflow");
-    expect(keys(false)).toEqual(["overview", "disbursements", "expenses", "directory"]);
-    // 直開網址（includeTab）時，手機頂列也不列出來
-    expect(tabsForSection("finance", null, { canSeeGroupOverview: false, includeTab: "cashflow" }).map((t) => t.key)).not.toContain("cashflow");
-    const nav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: { finance: ["overview", "cashflow"] } };
-    expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key)).toEqual(["overview"]);
+    // 2026-12-28 會計選單合併：款項往來是請款（收入）／放款（匯出）底下的子分頁，守門不變
+    const subKeys = (opts: Parameters<typeof tabsForSection>[2]) =>
+      tabsForSection("finance", null, opts).flatMap((t) => t.children?.map((c) => c.key) ?? [t.key]);
+    expect(subKeys({ canSeeGroupOverview: true })).toEqual(expect.arrayContaining(["cashflowIn", "cashflowOut"]));
+    expect(tabsForSection("finance", null, { canSeeGroupOverview: false }).map((t) => t.key)).toEqual(["overview", "billing", "payout"]);
+    expect(subKeys({ canSeeGroupOverview: false })).toEqual(["overview", "ledger", "collection", "payables", "records", "approvals", "pivot", "expenses"]);
+    // 直開網址（includeTab／includeSub）時，子分頁列也不列出來
+    expect(subKeys({ canSeeGroupOverview: false, includeTab: "billing", includeSub: "cashflowIn" })).not.toContain("cashflowIn");
+    expect(subKeys({ canSeeGroupOverview: false, includeTab: "payout", includeSub: "cashflowOut" })).not.toContain("cashflowOut");
+    for (const key of ["cashflow", "cashflowIn", "cashflowOut"]) {
+      const nav = { sections: ["home", "finance"] as AdminSectionKey[], tabs: { finance: ["overview", key] } };
+      expect(tabsForSection("finance", null, { roleNav: nav }).map((t) => t.key), key).toEqual(["overview"]);
+    }
+    // 帶 ?dir= 的款項往來網址同樣只給平台管理員
+    for (const path of ["/admin/cashflow?dir=in", "/admin/cashflow?year=2026&dir=out"]) {
+      expect(open("platform_admin", true, path), path).toBe(true);
+      expect(open("hr_admin", true, path), path).toBe(false);
+      expect(open("accountant", undefined, path), path).toBe(false);
+    }
     expect(open("hr_admin", false, "/admin")).toBe(true);
     expect(open("hr_admin", false, "/admin/disbursements")).toBe(true);
   });
@@ -102,7 +114,7 @@ describe("側欄「集團總覽」：首頁之後第二項，只有平台管理�
   it("各角色看到的項目；其他角色與原本的分區完全相同", () => {
     expect(labels("platform_admin", true)).toEqual(["首頁", "集團總覽", "審核中心", "人資", "會計", "專案", "總務", "管理"]);
     expect(labels("hr_admin", true)).toEqual(["首頁", "審核中心", "人資", "會計", "專案", "總務", "管理"]);
-    expect(labels("accountant", true)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
+    expect(labels("accountant", true)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "總務", "管理"]); // 總務＝名冊（2026-12-28 由會計區搬入）
     expect(labels("platform_admin", false)).not.toContain("集團總覽");
     for (const role of ["hr_admin", "accountant"]) expect(navItemsFor(roleNavOf(role, null), null, false)).toEqual(sectionsForRole(roleNavOf(role, null)));
   });

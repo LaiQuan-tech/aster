@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   filterRoster,
   lockBlockersOf,
+  PAY_STATUS_INFO,
+  PAY_STATUS_ORDER,
+  payStatusCounts,
+  payStatusOf,
+  payStatusTitle,
   payslipCell,
   rosterCounts,
   rowBadges,
@@ -117,6 +122,36 @@ describe("月結發薪：沒薪資設定＝提醒、徽章與明細一致（2026
     const none = { id: null, status: "none" as const, stale: [], sentAt: null, net: null };
     expect(payslipCell(row("1", { salaryGap: gapNone, payslip: { ...none, required: false } }))).toEqual({ text: "還沒有薪資設定", tone: "warn" });
     expect(payslipCell(row("2", { salaryGap: gapIncomplete, payslip: { ...none, required: true } }))).toEqual({ text: "月薪制缺本薪", tone: "bad" });
+  });
+
+  it("薪資狀態：一人一個狀態（沒設定／未產生／需重算／草稿／已定案／已寄送／已鎖定／不需發薪）", () => {
+    const none = { id: null, status: "none" as const, stale: [], sentAt: null, net: null };
+    const slip = (over: Partial<PeriodEmployeeRow["payslip"]>) => ({ id: "p", status: "draft" as const, required: true, stale: [], sentAt: null, net: 1, ...over });
+    expect(payStatusOf(row("1", { salaryGap: gapNone, payslip: { ...none, required: false } }), "open")).toBe("no_setup");
+    expect(payStatusOf(row("2", { payslip: { ...none, required: true } }), "open")).toBe("none");
+    expect(payStatusOf(row("3", { payslip: { ...none, required: false } }), "open")).toBe("not_required");
+    expect(payStatusOf(row("4", { payslip: slip({ stale: ["pension_settings"] }) }), "open")).toBe("stale");
+    expect(payStatusOf(row("5", { payslip: slip({}) }), "open")).toBe("draft");
+    expect(payStatusOf(row("6", { payslip: slip({ status: "finalized" }) }), "open")).toBe("finalized");
+    expect(payStatusOf(row("7", { payslip: slip({ status: "finalized", sentAt: "2026-12-05T00:00:00Z" }) }), "reopened")).toBe("sent");
+    // 已鎖定＝該月已月結鎖定而且這張已定案；鎖定的月份裡沒薪資單的人不會被寫成已鎖定。
+    expect(payStatusOf(row("8", { payslip: slip({ status: "finalized" }) }), "closed")).toBe("locked");
+    expect(payStatusOf(row("9", { payslip: { ...none, required: false } }), "closed")).toBe("not_required");
+    // 已有草稿的人即使設定有缺，也照薪資單的實際狀態顯示。
+    expect(payStatusOf(row("10", { salaryGap: gapIncomplete, payslip: slip({}) }), "open")).toBe("draft");
+  });
+
+  it("薪資狀態：人數統計加總＝總人數；每個狀態都有說明（意思＋下一步）給滑鼠提示用", () => {
+    const counts = payStatusCounts(rows, "open");
+    expect(counts).toMatchObject({ finalized: 1, stale: 1, sent: 1, not_required: 1, locked: 0 });
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(rows.length);
+    expect(payStatusCounts(rows, "closed")).toMatchObject({ locked: 2, finalized: 0, sent: 0 });
+    for (const k of PAY_STATUS_ORDER) {
+      const info = PAY_STATUS_INFO[k];
+      expect(info.label && info.meaning && info.next).toBeTruthy();
+      expect(payStatusTitle(k)).toBe(`${info.label}：${info.meaning}\n下一步：${info.next}`);
+    }
+    expect(payStatusTitle("locked")).toContain("不能再改");
   });
 
   it("步驟條 0/0 不算完成（沒有應有薪資單的人時，執行／定案不能亮綠）", () => {

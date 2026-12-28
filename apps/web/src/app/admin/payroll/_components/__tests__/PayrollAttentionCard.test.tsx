@@ -25,4 +25,16 @@ describe("PayrollAttentionCard", () => {
     expect(out).toContain("還有 5 項");
     expect(out).toContain("10 項");
   });
+  it("預設收合成一行：只有項數與各類計數，明細藏起來、分組不預先展開", () => {
+    const items = [{ employeeId: "1", text: "還沒有薪資設定", href: "/admin/employees/1?tab=salary", action: "填薪資設定" }];
+    const out = html({ groups: [{ key: "salary", title: "在職但沒有薪資設定", hint: "", items }] });
+    expect(out).toContain("在職但沒有薪資設定 1");
+    expect(out).toContain("展開明細");
+    expect(out).toContain('aria-expanded="false"');
+    expect(out).toMatch(/class="hidden"[^>]*data-testid="payroll-attention"/);
+    expect(out).not.toMatch(/<details[^>]* open/);
+  });
+  it("沒有明細可看時不出現展開按鈕", () => {
+    expect(html()).not.toContain("展開明細");
+  });
 });

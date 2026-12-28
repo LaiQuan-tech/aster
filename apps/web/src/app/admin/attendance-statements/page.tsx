@@ -42,6 +42,8 @@ import { BatchAnomalyCard } from "./_components/BatchAnomalyCard";
 import PayrollMonthPage from "../payroll/page";
 import { getMeCached } from "@/lib/ess-state";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
+import { payStatusCounts, payStatusOf, type PeriodEmployeesResponse } from "@/lib/payroll-month-api";
+import { PayStatusStats } from "../payroll/_components/PayStatusTag";
 
 /**
  * 後台「出勤統計表」（2026-11-09 業主：原「出勤月表與月結」/admin/attendance-sheets 併入，一頁完成「看＋簽核＋結算進度」）。
@@ -55,6 +57,8 @@ import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
  *     管理員一頁看金額，不跳月結發薪；發放／鎖定流程仍在月結發薪頁）。
  *     出勤月表畫面已移除（2026-12-28 業主確認）：資料與計算保留後端；逐日明細／簽核／重開／重算在
  *     月結發薪的員工面板（同一組 SheetReviewBar），待確認批次在本頁上方，列印／Excel 用薪資明細表與全員匯出。
+ *   - 2026-12-28：員工清單每人一個薪資狀態標籤（未產生／草稿／已定案／已鎖定…，滑鼠移上去看意思與下一步），
+ *     清單上方有各狀態人數；資料由下方薪資結算區回報（只有人資有）。下方區塊簡化見 ../payroll/page.tsx。
  *   - 網址：?employee=&period=&status=&dept=&anomaly=1（lib/attendance-statements-page.ts）；舊網址
  *     /admin/attendance-sheets（query 原樣）與 /admin/attendance-sheets/:id（→ ?sheet=:id）由 next.config 轉址過來。
  * 權限：HR／平台管理員／會計（同原兩頁；會計的金額在 API 端遮成「—」，簽核動作的守門在 API）。
@@ -111,6 +115,8 @@ export default function AttendanceStatementsPage() {
   const [showMore, setShowMore] = useState(false);
   const [isHr, setIsHr] = useState(false);
   useEffect(() => { getMeCached().then((me) => setIsHr(me.role === "hr_admin" || me.role === "platform_admin")).catch(() => setIsHr(false)); }, []);
+
+  const [payData, setPayData] = useState<PeriodEmployeesResponse | null>(null);
 
   const [periodClose, setPeriodClose] = useState<PeriodClose | null>(null);
   const [periodCloseState, setPeriodCloseState] = useState<"loading" | "ready" | "error">("loading");
@@ -258,6 +264,17 @@ export default function AttendanceStatementsPage() {
   const groupStats = useMemo(() => statusStats(sheets, dept), [sheets, dept]);
   const deptNameById = useMemo(() => new Map(departments.map((d) => [d.id, d.name])), [departments]);
   const selectedRow = roster.find((r) => r.employeeId === employeeId) ?? null;
+  // 每人的薪資狀態（2026-12-28 業主：「怎麼知道誰的薪資資料表已鎖定？或是在哪狀態」）：
+  // 資料由下方「薪資結算・發放鎖定」回報（同一份、不另外抓）；只有人資看得到，月份對不上就先不顯示。
+  const payStatusById = useMemo(() => {
+    if (!payData || payData.period !== period) return null;
+    return new Map(payData.employees.map((r) => [r.employeeId, payStatusOf(r, payData.status)]));
+  }, [payData, period]);
+  const payCounts = useMemo(() => {
+    if (!payData || payData.period !== period) return null;
+    const inScope = new Set(roster.filter((r) => !dept || (r.sheet?.deptId ?? r.deptId ?? null) === dept).map((r) => r.employeeId));
+    return payStatusCounts(payData.employees.filter((r) => inScope.has(r.employeeId)), payData.status);
+  }, [payData, period, roster, dept]);
 
   /** 點清單列＝換員工（清掉上一位的 #錨點）；點列上的「需處理／提醒」藥丸＝換員工並直接到異常清單。 */
   function selectEmployee(id: string, focus?: SheetFocus) {
@@ -518,6 +535,12 @@ export default function AttendanceStatementsPage() {
                   aria-label="搜尋員工"
                   className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-gray-400 focus:outline-none"
                 />
+                {payCounts && (
+                  <div className="mt-2 px-1" data-testid="roster-pay-stats">
+                    <p className="mb-1 text-[11px] text-gray-400">薪資狀態人數（滑鼠移上去看說明）</p>
+                    <PayStatusStats counts={payCounts} size="sm" legend />
+                  </div>
+                )}
                 <div className="mt-1 hidden items-center justify-between px-1 lg:flex">
                   <p className="text-xs text-gray-400">共 {visibleRoster.length} 人</p>
                   <button type="button" onClick={toggleRosterCollapsed} className="rounded px-1.5 py-0.5 text-xs text-gray-500 hover:bg-gray-100" aria-label="收合員工清單">
@@ -536,6 +559,7 @@ export default function AttendanceStatementsPage() {
                     selectedId={employeeId}
                     onSelect={selectEmployee}
                     deptName={(id) => (id ? (deptNameById.get(id) ?? null) : null)}
+                    payStatusById={payStatusById}
                   />
                 )}
               </div>
@@ -579,7 +603,7 @@ export default function AttendanceStatementsPage() {
       {isHr && (
         <section id="payroll-section" className="space-y-3 print:hidden">
           <h2 className="text-base font-semibold text-gray-900">薪資結算・發放鎖定</h2>
-          <PayrollMonthPage embeddedPeriod={period} />
+          <PayrollMonthPage embeddedPeriod={period} externalRefreshKey={barReload + statementReload} onData={setPayData} />
         </section>
       )}
     </div>

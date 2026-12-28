@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Card, ErrorText, Input } from "@/components/admin-ui";
 import { putSalaryStructure } from "@/lib/admin-api";
 import { apiErrorMessage } from "@/lib/api-client";
@@ -25,10 +25,18 @@ interface Draft {
 export function SalaryGapBatchCard({
   people,
   onChanged,
+  openKey = 0,
 }: {
   people: readonly PeriodEmployeeRow[];
   onChanged: () => void;
+  /** 變動（>0）＝從頁面頂列的數字點進來，把收合的表打開。 */
+  openKey?: number;
 }) {
+  const [open, setOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  useEffect(() => {
+    if (openKey > 0) setOpen(true);
+  }, [openKey]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [template, setTemplate] = useState("");
   const [paste, setPaste] = useState("");
@@ -120,24 +128,51 @@ export function SalaryGapBatchCard({
   return (
     <Card>
       <div id="salary-gap-batch" className="scroll-mt-4">
+        {/* 2026-12-28 業主：「這下面好複雜，簡化他」——預設收合成一行（人數＋下一步），展開才看表；
+            展開後主要動作只有「一次儲存」，套用範本／貼上匯入收進「更多」。 */}
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-gray-900">沒薪資設定，一頁補齊</h2>
+          <h2 className="text-sm font-semibold text-gray-900">沒薪資設定</h2>
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-red-700">{people.length} 人</span>
-          <span className="text-xs text-gray-400">逐人填本薪／時薪，投保級距留空＝自動對級距</span>
+          <span className="min-w-0 truncate text-xs text-gray-400">下一步：補上本薪／時薪，才算得出薪資</span>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="ml-auto shrink-0 rounded-md border border-gray-200 px-3 py-1 text-xs font-medium"
+            data-testid="salary-gap-toggle"
+          >
+            {open ? "收合" : "展開補齊"}
+          </button>
         </div>
+        {message && <p className="mt-2 text-sm text-green-700">{message}</p>}
+        {error && <div className="mt-2"><ErrorText>{error}</ErrorText></div>}
 
-        <div className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="text-xs font-medium text-gray-500">
-            範本金額（套用到還沒填的人）
-            <Input value={template} onChange={(e) => setTemplate(e.target.value)} inputMode="numeric" placeholder="例：30000" className="mt-1 w-36" />
-          </label>
-          <Button variant="secondary" onClick={applyTemplate} disabled={busy}>套用範本</Button>
-          <Button variant="secondary" onClick={() => setShowPaste((v) => !v)} disabled={busy}>貼上匯入</Button>
+        {open && (<>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button onClick={() => void saveAll()} disabled={busy || filled.length === 0} data-testid="salary-gap-save">
             {busy ? "儲存中…" : `一次儲存 ${filled.length} 人`}
           </Button>
+          <button
+            type="button"
+            onClick={() => setShowMore((v) => !v)}
+            aria-expanded={showMore}
+            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700"
+          >
+            更多 {showMore ? "▴" : "▾"}
+          </button>
+          <span className="text-xs text-gray-400">逐人填本薪／時薪，投保級距留空＝自動對級距</span>
         </div>
-        {showPaste && (
+        {showMore && (
+          <div className="mt-2 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-2">
+            <label className="text-xs font-medium text-gray-500">
+              範本金額（套用到還沒填的人）
+              <Input value={template} onChange={(e) => setTemplate(e.target.value)} inputMode="numeric" placeholder="例：30000" className="mt-1 w-36" />
+            </label>
+            <Button variant="secondary" onClick={applyTemplate} disabled={busy}>套用範本</Button>
+            <Button variant="secondary" onClick={() => setShowPaste((v) => !v)} disabled={busy}>貼上匯入</Button>
+          </div>
+        )}
+        {showMore && showPaste && (
           <div className="mt-2">
             <textarea
               value={paste}
@@ -150,8 +185,6 @@ export function SalaryGapBatchCard({
             <Button variant="secondary" onClick={applyPaste} disabled={busy || !paste.trim()}>對上清單</Button>
           </div>
         )}
-        {message && <p className="mt-2 text-sm text-green-700">{message}</p>}
-        {error && <div className="mt-2"><ErrorText>{error}</ErrorText></div>}
 
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -213,6 +246,7 @@ export function SalaryGapBatchCard({
           </table>
         </div>
         <p className="mt-2 text-xs text-gray-400">按出勤天數計薪、固定津貼、眷屬等進階設定，仍在員工頁「薪資」分頁；這裡只補讓薪資算得出來的最低設定。</p>
+        </>)}
       </div>
     </Card>
   );

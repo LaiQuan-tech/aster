@@ -39,7 +39,7 @@
  *     直開由 isAdminPathAllowed 帶 canSeeGroupOverview 擋下；API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
-import { ACCOUNTANT_DEFAULT_SCOPE, LEGACY_TAB_ALIASES, accountantNavScope } from "@hr/rules";
+import { ACCOUNTANT_DEFAULT_SCOPE, LEGACY_FINANCE_TAB_EXPANSIONS, LEGACY_TAB_ALIASES, accountantNavScope } from "@hr/rules";
 import { moduleValueEnabled } from "./ess-tabs";
 
 export { LEGACY_TAB_ALIASES };
@@ -79,6 +79,8 @@ export type AdminNavItem = Omit<AdminSection, "key"> & { key: AdminIconName };
 export interface AdminDetailDef {
   title: string;
   narrow?: boolean;
+  /** 返回鍵目標；省略＝去掉最後一段。放款單明細回「放款紀錄」檢視（帶 query），不是同路徑的請款主檢視。 */
+  parent?: string;
 }
 
 export interface AdminSubTab {
@@ -172,10 +174,10 @@ export interface ResolvedAdminRoute {
 
 /**
  * 角色分區，順序＝側欄順序（會計的側欄把「會計」排在「人資」前面，見 sectionsForRole）：
- * 首頁（老闆總覽）／審核中心（置頂，人資與會計都要審各自的）／人資／會計（記帳放款）／專案（案子狀態＋團隊分潤）／
+ * 首頁／審核中心（置頂，人資與會計都要審各自的）／人資／會計（2026-12-28 起只剩財務總覽、請款、放款三項）／專案（案子狀態＋團隊分潤）／
  * 總務（2026-12-27 新增，放在專案與管理之間；管理是設定＋系統，放最後）／管理。
- * 總務區收公務車（原管理區）、值日／總機與公告與資訊（原人資區）；廠商名冊、知識庫、專屬 Email、
- * 行事曆等也屬總務範疇，但分別與會計名冊、文件制度、員工帳號、出勤規則綁在一起，先不搬（見各分頁原區）。
+ * 總務區收公務車（原管理區）、值日／總機與公告與資訊（原人資區）、名冊（客戶／廠商／公司主體，2026-12-28 由會計區搬入）；
+ * 知識庫、專屬 Email、行事曆等也屬總務範疇，但分別與文件制度、員工帳號、出勤規則綁在一起，先不搬（見各分頁原區）。
  * 網址都沒變；會計範圍設定裡的舊分區 key 由 @hr/rules 的 MERGED_ADMIN_SECTIONS 換過來，不擴權。
  * 可見範圍沿用既有權限：會計只看得到會計範圍內的分區與子分頁（人資區只開員工、出勤統計表），
  * HR／平台管理員看全部（款項往來等 groupOverview 頁仍只給平台管理員）。
@@ -184,9 +186,9 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: "home", label: "首頁", icon: "home", href: "/admin", desc: "待處理事項與公司總覽" },
   { key: "review", label: "審核中心", icon: "review", href: "/admin/review", desc: "待我處理的審核，一頁看清" },
   { key: "hr", label: "人資", icon: "hr", href: "/admin/employees", desc: "員工、組織圖、出勤、薪資、招募與考核" },
-  { key: "finance", label: "會計", icon: "finance", href: "/admin/finance", desc: "老闆總覽、請款放款、費用與名冊" },
+  { key: "finance", label: "會計", icon: "finance", href: "/admin/finance", desc: "財務總覽、請款、放款" },
   { key: "projects", label: "專案", icon: "projects", href: "/admin/projects", desc: "每個案子的狀態與團隊分潤" },
-  { key: "generalAffairs", label: "總務", icon: "generalAffairs", href: "/admin/vehicles", desc: "公務車、值日／總機、公告與公司資訊" },
+  { key: "generalAffairs", label: "總務", icon: "generalAffairs", href: "/admin/vehicles", desc: "公務車、值日／總機、公告與公司資訊、名冊" },
   { key: "admin", label: "管理", icon: "admin", href: "/admin/leave-types", desc: "出勤規則、站台設定、報表與系統維運" },
 ];
 
@@ -393,29 +395,78 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     {
       // 2026-12-27 業主：「讓老闆一進來就可以知道，哪個專案的進度，以及有哪些錢要去
       // 請款，哪些錢要付給廠商，跟公司團隊人員」＋會計申請、老闆在這裡確認放款。
+      // 2026-12-28 業主：「改財務總覽」——原「老闆總覽」改名，key／網址不變。
       key: "overview",
-      label: "老闆總覽",
+      label: "財務總覽",
       href: "/admin/finance",
-      title: "老闆總覽",
+      title: "財務總覽",
       desc: "專案進度、待請款、待付廠商與團隊，一頁看清；待審核放款在這裡核准或退回",
     },
     {
-      // 2026-10-27 業主：「請款與未收款」併入「放款」→ 一個分頁「請款與放款」。分頁 key 沿用 disbursements
-      // （租戶自訂的會計範圍存的是 key，沿用才不會讓會計的分頁消失；舊 key receivables 見 LEGACY_TAB_ALIASES）。
-      // 舊網址 /admin/projects/receivables 轉到 ?view=receivables（ADMIN_REDIRECTS）。
-      key: "disbursements",
-      label: "請款與放款",
+      // 2026-12-28 業主：「剩下的合併功能，分請款跟放款兩個」。會計區左選單只剩財務總覽／請款／放款；
+      // 原「請款與放款」（key disbursements：list／approvals／pivot）、款項往來（cashflow）、費用與給付（expenses）
+      // 拆成這兩個父項的子分頁（頁面頂部頁籤列），網址全部不變：
+      //   請款＝/admin/disbursements 的對照總表（預設）與應收催收檢視＋款項往來的收入（?dir=in）
+      //   放款＝/admin/disbursements 的應付建單／放款紀錄檢視＋待簽核＋年度總覽＋費用與給付＋款項往來的匯出（?dir=out）
+      // 同一個 pathname 分屬兩個父項，由 queryNavFor 依 query 判定目前是哪個父項／子分頁。
+      // 權限不擴大：款項往來兩個子分頁仍是 hrOnly＋groupOverview（只給平台管理員）；費用與給付的 HR 區塊仍由頁內守門；
+      // 會計範圍的舊 key（disbursements／list／receivables）由 @hr/rules 的 LEGACY_FINANCE_TAB_EXPANSIONS 換成這裡的子分頁 key。
+      key: "billing",
+      label: "請款",
       href: "/admin/disbursements",
-      title: "請款與放款",
-      desc: "客戶請款（期別／發票／入帳／未收）與廠商付款（驗收／簽核／扣繳／實付）同一頁對照；已核准的放款單可打勾批次放款",
+      title: "請款",
+      desc: "客戶請款、應收催收與未收款；集團每一筆收入",
       children: [
         {
-          key: "list",
-          label: "請款與放款",
+          key: "ledger",
+          label: "客戶請款",
           href: "/admin/disbursements",
-          title: "請款與放款",
-          desc: "客戶請款（期別／發票／入帳／未收）與廠商付款（驗收／簽核／扣繳／實付）同一頁對照；已核准的放款單可打勾批次放款",
-          detail: { title: "匯款單" },
+          title: "客戶請款",
+          desc: "每個專案的客戶請款（期別／發票／入帳／未收）對照廠商付款（驗收／簽核／扣繳／實付）；已核准的放款單可打勾批次放款",
+        },
+        {
+          // 舊網址 /admin/projects/receivables 轉到這裡（ADMIN_REDIRECTS）。
+          key: "collection",
+          label: "應收催收",
+          href: "/admin/disbursements?view=receivables",
+          title: "應收催收",
+          desc: "未收款與逾期的請款期別：催收、登記發票與入帳",
+        },
+        {
+          // 款項往來（2026-12-27 業主：「集團專案每筆款項匯出＆收入的狀況」）的收入面；/admin/cashflow 不帶 dir 時也落在這裡（整張表）。
+          // hrOnly 讓會計設定不列出來勾（勾了也開不了）。
+          key: "cashflowIn",
+          label: "款項往來（收入）",
+          href: "/admin/cashflow?dir=in",
+          title: "款項往來",
+          desc: "集團每一筆收入與匯出",
+          hrOnly: true,
+          groupOverview: true,
+        },
+      ],
+    },
+    {
+      key: "payout",
+      label: "放款",
+      href: "/admin/disbursements?view=payables",
+      title: "放款",
+      desc: "應付建單、放款紀錄、簽核、年度總覽、費用與給付；集團每一筆匯出",
+      children: [
+        {
+          key: "payables",
+          label: "應付建單",
+          href: "/admin/disbursements?view=payables",
+          title: "應付建單",
+          desc: "未付的廠商期款：勾選期款建立放款單",
+        },
+        {
+          // 放款單明細 /admin/disbursements/[id] 歸在這個子分頁（resolveAdminPath 同前綴時 detail 路由優先）。
+          key: "records",
+          label: "放款紀錄",
+          href: "/admin/disbursements?view=records",
+          title: "放款紀錄",
+          desc: "放款單篩選、匯出、新增匯款與送簽；已付但沒有匯款單的款項也列在這裡",
+          detail: { title: "匯款單", parent: "/admin/disbursements?view=records" },
         },
         {
           key: "approvals",
@@ -431,57 +482,25 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           title: "放款年度總覽",
           desc: "一眼看今年給每家廠商／付款公司／專案多少錢，年底報稅用；只算已匯款（不含草稿／作廢）",
         },
-      ],
-    },
-    {
-      // 2026-12-27 業主：「集團專案每筆款項匯出＆收入的狀況」。hrOnly 讓會計設定不列出來勾（勾了也開不了）。
-      key: "cashflow",
-      label: "款項往來",
-      href: "/admin/cashflow",
-      title: "款項往來",
-      desc: "集團每一筆收入與匯出",
-      hrOnly: true,
-      groupOverview: true,
-    },
-    {
-      // 2026-11-09「稅務申報／現金給付（三節獎金、加班超額另計）／報銷／預支」合併成「費用與給付」；
-      // 舊網址轉到 ?section=tax／festival／overtime／advances（ADMIN_REDIRECTS）。HR 專屬區塊由頁內依權限隱藏。
-      // 2026-12-27 角色分區：從人事移到會計區（記帳放款），網址與 key 不變。
-      key: "expenses",
-      label: "費用與給付",
-      href: "/admin/expenses",
-      title: "費用與給付",
-      desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
-    },
-    {
-      key: "directory",
-      label: "名冊",
-      href: "/admin/clients",
-      children: [
         {
-          key: "clients",
-          label: "客戶",
-          href: "/admin/clients",
-          title: "客戶名冊",
-          desc: "業主／開票對象；建案時可直接選用，發票聯式與付款方式會預填到新專案",
-          // 2026-10-27 客戶內頁 /admin/clients/[id]（新增＝/admin/clients/new）：列表按「編輯」改進內頁，返回鍵回客戶列表。
-          detail: { title: "客戶資料" },
+          // 2026-11-09「稅務申報／現金給付（三節獎金、加班超額另計）／報銷／預支」合併成「費用與給付」；
+          // 舊網址轉到 ?section=tax／festival／overtime／advances（ADMIN_REDIRECTS）。HR 專屬區塊由頁內依權限隱藏。
+          // 2026-12-28 併入「放款」成子分頁，網址與 key 不變。
+          key: "expenses",
+          label: "費用與給付",
+          href: "/admin/expenses",
+          title: "費用與給付",
+          desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
         },
         {
-          key: "vendors",
-          label: "廠商",
-          href: "/admin/vendors",
-          title: "廠商名冊 · 名片建檔",
-          desc: "往來廠商與窗口；拍名片自動帶入欄位，核對後建檔",
-          // 2026-10-27 廠商內頁 /admin/vendors/[id]（新增＝/admin/vendors/new，名片建檔在新增頁）：返回鍵回廠商列表。
-          detail: { title: "廠商資料" },
-        },
-        {
-          key: "companies",
-          label: "公司主體",
-          href: "/admin/companies",
-          title: "我方公司主體",
-          desc: "開票／收款可能用不同主體（例如工程款與技師費分屬不同公司），下包分期的放款公司／收據抬頭會用到這裡的清單",
+          // 款項往來的匯出面（只給平台管理員，同請款的「款項往來（收入）」）。
+          key: "cashflowOut",
+          label: "款項往來（匯出）",
+          href: "/admin/cashflow?dir=out",
+          title: "款項往來",
+          desc: "集團每一筆收入與匯出",
+          hrOnly: true,
+          groupOverview: true,
         },
       ],
     },
@@ -594,6 +613,40 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/company-info",
           title: "公司福利 / 職安資訊",
           desc: "長期有效的說明頁：員工在員工端「公司資訊」讀取。公告類請用公告。",
+        },
+      ],
+    },
+    {
+      // 2026-12-28 業主：「名冊放到總務」——客戶／廠商／公司主體由會計區搬入總務區，網址與 key 不變。
+      // 會計原本看得到名冊的仍看得到：@hr/rules 把 finance 裡的名冊 key 歸位到這一區，會計預設範圍的總務區只開名冊。
+      key: "directory",
+      label: "名冊",
+      href: "/admin/clients",
+      children: [
+        {
+          key: "clients",
+          label: "客戶",
+          href: "/admin/clients",
+          title: "客戶名冊",
+          desc: "業主／開票對象；建案時可直接選用，發票聯式與付款方式會預填到新專案",
+          // 2026-10-27 客戶內頁 /admin/clients/[id]（新增＝/admin/clients/new）：列表按「編輯」改進內頁，返回鍵回客戶列表。
+          detail: { title: "客戶資料" },
+        },
+        {
+          key: "vendors",
+          label: "廠商",
+          href: "/admin/vendors",
+          title: "廠商名冊 · 名片建檔",
+          desc: "往來廠商與窗口；拍名片自動帶入欄位，核對後建檔",
+          // 2026-10-27 廠商內頁 /admin/vendors/[id]（新增＝/admin/vendors/new，名片建檔在新增頁）：返回鍵回廠商列表。
+          detail: { title: "廠商資料" },
+        },
+        {
+          key: "companies",
+          label: "公司主體",
+          href: "/admin/companies",
+          title: "我方公司主體",
+          desc: "開票／收款可能用不同主體（例如工程款與技師費分屬不同公司），下包分期的放款公司／收據抬頭會用到這裡的清單",
         },
       ],
     },
@@ -987,13 +1040,21 @@ export function resolveAdminPath(pathname: string): ResolvedAdminRoute {
   if (!route) {
     for (const candidate of ADMIN_ROUTES) {
       if (candidate.pattern || !matchesRoute(path, candidate)) continue;
-      if (!route || candidate.prefix.length > route.prefix.length) route = candidate;
+      // 同前綴多條路由（/admin/disbursements 分屬請款、放款的四個檢視）：主頁取第一條；
+      // 動態子路徑（放款單明細）取有 detail 的那條，頁首與返回鍵才對得上。
+      const better =
+        !route ||
+        candidate.prefix.length > route.prefix.length ||
+        (candidate.prefix === route.prefix && path !== candidate.prefix && !!candidate.detail && !route.detail);
+      if (better) route = candidate;
     }
   }
   if (!route) route = HOME_ROUTE;
   const isDetail = !!route.detail && path !== route.prefix;
   const detail = isDetail ? route.detail : undefined;
-  const parentPath = isDetail ? (route.parent ?? path.slice(0, path.lastIndexOf("/"))) : (route.parent ?? null);
+  const parentPath = isDetail
+    ? (route.parent ?? route.detail?.parent ?? path.slice(0, path.lastIndexOf("/")))
+    : (route.parent ?? null);
   return {
     route,
     section: route.section,
@@ -1086,8 +1147,8 @@ export interface RoleNavConfig {
 }
 
 /**
- * 會計預設範圍（業主決策 3＋2026-12-27 角色分區）：審核中心（要審放款／月表／報銷）、
- * 會計區老闆總覽／請款放款／費用與給付／名冊（不含款項往來）、專案區的專案（不含獎金分潤）、
+ * 會計預設範圍（業主決策 3＋2026-12-27 角色分區＋2026-12-28 會計選單合併）：審核中心（要審放款／月表／報銷）、
+ * 會計區財務總覽／請款／放款（不含款項往來兩個子分頁）、總務區只開名冊（由會計區搬入）、專案區的專案（不含獎金分潤）、
  * 人資區只開員工與出勤統計表兩個子分頁（不放大成整個群組）；管理區一頁都不開，只剩個人頁
  * 「AI 連接」（personal，任何角色都有；選項清單頁 2026-12-27 移除、改就地維護）。
  * tenants.features.roles.accountant 可整鍵覆蓋（roleNavOf，舊分區 key 由 @hr/rules 對照，不擴權）。
@@ -1314,6 +1375,10 @@ export function nextRoleTabs(
   const expand = (key: string): string[] => {
     const aliased = LEGACY_TAB_ALIASES[key] ?? key;
     if (all.includes(aliased)) return [aliased];
+    // 2026-12-28 會計選單合併：會計區的舊 key（disbursements／list）換成它拆出去的子分頁。
+    if (section === "finance" && Object.prototype.hasOwnProperty.call(LEGACY_FINANCE_TAB_EXPANSIONS, aliased)) {
+      return LEGACY_FINANCE_TAB_EXPANSIONS[aliased].filter((k) => all.includes(k));
+    }
     return leaves.filter((leaf) => leaf.parentKey === aliased).map((leaf) => leaf.key);
   };
   const base = new Set((current ?? all).flatMap(expand));
@@ -1523,16 +1588,23 @@ export function isAdminPathAllowed(opts: {
   if (resolved.route.exact || resolved.tab === null) return false;
   if (resolved.route.personal === true) return true;
   if (!roleNav.sections.includes(resolved.section)) return false;
-  const visibleTab = tabsForSection(resolved.section, opts.modules ?? null, { roleNav }).find((tab) => tab.key === resolved.tab);
+  const visibleTabs = tabsForSection(resolved.section, opts.modules ?? null, { roleNav });
+  const subVisible = (tabKey: string, subKey: string): boolean =>
+    visibleTabs.some((tab) => tab.key === tabKey && !!tab.children?.some((child) => child.key === subKey));
+  // 帶 query 的子分頁可能屬於同分區的另一個父項（/admin/disbursements?view=payables 是放款、不帶 query 是請款），
+  // 所以依 query 判定到哪個父項／子分頁就查那一個，不是 pathname 解析到的父項。
+  const query = opts.pathname.includes("?") ? opts.pathname.slice(opts.pathname.indexOf("?") + 1) : "";
+  const queryNav = query ? queryNavFor(resolved.section, path, query) : null;
+  if (queryNav?.sub) return subVisible(queryNav.tab.key, queryNav.sub.key);
+  const visibleTab = visibleTabs.find((tab) => tab.key === resolved.tab);
+  // 同路徑的子分頁（打卡紀錄三檢視；請款與放款頁的四個檢視分屬兩個父項）：沒帶 query 分不出是哪個檢視，任一可見就放行。
+  const samePathSubs = ADMIN_TABS[resolved.section].flatMap((tab) =>
+    (tab.children ?? [])
+      .filter((child) => normalizeAdminPath(child.href) === resolved.route.prefix)
+      .map((child) => ({ tab: tab.key, sub: child.key })),
+  );
+  if (samePathSubs.length > 1) return samePathSubs.some((s) => subVisible(s.tab, s.sub));
   if (!visibleTab) return false;
   if (!visibleTab.children || visibleTab.children.length === 0) return true;
-  const query = opts.pathname.includes("?") ? opts.pathname.slice(opts.pathname.indexOf("?") + 1) : "";
-  const querySub = query ? queryNavFor(resolved.section, path, query)?.sub : null;
-  if (querySub) return visibleTab.children.some((child) => child.key === querySub.key);
-  // 同路徑的子分頁（打卡紀錄三檢視）：沒帶 query 分不出是哪個檢視，任一可見就放行。
-  const samePathSubs = (ADMIN_TABS[resolved.section].find((tab) => tab.key === resolved.tab)?.children ?? [])
-    .filter((child) => normalizeAdminPath(child.href) === resolved.route.prefix)
-    .map((child) => child.key);
-  if (samePathSubs.length > 1) return visibleTab.children.some((child) => samePathSubs.includes(child.key));
   return visibleTab.children.some((child) => child.key === resolved.sub);
 }

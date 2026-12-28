@@ -264,6 +264,25 @@ export function sheetActions(status: SheetStatus): { submit: boolean; review: bo
   };
 }
 
+/**
+ * 出勤月表狀態標籤的說明（2026-12-28 業主：「各狀態的說明要寫上去，滑鼠移過去要顯示」）：
+ * 意思＋下一步，給員工清單的 title 用。none＝這個月沒有月表。
+ */
+export const SHEET_STATUS_HELP: Record<SheetStatus | "none", { meaning: string; next: string }> = {
+  none: { meaning: "這個月還沒有產生這位的出勤月表（或不在職）。", next: "在上方「更多」按「產生月表」。" },
+  draft: { meaning: "月表已產生，員工還沒送出。", next: "等員工送出，或在「更多」批次代送。" },
+  returned: { meaning: "月表被退回，等員工修改後重新送出。", next: "等員工重送，或在「更多」批次代送。" },
+  submitted: { meaning: "員工已送出，等主管審核。", next: "等主管審，或到審核中心處理。" },
+  manager_reviewed: { meaning: "主管已審，等人資／會計核准。", next: "沒有待確認項目的可一鍵核准；有的先填說明。" },
+  approved: { meaning: "出勤月表已核准，可以拿來算薪資。", next: "往下執行薪資、定案、發放。" },
+  locked: { meaning: "這個月已完成發薪並鎖定，月表不能再改。", next: "不用再處理；要改須由老闆（或老闆指定的人）重新開放。" },
+};
+
+export function sheetStatusTitle(status: SheetStatus | "none", label: string): string {
+  const h = SHEET_STATUS_HELP[status];
+  return `出勤月表・${label}：${h.meaning}\n下一步：${h.next}`;
+}
+
 /** 加班累計警示的字色（值＝已達的門檻小時數，門檻來自規則，預設 36／40／46）。 */
 export function otAlertClass(alert: SheetListItem["overtimeMonthlyAlert"]): string {
   if (alert === "none") return "text-gray-500";
