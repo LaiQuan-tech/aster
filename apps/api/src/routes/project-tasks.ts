@@ -488,7 +488,7 @@ projectTasksRouter.post(publicPaths("/confirm/:taskId"), async (req: Request, re
         type: "project_milestone_confirmed",
         title: `客戶已確認里程碑：${link.projectName}`,
         body: `「${task.title}」已由客戶（${parsed.data.name}）確認完成，可以安排請款。系統沒有更動請款日期，請到專案的請款頁處理。`,
-        payload: { projectId: link.projectId, taskId },
+        payload: { channels: [], projectId: link.projectId, taskId },
       })
     } catch (err) {
       logger.warn({ err, projectId: link.projectId, taskId }, "milestone confirmed but billing notice failed")

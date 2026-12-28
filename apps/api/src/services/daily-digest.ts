@@ -107,7 +107,7 @@ export async function runDailyDigest(tenantId: string): Promise<{ queued: number
         title: `今日待辦摘要（${digest.total} 筆要處理）`,
         body: digest.items.map((i) => `${i.label} ${i.count} 筆`).join("；") + "。系統已自動結算其餘事項，這些需要人介入。",
         channel: "inapp", status: "pending",
-        payload: { role: digest.role, date: today, items: digest.items },
+        payload: { channels: [], role: digest.role, date: today, items: digest.items },
       })
     }
   }

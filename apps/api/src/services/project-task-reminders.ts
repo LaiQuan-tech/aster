@@ -87,7 +87,7 @@ export async function runProjectTaskReminders(tenantId: string): Promise<Project
       tenant_id: tenantId, employee_id: h.t.assignee_emp_id, type: "project_task_reminder",
       title: `專案任務提醒：${h.label}`, body: `「${h.t.title}」${h.label}，請處理或更新狀態。`,
       channel: "inapp", status: "pending",
-      payload: { taskId: h.t.id, projectId: h.t.project_id, kind: h.kind, date: today },
+      payload: { channels: [], taskId: h.t.id, projectId: h.t.project_id, kind: h.kind, date: today },
     }))
   if (rows.length > 0) {
     const { error } = await supabaseAdmin.from("notifications").insert(rows)
