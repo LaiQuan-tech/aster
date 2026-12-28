@@ -5418,9 +5418,30 @@
   "payroll": {
    "period": "2026-12",
    "paidPeriod": "2026-12",
+   "periods": [
+    "2026-12"
+   ],
    "rowCount": 11,
    "employeeCount": 3,
-   "total": 57450
+   "total": 57450,
+   "message": "獎金已寫入 2026-12 薪資",
+   "noPayslip": [
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000004",
+     "name": "測試員乙",
+     "reason": "no_salary"
+    },
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000003",
+     "name": "測試員甲",
+     "reason": "no_salary"
+    },
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000005",
+     "name": "測試離職者",
+     "reason": "inactive"
+    }
+   ]
   },
   "canSeeProfit": false,
   "canSeeSharePct": false
@@ -7742,9 +7763,30 @@
   "payroll": {
    "period": "2026-12",
    "paidPeriod": "2026-12",
+   "periods": [
+    "2026-12"
+   ],
    "rowCount": 11,
    "employeeCount": 3,
-   "total": -57450
+   "total": -57450,
+   "message": "獎金已寫入 2026-12 薪資",
+   "noPayslip": [
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000004",
+     "name": "測試員乙",
+     "reason": "no_salary"
+    },
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000003",
+     "name": "測試員甲",
+     "reason": "no_salary"
+    },
+    {
+     "employeeId": "bb000000-0000-4000-8000-000000000005",
+     "name": "測試離職者",
+     "reason": "inactive"
+    }
+   ]
   },
   "canSeeProfit": false,
   "canSeeSharePct": false

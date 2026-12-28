@@ -8,6 +8,7 @@ import {
   buildBonusPayrollRows,
   nextPeriod,
   postBonusRunToPayroll,
+  removeBonusRunFromPayroll,
 } from "../services/bonus-payroll.js"
 import { billingShareChangeRows, type BillingShareSet } from "../services/billing-shares.js"
 import { fake, TENANT_ID } from "./helpers/fake-supabase.js"
@@ -104,6 +105,70 @@ describe("postBonusRunToPayroll", () => {
     const result = await postBonusRunToPayroll(TENANT_ID, RUN, [{ ...items[0]!, amount: 0 }], "2026-10-15", E2)
     expect(result.rowCount).toBe(0)
     expect(fake.db.payroll_adjustments).toHaveLength(0)
+  })
+})
+
+describe("重發：以最新批次為準（2026-12-28）", () => {
+  const amounts = () => fake.db.payroll_adjustments.map((r) => [r.employee_id, r.project_id, Number(r.amount)]).sort()
+
+  it("上次發放中斷、金額重算後再發 → 舊列改成新金額，新批次沒有的舊列移除", async () => {
+    await postBonusRunToPayroll(TENANT_ID, RUN, items, "2026-10-15", E2)
+    const next = [{ ...items[0]!, amount: 41_000 }, items[3]!] // E1×P2 沒了，E1×P1 改額
+    const result = await postBonusRunToPayroll(TENANT_ID, RUN, next, "2026-11-02", E2)
+    expect(result).toMatchObject({ period: "2026-11", rowCount: 2, total: 61_000 })
+    expect(amounts()).toEqual([[E1, P1, 41_000], [E2, P1, 20_000]])
+    expect(fake.db.payroll_adjustments.every((r) => r.period === "2026-11")).toBe(true)
+  })
+
+  it("新批次全部 0 元 → 舊列全部移除", async () => {
+    await postBonusRunToPayroll(TENANT_ID, RUN, items, "2026-10-15", E2)
+    await postBonusRunToPayroll(TENANT_ID, RUN, [{ ...items[0]!, amount: 0 }], "2026-10-15", E2)
+    expect(fake.db.payroll_adjustments).toHaveLength(0)
+  })
+
+  it("舊列已進定稿薪資單：金額相同就沿用不重寫；金額不同就整批擋下、一列都不動", async () => {
+    await postBonusRunToPayroll(TENANT_ID, RUN, items, "2026-10-15", E2)
+    fake.db.payslips = [{ id: "ps-1", tenant_id: TENANT_ID, employee_id: E1, period: "2026-10", status: "finalized" }]
+    const same = await postBonusRunToPayroll(TENANT_ID, RUN, [...items.slice(0, 3), { ...items[3]!, amount: 21_000 }], "2026-10-20", E2)
+    expect(same).toMatchObject({ period: "2026-10", total: 68_000 })
+    expect(fake.db.payroll_adjustments.filter((r) => r.employee_id === E1).every((r) => r.period === "2026-10")).toBe(true)
+
+    const before = JSON.stringify(fake.db.payroll_adjustments)
+    await expect(postBonusRunToPayroll(TENANT_ID, RUN, [{ ...items[0]!, amount: 1 }], "2026-10-20", E2)).rejects.toThrow(/2026-10 的薪資.*已定稿/)
+    expect(JSON.stringify(fake.db.payroll_adjustments)).toBe(before)
+  })
+
+  it("清除：未鎖定的刪掉；刪除失敗或已鎖定都會丟錯，不是默默記 log", async () => {
+    await postBonusRunToPayroll(TENANT_ID, RUN, items, "2026-10-15", E2)
+    fake.injectError({ table: "payroll_adjustments", action: "delete", error: { message: "假的連線中斷" } })
+    await expect(removeBonusRunFromPayroll(TENANT_ID, RUN.id)).rejects.toThrow(/沒有清掉/)
+    fake.db.payslips = [{ id: "ps-1", tenant_id: TENANT_ID, employee_id: E1, period: "2026-10", status: "finalized" }]
+    await expect(removeBonusRunFromPayroll(TENANT_ID, RUN.id)).rejects.toThrow(/2026-10/)
+    expect(fake.db.payroll_adjustments.map((r) => r.employee_id)).toEqual([E1, E1])
+  })
+})
+
+describe("發放結果提醒（2026-12-28）", () => {
+  const E3 = "bbbbbbbb-0000-4000-8000-000000000003"
+  beforeEach(() => {
+    fake.db.employees = [
+      { id: E1, tenant_id: TENANT_ID, name: "假員工一", status: "active", hire_date: "2020-01-01", terminated_at: null },
+      { id: E2, tenant_id: TENANT_ID, name: "假員工二", status: "terminated", hire_date: "2020-01-01", terminated_at: "2026-09-30" },
+      { id: E3, tenant_id: TENANT_ID, name: "假員工三", status: "terminated", hire_date: "2020-01-01", terminated_at: "2026-10-05" },
+    ]
+    fake.db.salary_structures = [E1, E2, E3].map((employee_id) => ({ tenant_id: TENANT_ID, employee_id }))
+  })
+
+  it("上個月就離職的人列入「該月沒有薪資單」；當月才離職的不列", async () => {
+    const result = await postBonusRunToPayroll(TENANT_ID, RUN, [...items, { ...items[0]!, employeeId: E3 }], "2026-10-15", null)
+    expect(result.noPayslip).toEqual([{ employeeId: E2, name: "假員工二", reason: "left" }])
+    expect((await bonusRunPayrollSummary(TENANT_ID, RUN.id))?.noPayslip).toEqual(result.noPayslip)
+  })
+
+  it("有人定稿造成整批順延：訊息說明是誰、實際落在哪個月", async () => {
+    fake.db.payslips = [{ id: "ps-1", tenant_id: TENANT_ID, employee_id: E1, period: "2026-10", status: "finalized" }]
+    const result = await postBonusRunToPayroll(TENANT_ID, RUN, items, "2026-10-15", null)
+    expect(result.message).toBe("2026-10 已有人的薪資單定稿（假員工一），整批獎金改進 2026-11 薪資")
   })
 })
 

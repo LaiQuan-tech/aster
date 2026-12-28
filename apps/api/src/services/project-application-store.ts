@@ -818,6 +818,9 @@ export async function buildAnnualRows(
     const noteParts: string[] = replaced ? [ANNUAL_REPLACED_NOTE] : []
     if (money.billingProgressPct !== null) noteParts.push(`累計請款 ${money.billingProgressPct}%`)
     if (amountSource === "quotation") noteParts.push("金額為報價單")
+    if (money.advanceBilledTotal > 0 || money.advanceReceivedTotal > 0) {
+      noteParts.push(`公會代墊另計：已請款 ${fmtMoney(money.advanceBilledTotal)}、已收 ${fmtMoney(money.advanceReceivedTotal)}`)
+    }
     // C2 防呆：合約變更的正路是「複製成子案＋封存母案」。母案自己掛著追加減帳
     // （change_order 已進母案分母）、底下又有子案（子案的合約另計）時，同一筆
     // 變更會在總表上被算兩次——不擋，但把警告寫進備註讓人擇一。
@@ -844,7 +847,7 @@ export async function buildAnnualRows(
     // A5：客戶事後補 K 單，K 單／建立日那天不能當這欄的日期——優先用開案日
     // （opened_on），只有既有資料還沒補過才退回建立日的台北日期。
     const createdOn = p.opened_on ?? localDateKey(p.created_at, tz)
-    const invoicedTotal = annualInvoicedTotal(pb)
+    const invoicedTotal = annualInvoicedTotal(pb.filter((b) => b.kind !== "guild_advance")) // 代墊款不算合約款的開票進度
     return {
       seq: 0,
       projectId: p.id,

@@ -447,6 +447,9 @@ export interface ProjectMoney {
   billedTotal: number
   invoicedTotal: number
   receivedTotal: number
+  /** 技師公會代墊款（代收代付）已請款／已收，不在上面合計與進度裡；舊版 API 沒有。 */
+  advanceBilledTotal?: number
+  advanceReceivedTotal?: number
   unreceived: number | null
   billingProgressPct: number | null
   receiptProgressPct: number | null

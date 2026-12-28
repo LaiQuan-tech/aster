@@ -576,3 +576,78 @@ describe("毛利欄位：只有老闆／platform_admin／授權 HR 看得到（2
     expect((preview.body.items as Array<Record<string, unknown>>).find((i) => i.projectId === P1)!.grossProfit).toBe(3_000_000)
   })
 })
+
+describe("2026-12-28 獎金修正（發放與計算接線）", () => {
+  const approved = async () => {
+    const id = await createDraft()
+    await req("post", `/bonus-runs/${id}/submit`, HR_TOKEN).send({})
+    expect((await req("post", `/bonus-runs/${id}/approve`, BOSS_TOKEN).send({})).status).toBe(200)
+    return id
+  }
+  const pay = (id: string) => req("post", `/bonus-runs/${id}/pay`, HR_TOKEN).send({ paidOn: "2026-10-01" })
+  beforeEach(() => {
+    fake.db.payroll_adjustments = []
+    fake.db.payslips = []
+    fake.db.period_closes = []
+    fake.uniques.payroll_adjustments = [["bonus_run_id", "employee_id", "project_id"]]
+  })
+
+  it("發放回應帶實際月份與沒有薪資單的人", async () => {
+    fake.db.salary_structures = [{ tenant_id: TENANT_ID, employee_id: HR_ID }, { tenant_id: TENANT_ID, employee_id: STAFF_ID }]
+    fake.db.employees.find((e) => e.id === STAFF_ID)!.status = "terminated"
+    const res = await pay(await approved())
+    expect(res.status).toBe(200)
+    expect(res.body.payroll).toMatchObject({ period: "2026-10", message: "獎金已寫入 2026-10 薪資", noPayslip: [{ name: "員工甲", reason: "inactive" }] })
+  })
+
+  it("狀態更新失敗 → 薪資列清掉、批次仍是已核准；清除也失敗 → 409 payroll_cleanup_failed", async () => {
+    const id = await approved()
+    fake.injectError({ table: "bonus_runs", action: "update", error: { message: "假的更新失敗" }, skip: 1 })
+    const first = await pay(id)
+    expect([first.status, first.body.error]).toEqual([500, expect.stringContaining("payRun")])
+    expect(fake.db.payroll_adjustments).toHaveLength(0)
+
+    fake.injectError({ table: "bonus_runs", action: "update", error: { message: "假的更新失敗" }, skip: 1 })
+    fake.injectError({ table: "payroll_adjustments", action: "delete", error: { message: "假的刪除失敗" } })
+    const res = await pay(id)
+    expect([res.status, res.body.error]).toEqual([409, "payroll_cleanup_failed"])
+    expect(res.body.message).toContain("沒有清掉")
+
+    // 再按一次：以最新金額覆寫，成功
+    const again = await pay(id)
+    expect(again.status).toBe(200)
+    expect(fake.db.payroll_adjustments.length).toBe(again.body.payroll.rowCount)
+  })
+
+  it("公會代墊款入帳不算獎金收入", async () => {
+    fake.db.project_billings.push({ ...billing(P1, 900_000, "2026-03-02"), kind: "guild_advance" })
+    const p1 = (await previewRun(TENANT_ID, "2026-09-30")).items.find((i) => i.projectId === P1)
+    expect(p1).toMatchObject({ revenue: 4_000_000, grossProfit: 3_000_000 })
+  })
+
+  it("有主約時，獎金的合約分母只算主約", async () => {
+    fake.db.contracts.find((c) => c.project_id === P1)!.is_primary = true
+    fake.db.contracts.push({ ...contract(P1, 2_000_000), id: "c-other", is_primary: false })
+    const p1 = (await previewRun(TENANT_ID, "2026-09-30")).items.find((i) => i.projectId === P1)
+    expect(p1?.contractTotal).toBe(10_000_000)
+  })
+
+  it("Vercel：重算交給請求的 waitUntil，不必靠計時器也會等到跑完，多次觸發合併", async () => {
+    const key = Symbol.for("@vercel/request-context")
+    const store = globalThis as Record<symbol, unknown>
+    const waits: Promise<unknown>[] = []
+    store[key] = { get: () => ({ waitUntil: (p: Promise<unknown>) => waits.push(p) }) }
+    try {
+      const id = await createDraft()
+      fake.db.project_billings.push(billing(P1, 1_000_000, "2026-05-01"))
+      scheduleBonusRecompute(TENANT_ID, "test-1")
+      scheduleBonusRecompute(TENANT_ID, "test-2")
+      expect(waits.length).toBeGreaterThan(0)
+      await Promise.all(waits) // 不呼叫 flush：靠 waitUntil 自己跑完
+      const staff = fake.db.bonus_run_items.find((i) => i.run_id === id && i.project_id === P1 && i.employee_id === STAFF_ID)
+      expect(Number(staff?.entitled_cumulative)).toBe(120_000)
+    } finally {
+      delete store[key]
+    }
+  })
+})

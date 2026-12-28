@@ -2,11 +2,14 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireHrAdmin } from "../middleware/role.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { writeAuditLog } from "../services/audit.js"
-import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { columnsExist, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { isBossOrPlatformAdmin, loadConfiguredBossEmpId } from "../lib/boss.js"
+import { getTenantTimezone } from "../lib/tenant-tz.js"
+import { todayKey } from "../lib/tz.js"
+import { isInactiveOn, payFestivalRows, planFestivalPay, type FestivalPerson, type NamedEmployee } from "../services/festival-bonus-pay.js"
 import { FESTIVALS, FESTIVAL_BASES, computeFestivalSuggestion, festivalLabel, halfMonthBaseOf } from "../services/festival-bonus.js"
 import { salarySelectCols, type SalaryRow } from "../services/payroll-inputs.js"
 import { applySalaryRaises } from "../services/salary-raises.js"
@@ -27,10 +30,13 @@ import {
  *        （unique (tenant, employee, festival, year)）。
  *   GET   /festival-bonuses?festival=&year=        清單（含姓名／工號／到職日）
  *   PATCH /festival-bonuses/:id {finalAmount?, note?}   只能改 draft
- *   POST  /festival-bonuses/pay {festival, year, paidOn}  該節全部 draft → paid
+ *   POST  /festival-bonuses/pay {festival, year, paidOn, includeInactive?, skipEmpty?}  該節 draft → paid，全成全敗
+ *        （services/festival-bonus-pay.ts）。只有老闆或 platform_admin 能按；租戶沒設定老闆才由 HR 發。
+ *        已離職／停用的人不發並列在 skippedInactive（要發得在 includeInactive 帶員工 id）；
+ *        實發金額空白或 0 → 409 empty_amounts 列出姓名（確認要先發其他人再帶 skipEmpty）。
  *   GET   /festival-bonuses/export.xlsx?festival=&year=
  *
- * 全部 HR（`requireHrAdmin`）——現金給付只有老闆與 HR 看得到，會計角色看不到
+ * 名單與金額：HR 或老闆（`requireHrOrBoss`）——現金給付只有老闆與 HR 看得到，會計角色看不到
  * （與 overtime_settlements 同一條線）。paid 後整列由 DB trigger
  * `forbid_paid_row_mutation` 凍結，API 這邊的 409 只是先把話講清楚。
  *
@@ -71,6 +77,10 @@ const payBody = z.object({
   festival: festivalSchema,
   year: yearSchema,
   paidOn: dateKey,
+  /** 已離職／停用但仍要發的員工 id（HR／老闆明確勾選）。 */
+  includeInactive: z.array(z.string().uuid()).max(500).default([]),
+  /** 確認先跳過金額空白或 0 的人、只發其他人（那幾列留在草稿）。 */
+  skipEmpty: z.boolean().default(false),
 })
 const listQuery = z.object({
   festival: festivalSchema.optional(),
@@ -78,10 +88,46 @@ const listQuery = z.object({
   status: z.enum(["draft", "paid"]).optional(),
 })
 
-const SELECT_COLS =
+const BASE_COLS =
   "id, tenant_id, employee_id, festival, year, reference_date, suggested_amount, prorate_months, final_amount, status, paid_on, note, created_by_emp_id, paid_by_emp_id, created_at, updated_at"
 
-const guards = [requireAuth, requireTenant, requireHrAdmin] as const
+/** 「金額有手動改過」的旗標（sql/0228）；還沒套用就不帶，退回用金額比對判斷。 */
+const EDITED_COL = "final_amount_edited"
+const hasEditedFlag = () => columnsExist("festival_bonuses", EDITED_COL)
+const selectCols = async () => ((await hasEditedFlag()) ? `${BASE_COLS}, ${EDITED_COL}` : BASE_COLS)
+
+const HR_ROLES = ["hr_admin", "platform_admin"]
+
+interface Caller {
+  id: string | null
+  isHr: boolean
+  /** 能不能按「發放」：老闆或 platform_admin；租戶沒設定老闆 → HR。 */
+  canPay: boolean
+}
+
+async function loadCaller(tenantId: string, req: Request): Promise<Caller> {
+  const self = req.auth?.userId ? await resolveSelf(tenantId, req.auth.userId) : null
+  if (!self) return { id: null, isHr: false, canPay: false }
+  const boss = await loadConfiguredBossEmpId(tenantId)
+  const isHr = HR_ROLES.includes(self.role)
+  return { id: self.id, isHr, canPay: isBossOrPlatformAdmin(boss, self) || (!boss && isHr) }
+}
+
+async function requireHrOrBoss(req: Request, res: Response, next: NextFunction) {
+  try {
+    const caller = await loadCaller(res.locals.tenantId as string, req)
+    if (!caller.isHr && !caller.canPay) {
+      res.status(403).json({ error: "forbidden" })
+      return
+    }
+    res.locals.festivalCaller = caller
+    next()
+  } catch (err) {
+    next(err)
+  }
+}
+
+const guards = [requireAuth, requireTenant, requireHrOrBoss] as const
 
 interface BonusRow {
   id: string
@@ -92,6 +138,7 @@ interface BonusRow {
   suggested_amount: string | number | null
   prorate_months: number | null
   final_amount: string | number | null
+  final_amount_edited?: boolean | null
   status: string
   paid_on: string | null
   note: string | null
@@ -102,6 +149,8 @@ interface EmployeeLite {
   name: string | null
   emp_no: string | null
   hire_date: string | null
+  status?: string | null
+  terminated_at?: string | null
 }
 
 /** numeric 欄位由 PostgREST 回字串；一律轉 number|null（空字串當 null）。 */
@@ -140,7 +189,7 @@ async function loadActiveEmployees(tenantId: string): Promise<EmployeeLite[]> {
 async function loadEmployeeMap(tenantId: string): Promise<Map<string, EmployeeLite>> {
   const { data, error } = await supabaseAdmin
     .from("employees")
-    .select("id, name, emp_no, hire_date")
+    .select("id, name, emp_no, hire_date, status, terminated_at")
     .eq("tenant_id", tenantId)
   if (error) throw new Error(`festival-bonuses (employee map): ${error.message}`)
   const map = new Map<string, EmployeeLite>()
@@ -151,7 +200,7 @@ async function loadEmployeeMap(tenantId: string): Promise<Map<string, EmployeeLi
 type LastYearAmounts = Map<string, number>
 const lastYearKey = (employeeId: string, festival: string, year: number) => `${employeeId}|${festival}|${year}`
 
-/** 這些列各自「去年同一個節日」的實發金額。 */
+/** 這些列各自「去年同一個節日」的實發金額；只看已發放的（草稿沒發出去，不算去年給過）。 */
 async function loadLastYearAmounts(tenantId: string, rows: BonusRow[]): Promise<LastYearAmounts> {
   const out: LastYearAmounts = new Map()
   const years = [...new Set(rows.map((r) => r.year - 1))]
@@ -161,6 +210,7 @@ async function loadLastYearAmounts(tenantId: string, rows: BonusRow[]): Promise<
       .select("employee_id, festival, year, final_amount")
       .eq("tenant_id", tenantId)
       .eq("year", year)
+      .eq("status", "paid")
     if (error) throw Object.assign(new Error(`festival-bonuses (last year): ${error.message}`), { code: error.code })
     for (const r of (data ?? []) as Array<Pick<BonusRow, "employee_id" | "festival" | "year" | "final_amount">>) {
       const amount = num(r.final_amount)
@@ -170,7 +220,7 @@ async function loadLastYearAmounts(tenantId: string, rows: BonusRow[]): Promise<
   return out
 }
 
-function withEmployee(row: BonusRow, emp: EmployeeLite | undefined, lastYear: LastYearAmounts) {
+function withEmployee(row: BonusRow, emp: EmployeeLite | undefined, lastYear: LastYearAmounts, today: string) {
   return {
     ...row,
     suggested_amount: num(row.suggested_amount),
@@ -180,6 +230,8 @@ function withEmployee(row: BonusRow, emp: EmployeeLite | undefined, lastYear: La
     employee_name: emp?.name ?? null,
     emp_no: emp?.emp_no ?? null,
     hire_date: emp?.hire_date ?? null,
+    /** 今天已離職或停用：發放時預設不發。 */
+    employee_inactive: isInactiveOn(emp, today),
   }
 }
 
@@ -222,7 +274,7 @@ festivalBonusesRouter.post(
       // 本節既有的列（決定 insert／update／skip）與去年同節的實發金額。
       const existing = await supabaseAdmin
         .from("festival_bonuses")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .eq("tenant_id", tenantId)
         .eq("festival", festival)
         .eq("year", year)
@@ -232,14 +284,18 @@ festivalBonusesRouter.post(
         return
       }
       const byEmployee = new Map<string, BonusRow>()
-      for (const r of (existing.data ?? []) as BonusRow[]) byEmployee.set(r.employee_id, r)
+      for (const r of (existing.data ?? []) as unknown as BonusRow[]) {
+        // 萬一已有重複列：以已發放的那列為準，才不會再替他多準備一份。
+        if (byEmployee.get(r.employee_id)?.status !== "paid") byEmployee.set(r.employee_id, r)
+      }
 
       const lastYear = await supabaseAdmin
         .from("festival_bonuses")
-        .select("employee_id, final_amount, suggested_amount")
+        .select("employee_id, final_amount")
         .eq("tenant_id", tenantId)
         .eq("festival", festival)
         .eq("year", year - 1)
+        .eq("status", "paid")
       if (lastYear.error && !isMissingTableError(lastYear.error)) {
         next(new Error(`POST /festival-bonuses/prepare (last year): ${lastYear.error.message}`))
         return
@@ -255,6 +311,7 @@ festivalBonusesRouter.post(
       const inserts: Array<Record<string, unknown>> = []
       const updates: Array<{ id: string; patch: Record<string, unknown> }> = []
       const now = new Date().toISOString()
+      const edited = await hasEditedFlag()
 
       for (const emp of employees) {
         const prev = byEmployee.get(emp.id)
@@ -272,15 +329,14 @@ festivalBonusesRouter.post(
         })
         if (prev) {
           const prevFinal = num(prev.final_amount)
-          // 沒動過＝空的，或還等於上次帶入的建議值；換基準重新產生時這些要跟著更新。
-          const untouched = prevFinal === null || prevFinal === num(prev.suggested_amount)
+          // 手動改過的不覆蓋，看明確旗標（改成剛好等於建議值也算改過）；旗標欄還沒套用才退回比金額。
+          const untouched = edited ? prev.final_amount_edited !== true : prevFinal === null || prevFinal === num(prev.suggested_amount)
           updates.push({
             id: prev.id,
             patch: {
               reference_date: referenceDate,
               suggested_amount: suggested,
               prorate_months: prorateMonths,
-              // final_amount：老闆已經手調過就不覆蓋。
               ...(untouched ? { final_amount: suggested } : {}),
               updated_at: now,
             },
@@ -295,6 +351,7 @@ festivalBonusesRouter.post(
             suggested_amount: suggested,
             prorate_months: prorateMonths,
             final_amount: suggested,
+            ...(edited ? { [EDITED_COL]: false } : {}),
             status: "draft",
             created_by_emp_id: actor,
             updated_at: now,
@@ -302,110 +359,167 @@ festivalBonusesRouter.post(
         }
       }
 
+      // 同租戶＋年度＋節日＋員工只有一列：兩個人同時按「產生」時，後到的那次略過已有的列。
+      let created = 0
       if (inserts.length > 0) {
-        const { error } = await supabaseAdmin.from("festival_bonuses").insert(inserts)
-        if (error) {
-          if (notMigrated(res, error)) return
-          next(new Error(`POST /festival-bonuses/prepare (insert): ${error.message}`))
+        let result = await supabaseAdmin
+          .from("festival_bonuses")
+          .upsert(inserts, { onConflict: "tenant_id,employee_id,festival,year", ignoreDuplicates: true })
+          .select("id")
+        if (result.error?.code === "42P10") {
+          // 唯一鍵不存在（庫裡有重複資料，sql/0228 只提示不建）：上面已濾掉既有的人，直接新增。
+          result = await supabaseAdmin.from("festival_bonuses").insert(inserts).select("id")
+        }
+        if (result.error) {
+          if (notMigrated(res, result.error)) return
+          next(new Error(`POST /festival-bonuses/prepare (insert): ${result.error.message}`))
           return
         }
+        created = (result.data ?? []).length
       }
+      let updated = 0
       for (const u of updates) {
-        const { error } = await supabaseAdmin
-          .from("festival_bonuses")
-          .update(u.patch)
-          .eq("tenant_id", tenantId)
-          .eq("id", u.id)
+        // 只動草稿：讀到之後剛被發放的列不改。準備期間剛好有人手動改了金額 → 旗標已變，也不覆蓋。
+        let query = supabaseAdmin.from("festival_bonuses").update(u.patch).eq("tenant_id", tenantId).eq("id", u.id).eq("status", "draft")
+        if (edited && "final_amount" in u.patch) query = query.eq(EDITED_COL, false)
+        const { data, error } = await query.select("id")
         if (error) {
           next(new Error(`POST /festival-bonuses/prepare (update ${u.id}): ${error.message}`))
           return
         }
+        updated += (data ?? []).length
       }
 
       await writeAuditLog({
         tenantId,
         tableName: "festival_bonuses",
         action: "INSERT",
-        newRow: { festival, year, referenceDate, basis, baseAmount: baseAmount ?? null, created: inserts.length, updated: updates.length, skipped: skipped.length },
+        newRow: { festival, year, referenceDate, basis, baseAmount: baseAmount ?? null, created, updated, skipped: skipped.length },
         actorEmpId: actor,
         context: `POST /festival-bonuses/prepare — 產生 ${year} ${festivalLabel(festival)} 獎金草稿`,
       })
 
       const listed = await listBonuses(tenantId, { festival, year })
-      res.status(200).json({ created: inserts.length, updated: updates.length, skipped, bonuses: listed })
+      res.status(200).json({ created, updated, skipped, bonuses: listed })
     } catch (err) {
       next(err)
     }
   },
 )
 
-// ── POST /festival-bonuses/pay {festival, year, paidOn} — 該節全部 draft → paid ──
+const namesOf = (list: readonly NamedEmployee[]) => list.map((e) => e.name).join("、")
+
+// ── POST /festival-bonuses/pay — 該節 draft → paid（全成全敗；老闆／platform_admin）──
 festivalBonusesRouter.post(
   "/festival-bonuses/pay",
   ...guards,
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
+    const caller = res.locals.festivalCaller as Caller
+    if (!caller.canPay) {
+      res.status(403).json({ error: "boss_only", message: "三節獎金要由老闆或平台管理員發放。名單和金額可以先準備好，再請老闆按發放。" })
+      return
+    }
     const parsed = payBody.safeParse(req.body ?? {})
     if (!parsed.success) {
       res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() })
       return
     }
-    const { festival, year, paidOn } = parsed.data
+    const { festival, year, paidOn, includeInactive, skipEmpty } = parsed.data
     try {
-      const actor = await actorEmpId(tenantId, req)
-      const drafts = await supabaseAdmin
+      const current = await supabaseAdmin
         .from("festival_bonuses")
-        .select("id, employee_id, final_amount, suggested_amount")
+        .select("id, employee_id, final_amount, status")
         .eq("tenant_id", tenantId)
         .eq("festival", festival)
         .eq("year", year)
-        .eq("status", "draft")
-      if (drafts.error) {
-        if (notMigrated(res, drafts.error)) return
-        next(new Error(`POST /festival-bonuses/pay (select): ${drafts.error.message}`))
+      if (current.error) {
+        if (notMigrated(res, current.error)) return
+        next(new Error(`POST /festival-bonuses/pay (select): ${current.error.message}`))
         return
       }
-      const rows = (drafts.data ?? []) as Array<{ id: string; employee_id: string; final_amount: string | number | null; suggested_amount: string | number | null }>
-      if (rows.length === 0) {
+      const all = (current.data ?? []) as Array<{ id: string; employee_id: string; final_amount: string | number | null; status: string }>
+      const drafts = all.filter((r) => r.status === "draft")
+      if (drafts.length === 0) {
         res.status(409).json({ error: "no_draft", message: "這個節日年度沒有可發放的草稿" })
         return
       }
 
-      // final_amount 還沒填的列，發放時以建議金額落地（CHECK 只要求 paid → paid_on）。
-      let paid = 0
-      for (const r of rows) {
-        const amount = num(r.final_amount) ?? num(r.suggested_amount) ?? 0
-        const { error } = await supabaseAdmin
-          .from("festival_bonuses")
-          .update({
-            status: "paid",
-            paid_on: paidOn,
-            final_amount: amount,
-            paid_by_emp_id: actor,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("tenant_id", tenantId)
-          .eq("id", r.id)
-          .eq("status", "draft")
-        if (error) {
-          next(new Error(`POST /festival-bonuses/pay (update ${r.id}): ${error.message}`))
-          return
-        }
-        paid += 1
+      const people: Map<string, FestivalPerson> = await loadEmployeeMap(tenantId)
+      const named = (employeeId: string): NamedEmployee => ({ employeeId, name: people.get(employeeId)?.name?.trim() || employeeId.slice(0, 8) })
+      // 同一個人兩列（唯一鍵沒建成的舊庫）：發下去就會重複付，先擋。
+      const seen = new Set<string>()
+      const duplicated = new Set<string>()
+      for (const r of all) (seen.has(r.employee_id) ? duplicated : seen).add(r.employee_id)
+      const duplicates = drafts.filter((r) => duplicated.has(r.employee_id)).map((r) => named(r.employee_id))
+      if (duplicates.length > 0) {
+        res.status(409).json({ error: "duplicate_rows", employees: duplicates, message: `這幾位在同一個節日有兩筆以上的獎金，發放會重複付款，這次沒有發放，請先請管理員清掉重複的：${[...new Set(duplicates.map((e) => e.name))].join("、")}` })
+        return
       }
 
-      await writeAuditLog({
-        tenantId,
-        tableName: "festival_bonuses",
-        action: "UPDATE",
-        oldRow: { status: "draft", count: rows.length },
-        newRow: { status: "paid", paid_on: paidOn, count: paid, festival, year },
-        actorEmpId: actor,
-        context: `POST /festival-bonuses/pay — 發放並凍結 ${year} ${festivalLabel(festival)} 獎金`,
-      })
+      const today = todayKey(await getTenantTimezone(tenantId))
+      // 今天或發放日任一天已離職／停用都算（發放日可能填過去或未來）。
+      const plan = planFestivalPay(drafts, people, paidOn > today ? paidOn : today, new Set(includeInactive))
+      if (plan.empty.length > 0 && !skipEmpty) {
+        res.status(409).json({
+          error: "empty_amounts",
+          employees: plan.empty,
+          message: `這幾位的實發金額是空白或 0，這次一筆都沒有發放，請先填好金額：${namesOf(plan.empty)}`,
+        })
+        return
+      }
+      if (plan.payable.length === 0) {
+        res.status(409).json({
+          error: "nothing_to_pay",
+          skippedInactive: plan.inactive,
+          skippedEmpty: plan.empty,
+          message: `沒有可以發放的人${plan.inactive.length > 0 ? `；已離職或停用：${namesOf(plan.inactive)}` : ""}${plan.empty.length > 0 ? `；金額空白或 0：${namesOf(plan.empty)}` : ""}`,
+        })
+        return
+      }
+
+      const outcome = await payFestivalRows(tenantId, plan.payable, { paidOn, actorEmpId: caller.id, includeInactive })
+      if (outcome.kind === "changed") {
+        res.status(409).json({ error: "rows_changed", message: "名單、金額或在職狀態剛被改過，這次一筆都沒有發放，請重新整理後再按一次。" })
+        return
+      }
+      const paidIds = outcome.kind === "paid" ? outcome.ids : outcome.paidIds
+      if (paidIds.length > 0) {
+        await writeAuditLog({
+          tenantId,
+          tableName: "festival_bonuses",
+          action: "UPDATE",
+          oldRow: { status: "draft", count: drafts.length },
+          newRow: {
+            status: "paid",
+            paid_on: paidOn,
+            count: paidIds.length,
+            festival,
+            year,
+            include_inactive: includeInactive,
+            skipped_inactive: plan.inactive.map((e) => e.employeeId),
+            skipped_empty: plan.empty.map((e) => e.employeeId),
+            ...(outcome.kind === "partial" ? { partial: true, cause: outcome.cause } : {}),
+          },
+          actorEmpId: caller.id,
+          context: `POST /festival-bonuses/pay — 發放並凍結 ${year} ${festivalLabel(festival)} 獎金`,
+        })
+      }
+      if (outcome.kind === "partial") {
+        const done = new Set(paidIds)
+        const paidPeople = plan.payable.filter((r) => done.has(r.id)).map((r) => named(r.employee_id))
+        const unpaidPeople = plan.payable.filter((r) => !done.has(r.id)).map((r) => named(r.employee_id))
+        res.status(409).json({
+          error: "partial_paid",
+          paidEmployees: paidPeople,
+          unpaidEmployees: unpaidPeople,
+          message: `發放到一半停下來了。已發放：${namesOf(paidPeople) || "沒有"}；還沒發放：${namesOf(unpaidPeople)}。請重新整理確認後，再按一次發放補完。`,
+        })
+        return
+      }
 
       const listed = await listBonuses(tenantId, { festival, year })
-      res.status(200).json({ paid, paidOn, bonuses: listed })
+      res.status(200).json({ paid: paidIds.length, paidOn, skippedInactive: plan.inactive, skippedEmpty: plan.empty, bonuses: listed })
     } catch (err) {
       next(err)
     }
@@ -468,7 +582,7 @@ festivalBonusesRouter.get(
     }
     try {
       const bonuses = await listBonuses(tenantId, parsed.data)
-      res.status(200).json({ bonuses })
+      res.status(200).json({ bonuses, canPay: (res.locals.festivalCaller as Caller).canPay })
     } catch (err) {
       if (isMissingTableError(err as { code?: string })) {
         warnSchemaGapOnce("festival_bonuses", err as { code?: string })
@@ -518,7 +632,11 @@ festivalBonusesRouter.patch(
       }
 
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
-      if (parsed.data.finalAmount !== undefined) patch.final_amount = parsed.data.finalAmount
+      if (parsed.data.finalAmount !== undefined) {
+        patch.final_amount = parsed.data.finalAmount
+        // 清空＝放棄手動金額，下次「產生」可以重新帶建議值。
+        if (await hasEditedFlag()) patch[EDITED_COL] = parsed.data.finalAmount !== null
+      }
       if (parsed.data.note !== undefined) patch.note = parsed.data.note ?? null
 
       const { data, error } = await supabaseAdmin
@@ -527,7 +645,7 @@ festivalBonusesRouter.patch(
         .eq("tenant_id", tenantId)
         .eq("id", id)
         .eq("status", "draft")
-        .select(SELECT_COLS)
+        .select(await selectCols())
         .maybeSingle()
       if (error) {
         next(new Error(`PATCH /festival-bonuses/${id}: ${error.message}`))
@@ -538,7 +656,7 @@ festivalBonusesRouter.patch(
         res.status(409).json({ error: "already_paid" })
         return
       }
-      const row = data as BonusRow
+      const row = data as unknown as BonusRow
       await writeAuditLog({
         tenantId,
         tableName: "festival_bonuses",
@@ -549,7 +667,7 @@ festivalBonusesRouter.patch(
         actorEmpId: await actorEmpId(tenantId, req),
         context: "PATCH /festival-bonuses/:id — 老闆調整實發金額／備註",
       })
-      res.status(200).json({ bonus: withEmployee(row, (await loadEmployeeMap(tenantId)).get(row.employee_id), await loadLastYearAmounts(tenantId, [row])) })
+      res.status(200).json({ bonus: withEmployee(row, (await loadEmployeeMap(tenantId)).get(row.employee_id), await loadLastYearAmounts(tenantId, [row]), todayKey(await getTenantTimezone(tenantId))) })
     } catch (err) {
       next(err)
     }
@@ -561,16 +679,17 @@ async function listBonuses(
   tenantId: string,
   filter: { festival?: string; year?: number; status?: string },
 ): Promise<Array<ReturnType<typeof withEmployee>>> {
-  let query = supabaseAdmin.from("festival_bonuses").select(SELECT_COLS).eq("tenant_id", tenantId)
+  let query = supabaseAdmin.from("festival_bonuses").select(await selectCols()).eq("tenant_id", tenantId)
   if (filter.festival) query = query.eq("festival", filter.festival)
   if (filter.year !== undefined) query = query.eq("year", filter.year)
   if (filter.status) query = query.eq("status", filter.status)
   const { data, error } = await query
   if (error) throw Object.assign(new Error(`festival-bonuses list: ${error.message}`), { code: error.code })
 
-  const rows = (data ?? []) as BonusRow[]
-  const [employees, lastYear] = await Promise.all([loadEmployeeMap(tenantId), loadLastYearAmounts(tenantId, rows)])
+  const rows = (data ?? []) as unknown as BonusRow[]
+  const [employees, lastYear, tz] = await Promise.all([loadEmployeeMap(tenantId), loadLastYearAmounts(tenantId, rows), getTenantTimezone(tenantId)])
+  const today = todayKey(tz)
   return rows
-    .map((r) => withEmployee(r, employees.get(r.employee_id), lastYear))
+    .map((r) => withEmployee(r, employees.get(r.employee_id), lastYear, today))
     .sort((a, b) => (a.emp_no ?? "").localeCompare(b.emp_no ?? "") || (a.employee_name ?? "").localeCompare(b.employee_name ?? ""))
 }

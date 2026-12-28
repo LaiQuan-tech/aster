@@ -232,7 +232,35 @@ export interface BonusRunDetail {
    * 本批獎金寫進哪個月薪資（2026-12-27 季獎金入薪資）：發放回應帶 period，
    * 已發放批次明細帶 periods；null／省略＝還沒發放或連動上線前的舊批次。
    */
-  payroll?: { period?: string; periods?: string[]; rowCount: number; total: number } | null
+  payroll?: {
+    period?: string
+    periods?: string[]
+    rowCount: number
+    total: number
+    /** 發放回應才有：實際進哪個月薪資、為什麼順延。 */
+    message?: string
+    /** 該月不會有薪資單的人（2026-12-28）：這筆錢不會隨薪資發出去。舊 API 沒有。 */
+    noPayslip?: BonusNoPayslip[]
+  } | null
+}
+
+export interface BonusNoPayslip {
+  employeeId: string
+  name: string
+  reason: "left" | "inactive" | "not_hired" | "no_salary"
+}
+
+const NO_PAYSLIP_REASON: Record<BonusNoPayslip["reason"], string> = {
+  left: "已離職",
+  inactive: "已停用",
+  not_hired: "該月還沒到職",
+  no_salary: "沒有薪資設定",
+}
+
+/** 「這幾位該月不會有薪資單」的提醒文字；沒有就 null。 */
+export function noPayslipWarning(list: readonly BonusNoPayslip[] | undefined): string | null {
+  if (!list || list.length === 0) return null
+  return `這幾位在該月不會有薪資單，獎金不會隨薪資發出去，請另外處理：${list.map((e) => `${e.name}（${NO_PAYSLIP_REASON[e.reason] ?? e.reason}）`).join("、")}`
 }
 
 export interface BonusRunPreview {
@@ -523,6 +551,9 @@ export function canDecideBonusRun(detail: Pick<BonusRunDetail, "canApprove" | "s
 
 export function humanizeBonusError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
+  // 薪資端的錯誤要點出月份與人名，用伺服器的說明原文。
+  const server = (err as { serverMessage?: string } | null)?.serverMessage
+  if (server && /payroll_(locked|cleanup_failed)/.test(msg)) return server
   for (const [code, text] of Object.entries(BONUS_ERRORS)) {
     if (msg.includes(code)) return text
   }

@@ -9,7 +9,8 @@ import { selectAllPages } from "../lib/select-all-pages.js"
  *
  * ── 口徑 ───────────────────────────────────────────────────────────
  *   收入（revenue）＝Σ project_billings.received_amount（未稅；received_on ≤ asOf，
- *                    沒填入帳日但有金額的也算——與獎金試算一直以來的已收口徑相同）
+ *                    沒填入帳日但有金額的也算——與獎金試算一直以來的已收口徑相同）；
+ *                    技師公會代墊款（kind='guild_advance'，代收代付）不算收入（2026-12-28）
  *   成本（cost）   ＝ ① 放款分攤：disbursement_allocations.amount（**毛額**，含代扣），
  *                       只算所屬放款單 status='paid' 且匯款日 ≤ asOf 的。
  *                       一張放款單的 Σ 分攤＝amount＋withheld_amount，所以這就是集團總覽
@@ -118,6 +119,8 @@ export function summarizeProjectGrossProfit(projectIds: readonly string[], input
  * ────────────────────────────────────────────────────────────────── */
 
 const ID_CHUNK = 100
+/** 技師公會代墊款：代收代付，不是公司收入，不進獎金（同 billing-shares／billing-bonus 的排除規則）。 */
+const ADVANCE_KIND = "guild_advance"
 
 function chunks<T>(arr: readonly T[], size = ID_CHUNK): T[][] {
   const out: T[][] = []
@@ -154,6 +157,7 @@ export async function loadGrossProfitInput(
             .select("id, project_id, received_amount, received_on")
             .eq("tenant_id", tenantId)
             .in("project_id", chunk)
+            .neq("kind", ADVANCE_KIND)
             .is("deleted_at", null)
             .not("received_amount", "is", null)
             .or(`received_on.is.null,received_on.lte.${asOf}`)
@@ -176,6 +180,7 @@ export async function loadGrossProfitInput(
           .select("id, project_id, received_amount, received_on")
           .eq("tenant_id", tenantId)
           .in("project_id", chunk)
+          .neq("kind", ADVANCE_KIND)
           .is("deleted_at", null)
           .not("received_amount", "is", null)
           .or(`received_on.is.null,received_on.lte.${asOf}`)

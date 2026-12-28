@@ -12,6 +12,7 @@ import {
   fmtMoney,
   getBonusRun,
   humanizeBonusError,
+  noPayslipWarning,
   patchBonusRun,
   payBonusRun,
   returnBonusRun,
@@ -409,6 +410,12 @@ export default function BonusRunDetailPage() {
                 : "本批在季獎金入薪資連動上線前發放，沒有自動寫入薪資的紀錄。"}
               {run.kind === "regular" && !run.reversedByRunId && "發錯了可以「沖銷」：另開一批金額取負的批次，發放後這批在累計口徑上歸零。"}
             </p>
+            {detail.payroll?.message && <p className="w-full text-sm font-medium text-gray-800">{detail.payroll.message}</p>}
+            {noPayslipWarning(detail.payroll?.noPayslip) && (
+              <p role="alert" className="w-full rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                {noPayslipWarning(detail.payroll?.noPayslip)}
+              </p>
+            )}
             {run.kind === "regular" && !run.reversedByRunId && (
               <button
                 type="button"

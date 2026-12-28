@@ -28,8 +28,9 @@ export const HUB_SECTION_LABEL: Record<HubSection, string> = {
 /** HR 專屬區塊（會計看不到）。 */
 const HR_ONLY_SECTIONS: ReadonlySet<HubSection> = new Set(["overtime", "festival", "tax"]);
 
-export function visibleSections(isHr: boolean): HubSection[] {
-  return HUB_SECTIONS.filter((s) => isHr || !HR_ONLY_SECTIONS.has(s));
+/** isBoss：老闆不是 HR 角色時，另外看得到三節獎金（發放要老闆按）。 */
+export function visibleSections(isHr: boolean, isBoss = false): HubSection[] {
+  return HUB_SECTIONS.filter((s) => isHr || !HR_ONLY_SECTIONS.has(s) || (isBoss && s === "festival"));
 }
 
 /**
@@ -49,12 +50,12 @@ const SECTION_ALIAS: Record<string, HubSection> = {
   "payroll-tax": "tax",
 };
 
-export function parseSectionParam(search: string, isHr: boolean): HubSection | null {
+export function parseSectionParam(search: string, isHr: boolean, isBoss = false): HubSection | null {
   const raw = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search).get("section");
   if (!raw) return null;
   const section = SECTION_ALIAS[raw.trim().toLowerCase()];
   if (!section) return null;
-  return visibleSections(isHr).includes(section) ? section : null;
+  return visibleSections(isHr, isBoss).includes(section) ? section : null;
 }
 
 /* ── 混合佇列 ──────────────────────────────────────────────────────── */
