@@ -1938,6 +1938,12 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
     await undoPayrollUnlessPaid("status_changed")
     throw new BonusRunError(409, "not_draft", { status: "paid" })
   }
+  // 兩人同時按發放時，沒搶到的那個可能在我改成已發放之前把共用的薪資列清掉 → 已發放後再對齊一次（冪等：列還在就不變）。
+  try {
+    payroll = await postBonusRunToPayroll(tenantId, runRef, payrollItems, paidOn, actor.empId)
+  } catch (err) {
+    logger.error({ tenantId, runId: id, err: err instanceof Error ? err.message : String(err) }, "bonus-payroll: 發放後複核薪資列失敗")
+  }
   await writeAuditLog({
     tenantId,
     tableName: "bonus_runs",
@@ -2117,6 +2123,8 @@ export async function deleteRun(tenantId: string, actor: Actor, id: string, reas
   const current = await loadRun(tenantId, id)
   if (!current) return false
   assertTransition(current.status, "delete")
+  // 先清薪資殘留列再刪批次：清不掉就不刪，才能從同一個入口重試（草稿本來就不該有薪資列）。
+  await clearPayrollRows(tenantId, id)
   const deletedAt = new Date().toISOString()
   const { data: deleted, error } = await supabaseAdmin
     .from("bonus_runs")
@@ -2138,7 +2146,6 @@ export async function deleteRun(tenantId: string, actor: Actor, id: string, reas
     actorEmpId: actor.empId,
     context: "DELETE /bonus-runs/:id",
   })
-  await clearPayrollRows(tenantId, id)
   return true
 }
 

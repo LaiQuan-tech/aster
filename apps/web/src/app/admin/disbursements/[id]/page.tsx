@@ -74,6 +74,8 @@ export default function DisbursementDetailPage() {
   const [forceReason, setForceReason] = useState("");
 
   const [isHr, setIsHr] = useState(false);
+  /** 會計可以撤回送簽中的單（API 要 finance.disbursements 可編輯）；變更簽核人仍只給人資。 */
+  const [canWithdraw, setCanWithdraw] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [changeApproverOpen, setChangeApproverOpen] = useState(false);
   const [nextApproverId, setNextApproverId] = useState("");
@@ -121,6 +123,7 @@ export default function DisbursementDetailPage() {
         if (!active) return;
         const hr = me.role === "hr_admin" || me.role === "platform_admin";
         setIsHr(hr);
+        setCanWithdraw(hr || me.role === "accountant");
         if (!hr) return;
         const list = await getEmployees();
         if (active) setEmployees(list.employees.filter((e) => isEmployeeActive(e)));
@@ -408,11 +411,13 @@ export default function DisbursementDetailPage() {
                 直接付款（需理由）
               </button>
             )}
-            {d.status === "pending_approval" && isHr && (
+            {d.status === "pending_approval" && canWithdraw && (
               <>
-                <button type="button" onClick={() => setChangeApproverOpen((v) => !v)} className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
-                  變更簽核人
-                </button>
+                {isHr && (
+                  <button type="button" onClick={() => setChangeApproverOpen((v) => !v)} className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
+                    變更簽核人
+                  </button>
+                )}
                 <button type="button" onClick={() => void handleWithdraw()} className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
                   撤回簽核
                 </button>

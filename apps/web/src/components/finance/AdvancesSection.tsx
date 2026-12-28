@@ -82,7 +82,7 @@ export function AdvancesSection({
       setOverdueDays(out.overdueDays);
       setSettled(set.advances);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, []);
 
@@ -114,7 +114,7 @@ export function AdvancesSection({
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "撥款失敗");
+      setError(apiErrorMessage(err, "撥款失敗"));
     } finally {
       setBusyId(null);
     }
@@ -130,7 +130,7 @@ export function AdvancesSection({
       setSettleTarget(a);
       setPreview(p);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "讀取核銷預覽失敗");
+      setError(apiErrorMessage(err, "讀取核銷預覽失敗"));
     } finally {
       setBusyId(null);
     }
