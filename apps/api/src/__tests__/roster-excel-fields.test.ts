@@ -183,6 +183,7 @@ describe("廠商名冊：0076 沒套", () => {
 
   it("GET：第一次撞 42703 退回舊欄位集，列表照常（新欄位為預設值）", async () => {
     fake.injectError({ table: "vendors", action: "select", error: missing })
+    fake.injectError({ table: "vendors", action: "select", error: missing }) // 名冊併著附加欄位讀一次、退路再讀一次，缺欄位兩次都會失敗
     const res = await as(STAFF_TOKEN, request(app).get("/vendors"))
     expect(res.status).toBe(200)
     expect(res.body.vendors).toHaveLength(2)
@@ -202,6 +203,7 @@ describe("廠商名冊：0076 沒套", () => {
 
   it("表單永遠帶 rosterKind：等於預設 supplier 視為沒帶（照常建立）；技師等非預設值才 409", async () => {
     fake.injectError({ table: "vendors", action: "select", error: missing })
+    fake.injectError({ table: "vendors", action: "select", error: missing }) // 名冊併著附加欄位讀一次、退路再讀一次，缺欄位兩次都會失敗
     await as(STAFF_TOKEN, request(app).get("/vendors"))
     const ok = await as(ACCOUNTANT_TOKEN, request(app).post("/vendors")).send({ name: "測試廠商己", rosterKind: "supplier", seq: null })
     expect(ok.status).toBe(201)
@@ -223,6 +225,7 @@ describe("廠商名冊：0076 沒套", () => {
 
   it("記住沒套之後，PATCH 帶非空新欄位直接 409（不打 DB），只改舊欄位照常", async () => {
     fake.injectError({ table: "vendors", action: "select", error: missing })
+    fake.injectError({ table: "vendors", action: "select", error: missing }) // 名冊併著附加欄位讀一次、退路再讀一次，缺欄位兩次都會失敗
     await as(STAFF_TOKEN, request(app).get("/vendors"))
     const blocked = await as(ACCOUNTANT_TOKEN, request(app).patch(`/vendors/${VENDOR_A}`)).send({ paymentTerms: "月結" })
     expect(blocked.status).toBe(409)
