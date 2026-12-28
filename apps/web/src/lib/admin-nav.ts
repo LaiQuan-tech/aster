@@ -54,7 +54,7 @@ export { LEGACY_TAB_ALIASES };
 
 /**
  * 這一頁的 API 要的權限（@hr/rules 權限矩陣的功能 key＋最低等級，與 API middleware/capability.ts 的 requireCapability 同一格）。
- * 2026-12-28 稽核：權限矩陣預設 HR 看不到「請款與放款（含金額明細）」，API 一律 403，但左選單照列 → 點進去整頁載入失敗。
+ * 2026-12-28：管理員（HR）預設可看「請款與放款（含金額明細）」；被權限總覽改掉的角色 API 會 403，左選單照列會點進去載入失敗。
  * 帶了 `can`（capabilityCheckOf）的呼叫端會把沒權限的頁從選單拿掉、直開擋下；管理員在「管理 → 權限總覽」開放後自動出現。
  */
 export interface NavCapabilityNeed {

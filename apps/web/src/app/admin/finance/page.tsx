@@ -166,7 +166,7 @@ export default function FinanceOverviewPage() {
       {noDisbursementAccess && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-800">
           你的帳號目前沒有看「請款與放款金額明細」的權限，所以「待付廠商」「已核准・可放款」先不顯示（不是沒有資料）。
-          這類金額預設只有會計和老闆能看，避免人事與金流混在一起；需要看的話，請老闆到「管理 → 權限總覽」，
+          這類金額預設管理員（HR／老闆）與會計能看；你的角色被改成看不到，需要看的話，請老闆到「管理 → 權限總覽」，
           把你角色的「請款與放款（含金額明細）」改成檢視或編輯。
         </p>
       )}

@@ -226,7 +226,7 @@ function sendXlsx(res: Response, buffer: Buffer, filename: string): void {
   res.send(buffer)
 }
 
-// 2026-12-27 權限矩陣：放款金額明細預設會計／老闆可編輯，HR 預設看不到（可在權限總覽調整）。
+// 權限矩陣：放款金額明細預設管理員（HR／老闆）與會計可編輯（2026-12-28 業主：管理員應全看；可在權限總覽調整）。
 const guards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "edit")] as const
 /** 只讀（列表／應付／明細／匯出）：權限矩陣給「檢視」就要真的看得到，不必給到編輯（2026-12-28）。 */
 const viewGuards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "view")] as const

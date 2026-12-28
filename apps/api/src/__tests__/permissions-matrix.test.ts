@@ -65,7 +65,7 @@ describe("PUT /permissions/cell", () => {
     expect(fake.db.tenants[0].features.permissionMatrix["finance.disbursements"].hr_admin).toBe("view")
     expect(fake.db.audit_logs).toHaveLength(1)
     await as(TOK.hr)(request(app).put("/permissions/cell")).send({
-      capability: "finance.disbursements", role: "hr_admin", level: "none",
+      capability: "finance.disbursements", role: "hr_admin", level: "edit",
     })
     expect(fake.db.tenants[0].features.permissionMatrix).toBeUndefined()
   })
@@ -90,12 +90,12 @@ describe("總務行政與會計／HR 範圍（API 層）", () => {
     const acc = await as(TOK.acc)(request(app).post("/announcements")).send(body)
     expect(acc.status).toBe(403)
   })
-  it("HR 預設看不到放款明細；會計可以；矩陣放寬後 HR 可以", async () => {
-    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).toBe(403)
+  it("管理員（HR）預設全看放款明細；會計可以；矩陣改成看不到後 HR 才 403", async () => {
+    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).not.toBe(403)
     expect((await as(TOK.acc)(request(app).get("/disbursements"))).status).not.toBe(403)
     await as(TOK.boss)(request(app).put("/permissions/cell")).send({
-      capability: "finance.disbursements", role: "hr_admin", level: "edit",
+      capability: "finance.disbursements", role: "hr_admin", level: "none",
     })
-    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).not.toBe(403)
+    expect((await as(TOK.hr)(request(app).get("/disbursements"))).status).toBe(403)
   })
 })

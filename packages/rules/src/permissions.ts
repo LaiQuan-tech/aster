@@ -19,8 +19,8 @@
  *   • 會計：財務（請款放款、費用、名冊）與專案可編輯；人事只看基本資料
  *     （姓名／部門／匯款帳戶，供付款對象辨識），不看薪資、考核、招募與
  *     身分證／地址／生日等個資；不看專案分潤比例與獎金池。
- *   • HR：人事、薪資、招募、考核可編輯；專案只看進度，不看分潤比例；
- *     放款金額明細不看（finance.disbursements 預設 none，老闆／會計處理）。
+ *   • HR 管理員：全後台（人事、薪資、招募、考核、請款放款金額明細皆可編輯，
+ *     2026-12-28 業主：管理員應全看）；只有分潤趴數預設不看（老闆收權）。
  *   • 總務行政：只操作總務區（公務車、值日／總機、公告與公司資訊），
  *     不看薪資／財務／人事明細（員工基本資料唯讀，供排值日辨識）。
  */
@@ -67,7 +67,7 @@ export const CAPABILITIES: readonly CapabilityDef[] = [
   { key: "hr.payroll", label: "薪資與月結發薪", group: "人資", desc: "薪資結構、薪資單、所得稅代扣設定、月結鎖定" },
   { key: "hr.recruitment", label: "招募", group: "人資", desc: "職缺、候選人、面試；錄用後由 HR 手動建檔，不自動建員工" },
   { key: "hr.kpi", label: "績效考核與考核獎金", group: "人資", desc: "考核範本、評分、定案與考核連動獎金設定" },
-  { key: "finance.disbursements", label: "請款與放款（含金額明細）", group: "會計", desc: "請款單、放款單與金額明細；HR 預設看不到，避免人事與金流混在一起" },
+  { key: "finance.disbursements", label: "請款與放款（含金額明細）", group: "會計", desc: "請款單、放款單與金額明細；管理員（HR／老闆）與會計可看可編輯" },
   { key: "finance.expenses", label: "費用、報銷與預支", group: "會計", desc: "費用與給付、報銷核銷、預支" },
   { key: "finance.directory", label: "客戶／廠商名冊", group: "會計", desc: "客戶檔、廠商名冊與名片批次建檔；有往來紀錄的客戶不可刪除" },
   { key: "projects.view", label: "專案進度與任務", group: "專案", desc: "專案列表、看板、任務、留言與客戶進度頁" },
@@ -96,7 +96,7 @@ export const DEFAULT_PERMISSION_MATRIX: Record<string, RoleLevels> = {
   "hr.payroll": { hr_admin: "edit", accountant: "none", general_affairs: "none", manager: "none", employee: "none" },
   "hr.recruitment": { hr_admin: "edit", accountant: "none", general_affairs: "none", manager: "view", employee: "none" },
   "hr.kpi": { hr_admin: "edit", accountant: "none", general_affairs: "none", manager: "approve", employee: "none" },
-  "finance.disbursements": { hr_admin: "none", accountant: "edit", general_affairs: "none", manager: "none", employee: "none" },
+  "finance.disbursements": { hr_admin: "edit", accountant: "edit", general_affairs: "none", manager: "none", employee: "none" },
   "finance.expenses": { hr_admin: "edit", accountant: "edit", general_affairs: "none", manager: "view", employee: "none" },
   "finance.directory": { hr_admin: "edit", accountant: "edit", general_affairs: "none", manager: "view", employee: "view" },
   "projects.view": { hr_admin: "edit", accountant: "edit", general_affairs: "none", manager: "edit", employee: "view" },
