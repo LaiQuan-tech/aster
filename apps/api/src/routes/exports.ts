@@ -9,7 +9,7 @@ import { mapLimit } from "../lib/map-limit.js"
 import { early } from "../lib/parallel.js"
 import { buildAttendanceWorkbook, workbookToBuffer, toRocYear } from "../lib/xlsx/index.js"
 import { companyEmployeeIds, readCompanyScope } from "../services/company-scope.js"
-import { getSheetView, listSheets, loadSheetLayoutContext, SheetError } from "../services/attendance-sheets.js"
+import { getSheetView, listSheets, loadSheetExportContext, SheetError } from "../services/attendance-sheets.js"
 import { SHEET_TRANSITIONS, type SheetStatus, type SheetView } from "../services/attendance-sheet-types.js"
 
 export const exportsRouter = Router()
@@ -137,10 +137,10 @@ exportsRouter.get(
       const canSeeMoney = isHrRole(self?.role)
       const items = (await listSheets(tenantId, { period, status })).filter((i) => !staff || staff.has(i.employeeId))
       const letterheadP = early(() => resolveLetterhead(tenantId))
-      // 版型資料（規則、時區、薪資制度）整批讀一次，不逐張查。
+      // 版型資料與每張表的每日列、出勤列、薪資輸入整批讀一次，不逐張查。
       const layoutContext =
         items.length > 0
-          ? await loadSheetLayoutContext(tenantId, period, [...new Set(items.map((i) => i.employeeId))], canSeeMoney)
+          ? await loadSheetExportContext(tenantId, period, items, canSeeMoney)
           : undefined
       // 同時組 5 張；結果照 listSheets 的順序（一人一 sheet 的順序不變）。
       const views: SheetView[] = await mapLimit(items, VIEW_CONCURRENCY, (item) =>

@@ -1,3 +1,4 @@
+import { breakdownCols, withBreakdown } from "../lib/payslip-breakdown.js"
 import { logger } from "../lib/logger.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { selectAllPages } from "../lib/select-all-pages.js"
@@ -135,12 +136,13 @@ async function loadPayroll(tenantId: string, scope: CompanyScope | null): Promis
   const staff = scope ? await companyEmployeeIds(tenantId, scope.companyId) : null
   const load = async (period: string | null) => {
     if (period === null) return null
-    const slips = await selectAllPages<SlipRow>(
+    const slipRows = await selectAllPages<object>(
       (from, to) =>
-        supabaseAdmin.from("payslips").select("id, employee_id, period, gross, status, breakdown").eq("tenant_id", tenantId)
+        supabaseAdmin.from("payslips").select(`id, employee_id, period, gross, status, ${breakdownCols(["net"])}`).eq("tenant_id", tenantId)
           .eq("period", period).order("id", { ascending: true }).range(from, to),
       "group-status payslips",
     )
+    const slips = slipRows.map((r) => withBreakdown(r, ["net"]) as unknown as SlipRow)
     return payrollPeriodOf(period, staff ? slips.filter((s) => !!s.employee_id && staff.has(s.employee_id)) : slips)
   }
   // 期別一律取全集團最近的兩期：看單一公司時也是同一期，各公司才加得回全集團。

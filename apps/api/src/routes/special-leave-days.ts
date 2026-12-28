@@ -13,7 +13,7 @@ import { writeAuditLog } from "../services/audit.js"
 import { assertDateRangeOpen, isPeriodClosed, isRealDateKey, periodsBetween } from "../services/period-lock.js"
 import { loadDayTypeResolver } from "../services/day-type.js"
 import { settleAttendance } from "../services/settlement.js"
-import { loadMonthFacts, loadSheet, rebuildSheet } from "../services/attendance-sheets.js"
+import { loadMonthFacts, rebuildSheets } from "../services/attendance-sheets.js"
 import {
   SPECIAL_COLS,
   SPECIAL_SCOPES,
@@ -203,9 +203,9 @@ export async function recalcSpecialDayRange(
       const approved = sheets.filter((s) => s.status === "approved" || s.status === "locked").length
       if (editable.length > 0) {
         const facts = await loadMonthFacts(tenantId, period, editable.map((s) => s.employee_id))
-        for (const s of editable) {
-          const sheet = await loadSheet(tenantId, s.id)
-          if (await rebuildSheet(tenantId, sheet, facts)) rebuilt += 1
+        const targets = editable.map((s) => ({ id: s.id, employee_id: s.employee_id, period }))
+        for (const ok of await rebuildSheets(tenantId, targets, facts)) {
+          if (ok) rebuilt += 1
           else submitted += 1 // 讀到之後才被送出
         }
       }

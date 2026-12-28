@@ -10,7 +10,7 @@ import { monthlyOvertimeAlertMinutes, type DayType, type RuleConfig, type ShiftD
 import { dayFlagsOf } from "./day-flags.js"
 import { complianceFindings, sevenDayLookbackFrom, type ComplianceFindingType } from "./compliance.js"
 import { loadRuleConfigFor } from "./payroll-inputs.js"
-import { managerOfEmployee } from "../middleware/scope.js"
+import { managersOfEmployees } from "../middleware/scope.js"
 
 /**
  * Rule-based attendance detection — pure query logic shared by the HR API routes
@@ -643,8 +643,9 @@ async function queueComplianceNotifications(
 
   const subjects = Array.from(new Set(findings.map((f) => f.employeeId)))
   const recipientsBySubject = new Map<string, string[]>()
+  const managers = await managersOfEmployees(tenantId, subjects)
   for (const subject of subjects) {
-    const manager = await managerOfEmployee(tenantId, subject)
+    const manager = managers.get(subject)
     recipientsBySubject.set(subject, Array.from(new Set([...(manager ? [manager] : []), ...hrIds])))
   }
   const allRecipients = Array.from(new Set(Array.from(recipientsBySubject.values()).flat()))

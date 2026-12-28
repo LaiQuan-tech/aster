@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { isBossOrPlatformAdmin, loadConfiguredBossEmpId } from "../lib/boss.js"
 import { z } from "zod"
@@ -248,12 +249,50 @@ export function maskVendorBank<T extends Record<string, unknown>>(v: T): T {
   return { ...(rest as T), bankName: null, bankCode: null, bankAccount: null, accountHolder: null }
 }
 
+/** 某一欄的全部廠商值（分頁讀完）；讀不到回 null，列表不因附加欄位失敗。 */
+async function loadVendorColumn(tenantId: string, column: string): Promise<Map<string, unknown> | null> {
+  const rows = await selectAllPages<Record<string, unknown>>(
+    (from, to) => supabaseAdmin.from("vendors").select(`id, ${column}`).eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
+    `vendors (${column})`,
+  ).catch(() => null)
+  return rows ? new Map(rows.map((r) => [r.id as string, r[column]])) : null
+}
+
+/**
+ * 名冊一次讀完，連同已套用的附加欄位（merged=true）。名冊欄位（0076／0041）還沒套，或帶附加欄位查詢回「欄位不存在」
+ * → 走原本的退路 withVendorCols、不帶附加欄位（merged=false，由呼叫端逐欄另外讀）。
+ */
+async function listVendorsWithExtras<T>(
+  run: (cols: string, roster: boolean) => PromiseLike<DbResult<T>>,
+  extras: string[],
+): Promise<DbResult<T> & { merged: boolean }> {
+  if (extras.length > 0 && !bankColsMissing && !rosterKnownMissing()) {
+    const r = await run(`${COLS}, ${ROSTER_COLS}, ${extras.join(", ")}`, true)
+    if (!isMissingColumnError(r.error)) return { ...r, merged: true }
+  }
+  return { ...(await withVendorCols(run)), merged: false }
+}
+
 // ── GET /vendors?q= ────────────────────────────────────────────────────
 vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const q = typeof req.query.q === "string" ? req.query.q.trim() : ""
   try {
-    const { data, error } = await withVendorCols((cols, roster) => {
+    const wantVerified = req.query.bankVerified === "1"
+    const userId = req.auth?.userId
+    const selfP = early(async () => (userId ? resolveSelf(tenantId, userId) : null))
+    // 帳戶變更覆核中（F7）：一次撈本租戶所有 pending，再在記憶體比對。
+    const pendingP = wantVerified ? early(() => allVendorsWithPendingBankChange(tenantId).catch(() => null)) : null
+    // 後加的欄位各自可能還沒套遷移（sort_order 0200、contacts 0201、bank_verified_at 0104）：已套的才讀。
+    const [hasSort, hasContacts, hasVerified] = await Promise.all([
+      q ? false : columnsExist("vendors", "sort_order").catch(() => false),
+      columnsExist("vendors", "contacts").catch(() => false),
+      wantVerified ? columnsExist("vendors", "bank_verified_at").catch(() => false) : false,
+    ])
+    // 搜尋時要比對全部廠商的窗口（舊欄位只有第一筆，第二筆之後靠這裡撈回來），所以整張表另外讀；不搜尋時跟著名冊一次讀完。
+    const contactsP = q && hasContacts ? early(() => loadVendorColumn(tenantId, "contacts")) : null
+    const extras = [hasSort && "sort_order", hasContacts && !q && "contacts", hasVerified && "bank_verified_at"].filter((c): c is string => !!c)
+    const list = (cols: string, roster: boolean) => {
       let query = supabaseAdmin.from("vendors").select(cols).eq("tenant_id", tenantId).is("deleted_at", null)
       if (q) {
         const like = `%${sanitizeSearchTerm(q)}%`
@@ -261,26 +300,26 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
         query = query.or(`name.ilike.${like},short_name.ilike.${like},contact_name.ilike.${like},category.ilike.${like},tax_id.ilike.${like},phone.ilike.${like},mobile.ilike.${like}${roster ? `,sub_category.ilike.${like}` : ""}`)
       }
       return query.order("name", { ascending: true })
-    })
+    }
+    const { data, error, merged } = await listVendorsWithExtras(list, extras)
     if (error) {
       next(new Error(`GET /vendors: ${error.message}`))
       return
     }
-    const userId = req.auth?.userId
-    const self = userId ? await resolveSelf(tenantId, userId) : null
+    const self = await selfP
     const canSeeBank = isFinanceRole(self?.role)
-    const vendors: Array<ReturnType<typeof serialize> & { bankVerified?: boolean; bankChangePending?: boolean }> = (data ?? []).map((r) => serialize(r as unknown as Record<string, unknown>))
-    // 2026-12-27 業主：名冊上下拖曳排序（sort_order，0200）。欄位已套才合併並重排：
+    const rows = (data ?? []) as unknown as Array<Record<string, unknown>>
+    const vendors: Array<ReturnType<typeof serialize> & { bankVerified?: boolean; bankChangePending?: boolean }> = rows.map((r) => serialize(r))
+    /** 廠商 id → 某欄的值：跟著名冊讀到的直接取；沒合併到（退回舊欄位集）才另外讀一次，讀不到＝null。 */
+    const columnOf = async (col: string): Promise<Map<string, unknown> | null> =>
+      merged ? new Map(rows.map((r) => [r.id as string, r[col]])) : loadVendorColumn(tenantId, col)
+    // 2026-12-27 業主：名冊上下拖曳排序（sort_order，0200）。欄位已套才重排：
     // 有 sort_order 的依值在前、未排過（null）依名稱在後（查詢本來就依名稱，穩定排序保留）。
     // 未套遷移時列表照常依名稱，sortOrder 一律 null。
-    if (!q && vendors.length > 0 && (await columnsExist("vendors", "sort_order").catch(() => false))) {
-      const orders = await selectAllPages<{ id: string; sort_order: number | null }>(
-        (from, to) => supabaseAdmin.from("vendors").select("id, sort_order").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
-        "vendors (sort_order)",
-      ).catch(() => null)
+    if (hasSort && vendors.length > 0) {
+      const orders = await columnOf("sort_order")
       if (orders) {
-        const map = new Map(orders.map((o) => [o.id, o.sort_order]))
-        for (const v of vendors) v.sortOrder = map.get(v.id as string) ?? null
+        for (const v of vendors) v.sortOrder = (orders.get(v.id as string) as number | null | undefined) ?? null
         vendors.sort((a, b) => {
           if (a.sortOrder == null && b.sortOrder == null) return 0
           if (a.sortOrder == null) return 1
@@ -289,55 +328,39 @@ vendorsRouter.get("/vendors", requireAuth, requireTenant, async (req: Request, r
         })
       }
     }
-    // 2026-12-27 多筆承辦窗口（contacts，0201）：欄位已套才合併並標 contactsReady；
-    // 搜尋時另外比對全部窗口（舊欄位只有第一筆，第二筆之後靠這裡撈回來）。
-    if (await columnsExist("vendors", "contacts").catch(() => false)) {
-      const allContacts = await selectAllPages<{ id: string; contacts: unknown }>(
-        (from, to) => supabaseAdmin.from("vendors").select("id, contacts").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
-        "vendors (contacts)",
-      ).catch(() => null)
+    // 2026-12-27 多筆承辦窗口（contacts，0201）：欄位已套才合併並標 contactsReady。
+    if (hasContacts) {
+      const allContacts = contactsP ? await contactsP : await columnOf("contacts")
       if (allContacts) {
-        const map = new Map(allContacts.map((c) => [c.id, parseVendorContacts(c.contacts)]))
-        for (const v of vendors) {
+        const withContacts = (v: ReturnType<typeof serialize>) => {
           v.contactsReady = true
-          const cs = map.get(v.id as string)
+          const cs = parseVendorContacts(allContacts.get(v.id as string))
           if (cs) v.contacts = cs
+          return v
         }
+        for (const v of vendors) withContacts(v)
         if (q) {
           const needle = q.toLowerCase()
           const have = new Set(vendors.map((v) => v.id as string))
-          const extraIds = allContacts
-            .filter((c) => !have.has(c.id) && JSON.stringify(c.contacts ?? "").toLowerCase().includes(needle))
-            .map((c) => c.id)
+          const extraIds = [...allContacts]
+            .filter(([id, contacts]) => !have.has(id) && JSON.stringify(contacts ?? "").toLowerCase().includes(needle))
+            .map(([id]) => id)
           if (extraIds.length > 0) {
             const { data: extraData } = await withVendorCols((cols) =>
               supabaseAdmin.from("vendors").select(cols).eq("tenant_id", tenantId).is("deleted_at", null).in("id", extraIds).order("name", { ascending: true }),
             )
-            for (const r of extraData ?? []) {
-              const v = serialize(r as unknown as Record<string, unknown>)
-              v.contactsReady = true
-              const cs = map.get(v.id as string)
-              if (cs) v.contacts = cs
-              vendors.push(v)
-            }
+            for (const r of extraData ?? []) vendors.push(withContacts(serialize(r as unknown as Record<string, unknown>)))
           }
         }
       }
     }
     // 2026-11-17：帳戶是否經第二人確認（0104）；放款建單畫面據此提示「帳戶尚待確認，無法送審」。查不到不擋列表。
     // 只有帶 ?bankVerified=1 才查（放款建單畫面用），一般名冊列表不多打一次查詢。
-    if (req.query.bankVerified === "1" && vendors.length > 0 && (await columnsExist("vendors", "bank_verified_at").catch(() => false))) {
-      const verified = await selectAllPages<{ id: string; bank_verified_at: string | null }>(
-        (from, to) => supabaseAdmin.from("vendors").select("id, bank_verified_at").eq("tenant_id", tenantId).is("deleted_at", null).order("id").range(from, to),
-        "vendors (bank_verified_at)",
-      ).catch(() => null)
-      if (verified) {
-        const map = new Map(verified.map((v) => [v.id, v.bank_verified_at]))
-        for (const v of vendors) if (map.has(v.id as string)) v.bankVerified = map.get(v.id as string) != null
-      }
-      // F7：帳戶變更覆核中（名冊列表／內頁顯示狀態、建單畫面提示）。
-      // 驗收第三輪效能：一次撈本租戶所有 pending，再在記憶體比對（不按廠商 id 分批 in()）。
-      const pending = await allVendorsWithPendingBankChange(tenantId).catch(() => null)
+    if (hasVerified && vendors.length > 0) {
+      // 搜尋時從窗口補進來的廠商不在名冊那次查詢裡 → 整欄另外讀。
+      const verified = merged && vendors.length > rows.length ? await loadVendorColumn(tenantId, "bank_verified_at") : await columnOf("bank_verified_at")
+      if (verified) for (const v of vendors) if (verified.has(v.id as string)) v.bankVerified = verified.get(v.id as string) != null
+      const pending = await pendingP
       if (pending) for (const v of vendors) v.bankChangePending = pending.has(String(v.id).toLowerCase())
     }
     res.status(200).json({ vendors: canSeeBank ? vendors : vendors.map(maskVendorBank) })

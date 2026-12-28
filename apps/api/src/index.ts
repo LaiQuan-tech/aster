@@ -8,6 +8,10 @@ dotenv.config({ path: resolve(__dirname, "../../../.env") })
 
 const { app } = await import("./app.js")
 const { logger } = await import("./lib/logger.js")
+const { warmColumnProbes } = await import("./lib/schema-compat.js")
+
+// 常用欄位探測先合併查完（不等它；失敗就照原本的方式逐項探測）。
+warmColumnProbes().catch(() => {})
 
 const port = Number(process.env.PORT ?? 4000)
 

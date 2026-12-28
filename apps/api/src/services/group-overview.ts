@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js"
+import { breakdownCols, withBreakdown } from "../lib/payslip-breakdown.js"
 import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { employeesHaveCompany, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isEmployedOn } from "./employment-status.js"
@@ -417,16 +418,16 @@ export async function loadGroupOverviewData(
         .order("id", { ascending: true })
         .range(a, b) as unknown as PromiseLike<{ data: EmployeeInputRow[] | null; error: { message: string } | null }>,
     ),
-    !people ? [] : fetchAllRows<PayslipInputRow>("group-overview payslips", (a, b) =>
+    !people ? [] : fetchAllRows<object>("group-overview payslips", (a, b) =>
       supabaseAdmin
         .from("payslips")
-        .select("id, employee_id, period, gross, status, breakdown")
+        .select(`id, employee_id, period, gross, status, ${breakdownCols(SLIP_BREAKDOWN_KEYS)}`)
         .eq("tenant_id", tenantId)
         .gte("period", `${year}-01`)
         .lte("period", `${year}-12`)
         .order("id", { ascending: true })
-        .range(a, b),
-    ),
+        .range(a, b) as unknown as PromiseLike<{ data: object[] | null; error: { message: string } | null }>,
+    ).then((rows) => rows.map((r) => withBreakdown(r, SLIP_BREAKDOWN_KEYS) as unknown as PayslipInputRow)),
     people ? loadOvertimeSettlements(tenantId, year) : [],
   ])
   const legacySubcontractPayments = await loadLegacySubcontractPayments(tenantId, from, to)
@@ -541,6 +542,9 @@ export async function loadOvertimeSettlements(tenantId: string, year: number): P
   // offset 分頁遇到並發寫入可能在頁界重複一列 → 以 id 去重。
   return [...new Map((rows as Array<OvertimeSettlementInputRow & { id: string }>).map((row) => [row.id, row])).values()]
 }
+
+/** 總覽用到的 breakdown 鍵（slipDeductionCents、slipEmployerSideCents）。 */
+const SLIP_BREAKDOWN_KEYS = ["leaveDeduction", "lateEarlyDeduction", "fixedAllowancesTaxFree", "employerPension"] as const
 
 /** 薪資單 breakdown 裡的請假＋遲到早退扣款（分）；舊薪資單沒有這兩鍵 → 0。 */
 function slipDeductionCents(breakdown: unknown): number {
