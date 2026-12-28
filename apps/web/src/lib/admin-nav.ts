@@ -1544,6 +1544,15 @@ export interface AdminNavSearchItem {
  * 副標顯示「分區／父項」），同名同址去重（例如父項與第一個子分頁同名同址只出現一次）。
  * 傳入的 tabs 應該已經是該角色可見的（tabsForSection 的結果，children 已守門）。
  */
+/** 搜尋同義詞：使用者打的口語 → 選單正式名稱（2026-12-28 入口盤點補）。 */
+const SEARCH_SYNONYMS: ReadonlyArray<readonly [string, string]> = [
+  ["薪資", "發薪水"], ["月結", "發薪水"], ["薪資單", "發薪水"], ["出勤統計", "發薪水"],
+  ["勞健保", "員工"], ["眷屬", "員工"], ["名片", "廠商"], ["催收", "應收催收"],
+  ["組織圖", "公司組織表"], ["權限", "權限總覽"], ["備份", "備份快照"], ["稽核", "稽核紀錄"],
+  ["颱風", "假別"], ["核銷", "假別"], ["特休", "假別"], ["加班", "C單"],
+  ["分潤", "獎金分潤"], ["看板", "專案看板"], ["車", "公務車"], ["值日", "值日／總機"],
+];
+
 export function searchAdminNav(
   query: string,
   sections: ReadonlyArray<{ label: string; tabs: readonly AdminTab[] }>,
@@ -1555,7 +1564,9 @@ export function searchAdminNav(
   const push = (item: AdminNavSearchItem) => {
     const dedupeKey = `${item.label}\n${item.href}`;
     if (seen.has(dedupeKey)) return;
-    if (!item.label.includes(q) && !item.parentLabel?.includes(q) && !item.sectionLabel.includes(q)) return;
+    const syn = SEARCH_SYNONYMS.filter(([from]) => from.includes(q) || q.includes(from)).map(([, to]) => to);
+    const hit = (text?: string) => !!text && (text.includes(q) || syn.some((to) => text.includes(to) || to.includes(text)));
+    if (!hit(item.label) && !hit(item.parentLabel) && !hit(item.sectionLabel)) return;
     seen.add(dedupeKey);
     out.push(item);
   };

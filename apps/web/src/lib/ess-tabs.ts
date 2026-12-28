@@ -31,7 +31,8 @@ export type EssTabKey =
   | "mydata"
   | "announcements"
   | "vehicles"
-  | "worklog";
+  | "worklog"
+  | "duty";
 
 export interface EssTab {
   key: EssTabKey;
@@ -67,6 +68,8 @@ export const ESS_TABS: readonly EssTab[] = [
   { key: "vehicles", label: "公務車", short: "用車", href: "/ess/vehicles" },
   // 2026-12-07 工作日誌＋每週工作計畫（追加在最後，key 不可改名）：另受後台模組開關 features.adminModules.worklog 控制。
   { key: "worklog", label: "工作日誌", short: "日誌", href: "/ess/worklog" },
+  // 2026-12-28 值日換班（/ess/duty 原本沒有任何入口，員工只能打網址）：追加在最後。
+  { key: "duty", label: "值日換班", short: "值日", href: "/ess/duty" },
 ];
 
 /**
@@ -75,7 +78,7 @@ export const ESS_TABS: readonly EssTab[] = [
  *   - announcements：勞基法施行細則 §37 的揭示／發給義務，需簽收的規章任何身分都要看得到。
  * 後台 module-settings 的 checkbox 以此集合排除；layout 的頁面 gate 也不擋這兩個 key。
  */
-export const ALWAYS_VISIBLE_TAB_KEYS: ReadonlySet<string> = new Set<string>(["home", "announcements"]);
+export const ALWAYS_VISIBLE_TAB_KEYS: ReadonlySet<string> = new Set<string>(["home", "announcements", "duty"]);
 
 export interface EssTabLike {
   key: string;
@@ -203,7 +206,7 @@ export interface EssMoreGroupDef {
  */
 export const MORE_GROUPS: readonly EssMoreGroupDef[] = [
   { title: "常用", keys: ["balances", "payslips", "expenses", "announcements"] },
-  { title: "差勤", keys: ["punches", "sheet", "worklog"] },
+  { title: "差勤", keys: ["punches", "sheet", "duty", "worklog"] },
   { title: "公司", keys: ["company", "jobs", "projects", "vehicles"] },
   { title: "個人", keys: ["bonus", "kpi", "mydata"] },
 ];

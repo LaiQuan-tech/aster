@@ -63,9 +63,9 @@ describe("visibleTabs（ESS 分頁限縮純函式）", () => {
 
   it("租戶設定還存著已移除的「個人班表」（schedule，2026-10-11 隨班表功能拿掉）→ 忽略，不炸也不多出分頁", () => {
     expect(ESS_TABS.some((t) => t.key === ("schedule" as string))).toBe(false);
-    expect(visibleTabs(ESS_TABS, ["schedule", "punches"]).map((t) => t.key)).toEqual(["home", "punches", "announcements"]);
+    expect(visibleTabs(ESS_TABS, ["schedule", "punches"]).map((t) => t.key)).toEqual(["home", "punches", "announcements", "duty"]);
     const groups = moreGroups(["schedule", "punches", "sheet"]);
-    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "sheet"]);
+    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "sheet", "duty"]);
     expect(bottomTabs({ essTabs: ["schedule"], isManager: false, pendingApprovals: 0 }).map((t) => t.key)).toEqual(["home", "more"]);
     // /ess/schedule 不再是分頁路由：key null（layout 不 gate；頁面已刪，Next 回 404）
     expect(routeForPath("/ess/schedule")).toMatchObject({ key: null });
@@ -80,7 +80,7 @@ describe("visibleTabs（ESS 分頁限縮純函式）", () => {
   it("announcements 永遠可見：空清單過 ESS_TABS 只剩 home＋announcements", () => {
     expect(ALWAYS_VISIBLE_TAB_KEYS.has("home")).toBe(true);
     expect(ALWAYS_VISIBLE_TAB_KEYS.has("announcements")).toBe(true);
-    expect(visibleTabs(ESS_TABS, []).map((t) => t.key)).toEqual(["home", "announcements"]);
+    expect(visibleTabs(ESS_TABS, []).map((t) => t.key)).toEqual(["home", "announcements", "duty"]);
     // intern 預設清單沒列 announcements，一樣看得到
     expect(visibleTabs(ESS_TABS, INTERN_DEFAULT_ESS_TABS).map((t) => t.key)).toContain("announcements");
   });
@@ -106,7 +106,7 @@ describe("ESS_TABS（key 順序與新分頁）", () => {
       "notifications",
       "mydata",
     ]);
-    expect(keys.slice(15)).toEqual(["announcements", "vehicles", "worklog"]);
+    expect(keys.slice(15)).toEqual(["announcements", "vehicles", "worklog", "duty"]);
     expect(ESS_TABS.find((t) => t.key === "announcements")?.href).toBe("/ess/announcements");
     expect(ESS_TABS.find((t) => t.key === "requests")).toMatchObject({ label: "請假申請", short: "請假" });
     expect(ESS_TABS.find((t) => t.key === "home")?.short).toBe("打卡");
@@ -220,11 +220,12 @@ describe("moreGroups（更多頁分組）", () => {
     const groups = moreGroups(INTERN_DEFAULT_ESS_TABS);
     expect(groups.map((g) => g.title)).toEqual(["常用", "差勤", "個人"]);
     expect(groups.find((g) => g.title === "常用")?.items.map((i) => i.key)).toEqual(["announcements"]);
-    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "worklog"]);
+    expect(groups.find((g) => g.title === "差勤")?.items.map((i) => i.key)).toEqual(["punches", "duty", "worklog"]);
     expect(groups.find((g) => g.title === "個人")?.items.map((i) => i.key)).toEqual(["mydata"]);
     // 什麼都不開：只剩公告（在常用組）
     expect(moreGroups([])).toEqual([
       { title: "常用", items: [{ key: "announcements", label: "公告", short: "公告", href: "/ess/announcements" }] },
+      { title: "差勤", items: [{ key: "duty", label: "值日換班", short: "值日", href: "/ess/duty" }] },
     ]);
   });
 });
@@ -337,7 +338,7 @@ describe("工作日誌分頁與模組開關（2026-12-07）", () => {
 
   it("放在「差勤」群組；模組明確關閉才不列", () => {
     const attendance = (groups: ReturnType<typeof moreGroups>) => groups.find((g) => g.title === "差勤")?.items.map((i) => i.key);
-    expect(attendance(moreGroups(null, {}))).toEqual(["punches", "sheet", "worklog"]);
+    expect(attendance(moreGroups(null, {}))).toEqual(["punches", "sheet", "duty", "worklog"]);
     expect(attendance(moreGroups(null, OFF))).not.toContain("worklog");
   });
 
