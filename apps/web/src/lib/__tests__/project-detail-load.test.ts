@@ -24,8 +24,8 @@ function setup(access: object = { finance: true, billingShares: true }, kind = "
     ]),
   ) as unknown as ProjectDetailApi;
   (api as unknown as Record<string, unknown>).getProjectDetail = () => (calls.push("getProjectDetail"), detail.promise);
-  const run = (reuse?: never) =>
-    loadProjectDetailData("p1", { api, reuse, emptySchedule: () => "空期程" as never, emptySubcontracts: () => "空副委託" as never });
+  const run = (reuse?: never, keep?: never) =>
+    loadProjectDetailData("p1", { api, reuse, keep, emptySchedule: () => "空期程" as never, emptySubcontracts: () => "空副委託" as never });
   const arrive = () => detail.resolve({ project: { id: "p1", kind }, access });
   return { api, calls, detail, fails, run, arrive };
 }
@@ -87,5 +87,28 @@ describe("loadProjectDetailData", () => {
     t.calls.length = 0;
     await t.run({ ...first.reuse, settings: null, me: null } as never);
     expect(t.calls).toEqual(expect.arrayContaining(["getP3SettingsLite", "getMe"]));
+  });
+
+  it("只改專案欄位（keep）：專案、成員與金額相關的重抓，名冊／廠商／客戶／文件等沿用", async () => {
+    const t = setup();
+    t.arrive();
+    const first = await t.run();
+    t.calls.length = 0;
+    const second = await t.run(first.reuse as never, first as never);
+    expect([...t.calls].sort()).toEqual(
+      ["getProjectDetail", "getProjectMembers", "getBillingSchedule", "getProjectSubcontracts", "getContracts", "getBillingShares"].sort(),
+    );
+    expect(second.documents).toBe(first.documents);
+    expect(second.employees).toBe(first.employees);
+  });
+
+  it("keep 但重抓回來的權限變了 → 整份重抓，不沿用舊權限看到的東西", async () => {
+    const t = setup();
+    t.arrive();
+    const first = await t.run();
+    t.calls.length = 0;
+    const before = { ...first, detail: { ...first.detail, access: { finance: false } } };
+    await t.run(first.reuse as never, before as never);
+    expect(t.calls).toEqual(expect.arrayContaining(["getProjectDocuments", "getEmployees", "listVendors", "listClients", "listApplicationVersions"]));
   });
 });

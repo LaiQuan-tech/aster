@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "../api-client";
-import { clearDirectoryCache, DIRECTORY_TTL_MS, getDepartmentsCached, getEmployeesCached } from "../directory-cache";
+import { clearDirectoryCache, DIRECTORY_TTL_MS, getDepartmentsCached, getDirectoryCached, getEmployeesCached } from "../directory-cache";
+import { listVendors } from "../company-api";
+import { listClients, listCompanies } from "../projects-ext-api";
 
 let calls: { url: string; method: string }[];
 let fail = false;
@@ -82,5 +84,19 @@ describe("directory-cache：員工／部門跨頁快取", () => {
     expect(d2.departments).toEqual([{ id: "d1" }]);
     expect(gets("/employees")).toBe(1);
     expect(gets("/departments")).toBe(1);
+  });
+
+  it("選項清單（廠商、公司、客戶）同樣共用一份、寫入後重抓；關鍵字搜尋不走快取；fresh 一定重抓", async () => {
+    await Promise.all([listVendors(), listVendors(), listCompanies(), listCompanies(), listClients(), listClients()]);
+    expect([gets("/vendors"), gets("/companies"), gets("/clients")]).toEqual([1, 1, 1]);
+    await apiFetch("/vendors", { method: "POST", body: "{}" });
+    await listVendors();
+    expect(gets("/vendors")).toBe(2);
+    await listVendors("甲");
+    await listVendors("甲");
+    expect(calls.filter((c) => c.url.includes("/vendors?")).length).toBe(2);
+    await getDirectoryCached("/clients", { fresh: true });
+    await listClients(undefined, { fresh: true });
+    expect(gets("/clients")).toBe(3);
   });
 });

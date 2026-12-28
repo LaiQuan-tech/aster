@@ -114,6 +114,8 @@ import { StatutoryEventSheet } from "./_StatutoryEventSheet";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { appliedFilters } from "@/lib/filter-panel";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
+import { fetchPage, peekPage } from "@/lib/page-cache";
 type RequestAttachment = { id: string; fileName: string; sizeBytes: number; contentType: string; url: string };
 
 const BUCKET_TONE: Record<ApprovalBucket, PillTone> = {
@@ -147,6 +149,15 @@ function downloadCsv(text: string, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
+/** 先畫幾列；其餘按「顯示更多」。筆數、計數、匯出都以全部資料計算。 */
+const ROWS_PER_BATCH = 100;
+/** 日期輸入停下來多久才查（打年份時每按一鍵都會變）。 */
+const DATE_DEBOUNCE_MS = 250;
+
+/** 同一組條件的表單清單；離開再回來先顯示上次的（lib/page-cache.ts）。 */
+type RequestQuery = NonNullable<Parameters<typeof getRequests>[0]>;
+const requestsKey = (query: RequestQuery) => `/requests?${JSON.stringify(query)}`;
+
 const ROW_BUTTON = "rounded-md px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50";
 
 function ApprovalsView() {
@@ -177,6 +188,13 @@ function ApprovalsView() {
   const [employeeId, setEmployeeId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  /** 真正拿去查的申請起訖日（from／to 停 250ms 才跟上）。 */
+  const [range, setRange] = useState({ from: "", to: "" });
+  useEffect(() => {
+    if (range.from === from && range.to === to) return;
+    const timer = setTimeout(() => setRange({ from, to }), DATE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [from, to, range]);
   // client 端篩選
   const [deptId, setDeptId] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -186,6 +204,8 @@ function ApprovalsView() {
   /** Segmented 計數用的 pending 清單（pending／in_progress 與 rows 同一份；all 從 rows 取；其餘另抓）。 */
   const [pendingRows, setPendingRows] = useState<LeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  /** 畫面上是上次的資料、最新的還沒回來（或沒讀到）：簽核與批次動作一律停用。 */
+  const [stale, setStale] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const loadSeq = useRef(0);
@@ -238,23 +258,35 @@ function ApprovalsView() {
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
-    setLoading(true);
-    try {
-      const base = {
-        kind: kind || undefined,
-        employeeId: employeeId || undefined,
-        from: from || undefined,
-        to: to || undefined,
-      };
-      const needsSeparatePending = statusParam === "approved" || statusParam === "rejected";
-      const [viewRes, pendingRes] = await Promise.all([
-        getRequests({ ...base, status: statusParam }),
-        needsSeparatePending ? getRequests({ ...base, status: "pending" }) : Promise.resolve(null),
-      ]);
-      if (seq !== loadSeq.current) return; // 已被更新的查詢取代
+    const base = {
+      kind: kind || undefined,
+      employeeId: employeeId || undefined,
+      from: range.from || undefined,
+      to: range.to || undefined,
+    };
+    const needsSeparatePending = statusParam === "approved" || statusParam === "rejected";
+    const viewQuery: RequestQuery = { ...base, status: statusParam };
+    const pendingQuery: RequestQuery = { ...base, status: "pending" };
+    type Listed = Awaited<ReturnType<typeof getRequests>>;
+    const showRows = (viewRes: Listed, pendingRes: Listed | null) => {
       setRows(viewRes.requests);
       setPendingRows(pendingRes ? pendingRes.requests : viewRes.requests.filter((row) => row.status === "pending"));
       setSelectedIds((ids) => ids.filter((id) => viewRes.requests.some((row) => row.id === id && row.status === "pending")));
+    };
+    setStale(true);
+    const oldView = peekPage<Listed>(requestsKey(viewQuery));
+    const oldPending = needsSeparatePending ? peekPage<Listed>(requestsKey(pendingQuery)) : null;
+    const showOld = oldView !== undefined && oldPending !== undefined;
+    if (showOld) showRows(oldView, oldPending);
+    setLoading(!showOld);
+    try {
+      const [viewRes, pendingRes] = await Promise.all([
+        fetchPage(requestsKey(viewQuery), () => getRequests(viewQuery)),
+        needsSeparatePending ? fetchPage(requestsKey(pendingQuery), () => getRequests(pendingQuery)) : Promise.resolve(null),
+      ]);
+      if (seq !== loadSeq.current) return; // 已被更新的查詢取代
+      showRows(viewRes, pendingRes);
+      setStale(false);
       setError(null);
     } catch (err) {
       if (seq !== loadSeq.current) return;
@@ -262,7 +294,7 @@ function ApprovalsView() {
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [employeeId, from, kind, statusParam, to]);
+  }, [employeeId, kind, range, statusParam]);
 
   useEffect(() => {
     void load();
@@ -320,9 +352,12 @@ function ApprovalsView() {
   }, [departments, deptId, employeeId, employees, from, keyword, kind, to]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const highlightIndex = highlightId ? visible.findIndex((row) => isHighlighted(highlightId, row.id)) : -1;
+  const paging = useShowMore(visible.length, ROWS_PER_BATCH, [view, kind, employeeId, deptId, keyword, range.from, range.to, companyId].join("|"), highlightIndex + 1);
   const selectableRows = useMemo(
-    () => (batchRow ? visible.filter((row) => row.status === "pending") : []),
-    [batchRow, visible],
+    // 全選只選已經顯示出來的列，不會簽到還沒看到的單。
+    () => (batchRow ? visible.slice(0, paging.shown).filter((row) => row.status === "pending") : []),
+    [batchRow, paging.shown, visible],
   );
   const allSelected = selectableRows.length > 0 && selectableRows.every((row) => selectedSet.has(row.id));
   /** 批次列不顯示時，單筆核准／駁回不夾帶看不到的意見。 */
@@ -553,7 +588,7 @@ function ApprovalsView() {
 
   const showSkeleton = loading || !refsLoaded;
   // 通知信連結 ?status=pending&id=<requestId>：載入後捲到並醒目該列；不在本頁清單 → 提示（lib/approval-highlight.ts）。
-  const highlight = highlightState(highlightId, showSkeleton, visible.map((row) => row.id));
+  const highlight = highlightState(highlightId, showSkeleton || stale, visible.map((row) => row.id));
   useEffect(() => {
     if (highlight === "found") highlightFoundRef.current = highlightId;
     else if (highlight === "missing" && highlightId && highlightFoundRef.current === highlightId) setDismissedHighlightId(highlightId);
@@ -643,7 +678,7 @@ function ApprovalsView() {
             <Input id="approvals-to" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
           </div>
           <div className="flex items-end gap-2 md:col-span-2 lg:col-span-2">
-            <Button variant="primary" onClick={() => void load()} disabled={loading} className="flex-1 md:min-h-10 lg:flex-none">
+            <Button variant="primary" onClick={() => (range.from === from && range.to === to ? void load() : setRange({ from, to }))} disabled={loading} className="flex-1 md:min-h-10 lg:flex-none">
               搜尋
             </Button>
           </div>
@@ -669,7 +704,10 @@ function ApprovalsView() {
             <span>目前檢視共 <strong className="text-gray-900">{visible.length}</strong> 筆</span>
             <span>待你簽核 <strong className={counts.pending_mine > 0 ? "text-red-600" : "text-gray-900"}>{counts.pending_mine}</strong> 筆</span>
             <span>簽核中（別人）<strong className="text-gray-900">{counts.in_progress}</strong> 筆</span>
-            {visible.length > 0 && <span className="text-gray-400">往下捲可看全部 {visible.length} 筆</span>}
+            {visible.length > 0 && (
+              <span className="text-gray-400">{paging.shown < visible.length ? `已顯示 ${paging.shown} 筆，往下捲或按「顯示更多」看其餘 ${visible.length - paging.shown} 筆` : `往下捲可看全部 ${visible.length} 筆`}</span>
+            )}
+            {stale && !error && <span className="text-gray-400">更新中…</span>}
           </p>
         )}
         {highlight === "missing" && (
@@ -694,7 +732,7 @@ function ApprovalsView() {
               <Button
                 variant="danger"
                 onClick={() => void batch("reject")}
-                disabled={busyId === "batch" || selectedIds.length === 0}
+                disabled={stale || busyId === "batch" || selectedIds.length === 0}
                 loading={busyId === "batch"}
                 className="w-full md:min-h-10"
               >
@@ -705,7 +743,7 @@ function ApprovalsView() {
               <Button
                 variant="primary"
                 onClick={() => void batch("approve")}
-                disabled={busyId === "batch" || selectedIds.length === 0}
+                disabled={stale || busyId === "batch" || selectedIds.length === 0}
                 loading={busyId === "batch"}
                 className="w-full md:min-h-10"
               >
@@ -746,10 +784,10 @@ function ApprovalsView() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map((row) => {
+                {visible.slice(0, paging.shown).map((row) => {
                   const bucket = bucketOf(row, ctx);
                   const actions = rowActionsFor(row, bucket, ctx.meId, { canActAsBoss: meIsPlatformAdmin });
-                  const busy = busyId === row.id || busyId === "batch";
+                  const busy = stale || busyId === row.id || busyId === "batch";
                   const canSelect = batchRow && row.status === "pending";
                   return (
                     <tr
@@ -961,7 +999,8 @@ function ApprovalsView() {
             </table>
           </StickyTableScroll>
         )}
-        {!showSkeleton && visible.length > 0 && (
+        {!showSkeleton && <ShowMore total={visible.length} shown={paging.shown} onMore={paging.more} />}
+        {!showSkeleton && visible.length > 0 && paging.shown === visible.length && (
           <p className="mt-3 text-center text-xs text-gray-400">— 共 {visible.length} 筆，已全部顯示 —</p>
         )}
       </Card>

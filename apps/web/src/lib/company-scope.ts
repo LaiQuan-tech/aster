@@ -12,10 +12,11 @@
  * - AdminShell 在有套用的頁面會等名冊驗證完才畫內容，頁面拿到的 companyId 一定存在（不會拿舊 id 去打 API）。
  *   名冊讀不到 → 先看全集團，不清掉使用者記住的選擇。
  * - 歸屬口徑（同集團總覽）：專案沒填公司＝預設公司；放款看付款公司；員工沒指派＝不屬於任何公司，只在全集團看得到。
- * 只依賴 api-client（ess-state 登出時會呼叫 resetCompanyScope，不能把 projects-ext-api 拉進員工端）。
+ * 只依賴 api-client 與只依賴它的快取（ess-state 登出時會呼叫 resetCompanyScope，不能把 projects-ext-api 拉進員工端）。
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { apiFetch } from "./api-client";
+import { getDirectoryCached } from "./directory-cache";
+import { clearPageCache } from "./page-cache";
 
 export interface ScopeCompany {
   id: string;
@@ -94,17 +95,18 @@ function writeStored(owner: string, id: string | null) {
 
 function apply(companies: ScopeCompany[], wanted: string | null) {
   const companyId = validSelection(companies, wanted);
+  if (companyId !== state.companyId) clearPageCache(); // 換公司：上一家的列表不留著先畫
   set({ ready: true, companyId, companyName: companies.find((c) => c.id === companyId)?.name ?? null, companies });
   return companyId;
 }
 
-/** 重讀公司名冊（進後台、打開切換清單、存完公司主體時）。失敗保留現狀。 */
-export async function refreshCompanyScope(): Promise<void> {
+/** 重讀公司名冊（進後台、打開切換清單、存完公司主體時）。進後台用 60 秒內的共用名冊，其餘帶 fresh 重抓。失敗保留現狀。 */
+export async function refreshCompanyScope(opts: { fresh?: boolean } = { fresh: true }): Promise<void> {
   const owner = ownerId;
   if (!owner) return;
   const mine = ++seq;
   try {
-    const { companies } = await apiFetch<{ companies: ScopeCompany[] }>("/companies");
+    const { companies } = await getDirectoryCached<{ companies: ScopeCompany[] }>("/companies", opts);
     if (mine !== seq || owner !== ownerId) return;
     const wanted = state.companyId ?? readStored(owner);
     if (wanted && apply(companies, wanted) === null) writeStored(owner, null);
@@ -119,7 +121,7 @@ export function startCompanyScope(owner: string) {
   if (owner === ownerId) return;
   ownerId = owner;
   set({ ...EMPTY, ready: readStored(owner) === null });
-  void refreshCompanyScope();
+  void refreshCompanyScope({ fresh: false });
 }
 
 /** 切換公司；null＝全集團。名冊裡沒有的 id 不採用。 */

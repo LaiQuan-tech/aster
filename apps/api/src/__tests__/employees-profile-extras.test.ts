@@ -480,6 +480,66 @@ describe("GET /employees?include=profile — 批次查詢（不是 N+1）", () =
   })
 })
 
+describe("GET /employees/:id — 單筆與清單同一份權限、租戶、遮蔽規則", () => {
+  const CALLERS = ["user-hr", "user-platform", "user-accountant", "user-manager", "user-staff", "user-ghost"]
+
+  it.each(CALLERS)("%s：帶不帶 include=profile，狀態碼與內容都和清單裡的那一列完全相同", async (caller) => {
+    const staffRow = h.db.employees.find((e) => e.id === ids.staff)!
+    staffRow.features = { wfhPunch: true, employerPaysInsurance: true, noNightPremium: true }
+    for (const qs of ["", "?include=profile"]) {
+      const list = await get(`/employees${qs}`, caller)
+      const one = await get(`/employees/${ids.staff}${qs}`, caller)
+      expect(one.status, qs).toBe(list.status)
+      expect(one.headers["cache-control"], qs).toBe(list.headers["cache-control"])
+      if (list.status === 200) expect(one.body, qs).toEqual({ employee: row(list.body.employees, ids.staff) })
+      else expect(one.body, qs).toEqual(list.body)
+    }
+  })
+
+  it("一般員工連自己也不行：403，不查員工個資", async () => {
+    const res = await get(`/employees/${ids.staff}?include=profile`, "user-staff")
+    expect(res.status).toBe(403)
+    expect(res.body).toEqual({ error: "forbidden", capability: "hr.employees" })
+    expect(profileReads()).toHaveLength(0)
+  })
+
+  it("會計只有匯款四欄；主管沒有任何個資（路由放寬也一樣）", async () => {
+    const acc = await get(`/employees/${ids.staff}?include=profile`, "user-accountant")
+    expect(acc.body.employee).toMatchObject({ bankAccount: "0000000000", accountHolder: "測試戶名" })
+    for (const key of [...IDENTITY_KEYS, ...HR_EXTRA_KEYS]) expect(acc.body.employee).not.toHaveProperty(key)
+    h.guard.relaxFinance = true
+    for (const caller of ["user-manager", "user-staff"]) {
+      h.calls.length = 0
+      const res = await get(`/employees/${ids.staff}?include=profile`, caller)
+      expect(res.status, caller).toBe(200)
+      for (const secret of [...SECRET_STRINGS, ...HR_ONLY_SECRETS]) expect(JSON.stringify(res.body), caller).not.toContain(secret)
+      expect(profileReads(), caller).toHaveLength(0)
+    }
+  })
+
+  it("只查這一個人：員工列與個資都帶租戶條件＋這個 id", async () => {
+    await get(`/employees/${ids.staff}?include=profile`, "user-hr")
+    const main = h.calls.filter((c) => c.table === "employees" && c.cols.includes("terminated_at") && c.cols.includes("created_at"))
+    expect(main).toHaveLength(1)
+    expect(main[0].filters).toEqual([
+      { kind: "eq", col: "tenant_id", val: h.TENANT },
+      { kind: "eq", col: "id", val: ids.staff },
+    ])
+    expect(profileReads()).toHaveLength(1)
+    expect(profileReads()[0].filters).toContainEqual({ kind: "in", col: "employee_id", val: [ids.staff] })
+  })
+
+  it("別租戶的員工、不存在、不是 uuid → 404 not_found，不帶任何資料", async () => {
+    const foreign = "cccccccc-1111-4111-8111-cccccccccccc"
+    h.db.employees.push({ ...h.db.employees[4], id: foreign, tenant_id: h.OTHER_TENANT, user_id: "user-foreign", name: "別家員工" })
+    for (const id of [foreign, "dddddddd-1111-4111-8111-dddddddddddd", "nope"]) {
+      const res = await get(`/employees/${id}?include=profile`, "user-hr")
+      expect(res.status, id).toBe(404)
+      expect(res.body, id).toEqual({ error: "not_found" })
+    }
+  })
+})
+
 describe("PUT /employees/:empId/profile — 匯款四欄", () => {
   const BANK_BODY = { bankCode: "000", bankName: "測試銀行", bankAccount: "0000000000", accountHolder: "測試戶名" }
 

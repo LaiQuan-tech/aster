@@ -2,7 +2,7 @@
 
 import { companySearchOptions, departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -56,6 +56,7 @@ import {
 import { isBulkInviteResult } from "@/lib/import-view";
 import { listCompanies, type Company } from "@/lib/projects-ext-api";
 import { setCompanyScope, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
+import { fetchPage, peekPage } from "@/lib/page-cache";
 import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import {
   UNASSIGNED_FILTER,
@@ -280,6 +281,8 @@ function ProfileSection({
   );
 }
 
+const ROSTER_KEY = "/employees?include=profile";
+
 export default function EmployeesPage() {
   const router = useRouter();
   const toast = useToast();
@@ -333,6 +336,8 @@ export default function EmployeesPage() {
   const [rows, setRows] = useState<EmployeeWithProfile[]>([]);
   const [depts, setDepts] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
+  /** 名冊還沒跟伺服器對過（先畫了上次的，或沒讀到）：批次指派停用。 */
+  const [stale, setStale] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -420,14 +425,22 @@ export default function EmployeesPage() {
   const selectedEmployee = rows.find((employee) => employee.id === profileEmpId) ?? null;
 
   // 只有這一頁與薪資作業頁（證號搜尋）帶 include=profile 拿全員個資欄位（其餘頁面的 getEmployees() 不帶，見 admin-api）。
+  const rowsSeq = useRef(0);
   const fetchRows = useCallback(async () => {
-    const [empRes, deptRes] = await Promise.all([getEmployeesWithProfile(), getDepartments()]);
+    const seq = ++rowsSeq.current;
+    setStale(true);
+    const [empRes, deptRes] = await Promise.all([fetchPage(ROSTER_KEY, getEmployeesWithProfile), getDepartments()]);
+    if (seq !== rowsSeq.current) return; // 又重抓了一次：由後面那次收尾
     setRows(empRes.employees);
     setDepts(deptRes.departments);
+    setStale(false);
   }, []);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // 剛看過名冊：先畫上次的，背景更新（寫入、登出、切公司後沒有舊的可畫）。
+    const old = peekPage<Awaited<ReturnType<typeof getEmployeesWithProfile>>>(ROSTER_KEY);
+    if (old) setRows(old.employees);
+    setLoading(!old);
     try {
       await fetchRows();
       setError(null);
@@ -504,7 +517,7 @@ export default function EmployeesPage() {
 
   /** 多選批次指派所屬公司（「」＝改回未指派）。成功後清掉勾選、靜默重載。 */
   async function applyBatchCompany() {
-    if (batchBusy || selectedVisibleIds.length === 0) return;
+    if (batchBusy || stale || selectedVisibleIds.length === 0) return;
     setBatchBusy(true);
     setBatchError(null);
     try {
@@ -1037,7 +1050,7 @@ export default function EmployeesPage() {
                 <div className="min-w-48">
                   <SearchableSelect options={companySearchOptions(companies)} value={batchCompanyId} onChange={setBatchCompanyId} placeholder="輸入公司名稱搜尋" emptyLabel="未指派" ariaLabel="批次指派的公司" />
                 </div>
-                <Button onClick={() => void applyBatchCompany()} disabled={batchBusy}>
+                <Button onClick={() => void applyBatchCompany()} disabled={batchBusy || stale}>
                   {batchBusy ? "指派中…" : "套用"}
                 </Button>
                 <button

@@ -1,6 +1,7 @@
 import { act, useSyncExternalStore, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, propsOf, type Mounted } from "@/test-utils/mini-dom";
+import { clearDirectoryCache } from "@/lib/directory-cache";
 
 // 規則參數頁：實際畫出整頁、按「儲存」，看送出去的內容。全部假資料。
 const h = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -54,6 +55,7 @@ const inForce = () => [...rows].filter((r) => r.effectiveFrom.slice(0, 7) <= mon
 const maxVersion = () => Math.max(...rows.map((r) => r.version));
 
 beforeEach(() => {
+  clearDirectoryCache();
   puts = [];
   features = {};
   rows = [{ version: 1, effectiveFrom: "2020-01-01", config: NOW }, { version: 2, effectiveFrom: "2098-05-01", config: LATER }];

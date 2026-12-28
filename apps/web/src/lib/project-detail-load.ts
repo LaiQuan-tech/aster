@@ -6,8 +6,12 @@
  *   - detail 失敗一律以它的錯誤為準（例如 404），不會被並行的其他請求搶先。
  *   - 存檔後重新載入（傳 `reuse`）：公司、專案設定、/me 沿用上次成功的那份；金額、請款期程、副委託、
  *     分潤、合約、成員、文件每次都重抓，廠商也重抓（剛在別處新增的廠商，存檔後要對得上）。上次沒抓成功的（設定、/me 容許失敗）會再試一次。
+ *   - 只改專案欄位（傳 `keep`＝目前畫面上那份）：專案、成員分潤、合約、期程、副委託、每期分潤照樣重抓
+ *     （金額要跟同一時間的專案對得起來）；文件、異動史、名冊、廠商、客戶、母案清單、申請單版本沿用。
+ *     重抓回來的權限或案型跟原本不同＝看得到的東西變了，整份重抓。
  */
-import { getDepartments, getEmployees, type Department } from "./admin-api";
+import type { Department } from "./admin-api";
+import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
 import { listVendors } from "./company-api";
 import type { Me } from "./ess-api";
 import { getMeCached } from "./ess-state";
@@ -36,6 +40,19 @@ export interface ProjectDetailReuse {
   me: Me | null;
 }
 
+/** 只改專案欄位時沿用的部分（目前畫面上那份）。 */
+export interface ProjectDetailKeep {
+  detail: Awaited<ReturnType<typeof getProjectDetail>>;
+  adjustments: Awaited<ReturnType<typeof getProjectAdjustments>>;
+  documents: Awaited<ReturnType<typeof getProjectDocuments>>;
+  departments: Awaited<ReturnType<typeof getDepartmentsCached>>;
+  employees: Awaited<ReturnType<typeof getEmployeesCached>>;
+  vendors: Awaited<ReturnType<typeof listVendors>>;
+  mains: { projects: ProjectListItem[] };
+  clients: { clients: Client[] };
+  versions: Awaited<ReturnType<typeof listApplicationVersions>> | null;
+}
+
 const realApi = {
   getProjectDetail,
   getProjectMembers,
@@ -44,8 +61,8 @@ const realApi = {
   getContracts,
   getBillingSchedule,
   getProjectSubcontracts,
-  getDepartments,
-  getEmployees,
+  getDepartments: getDepartmentsCached,
+  getEmployees: getEmployeesCached,
   listVendors,
   listCompanies,
   getP3SettingsLite,
@@ -63,30 +80,41 @@ function started<T>(p: Promise<T>): Promise<T> {
   return p;
 }
 
-export async function loadProjectDetailData(
-  projectId: string,
-  opts: {
-    emptySchedule: () => BillingScheduleExt;
-    emptySubcontracts: () => SubcontractsResponse;
-    reuse?: ProjectDetailReuse | null;
-    api?: ProjectDetailApi;
-  },
-) {
+interface LoadOptions {
+  emptySchedule: () => BillingScheduleExt;
+  emptySubcontracts: () => SubcontractsResponse;
+  reuse?: ProjectDetailReuse | null;
+  keep?: ProjectDetailKeep | null;
+  api?: ProjectDetailApi;
+}
+
+export type ProjectDetailData = Awaited<ReturnType<typeof loadAll>>;
+
+export async function loadProjectDetailData(projectId: string, opts: LoadOptions): Promise<ProjectDetailData> {
+  const res = await loadAll(projectId, opts);
+  const before = opts.keep?.detail;
+  if (!before) return res;
+  const same = before.project.kind === res.detail.project.kind && JSON.stringify(before.access) === JSON.stringify(res.detail.access);
+  return same ? res : loadAll(projectId, { ...opts, keep: null });
+}
+
+async function loadAll(projectId: string, opts: LoadOptions) {
   const api = opts.api ?? realApi;
   const reuse = opts.reuse ?? null;
+  const keep = opts.keep ?? null;
   const detailP = api.getProjectDetail(projectId);
   const independent = started(
     Promise.all([
       api.getProjectMembers(projectId),
-      api.getProjectAdjustments(projectId),
-      api.getProjectDocuments(projectId),
+      keep?.adjustments ?? api.getProjectAdjustments(projectId),
+      keep?.documents ?? api.getProjectDocuments(projectId),
       api.getBillingSchedule(projectId).catch(() => opts.emptySchedule()),
       api.getProjectSubcontracts(projectId).catch(() => opts.emptySubcontracts()),
       // GET /departments 目前仍是 requireHrAdmin（routes/departments.ts 不在 WP5 範圍）。
       // 會計進得來這一頁，但拿不到部門清單——整頁不該因此掛掉，「所屬部門」下拉空著就好。
-      api.getDepartments().catch(() => ({ departments: [] as Department[] })),
-      api.getEmployees(),
-      api.listVendors(),
+      keep?.departments ?? api.getDepartments().catch(() => ({ departments: [] as Department[] })),
+      keep?.employees ?? api.getEmployees(),
+      keep?.vendors ?? api.listVendors(),
       reuse ? reuse.companies : api.listCompanies(),
       reuse?.settings ?? api.getP3SettingsLite().catch(() => null),
       reuse?.me ?? api.getMe().catch(() => null),
@@ -107,13 +135,13 @@ export async function loadProjectDetailData(
     loadContractsForProjectAccess(detail.access.finance, () => api.getContracts(projectId)),
     // 補母案的下拉：只要主案（後端 ?kind=main）；主案本身不顯示這個下拉，就不必抓。
     // 失敗不該讓整頁掛掉，下拉空著就好。
-    detail.project.kind === "main"
+    keep ? keep.mains : detail.project.kind === "main"
       ? { projects: [] as ProjectListItem[] }
       : api.listProjectsExt({ includeArchived: true, kinds: ["main"] }).catch(() => ({ projects: [] as ProjectListItem[] })),
     // 客戶名冊只有可編輯申請單的人需要；讀不到就退回專案帶的 client。
-    detail.access.finance ? api.listClients().catch(() => ({ clients: [] as Client[] })) : { clients: [] as Client[] },
+    keep ? keep.clients : detail.access.finance ? api.listClients().catch(() => ({ clients: [] as Client[] })) : { clients: [] as Client[] },
     // 申請單版本（finance 才看得到；讀不到或 migration 未套用＝隱藏版本 UI）。
-    detail.access.finance ? api.listApplicationVersions(projectId).catch(() => null) : null,
+    keep ? keep.versions : detail.access.finance ? api.listApplicationVersions(projectId).catch(() => null) : null,
     // 每期款獎金分潤：只有 finance ∧ bonus ∧ profit 的人才打（其他人後端 403，不送請求）。
     detail.access.billingShares ? api.getBillingShares(projectId).catch(() => null) : null,
   ]);

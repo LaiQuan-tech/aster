@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../api-client", () => ({ apiFetch: vi.fn() }));
+vi.mock("../api-client", () => ({ apiFetch: vi.fn(), onApiMutation: () => () => {} }));
 vi.mock("../supabase-browser", () => ({ getSupabaseBrowser: () => ({}) }));
 
 import { RECEIVED_AMOUNT_HINT, RECEIVED_AMOUNT_LABEL, receivedAmountPlaceholder } from "../projects-ext-api";

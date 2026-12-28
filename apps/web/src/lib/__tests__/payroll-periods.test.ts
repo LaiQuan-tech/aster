@@ -335,7 +335,7 @@ describe("檢查清單的顯示整理 checklistViews", () => {
       sheets: "/admin/attendance-statements",
       leave_settlement: "/admin/leave-balances?tab=settlement",
       expense_settlement: "/admin/expenses",
-      payslips: "/admin/payroll",
+      payslips: "/admin/attendance-statements",
     });
   });
 

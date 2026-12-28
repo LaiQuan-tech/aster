@@ -117,9 +117,9 @@ const HR_TODOS = [
   "假單待簽核 /admin/approvals",
   "放款單待你簽核 /admin/disbursements/approvals",
   "待確認：加班達月上限 /admin/attendance-statements",
-  "加班另計待發放 /admin/overtime-settlements",
+  "加班另計待發放 /admin/expenses",
   "出勤待確認 /admin/attendance-statements",
-  "法規檢查有 2 個來源逾期未檢查 /admin/settings/law-watch",
+  "法規檢查有 2 個來源逾期未檢查 /admin/law-tracking",
 ];
 const BOSS_TODOS = [HR_TODOS[0], "獎金批次待你核准 /admin/bonus-sheet", "遲到說明待你決定 /admin/punch-records", ...HR_TODOS.slice(1)];
 

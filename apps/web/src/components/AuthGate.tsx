@@ -6,6 +6,7 @@ import { useSession } from "@/lib/use-session";
 import { getMeCached, resetEssState } from "@/lib/ess-state";
 import { getMyPendingFixPunches, getPunchToday } from "@/lib/ess-api";
 import { prefetchPendingFixPunch, prefetchPunchToday } from "@/lib/punch-prefetch";
+import { getDirectoryCached } from "@/lib/directory-cache";
 import { loginRedirectPath } from "@/lib/mcp-safety";
 import { GOOGLE_NOT_EMPLOYEE, rejectAccount, shouldRejectAccount } from "@/lib/google-login";
 
@@ -102,6 +103,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       prefetchPunchToday(userId, getPunchToday);
       prefetchPendingFixPunch(userId, getMyPendingFixPunches);
     }
+    // 冷啟動進後台：公司名冊跟 /me 同時抓，AdminShell（company-scope）用同一份，不必等 /me 回來才開始。失敗不快取，之後照常重抓。
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) void getDirectoryCached("/companies").catch(() => undefined);
     let active = true;
     (async () => {
       let mustChange = false;

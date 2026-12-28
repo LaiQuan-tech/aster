@@ -417,7 +417,7 @@ export function ApplicationSheet({
   }, [print, readOnly, clientsProp]);
   /** 客戶名稱格聚焦時重抓名冊；page.tsx 持有名冊時交給它，否則重抓自己那份。 */
   const refreshClients =
-    onRefreshClients ?? (clientsProp ? undefined : async () => setOwnClients((await listClients()).clients));
+    onRefreshClients ?? (clientsProp ? undefined : async () => setOwnClients((await listClients(undefined, { fresh: true })).clients));
 
   /** POST /clients（只放行 HR／會計／平台管理員＝canEditClients）；成功併進名冊並重抓。 */
   async function createSheetClient(body: Parameters<typeof createClient>[0]): Promise<Client> {

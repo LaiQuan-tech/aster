@@ -29,9 +29,11 @@ type Props = {
   extra?: ListCountExtra[];
   className?: string;
   children?: ReactNode;
+  /** 看其餘列的按鈕文字，跟頁面上的按鈕一致。 */
+  moreLabel?: string;
 };
 
-export function ListCount({ total, shown, unit = "筆", noun, extra, className, children }: Props) {
+export function ListCount({ total, shown, unit = "筆", noun, extra, className, children, moreLabel = "載入更多" }: Props) {
   const shownCount = shown ?? total;
   const partial = shownCount < total;
   return (
@@ -59,7 +61,7 @@ export function ListCount({ total, shown, unit = "筆", noun, extra, className, 
       ))}
       {partial ? (
         <span className="text-gray-400">
-          已顯示 {shownCount} {unit}，往下捲或按「載入更多」看其餘 {total - shownCount} {unit}
+          已顯示 {shownCount} {unit}，往下捲或按「{moreLabel}」看其餘 {total - shownCount} {unit}
         </span>
       ) : (
         total > 0 && <span className="text-gray-400">往下捲可看全部 {total} {unit}</span>

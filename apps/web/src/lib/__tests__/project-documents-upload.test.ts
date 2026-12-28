@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   uploadToSignedUrl: vi.fn(),
 }));
 
-vi.mock("../api-client", () => ({ apiFetch: h.apiFetch }));
+vi.mock("../api-client", () => ({ apiFetch: h.apiFetch, onApiMutation: () => () => {} }));
 vi.mock("../supabase-browser", () => ({
   // Storage 上傳改走 supabase-browser 的 uploadToSignedUrl(bucket, path, token, body, options)（storage-js 按需載入）。
   uploadToSignedUrl: (...args: unknown[]) => h.uploadToSignedUrl(...args),

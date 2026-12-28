@@ -65,6 +65,7 @@ export default function LedgerView({
   acceptanceTracked,
   today,
   loading,
+  stale,
   q,
   scope,
   onScopeChange,
@@ -77,6 +78,8 @@ export default function LedgerView({
   acceptanceTracked: boolean;
   today: string;
   loading: boolean;
+  /** 資料還沒跟伺服器對過（更新中或沒讀到）：全選與確認放款停用。 */
+  stale: boolean;
   q: string;
   scope: "open" | "all";
   onScopeChange: (scope: "open" | "all") => void;
@@ -162,6 +165,7 @@ export default function LedgerView({
   }
 
   async function confirmPay() {
+    if (stale) return;
     const rows = selectedList.map((d) => {
       const raw = (amounts[d.id] ?? String(d.amount)).replace(/,/g, "").trim();
       return { id: d.id, disbursementNo: d.disbursementNo, approvedAmount: d.amount, amount: raw === "" ? null : Number(raw) };
@@ -235,7 +239,7 @@ export default function LedgerView({
           <Button
             variant="secondary"
             size="sm"
-            disabled={selectableIds.length === 0}
+            disabled={stale || selectableIds.length === 0}
             onClick={() => selectMany(selectableIds, !selectableIds.every((id) => selected.has(id)))}
           >
             {selectableIds.length > 0 && selectableIds.every((id) => selected.has(id)) ? "取消全選" : `全選可放款（${selectableIds.length}）`}
@@ -356,7 +360,7 @@ export default function LedgerView({
                 <Button variant="ghost" size="sm" onClick={() => { setPanelOpen(false); setResults({}); }} disabled={busy}>
                   {Object.keys(results).length > 0 ? "關閉" : "取消"}
                 </Button>
-                <Button size="sm" onClick={() => void confirmPay()} loading={busy} disabled={selected.size === 0}>
+                <Button size="sm" onClick={() => void confirmPay()} loading={busy} disabled={stale || selected.size === 0}>
                   確認放款（{selected.size} 張）
                 </Button>
               </div>

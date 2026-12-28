@@ -79,10 +79,10 @@ export const bossLinks = {
     return `/admin/cashflow${q.size ? `?${q}` : ""}`;
   },
   punchToday: (filter?: string) => `/admin/punch-records${filter ? `?filter=${filter}` : ""}`,
-  payroll: (period?: string) => `/admin/payroll${period ? `?period=${period}` : ""}`,
+  payroll: (period?: string) => `/admin/attendance-statements${period ? `?period=${period}` : ""}`,
   project: (id: string) => `/admin/projects/${id}`,
   projects: "/admin/projects",
-  lawWatch: "/admin/settings/law-watch",
+  lawWatch: "/admin/law-tracking?view=updates",
   leaveApprovals: "/admin/approvals?status=pending",
   /** 這一頁預設列「輪到我簽」。 */
   disbursementApprovals: "/admin/disbursements/approvals",
@@ -92,7 +92,7 @@ export const bossLinks = {
   attendanceSheets: "/admin/attendance-statements",
   attendanceAnomalies: (period: string) => `/admin/attendance-statements?period=${encodeURIComponent(period)}&anomaly=1`,
   /** 待發加班另計是「所有月份」的草稿合計 → 另計頁開「未付款＋所有月份」。 */
-  overtimeDrafts: "/admin/overtime-settlements?status=draft&all=1",
+  overtimeDrafts: "/admin/expenses?section=overtime&status=draft&all=1",
   employees: "/admin/employees",
   /** 老闆專屬：獎金批次列表（「獎金分潤」分頁上方的發放批次，老闆點進批次核准）；角色開不了後台那頁時改連 ESS 簽核頁。 */
   bonusRuns: "/admin/bonus-sheet",

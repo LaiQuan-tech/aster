@@ -12,6 +12,7 @@
  */
 import { similarNameConflict, similarNameErrorText, similarNamePrompt } from "./vendor-name-binding"
 import { apiFetch, apiDownload } from "./api-client"
+import { getDirectoryCached } from "./directory-cache"
 import { TAIPEI_TZ, todayKey } from "./ess-format"
 import { conflictMessageOf } from "./invoiced-ack"
 import type { ProjectRegisterCells } from "./project-register"
@@ -78,8 +79,10 @@ export type ClientInput = Partial<Omit<Client, "id" | "createdAt" | "updatedAt">
   name: string
 }
 
-export function listClients(q?: string) {
-  return apiFetch<{ clients: Client[] }>(`/clients${q ? `?q=${encodeURIComponent(q)}` : ""}`)
+/** `fresh`：在別的分頁新增客戶後回來按重新整理用，不拿快取。 */
+export function listClients(q?: string, opts: { fresh?: boolean } = {}) {
+  if (!q) return getDirectoryCached<{ clients: Client[] }>("/clients", opts)
+  return apiFetch<{ clients: Client[] }>(`/clients?q=${encodeURIComponent(q)}`)
 }
 /** 存檔成功但值得提醒的事（0078 起同統編允許多個客戶名稱：回「統編與誰相同」）。 */
 export interface ClientSaveWarning {
@@ -143,7 +146,7 @@ export interface Company {
 }
 
 export function listCompanies() {
-  return apiFetch<{ companies: Company[] }>("/companies")
+  return getDirectoryCached<{ companies: Company[] }>("/companies")
 }
 
 /**
@@ -1280,7 +1283,7 @@ export interface P3SettingsLite {
   disciplines: string[]
 }
 export function getP3SettingsLite() {
-  return apiFetch<{ settings: P3SettingsLite & Record<string, unknown> }>("/project-settings")
+  return getDirectoryCached<{ settings: P3SettingsLite & Record<string, unknown> }>("/project-settings")
 }
 
 /* -------------------------------------------------------------- 專案列表匯出 -- */

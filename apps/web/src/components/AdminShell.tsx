@@ -63,8 +63,8 @@ import {
 } from "@/lib/admin-nav";
 import { BottomSheet, Button, Icon, Pill, ToastProvider } from "@/components/ess-ui";
 import { essLogout } from "@/components/EssShell";
-import { getLateReports } from "@/lib/late-reports-api";
-import { getPendingDisbursementApprovals } from "@/lib/disbursements-api";
+import { getUndecidedLateReports } from "@/lib/late-reports-api";
+import { getMyPendingDisbursementsShared } from "@/lib/disbursements-api";
 import { countPendingLateReports } from "@/lib/ess-badges";
 import { LATE_REPORTS_CHANGED_EVENT } from "@/lib/late-reason";
 import { CompanyScopeBadge, CompanySwitcher } from "@/components/CompanySwitcher";
@@ -233,16 +233,16 @@ const SIDEBAR_ACTIVE: CSSProperties = {
  */
 const REVIEW_BADGE_TTL_MS = 30_000;
 let reviewBadgeCache: { meId: string; at: number; extra: number } | null = null;
-let reviewBadgeInflight: Promise<number> | null = null;
+let reviewBadgeInflight: { meId: string; p: Promise<number> } | null = null;
 
 function fetchReviewBadgeExtra(meId: string): Promise<number> {
   if (reviewBadgeCache && reviewBadgeCache.meId === meId && Date.now() - reviewBadgeCache.at < REVIEW_BADGE_TTL_MS) {
     return Promise.resolve(reviewBadgeCache.extra);
   }
-  if (!reviewBadgeInflight) {
-    reviewBadgeInflight = Promise.allSettled([
-      getPendingDisbursementApprovals(),
-      getLateReports({ decision: "undecided" }),
+  if (reviewBadgeInflight?.meId !== meId) {
+    const p = Promise.allSettled([
+      getMyPendingDisbursementsShared(),
+      getUndecidedLateReports(),
     ]).then(([disbursements, late]) => {
       const mine =
         disbursements.status === "fulfilled"
@@ -251,12 +251,17 @@ function fetchReviewBadgeExtra(meId: string): Promise<number> {
       const undecided =
         late.status === "fulfilled" ? countPendingLateReports(late.value, meId) : 0;
       const extra = mine + undecided;
-      reviewBadgeCache = { meId, at: Date.now(), extra };
-      reviewBadgeInflight = null;
+      // 途中換了人或遲到剛決定（reviewBadgeInflight 已換掉）：這份不存。
+      if (reviewBadgeInflight?.p === p) {
+        reviewBadgeCache = { meId, at: Date.now(), extra };
+        reviewBadgeInflight = null;
+      }
       return extra;
     });
+    reviewBadgeInflight = { meId, p };
+    return p;
   }
-  return reviewBadgeInflight;
+  return reviewBadgeInflight.p;
 }
 
 function useReviewBadgeExtra(enabled: boolean, meId: string, pathname: string): number {
@@ -272,6 +277,7 @@ function useReviewBadgeExtra(enabled: boolean, meId: string, pathname: string): 
     load();
     const onLateChanged = () => {
       reviewBadgeCache = null;
+      reviewBadgeInflight = null;
       load();
     };
     window.addEventListener(LATE_REPORTS_CHANGED_EVENT, onLateChanged);

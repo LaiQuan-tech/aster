@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiDownload = vi.fn(async () => undefined);
-vi.mock("../api-client", () => ({ apiFetch: vi.fn(), apiDownload: (...args: unknown[]) => apiDownload(...(args as [])) }));
+vi.mock("../api-client", () => ({ apiFetch: vi.fn(), onApiMutation: () => () => {}, apiDownload: (...args: unknown[]) => apiDownload(...(args as [])) }));
 
 import { downloadProjectRegisterXlsx } from "../projects-ext-api";
 import { isTextSelected } from "../project-register";

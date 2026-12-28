@@ -13,7 +13,7 @@ import { apiFetch } from "./api-client";
 import { fileToBase64 } from "./files";
 import type { AdminModulesConfig } from "./admin-nav";
 import type { FinalizeConfirm, AutoInsuredSalary } from "./payroll-insurance";
-import { getDepartmentsCached, getEmployeesCached } from "./directory-cache";
+import { getDepartmentsCached, getDirectoryCached, getEmployeesCached } from "./directory-cache";
 
 /* ------------------------------------------------------------------ me ----- */
 
@@ -177,6 +177,11 @@ export type EmployeeWithProfile = Employee & EmployeePersonalFields;
  */
 export function getEmployeesWithProfile() {
   return apiFetch<{ employees: EmployeeWithProfile[] }>("/employees?include=profile");
+}
+
+/** 單一員工（員工內頁）：權限與欄位規則同上；查無或別的租戶 → 404。 */
+export function getEmployeeWithProfile(id: string) {
+  return apiFetch<{ employee: EmployeeWithProfile }>(`/employees/${encodeURIComponent(id)}?include=profile`);
 }
 
 /** Invite an employee: creates their Supabase Auth user + employees row. */
@@ -549,7 +554,7 @@ export interface Shift {
 }
 
 export function getShifts() {
-  return apiFetch<{ shifts: Shift[] }>("/shifts");
+  return getDirectoryCached<{ shifts: Shift[] }>("/shifts");
 }
 
 export function createShift(body: {
@@ -912,7 +917,7 @@ export interface CustomLeaveBody {
 
 /** includeDisabled：假別管理頁才用，連停用的一起回。 */
 export function getLeaveTypes(includeDisabled = false) {
-  return apiFetch<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
+  return getDirectoryCached<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
     `/leave-types${includeDisabled ? "?includeDisabled=true" : ""}`,
   );
 }
@@ -1304,7 +1309,7 @@ export interface ApprovalFlow {
 }
 
 export function getApprovalFlows() {
-  return apiFetch<{ flows: ApprovalFlow[] }>("/approval-flows");
+  return getDirectoryCached<{ flows: ApprovalFlow[] }>("/approval-flows");
 }
 
 /** 省略 mode 時後端保留既有列的 mode（新列預設 list）。 */
@@ -1410,9 +1415,11 @@ export interface TenantFeatures {
   [key: string]: unknown;
 }
 
-export function getBranding() {
-  return apiFetch<{ branding: Branding | null; features: TenantFeatures | null }>(
+/** `fresh`：存檔前要先讀最新設定再合併的地方用，不拿快取。 */
+export function getBranding(opts: { fresh?: boolean } = {}) {
+  return getDirectoryCached<{ branding: Branding | null; features: TenantFeatures | null }>(
     "/api/tenant/branding",
+    opts,
   );
 }
 
@@ -2350,7 +2357,7 @@ export interface ExpenseSettlement {
 }
 
 export function getExpenseCategories() {
-  return apiFetch<{ categories: ExpenseCategory[] }>("/expense-categories");
+  return getDirectoryCached<{ categories: ExpenseCategory[] }>("/expense-categories");
 }
 
 export function upsertExpenseCategory(body: {

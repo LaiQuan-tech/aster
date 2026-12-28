@@ -4,6 +4,7 @@ import { act, useState } from "react";
 /** 左下角公司切換與「目前公司」狀態（lib/company-scope.ts）。公司名稱與 id 都是假的。 */
 const api = vi.hoisted(() => ({ companies: [] as unknown[], calls: 0, fail: false }));
 vi.mock("@/lib/api-client", () => ({
+  onApiMutation: () => () => {},
   apiFetch: async () => {
     api.calls += 1;
     if (api.fail) throw new Error("boom");
@@ -13,6 +14,7 @@ vi.mock("@/lib/api-client", () => ({
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 
 import { installMiniDom, mount, propsOf } from "@/test-utils/mini-dom";
+import { clearDirectoryCache } from "@/lib/directory-cache";
 import { CompanyHiddenNote, CompanyScopeBadge, CompanySwitcher, WholeGroupNote } from "@/components/CompanySwitcher";
 import {
   belongsToCompany, companyScopeKey, companyStaffIds, isCompanyScopedPath, resetCompanyScope, setCompanyScope, startCompanyScope,
@@ -48,6 +50,7 @@ const start = async (owner = "me-1") => act(async () => startCompanyScope(owner)
 
 beforeEach(async () => {
   await act(async () => resetCompanyScope());
+  clearDirectoryCache();
   store.clear();
   api.companies = [B, OLD, A, GONE];
   api.fail = false;
@@ -107,6 +110,7 @@ describe("記住的選擇", () => {
     expect(seen.companyId).toBeNull();
 
     await act(async () => resetCompanyScope());
+    clearDirectoryCache(); // 登出時 resetEssState 會一起清
     store.set(companyScopeKey("me-1"), "b");
     api.fail = true;
     await start();

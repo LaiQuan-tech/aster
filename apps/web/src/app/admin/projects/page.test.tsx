@@ -22,6 +22,7 @@ vi.mock("@/lib/projects-ext-api", async (o) => ({
 }));
 installMiniDom();
 const { default: Page } = await import("./page");
+const { clearPageCache } = await import("@/lib/page-cache");
 
 const rows = (name: string) => ({ projects: [{ id: name, name, code: name, kind: "main", status: "active", register: {} }], registerDisciplines: [] });
 const pick = (m: Mounted, label: string, value: string) =>
@@ -31,6 +32,7 @@ const pick = (m: Mounted, label: string, value: string) =>
   });
 
 beforeEach(() => {
+  clearPageCache();
   h.list.mockReset();
   h.clients.mockReset().mockResolvedValue({ clients: [] });
   h.settings.mockReset().mockResolvedValue({ settings: { autoArchiveMonths: 6, vatRate: 0.08, disciplines: ["水電"] } });
@@ -58,11 +60,53 @@ describe("專案列表頁", () => {
     await m.unmount();
   });
 
+  it("列表先畫：名冊還沒回來也看得到專案", async () => {
+    h.list.mockResolvedValue(rows("案A"));
+    const slow = deferred<{ clients: never[] }>();
+    h.clients.mockReturnValue(slow.promise);
+    const m = await mount(<Page />);
+    expect(m.text()).toContain("案A");
+    await act(async () => slow.resolve({ clients: [] }));
+    expect(m.text()).toContain("專案申請單");
+    await m.unmount();
+  });
+
+  it("超過 100 列分批顯示：筆數以全部計算，按「顯示更多」補上", async () => {
+    const projects = Array.from({ length: 130 }, (_, i) => ({ id: `p${i}`, name: `批次案${i}`, code: `C${i}`, kind: "main", status: "active", register: {} }));
+    h.list.mockResolvedValue({ projects, registerDisciplines: [] });
+    const m = await mount(<Page />);
+    const count = () => m.all((n) => n.nodeName === "TR").length - 1;
+    expect(count()).toBe(100);
+    expect(m.text()).toContain("共 130 個專案");
+    await act(async () => void propsOf(m.all((n) => n.nodeName === "BUTTON" && n.textContent.startsWith("顯示更多"))[0]!).onClick());
+    expect(count()).toBe(130);
+    await m.unmount();
+  });
+
+  it("離開再回來：先顯示上次的列表、背景重抓後換成新的；清空（寫入、登出、切公司）後不再顯示舊的", async () => {
+    h.list.mockResolvedValueOnce(rows("舊內容"));
+    await (await mount(<Page />)).unmount();
+    const slow = deferred<never>();
+    h.list.mockReturnValueOnce(slow.promise);
+    const m = await mount(<Page />);
+    expect(m.text()).toContain("舊內容");
+    await act(async () => slow.resolve(rows("新內容") as never));
+    expect(m.text()).toContain("新內容");
+    expect(m.text()).not.toContain("舊內容");
+    await m.unmount();
+    clearPageCache();
+    h.list.mockReturnValueOnce(deferred<never>().promise);
+    const again = await mount(<Page />);
+    expect(again.text()).not.toContain("新內容");
+    expect(again.text()).toContain("載入中");
+    await again.unmount();
+  });
+
   it("名冊載入失敗 → 換條件時會一起重試；之後列表失敗會顯示錯誤、留著原本的列表", async () => {
     h.list.mockResolvedValue(rows("案A"));
     h.clients.mockRejectedValueOnce(new Error("[500] clients"));
     const m = await mount(<Page />);
-    expect(m.text()).not.toContain("案A"); // 任何一支必要資料失敗就不畫列表
+    expect(m.text()).toContain("案A"); // 名冊失敗不擋列表，但看得到錯誤
     expect(m.text()).toContain("[500] clients");
     expect(m.text()).not.toContain("尚無專案");
     await pick(m, "歸屬年度", String(new Date().getFullYear()));

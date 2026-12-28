@@ -3,6 +3,7 @@
  * (see apps/api/src/routes/{tenant,punch,announcements,requests,leave-types}.ts).
  */
 import { apiFetch } from "./api-client";
+import { getDirectoryCached } from "./directory-cache";
 import { prepareUploadFile } from "./upload-prep";
 import type { DinnerPrompt } from "./dinner-prompt";
 import type { RequestVehicleBooking } from "./admin-api";
@@ -475,7 +476,7 @@ export interface Shift {
 }
 
 export function getShifts() {
-  return apiFetch<{ shifts: Shift[] }>("/shifts");
+  return getDirectoryCached<{ shifts: Shift[] }>("/shifts");
 }
 
 /* ------------------------------------------------- 行事曆（假日表）--- */
@@ -1066,7 +1067,7 @@ export function deleteWorkHistory(id: string) {
 
 /** applicable=true（請假頁）：只回自己適用的假別；額度頁要看全部就不要帶。 */
 export function getLeaveTypes(applicable = false) {
-  return apiFetch<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
+  return getDirectoryCached<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
     `/leave-types${applicable ? "?applicable=true" : ""}`,
   );
 }
