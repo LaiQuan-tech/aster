@@ -142,7 +142,12 @@ export default function AdminVehicleTripDetailPage() {
   return (
     <div className="space-y-4">
       <DetailHeading title={`${trip.plateNo} · ${trip.employeeName}`} desc={`${fmtDateTime(trip.checkedOutAt)} 取車`}>
-        <Pill tone={trip.returnedAt ? "blue" : "amber"}>{trip.returnedAt ? "已還車" : "未還車"}</Pill>
+        <Pill
+          tone={trip.returnedAt ? "blue" : "amber"}
+          title={trip.returnedAt ? "用車人已還車；里程、用途、車況有誤可按「更正」" : "已取車、還沒在手機端按還車；還車里程要還車後才能更正"}
+        >
+          {trip.returnedAt ? "已還車" : "未還車"}
+        </Pill>
         <Button size="sm" variant="secondary" onClick={openFix}>
           更正
         </Button>
@@ -177,7 +182,9 @@ export default function AdminVehicleTripDetailPage() {
           <dt className="text-gray-400">車況</dt>
           <dd>
             {trip.conditionStatus ? (
-              <Pill tone={trip.conditionStatus === "issue" ? "red" : "green"}>{CONDITION_LABEL[trip.conditionStatus]}</Pill>
+              <Pill tone={trip.conditionStatus === "issue" ? "red" : "green"} title="還車時用車人回報的車況；有誤可按右上「更正」">
+                {CONDITION_LABEL[trip.conditionStatus]}
+              </Pill>
             ) : (
               "—"
             )}
@@ -250,7 +257,7 @@ export default function AdminVehicleTripDetailPage() {
             <Field label="出車里程" htmlFor="fx-start">
               <Input id="fx-start" inputMode="numeric" value={fix.startOdometer} onChange={(e) => setFix({ ...fix, startOdometer: e.target.value })} />
             </Field>
-            <Field label="還車里程" htmlFor="fx-end">
+            <Field label="還車里程" htmlFor="fx-end" hint={trip.returnedAt ? undefined : "尚未還車，還車後才能更正"}>
               <Input id="fx-end" inputMode="numeric" value={fix.endOdometer} disabled={!trip.returnedAt} onChange={(e) => setFix({ ...fix, endOdometer: e.target.value })} />
             </Field>
             <Field label="用途" htmlFor="fx-purpose">

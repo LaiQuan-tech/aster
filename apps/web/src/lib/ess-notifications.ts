@@ -51,7 +51,45 @@ export const TYPE_LABEL: Record<string, string> = {
   law_watch_change: "法規更新",
   law_watch_failed: "法規更新",
   law_watch_annual: "法規更新",
+  // 2026-12-28 補齊：API 有發、這裡沒列的類型原本一律顯示成看不出是什麼的「通知」。
+  duty_swap: "值日換班",
+  vendor_bank_change_request: "廠商帳戶變更",
+  project_task_reminder: "專案任務提醒",
+  daily_digest: "今日待辦摘要",
+  comp_time_reconcile: "補休帳待確認",
 };
+
+/**
+ * 通知類型 Pill 的說明（滑鼠移過去／長按顯示）：這類通知是什麼、點下去會去哪。
+ * 不在表內就沒有說明（Pill 不帶 title）。
+ */
+export const TYPE_HINT: Record<string, string> = {
+  approval: "申請單的簽核進度：輪到你簽，或你送的單被核准／駁回。點一下前往那張單。",
+  missing_punch: "系統發現某天少了上班或下班卡。點一下前往補卡申請（已帶好日期）。",
+  punch_reminder: "今天到現在還沒打卡的提醒。上班卡直接回首頁打；下班卡前往補卡申請。",
+  attendance_sheet: "出勤月表的送審、核准或退回。點一下前往那張月表。",
+  anomaly: "出勤紀錄有需要確認的地方（例如連續遲到、多日沒有打卡）。點一下看那段期間的打卡紀錄。",
+  announcement: "公司公告。點一下前往公告頁；需簽收的請打勾「我已看過」。",
+  late_report: "同仁填了遲到原因，由老闆決定是否影響全勤。點一下前往簽核頁的「遲到說明」。",
+  bonus_run: "獎金批次的送審、核准或退回。",
+  vehicle_reminder: "公務車的保養、驗車或逾時未還提醒。",
+  vehicle_condition: "還車時回報了車況，需要管理員確認。",
+  vehicle_booking_cancelled: "你預約的公務車被取消了。點一下前往公務車頁重新預約。",
+  disbursement: "你負責的專案有款項已放款。點一下前往該專案。",
+  profile_change_request: "同仁送出個人資料異動，等人資審核。",
+  profile_change_reviewed: "你送出的個人資料異動已審核。點一下前往「我的資料」看結果。",
+  overtime_unapproved_punch: "部屬在沒有核准加班單的日子出勤，請提醒他補送加班單。",
+  worklog_reminder: "工作日誌或每週計畫還沒寫。點一下前往填寫。",
+  worklog_interview: "同仁工作日誌缺寫達到面談門檻。",
+  duty_swap: "值日／總機換班的申請或結果。點一下前往值日換班頁。",
+  project_task_reminder: "指派給你的專案任務快到期或已逾期。",
+  daily_digest: "今天需要你處理的事項彙總。",
+  comp_time_reconcile: "補休帳有需要人工確認的地方。",
+};
+
+export function typeHint(type: string | null | undefined): string | undefined {
+  return (type && TYPE_HINT[type]) || undefined;
+}
 
 export function typeLabel(type: string | null | undefined): string {
   return (type && TYPE_LABEL[type]) || "通知";

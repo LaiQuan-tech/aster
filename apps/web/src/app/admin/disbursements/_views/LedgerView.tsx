@@ -19,6 +19,8 @@ import {
 } from "@/lib/disbursements-api";
 import {
   LEDGER_CHIPS,
+  RECEIVABLE_STATE_HINTS,
+  VENDOR_ROW_STATE_HINTS,
   VENDOR_ROW_STATE_LABELS,
   VENDOR_ROW_STATE_TONE,
   applyBatchPayResults,
@@ -452,13 +454,13 @@ function ProjectBlock({
                     )}
                   </td>
                   <td className="py-1 pr-2 text-gray-600">
-                    <div className="truncate" title={b.milestone ?? undefined}>{b.milestone ?? ""}</div>
+                    <div className="break-words">{b.milestone ?? ""}</div>
                     {b.plannedOn && !b.receivedOn && <div className="text-xs tabular-nums text-gray-400">預計 {b.plannedOn}</div>}
                   </td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-500">{b.percentage ?? "—"}</td>
                   <td className="py-1 pr-2 text-right tabular-nums text-gray-800">{fmtMoney(b.amount)}</td>
                   <td className="py-1 pr-2 tabular-nums text-gray-500">{b.billedOn ?? "—"}</td>
-                  <td className="py-1 pr-2 tabular-nums text-gray-500">
+                  <td className="break-words py-1 pr-2 tabular-nums text-gray-500">
                     {b.invoicedOn ?? "—"}
                     {b.invoiceNo && <span className="ml-1 text-xs text-gray-400">{b.invoiceNo}</span>}
                   </td>
@@ -470,7 +472,7 @@ function ProjectBlock({
                   </td>
                   <td className="py-1 pr-2">
                     <span className="flex flex-col items-start gap-1">
-                      {receivableBadges({ ...b, overdueDays: null }).map((x) => <span key={x.key} className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${x.className}`}>{x.label}</span>)}
+                      {receivableBadges({ ...b, overdueDays: null }).map((x) => <span key={x.key} title={RECEIVABLE_STATE_HINTS[x.key]} className={`cursor-help whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${x.className}`}>{x.label}</span>)}
                     </span>
                   </td>
                 </tr>
@@ -530,11 +532,11 @@ function ProjectBlock({
                       />
                     </td>
                     <td className="py-1 pr-2">
-                      <div className="truncate text-gray-800" title={v.vendorName}>{v.vendorName}</div>
-                      {v.item && <div className="truncate text-xs text-gray-400" title={v.item}>{v.item}</div>}
+                      <div className="break-words text-gray-800">{v.vendorName}</div>
+                      {v.item && <div className="break-words text-xs text-gray-400">{v.item}</div>}
                     </td>
                     <td className="py-1 pr-2 text-gray-600">{v.installmentNo ?? "—"}</td>
-                    <td className="truncate py-1 pr-2 text-gray-500" title={v.dueWhen ?? undefined}>{v.dueWhen ?? ""}</td>
+                    <td className="break-words py-1 pr-2 text-gray-500">{v.dueWhen ?? ""}</td>
                     <td className="py-1 pr-2 text-xs tabular-nums">
                       {v.acceptedOn ? <span className="text-emerald-700">{v.acceptedOn}</span> : v.state === "paid" || !v.subcontractPaymentId ? <span className="text-gray-400">—</span> : <span className="text-orange-700">未驗收</span>}
                     </td>
@@ -542,7 +544,7 @@ function ProjectBlock({
                     <td className="py-1 pr-2 text-right tabular-nums text-gray-500">{fmtMoney(v.withheldAmount)}</td>
                     <td className="py-1 pr-2 text-right font-medium tabular-nums">{fmtMoney(v.netAmount)}</td>
                     <td className="py-1 pr-2">
-                      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${VENDOR_ROW_STATE_TONE[v.state]}`} title={reason ?? undefined}>
+                      <span className={`cursor-help whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${VENDOR_ROW_STATE_TONE[v.state]}`} title={reason && reason !== VENDOR_ROW_STATE_LABELS[v.state] ? reason : VENDOR_ROW_STATE_HINTS[v.state]}>
                         {VENDOR_ROW_STATE_LABELS[v.state]}
                         {v.state === "pending_approval" && d?.currentStep ? `・第 ${d.currentStep} 關` : ""}
                       </span>
@@ -562,8 +564,8 @@ function ProjectBlock({
                     <td className="py-1 pr-2 text-xs text-gray-500">
                       {d ? (
                         <>
-                          <div className="truncate" title={d.payingCompanyName ?? undefined}>{d.payingCompanyName ?? "—"}</div>
-                          <div className="truncate text-gray-400">
+                          <div className="break-words">{d.payingCompanyName ?? "—"}</div>
+                          <div className="break-words text-gray-400">
                             {d.receiptRef ? `收據 ${d.receiptRef}` : d.hasInvoice ? `發票 ${d.invoiceNo ?? "✓"}` : "收據／發票未填"}
                           </div>
                         </>

@@ -78,7 +78,7 @@ export default function AttendanceSheetReviewPage() {
           <div className="min-w-0">
             <SectionTitle>審核出勤月表</SectionTitle>
             {sheet && (
-              <p className="mt-1 truncate text-sm text-gray-500">
+              <p className="mt-1 text-sm text-gray-500">
                 {sheet.employeeNo ? `${sheet.employeeNo} · ` : ""}
                 {sheet.employeeName}　{sheet.period}　狀態：{SHEET_STATUS_LABEL[sheet.status]}
               </p>

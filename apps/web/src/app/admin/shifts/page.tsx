@@ -111,6 +111,10 @@ export default function ShiftsPage() {
   }
 
   async function saveEdit(id: string) {
+    if (!editDraft.name.trim()) {
+      setError("請輸入班別名稱");
+      return;
+    }
     const invalid = draftError(editDraft);
     if (invalid) {
       setError(invalid);
@@ -239,7 +243,7 @@ export default function ShiftsPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-gray-800">{s.name}</span>
                         {isNightHours(s.start_time, s.end_time) && (
-                          <span title="上班時間有一段在晚上 10 點到早上 6 點之間（依時段自動顯示）" className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
+                          <span title="上班時間有一段在晚上 10 點到早上 6 點之間（依時段自動顯示）" className="cursor-help rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">
                             夜班
                           </span>
                         )}

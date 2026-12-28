@@ -13,6 +13,7 @@ import { getReceivables, listCompanies, type Company, type ReceivablesResponse }
 import { listProjects } from "@/lib/projects-api";
 import DisbursementForm, { allocRowFromPayable, type DisbursementFormInitial, type ProjectOption } from "@/components/DisbursementForm";
 import {
+  approveDisbursement,
   createDisbursement,
   getDisbursementSummary,
   getPayables,
@@ -282,6 +283,16 @@ function BillingDisbursementsPage() {
     setFormOpen(true);
   }
 
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const pendingApprovals = disbursements.filter((d) => d.status === "pending_approval");
+  async function handleApprove(id: string) {
+    if (!window.confirm("核准這張放款單？核准後就可以放款。")) return;
+    setApprovingId(id);
+    try { await approveDisbursement(id); await reloadAll(); }
+    catch (err) { setError(humanizeDisbursementError(err, "核准失敗")); }
+    finally { setApprovingId(null); }
+  }
+
   async function handleCreate(body: DisbursementInput) {
     setSaving(true);
     setSaveError(null);
@@ -338,6 +349,32 @@ function BillingDisbursementsPage() {
           )}
         </div>
       </Card>
+
+{(view === "payables" || view === "records") && (
+        <Card>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold text-gray-900">放款待處理：{pendingApprovals.length} 張待核准</h2>
+            <div className="grow" />
+            <button type="button" onClick={openCreateBlank} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">＋ 手動新增放款</button>
+          </div>
+          {pendingApprovals.length === 0 ? (
+            <p className="mt-2 text-sm text-gray-500">目前沒有待核准的放款單。要放款：上方手動新增，或在下方應付清單勾選期款建單送簽。</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-gray-100">
+              {pendingApprovals.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                  <span className="font-medium">{d.disbursementNo}</span>
+                  <span>{d.payeeName}</span>
+                  <span className="tabular-nums font-semibold">{fmtMoney(d.amount)}</span>
+                  {d.purpose && <span className="text-gray-500">{d.purpose}</span>}
+                  <div className="grow" />
+                  <button type="button" disabled={approvingId === d.id} onClick={() => void handleApprove(d.id)} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">{approvingId === d.id ? "核准中…" : "核准放款"}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
 
       {view === "ledger" &&
         (loading && !summary ? (

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Card, Empty, PrimaryButton } from "@/components/admin-ui";
 import { DISBURSEMENT_STATUS_LABELS, type Disbursement, type Payable } from "@/lib/disbursements-api";
 import { useOnCompanyChange } from "@/lib/company-scope";
-import { matchesKeyword } from "@/lib/billing-disbursement";
+import { DISBURSEMENT_STATUS_HINTS, matchesKeyword } from "@/lib/billing-disbursement";
 import { ListCount, ListCountFooter } from "@/components/ListCount";
 
 export type PayableGroupView = { key: string; vendorId: string | null; vendorName: string; rows: Payable[] };
@@ -74,8 +74,10 @@ export default function PayablesView({
         <div className="space-y-5">
           {groups.map((group) => (
             <div key={group.key} className="border-b pb-4 last:border-0">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-gray-800">{group.vendorName}</h3>
+              <div className="mb-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                <h3 className="mr-auto text-sm font-semibold text-gray-800">{group.vendorName}</h3>
+                {/* 按鈕按不下去要看得到原因：沒勾期款時直接寫出來。 */}
+                {!group.rows.some((r) => selected[r.subcontractPaymentId]) && <span className="text-xs text-gray-500">先勾選下方要付的期款</span>}
                 <PrimaryButton
                   onClick={() => {
                     const chosen = group.rows.filter((r) => selected[r.subcontractPaymentId]);
@@ -89,18 +91,19 @@ export default function PayablesView({
                 </PrimaryButton>
               </div>
               <StickyTableScroll>
-                <table className="w-full whitespace-nowrap text-sm">
+                {/* 業主 2026-12-28：資料攤開不要左右捲——專案名稱、應付時機可換行，金額與日期不換行，淨額欄留在畫面內。 */}
+                <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs text-gray-500">
                       <th className="py-1.5 pr-2"></th>
                       <th className="py-1.5 pr-2">專案</th>
-                      <th className="py-1.5 pr-2">期別</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2">期別</th>
                       <th className="py-1.5 pr-2">應付時機</th>
-                      <th className="py-1.5 pr-2">驗收</th>
-                      <th className="py-1.5 pr-2 text-right">毛額</th>
-                      <th className="py-1.5 pr-2 text-right">代扣</th>
-                      <th className="py-1.5 pr-2 text-right">淨額</th>
-                      <th className="py-1.5 pr-2 text-right">收款進度</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2">驗收</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">毛額</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">代扣</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right">淨額</th>
+                      <th className="whitespace-nowrap py-1.5 pr-2 text-right" title="這個專案客戶款已收的比例；還沒收完就付廠商會標 ⚠">收款進度</th>
                       <th className="py-1.5 pr-2">放款單</th>
                     </tr>
                   </thead>
@@ -127,21 +130,21 @@ export default function PayablesView({
                               </span>
                             )}
                           </td>
-                          <td className="py-1.5 pr-2 text-gray-600">第 {r.installmentNo} 期</td>
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-gray-600">第 {r.installmentNo} 期</td>
                           <td className="py-1.5 pr-2 text-gray-500">{r.dueWhen ?? ""}</td>
-                          <td className="py-1.5 pr-2 text-xs">
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-xs">
                             {!acceptanceTracked ? (
                               <span className="text-gray-400">—</span>
                             ) : r.acceptedOn ? (
                               <span className="text-emerald-700">{r.acceptedOn}</span>
                             ) : (
-                              <span className="text-orange-700" title="未驗收的期款不能放款；請先在專案頁按「驗收確認」">未驗收</span>
+                              <span className="cursor-help text-orange-700" title="未驗收的期款不能放款；請先在專案頁按「驗收確認」">未驗收</span>
                             )}
                           </td>
-                          <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(r.grossAmount)}</td>
-                          <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(r.withheldAmount)}</td>
-                          <td className="py-1.5 pr-2 text-right font-medium text-gray-900">{fmtMoney(r.netAmount)}</td>
-                          <td className="py-1.5 pr-2 text-right text-gray-500">
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-700">{fmtMoney(r.grossAmount)}</td>
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-500">{fmtMoney(r.withheldAmount)}</td>
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-right font-medium text-gray-900">{fmtMoney(r.netAmount)}</td>
+                          <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-500">
                             {r.projectReceiptProgressPct == null ? "—" : `${r.projectReceiptProgressPct}%`}
                             {r.projectReceiptProgressPct != null && r.projectReceiptProgressPct < 100 && (
                               <span className="ml-1 text-amber-600" title="該專案尚未收完款">⚠</span>
@@ -149,7 +152,7 @@ export default function PayablesView({
                           </td>
                           <td className="py-1.5 pr-2 text-xs">
                             {linked ? (
-                              <Link href={`/admin/disbursements/${linked.id}`} className="hover:underline" style={{ color: "var(--brand)" }} title="這期已在放款單上，不用再建">
+                              <Link href={`/admin/disbursements/${linked.id}`} className="whitespace-nowrap hover:underline" style={{ color: "var(--brand)" }} title={`這期已在放款單上，不用再建。${DISBURSEMENT_STATUS_HINTS[linked.status]}`}>
                                 {linked.disbursementNo}・{DISBURSEMENT_STATUS_LABELS[linked.status]}
                               </Link>
                             ) : (

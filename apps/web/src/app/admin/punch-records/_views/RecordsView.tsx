@@ -254,8 +254,13 @@ export function RecordsView({
         title="打卡補登"
         hint={
           <>
-            支援忘打卡補登與休息/外出紀錄補登。
-            <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">source = manual</span>
+            同仁忘記打卡時，由 HR 代補上班／下班卡。
+            <span
+              className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"
+              title="這裡補的卡在打卡紀錄的「打卡方式」會標成「補登」，沒有定位與 IP"
+            >
+              打卡方式會標「補登」
+            </span>
           </>
         }
       >
@@ -438,6 +443,8 @@ export const RecordsTable = memo(function RecordsTable({
             <th className="py-2 pr-4">日期</th>
             <th className="py-2 pr-4">時間</th>
             <th className="py-2 pr-4">資料類型</th>
+            {/* 打卡方式（定位／網頁／LINE／補登）：篩選與 CSV 都有，表格原本沒畫出來，看不出哪幾筆是補登。 */}
+            <th className="py-2 pr-4">打卡方式</th>
             <th className="py-2 pr-4">地點</th>
             {show.ip && <th className="py-2">IP</th>}
           </tr>
@@ -449,7 +456,16 @@ export const RecordsTable = memo(function RecordsTable({
               <td className="py-2 pr-4 font-medium text-gray-800">{empLabel(r.employee_id)}</td>
               <td className="py-2 pr-4">{localDateKey(r.punch_at) || r.punch_at.slice(0, 10)}</td>
               <td className="py-2 pr-4">{fmtHm(r.punch_at)}</td>
-              <td className="py-2 pr-4">{TYPE_LABEL[r.type]}</td>
+              <td className="py-2 pr-4">{TYPE_LABEL[r.type] ?? r.type}</td>
+              <td className="py-2 pr-4">
+                {r.source === "manual" ? (
+                  <span className="whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700" title="事後補上的卡，不是當下打的（沒有定位與 IP）">
+                    補登
+                  </span>
+                ) : (
+                  (SOURCE_LABEL[r.source ?? ""] ?? r.source ?? "")
+                )}
+              </td>
               <td className="py-2 pr-4">{locationText(r)}</td>
               {show.ip && (
                 <td className="py-2">

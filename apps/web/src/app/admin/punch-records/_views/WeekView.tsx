@@ -8,6 +8,7 @@ import {
   addDays,
   dateHeader,
   getPunchOverview,
+  overviewTagHint,
   punchTimeLabel,
   punchWeekExportPath,
   rangeError,
@@ -83,7 +84,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
     <Card>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-900">週表{data ? `（共 ${data.employees.length} 人・${data.dates.length} 天，往下／往右捲可看全部）` : ""}</h2>
+          <h2 className="text-base font-semibold text-gray-900">週表{data ? `（共 ${data.employees.length} 人・${data.dates.length} 天${data.dates.length > 7 ? "，超過一週時往右捲可看全部" : ""}）` : ""}</h2>
           <p className="mt-1 text-sm text-gray-500">每格：上班–下班。紅底＝未打卡／缺卡，黃底＝遲到／早退，灰底＝休假日。</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -109,11 +110,12 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
           <table className={`${sheet.table} w-max min-w-full`}>
             <thead className="sticky top-0 z-20">
               <tr>
-                <th className={`${sheet.th} sticky left-0 z-30 w-[150px] min-w-[150px] text-left`}>員工</th>
+                {/* 欄寬收窄（原本 150＋132×7＝1074px，一週在一般筆電就要往右捲）：格內時間不折行，寬度不夠時格子會自己撐開。 */}
+                <th className={`${sheet.th} sticky left-0 z-30 w-[130px] min-w-[130px] text-left`}>員工</th>
                 {data.dates.map((d) => {
                   const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
                   return (
-                    <th key={d} className={`${sheet.th} min-w-[132px] ${wd === 0 || wd === 6 ? "text-gray-400" : ""} ${d === data.today ? "bg-[color-mix(in_srgb,var(--brand)_10%,white)]" : ""}`}>
+                    <th key={d} className={`${sheet.th} min-w-[108px] ${wd === 0 || wd === 6 ? "text-gray-400" : ""} ${d === data.today ? "bg-[color-mix(in_srgb,var(--brand)_10%,white)]" : ""}`}>
                       {dateHeader(d)}
                     </th>
                   );
@@ -136,7 +138,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
                       const d = byDate.get(date);
                       if (!d) return <td key={date} className={`${sheet.td} text-center text-gray-300`}>—</td>;
                       const hasPunch = !!d.in || !!d.out;
-                      const title = [d.shift.label, d.statusLabel, ...d.tags.map((t) => t.label)].join("・");
+                      const title = [d.shift.label, d.statusLabel, ...d.tags.map((t) => t.label), overviewTagHint(d.status)].filter(Boolean).join("・");
                       return (
                         <td key={date} title={title} className={`${sheet.td} text-center ${weekCellClass(d)}`}>
                           {hasPunch ? (

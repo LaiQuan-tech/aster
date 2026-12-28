@@ -48,6 +48,16 @@ const STATUS_TONE: Record<SheetView["status"], PillTone> = {
   returned: "red",
 };
 
+/** 狀態說明（業主原則：狀態要看得懂）：滑鼠移到狀態上顯示，手機另在狀態列下方寫成一行小字。 */
+const STATUS_HELP: Record<SheetView["status"], string> = {
+  draft: "還沒送出：確認每天的紀錄、補填內容後按最下方「送出」。",
+  submitted: "已送出，等主管審核；審核期間不能修改。",
+  manager_reviewed: "主管已審核，等人事覆核。",
+  approved: "人事已核准，這個月的出勤已確定。",
+  locked: "已鎖定（薪資已結算），不能再修改；有問題請洽人事。",
+  returned: "被退回：請依退回原因修改後，再按最下方「送出」。",
+};
+
 export default function AttendanceSheetPage() {
   const { me } = useEssState();
   // 預設月份用台北時間、在元件裡算（模組層只算一次又是 UTC：每月 1 日台北 00:00–07:59 會跑到上個月）。
@@ -200,14 +210,18 @@ export default function AttendanceSheetPage() {
 
         {sheet && (
           <div className="no-print mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-gray-50 px-4 py-3 text-sm">
-            <Pill tone={STATUS_TONE[sheet.status]}>{SHEET_STATUS_LABEL[sheet.status]}</Pill>
+            <Pill tone={STATUS_TONE[sheet.status]} title={STATUS_HELP[sheet.status]}>
+              {SHEET_STATUS_LABEL[sheet.status]}
+            </Pill>
             {sheet.status === "returned" && sheet.returnReason && (
               <span className="text-red-600">退回原因：{sheet.returnReason}</span>
             )}
-            <span className="text-gray-400">送出 {fmtDateTime(sheet.submittedAt)}</span>
-            <span className="text-gray-400">經理審 {fmtDateTime(sheet.managerReviewedAt)}</span>
-            <span className="text-gray-400">核准 {fmtDateTime(sheet.approvedAt)}</span>
-            <span className="text-gray-400">鎖定 {fmtDateTime(sheet.lockedAt)}</span>
+            {/* 只列已經發生的關卡（還沒發生的不再顯示一排「—」）。 */}
+            {sheet.submittedAt && <span className="text-gray-400">送出 {fmtDateTime(sheet.submittedAt)}</span>}
+            {sheet.managerReviewedAt && <span className="text-gray-400">主管審 {fmtDateTime(sheet.managerReviewedAt)}</span>}
+            {sheet.approvedAt && <span className="text-gray-400">核准 {fmtDateTime(sheet.approvedAt)}</span>}
+            {sheet.lockedAt && <span className="text-gray-400">鎖定 {fmtDateTime(sheet.lockedAt)}</span>}
+            <p className="w-full text-xs text-gray-500">{STATUS_HELP[sheet.status]}</p>
           </div>
         )}
 
@@ -249,6 +263,12 @@ export default function AttendanceSheetPage() {
                   {submitting ? "送出中…" : "送出"}
                 </Button>
               )}
+              {/* 送出鈕按不下去時，原因寫在按鈕旁（不用往上找）。 */}
+              {editable && blockers.length > 0 && (
+                <p className="no-print text-xs text-amber-800">
+                  還有 {blockers.length} 項待確認沒填說明，所以不能送出：點表格中標 ● 的日期，填「待確認說明」。
+                </p>
+              )}
             </div>
           </>
         ) : (
@@ -271,10 +291,10 @@ export default function AttendanceSheetPage() {
                 </span>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                   {row.anomalyCount.error > 0 && (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">待確認 {row.anomalyCount.error}</span>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800" title="出勤異常（缺卡、遲到等），員工已逐項填說明，審核時請確認">待確認 {row.anomalyCount.error}</span>
                   )}
                   {row.anomalyCount.warn > 0 && (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-700">提醒 {row.anomalyCount.warn}</span>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-700" title="提醒事項，不影響送出，審核時可參考">提醒 {row.anomalyCount.warn}</span>
                   )}
                   <span>送出 {fmtDateTime(row.submittedAt)}</span>
                   <span style={{ color: "var(--brand)" }}>審核 →</span>

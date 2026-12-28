@@ -55,7 +55,11 @@ export function EssExcelSheetTable({
   const patch = async (date: string, value: SheetDayPatch) => {
     if (onPatchDay) await onPatchDay(date, value);
   };
-  const th = "px-2 py-2 font-medium";
+  // 手機（<640px）不左右捲（業主 2026-12-28：資料攤開、金額欄不藏在畫面外）：拿掉最小寬、儲存格左右留白縮小，
+  // A:H 八欄在 360px 放得下；第九欄「備註」字多，手機改成那一天下面的整列（欄位結構不變，≥640px 與列印照紙本九欄）。
+  const th = "px-1 py-2 font-medium sm:px-2";
+  const td = "px-1 py-2 sm:px-2";
+  const remarkCol = "hidden sm:table-cell print:table-cell";
   return (
     <div className="print-sheet space-y-3">
       {partition.total > 0 && (
@@ -70,12 +74,17 @@ export function EssExcelSheetTable({
           <span className="font-medium">顯示全月</span>
         </label>
       )}
+      {editable && partition.total > 0 && (
+        <p className="no-print text-xs text-gray-500">
+          點日期（虛線底線）可填寫當天的內容、外出地點、專案、備註；標 <span className="text-amber-600">●</span> 的日子要先填「待確認說明」才能送出。
+        </p>
+      )}
       <StickyTableScroll className="rounded-lg border border-gray-200 bg-white">
-        <table className="w-full min-w-[640px] text-left text-[13px] leading-[1.4] text-gray-900" aria-label="出勤統計表">
+        <table className="w-full text-left text-xs leading-[1.4] text-gray-900 sm:min-w-[640px] sm:text-[13px]" aria-label="出勤統計表">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 text-xs text-gray-600">
+            <tr className="border-b border-gray-200 bg-gray-50 text-[11px] text-gray-600 sm:text-xs">
               {headers.map((h, i) => (
-                <th key={i} className={`${th} ${i >= 4 && i <= 7 ? "text-right" : ""}`}>
+                <th key={i} className={`${th} ${i >= 4 && i <= 7 ? "text-right" : ""} ${i === 8 ? remarkCol : ""}`}>
                   {h}
                 </th>
               ))}
@@ -87,10 +96,13 @@ export function EssExcelSheetTable({
               .map(({ item: day }) => {
                 const r = essExcelRow(day, sheet.hourlyLayout ?? null, tz, sheet.money ?? null);
                 const open = editable && openDate === day.date;
+                const remarkText = [r.remark, ...sheetDayRuleNotes(day)].filter(Boolean).join("；");
+                // 待確認（error 級異常）還沒填說明的日子：送出鈕會被擋，在日期旁標出來，員工才知道要點哪一天。
+                const needsAck = editable && day.anomalies.some((a) => a.severity === "error") && !(day.anomalyAck ?? "").trim();
                 return (
                   <Fragment key={day.date}>
-                    <tr className="border-b border-gray-100 align-top">
-                      <td className="px-2 py-2 whitespace-nowrap">
+                    <tr className={`align-top ${remarkText ? "border-b border-transparent sm:border-gray-100" : "border-b border-gray-100"}`}>
+                      <td className={`${td} whitespace-nowrap`}>
                         {editable ? (
                           <button
                             type="button"
@@ -104,18 +116,31 @@ export function EssExcelSheetTable({
                         ) : (
                           r.dateLabel
                         )}
+                        {needsAck && (
+                          <span className="no-print ml-0.5 text-amber-600" title="這天有待確認項目，點日期填寫說明後才能送出" aria-label="待確認，請點日期填寫說明">
+                            ●
+                          </span>
+                        )}
                       </td>
-                      <td className="px-2 py-2 whitespace-nowrap">{r.weekday}</td>
-                      <td className="px-2 py-2 tabular-nums">{r.start}</td>
-                      <td className="px-2 py-2 tabular-nums">{r.end}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{r.regular}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{r.tier1}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{r.tier2}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{r.amount}</td>
-                      <td className="px-2 py-2">
-                        <span className="text-xs">{[r.remark, ...sheetDayRuleNotes(day)].filter(Boolean).join("；")}</span>
+                      <td className={`${td} whitespace-nowrap`}>{r.weekday}</td>
+                      <td className={`${td} tabular-nums`}>{r.start}</td>
+                      <td className={`${td} tabular-nums`}>{r.end}</td>
+                      <td className={`${td} text-right tabular-nums`}>{r.regular}</td>
+                      <td className={`${td} text-right tabular-nums`}>{r.tier1}</td>
+                      <td className={`${td} text-right tabular-nums`}>{r.tier2}</td>
+                      <td className={`${td} text-right tabular-nums`}>{r.amount}</td>
+                      <td className={`${td} ${remarkCol}`}>
+                        <span className="text-xs">{remarkText}</span>
                       </td>
                     </tr>
+                    {/* 手機：備註攤在那一天下面（不放第九欄、不用左右捲）；≥640px 與列印不出現這列。 */}
+                    {remarkText && (
+                      <tr className="border-b border-gray-100 sm:hidden print:hidden">
+                        <td colSpan={9} className="px-1 pb-2 text-[11px] leading-snug text-gray-600">
+                          備註：{remarkText}
+                        </td>
+                      </tr>
+                    )}
                     {open && (
                       <tr className="no-print border-b border-gray-100 bg-gray-50">
                         <td colSpan={9} className="px-3 py-3">

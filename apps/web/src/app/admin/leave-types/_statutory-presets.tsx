@@ -25,6 +25,13 @@ export function deductRateErrorText(err: unknown): string | null {
 
 const payText = (rate: number) => (rate <= 0 ? "全薪" : rate >= 1 ? "不給薪" : rate === 0.5 ? "半薪" : `扣 ${rate}`);
 
+/** 狀態欄的滑鼠提示：這個狀態代表什麼、要不要處理。 */
+function statusHint(i: StatutoryPresetItem): string {
+  if (!i.existing) return "公司還沒有這個假別；系統會自動建立，不用手動新增";
+  if (i.existing.disabled) return "已在下方假別列表停用，員工不能請；要恢復請到假別列表按「恢復」";
+  return i.existing.name === i.name ? "員工可以請，給薪與日數照法規" : "這個法定假別對應到公司自己命名的假別，給薪與日數照法規";
+}
+
 function statusText(i: StatutoryPresetItem): string {
   if (!i.existing) return "系統會自動新增";
   if (i.existing.disabled) return "已停用";
@@ -133,7 +140,9 @@ export function StatutoryPresetsCard({ onChanged }: { onChanged?: () => void }) 
                       <td className="py-1 pr-3">{i.requiresAttachment ? "是" : "否"}</td>
                       <td className="py-1 pr-3">{i.rule}</td>
                       <td className="py-1 pr-3">{i.law}</td>
-                      <td className="py-1">{statusText(i)}</td>
+                      <td className="py-1">
+                        <span title={statusHint(i)} className={`cursor-help ${i.existing?.disabled ? "text-gray-400" : ""}`}>{statusText(i)}</span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

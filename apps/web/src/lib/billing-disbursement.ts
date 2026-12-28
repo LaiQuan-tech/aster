@@ -63,6 +63,35 @@ export const VENDOR_ROW_STATE_LABELS: Record<VendorRowState, string> = {
   paid: "已放款",
 };
 
+/** 狀態說明（滑鼠移過去顯示；業主原則：狀態看不懂就把說明放在 hover）。 */
+export const VENDOR_ROW_STATE_HINTS: Record<VendorRowState, string> = {
+  ready_to_pay: "放款單已核准、期款都已驗收：勾選後按「標記已放款」",
+  approved_unaccepted: "放款單已核准，但有期款還沒驗收：先到專案頁按「驗收確認」才能放款",
+  pending_approval: "放款單送簽中，等簽核人核准後才能放款",
+  draft: "放款單還是草稿：到放款單明細或「放款紀錄」按「送簽」",
+  to_create: "期款已驗收、還沒建放款單：到「應付建單」勾選後建立放款單並送簽",
+  unaccepted: "期款還沒驗收：先在專案頁按「驗收確認」，再到「應付建單」建立放款單",
+  paid: "這筆已經放款",
+};
+
+/** 放款單狀態說明（清單、明細、簽核頁共用）。 */
+export const DISBURSEMENT_STATUS_HINTS: Record<DisbursementStatus, string> = {
+  draft: "草稿：還沒送簽，可以修改；按「送簽」進入簽核",
+  pending_approval: "待簽核：簽核人處理中，這段期間不能修改；被退回會變回草稿",
+  approved: "已核准：全部關卡都簽完，可以匯款後按「標記已匯款」",
+  paid: "已匯款：錢已付出，只能補收據編號、發票、用途與備註",
+  void: "作廢：這張單不算數，分攤的期款回到未付",
+};
+
+/** 客戶請款期別的狀態說明（未請款 → 已請款未開票 → 已開票未入帳 → 已入帳；逾期另外標）。 */
+export const RECEIVABLE_STATE_HINTS: Record<string, string> = {
+  unbilled: "還沒跟客戶請款：到專案頁的付款階段登記請款日",
+  billed: "已請款、還沒開發票：開票後到專案頁登記開票日與發票號碼",
+  invoiced: "發票已開、款項還沒入帳：收到款後到專案頁登記入帳日與金額",
+  overdue: "超過收款期限還沒收到款（逾期基準見「應收催收」篩選列），要催款",
+  received: "款項已入帳",
+};
+
 export const VENDOR_ROW_STATE_TONE: Record<VendorRowState, string> = {
   ready_to_pay: "bg-emerald-50 text-emerald-700",
   approved_unaccepted: "bg-red-50 text-red-700",

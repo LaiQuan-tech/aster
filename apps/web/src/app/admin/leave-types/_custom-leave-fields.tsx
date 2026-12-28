@@ -114,7 +114,7 @@ export function CustomLeaveFields({
       {!statutory && value.appliesTo === "employees" && (
         <fieldset>
           <legend className="mb-1 text-xs font-medium text-gray-500">適用員工（至少勾一位）</legend>
-          <div className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {pickableEmployees(employees, value.employeeIds).map((emp) => (
               <label key={emp.id} className="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" checked={value.employeeIds.includes(emp.id)} onChange={() => toggle("employeeIds", emp.id)} />

@@ -70,7 +70,7 @@ function employeeLines(items: BonusRunItem[]): Array<{ employeeId: string; name:
 }
 
 /** `hidden`：待簽清單還沒回來時先掛載、先抓資料但不畫，清單到了一起出現（不再等清單回來才開始抓）。 */
-export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean }) {
+export function BonusRunApprovalsSection({ hidden = false, onCount }: { hidden?: boolean; onCount?: (n: number) => void }) {
   const toast = useToast();
   const [runs, setRuns] = useState<BonusRunDetail[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +86,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
     const res = await getMyBonusApprovals();
     const list = res.canApprove ? res.runs : [];
     setRuns(list);
+    onCount?.(list.length);
     // 不等它：清單先出來，摘要到了再補上。
     for (const { run } of list) {
       if (run.kind === "reversal") continue;
@@ -94,7 +95,7 @@ export function BonusRunApprovalsSection({ hidden = false }: { hidden?: boolean 
         .catch(() => "待補清單讀取失敗，無法確認資料是否齊全。")
         .then((text) => setGapText((prev) => ({ ...prev, [run.id]: text })));
     }
-  }, []);
+  }, [onCount]);
 
   useEffect(() => {
     let active = true;

@@ -10,7 +10,7 @@ import {
 } from "@/lib/ess-api";
 import { invalidateEssState } from "@/lib/ess-state";
 import { relativeTime } from "@/lib/ess-format";
-import { isUnread, notificationLink, typeLabel } from "@/lib/ess-notifications";
+import { isUnread, notificationLink, typeHint, typeLabel } from "@/lib/ess-notifications";
 import { appendNotificationPage, nextOffsetOf } from "@/lib/notification-paging";
 import {
   Button,
@@ -248,7 +248,7 @@ export default function NotificationsPage() {
                     <span className="min-w-0 flex-1">
                       {unread && <span className="sr-only">未讀：</span>}
                       <span className="flex items-center gap-2">
-                        <Pill tone="gray">{typeLabel(item.type)}</Pill>
+                        <Pill tone="gray" title={typeHint(item.type)}>{typeLabel(item.type)}</Pill>
                         <time dateTime={item.created_at} className="ml-auto shrink-0 text-xs text-gray-400">
                           {relativeTime(item.created_at)}
                         </time>

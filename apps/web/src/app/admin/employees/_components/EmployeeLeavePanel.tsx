@@ -258,7 +258,8 @@ export function EmployeeLeavePanel({
         </div>
       ) : (
         <StickyTableScroll className="mt-4 -mx-4 px-4 md:mx-0 md:px-0">
-          <table className="w-full min-w-[860px] text-sm">
+          {/* 不設表格最小寬（原本 min-w-[860px]，平板／窄筆電要往右捲才看得到「剩餘」）：欄位照內容攤開。 */}
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
                 <th className="py-2 pr-3 font-medium">假別</th>
@@ -283,9 +284,16 @@ export function EmployeeLeavePanel({
                       <div className="font-medium text-gray-900">{row.leaveType.name}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         {row.hasQuota ? (
-                          row.bucket?.source ? <Pill tone={row.bucket.source === "auto" ? "green" : "gray"}>{row.bucket.source === "auto" ? "系統自動給假" : balanceSourceLabel(row.bucket.source)}</Pill> : null
+                          row.bucket?.source ? (
+                            <Pill
+                              tone={row.bucket.source === "auto" ? "green" : "gray"}
+                              title={row.bucket.source === "auto" ? "這筆額度是系統依給假規則（例如特休依年資）自動產生的；仍可在右邊手動調整" : "這筆額度的來源（人工設定、匯入或調整）"}
+                            >
+                              {row.bucket.source === "auto" ? "系統自動給假" : balanceSourceLabel(row.bucket.source)}
+                            </Pill>
+                          ) : null
                         ) : (
-                          <Pill tone="blue">{unlimitedLabel(row.leaveType)}</Pill>
+                          <Pill tone="blue" title="這個假別目前沒有設定額度：請假不扣餘額。要限額就在右邊填天數／時數並寫調整原因">{unlimitedLabel(row.leaveType)}</Pill>
                         )}
                       </div>
                       {row.bucketOptions.length > 1 ? (

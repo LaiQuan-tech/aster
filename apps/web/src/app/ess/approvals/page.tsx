@@ -27,7 +27,7 @@ import {
   type BatchAction,
   type BatchSummary,
 } from "@/lib/ess-approval-batch";
-import { primeEssPendingApprovals } from "@/lib/ess-state";
+import { primeEssPendingApprovals, useEssState } from "@/lib/ess-state";
 import { prefetchLateReports } from "./_components/late-reports-loader";
 import {
   APPROVAL_HIGHLIGHT_MISSING,
@@ -117,6 +117,17 @@ const PAYOUT_LABEL: Record<"pay" | "comp_time", string> = {
   comp_time: "補休",
 };
 
+/** 頂部「各類待簽筆數」的顯示順序（業主原則：有多少件、哪幾種，一眼看到不用數卡片）。 */
+const KIND_ORDER: readonly RequestKind[] = ["leave", "ot", "fix_punch", "business_trip", "wfh", "petty_cash", "vehicle_booking"];
+
+/** 卡片上各個 Pill 的說明（滑鼠移過去／長按顯示）。 */
+const PAYOUT_HINT: Record<"pay" | "comp_time", string> = {
+  pay: "申請人選擇這次加班領加班費（隨薪資發放）。",
+  comp_time: "申請人選擇這次加班換補休（核准後記入補休時數）。",
+};
+const BEYOND_CAP_HINT = "這張加班單核准後，申請人本月加班時數會超過月上限；超過的部分不進出勤月表與薪資單，另行給付，請確認後再核准。";
+const STEP_HINT = "這張單要經過多關簽核，現在輪到你這一關；你核准後會送往下一關，全部核准才生效。";
+
 /**
  * 把 API 的錯誤碼翻成主管看得懂的話；其他照原文。
  * 這張單碰到已發薪鎖定的月份（409 period_closed，核准／駁回都不行）→「YYYY-MM 已結算，請洽管理者」。
@@ -166,6 +177,9 @@ export default function ApprovalsPage() {
       .catch(() => setCanReviewBank(false));
   }, []);
   const toast = useToast();
+  // 老闆待決定的遲到說明筆數（共用狀態，跟底列紅點同一個數）；獎金批次筆數由該段載入後回報。
+  const pendingLateReports = useEssState().pendingLateReports ?? 0;
+  const [bonusCount, setBonusCount] = useState(0);
   const [rows, setRows] = useState<PendingApproval[]>([]);
   const [disbursements, setDisbursements] = useState<PendingDisbursementApproval[]>([]);
   const [loading, setLoading] = useState(true);
@@ -216,6 +230,22 @@ export default function ApprovalsPage() {
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selecting = selectMode && rows.length > 0;
   const allSelected = isAllSelected(selected, rowIds);
+
+  // 頂部各類待簽筆數：申請單依種類分、放款單、遲到說明（老闆）、獎金批次；點一下跳到那一類的第一張。
+  const summaryChips = useMemo(() => {
+    const chips: { key: string; label: string; count: number; anchor: string }[] = [];
+    for (const kind of KIND_ORDER) {
+      const ofKind = rows.filter((row) => row.kind === kind);
+      if (ofKind.length > 0) chips.push({ key: kind, label: kindLabel(kind), count: ofKind.length, anchor: highlightDomId(ofKind[0].id) });
+    }
+    // 不在順序表內的新種類也要算進去，不能漏。
+    const others = rows.filter((row) => !KIND_ORDER.includes(row.kind));
+    if (others.length > 0) chips.push({ key: "other", label: "其他", count: others.length, anchor: highlightDomId(others[0].id) });
+    if (disbursements.length > 0) chips.push({ key: "disbursement", label: "放款單", count: disbursements.length, anchor: "approvals-disbursements" });
+    if (pendingLateReports > 0) chips.push({ key: "late", label: "遲到說明", count: pendingLateReports, anchor: "approvals-late" });
+    if (bonusCount > 0) chips.push({ key: "bonus", label: "獎金批次", count: bonusCount, anchor: "approvals-bonus" });
+    return chips;
+  }, [rows, disbursements, pendingLateReports, bonusCount]);
 
   const highlight = highlightState(highlightId, loading, [...rowIds, ...disbursements.map((d) => d.id)]);
   // 從通知連結進來、簽完（單從清單消失）後清掉醒目，不要跳出「此單已處理」。
@@ -535,6 +565,25 @@ export default function ApprovalsPage() {
         </div>
       </div>
 
+      {!loading && summaryChips.length > 0 && (
+        <ul aria-label="各類待簽筆數" className="flex flex-wrap gap-1.5 px-1">
+          {summaryChips.map((chip) => (
+            <li key={chip.key}>
+              <a
+                href={`#${chip.anchor}`}
+                title={`${chip.label}有 ${chip.count} 件等你處理，點一下跳到第一件`}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 text-sm text-gray-700 shadow-sm active:bg-gray-50"
+              >
+                {chip.label}
+                <span className="font-semibold tabular-nums" style={{ color: "var(--brand)" }}>
+                  {chip.count}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {highlight === "missing" && (
         <Card>
           <p role="status" className="text-sm text-gray-600">
@@ -607,7 +656,11 @@ export default function ApprovalsPage() {
       ) : rows.length === 0 && disbursements.length === 0 ? (
         !error && (
           <Card>
-            <EmptyState title="目前沒有待你簽核的單" hint="有同仁送單給你時會收到通知。" />
+            {pendingLateReports + bonusCount > 0 ? (
+              <EmptyState title="目前沒有待你簽核的申請單" hint="下方還有其他項目等你處理（見上方筆數）。" />
+            ) : (
+              <EmptyState title="目前沒有待你簽核的單" hint="有同仁送單給你時會收到通知。" />
+            )}
           </Card>
         )
       ) : rows.length === 0 ? null : (
@@ -648,7 +701,7 @@ export default function ApprovalsPage() {
                       onClick={selecting ? () => toggleRow(row.id) : undefined}
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-base font-semibold text-gray-900">
+                        <p className="break-words text-base font-semibold text-gray-900">
                           {applicantName(row)}
                           {row.department_name && (
                             <span className="font-normal text-gray-500"> · {row.department_name}</span>
@@ -657,9 +710,13 @@ export default function ApprovalsPage() {
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           <Pill tone="brand">{kindLabel(row.kind)}</Pill>
                           {row.leave_type_name && <Pill tone="blue">{row.leave_type_name}</Pill>}
-                          {row.kind === "ot" && row.payout && <Pill tone="gray">{PAYOUT_LABEL[row.payout]}</Pill>}
+                          {row.kind === "ot" && row.payout && (
+                            <Pill tone="gray" title={PAYOUT_HINT[row.payout]}>
+                              {PAYOUT_LABEL[row.payout]}
+                            </Pill>
+                          )}
                           {row.beyond_cap && (
-                            <Pill tone="amber">
+                            <Pill tone="amber" title={BEYOND_CAP_HINT}>
                               待確認：超過月上限
                               {row.beyond_cap_detail?.capMinutes
                                 ? `（${Math.round((row.beyond_cap_detail.capMinutes / 60) * 10) / 10} 小時）`
@@ -667,7 +724,7 @@ export default function ApprovalsPage() {
                             </Pill>
                           )}
                           {row.total_steps > 1 && (
-                            <Pill tone="amber">
+                            <Pill tone="amber" title={STEP_HINT}>
                               第 {row.current_step}／{row.total_steps} 關
                             </Pill>
                           )}
@@ -678,6 +735,8 @@ export default function ApprovalsPage() {
                       </time>
                     </div>
                   </div>
+                  {/* 手機沒有滑鼠：超過月上限代表什麼，直接寫一行在卡片上 */}
+                  {row.beyond_cap && <p className="mt-1.5 text-xs text-amber-700">{BEYOND_CAP_HINT}</p>}
 
                   {/* 身：期間、事由、地點／預估花費／預支（有才顯示）、附件。標籤欄 4.5rem：放得下「預估花費」四個字 */}
                   <dl className="mt-3 grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1.5 text-sm text-gray-700">
@@ -876,7 +935,7 @@ export default function ApprovalsPage() {
 
       {!loading && disbursements.length > 0 && (
         <>
-          <div className="flex items-center justify-between gap-3 px-1 pt-2">
+          <div id="approvals-disbursements" className="flex scroll-mt-20 items-center justify-between gap-3 px-1 pt-2">
             <SectionTitle>放款單</SectionTitle>
             <span className="text-xs text-gray-400">{disbursements.length} 張</span>
           </div>
@@ -889,13 +948,17 @@ export default function ApprovalsPage() {
                   <Card className={isHighlighted(highlightId, d.id) ? "ring-2 ring-[var(--brand)]" : undefined}>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-base font-semibold text-gray-900">{d.payeeName}</p>
+                        <p className="break-words text-base font-semibold text-gray-900">{d.payeeName}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           <Pill tone="brand">放款</Pill>
-                          <Pill tone="gray">{d.disbursementNo}</Pill>
-                          {kindLabelText && <Pill tone="blue">{kindLabelText}關</Pill>}
+                          <Pill tone="gray" title="放款單號">{d.disbursementNo}</Pill>
+                          {kindLabelText && (
+                            <Pill tone="blue" title={`這一關由「${kindLabelText}」簽核，現在輪到你。`}>
+                              {kindLabelText}關
+                            </Pill>
+                          )}
                           {d.totalSteps > 1 && (
-                            <Pill tone="amber">
+                            <Pill tone="amber" title={STEP_HINT}>
                               第 {d.currentStepOrder}／{d.totalSteps} 關
                             </Pill>
                           )}
@@ -955,7 +1018,7 @@ export default function ApprovalsPage() {
 
       {/* 遲到說明（2026-10-11）：主管看部屬的（唯讀）、老闆直接按「影響／不影響全勤」；沒有就不顯示 */}
       {/* 兩段都在進頁時就掛載抓資料（hidden＝先不畫），跟待簽清單並行；按「重新整理」換 key 重掛重抓。 */}
-      <BonusRunApprovalsSection key={`bonus-${sectionsKey}`} hidden={loading} />
+      <BonusRunApprovalsSection key={`bonus-${sectionsKey}`} hidden={loading} onCount={setBonusCount} />
       {/* 2026-11-17 驗收 C／F5：廠商收款帳戶變更待覆核——只對能覆核的人（設定老闆／platform_admin，/me.canReviewVendorBankChanges）渲染 */}
       {canReviewBank && <VendorBankChangeReviews key={`bank-${sectionsKey}`} hidden={loading} />}
       {!loading && <LateReportsSection />}
@@ -1043,7 +1106,8 @@ export default function ApprovalsPage() {
             block
             size="lg"
             loading={batchBusy}
-            disabled={!batchReason.trim() || selected.length === 0}
+            // 沒填理由也能按：按了在欄位下顯示「駁回必須填寫理由」，不讓按鈕灰著卻不說原因。
+            disabled={selected.length === 0}
             onClick={() => void onConfirmBatchReject()}
           >
             確認{batchActionLabel("reject", selected.length)}
@@ -1084,7 +1148,6 @@ export default function ApprovalsPage() {
               block
               size="lg"
               loading={disbBusyId === rejectingDisb.id}
-              disabled={!disbReason.trim()}
               onClick={() => void onConfirmRejectDisbursement()}
             >
               確認駁回
@@ -1124,7 +1187,6 @@ export default function ApprovalsPage() {
               block
               size="lg"
               loading={busyId === rejecting.id}
-              disabled={!rejectReason.trim()}
               onClick={() => void onConfirmReject()}
             >
               確認駁回

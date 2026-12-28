@@ -137,11 +137,14 @@ function Badges({ row }: { row: PeriodEmployeeRow }) {
 
 export default function PayrollMonthPage({
   embeddedPeriod,
+  embeddedEmployeeId,
   externalRefreshKey,
   onData,
 }: {
   /** 嵌入「發薪水」頁時由上方帶月份。 */
   embeddedPeriod?: string;
+  /** 嵌入時：上方選的員工同步到這裡。 */
+  embeddedEmployeeId?: string | null;
   /** 嵌入時：上方（待確認批次、月表簽核）有變動就加一，這裡跟著重抓。 */
   externalRefreshKey?: number;
   /** 嵌入時：逐人列表載入後回報給上方（左側員工清單顯示每人薪資狀態用）；請傳穩定的函式。 */
@@ -182,6 +185,9 @@ export default function PayrollMonthPage({
   useEffect(() => {
     if (embeddedPeriod) { setPeriod(embeddedPeriod); setUrlReady(true); }
   }, [embeddedPeriod]);
+  useEffect(() => {
+    if (embeddedPeriod) setSelectedId(embeddedEmployeeId ?? null);
+  }, [embeddedPeriod, embeddedEmployeeId]);
   // 網址 → 初始月份與員工（舊網址 /admin/payslips?period= 轉過來也吃得到）。
   useEffect(() => {
     if (embeddedPeriod) return;

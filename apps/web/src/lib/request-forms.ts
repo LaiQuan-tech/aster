@@ -85,6 +85,14 @@ export const STATUS_TONE: Record<RequestStatus, "amber" | "green" | "red" | "gra
   cancelled: "gray",
 };
 
+/** 狀態說明（業主原則：狀態滑鼠移過去要看得懂）：「我的申請」的狀態 Pill 用作 title。 */
+export const STATUS_HELP: Record<RequestStatus, string> = {
+  pending: "已送出，等簽核者處理；還沒核准前可以自己撤回。",
+  approved: "已核准，會照這張單計入出勤。",
+  rejected: "被駁回，這張單不生效；看駁回理由，需要的話按「重新申請」再送一張。",
+  cancelled: "你已撤回，這張單不生效；需要的話可以重新申請。",
+};
+
 export const PAYOUT_LABEL: Record<"pay" | "comp_time", string> = {
   pay: "加班費",
   comp_time: "補休",

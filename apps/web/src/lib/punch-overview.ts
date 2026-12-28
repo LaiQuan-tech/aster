@@ -228,6 +228,30 @@ export const TONE_CLASS: Record<TagTone, string> = {
   muted: "bg-gray-100 text-gray-600 ring-gray-200",
 };
 
+/**
+ * 狀態／標籤的滑鼠提示（業主：狀態說明滑鼠移過去顯示）。key＝OverviewStatus 或標籤 code；
+ * 沒收錄的 code 回 undefined（呼叫端就不加 title）。
+ */
+const TAG_HINT: Record<string, string> = {
+  done: "上班卡、下班卡都有，當天出勤完成",
+  working: "已打上班卡，還沒打下班卡",
+  missing_out: "有上班卡、沒有下班卡，需要補卡（打卡紀錄分頁可補登）",
+  missing_in: "有下班卡、沒有上班卡，需要補卡（打卡紀錄分頁可補登）",
+  absent: "應出勤但整天沒有打卡，也沒有請假／出差紀錄",
+  not_yet: "還沒到上班時間，或今天尚未打卡",
+  leave: "當天有請假紀錄",
+  business_trip: "當天出差，不用進公司打卡",
+  outing: "當天公出，不用進公司打卡",
+  wfh: "在家上班",
+  off: "休假日或未排班，不用出勤",
+  late: "上班卡晚於應上班時間（有班別照班別，沒有照公司彈性上班規則）",
+  early_leave: "下班卡早於應下班時間",
+};
+
+export function overviewTagHint(code: string | null | undefined): string | undefined {
+  return code ? TAG_HINT[code] : undefined;
+}
+
 /** 週表格子底色：缺卡／未打卡＝淡紅、遲到早退＝淡黃、休假日＝淡灰。 */
 export function weekCellClass(day: OverviewDay): string {
   if (day.status === "absent" || day.status === "missing_out" || day.status === "missing_in") return "bg-red-50";

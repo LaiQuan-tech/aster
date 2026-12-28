@@ -248,13 +248,17 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
                             {show.dept && <td className="py-2 pr-3">{blankIfEmpty(r.dept_name)}</td>}
                             <td className="py-2 pr-3">
                               <div className="flex flex-wrap gap-1">
-                                {written ? <Pill tone="green">已寫</Pill> : <Pill tone="red">未寫</Pill>}
+                                {written ? (
+                                  <Pill tone="green" title="這一天的工作日誌已經送出，按右邊「查看內容」看全文">已寫</Pill>
+                                ) : (
+                                  <Pill tone="red" title="這一天應該寫工作日誌，但還沒送出（計入上方缺寫天數）">未寫</Pill>
+                                )}
                                 {logFlags(r.log).map((f) => (
-                                  <Pill key={f} tone="amber">{f}</Pill>
+                                  <Pill key={f} tone="amber" title={`系統標記：${f}`}>{f}</Pill>
                                 ))}
                               </div>
                             </td>
-                            {show.summary && <td className="max-w-xs truncate py-2 pr-3 text-gray-700">{logSummary(r.log)}</td>}
+                            {show.summary && <td className="max-w-md whitespace-pre-wrap break-words py-2 pr-3 text-gray-700">{logSummary(r.log)}</td>}
                             <td className="whitespace-nowrap py-2 text-right">
                               {written && (
                                 <button type="button" className="text-sm font-medium text-[var(--brand)]" onClick={() => setOpen(isOpen ? null : key)}>
@@ -393,9 +397,13 @@ function PlansPanel({ staff, departments }: { staff: Staff; departments: Departm
                         {show.dept && <td className="py-2 pr-3">{blankIfEmpty(r.dept_name)}</td>}
                         <td className="py-2 pr-3">
                           <div className="flex flex-wrap gap-1">
-                            {done ? <Pill tone="green">已交</Pill> : <Pill tone="red">未交</Pill>}
+                            {done ? (
+                              <Pill tone="green" title="這一週的計畫已經送出，按右邊「展開」看專案與待辦">已交</Pill>
+                            ) : (
+                              <Pill tone="red" title={r.plan ? "有填內容但還沒送出" : "這一週應該交計畫，但還沒填"}>未交</Pill>
+                            )}
                             {logFlags(r.plan).map((f) => (
-                              <Pill key={f} tone="amber">{f}</Pill>
+                              <Pill key={f} tone="amber" title={`系統標記：${f}`}>{f}</Pill>
                             ))}
                           </div>
                         </td>
@@ -493,6 +501,14 @@ const STATUS_TONE: Record<WorklogInterview["status"], PillTone> = {
   cancelled: "gray",
 };
 
+/** 狀態的滑鼠提示。 */
+const STATUS_HINT: Record<WorklogInterview["status"], string> = {
+  pending: "需要面談、還沒約時間；按「處理」設定預約時間",
+  scheduled: "已約好面談時間，面談後按「處理」→「標記完成」",
+  done: "面談已完成",
+  cancelled: "這次面談已取消（可在「處理」重新開啟）",
+};
+
 function refDatesText(iv: WorklogInterview): string {
   if (iv.kind === "weekly") return iv.ref_dates[0] ? `${fmtDateWithWeekday(iv.ref_dates[0])} 當週` : "";
   return [...iv.ref_dates].sort().map(fmtDateWithWeekday).join("、");
@@ -501,7 +517,10 @@ function refDatesText(iv: WorklogInterview): string {
 function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employee[] }) {
   const [status, setStatus] = useState<"" | WorklogInterview["status"]>("pending");
   const [allItems, setItems] = useState<WorklogInterview[]>([]);
-  const items = useMemo(() => (staff ? allItems.filter((i) => staff.has(i.employee_id)) : allItems), [allItems, staff]);
+  // 一次抓全部狀態、前端再篩：每個狀態各有幾筆直接攤開在下方按鈕上（業主：待處理一目瞭然）。
+  const scoped = useMemo(() => (staff ? allItems.filter((i) => staff.has(i.employee_id)) : allItems), [allItems, staff]);
+  const items = useMemo(() => (status ? scoped.filter((i) => i.status === status) : scoped), [scoped, status]);
+  const countOf = (value: "" | WorklogInterview["status"]) => (value ? scoped.filter((i) => i.status === value).length : scoped.length);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [editing, setEditing] = useState<WorklogInterview | null>(null);
@@ -509,7 +528,7 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getWorklogInterviews(status || undefined);
+      const res = await getWorklogInterviews(undefined);
       setItems(Array.isArray(res.interviews) ? res.interviews : []);
       setError(null);
     } catch (err) {
@@ -518,7 +537,7 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -534,13 +553,22 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
   return (
     <>
       <Card>
-        <div className="w-40">
-          <label className={labelCls}>狀態</label>
-          <select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
-            {STATUS_FILTERS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+        <p className={labelCls}>狀態</p>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="面談狀態">
+          {STATUS_FILTERS.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              aria-pressed={status === o.value}
+              title={o.value ? STATUS_HINT[o.value] : "所有狀態的面談紀錄"}
+              onClick={() => setStatus(o.value)}
+              className={`rounded-full px-3 py-1.5 text-sm font-medium ${status === o.value ? "text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+              style={status === o.value ? { backgroundColor: "var(--brand)" } : undefined}
+            >
+              {o.label}
+              {!loading && !error ? `（${countOf(o.value)}）` : ""}
+            </button>
+          ))}
         </div>
       </Card>
       <Card>
@@ -576,7 +604,7 @@ function InterviewsPanel({ staff, employees }: { staff: Staff; employees: Employ
                     <td className="py-2 pr-3 tabular-nums">{refDatesText(iv)}</td>
                     <td className="whitespace-nowrap py-2 pr-3">{INTERVIEW_TRIGGER_LABEL[iv.trigger] ?? iv.trigger}</td>
                     <td className="py-2 pr-3">
-                      <Pill tone={STATUS_TONE[iv.status] ?? "gray"}>{INTERVIEW_STATUS_LABEL[iv.status] ?? iv.status}</Pill>
+                      <Pill tone={STATUS_TONE[iv.status] ?? "gray"} title={STATUS_HINT[iv.status]}>{INTERVIEW_STATUS_LABEL[iv.status] ?? iv.status}</Pill>
                     </td>
                     {show.scheduled && <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{iv.scheduled_at ? fmtDateTime(iv.scheduled_at) : ""}</td>}
                     {show.note && <td className="max-w-xs whitespace-pre-wrap break-words py-2 pr-3 text-gray-700">{blankIfEmpty(iv.note)}</td>}

@@ -167,8 +167,9 @@ export function MyPayslipStatementCard() {
                 {data.expenses.map((e, i) => (
                   <li key={i} className="flex items-baseline justify-between gap-3 py-1">
                     <span className="text-gray-500 tabular-nums">{e.date.slice(5).replace("-", "/")}</span>
-                    <span className="min-w-0 flex-1 truncate text-gray-700">{e.description || "—"}</span>
-                    <span className="tabular-nums">{e.amount.toLocaleString("zh-TW")}</span>
+                    {/* 說明整段攤開（可換行），不截斷；金額固定靠右不被擠掉。 */}
+                    <span className="min-w-0 flex-1 break-words text-gray-700">{e.description || "—"}</span>
+                    <span className="shrink-0 tabular-nums">{e.amount.toLocaleString("zh-TW")}</span>
                   </li>
                 ))}
               </ul>

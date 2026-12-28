@@ -110,7 +110,7 @@ function PayslipDetail({ p }: { p: MyPayslipRow }) {
             <span className="text-gray-700">
               雇主勞退提撥（月提繳工資 {fmt(Number(b.pensionWage ?? 0))} × {pensionRatePct(b.employerPensionRate)}{pensionDaysNote(b.pensionDays)}）
             </span>
-            <span className="tabular-nums">{fmt(b.employerPension)}</span>
+            <span className="shrink-0 tabular-nums">{fmt(b.employerPension)}</span>
           </div>
         </div>
       )}
@@ -120,8 +120,8 @@ function PayslipDetail({ p }: { p: MyPayslipRow }) {
           <ul className="divide-y divide-gray-100">
             {lines.map((l, i) => (
               <li key={i} className="flex items-baseline justify-between gap-3 py-1">
-                <span className="text-gray-700">{l.label}</span>
-                <span className={`tabular-nums ${l.amount < 0 ? "text-rose-700" : ""}`}>{fmt(l.amount)}</span>
+                <span className="min-w-0 break-words text-gray-700">{l.label}</span>
+                <span className={`shrink-0 tabular-nums ${l.amount < 0 ? "text-rose-700" : ""}`}>{fmt(l.amount)}</span>
               </li>
             ))}
           </ul>
@@ -129,6 +129,13 @@ function PayslipDetail({ p }: { p: MyPayslipRow }) {
       )}
     </div>
   );
+}
+
+/** 狀態膠囊的說明（滑鼠移過去／長按顯示）。 */
+function statusHint(status: string): string {
+  return status === "finalized"
+    ? "已定案：公司已確認這個月的薪資，金額不會再變；之後若有更正，會列在下個月的「加減項（前期更正）」"
+    : "草稿：公司還在確認，金額可能再調整";
 }
 
 function money(value: string): string {
@@ -189,11 +196,21 @@ export default function PayslipsPage() {
                   <h3 className="font-semibold text-gray-900">{p.period}</h3>
                   <p className="text-xs text-gray-400">我的薪資單</p>
                 </div>
-                <Pill tone={p.status === "finalized" ? "green" : "amber"}>
+                <Pill tone={p.status === "finalized" ? "green" : "amber"} title={statusHint(p.status)}>
                   {p.status === "finalized" ? "已定案" : "草稿"}
                 </Pill>
               </div>
-              <p className="text-2xl font-bold text-gray-900">{money(p.gross)} 元</p>
+              {/* 大字是應發合計（未扣勞健保等）；有明細的薪資單同時把實發攤開，不用點進明細才看得到。 */}
+              <p className="text-xs text-gray-400">應發合計</p>
+              <p className="text-2xl font-bold tabular-nums text-gray-900">{money(p.gross)} 元</p>
+              {typeof p.breakdown?.net === "number" && (
+                <p className="mt-1 text-sm text-gray-700">
+                  實發金額 <span className="font-semibold tabular-nums">{fmt(p.breakdown.net)}</span> 元
+                  {typeof p.breakdown.totalDeductions === "number" && (
+                    <span className="text-xs text-gray-400">（應扣 {fmt(p.breakdown.totalDeductions)}）</span>
+                  )}
+                </p>
+              )}
               <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
                 <div><dt className="text-xs text-gray-400">本薪</dt><dd className="font-medium text-gray-800">{money(p.base)}</dd></div>
                 <div><dt className="text-xs text-gray-400">加班</dt><dd className="font-medium text-gray-800">{money(p.overtime_pay)}</dd></div>
@@ -243,7 +260,7 @@ export default function PayslipsPage() {
                 <td className="py-2 pr-4">{formatMoney(p.attendance_bonus)}</td>
                 <td className="py-2 pr-4 font-medium">{formatMoney(p.gross)}</td>
                 <td className="py-2 pr-4">
-                  <Pill tone={p.status === "finalized" ? "green" : "amber"}>
+                  <Pill tone={p.status === "finalized" ? "green" : "amber"} title={statusHint(p.status)}>
                     {p.status === "finalized" ? "已定案" : "草稿"}
                   </Pill>
                 </td>

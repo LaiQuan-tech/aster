@@ -4,7 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireCapability } from "../middleware/capability.js"
+import { callerCapability, requireCapability } from "../middleware/capability.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { enqueue } from "../services/notify.js"
 import { writeAuditLog } from "../services/audit.js"
@@ -1068,7 +1068,12 @@ announcementsRouter.post(
           return
         }
         // 有效角色：非在職降成 employee（lib/actor-status.ts）。
-        if (!["hr_admin", "platform_admin"].includes(actorRoleOf(selfEmpId, (me?.role as string) ?? "", (me as { status?: string | null } | null)?.status))) {
+        // 權限矩陣 general.announcements 達「可編輯」者（預設＝總務行政）同樣可登錄紙本簽署——
+        // 其餘公告管理端點都看矩陣，只有這支寫死 HR 角色，總務按「登錄簽署」會 403。
+        if (
+          !["hr_admin", "platform_admin"].includes(actorRoleOf(selfEmpId, (me?.role as string) ?? "", (me as { status?: string | null } | null)?.status)) &&
+          !(await callerCapability(tenantId, req.auth?.userId, "general.announcements", "edit"))
+        ) {
           res.status(403).json({ error: "hr_admin_required" })
           return
         }

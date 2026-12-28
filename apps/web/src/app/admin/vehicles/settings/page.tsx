@@ -27,13 +27,22 @@ export default function AdminVehicleSettingsPage() {
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [nums, setNums] = useState({ reminderLeadDays: "", maintenanceLeadKm: "", maxBookingHours: "", checkoutEarlyMinutes: "", maxDaysAhead: "" });
+  const [categoriesFailed, setCategoriesFailed] = useState(false);
   const [empQuery, setEmpQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
-    Promise.all([getVehicleSettings(), getExpenseCategories().catch(() => ({ categories: [] })), getEmployees().catch(() => ({ employees: [] }))])
+    Promise.all([
+      getVehicleSettings(),
+      getExpenseCategories().catch(() => {
+        // 讀不到報銷類別（例如這個角色沒有報銷權限）：下方明講，不要只留一排空的下拉。
+        if (active) setCategoriesFailed(true);
+        return { categories: [] as ExpenseCategory[] };
+      }),
+      getEmployees().catch(() => ({ employees: [] })),
+    ])
       .then(([s, c, e]) => {
         if (!active) return;
         setSettings(s.settings);
@@ -131,6 +140,15 @@ export default function AdminVehicleSettingsPage() {
             注意：選了「定額補貼」性質的類別，該費用會算進員工薪資所得。油資、過路費、停車費一般應選「實報實銷」類別。
           </p>
         )}
+        {categoriesFailed ? (
+          <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-sm text-amber-900">
+            讀不到報銷類別清單（你的帳號可能沒有報銷類別的權限），這一區暫時無法改選；原本的設定不會被清掉，其餘設定仍可儲存。需要調整請洽人資或管理員。
+          </p>
+        ) : usable.length === 0 ? (
+          <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-sm text-amber-900">
+            還沒有可用的報銷類別，請先到報銷類別設定新增（例如油資、過路費），回來才選得到。
+          </p>
+        ) : null}
         <p className="mt-2 text-xs text-gray-400">需綁出差單的類別與停用的類別不會列出。</p>
       </Card>
 

@@ -12,7 +12,7 @@ import { useSearchParams } from "next/navigation";
 import { BottomSheet, Button, Card, EmptyState, Field, InlineError, Input, Pill, Select, Skeleton, useToast } from "@/components/admin-ui";
 import { addDays, fmtDateTime, todayKey } from "@/lib/ess-format";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
-import { BOOKING_STATUS_LABEL, BOOKING_STATUS_TONE, localInputToIso, vehicleErrorMessage } from "@/lib/vehicle-view";
+import { BOOKING_STATUS_HINT, BOOKING_STATUS_LABEL, BOOKING_STATUS_TONE, localInputToIso, vehicleErrorMessage } from "@/lib/vehicle-view";
 import {
   cancelVehicleBooking,
   listVehicleBookings,
@@ -126,7 +126,12 @@ function BookingsInner() {
             <strong className={sorted.some((b) => b.status === "pending") ? "text-red-600" : "text-gray-900"}>
               {sorted.filter((b) => b.status === "pending").length}
             </strong>{" "}
-            筆<span className="ml-2 text-gray-400">往下捲可看全部</span>
+            筆
+            {STATUSES.filter((s) => s !== "pending").map((s) => (
+              <span key={s} className="ml-2 text-gray-500" title={BOOKING_STATUS_HINT[s]}>
+                {BOOKING_STATUS_LABEL[s]} {sorted.filter((b) => b.status === s).length}
+              </span>
+            ))}
           </p>
         )}
         {error && <InlineError>{error}</InlineError>}
@@ -136,7 +141,7 @@ function BookingsInner() {
           <EmptyState title="這段期間沒有預約" />
         ) : (
           <StickyTableScroll label="預約清單">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
                   <th className="py-2 pr-2">時段</th>
@@ -169,7 +174,7 @@ function BookingsInner() {
                       {b.cancelReason && <div className="text-gray-400">取消：{b.cancelReason}</div>}
                     </td>
                     <td className="py-2 pr-2">
-                      <Pill tone={BOOKING_STATUS_TONE[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
+                      <Pill tone={BOOKING_STATUS_TONE[b.status]} title={BOOKING_STATUS_HINT[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
                     </td>
                     <td className="py-2 text-right">
                       <div className="flex justify-end gap-2">

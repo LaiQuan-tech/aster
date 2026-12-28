@@ -93,7 +93,11 @@ function TripsInner() {
             <strong className={rows.some((t) => !t.returnedAt) ? "text-red-600" : "text-gray-900"}>
               {rows.filter((t) => !t.returnedAt).length}
             </strong>{" "}
-            筆<span className="ml-2 text-gray-400">往下捲可看全部</span>
+            筆・車況有問題{" "}
+            <strong className={rows.some((t) => t.conditionStatus === "issue") ? "text-red-600" : "text-gray-900"}>
+              {rows.filter((t) => t.conditionStatus === "issue").length}
+            </strong>{" "}
+            筆<span className="ml-2 text-xs text-gray-400">點取車時間看明細、更正里程</span>
           </p>
         )}
         {error && <InlineError>{error}</InlineError>}
@@ -103,7 +107,7 @@ function TripsInner() {
           <EmptyState title="沒有符合的用車紀錄" />
         ) : (
           <StickyTableScroll label="用車紀錄">
-            <table className="w-full min-w-[820px] text-sm">
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-xs text-gray-500">
                   <th className="py-2 pr-2">取車</th>
@@ -125,7 +129,7 @@ function TripsInner() {
                           {fmtDateTime(t.checkedOutAt)}
                         </Link>
                       </td>
-                      <td className="py-2 pr-2 tabular-nums">{t.returnedAt ? fmtDateTime(t.returnedAt) : <Pill tone="amber">未還車</Pill>}</td>
+                      <td className="py-2 pr-2 tabular-nums">{t.returnedAt ? fmtDateTime(t.returnedAt) : <Pill tone="amber" title="已取車、還沒在手機端按還車；里程與費用要還車後才會有">未還車</Pill>}</td>
                       <td className="py-2 pr-2">{t.plateNo}</td>
                       <td className="py-2 pr-2">{t.employeeName}</td>
                       <td className="py-2 pr-2 text-right tabular-nums">
@@ -136,7 +140,13 @@ function TripsInner() {
                       </td>
                       <td className="py-2 pr-2 text-right">{t.costs.length ? fmtMoney(total) : "—"}</td>
                       <td className="py-2">
-                        {t.conditionStatus === "issue" ? <Pill tone="red">有問題</Pill> : t.conditionStatus === "ok" ? <Pill tone="green">正常</Pill> : "—"}
+                        {t.conditionStatus === "issue" ? (
+                          <Pill tone="red" title={t.conditionNote ? `還車時回報：${t.conditionNote}` : "還車時用車人回報車況有問題，點進明細看說明與照片"}>有問題</Pill>
+                        ) : t.conditionStatus === "ok" ? (
+                          <Pill tone="green" title="還車時用車人回報車況正常">正常</Pill>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                     </tr>
                   );

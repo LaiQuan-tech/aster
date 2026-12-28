@@ -44,6 +44,7 @@ import { getMeCached } from "@/lib/ess-state";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 import { payStatusCounts, payStatusOf, type PeriodEmployeesResponse } from "@/lib/payroll-month-api";
 import { PayStatusStats } from "../payroll/_components/PayStatusTag";
+import { SheetReviewBar } from "./_components/SheetReviewBar";
 
 /**
  * 後台「出勤統計表」（2026-11-09 業主：原「出勤月表與月結」/admin/attendance-sheets 併入，一頁完成「看＋簽核＋結算進度」）。
@@ -114,7 +115,14 @@ export default function AttendanceStatementsPage() {
   const [autoApprove, setAutoApprove] = useState(true);
   const [showMore, setShowMore] = useState(false);
   const [isHr, setIsHr] = useState(false);
-  useEffect(() => { getMeCached().then((me) => setIsHr(me.role === "hr_admin" || me.role === "platform_admin")).catch(() => setIsHr(false)); }, []);
+  // 角色讀到了沒：會計沒有下方的薪資結算區，「往下…」的連結與單張簽核要換成會計用得到的版本，讀到之前先不顯示。
+  const [roleKnown, setRoleKnown] = useState(false);
+  useEffect(() => {
+    getMeCached()
+      .then((me) => setIsHr(me.role === "hr_admin" || me.role === "platform_admin"))
+      .catch(() => setIsHr(false))
+      .finally(() => setRoleKnown(true));
+  }, []);
 
   const [payData, setPayData] = useState<PeriodEmployeesResponse | null>(null);
 
@@ -415,7 +423,12 @@ export default function AttendanceStatementsPage() {
             </button>
           )}
           {periodClose?.status === "closed" ? (
-            <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700">已月結鎖定</span>
+            <span
+              className="cursor-help rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700"
+              title={`${period} 已完成發薪並鎖定：出勤月表與薪資單都不能再改。\n要更正請用前期更正，或由老闆（或老闆指定的人）重新開放。`}
+            >
+              已月結鎖定
+            </span>
           ) : nextStep === "generate" ? (
             <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }}>產生月表</button>
           ) : nextStep === "batch" ? (
@@ -424,8 +437,16 @@ export default function AttendanceStatementsPage() {
             <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>只看待確認（{stats.anyAnomaly} 張）</button>
           ) : nextStep === "manager" ? (
             <Link href="/admin/review" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>到審核中心（等主管 {todo.waitingManager} 張）</Link>
-          ) : nextStep === "payroll" ? (
+          ) : nextStep === "chase" && todo.notSubmitted > 0 ? (
+            // 只剩員工還沒送出的：主按鈕直接給「批次代送」，不用到「更多」裡找。
+            <button type="button" onClick={() => void onBatchSubmit()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="員工還沒送出的月表由你一次代送；有主管的代送後等主管審。">批次代送未送出（{todo.notSubmitted} 張）</button>
+          ) : nextStep === "chase" ? (
+            <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="還有在職員工這個月沒有出勤月表，按這裡補產生。">產生月表（還缺 {todo.noSheet} 人）</button>
+          ) : nextStep === "payroll" && isHr ? (
             <a href="#payroll-section" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>往下結算發放鎖定</a>
+          ) : nextStep === "payroll" && roleKnown && todo.people > 0 ? (
+            // 會計沒有下方的薪資結算區：不給點了沒反應的「往下…」，改說明現在輪到誰。
+            <span className="cursor-help rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700" title="出勤月表都核准了。薪資結算、發放與鎖定由人資處理。">出勤已確認完成・等人資發薪</span>
           ) : null}
           <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="ml-auto rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
             更多 {showMore ? "▴" : "▾"}
@@ -466,16 +487,21 @@ export default function AttendanceStatementsPage() {
             <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="period-close-badge">
               {periodClose ? (
                 <>
-                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${periodClose.status === "closed" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>{periodStatusLabel(periodClose.status)}</span>
+                  <span
+                    className={`cursor-help rounded-full px-2.5 py-0.5 text-xs font-semibold ${periodClose.status === "closed" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}
+                    title={periodClose.status === "closed" ? "已完成發薪並鎖定：這個月的出勤月表與薪資單都不能再改。" : "這個月鎖定後又被重新開放：可以再修改，改完要重新完成發薪並鎖定。"}
+                  >
+                    {periodStatusLabel(periodClose.status)}
+                  </span>
                   <span className="text-gray-600">{periodStatusDetail(periodClose)}{periodClose.status === "closed" ? ` · ${periodClose.lockedCount}/${periodClose.sheetCount} 張已鎖定` : ""}{periodClose.note ? ` · ${periodClose.note}` : ""}</span>
                 </>
               ) : periodCloseState === "ready" ? (
                 <>
-                  <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">{periodStatusLabel("open")}</span>
+                  <span className="cursor-help rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600" title="這個月還沒完成發薪鎖定：出勤月表與薪資都還可以修改。">{periodStatusLabel("open")}</span>
                   <span className="text-gray-500">{period} 尚未月結 · {companyId ? "全集團 " : ""}{groupStats.byStatus.locked}/{groupStats.total} 張已鎖定</span>
                 </>
               ) : null}
-              <PayrollLink />
+              {isHr && <PayrollLink />}
             </div>
             <WholeGroupNote>「產生月表」會處理全集團所有人；匯出只有這家公司。</WholeGroupNote>
             <CompanyHiddenNote>{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
@@ -575,6 +601,31 @@ export default function AttendanceStatementsPage() {
               </button>
             </div>
           )}
+          {employeeId && isHr && (
+            // 人資：這位的月表簽核（核准／退回／重開／重算）、逐日明細與薪資單動作在下方同一頁（下方已帶好這位），點了直接到。
+            <p className="text-xs print:hidden">
+              <a href="#payroll-employee-panel" className="font-medium hover:underline" style={{ color: "var(--brand)" }}>
+                {selectedRow ? `${selectedRow.name}：` : ""}簽核月表・逐日明細・重算／定案薪資單 ↓
+              </a>
+            </p>
+          )}
+          {employeeId && roleKnown && !isHr && (
+            // 會計沒有下方的薪資結算區：單張月表的核准／退回／重開／重算與逐日明細放這裡，
+            // 否則有待確認項目的月表（不能一鍵核准）沒有地方核准。
+            <SheetReviewBar
+              key={`${employeeId}-${period}`}
+              sheetId={selectedRow?.sheet?.id ?? null}
+              listLoading={loading}
+              reloadKey={barReload}
+              onChanged={onSheetChanged}
+              onPrintSheet={() => {
+                const cleanup = () => { document.body.classList.remove("print-attendance-sheet"); window.removeEventListener("afterprint", cleanup); };
+                document.body.classList.add("print-attendance-sheet");
+                window.addEventListener("afterprint", cleanup);
+                window.print();
+              }}
+            />
+          )}
           {employeeId ? (
             <>
               {/* 主畫面：逐日出勤支出統計表在上、薪資明細表在下同頁（紙本同一張；發放／鎖定在月結發薪頁）。 */}
@@ -594,7 +645,7 @@ export default function AttendanceStatementsPage() {
           ) : (
             <Card className="print:hidden">
               <p className="py-8 text-center text-sm text-gray-500">
-                點左邊的人看表；待確認在上方批次處理。
+                點員工清單裡的人（手機在上方）看出勤支出統計表與薪資明細；待確認在上方批次處理。
               </p>
             </Card>
           )}
@@ -603,7 +654,7 @@ export default function AttendanceStatementsPage() {
       {isHr && (
         <section id="payroll-section" className="space-y-3 print:hidden">
           <h2 className="text-base font-semibold text-gray-900">薪資結算・發放鎖定</h2>
-          <PayrollMonthPage embeddedPeriod={period} externalRefreshKey={barReload + statementReload} onData={setPayData} />
+          <PayrollMonthPage embeddedPeriod={period} embeddedEmployeeId={employeeId} externalRefreshKey={barReload + statementReload} onData={setPayData} />
         </section>
       )}
     </div>

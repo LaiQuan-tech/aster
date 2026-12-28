@@ -153,12 +153,25 @@ const BRAND_PILL_STYLE: CSSProperties = {
   backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
 };
 
-export function Pill({ tone, children, className }: { tone: PillTone; children: ReactNode; className?: string }) {
+/** `title`：狀態說明，滑鼠移過去顯示（業主原則：狀態看不懂就把說明放在 hover）。有 title 時游標改成問號。 */
+export function Pill({
+  tone,
+  children,
+  className,
+  title,
+}: {
+  tone: PillTone;
+  children: ReactNode;
+  className?: string;
+  title?: string;
+}) {
   return (
     <span
+      title={title}
       className={cx(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium leading-5 ring-1 ring-inset ring-black/[0.04]",
         PILL_TONE[tone],
+        title ? "cursor-help" : undefined,
         className,
       )}
       style={tone === "brand" ? BRAND_PILL_STYLE : undefined}

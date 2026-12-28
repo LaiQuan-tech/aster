@@ -3,7 +3,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireCapability } from "../middleware/capability.js"
+import { callerCapability, requireCapability } from "../middleware/capability.js"
 import { requireVehiclesModule } from "../middleware/module.js"
 import { managerChainOfEmployee, resolveSelf as resolveScopeSelf } from "../middleware/scope.js"
 import { supabaseAdmin } from "../lib/supabase.js"
@@ -91,7 +91,12 @@ interface Self {
 async function resolveSelf(tenantId: string, userId?: string): Promise<Self | null> {
   // 共用 middleware/scope.ts 的 resolveSelf（同一請求只查一次、setActor／非在職標記都在那裡）。
   const self = await resolveScopeSelf(tenantId, userId)
-  return self ? { id: self.id, role: self.role, isHr: HR_ROLES.includes(self.role) } : null
+  if (!self) return null
+  // 車輛管理者視角（全公司預約／用車紀錄、到期提醒、代為取消、看已停用車）：HR 角色，或權限矩陣
+  // general.vehicles 達「可編輯」者（預設＝總務行政）。原本只認 HR 角色，總務進後台只看得到自己的預約、
+  // 點別人的用車紀錄 404，但寫入端點（requireCapability）卻放行——讀寫對不上。
+  const isHr = HR_ROLES.includes(self.role) || (await callerCapability(tenantId, userId, "general.vehicles", "edit"))
+  return { id: self.id, role: self.role, isHr }
 }
 
 type Handler = (req: Request, res: Response, ctx: { tenantId: string; self: Self }) => Promise<void>

@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { BottomSheet, Button, Field, InlineError, Input, Pill, Select, Textarea, useToast } from "@/components/admin-ui";
 import { fmtDateTime } from "@/lib/ess-format";
-import { BOOKING_STATUS_LABEL, BOOKING_STATUS_TONE, VEHICLE_STATUS_LABEL, vehicleErrorMessage } from "@/lib/vehicle-view";
+import { BOOKING_STATUS_HINT, BOOKING_STATUS_LABEL, BOOKING_STATUS_TONE, VEHICLE_STATUS_LABEL, vehicleErrorMessage } from "@/lib/vehicle-view";
 import {
   cancelVehicleBooking,
   createVehicle,
@@ -303,7 +303,7 @@ export function AffectedBookingsSheet({
               <Pill tone="gray">已取消</Pill>
             ) : (
               <div className="flex items-center gap-2">
-                <Pill tone={BOOKING_STATUS_TONE[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
+                <Pill tone={BOOKING_STATUS_TONE[b.status]} title={BOOKING_STATUS_HINT[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
                 <Button size="sm" variant="danger" loading={busyId === b.id} disabled={busyId !== null} onClick={() => void cancel(b)}>
                   取消並通知
                 </Button>

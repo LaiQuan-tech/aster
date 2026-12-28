@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { TONE_CLASS, locationIssue, punchDetail, punchTimeLabel, type OverviewTag, type PunchBrief } from "@/lib/punch-overview";
+import { TONE_CLASS, locationIssue, overviewTagHint, punchDetail, punchTimeLabel, type OverviewTag, type PunchBrief } from "@/lib/punch-overview";
 
-export function Tag({ tag, small = false }: { tag: Pick<OverviewTag, "label" | "tone">; small?: boolean }) {
+/** 狀態標籤；滑鼠移過去顯示說明（title 沒給就依 tag.code 查 overviewTagHint）。 */
+export function Tag({ tag, small = false, title }: { tag: Pick<OverviewTag, "label" | "tone"> & { code?: string }; small?: boolean; title?: string }) {
   return (
     <span
+      title={title ?? overviewTagHint(tag.code)}
       className={`inline-flex items-center whitespace-nowrap rounded-full ring-1 ring-inset ${TONE_CLASS[tag.tone]} ${
         small ? "px-1.5 py-0 text-[11px] leading-[18px]" : "px-2 py-0.5 text-xs font-medium"
       }`}

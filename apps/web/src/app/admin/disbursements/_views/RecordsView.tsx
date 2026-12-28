@@ -24,6 +24,7 @@ import {
   payeeSimilarWarningText,
 } from "@/lib/disbursements-api";
 import { buildRemittanceText, copyText } from "@/lib/remittance";
+import { DISBURSEMENT_STATUS_HINTS } from "@/lib/billing-disbursement";
 import { visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
@@ -271,15 +272,16 @@ export default function RecordsView({
             <Empty>沒有「已付但無匯款單」的期款</Empty>
           ) : (
             <StickyTableScroll label="已付但無匯款單">
-              <table className="w-full whitespace-nowrap text-sm">
+              {/* 業主 2026-12-28：資料攤開不要左右捲——名稱可換行，日期與金額不換行。 */}
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-gray-500">
                     <th className="py-2 pr-2">專案</th>
-                    <th className="py-2 pr-2">期別</th>
+                    <th className="whitespace-nowrap py-2 pr-2">期別</th>
                     <th className="py-2 pr-2">廠商</th>
-                    <th className="py-2 pr-2">放款日</th>
-                    <th className="py-2 pr-2 text-right">實付</th>
-                    <th className="py-2 pr-2 text-right">代扣</th>
+                    <th className="whitespace-nowrap py-2 pr-2">放款日</th>
+                    <th className="whitespace-nowrap py-2 pr-2 text-right">實付</th>
+                    <th className="whitespace-nowrap py-2 pr-2 text-right">代扣</th>
                     {showManual.company && <th className="py-2 pr-2">付款公司</th>}
                     {showManual.receipt && <th className="py-2 pr-2">收據編號</th>}
                   </tr>
@@ -292,11 +294,11 @@ export default function RecordsView({
                           {r.projectCode ? `${r.projectCode} ` : ""}{r.projectName}
                         </Link>
                       </td>
-                      <td className="py-1.5 pr-2 text-gray-600">第 {r.installmentNo} 期</td>
+                      <td className="whitespace-nowrap py-1.5 pr-2 text-gray-600">第 {r.installmentNo} 期</td>
                       <td className="py-1.5 pr-2 text-gray-600">{r.vendorName ?? "—"}</td>
-                      <td className="py-1.5 pr-2 text-gray-500">{r.paidOn ?? "—"}</td>
-                      <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(r.paidAmount)}</td>
-                      <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(r.withheldAmount)}</td>
+                      <td className="whitespace-nowrap py-1.5 pr-2 text-gray-500">{r.paidOn ?? "—"}</td>
+                      <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-700">{fmtMoney(r.paidAmount)}</td>
+                      <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-500">{fmtMoney(r.withheldAmount)}</td>
                       {showManual.company && <td className="py-1.5 pr-2 text-gray-500">{r.payingCompanyName ?? ""}</td>}
                       {showManual.receipt && <td className="py-1.5 pr-2 text-gray-500">{r.receiptRef ?? ""}</td>}
                     </tr>
@@ -309,17 +311,18 @@ export default function RecordsView({
           <Empty>沒有符合條件的匯款紀錄</Empty>
         ) : (
           <StickyTableScroll label="放款紀錄">
-            <table className="w-full whitespace-nowrap text-sm">
+            {/* 業主 2026-12-28：資料攤開不要左右捲——收款方、付款公司、分攤專案可換行，單號／日期／金額／狀態不換行。 */}
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-gray-500">
                   <th className="py-2 pr-2">單號</th>
-                  <th className="py-2 pr-2">日期</th>
+                  <th className="whitespace-nowrap py-2 pr-2" title="標記已匯款時填的放款日；還沒付的單是 —">放款日</th>
                   <th className="py-2 pr-2">收款方</th>
                   {showRecords.company && <th className="py-2 pr-2">付款公司</th>}
-                  <th className="py-2 pr-2 text-right">實付</th>
-                  <th className="py-2 pr-2 text-right">代扣</th>
+                  <th className="whitespace-nowrap py-2 pr-2 text-right">實付</th>
+                  <th className="whitespace-nowrap py-2 pr-2 text-right">代扣</th>
                   {showRecords.projects && <th className="py-2 pr-2">分攤專案</th>}
-                  <th className="py-2 pr-2 text-center">發票</th>
+                  <th className="whitespace-nowrap py-2 pr-2 text-center" title="✓＝已取得發票／收據">發票</th>
                   <th className="py-2 pr-2">狀態</th>
                   <th className="py-2 pr-2"></th>
                 </tr>
@@ -327,12 +330,12 @@ export default function RecordsView({
               <tbody>
                 {records.map((d) => (
                   <tr key={d.id} className="border-b last:border-0">
-                    <td className="py-1.5 pr-2 font-mono text-xs">
+                    <td className="whitespace-nowrap py-1.5 pr-2 font-mono text-xs">
                       <Link href={`/admin/disbursements/${d.id}`} className="hover:underline" style={{ color: "var(--brand)" }}>
                         {d.disbursementNo}
                       </Link>
                     </td>
-                    <td className="py-1.5 pr-2 text-gray-500">{d.paidOn ?? "—"}</td>
+                    <td className="whitespace-nowrap py-1.5 pr-2 text-gray-500">{d.paidOn ?? "—"}</td>
                     <td className="py-1.5 pr-2 text-gray-800">
                       {d.payeeName}
                       {/* 第十輪：收款名稱與名冊廠商相近（或無法確認比對）→ 放款紀錄頁也紅框，複製帳號前看得到。 */}
@@ -345,23 +348,23 @@ export default function RecordsView({
                       <PayeeAccountInfo d={d} className="mt-1 whitespace-normal" />
                     </td>
                     {showRecords.company && <td className="py-1.5 pr-2 text-gray-600">{d.payingCompanyName ?? ""}</td>}
-                    <td className="py-1.5 pr-2 text-right text-gray-700">{fmtMoney(d.amount)}</td>
-                    <td className="py-1.5 pr-2 text-right text-gray-500">{fmtMoney(d.withheldAmount)}</td>
+                    <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-700">{fmtMoney(d.amount)}</td>
+                    <td className="whitespace-nowrap py-1.5 pr-2 text-right text-gray-500">{fmtMoney(d.withheldAmount)}</td>
                     {showRecords.projects && (
                       <td className="py-1.5 pr-2 text-gray-500">{allocationProjectsText(d)}</td>
                     )}
                     <td className="py-1.5 pr-2 text-center">{d.hasInvoice ? "✓" : "—"}</td>
-                    <td className="py-1.5 pr-2">
-                      <span className={`rounded-full bg-gray-50 px-2 py-0.5 text-xs ${DISBURSEMENT_STATUS_TONE[d.status]}`}>
+                    <td className="whitespace-nowrap py-1.5 pr-2">
+                      <span className={`cursor-help rounded-full bg-gray-50 px-2 py-0.5 text-xs ${DISBURSEMENT_STATUS_TONE[d.status]}`} title={DISBURSEMENT_STATUS_HINTS[d.status]}>
                         {DISBURSEMENT_STATUS_LABELS[d.status]}
                         {d.status === "pending_approval" && d.currentStep ? ` · 第 ${d.currentStep} 關` : ""}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap py-1.5 pr-2">
+                    <td className="py-1.5 pr-2">
                       <button
                         type="button"
                         onClick={() => void handleCopyAccount(d)}
-                        className="text-xs text-gray-600 hover:underline"
+                        className="whitespace-nowrap text-xs text-gray-600 hover:underline"
                         title="複製戶名／銀行／帳號／金額，貼進網銀"
                       >
                         {copiedId === d.id ? "已複製" : "複製帳號"}
@@ -379,7 +382,7 @@ export default function RecordsView({
                           type="button"
                           onClick={() => void handleSubmit(d)}
                           disabled={submittingId === d.id}
-                          className="ml-2 text-xs font-medium disabled:opacity-50"
+                          className="ml-2 whitespace-nowrap text-xs font-medium disabled:opacity-50"
                           style={{ color: "var(--brand)" }}
                         >
                           {submittingId === d.id ? "送簽中…" : "送簽"}

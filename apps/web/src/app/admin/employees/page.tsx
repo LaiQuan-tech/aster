@@ -45,7 +45,7 @@ import {
   type BulkInviteResult,
 } from "@/lib/auth-api";
 import { employeeActionsFor } from "@/lib/employee-actions";
-import { employeeDetailHref } from "@/lib/employee-edit";
+import { employeeDetailHref, employeeStatusLabel } from "@/lib/employee-edit";
 import { describeEmployeeError, describeInviteRowError } from "@/lib/employee-errors";
 import {
   approveProfileChange,
@@ -213,6 +213,16 @@ function roleLabel(role: string): string {
   if (role === "platform_admin") return "平台管理員（老闆）";
   return ROLES.find((item) => item.value === role)?.label ?? role;
 }
+
+/** 角色徽章的滑鼠提示：這個角色能做什麼。 */
+const ROLE_HINT: Record<string, string> = {
+  employee: "一般員工：只用員工端（打卡、請假、報銷），不能進後台",
+  manager: "主管：員工端＋簽核所轄部門的申請，不能進後台",
+  accountant: "會計：可進後台看專案與財務、報銷、預支、出勤月表、人員基本資料；看不到薪資",
+  general_affairs: "總務行政：只進後台總務區（公務車、值日／總機、公告與公司資訊）",
+  hr_admin: "HR：全後台（人事、薪資、設定）",
+  platform_admin: "平台管理員（老闆）：全後台＋指派管理員、重新開放鎖定月份等老闆權限",
+};
 
 function employmentTypeLabel(value: string | null) {
   return EMPLOYMENT_TYPES.find((item) => item.value === value)?.label ?? value ?? "—";
@@ -1077,9 +1087,10 @@ export default function EmployeesPage() {
                     </th>
                   )}
                   {/* 2026-10-27 業主「一目瞭然」：Email 併入員工欄、所屬公司併入單位欄、生日與身分證同欄，1280px 桌機不用左右捲動。 */}
-                  <th className={`${STICKY_TH} min-w-[11rem] py-2 pr-3`}>員工／Email</th>
-                  <th className={`${STICKY_TH} min-w-[7rem] py-2 pr-3`}>單位/身分・所屬公司</th>
-                  <th className={`${STICKY_TH} min-w-[6rem] py-2 pr-3`}>角色/狀態</th>
+                  {/* 最小寬只在 sm 以上套用：手機上三欄合計 24rem 會超出螢幕，「角色/狀態」與「⋯」要往右捲才看得到。 */}
+                  <th className={`${STICKY_TH} py-2 pr-3 sm:min-w-[11rem]`}>員工／Email</th>
+                  <th className={`${STICKY_TH} py-2 pr-3 sm:min-w-[7rem]`}>單位/身分・所屬公司</th>
+                  <th className={`${STICKY_TH} py-2 pr-3 sm:min-w-[6rem]`}>角色/狀態</th>
                   {canManage && <th className={`${STICKY_TH} py-2 pl-3 text-right`}>操作</th>}
                 </tr>
               </thead>
@@ -1158,13 +1169,18 @@ export default function EmployeesPage() {
                         </td>
                         <td className="py-3 pr-3">
                           <div className="flex flex-wrap gap-1">
-                            <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600">{roleLabel(employee.role)}</span>
+                            {/* 狀態說明滑鼠移過去顯示（業主）：角色＝能進哪些後台、離職／停用、未開通帳號各自說明。 */}
+                            <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600" title={ROLE_HINT[employee.role]}>{roleLabel(employee.role)}</span>
                             {leftLabel ? (
-                              <span className="whitespace-nowrap rounded-full bg-gray-200 px-2 py-1 text-xs text-gray-600">{leftLabel}</span>
+                              <span className="whitespace-nowrap rounded-full bg-gray-200 px-2 py-1 text-xs text-gray-600" title="已過離職日或帳號已停用：不能登入、不出現在選人下拉。再任請進內頁把狀態改回在職並更新到職日">{leftLabel}</span>
                             ) : (
-                              employee.status !== "active" && <span className="rounded-full bg-red-100 px-2 py-1 text-xs text-red-600">{employee.status}</span>
+                              employee.status !== "active" && <span className="rounded-full bg-red-100 px-2 py-1 text-xs text-red-600" title="帳號已停用：不能登入">{employeeStatusLabel(employee.status)}</span>
                             )}
-                            {!employee.user_id && <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-700">未開通帳號</span>}
+                            {!employee.user_id && (
+                              <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-700" title={canManage ? "還沒有登入帳號：按右邊「⋯」→「寄邀請信」，同仁收信後自設密碼" : "還沒有登入帳號，請 HR 寄邀請信"}>
+                                未開通帳號
+                              </span>
+                            )}
                           </div>
                         </td>
                         {canManage && (

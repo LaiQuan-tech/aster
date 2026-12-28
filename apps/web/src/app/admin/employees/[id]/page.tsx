@@ -47,7 +47,7 @@ import {
   type EmployeeForm,
 } from "@/lib/employee-edit";
 import { bankMismatchNote, BANKS, genderFromIdNumber, statusDateNote, withBankAutofill } from "@/lib/employee-autofill";
-import { todayTaipei } from "@/lib/employee-status";
+import { terminatedLabel, todayTaipei } from "@/lib/employee-status";
 import { describeEmployeeError } from "@/lib/employee-errors";
 import { personalChanges, personalFormFrom, type PersonalForm, type PersonalKey } from "@/lib/employee-personal";
 import { EMPLOYMENT_TYPES, EMPLOYMENT_TYPE_LABELS } from "@/lib/ess-tabs";
@@ -568,6 +568,7 @@ export default function EmployeeDetailPage() {
   const canAssignPlatform = canAssignPlatformAdmin(viewer);
   const canGrantFinancials = canGrantGroupFinancialsOf(meCanGrant, viewer, policy);
   const deptName = depts.find((dept) => dept.id === employee.dept_id)?.name ?? null;
+  const leftLabel = terminatedLabel(employee);
   const accountActions = employeeActionsFor(employee, {
     isSelf: selfUserId !== null && employee.user_id === selfUserId,
     busy: actions.busyId === employee.id,
@@ -588,10 +589,20 @@ export default function EmployeeDetailPage() {
               工號 {employee.emp_no || "—"}・{deptName ?? "未指定單位"}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <Pill tone="gray">{employeeRoleLabel(employee.role)}</Pill>
-              <Pill tone={employee.status === "active" ? "green" : "red"}>{employeeStatusLabel(employee.status)}</Pill>
-              {!employee.user_id && <Pill tone="amber">未開通帳號</Pill>}
-              {readOnly && <Pill tone="blue">唯讀</Pill>}
+              <Pill tone="gray" title="角色決定能進哪些後台功能；在下方「基本資料 → 角色」修改">{employeeRoleLabel(employee.role)}</Pill>
+              {/* 與列表同一個口徑：只填離職日（狀態仍是在職）而且已過離職日，也顯示「已離職（日期）」。 */}
+              {leftLabel ? (
+                <Pill tone="red" title="已過離職日或帳號已停用：不能登入、不出現在選人下拉。再任請把「狀態」改回在職並更新到職日">{leftLabel}</Pill>
+              ) : (
+                <Pill
+                  tone={employee.status === "active" ? "green" : "red"}
+                  title={employee.status === "active" ? "在職：可以登入、打卡、送單" : "帳號已停用：不能登入"}
+                >
+                  {employeeStatusLabel(employee.status)}
+                </Pill>
+              )}
+              {!employee.user_id && <Pill tone="amber" title="還沒有登入帳號：到下方「帳號」寄邀請信，同仁收信後自設密碼">未開通帳號</Pill>}
+              {readOnly && <Pill tone="blue" title="你的角色只能查看這位員工的基本資料；要修改請洽 HR 或平台管理員">唯讀</Pill>}
             </div>
           </div>
         </div>
@@ -759,7 +770,8 @@ export default function EmployeeDetailPage() {
               </Row>
             </Section>
 
-            <Section title="個人資料" disabled={locked}>
+            {/* 會計拿不到生日／身分證／戶籍地（API 只給匯款帳戶四欄）：講清楚，不然空白欄位會被當成沒填。 */}
+            <Section title="個人資料" disabled={locked} hint={readOnly ? "生日、身分證字號、戶籍地址只有 HR／平台管理員看得到；這裡空白不代表沒填。" : undefined}>
               <Row label="生日" htmlFor="emp-birthday">
                 <input
                   id="emp-birthday"

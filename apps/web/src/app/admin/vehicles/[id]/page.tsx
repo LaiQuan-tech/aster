@@ -24,10 +24,13 @@ import {
 } from "@/components/admin-ui";
 import { fmtDateTime, fmtMoney, todayKey } from "@/lib/ess-format";
 import {
+  BOOKING_STATUS_HINT,
   BOOKING_STATUS_LABEL,
   BOOKING_STATUS_TONE,
+  VEHICLE_STATUS_HINT,
   VEHICLE_STATUS_LABEL,
   VEHICLE_STATUS_TONE,
+  alertHint,
   alertText,
   alertTone,
   fmtKm,
@@ -129,7 +132,7 @@ export default function AdminVehicleDetailPage() {
   return (
     <div className="space-y-4">
       <DetailHeading title={`${vehicle.plateNo} · ${vehicle.model}`} desc={vehicle.note ?? undefined}>
-        <Pill tone={VEHICLE_STATUS_TONE[vehicle.status]}>{VEHICLE_STATUS_LABEL[vehicle.status]}</Pill>
+        <Pill tone={VEHICLE_STATUS_TONE[vehicle.status]} title={VEHICLE_STATUS_HINT[vehicle.status]}>{VEHICLE_STATUS_LABEL[vehicle.status]}</Pill>
         <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
           編輯
         </Button>
@@ -138,7 +141,7 @@ export default function AdminVehicleDetailPage() {
       {vehicle.alerts.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {vehicle.alerts.map((a, i) => (
-            <Pill key={`${a.kind}-${i}`} tone={alertTone(a)}>
+            <Pill key={`${a.kind}-${i}`} tone={alertTone(a)} title={alertHint(a)}>
               {alertText(a)}
             </Pill>
           ))}
@@ -193,7 +196,7 @@ export default function AdminVehicleDetailPage() {
         )}
       </Card>
 
-      <Card title="近 90 天預約" action={<Link href={`/admin/vehicles/bookings?vehicleId=${vehicle.id}`} className="underline">全部</Link>}>
+      <Card title={`近 90 天預約${bookings && bookings.length > 20 ? `（最近 20 筆／共 ${bookings.length} 筆）` : bookings ? `（${bookings.length}）` : ""}`} action={<Link href={`/admin/vehicles/bookings?vehicleId=${vehicle.id}`} className="underline">全部</Link>}>
         {bookings === null ? (
           <Skeleton lines={2} />
         ) : bookings.length === 0 ? (
@@ -206,14 +209,14 @@ export default function AdminVehicleDetailPage() {
                   <span className="tabular-nums">{fmtDateTime(b.startAt)} → {fmtDateTime(b.endAt)}</span>
                   <span className="text-gray-500"> · {b.employeeName} · {b.purpose}</span>
                 </span>
-                <Pill tone={BOOKING_STATUS_TONE[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
+                <Pill tone={BOOKING_STATUS_TONE[b.status]} title={BOOKING_STATUS_HINT[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
               </li>
             ))}
           </ul>
         )}
       </Card>
 
-      <Card title="近 90 天用車紀錄" action={<Link href={`/admin/vehicles/trips?vehicleId=${vehicle.id}`} className="underline">全部</Link>}>
+      <Card title={`近 90 天用車紀錄${trips && trips.length > 20 ? `（最近 20 筆／共 ${trips.length} 筆）` : trips ? `（${trips.length}）` : ""}`} action={<Link href={`/admin/vehicles/trips?vehicleId=${vehicle.id}`} className="underline">全部</Link>}>
         {trips === null ? (
           <Skeleton lines={2} />
         ) : trips.length === 0 ? (
@@ -226,7 +229,9 @@ export default function AdminVehicleDetailPage() {
                   <span className="tabular-nums">{fmtDateTime(t.checkedOutAt)}</span>
                   <span className="text-gray-500"> · {t.employeeName} · {t.returnedAt ? fmtKm(t.distanceKm) : "使用中"}</span>
                 </Link>
-                {t.conditionStatus === "issue" && <Pill tone="red">車況有問題</Pill>}
+                {t.conditionStatus === "issue" && (
+                  <Pill tone="red" title={t.conditionNote ? `還車時回報：${t.conditionNote}` : "還車時用車人回報車況有問題，點進去看說明與照片"}>車況有問題</Pill>
+                )}
               </li>
             ))}
           </ul>

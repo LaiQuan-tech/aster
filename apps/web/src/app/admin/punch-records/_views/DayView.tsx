@@ -33,7 +33,8 @@ function Stat({ label, value, tone, active, onClick }: { label: string; value: n
         active ? "bg-gray-900/5 ring-2 ring-gray-900" : "bg-gray-50 hover:bg-gray-100"
       }`}
     >
-      <p className="truncate text-xs text-gray-500">{label}</p>
+      {/* 不截斷：手機五格並排時「請假／出差」要整個看得到（折行）。 */}
+      <p className="break-words text-xs leading-tight text-gray-500">{label}</p>
       <p className={`mt-0.5 text-xl font-semibold tabular-nums ${tone ?? "text-gray-900"}`}>{value}</p>
     </button>
   );
@@ -199,14 +200,15 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
           <table className={sheet.table}>
             <thead className="sticky top-0 z-20">
               <tr>
-                <th className={`${sheet.th} w-[210px] text-left`}>員工</th>
-                <th className={`${sheet.th} w-[170px]`}>班別</th>
-                <th className={`${sheet.th} w-[110px]`}>上班時間</th>
-                <th className={`${sheet.th} w-[110px]`}>下班時間</th>
-                <th className={`${sheet.th} w-[70px]`}>工時</th>
-                <th className={`${sheet.th} min-w-[140px] text-left`}>狀態</th>
-                <th className={`${sheet.th} min-w-[160px] text-left`}>遲到原因</th>
-                <th className={`${sheet.th} ${canDecide ? "min-w-[240px]" : "min-w-[150px]"} text-left`}>全勤</th>
+                {/* 欄寬收窄（原本合計 1210px，一般筆電要往右捲才看得到「全勤」與決定按鈕）：現在約 960px 內攤開。 */}
+                <th className={`${sheet.th} w-[150px] text-left`}>員工</th>
+                <th className={`${sheet.th} w-[120px]`}>班別</th>
+                <th className={`${sheet.th} w-[84px]`}>上班時間</th>
+                <th className={`${sheet.th} w-[84px]`}>下班時間</th>
+                <th className={`${sheet.th} w-[60px]`}>工時</th>
+                <th className={`${sheet.th} min-w-[110px] text-left`}>狀態</th>
+                <th className={`${sheet.th} min-w-[130px] text-left`}>遲到原因</th>
+                <th className={`${sheet.th} ${canDecide ? "min-w-[200px]" : "min-w-[130px]"} text-left`}>全勤</th>
               </tr>
             </thead>
             <tbody>
@@ -241,7 +243,7 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
                     <td className={sheet.td}>
                       {d ? (
                         <div className="flex flex-wrap items-center gap-1">
-                          <Tag tag={{ label: d.statusLabel, tone: d.statusTone }} />
+                          <Tag tag={{ code: d.status, label: d.statusLabel, tone: d.statusTone }} />
                           {d.tags.map((t) => (
                             <Tag key={t.code + t.label} tag={t} />
                           ))}

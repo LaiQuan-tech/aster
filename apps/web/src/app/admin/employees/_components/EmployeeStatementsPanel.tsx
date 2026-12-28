@@ -160,9 +160,9 @@ export function EmployeeStatementsPanel({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold text-gray-900">{alsoAttendance ? "出勤支出統計表" : label}</h2>
-          {data && period && data.periods.includes(period) && <Pill tone="green">有資料</Pill>}
+          {data && period && data.periods.includes(period) && <Pill tone="green" title="這個月份有出勤月表或薪資單資料">有資料</Pill>}
           {live && att && (frozen ? (
-            <Pill tone="blue">已核准（凍結）</Pill>
+            <Pill tone="blue" title="這個月的出勤已核准：顯示核准當時的版本，之後的打卡／請假異動不會再重算">已核准（凍結）</Pill>
           ) : att.hasAttendance ? (
             // 2026-11-17：可點 → 捲到同頁「出勤月表」卡片的核准區（前置條件不足時那裡有說明可點到異常清單）。
             <button
@@ -172,7 +172,7 @@ export function EmployeeStatementsPanel({
               className="cursor-pointer rounded-full hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               data-testid="statement-unapproved-pill"
             >
-              <Pill tone="amber">未核准（即時） ›</Pill>
+              <Pill tone="amber" title="這個月的出勤還沒核准：數字會跟著最新打卡、請假、加班即時重算。點一下前往核准操作區">未核准（即時） ›</Pill>
             </button>
           ) : null)}
         </div>
@@ -189,10 +189,17 @@ export function EmployeeStatementsPanel({
               重新整理
             </Button>
           )}
-          <Button variant="secondary" size="sm" onClick={() => window.print()} disabled={!grid || loading}>
+          <Button variant="secondary" size="sm" onClick={() => window.print()} disabled={!grid || loading} title={!loading && !grid ? "這個月份沒有可列印的表" : undefined}>
             列印
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => void download()} loading={downloading} disabled={!summary || loading}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void download()}
+            loading={downloading}
+            disabled={!summary || loading}
+            title={!loading && data && !summary ? "這個月份沒有可下載的表（薪資明細表只有 HR 可下載）" : undefined}
+          >
             下載 Excel
           </Button>
         </div>

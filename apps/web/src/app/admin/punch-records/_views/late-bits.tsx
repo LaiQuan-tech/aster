@@ -17,7 +17,18 @@ import { LATE_REPORTS_CHANGED_EVENT, lateDecisionLabel, lateDecisionTone } from 
 export function LateDecisionStatus({ report }: { report: LateReport }) {
   return (
     <>
-      <Pill tone={lateDecisionTone(report.decision)}>{lateDecisionLabel(report.decision)}</Pill>
+      <Pill
+        tone={lateDecisionTone(report.decision)}
+        title={
+          report.decision === "exempt"
+            ? "老闆已決定：這次遲到不影響全勤獎金"
+            : report.decision === "affects"
+              ? "老闆已決定：這次遲到會影響全勤獎金"
+              : "老闆（平台管理員）還沒決定；在決定之前，這次遲到先當作影響全勤"
+        }
+      >
+        {lateDecisionLabel(report.decision)}
+      </Pill>
       {report.decidedAt && (
         <p className="mt-1 text-xs text-gray-400">
           {report.decidedByName ?? "老闆"} · {fmtDateTime(report.decidedAt)}
@@ -69,7 +80,7 @@ export function LateDecisionControls({ report, decider }: { report: LateReport; 
   if (report.lockedReason) return <p className="text-xs text-gray-500">{LATE_LOCKED_NOTE[report.lockedReason] ?? "不能再改"}</p>;
   const busy = decider.busyId === report.id;
   return (
-    <div className="flex min-w-[14rem] flex-col gap-2">
+    <div className="flex min-w-[11.5rem] flex-col gap-2">
       <input
         className={inputCls}
         placeholder="備註（選填）"
@@ -78,7 +89,7 @@ export function LateDecisionControls({ report, decider }: { report: LateReport; 
         value={decider.noteOf(report.id)}
         onChange={(e) => decider.setNote(report.id, e.target.value)}
       />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
           variant={report.decision === "affects" ? "primary" : "secondary"}

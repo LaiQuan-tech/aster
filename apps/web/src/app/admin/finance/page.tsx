@@ -13,6 +13,7 @@ import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { belongsToCompany, currentCompanyId, useCompanyScope, useOnCompanyChange } from "@/lib/company-scope";
 import { formatMoney3 as fmt } from "@/lib/money";
 import { buildFinanceOverview } from "@/lib/finance-overview";
+import { RECEIVABLE_STATE_HINTS } from "@/lib/billing-disbursement";
 import { getReceivables, listProjectsExt, receivableBadges, type ProjectListItem, type ReceivableRow } from "@/lib/projects-ext-api";
 import { statusLabel } from "@/lib/projects-api";
 import {
@@ -66,6 +67,9 @@ export default function FinanceOverviewPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [comment, setComment] = useState<Record<string, string>>({});
   const [showAllProjects, setShowAllProjects] = useState(false);
+  // 業主：資料攤開、兩步內找到——兩張清單預設列最急的幾筆，按一下就在原地全部攤開，不用跳頁。
+  const [showAllCollect, setShowAllCollect] = useState(false);
+  const [showAllPay, setShowAllPay] = useState(false);
 
   // 左下角公司切換（同「請款與放款」口徑）：請款看專案的公司，放款看付款公司；獎金批次不分公司，看單一公司時不列。
   const company = useCompanyScope();
@@ -172,7 +176,10 @@ export default function FinanceOverviewPage() {
                   <span className="text-base font-bold text-gray-900">{fmt(d.amount)}</span>
                   <span className="font-medium text-gray-800">{d.payeeName}</span>
                   {d.allocationLabel && <span className="text-sm text-gray-500">{d.allocationLabel}</span>}
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${d.mine ? "bg-amber-50 text-amber-700" : "bg-gray-100 text-gray-500"}`}>
+                  <span
+                    className={`cursor-help rounded-full px-2 py-0.5 text-xs font-medium ${d.mine ? "bg-amber-50 text-amber-700" : "bg-gray-100 text-gray-500"}`}
+                    title={d.mine ? "這一關輪到你：在下方填備註後按「核准放款」或「退回」（退回必填原因，單子回到草稿）" : "這一關不是你簽：等列出的簽核人處理；全部關卡簽完才會變成「已核准・可放款」"}
+                  >
                     {d.mine ? "輪到我審核" : `卡在第 ${d.currentStepOrder}/${d.totalSteps} 關${d.candidateNames.length ? `：${d.candidateNames.join("、")}` : ""}`}
                   </span>
                   <span className="grow" />
@@ -214,7 +221,7 @@ export default function FinanceOverviewPage() {
               {(showAllProjects ? ov.projects : ov.projects.slice(0, SHOW + 4)).map((p) => (
                 <Link key={p.projectId} href={`/admin/projects/${p.projectId}`} className="rounded-xl border border-gray-200 px-3 py-2.5 hover:border-gray-300">
                   <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 truncate font-medium text-gray-900">{p.name}</span>
+                    <span className="min-w-0 break-words font-medium text-gray-900">{p.name}</span>
                     <span className="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">{statusLabel(p.status)}</span>
                     {p.overdueCount > 0 && <span className="shrink-0 rounded-full bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">逾期 {p.overdueCount} 期</span>}
                   </div>
@@ -248,11 +255,11 @@ export default function FinanceOverviewPage() {
           <SectionTitle count={ov.toBill.length + ov.toCollect.length} href="/admin/disbursements?view=receivables" linkLabel="應收催收">要跟客戶收的錢</SectionTitle>
           {ov.toBill.length + ov.toCollect.length === 0 ? <Empty>沒有待請款或未收的期別</Empty> : (
             <ul className="divide-y text-sm">
-              {[...ov.toCollect, ...ov.toBill].slice(0, SHOW).map((r) => (
+              {(showAllCollect ? [...ov.toCollect, ...ov.toBill] : [...ov.toCollect, ...ov.toBill].slice(0, SHOW)).map((r) => (
                 <li key={r.billingId}>
-                  <Link href={`/admin/projects/${r.projectId}`} className="flex items-baseline gap-2 py-2 hover:underline">
-                    {receivableBadges(r).map((b) => <span key={b.key} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${b.className}`}>{b.label}</span>)}
-                    <span className="min-w-0 grow truncate text-gray-700">{r.projectName} 第{r.installmentNo}期{r.clientName ? `・${r.clientName}` : ""}</span>
+                  <Link href={`/admin/projects/${r.projectId}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-2 hover:underline sm:flex-nowrap">
+                    {receivableBadges(r).map((b) => <span key={b.key} title={RECEIVABLE_STATE_HINTS[b.key]} className={`shrink-0 cursor-help rounded-full px-1.5 py-0.5 text-[11px] font-medium ${b.className}`}>{b.label}</span>)}
+                    <span className="min-w-0 grow break-words text-gray-700">{r.projectName} 第{r.installmentNo}期{r.clientName ? `・${r.clientName}` : ""}</span>
                     {r.plannedOn && <span className="shrink-0 text-xs text-gray-400">{r.plannedOn}</span>}
                     <b className={r.state === "overdue" ? "shrink-0 text-red-700" : "shrink-0 text-gray-900"}>{fmt(r.unreceived ?? r.amount)}</b>
                   </Link>
@@ -261,7 +268,12 @@ export default function FinanceOverviewPage() {
             </ul>
           )}
           {ov.toBill.length + ov.toCollect.length > SHOW && (
-            <p className="mt-1 text-xs text-gray-400">共 {ov.toBill.length + ov.toCollect.length} 期，上方顯示最急的 {SHOW} 期；全部在「應收催收」。</p>
+            <p className="mt-1 text-xs text-gray-400">
+              {showAllCollect ? `共 ${ov.toBill.length + ov.toCollect.length} 期，已全部顯示。` : `共 ${ov.toBill.length + ov.toCollect.length} 期，上方顯示最急的 ${SHOW} 期。`}
+              <button type="button" onClick={() => setShowAllCollect((v) => !v)} className="ml-1 hover:underline" style={{ color: "var(--brand)" }}>
+                {showAllCollect ? "收合" : "全部顯示"}
+              </button>
+            </p>
           )}
         </Card>
 
@@ -272,20 +284,23 @@ export default function FinanceOverviewPage() {
             <ul className="divide-y text-sm">
               {teamRuns.map((r) => (
                 <li key={r.id}>
-                  <Link href="/admin/bonus-sheet" className="flex items-baseline gap-2 py-2 hover:underline">
-                    <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">團隊獎金</span>
-                    <span className="min-w-0 grow truncate text-gray-700">{r.label}（{r.totals.employeeCount} 人）{r.status === "pending_approval" ? "・待老闆核准" : "・已核准待發"}</span>
+                  <Link href="/admin/bonus-sheet" className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-2 hover:underline sm:flex-nowrap">
+                    <span className="shrink-0 cursor-help rounded-full bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700" title={r.status === "pending_approval" ? "獎金批次已送出，等老闆核准（點進獎金表處理）" : "老闆已核准，還沒發放（點進獎金表處理）"}>團隊獎金</span>
+                    <span className="min-w-0 grow break-words text-gray-700">{r.label}（{r.totals.employeeCount} 人）{r.status === "pending_approval" ? "・待老闆核准" : "・已核准待發"}</span>
                     <b className="shrink-0 text-gray-900">{fmt(runGrandAmount(r.totals))}</b>
                   </Link>
                 </li>
               ))}
-              {vendorTop.slice(0, SHOW).map((p) => (
+              {(showAllPay ? vendorTop : vendorTop.slice(0, SHOW)).map((p) => (
                 <li key={p.subcontractPaymentId}>
-                  <Link href={`/admin/projects/${p.projectId}`} className="flex items-baseline gap-2 py-2 hover:underline">
-                    <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${acceptanceTracked && !p.acceptedOn ? "bg-orange-50 text-orange-700" : "bg-gray-100 text-gray-600"}`}>
+                  <Link href={`/admin/projects/${p.projectId}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-2 hover:underline sm:flex-nowrap">
+                    <span
+                      className={`shrink-0 cursor-help rounded-full px-1.5 py-0.5 text-[11px] font-medium ${acceptanceTracked && !p.acceptedOn ? "bg-orange-50 text-orange-700" : "bg-gray-100 text-gray-600"}`}
+                      title={acceptanceTracked && !p.acceptedOn ? "這期還沒驗收，不能放款：先在專案頁按「驗收確認」" : "廠商期款，還沒付：到「應付建單」勾選建立放款單"}
+                    >
                       {acceptanceTracked && !p.acceptedOn ? "未驗收" : "廠商"}
                     </span>
-                    <span className="min-w-0 grow truncate text-gray-700">{p.vendorName ?? "未指定廠商"}・{p.projectName} 第{p.installmentNo}期</span>
+                    <span className="min-w-0 grow break-words text-gray-700">{p.vendorName ?? "未指定廠商"}・{p.projectName} 第{p.installmentNo}期</span>
                     <b className="shrink-0 text-gray-900">{fmt(p.netAmount)}</b>
                   </Link>
                 </li>
@@ -293,7 +308,12 @@ export default function FinanceOverviewPage() {
             </ul>
           )}
           {payables.length > SHOW && (
-            <p className="mt-1 text-xs text-gray-400">廠商共 {payables.length} 期，上方顯示金額最大的 {SHOW} 期；全部在「應付建單」。</p>
+            <p className="mt-1 text-xs text-gray-400">
+              {showAllPay ? `廠商共 ${payables.length} 期，已全部顯示。` : `廠商共 ${payables.length} 期，上方顯示金額最大的 ${SHOW} 期。`}
+              <button type="button" onClick={() => setShowAllPay((v) => !v)} className="ml-1 hover:underline" style={{ color: "var(--brand)" }}>
+                {showAllPay ? "收合" : "全部顯示"}
+              </button>
+            </p>
           )}
         </Card>
       </div>

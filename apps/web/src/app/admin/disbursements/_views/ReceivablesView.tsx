@@ -16,7 +16,7 @@ import {
   type ReceivableState,
 } from "@/lib/projects-ext-api";
 import { currentCompanyId, useCompanyScope } from "@/lib/company-scope";
-import { matchesKeyword } from "@/lib/billing-disbursement";
+import { matchesKeyword, RECEIVABLE_STATE_HINTS } from "@/lib/billing-disbursement";
 import { columnHasData } from "@/lib/visible-columns";
 
 /** B5 篩選 chips。I-5：「已開票未入帳」「已請款未開票」含已逾期的；「逾期」＝所有逾期，兩種篩選會重疊。 */
@@ -206,10 +206,10 @@ export default function ReceivablesView({ q }: { q: string }) {
                     </td>
                     <td className="whitespace-nowrap py-1.5 pr-2">
                       {r.noBillings ? (
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600" title="這案還沒建付款階段，金額是整案未稅合約額；請到專案頁建付款階段">尚未建期款</span>
+                        <span className="cursor-help rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600" title="這案還沒建付款階段，金額是整案未稅合約額；請到專案頁建付款階段">尚未建期款</span>
                       ) : (
                         <span className="flex flex-col items-start gap-1">
-                          {receivableBadges(r).map((b) => <span key={b.key} className={`rounded-full px-2 py-0.5 text-xs ${b.className}`}>{b.label}</span>)}
+                          {receivableBadges(r).map((b) => <span key={b.key} title={RECEIVABLE_STATE_HINTS[b.key]} className={`cursor-help rounded-full px-2 py-0.5 text-xs ${b.className}`}>{b.label}</span>)}
                         </span>
                       )}
                     </td>

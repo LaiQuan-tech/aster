@@ -267,7 +267,10 @@ export default function LeaveTypesPage() {
   }
 
   async function saveEdit(lt: LeaveType) {
-    if (!editName.trim()) return;
+    if (!editName.trim()) {
+      setError("假別名稱不能空白");
+      return;
+    }
     const draftProblem = customLeaveAvailable ? customLeaveDraftProblem(editCustomDraft, editStatutoryKind !== "") : null;
     if (draftProblem) {
       setError(draftProblem);
@@ -435,7 +438,7 @@ export default function LeaveTypesPage() {
       </CollapsibleCard>
 
       <Card>
-        <h2 className="mb-4 text-sm font-medium text-gray-500">假別列表（共 {types.length} 種，必附憑證 {types.filter((t) => t.requiresAttachment).length} 種）</h2>
+        <h2 className="mb-4 text-sm font-medium text-gray-500">假別列表（共 {types.length} 種，必附憑證 {types.filter((t) => t.requiresAttachment).length} 種，已停用 {types.filter((t) => t.disabledAt).length} 種）</h2>
         {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
         {loading ? (
           <Empty>載入中…</Empty>
@@ -444,7 +447,7 @@ export default function LeaveTypesPage() {
         ) : (
           <ul className="divide-y divide-gray-100">
             {types.map((lt) => (
-              <li key={lt.id} className="flex items-center justify-between gap-3 py-3">
+              <li key={lt.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 {editingId === lt.id ? (
                   <div className="flex-1 space-y-3">
                     <div className="flex flex-wrap items-center gap-3">
@@ -499,28 +502,35 @@ export default function LeaveTypesPage() {
                         title="行事曆標記顏色"
                       />
                       <span className="font-medium text-gray-800">{lt.name}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${lt.isCustom ? "bg-orange-100 text-orange-800" : "bg-violet-100 text-violet-700"}`}>
+                      <span
+                        title={lt.isCustom ? "公司自己建立的假別：額度、適用對象、給薪照這裡的設定" : "法定假別：給薪與可請日數照法規，公司設定比法定好就用公司的"}
+                        className={`cursor-help rounded-full px-2 py-0.5 text-xs ${lt.isCustom ? "bg-orange-100 text-orange-800" : "bg-violet-100 text-violet-700"}`}
+                      >
                         {leaveOriginLabel(lt)}
                       </span>
                       {lt.isCustom && (
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                        <span title="額度（超過員工送不出假單）・適用對象（不適用的人看不到這個假別）" className="cursor-help rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
                           {quotaLabel(lt)}・{appliesToLabel(lt)}
                         </span>
                       )}
-                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">{lt.code}</span>
-                      <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">{payLabel(lt)}</span>
+                      <span title="系統代碼（匯入、報表對照用）" className="cursor-help rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">{lt.code}</span>
+                      <span title="請這個假時薪資怎麼算：全薪不扣、半薪扣一半、無薪全扣、自訂比例照比例扣" className="cursor-help rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">{payLabel(lt)}</span>
                       {lt.requiresAttachment && (
-                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">必附憑證</span>
+                        <span title="員工請這個假一定要上傳證明文件" className="cursor-help rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">必附憑證</span>
                       )}
                       {kindOfType(lt) && (
-                        <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">
+                        <span title="已指定為這種法定假：給薪與可請日數照法規計算" className="cursor-help rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">
                           法定：{statutoryLeaveDef(kindOfType(lt)!).name}
                         </span>
                       )}
-                      {lt.disabledAt && <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs text-gray-600">已停用</span>}
+                      {lt.disabledAt && (
+                        <span title="員工不能再請這個假；舊假單不受影響，按右邊「恢復」可重新啟用" className="cursor-help rounded-full bg-gray-200 px-2 py-0.5 text-xs text-gray-600">
+                          已停用
+                        </span>
+                      )}
                       {statutoryKindMissingWarning(lt) && (
                         <span
-                          className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800"
+                          className="cursor-help rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800"
                           role="note"
                           title="按「編輯」指定是哪一種法定假別；公司自己給的假可以不指定"
                         >
@@ -637,7 +647,7 @@ export default function LeaveTypesPage() {
                   </p>
                 )}
                 {!flow && (
-                  <p className="mt-2 text-xs text-gray-400">尚未儲存過設定（目前依直屬主管簽核）。</p>
+                  <p className="mt-2 text-xs text-gray-400">{hint ? "尚未儲存過設定（目前依上方說明的系統預設簽核）。" : "尚未儲存過設定（目前依直屬主管簽核）。"}</p>
                 )}
               </div>
             );
@@ -681,6 +691,9 @@ export default function LeaveTypesPage() {
             {fallbackSaving ? "儲存中…" : "儲存"}
           </PrimaryButton>
         </div>
+        {!bossLocked && !fallbackSaving && fallbackEmpId === fallbackSaved && (
+          <p className="mt-2 text-xs text-gray-400">目前沒有變更；換一位簽核者後才能按「儲存」。</p>
+        )}
       </Card>
     </>
   );

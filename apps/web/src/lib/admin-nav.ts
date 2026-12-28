@@ -39,10 +39,48 @@
  *     直開由 isAdminPathAllowed 帶 canSeeGroupOverview 擋下；API 守門在 routes/group-overview.ts（403 group_overview_forbidden）。
  */
 
-import { ACCOUNTANT_DEFAULT_SCOPE, LEGACY_FINANCE_TAB_EXPANSIONS, LEGACY_TAB_ALIASES, accountantNavScope } from "@hr/rules";
+import {
+  ACCOUNTANT_DEFAULT_SCOPE,
+  CAPABILITIES,
+  LEGACY_FINANCE_TAB_EXPANSIONS,
+  LEGACY_TAB_ALIASES,
+  accountantNavScope,
+  canPermission,
+  type PermissionLevel,
+} from "@hr/rules";
 import { moduleValueEnabled } from "./ess-tabs";
 
 export { LEGACY_TAB_ALIASES };
+
+/**
+ * 這一頁的 API 要的權限（@hr/rules 權限矩陣的功能 key＋最低等級，與 API middleware/capability.ts 的 requireCapability 同一格）。
+ * 2026-12-28 稽核：權限矩陣預設 HR 看不到「請款與放款（含金額明細）」，API 一律 403，但左選單照列 → 點進去整頁載入失敗。
+ * 帶了 `can`（capabilityCheckOf）的呼叫端會把沒權限的頁從選單拿掉、直開擋下；管理員在「管理 → 權限總覽」開放後自動出現。
+ */
+export interface NavCapabilityNeed {
+  capability: string;
+  min: PermissionLevel;
+}
+
+/** 登入者有沒有某功能的某等級（AdminShell 用 capabilityCheckOf 組好傳進來）。 */
+export type CapabilityCheck = (capability: string, min: PermissionLevel) => boolean;
+
+/**
+ * 登入者的權限查詢：讀 tenants.features.permissionMatrix 覆寫＋預設（@hr/rules canPermission）。
+ * 老闆（features.approval.fallbackApproverEmpId 本人）視同全開，與 API callerCapability 同一條規則。
+ */
+export function capabilityCheckOf(
+  me: { id: string; role: string } | null | undefined,
+  features: Record<string, unknown> | null | undefined,
+): CapabilityCheck {
+  const bossId = (features?.approval as { fallbackApproverEmpId?: unknown } | null | undefined)?.fallbackApproverEmpId;
+  const isBoss = !!me && typeof bossId === "string" && bossId.toLowerCase() === me.id.toLowerCase();
+  return (capability, min) => isBoss || canPermission(features, me?.role, capability, min);
+}
+
+/** 請款與放款頁的讀寫 API 一律要「可編輯」（routes/disbursements.ts guards）；年度總覽只要「只能看」（disbursement-reports.ts）。 */
+const NEEDS_DISBURSEMENTS_EDIT: NavCapabilityNeed = { capability: "finance.disbursements", min: "edit" };
+const NEEDS_DISBURSEMENTS_VIEW: NavCapabilityNeed = { capability: "finance.disbursements", min: "view" };
 
 export type AdminSectionKey = "home" | "review" | "hr" | "finance" | "projects" | "generalAffairs" | "admin";
 
@@ -102,6 +140,8 @@ export interface AdminSubTab {
   groupOverview?: boolean;
   /** 個人設定子分頁：任何能進後台的角色都列、直開都放行。省略＝跟父項走。 */
   personal?: boolean;
+  /** 這一頁的 API 要的權限矩陣等級（見 NavCapabilityNeed）。省略＝跟父項走。 */
+  needs?: NavCapabilityNeed;
   detail?: AdminDetailDef;
 }
 
@@ -122,6 +162,8 @@ export interface AdminTab {
   groupOverview?: boolean;
   /** 個人設定頁（2026-11-02 AI 連接）：管的是登入者自己的東西，任何能進後台的角色都列、直開都放行（不受會計範圍限縮）。 */
   personal?: boolean;
+  /** 這一頁的 API 要的權限矩陣等級（見 NavCapabilityNeed）：帶了 `can` 的呼叫端沒權限就不列、直開擋下。 */
+  needs?: NavCapabilityNeed;
   detail?: AdminDetailDef;
   /** 有子分頁時，路由由子分頁產生（tab 本身的 href 應等於第一個子分頁的 href）。 */
   children?: AdminSubTab[];
@@ -148,6 +190,7 @@ export interface AdminRoute {
   groupFinancials?: boolean;
   groupOverview?: boolean;
   personal?: boolean;
+  needs?: NavCapabilityNeed;
   detail?: AdminDetailDef;
   /** 返回目標。detail 頁省略＝去掉最後一段（批次明細 /admin/bonus-runs/[id] 回 /admin/bonus-sheet）；非 detail 頁有設才有返回鍵。 */
   parent?: string;
@@ -401,6 +444,8 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       href: "/admin/finance",
       title: "財務總覽",
       desc: "專案進度、待請款、待付廠商與團隊，一頁看清；待審核放款在這裡核准或退回",
+      // 這頁一次讀應付與放款單（GET /disbursements、/disbursements/payables），沒有「請款與放款」可編輯權限會整頁 403。
+      needs: NEEDS_DISBURSEMENTS_EDIT,
     },
     {
       // 2026-12-28 業主：「剩下的合併功能，分請款跟放款兩個」。會計區左選單只剩財務總覽／請款／放款；
@@ -458,6 +503,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/disbursements?view=payables",
           title: "應付建單",
           desc: "未付的廠商期款：勾選期款建立放款單",
+          needs: NEEDS_DISBURSEMENTS_EDIT,
         },
         {
           // 放款單明細 /admin/disbursements/[id] 歸在這個子分頁（resolveAdminPath 同前綴時 detail 路由優先）。
@@ -467,6 +513,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           title: "放款紀錄",
           desc: "放款單篩選、匯出、新增匯款與送簽；已付但沒有匯款單的款項也列在這裡",
           detail: { title: "匯款單", parent: "/admin/disbursements?view=records" },
+          needs: NEEDS_DISBURSEMENTS_EDIT,
         },
         {
           key: "approvals",
@@ -481,6 +528,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/disbursements/pivot",
           title: "放款年度總覽",
           desc: "一眼看今年給每家廠商／付款公司／專案多少錢，年底報稅用；只算已匯款（不含草稿／作廢）",
+          needs: NEEDS_DISBURSEMENTS_VIEW,
         },
         {
           // 2026-11-09「稅務申報／現金給付（三節獎金、加班超額另計）／報銷／預支」合併成「費用與給付」；

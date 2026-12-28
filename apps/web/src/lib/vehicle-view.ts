@@ -43,6 +43,30 @@ export const VEHICLE_STATUS_TONE: Record<VehicleStatus, Tone> = {
   retired: "gray",
 };
 
+/** 狀態膠囊滑鼠移過去的說明（業主 2026-12：狀態要能自己解釋）。 */
+export const VEHICLE_STATUS_HINT: Record<VehicleStatus, string> = {
+  available: "員工可以在手機端預約這台車",
+  maintenance: "維修／保養中：暫時不能預約，已排的預約不會自動取消",
+  retired: "已停用：不再出現在員工的預約清單，歷史紀錄保留",
+};
+
+export const BOOKING_STATUS_HINT: Record<BookingStatus, string> = {
+  pending: "已送出，等主管在「出勤與簽核」核准；核准前這個時段先幫他保留",
+  approved: "已核准，到預約時間（可提前的分鐘數在「設定」）就能取車",
+  rejected: "主管駁回，時段已釋出",
+  cancelled: "本人或管理員取消，時段已釋出",
+  completed: "已取車並還車，這筆預約結束",
+};
+
+/** 到期提醒膠囊的說明：紅＝已過期／逾時，黃＝即將到期。 */
+export function alertHint(alert: Pick<VehicleAlert, "kind" | "overdue">): string {
+  if (alert.kind === "overdue_return") return "已超過預約的還車時間還沒還車，請聯絡用車人";
+  const what = alert.kind === "maintenance_odometer" ? "里程已到保養門檻" : "已過期";
+  return alert.overdue
+    ? `${what}，請儘快處理；處理完到車輛資料更新日期（保養按「登記保養」）`
+    : "即將到期（提前幾天／幾公里提醒在「設定」調整）";
+}
+
 export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
   pending: "簽核中",
   approved: "已核准",

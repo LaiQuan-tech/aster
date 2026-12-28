@@ -170,6 +170,20 @@ export function CostRowsEditor({
 
 /* ------------------------------------------------------- 費用唯讀 --- */
 
+/** 請款狀態膠囊滑鼠移過去的說明。 */
+const CLAIM_STATE_HINT: Record<TripCost["claimState"], string> = {
+  none: "員工代墊、還沒轉報銷；用車人還車後可在手機端按「轉報銷」",
+  creating: "正在建立報銷單，稍後重新整理",
+  claimed: "已建立報銷單，這筆費用不能再修改",
+};
+
+const EXPENSE_CLAIM_STATUS_HINT: Record<NonNullable<TripCost["expenseClaimStatus"]>, string> = {
+  submitted: "報銷單已送出，等財務月結審核",
+  settled: "財務已核銷，會隨月結撥款",
+  cancelled: "報銷單已撤回",
+  rejected: "報銷單被退回，請用車人到「報銷」查看原因",
+};
+
 export function CostList({
   costs,
   receiptSlot,
@@ -196,11 +210,15 @@ export function CostList({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {c.paidBy === "employee" && (
-                <Pill tone={c.claimState === "claimed" ? "green" : c.claimState === "creating" ? "amber" : "gray"}>
+                <Pill tone={c.claimState === "claimed" ? "green" : c.claimState === "creating" ? "amber" : "gray"} title={CLAIM_STATE_HINT[c.claimState]}>
                   {CLAIM_STATE_LABEL[c.claimState]}
                 </Pill>
               )}
-              {c.expenseClaimStatus && <Pill tone="blue">報銷{EXPENSE_CLAIM_STATUS_LABEL[c.expenseClaimStatus]}</Pill>}
+              {c.expenseClaimStatus && (
+                <Pill tone="blue" title={EXPENSE_CLAIM_STATUS_HINT[c.expenseClaimStatus]}>
+                  報銷{EXPENSE_CLAIM_STATUS_LABEL[c.expenseClaimStatus]}
+                </Pill>
+              )}
               {receiptSlot?.(c)}
             </div>
           </li>
