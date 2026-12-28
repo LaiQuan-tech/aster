@@ -1,20 +1,26 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import {
+  BOSS_ONLY_CAPABILITIES,
   CAPABILITIES,
+  PERMISSION_LEVEL_LABELS,
   PERMISSION_LEVELS,
   PERMISSION_ROLES,
   PERMISSION_ROLE_LABELS,
   canPermission,
   isCapabilityKey,
   permissionLevel,
+  permissionLockReason,
   permissionMatrix,
+  permissionOptions,
   withPermissionOverride,
   type PermissionLevel,
 } from "@hr/rules"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { resolveSelf } from "../middleware/scope.js"
+import { bossIdOf } from "../middleware/matrix-guard.js"
+import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { readTenantFeatures, forgetTenantFeatures } from "../lib/tenant-features.js"
 import { writeAuditLog } from "../services/audit.js"
@@ -29,15 +35,18 @@ export const permissionsRouter = Router()
  * admin.permissions 關掉；租戶沒有 platform_admin 時不能把 hr_admin 的
  * admin.permissions 關掉（最後一位管理員鎖死）；admin.permissions 不能給
  * hr_admin 以外的角色。改的人必須有 admin.permissions edit（老闆視同全開）。
+ * 2026-12-28：金流／薪資／獎金／改權限這幾列（BOSS_ONLY_CAPABILITIES）只有老闆或平台管理員能改；
+ * 尚未開放調整的格子、或那一格沒有的等級一律 409，不再存下沒作用的設定。
  */
+
+const BOSS_ONLY_MESSAGE = "金流、薪資、獎金與權限本身的設定，只有老闆或平台管理員可以改。"
 
 async function loadContext(tenantId: string, userId: string | undefined) {
   const self = userId ? await resolveSelf(tenantId, userId) : null
   const { data, error } = await readTenantFeatures(tenantId)
   if (error) throw new Error(`permissions features: ${error.message}`)
   const features = (data?.features ?? {}) as Record<string, unknown>
-  const bossId = (features.approval as { fallbackApproverEmpId?: unknown } | undefined)?.fallbackApproverEmpId
-  const isBoss = !!self && typeof bossId === "string" && bossId.toLowerCase() === self.id.toLowerCase()
+  const isBoss = isBossOrPlatformAdmin(bossIdOf(features), self)
   const canEdit = !!self && (isBoss || canPermission(features, self.role, "admin.permissions", "edit"))
   return { self, features, isBoss, canEdit }
 }
@@ -45,7 +54,7 @@ async function loadContext(tenantId: string, userId: string | undefined) {
 permissionsRouter.get("/permissions", requireAuth, requireTenant, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   try {
-    const { self, features, canEdit } = await loadContext(tenantId, req.auth?.userId)
+    const { self, features, isBoss, canEdit } = await loadContext(tenantId, req.auth?.userId)
     if (!self || (!canEdit && !canPermission(features, self.role, "admin.permissions", "view"))) {
       res.status(403).json({ error: "forbidden" })
       return
@@ -67,11 +76,15 @@ permissionsRouter.get("/permissions", requireAuth, requireTenant, async (req: Re
       capabilities: CAPABILITIES,
       matrix: permissionMatrix(features).map((row) => ({
         capability: row.capability.key,
-        cells: Object.fromEntries(Object.entries(row.cells).map(([role, c]) => [role, c])),
+        cells: row.cells,
+        // 這一列目前登入者能不能改；不能改時附白話原因。
+        editable: canEdit && (isBoss || !BOSS_ONLY_CAPABILITIES.has(row.capability.key)),
+        readOnlyReason: isBoss || !BOSS_ONLY_CAPABILITIES.has(row.capability.key) ? null : BOSS_ONLY_MESSAGE,
       })),
       canEdit,
+      isBoss,
       myRole: self.role,
-      note: "改完立即生效並留稽核紀錄；老闆／平台管理員那一列鎖定，不能降權。",
+      note: "改完立即生效並留稽核紀錄；老闆／平台管理員那一欄鎖定，不能降權。",
     })
   } catch (err) {
     next(err)
@@ -93,9 +106,13 @@ permissionsRouter.put("/permissions/cell", requireAuth, requireTenant, async (re
   }
   const { capability, role, level } = parsed.data as { capability: string; role: string; level: PermissionLevel }
   try {
-    const { self, features, canEdit } = await loadContext(tenantId, req.auth?.userId)
+    const { self, features, isBoss, canEdit } = await loadContext(tenantId, req.auth?.userId)
     if (!self || !canEdit) {
-      res.status(403).json({ error: "forbidden" })
+      res.status(403).json({ error: "forbidden", message: "你沒有調整權限的權限，請找老闆或管理員。" })
+      return
+    }
+    if (!isBoss && BOSS_ONLY_CAPABILITIES.has(capability)) {
+      res.status(403).json({ error: "boss_only", message: BOSS_ONLY_MESSAGE })
       return
     }
     if (role === "platform_admin") {
@@ -117,17 +134,29 @@ permissionsRouter.put("/permissions/cell", requireAuth, requireTenant, async (re
           res.status(409).json({ error: "cannot_lock_self", message: "不能把自己所屬角色（HR）的權限調整關掉，會把自己鎖在外面。" })
           return
         }
-        const { data: admins } = await supabaseAdmin
+        const { data: admins, error: adminsError } = await supabaseAdmin
           .from("employees")
           .select("id")
           .eq("tenant_id", tenantId)
           .eq("role", "platform_admin")
           .eq("status", "active")
+        if (adminsError) throw new Error(`permissions admins: ${adminsError.message}`)
         if (!admins || admins.length === 0) {
           res.status(409).json({ error: "last_admin", message: "公司目前沒有在職的平台管理員，HR 是最後能調整權限的人，不能關掉。" })
           return
         }
       }
+    }
+    const options = permissionOptions(capability, role)
+    if (!options.includes(level)) {
+      res.status(409).json({
+        error: options.length === 0 ? "cell_locked" : "level_not_available",
+        message:
+          options.length === 0
+            ? `這一格${permissionLockReason(capability, role) ?? "尚未開放調整"}，沒有變更。`
+            : `這一格只能選：${options.map((o) => PERMISSION_LEVEL_LABELS[o]).join("、")}。`,
+      })
+      return
     }
     const before = permissionLevel(features, role, capability)
     if (before === level) {

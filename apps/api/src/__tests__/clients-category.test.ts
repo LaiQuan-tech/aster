@@ -203,8 +203,8 @@ describe("PATCH /clients/:id — 改選分類", () => {
     fake.reads.length = 0
     const noCategory = await patch(CLIENT_A, { note: "只改備註" })
     expect(noCategory.status).toBe(200)
-    // 除了 requireFinance 查呼叫者角色（employees）之外，沒有任何讀取：不讀清單、也不先讀客戶現值。
-    expect(fake.reads.filter((table) => table !== "employees")).toEqual([])
+    // 除了 requireFinance 查呼叫者角色（employees）與權限總覽設定（tenants）之外，沒有任何讀取：不讀清單、也不先讀客戶現值。
+    expect(fake.reads.filter((table) => table !== "employees" && table !== "tenants")).toEqual([])
   })
 
   it("別租戶的客戶或已軟刪的客戶：回 404 not_found（不是 400），也不寫入", async () => {

@@ -55,6 +55,7 @@ export const TYPE_LABEL: Record<string, string> = {
   duty_swap: "值日換班",
   vendor_bank_change_request: "廠商帳戶變更",
   project_task_reminder: "專案任務提醒",
+  project_milestone_confirmed: "客戶確認里程碑",
   daily_digest: "今日待辦摘要",
   comp_time_reconcile: "補休帳待確認",
 };
@@ -83,6 +84,7 @@ export const TYPE_HINT: Record<string, string> = {
   worklog_interview: "同仁工作日誌缺寫達到面談門檻。",
   duty_swap: "值日／總機換班的申請或結果。點一下前往值日換班頁。",
   project_task_reminder: "指派給你的專案任務快到期或已逾期。",
+  project_milestone_confirmed: "客戶在進度頁確認了里程碑，可以安排請款；系統不會自動改請款日期。",
   daily_digest: "今天需要你處理的事項彙總。",
   comp_time_reconcile: "補休帳有需要人工確認的地方。",
 };

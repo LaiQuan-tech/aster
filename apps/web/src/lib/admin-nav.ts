@@ -67,7 +67,7 @@ export type CapabilityCheck = (capability: string, min: PermissionLevel) => bool
 
 /**
  * 登入者的權限查詢：讀 tenants.features.permissionMatrix 覆寫＋預設（@hr/rules canPermission）。
- * 老闆（features.approval.fallbackApproverEmpId 本人）視同全開，與 API callerCapability 同一條規則。
+ * 老闆（features.approval.fallbackApproverEmpId 本人）視同全開，與 API callerCapability 同一條規則（API 另要求在職，停用的帳號進不來後台）。
  */
 export function capabilityCheckOf(
   me: { id: string; role: string } | null | undefined,
@@ -78,9 +78,15 @@ export function capabilityCheckOf(
   return (capability, min) => isBoss || canPermission(features, me?.role, capability, min);
 }
 
-/** 請款與放款頁的讀寫 API 一律要「可編輯」（routes/disbursements.ts guards）；年度總覽只要「只能看」（disbursement-reports.ts）。 */
-const NEEDS_DISBURSEMENTS_EDIT: NavCapabilityNeed = { capability: "finance.disbursements", min: "edit" };
-const NEEDS_DISBURSEMENTS_VIEW: NavCapabilityNeed = { capability: "finance.disbursements", min: "view" };
+/** 這幾格調成「看不到」→ 對應頁面從選單拿掉、直開擋下；「只能看」時頁面照開，寫入由 API 擋（403 帶白話說明）。 */
+const viewOf = (capability: string): NavCapabilityNeed => ({ capability, min: "view" });
+const NEEDS_EMPLOYEES = viewOf("hr.employees");
+const NEEDS_ATTENDANCE = viewOf("hr.attendance");
+const NEEDS_PAYROLL = viewOf("hr.payroll");
+const NEEDS_DISBURSEMENTS_VIEW = viewOf("finance.disbursements");
+const NEEDS_DIRECTORY = viewOf("finance.directory");
+const NEEDS_SETTINGS = viewOf("admin.settings");
+const NEEDS_AUDIT = viewOf("admin.audit");
 
 export type AdminSectionKey = "home" | "review" | "hr" | "finance" | "projects" | "generalAffairs" | "admin";
 
@@ -273,6 +279,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
   hr: [
     {
       key: "employeeRecords",
+      needs: NEEDS_EMPLOYEES,
       label: "員工",
       href: "/admin/employees",
       children: [
@@ -306,6 +313,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       // 原本埋在「員工 → 部門與組織圖」子分頁；現在人資區直接有「公司組織表」，
       // 直達部門頁的組織圖區塊（?view=org）。舊網址 /admin/org-chart 轉址保留。
       key: "orgChart",
+      needs: NEEDS_EMPLOYEES,
       label: "公司組織表",
       href: "/admin/departments?view=org",
       title: "公司組織表",
@@ -313,6 +321,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "punchRecords",
+      needs: NEEDS_ATTENDANCE,
       label: "打卡紀錄",
       href: "/admin/punch-records",
       children: [
@@ -344,6 +353,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "attendanceStatements",
+      needs: NEEDS_ATTENDANCE,
       label: "發薪水",
       href: "/admin/attendance-statements",
       children: [
@@ -367,6 +377,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "leave",
+      needs: NEEDS_ATTENDANCE,
       label: "假別管理",
       href: "/admin/leave-balances",
       children: [
@@ -382,6 +393,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "law",
+      needs: NEEDS_SETTINGS,
       label: "法規",
       href: "/admin/law-tracking",
       children: [
@@ -398,6 +410,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "recruitment",
+      needs: viewOf("hr.recruitment"),
       label: "招募",
       href: "/admin/recruitment",
       desc: "職缺需求、職缺公告、人才庫、面試行事曆、錄用申請與通知狀態",
@@ -405,6 +418,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "kpi",
+      needs: viewOf("hr.kpi"),
       label: "績效考核",
       href: "/admin/kpi",
       desc: "設定考核範本、按期間指派考核、追蹤評分進度並定案",
@@ -465,6 +479,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       children: [
         {
           key: "ledger",
+          needs: NEEDS_DISBURSEMENTS_VIEW,
           label: "客戶請款",
           href: "/admin/disbursements",
           title: "客戶請款",
@@ -473,6 +488,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         {
           // 舊網址 /admin/projects/receivables 轉到這裡（ADMIN_REDIRECTS）。
           key: "collection",
+          needs: NEEDS_DISBURSEMENTS_VIEW,
           label: "應收催收",
           href: "/admin/disbursements?view=receivables",
           title: "應收催收",
@@ -504,7 +520,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/disbursements?view=payables",
           title: "應付建單",
           desc: "未付的廠商期款：勾選期款建立放款單",
-          needs: NEEDS_DISBURSEMENTS_EDIT,
+          needs: NEEDS_DISBURSEMENTS_VIEW,
         },
         {
           // 放款單明細 /admin/disbursements/[id] 歸在這個子分頁（resolveAdminPath 同前綴時 detail 路由優先）。
@@ -514,7 +530,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           title: "放款紀錄",
           desc: "放款單篩選、匯出、新增匯款與送簽；已付但沒有匯款單的款項也列在這裡",
           detail: { title: "匯款單", parent: "/admin/disbursements?view=records" },
-          needs: NEEDS_DISBURSEMENTS_EDIT,
+          needs: NEEDS_DISBURSEMENTS_VIEW,
         },
         {
           key: "approvals",
@@ -536,6 +552,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           // 舊網址轉到 ?section=tax／festival／overtime／advances（ADMIN_REDIRECTS）。HR 專屬區塊由頁內依權限隱藏。
           // 2026-12-28 併入「放款」成子分頁，網址與 key 不變。
           key: "expenses",
+          needs: viewOf("finance.expenses"),
           label: "費用與給付",
           href: "/admin/expenses",
           title: "費用與給付",
@@ -546,6 +563,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           // 的「加班超額另計」區塊、畫面上不叫 C單，管理員找不到。給它自己的頁籤直達該區塊；
           // 區塊本身是 HR 專屬（金額不進薪資單），所以 hrOnly，會計不列。
           key: "overtimeC",
+          needs: NEEDS_PAYROLL,
           label: "C單（超過40小時）",
           href: "/admin/expenses?section=overtime",
           title: "C單（超過40小時加班超額另計）",
@@ -597,6 +615,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       // 分頁顯示條件＝兩者聯集（＝原「獎金季發放」的條件），所以這裡不帶 hrOnly／groupFinancials。
       // 批次明細仍是 /admin/bonus-runs/[id]（ADMIN_ROUTES 的 pattern 路由，歸在這個分頁底下）。
       key: "bonus",
+      needs: NEEDS_PAYROLL,
       label: "獎金分潤",
       href: "/admin/bonus-sheet",
       title: "獎金分潤",
@@ -610,6 +629,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       // 模組關閉時公務車分頁不列、總務入口改走值日／總機（sectionsForRole）；/admin/vehicles* 頁面本身也由
       // app/admin/vehicles/layout.tsx 擋下（比其他隱藏模組嚴格）。
       key: "vehicles",
+      needs: viewOf("general.vehicles"),
       label: "公務車",
       href: "/admin/vehicles",
       module: "vehicles",
@@ -649,6 +669,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "duty",
+      needs: viewOf("general.duty"),
       label: "值日／總機",
       href: "/admin/duty-rosters",
       title: "值日生／總機輪播排班",
@@ -656,6 +677,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     },
     {
       key: "announceInfo",
+      needs: viewOf("general.announcements"),
       label: "公告與資訊",
       href: "/admin/announcements",
       children: [
@@ -680,6 +702,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       // 2026-12-28 業主：「名冊放到總務」——客戶／廠商／公司主體由會計區搬入總務區，網址與 key 不變。
       // 會計原本看得到名冊的仍看得到：@hr/rules 把 finance 裡的名冊 key 歸位到這一區，會計預設範圍的總務區只開名冊。
       key: "directory",
+      needs: NEEDS_DIRECTORY,
       label: "名冊",
       href: "/admin/clients",
       children: [
@@ -719,12 +742,14 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       children: [
         {
           key: "leaveTypes",
+          needs: NEEDS_ATTENDANCE,
           label: "假別與簽核流程",
           href: "/admin/leave-types",
           desc: "維護假別並設定各申請類別的簽核者",
         },
         {
           key: "shifts",
+          needs: NEEDS_ATTENDANCE,
           label: "班別",
           href: "/admin/shifts",
           desc: "設定上下班時間",
@@ -732,6 +757,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         },
         {
           key: "calendar",
+          needs: NEEDS_ATTENDANCE,
           label: "行事曆",
           href: "/admin/calendar",
           title: "行事曆 / 假日表",
@@ -739,6 +765,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         },
         {
           key: "rules",
+          needs: NEEDS_SETTINGS,
           label: "規則參數",
           href: "/admin/module-settings",
           title: "規則參數",
@@ -750,6 +777,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       // 2026-12-27 業主：「站台與內部連結」與「選項清單」頁移除（選項改各表單欄位旁就地維護），
       // 站台設定群組只剩員工端功能開放與進階功能；舊網址轉址見 ADMIN_REDIRECTS。
       key: "siteSettings",
+      needs: NEEDS_SETTINGS,
       label: "站台設定",
       href: "/admin/module-settings/ess-tabs",
       children: [
@@ -793,6 +821,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           // 2026-11 加班事前核准制：有加班分鐘、卻沒有已核准加班單的日子（GET /reports/unapproved-overtime）。
           // 權限同其他 HR 報表（API requireHrAdmin）→ hrOnly：會計即使自訂範圍含管理區也不列、直開擋下。
           key: "unapprovedOvertime",
+          needs: NEEDS_ATTENDANCE,
           label: "未核准加班",
           href: "/admin/reports/unapproved-overtime",
           title: "未核准加班報表",
@@ -801,6 +830,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         },
         {
           key: "dashboard",
+          needs: NEEDS_EMPLOYEES,
           label: "人力分析",
           href: "/admin/dashboard",
           desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存。",
@@ -815,12 +845,14 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       children: [
         {
           key: "audit",
+          needs: NEEDS_AUDIT,
           label: "稽核紀錄",
           href: "/admin/audit-logs",
           desc: "誰在什麼時候改了什麼。由資料庫層自動記錄，任何人（含系統管理員）都無法修改或刪除。",
         },
         {
           key: "backups",
+          needs: NEEDS_AUDIT,
           label: "備份快照",
           href: "/admin/backups",
           title: "資料快照備份",
@@ -828,6 +860,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
         },
         {
           key: "notifications",
+          needs: NEEDS_SETTINGS,
           label: "通知中心",
           href: "/admin/notifications",
           desc: "全租戶通知佇列、未讀狀態與提醒追蹤。",
@@ -837,6 +870,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
     {
       // 2026-12-27 業主追加：權限總覽——所有角色 × 功能矩陣，管理員在此調整（即時生效、留稽核）。
       key: "permissions",
+      needs: viewOf("admin.permissions"),
       label: "權限總覽",
       href: "/admin/permissions",
       title: "權限總覽",
@@ -1003,6 +1037,7 @@ function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
       const groupFinancials = child.groupFinancials ?? tab.groupFinancials;
       const groupOverview = child.groupOverview ?? tab.groupOverview;
       const personal = child.personal ?? tab.personal;
+      const needs = child.needs ?? tab.needs;
       return {
         section,
         tab: tab.key,
@@ -1019,6 +1054,7 @@ function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
         ...(groupFinancials ? { groupFinancials: true } : {}),
         ...(groupOverview ? { groupOverview: true } : {}),
         ...(personal ? { personal: true } : {}),
+        ...(needs ? { needs } : {}),
         ...(child.detail ? { detail: child.detail } : {}),
       };
     });
@@ -1036,6 +1072,7 @@ function routesOfTab(section: AdminSectionKey, tab: AdminTab): AdminRoute[] {
       ...(tab.groupFinancials ? { groupFinancials: true } : {}),
       ...(tab.groupOverview ? { groupOverview: true } : {}),
       ...(tab.personal ? { personal: true } : {}),
+      ...(tab.needs ? { needs: tab.needs } : {}),
       ...(tab.detail ? { detail: tab.detail } : {}),
     },
   ];
@@ -1259,6 +1296,8 @@ export interface TabsForSectionOpts {
   canSeeGroupFinancials?: boolean;
   /** false＝不是平台管理員（剔除 groupOverview 分頁／子分頁）；省略＝不判斷。 */
   canSeeGroupOverview?: boolean;
+  /** 權限矩陣查詢（capabilityCheckOf）：帶了就剔除沒有權限的頁；省略＝不判斷。 */
+  can?: CapabilityCheck;
 }
 
 interface NavGate {
@@ -1267,6 +1306,7 @@ interface NavGate {
   modules: AdminModulesConfig | null | undefined;
   canSeeGroupFinancials?: boolean;
   canSeeGroupOverview?: boolean;
+  can?: CapabilityCheck;
 }
 
 function gateOf(section: AdminSectionKey, modules: AdminModulesConfig | null | undefined, opts?: TabsForSectionOpts): NavGate {
@@ -1277,20 +1317,25 @@ function gateOf(section: AdminSectionKey, modules: AdminModulesConfig | null | u
     modules,
     canSeeGroupFinancials: opts?.canSeeGroupFinancials,
     canSeeGroupOverview: opts?.canSeeGroupOverview,
+    can: opts?.can,
   };
+}
+
+function needsMet(can: CapabilityCheck | undefined, needs: NavCapabilityNeed | undefined): boolean {
+  return !can || !needs || can(needs.capability, needs.min);
 }
 
 /** 旗標守門（module／hrOnly／groupFinancials／groupOverview）：child 旗標省略時跟父項走。 */
 function flagsVisible(
   gate: NavGate,
-  flags: { module?: AdminModuleKey; hrOnly?: boolean; groupFinancials?: boolean; groupOverview?: boolean },
+  flags: { module?: AdminModuleKey; hrOnly?: boolean; groupFinancials?: boolean; groupOverview?: boolean; needs?: NavCapabilityNeed },
 ): boolean {
   // 集團收支頁對其他人連直開網址（includeTab）都不列：這一頁沒有「請管理者開放」這回事。
   if (gate.canSeeGroupOverview === false && flags.groupOverview) return false;
   if (!isModuleEnabled(gate.modules, flags.module)) return false;
   if (gate.restricted && flags.hrOnly) return false;
   if (gate.canSeeGroupFinancials === false && flags.groupFinancials) return false;
-  return true;
+  return needsMet(gate.can, flags.needs);
 }
 
 function childVisible(gate: NavGate, tab: AdminTab, child: AdminSubTab): boolean {
@@ -1299,6 +1344,7 @@ function childVisible(gate: NavGate, tab: AdminTab, child: AdminSubTab): boolean
     hrOnly: child.hrOnly ?? tab.hrOnly,
     groupFinancials: child.groupFinancials ?? tab.groupFinancials,
     groupOverview: child.groupOverview ?? tab.groupOverview,
+    needs: child.needs ?? tab.needs,
   };
   if (!flagsVisible(gate, flags)) return false;
   if (!gate.allowedSet) return true;
@@ -1486,7 +1532,15 @@ export function subTabsFor(
  * （會計的人資區入口是 /admin/employees、管理區入口是 /admin/settings/ai-access）；
  * 一個分頁都不剩的分區不列。home 永遠在。
  */
-export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modules?: AdminModulesConfig | null): AdminSection[] {
+export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modules?: AdminModulesConfig | null, can?: CapabilityCheck): AdminSection[] {
+  if (!roleNav && can) {
+    // 權限總覽把整區的頁都關掉 → 那一區不列；第一頁被關掉 → 入口改走第一個看得到的頁。
+    return ADMIN_SECTIONS.flatMap((section) => {
+      if (section.key === "home") return [section];
+      const first = tabsForSection(section.key, modules ?? null, { can })[0];
+      return first ? [first.href === section.href ? section : { ...section, href: first.href }] : [];
+    });
+  }
   if (!roleNav) {
     return ADMIN_SECTIONS.map((section) => {
       if (section.key !== "generalAffairs") return section;
@@ -1504,7 +1558,7 @@ export function sectionsForRole(roleNav: RoleNavConfig | null | undefined, modul
       out.push(section);
       continue;
     }
-    const first = tabsForSection(key, modules ?? null, { roleNav })[0];
+    const first = tabsForSection(key, modules ?? null, { roleNav, can })[0];
     if (!first) continue;
     out.push(first.href === section.href ? section : { ...section, href: first.href });
   }
@@ -1520,8 +1574,8 @@ const GROUP_OVERVIEW_NAV: AdminNavItem = {
 };
 
 /** 側欄（桌機與手機選單共用）：該角色的分區；平台管理員在首頁後面多一項「集團總覽」。 */
-export function navItemsFor(roleNav: RoleNavConfig | null | undefined, modules: AdminModulesConfig | null | undefined, canSeeGroupOverview: boolean): AdminNavItem[] {
-  const [home, ...rest] = sectionsForRole(roleNav, modules);
+export function navItemsFor(roleNav: RoleNavConfig | null | undefined, modules: AdminModulesConfig | null | undefined, canSeeGroupOverview: boolean, can?: CapabilityCheck): AdminNavItem[] {
+  const [home, ...rest] = sectionsForRole(roleNav, modules, can);
   return canSeeGroupOverview ? [home, GROUP_OVERVIEW_NAV, ...rest] : [home, ...rest];
 }
 
@@ -1632,6 +1686,28 @@ export function offLimitsCopy(opts: {
   };
 }
 
+/** 這個網址的頁，權限矩陣夠不夠開。帶 query 的看那個檢視；同路徑多個檢視又沒帶 query → 任一夠就放行。 */
+function pathNeedsMet(pathname: string, can: CapabilityCheck | undefined): boolean {
+  if (!can) return true;
+  const path = normalizeAdminPath(pathname);
+  const { route, section, tab } = resolveAdminPath(path);
+  if (route.exact || tab === null) return true;
+  const query = pathname.includes("?") ? pathname.slice(pathname.indexOf("?") + 1) : "";
+  const byQuery = query ? queryNavFor(section, path, query) : null;
+  if (byQuery) return needsMet(can, byQuery.sub?.needs ?? byQuery.tab.needs);
+  const samePath = ADMIN_ROUTES.filter((r) => !r.pattern && r.prefix === route.prefix && r.section === section);
+  if (route.pattern || path !== route.prefix || samePath.length === 0) {
+    return needsMet(can, route.needs ?? ADMIN_TABS[section].find((t) => t.key === tab)?.needs);
+  }
+  return samePath.some((r) => needsMet(can, r.needs));
+}
+
+/** 被「權限總覽」關掉的頁：直開時整頁顯示的說明（其他原因被擋的見 offLimitsCopy）。 */
+export const MATRIX_OFF_LIMITS_COPY = {
+  title: "你的角色目前不能看這一頁",
+  body: "這一頁已在「管理 → 權限總覽」設定為你的角色看不到；需要的話請老闆或管理員開放。",
+} as const;
+
 /**
  * 這個角色能不能開這個後台網址。AdminShell 對回 false 的路徑不渲染 children、改畫
  * 「此頁未開放給會計」；首頁的卡片也用它決定要不要畫。逐 child 守門：
@@ -1653,10 +1729,13 @@ export function isAdminPathAllowed(opts: {
   canSeeGroupFinancials?: boolean;
   /** false＝不是平台管理員：集團總覽明細頁不放行（HR 也一樣）；省略＝不判斷。 */
   canSeeGroupOverview?: boolean;
+  /** 權限矩陣查詢（capabilityCheckOf）：這一頁需要的等級不夠就不放行；省略＝不判斷。 */
+  can?: CapabilityCheck;
 }): boolean {
   const { roleNav } = opts;
   if (opts.canSeeGroupOverview === false && isGroupOverviewAdminPath(opts.pathname)) return false;
   if (opts.canSeeGroupFinancials === false && isGroupFinancialsAdminPath(opts.pathname)) return false;
+  if (!pathNeedsMet(opts.pathname, opts.can)) return false;
   if (!roleNav) return true;
   const path = normalizeAdminPath(opts.pathname);
   if (path === "/admin") return true;

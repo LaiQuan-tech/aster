@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { logger } from "../lib/logger.js"
+import { requireInternalToken } from "../lib/internal-token.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { settleAttendance } from "../services/settlement.js"
 import { deliverPendingNotifications } from "../services/notification-delivery.js"
@@ -92,20 +93,6 @@ type DetectAndNotifyResult =
       anomalyQueued: number
     }
   | { tenantId: string; ok: false; error: string }
-
-function requireInternalToken(req: Request, res: Response): boolean {
-  const expected = process.env.INTERNAL_JOB_TOKEN
-  if (!expected) {
-    res.status(404).json({ error: "not_found" })
-    return false
-  }
-  const token = req.header("x-internal-job-token") ?? req.header("authorization")?.replace(/^Bearer\s+/i, "")
-  if (token !== expected) {
-    res.status(401).json({ error: "unauthorized" })
-    return false
-  }
-  return true
-}
 
 function requireInternalJobsEnabled(res: Response): boolean {
   if (process.env.ENABLE_INTERNAL_JOBS === "true") return true

@@ -218,6 +218,8 @@ export const tenantSettingsSchema = z.object({
         .optional(),
       /** 工作日誌主動通知（2026-12-25）：沒設＝暫停；見 @hr/rules isWorklogNotificationsEnabled。 */
       worklog: z.object({ notificationsEnabled: z.boolean().optional() }).optional(),
+      /** 會主動通知同仁的排程（每日待辦摘要、專案任務到期提醒）：沒設＝關；見 @hr/rules isScheduledNoticeEnabled。 */
+      scheduledNotices: z.object({ dailyDigest: z.boolean().optional(), projectTaskReminders: z.boolean().optional() }).optional(),
       /** 打卡後宣導彈窗（2026-12-24，services/punch-notice.ts）；title／body 空字串＝用預設文字。改內容＝新版，會再提示一次。 */
       punchNotice: z
         .object({
@@ -344,7 +346,7 @@ tenantRouter.put(
       // payroll、approval 是巢狀設定：合併而不是整鍵覆蓋。payroll：之後在裡面加別的設定不會被只帶 periodUnlockEmpIds 的
       // 請求洗掉；approval：帶 `approval: {}` 不會把老闆洗成空（要清除老闆得明確帶 fallbackApproverEmpId: null）。
       // attendance 同理：只帶 regularLeaveWeekday 不會洗掉 blockApproveOnUnsettledLeave。
-      for (const key of ["payroll", "approval", "attendance", "bonus", "punchNotice", "punchReminders"] as const) {
+      for (const key of ["payroll", "approval", "attendance", "bonus", "punchNotice", "punchReminders", "scheduledNotices"] as const) {
         if (incomingFeatures[key] !== undefined) {
           features[key] = { ...asRecord(currentFeatures[key]), ...asRecord(incomingFeatures[key]) }
         }

@@ -33,8 +33,11 @@ export function requireRole(roles: string[]) {
     setActor(data.id)
 
     // 有效角色：非在職（status ≠ 'active'）一律當 employee（lib/actor-status.ts）——停用／離職帳號不得行使管理權限。
-    if (!roles.includes(actorRoleOf(data.id, data.role, data.status))) {
-      res.status(403).json({ error: "forbidden" })
+    const role = actorRoleOf(data.id, data.role, data.status)
+    // matrixDenied：權限總覽把這個角色在本端點的等級調低了（middleware/matrix-guard.ts）。
+    const matrixDenied = res.locals.matrixDenied as string | undefined
+    if (matrixDenied || !roles.includes(role)) {
+      res.status(403).json({ error: "forbidden", ...(matrixDenied ? { message: matrixDenied } : {}) })
       return
     }
 

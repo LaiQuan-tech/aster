@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
+import { canSeePayrollMoney } from "../middleware/capability.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { isHrRole, resolveSelf } from "../middleware/scope.js"
@@ -112,7 +113,7 @@ employeeStatementsRouter.get(
     }
     try {
       const self = await resolveSelf(tenantId, req.auth!.userId)
-      const canSeeMoney = isHrRole(self?.role)
+      const canSeeMoney = await canSeePayrollMoney(tenantId, req.auth!.userId, self?.role)
       const today = todayKey(await getTenantTimezone(tenantId))
       let periods = await periodsWithData(tenantId, id, canSeeMoney)
       const period = parsed.data.period ?? defaultStatementPeriod(periods, today)
@@ -162,7 +163,7 @@ async function statementXlsx(req: Request, res: Response, next: NextFunction, ki
   }
   try {
     const self = await resolveSelf(tenantId, req.auth!.userId)
-    const canSeeMoney = isHrRole(self?.role)
+    const canSeeMoney = await canSeePayrollMoney(tenantId, req.auth!.userId, self?.role)
     if (kind === "payslip" && !canSeeMoney) {
       res.status(403).json({ error: "forbidden" })
       return

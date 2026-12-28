@@ -26,6 +26,8 @@ import { getAdvanceSettlementPreview } from "@/lib/advances-api";
 import { advanceDate, advanceSubject, type SettlementPreview } from "@/lib/advance-view";
 import { money } from "@/lib/cash-payouts-api";
 import { hubOutstandingAdvances, hubRequestedAdvances } from "@/lib/finance-hub-data";
+import { apiErrorMessage } from "@/lib/api-client";
+import { AdvanceVoidSheet } from "@/components/finance/AdvanceVoidSheet";
 import { AdvanceSettleSheet, type AdvanceRow } from "@/components/finance/AdvanceSettleSheet";
 
 /** 撥款管道詢問（原頁的兩段 confirm）：確定＝現金；取消→再問匯款；再取消＝放棄。 */
@@ -62,6 +64,9 @@ export function AdvancesSection({
   // 核銷前預覽：按「核銷」先讀預覽，確認對話框列出綁定的憑證、實支合計與差額，財務確認後才送出核銷。
   const [settleTarget, setSettleTarget] = useState<AdvanceRow | null>(null);
   const [preview, setPreview] = useState<SettlementPreview | null>(null);
+
+  const [voidTarget, setVoidTarget] = useState<AdvanceRow | null>(null);
+  const [voidError, setVoidError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -136,16 +141,16 @@ export function AdvancesSection({
     setPreview(null);
   }
 
-  async function onVoid(a: AdvanceRow) {
-    const reason = window.prompt(`作廢這筆預支（${empName(a.employee_id)} ${money(Number(a.amount))} 元）？請填原因（例：測試資料）`);
-    if (!reason?.trim()) return;
-    setBusyId(a.id); setError(null); setMessage(null);
+  /** 確認視窗（AdvanceVoidSheet）按下「作廢」：失敗的說明留在視窗裡，讓人改完再送。 */
+  async function onVoid(a: AdvanceRow, reason: string, moneyRecovered?: boolean) {
+    setBusyId(a.id); setVoidError(null); setMessage(null);
     try {
-      await voidAdvance(a.id, reason.trim());
-      setMessage("已作廢，不再出現在待處理。");
+      await voidAdvance(a.id, reason, moneyRecovered);
+      setVoidTarget(null);
+      setMessage(moneyRecovered === false ? "已作廢，並註明款項尚未收回。" : "已作廢，不再出現在待處理。");
       await load(); onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "作廢失敗");
+      setVoidError(apiErrorMessage(err, "作廢失敗"));
     } finally { setBusyId(null); }
   }
 
@@ -226,7 +231,7 @@ export function AdvancesSection({
                         >
                           核銷
                         </button>
-                        <button type="button" onClick={() => void onVoid(a)} disabled={busyId === a.id} className="ml-3 text-xs text-red-600 underline disabled:opacity-50">作廢</button>
+                        <button type="button" onClick={() => { setVoidError(null); setVoidTarget(a); }} disabled={busyId === a.id} className="ml-3 text-xs text-red-600 underline disabled:opacity-50">作廢</button>
                       </td>
                     </tr>
                   );
@@ -266,7 +271,7 @@ export function AdvancesSection({
                   </span>
                 </span>
                 <span className="flex items-center gap-3">
-                  <button type="button" onClick={() => void onVoid(a)} disabled={busyId === a.id} className="text-xs text-red-600 underline disabled:opacity-50">作廢</button>
+                  <button type="button" onClick={() => { setVoidError(null); setVoidTarget(a); }} disabled={busyId === a.id} className="text-xs text-red-600 underline disabled:opacity-50">作廢</button>
                   <PrimaryButton onClick={() => void onPay(a)} disabled={busyId === a.id}>
                     {busyId === a.id ? "撥款中…" : "撥款"}
                   </PrimaryButton>
@@ -334,6 +339,14 @@ export function AdvancesSection({
         )}
       </Card>
 
+      <AdvanceVoidSheet
+        target={voidTarget}
+        empName={empName}
+        busy={voidTarget !== null && busyId === voidTarget.id}
+        error={voidError}
+        onClose={() => setVoidTarget(null)}
+        onConfirm={(a, reason, moneyRecovered) => void onVoid(a, reason, moneyRecovered)}
+      />
       <AdvanceSettleSheet
         target={settleTarget}
         initialPreview={preview}

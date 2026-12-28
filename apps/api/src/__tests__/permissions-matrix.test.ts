@@ -58,27 +58,65 @@ describe("GET /permissions", () => {
 
 describe("PUT /permissions/cell", () => {
   it("改一格即時生效並留稽核；改回預設移除覆寫", async () => {
-    const res = await as(TOK.hr)(request(app).put("/permissions/cell")).send({
+    const res = await as(TOK.boss)(request(app).put("/permissions/cell")).send({
       capability: "finance.disbursements", role: "hr_admin", level: "view",
     })
     expect(res.status).toBe(200)
     expect(fake.db.tenants[0].features.permissionMatrix["finance.disbursements"].hr_admin).toBe("view")
     expect(fake.db.audit_logs).toHaveLength(1)
-    await as(TOK.hr)(request(app).put("/permissions/cell")).send({
-      capability: "finance.disbursements", role: "hr_admin", level: "edit",
+    await as(TOK.boss)(request(app).put("/permissions/cell")).send({
+      capability: "finance.disbursements", role: "hr_admin", level: "approve",
     })
     expect(fake.db.tenants[0].features.permissionMatrix).toBeUndefined()
   })
-  it("老闆列鎖定；HR 不能把自己鎖死；改權限不能外放給會計", async () => {
+  it("老闆列鎖定；HR 不能動改權限這一列（也就不能把自己鎖死）；改權限不能外放給會計", async () => {
     expect((await as(TOK.boss)(request(app).put("/permissions/cell")).send({
       capability: "hr.payroll", role: "platform_admin", level: "none",
     })).status).toBe(409)
     expect((await as(TOK.hr)(request(app).put("/permissions/cell")).send({
       capability: "admin.permissions", role: "hr_admin", level: "none",
-    })).body.error).toBe("cannot_lock_self")
+    })).body.error).toBe("boss_only")
     expect((await as(TOK.boss)(request(app).put("/permissions/cell")).send({
       capability: "admin.permissions", role: "accountant", level: "edit",
     })).status).toBe(409)
+  })
+})
+
+describe("金流格子只有老闆能改；鎖定格子不能改（2026-12-28）", () => {
+  const put = (t: string, capability: string, role: string, level: string) =>
+    as(t)(request(app).put("/permissions/cell")).send({ capability, role, level })
+  it("HR 改薪資／放款／費用／名冊／分潤／考核獎金 → 403 並說明；其他格子照樣能改", async () => {
+    for (const cap of ["hr.payroll", "hr.kpi", "finance.disbursements", "finance.expenses", "finance.directory", "projects.profitShare", "admin.permissions"]) {
+      const res = await put(TOK.hr, cap, "hr_admin", "view")
+      expect(res.status).toBe(403)
+      expect(res.body.message).toContain("老闆")
+    }
+    expect(fake.db.tenants[0].features.permissionMatrix).toBeUndefined()
+    expect((await put(TOK.hr, "general.vehicles", "accountant", "edit")).status).toBe(200)
+  })
+  it("尚未開放調整的格子、那一格沒有的等級 → 409，不寫入", async () => {
+    const locked = await put(TOK.boss, "hr.payroll", "accountant", "view")
+    expect(locked.status).toBe(409)
+    expect(locked.body.message).toContain("尚未開放調整")
+    expect((await put(TOK.boss, "review.approve", "manager", "none")).status).toBe(409)
+    expect((await put(TOK.boss, "hr.payroll", "hr_admin", "approve")).body.error).toBe("level_not_available")
+    expect(fake.db.tenants[0].features.permissionMatrix).toBeUndefined()
+  })
+  it("GET 附上每列能不能改與原因", async () => {
+    const row = (body: { matrix: Array<{ capability: string }> }, cap: string) => body.matrix.find((r) => r.capability === cap)
+    const hr = (await as(TOK.hr)(request(app).get("/permissions"))).body
+    expect(row(hr, "hr.payroll")).toMatchObject({ editable: false, cells: { accountant: { locked: true, lockReason: "尚未開放調整" } } })
+    expect(row(hr, "general.vehicles")).toMatchObject({ editable: true, readOnlyReason: null })
+    const boss = (await as(TOK.boss)(request(app).get("/permissions"))).body
+    expect(row(boss, "hr.payroll")).toMatchObject({ editable: true, readOnlyReason: null })
+  })
+  it("老闆已停用 → 老闆捷徑失效", async () => {
+    fake.db.employees.push({ ...emp("bbbbbbbb-0000-4000-8000-000000000005", "user-x", "employee"), status: "inactive" })
+    fake.db.tenants[0].features = { approval: { fallbackApproverEmpId: "bbbbbbbb-0000-4000-8000-000000000005" } }
+    expect((await as("user-x")(request(app).get("/disbursements"))).status).toBe(403)
+    expect((await put("user-x", "general.vehicles", "accountant", "edit")).status).toBe(403)
+    fake.db.employees[4].status = "active"
+    expect((await as("user-x")(request(app).get("/disbursements"))).status).not.toBe(403)
   })
 })
 

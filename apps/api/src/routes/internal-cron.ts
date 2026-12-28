@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
+import { requireInternalToken } from "../lib/internal-token.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { realignLeaveYears } from "../services/leave-year.js"
@@ -8,11 +9,12 @@ import { AnnualLeaveError, grantAnnualLeave } from "../services/annual-leave.js"
 import { CalendarImportNotMigratedError, runHolidayImportJob } from "../services/holiday-import.js"
 import { runVehicleReminders } from "../services/vehicle-reminders.js"
 import { VehicleSchemaMissingError } from "../services/vehicle-settings.js"
-import { isWorklogModuleEnabled, isWorklogNotificationsEnabled } from "@hr/rules"
+import { isScheduledNoticeEnabled, isWorklogModuleEnabled, isWorklogNotificationsEnabled, type ScheduledNoticeKey } from "@hr/rules"
 import { worklogTablesExist } from "../lib/schema-compat.js"
 import { runPunchRemindersForAll } from "../services/punch-reminders.js"
 import { runWorklogOverdueScan, runWorklogWeeklyReminder, type WorklogJobResult } from "../services/worklog-jobs.js"
 import { runDailyDigest } from "../services/daily-digest.js"
+import { runProjectTaskReminders } from "../services/project-task-reminders.js"
 
 /**
  * 排程端點（worker 呼叫；W1 年度給假、國定假日匯入）——2026-09-23 WP9。
@@ -29,31 +31,17 @@ import { runDailyDigest } from "../services/daily-digest.js"
  * 不影響其他租戶」。日期一律**用租戶自己的時區**算今天（不是伺服器時區也不是寫死台北）：
  * `asOf` 省略時由 service（年度給假）取 `todayKey(tenantTz)`。
  *
- * 守門 `requireInternalToken`／`requireInternalJobsEnabled` 是從
- * `routes/internal-jobs.ts:92-110` **原樣複製**過來的（該檔屬別的工作包，不共用匯出以免
- * 互改同一個檔）。改動時兩邊要一起改：token 未設＝404（對外裝作沒有這條路由）、
- * token 不符＝401、`ENABLE_INTERNAL_JOBS` 非 'true' ＝409。
+ *   POST /internal/daily-digest              worker 每日 08:30 台北（每日待辦摘要；租戶開關 scheduledNotices.dailyDigest，預設關）
+ *   POST /internal/project-tasks/reminders   worker 每日 08:40 台北（專案任務到期提醒；scheduledNotices.projectTaskReminders，預設關）
+ *
+ * 守門：`requireInternalToken`（lib/internal-token.ts，共用）：token 未設＝404、不符＝401；
+ * `ENABLE_INTERNAL_JOBS` 非 'true' ＝409。
  */
 export const internalCronRouter = Router()
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/
 
-/** 複製自 `routes/internal-jobs.ts:92-104`（見檔頭說明）。 */
-function requireInternalToken(req: Request, res: Response): boolean {
-  const expected = process.env.INTERNAL_JOB_TOKEN
-  if (!expected) {
-    res.status(404).json({ error: "not_found" })
-    return false
-  }
-  const token = req.header("x-internal-job-token") ?? req.header("authorization")?.replace(/^Bearer\s+/i, "")
-  if (token !== expected) {
-    res.status(401).json({ error: "unauthorized" })
-    return false
-  }
-  return true
-}
-
-/** 複製自 `routes/internal-jobs.ts:106-110`（見檔頭說明）。 */
+/** 與 routes/internal-jobs.ts 同一條規則（見檔頭說明）。 */
 function requireInternalJobsEnabled(res: Response): boolean {
   if (process.env.ENABLE_INTERNAL_JOBS === "true") return true
   res.status(409).json({ error: "internal_jobs_paused" })
@@ -390,21 +378,37 @@ internalCronRouter.get("/internal/cron/punch-reminders", async (req: Request, re
   }
 })
 
-/** POST /internal/daily-digest — 每日待辦摘要（各角色例外彙總，2026-12-27）。 */
-internalCronRouter.post("/internal/daily-digest", async (req: Request, res: Response, next: NextFunction) => {
-  if (!requireInternalToken(req, res)) return
-  if (!requireInternalJobsEnabled(res)) return
-  try {
-    const tenantIds = await activeTenantIds("POST /internal/daily-digest")
-    const results = []
-    for (const tenantId of tenantIds) {
-      try {
-        const r = await runDailyDigest(tenantId)
-        results.push({ tenantId, ok: true, queued: r.queued })
-      } catch (err) {
-        results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : String(err) })
+/**
+ * 會發通知給真人的排程：逐租戶看開關（tenants.features.scheduledNotices，預設關），
+ * 沒開的租戶回 `skipped`、什麼都不讀不寫；一個租戶失敗不影響其他租戶。
+ */
+function scheduledNoticeRoute(path: string, key: ScheduledNoticeKey, run: (tenantId: string) => Promise<{ queued: number }>) {
+  internalCronRouter.post(path, async (req: Request, res: Response, next: NextFunction) => {
+    if (!requireInternalToken(req, res)) return
+    if (!requireInternalJobsEnabled(res)) return
+    try {
+      const { data, error } = await supabaseAdmin.from("tenants").select("id, features").eq("status", "active")
+      if (error) throw new Error(`POST ${path} (tenants): ${error.message}`)
+      const tenants = (data ?? []) as Array<{ id: string; features: unknown }>
+      const results = []
+      for (const { id: tenantId, features } of tenants) {
+        if (!isScheduledNoticeEnabled(features, key)) {
+          results.push({ tenantId, ok: true, skipped: true, reason: "disabled", queued: 0 })
+          continue
+        }
+        try {
+          results.push({ tenantId, ok: true, queued: (await run(tenantId)).queued })
+        } catch (err) {
+          logger.error({ err, tenantId, path }, "scheduled notice failed")
+          results.push({ tenantId, ok: false, error: err instanceof Error ? err.message : String(err) })
+        }
       }
+      res.status(200).json({ skipped: results.every((r) => "skipped" in r), results })
+    } catch (err) {
+      next(err)
     }
-    res.status(200).json({ results })
-  } catch (err) { next(err) }
-})
+  })
+}
+
+scheduledNoticeRoute("/internal/daily-digest", "dailyDigest", runDailyDigest)
+scheduledNoticeRoute("/internal/project-tasks/reminders", "projectTaskReminders", runProjectTaskReminders)

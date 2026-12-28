@@ -1,4 +1,4 @@
-import { accountantTabAllowed } from "@hr/rules"
+import { accountantTabAllowed, canPermission } from "@hr/rules"
 import { countLeaveExpiry } from "./annual-leave-expiry.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
@@ -612,8 +612,16 @@ export async function buildBossSummary(
   const bossEmpId = bossEmpIdOf(input.features)
   // 2026-10-27：platform_admin 視同老闆（lib/boss.ts）。
   const isBoss = isBossOrPlatformAdmin(bossEmpId, { id: input.selfEmpId, role: input.role })
+  const roleScope = bossSummaryScope(input.role, input.features)
+  // 權限總覽收緊過的角色，首頁也不能再看到那一塊的數字（老闆不受限）。
+  const can = (capability: string) => isBoss || canPermission(input.features, input.role, capability, "view")
   const scope: BossScope = {
-    ...bossSummaryScope(input.role, input.features),
+    ...roleScope,
+    attendance: roleScope.attendance && can("hr.attendance"),
+    overtime: roleScope.overtime && can("hr.attendance"),
+    people: roleScope.people && can("hr.employees"),
+    receivables: roleScope.receivables && can("finance.disbursements"),
+    monthDisbursements: roleScope.monthDisbursements && can("finance.disbursements"),
     groupFinancials: input.groupFinancials ?? legacyGroupFinancials(input.role),
     isBoss,
   }

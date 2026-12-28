@@ -293,8 +293,14 @@ export {
   canPermission,
   permissionMatrix,
   withPermissionOverride,
+  permissionOptions,
+  permissionLockReason,
+  BOSS_ONLY_CAPABILITIES,
+  type PermissionCell,
   type PermissionRole,
   type PermissionLevel,
   type CapabilityDef,
   type CapabilityKey,
 } from "./permissions.js";
+// 2026-12-28 會寄通知給真人的排程（每日待辦摘要、專案任務到期提醒）：租戶開關，預設關閉
+export { isScheduledNoticeEnabled, SCHEDULED_NOTICE_KEYS, type ScheduledNoticeKey } from "./scheduled-notices.js";

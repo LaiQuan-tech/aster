@@ -5,10 +5,12 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
+import { selectAllPages } from "../lib/select-all-pages.js"
 import { writeAuditLog } from "../services/audit.js"
 import { PERIOD_RE, assertPeriodOpen } from "../services/period-lock.js"
 import {
   buildSettlementPreview,
+  isCountedClaimStatus,
   loadBoundClaims,
   summariseAdvanceSettlement,
   withRequestSummaries,
@@ -82,27 +84,22 @@ advancesRouter.get(
     const tenantId = res.locals.tenantId as string
     try {
       const self = await resolveSelf(tenantId, req.auth?.userId)
-      let query = supabaseAdmin.from("advances").select(ADV_COLS).eq("tenant_id", tenantId)
-
       const scopeMine = req.query.scope === "mine"
-      if (isFinance(self?.role) && !scopeMine) {
-        const employeeId = typeof req.query.employeeId === "string" ? req.query.employeeId : null
-        if (employeeId) query = query.eq("employee_id", employeeId)
-      } else {
-        // 非財務角色（或 scope=mine）：無論傳什麼 employeeId 都鎖定本人。
-        query = query.eq("employee_id", self?.id ?? "00000000-0000-0000-0000-000000000000")
-      }
+      // 非財務角色（或 scope=mine）：無論傳什麼 employeeId 都鎖定本人。
+      const employeeId =
+        isFinance(self?.role) && !scopeMine
+          ? (typeof req.query.employeeId === "string" && req.query.employeeId) || null
+          : (self?.id ?? "00000000-0000-0000-0000-000000000000")
       const status = typeof req.query.status === "string" ? req.query.status : null
-      if (status) query = query.eq("status", status)
-
-      const { data, error } = await query.order("created_at", { ascending: false })
-      if (error) {
-        next(new Error(`GET /advances: ${error.message}`))
-        return
-      }
+      const data = await selectAllPages<unknown>((from, to) => {
+        let query = supabaseAdmin.from("advances").select(ADV_COLS).eq("tenant_id", tenantId)
+        if (employeeId) query = query.eq("employee_id", employeeId)
+        if (status) query = query.eq("status", status)
+        return query.order("created_at", { ascending: false }).order("id", { ascending: true }).range(from, to)
+      }, "GET /advances")
       // 每列附上對應申請單的摘要（`request`：日期／地點／事由）——員工選「這筆是哪次預支的花費」、
       // 財務認「這是哪一趟」都要用；ADV_COLS 是串接字串，supabase-js 推不出列型別 → 明確轉型。
-      const rows = (data ?? []) as unknown as Array<Record<string, unknown> & { request_id: unknown }>
+      const rows = data as unknown as Array<Record<string, unknown> & { request_id: unknown }>
       res.status(200).json({ advances: await withRequestSummaries(tenantId, rows) })
     } catch (err) {
       next(err)
@@ -129,26 +126,28 @@ advancesRouter.get(
   async (_req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     try {
-      const { data, error } = await supabaseAdmin
-        .from("advances")
-        .select(ADV_COLS)
-        .eq("tenant_id", tenantId)
-        .eq("status", "paid")
-        .order("paid_at", { ascending: true })
-      if (error) {
-        next(new Error(`GET /advances/outstanding: ${error.message}`))
-        return
-      }
-      // ADV_COLS 是串接字串，supabase-js 推不出列型別 → 明確轉型後再處理。
-      const { data: cfg } = await supabaseAdmin
+      const data = await selectAllPages<unknown>(
+        (from, to) =>
+          supabaseAdmin
+            .from("advances")
+            .select(ADV_COLS)
+            .eq("tenant_id", tenantId)
+            .eq("status", "paid")
+            .order("paid_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        "GET /advances/outstanding",
+      )
+      const { data: cfg, error: cfgError } = await supabaseAdmin
         .from("expense_settings")
         .select("advance_overdue_days")
         .eq("tenant_id", tenantId)
         .maybeSingle()
+      if (cfgError) throw new Error(`GET /advances/outstanding (settings): ${cfgError.message}`)
       const overdueDays = cfg ? Number(cfg.advance_overdue_days) : 30
 
       // ADV_COLS 是串接字串，supabase-js 推不出列型別 → 明確轉型後再處理。
-      const rows = (data ?? []) as unknown as Array<Record<string, unknown> & { request_id: unknown }>
+      const rows = data as unknown as Array<Record<string, unknown> & { request_id: unknown }>
       const now = Date.now()
       const advances = (await withRequestSummaries(tenantId, rows)).map((a) => {
         const days = a.paid_at
@@ -433,6 +432,8 @@ advancesRouter.post(
 /**
  * POST /advances/:id/void — 管理員作廢（2026-12-28 業主：測試資料清除）。
  * requested／paid 可作廢（必填原因，留稽核）；settled 不可（已入帳）。作廢後不再出現在待處理／未核銷。
+ * 2026-12-28：已撥款（paid）的還有兩個條件——還有報銷單綁著它不能作廢（單子會變成沒人付），
+ * 而且要註明錢有沒有收回來（`moneyRecovered`），沒收回的會寫在備註與稽核，才追得到。
  */
 advancesRouter.post(
   "/advances/:id/void",
@@ -442,28 +443,46 @@ advancesRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     const tenantId = res.locals.tenantId as string
     const id = req.params.id as string
-    const parsed = z.object({ reason: z.string().trim().min(1).max(250) }).safeParse(req.body)
+    const parsed = z.object({ reason: z.string().trim().min(1).max(250), moneyRecovered: z.boolean().optional() }).safeParse(req.body)
     if (!parsed.success) {
-      res.status(400).json({ error: "reason_required" })
+      res.status(400).json({ error: "reason_required", message: "請填寫作廢原因（250 字內）" })
       return
     }
     try {
       const self = await resolveSelf(tenantId, req.auth?.userId)
-      const { data: adv } = await supabaseAdmin
+      const { data: adv, error: loadErr } = await supabaseAdmin
         .from("advances").select("id, status, amount").eq("tenant_id", tenantId).eq("id", id).maybeSingle()
+      if (loadErr) { next(new Error(`POST void (load): ${loadErr.message}`)); return }
       if (!adv) { res.status(404).json({ error: "not_found" }); return }
       if (adv.status === "settled" || adv.status === "voided") {
-        res.status(409).json({ error: "not_voidable", status: adv.status }); return
+        res.status(409).json({
+          error: "not_voidable", status: adv.status,
+          message: adv.status === "settled" ? "這筆預支已經核銷入帳，不能作廢" : "這筆預支已經作廢過了",
+        }); return
       }
+      const { reason, moneyRecovered } = parsed.data
+      const paid = adv.status === "paid"
+      // 已撤回／退件的單不算（與核銷同一套）。還沒撥款的一樣查：單子可能先綁好了。
+      const bound = (await loadBoundClaims(tenantId, id)).filter((c) => isCountedClaimStatus(c.status))
+      if (bound.length > 0) {
+        res.status(409).json({
+          error: "advance_has_claims", claimCount: bound.length,
+          message: `還有 ${bound.length} 張報銷單用這筆預支，不能直接作廢。請先核銷這筆預支，或把那些報銷單退回、解除綁定後再作廢。`,
+        }); return
+      }
+      if (paid && moneyRecovered === undefined) {
+        res.status(400).json({ error: "money_recovered_required", message: "這筆預支已經撥款，請先註明款項是否已收回再作廢" }); return
+      }
+      const moneyNote = paid ? (moneyRecovered ? "（款項已收回）" : "（款項未收回）") : ""
       const { data: updated, error } = await supabaseAdmin
         .from("advances")
-        .update({ status: "voided", note: `作廢：${parsed.data.reason}`, updated_at: new Date().toISOString() })
-        .eq("tenant_id", tenantId).eq("id", id).in("status", ["requested", "paid"]).select("id")
+        .update({ status: "voided", note: `作廢${moneyNote}：${reason}`, updated_at: new Date().toISOString() })
+        .eq("tenant_id", tenantId).eq("id", id).eq("status", adv.status).select("id")
       if (error) { next(new Error(`POST void: ${error.message}`)); return }
-      if (!updated || updated.length === 0) { res.status(409).json({ error: "not_voidable" }); return }
+      if (!updated || updated.length === 0) { res.status(409).json({ error: "not_voidable", message: "這筆預支剛被別人處理過，請重新整理再看" }); return }
       await writeAuditLog({
         tenantId, tableName: "advances", recordId: id, action: "UPDATE",
-        oldRow: { status: adv.status }, newRow: { status: "voided", amount: adv.amount, reason: parsed.data.reason },
+        oldRow: { status: adv.status }, newRow: { status: "voided", amount: adv.amount, reason, ...(paid ? { moneyRecovered } : {}) },
         actorEmpId: self?.id, context: "POST /advances/:id/void",
       })
       res.status(200).json({ id, status: "voided" })

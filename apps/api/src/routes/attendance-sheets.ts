@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
+import { canSeePayrollMoney } from "../middleware/capability.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin, requireFinance } from "../middleware/role.js"
 import { isHrRole, isFinanceRole, managedDeptIds, resolveSelf, type SelfEmployee } from "../middleware/scope.js"
@@ -159,7 +160,7 @@ async function requireCaller(req: Request, res: Response): Promise<Caller | null
     res.status(403).json({ error: "not_an_employee" })
     return null
   }
-  return { self, isHr: isFinanceRole(self.role), canSeeMoney: isHrRole(self.role) }
+  return { self, isHr: isFinanceRole(self.role), canSeeMoney: await canSeePayrollMoney(tenantId, userId, self.role) }
 }
 
 /** Employee ids a non-HR caller may see: own + everyone in the departments they manage. */

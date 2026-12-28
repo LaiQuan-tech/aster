@@ -300,7 +300,7 @@ describe("GET／PUT /nhi-dependents-count/:employeeId", () => {
   it("欄位未套用：GET 回 available=false（退回明細）、PUT 503", async () => {
     fake.db.nhi_dependents = [dep(EMP)]
     // 前面幾次 employees 查詢是登入／角色判斷（requireTenant／requireHrAdmin），放過後才讓本路由的查詢撞「欄位不存在」。
-    const AUTH_SELECTS = 1
+    const AUTH_SELECTS = 2 // 權限總覽（requireTenant）＋requireHrAdmin；這個小 app 沒有請求內快取
     fake.injectError({
       table: "employees",
       action: "select",

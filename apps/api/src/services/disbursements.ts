@@ -2671,7 +2671,7 @@ export async function assertPaymentsAccepted(
       })),
     })
   }
-  if (!isHrRole(actor.role)) throw new DisbursementError(403, "acceptance_force_forbidden")
+  if (!canForcePay(actor)) throw new DisbursementError(403, "acceptance_force_forbidden")
   const reason = opts.reason?.trim()
   if (!reason) throw new DisbursementError(400, "force_reason_required")
   await writeAuditLog({
@@ -2737,8 +2737,13 @@ async function assertOtherPayeeApprovedByBoss(tenantId: string, current: Disburs
   }
 }
 
+/** 可不可以跳過簽核／驗收強制付款：看權限矩陣（路由帶 canForce）；沒帶＝舊規則（HR／平台管理員）。 */
+function canForcePay(actor: Actor): boolean {
+  return actor.canForce ?? isHrRole(actor.role)
+}
+
 export function assertForcePayAllowed(actor: Actor, reason: string | null | undefined): string {
-  if (!isHrRole(actor.role)) {
+  if (!canForcePay(actor)) {
     throw new DisbursementError(409, "approval_required", { hint: "放款需經簽核核准後才能付款，請先送簽。" })
   }
   const trimmed = reason?.trim()
@@ -3144,8 +3149,8 @@ async function replaceAllocations(tenantId: string, disbursementId: string, next
   await insertAllocations(tenantId, disbursementId, next.slice(keep))
 }
 
-/** 呼叫者：`role` 是 employees.role（`isHrRole` 判斷強制放行用；省略＝非 HR）。 */
-export type Actor = { empId: string | null; role?: string | null; active?: boolean }
+/** 呼叫者：`role` 是 employees.role（省略＝非 HR）；`canForce` 見 canForcePay。 */
+export type Actor = { empId: string | null; role?: string | null; active?: boolean; canForce?: boolean }
 
 /**
  * 建立匯款單。`status:'paid'` 立即連動期款（先驗證期款可付，再寫）。

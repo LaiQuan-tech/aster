@@ -73,6 +73,11 @@ export const SCHEDULED_JOBS: ScheduledJob[] = [
   { id: "holiday-calendar-import", queue: ATTENDANCE_QUEUE, pattern: "30 7 * * *", data: {},
     endpoint: "/internal/calendar/holiday-import", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY,
     body: (d) => ({ ...dateOnly(d), ...(d?.force === true ? { force: true } : {}) }) },
+  // 每日待辦摘要、專案任務到期提醒（2026-12-28）：租戶開關 features.scheduledNotices 預設關，沒開 API 回 skipped；同日去重。
+  { id: "daily-digest", queue: ATTENDANCE_QUEUE, pattern: "30 8 * * *", data: {},
+    endpoint: "/internal/daily-digest", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: () => ({}) },
+  { id: "project-task-reminders", queue: ATTENDANCE_QUEUE, pattern: "40 8 * * *", data: {},
+    endpoint: "/internal/project-tasks/reminders", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: () => ({}) },
   // 公務車到期提醒：API 以 vehicle_reminder_log 去重。
   { id: "vehicle-reminders", queue: ATTENDANCE_QUEUE, pattern: "0 8 * * *", data: {},
     endpoint: "/internal/vehicles/reminders", timeoutMs: DEFAULT_TIMEOUT_MS, opts: RETRY, body: dateOnly },
