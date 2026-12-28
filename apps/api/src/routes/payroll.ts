@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { resolveSelf } from "../middleware/scope.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { applyEmployeeSalaryPolicy, applyNightPolicy } from "../services/employee-features.js"
@@ -800,8 +801,15 @@ payrollRouter.post(
       // 一次性加減項（前期更正）有異動、草稿還沒跟上 → 擋下來請先重新執行薪資作業。不擋的話，定稿之後這個月就不能再改，
       // 那筆補發／扣回會永遠沒進薪資單（services/payroll-adjustments.ts 的 adjustmentsStale）。
       // 固定津貼（2026-11-08）比照加減項：執行薪資之後改了津貼、草稿還沒跟上 → 擋下來請先重新執行。
-      if (typeof existing.employee_id === "string") {
-        const currentFixed = await loadFixedAllowancesByEmployee(tenantId, existing.period as string, [existing.employee_id])
+      // 這幾項都是純讀取、彼此不依賴 → 一起發出，下面照原順序 await 與判斷（lib/parallel.ts）；定稿後的二次檢查會全部重讀。
+      const [slipEmp, slipPeriod] = [existing.employee_id as string, existing.period as string]
+      const hasEmp = typeof existing.employee_id === "string"
+      const fixedP = hasEmp ? early(() => loadFixedAllowancesByEmployee(tenantId, slipPeriod, [slipEmp])) : null
+      const pensionP = hasEmp ? early(() => currentPensionSettings(tenantId, slipEmp, slipPeriod)) : null
+      const adjustmentsP = hasEmp ? early(() => loadAdjustmentsByEmployee(tenantId, slipPeriod, [slipEmp])) : null
+      const reviewP = hasEmp ? early(() => reviewDraft(tenantId, slipEmp, slipPeriod, existing.breakdown)) : null
+      if (fixedP && pensionP) {
+        const currentFixed = await fixedP
         if (fixedAllowancesStale(embeddedFixedAllowancesOf(existing.breakdown), currentFixed.get(existing.employee_id))) {
           res.status(409).json({
             error: "fixed_allowances_stale",
@@ -811,7 +819,7 @@ payrollRouter.post(
           return
         }
         // 勞退設定（手填提繳工資、適用新制）在執行薪資之後改過 → 同樣擋（雇主提撥率是規則參數，不比）。
-        const effective = await currentPensionSettings(tenantId, existing.employee_id, existing.period as string)
+        const effective = await pensionP
         // 調薪中（2026-11-17）：草稿之後才開始／取消／完成調薪 → 擋下來請重跑。
         if (salaryRaiseStale(existing.breakdown, salaryRaiseRefOf(effective as never))) {
           res.status(409).json({
@@ -830,8 +838,8 @@ payrollRouter.post(
           return
         }
       }
-      if (typeof existing.employee_id === "string") {
-        const current = await loadAdjustmentsByEmployee(tenantId, existing.period as string, [existing.employee_id])
+      if (adjustmentsP) {
+        const current = await adjustmentsP
         if (adjustmentsStale(embeddedAdjustmentsOf(existing.breakdown), current.get(existing.employee_id))) {
           res.status(409).json({
             error: "adjustments_stale",
@@ -844,9 +852,9 @@ payrollRouter.post(
 
       let approvedDiff: ApprovedAmountDiff | null = null
       let dailyWageLeave: DailyWageLeave | null = null
-      if (typeof existing.employee_id === "string") {
+      if (reviewP) {
         const period = existing.period as string
-        const review = await reviewDraft(tenantId, existing.employee_id, period, existing.breakdown)
+        const review = await reviewP
         // 執行薪資會略過的人，留著的舊草稿也不能定案（查詢失敗會丟錯，不放行）。
         const blocked = finalizeGateConflict(period, await loadRunGates(tenantId, period, review.gateScope), review.unsettledBeyondCap)
         if (blocked) {
@@ -917,9 +925,13 @@ payrollRouter.post(
         let blocked: ReturnType<typeof finalizeGateConflict> = null
         let stale: "adjustments_stale" | "fixed_allowances_stale" | "pension_settings_stale" | "salary_raise_stale" | "payslip_outdated" | null = null
         try {
-          const after = await loadAdjustmentsByEmployee(tenantId, updated.period as string, [empId])
-          const afterFixed = await loadFixedAllowancesByEmployee(tenantId, updated.period as string, [empId])
-          const afterPension = await currentPensionSettings(tenantId, empId, updated.period as string)
+          const afterP = early(() => loadAdjustmentsByEmployee(tenantId, updated.period as string, [empId]))
+          const afterFixedP = early(() => loadFixedAllowancesByEmployee(tenantId, updated.period as string, [empId]))
+          const afterPensionP = early(() => currentPensionSettings(tenantId, empId, updated.period as string))
+          const afterReviewP = early(() => reviewDraft(tenantId, empId, updated.period as string, updated.breakdown))
+          const after = await afterP
+          const afterFixed = await afterFixedP
+          const afterPension = await afterPensionP
           if (adjustmentsStale(embeddedAdjustmentsOf(existing.breakdown), after.get(empId))) stale = "adjustments_stale"
           else if (fixedAllowancesStale(embeddedFixedAllowancesOf(existing.breakdown), afterFixed.get(empId))) stale = "fixed_allowances_stale"
           else if (pensionSettingsStale(existing.breakdown, afterPension)) stale = "pension_settings_stale"
@@ -927,7 +939,7 @@ payrollRouter.post(
           // 檢查與更新之間剛好被重新執行（金額可能和 HR 看過的不同），或輸入又變了。
           else if (stableStringify(updated.breakdown) !== stableStringify(existing.breakdown)) stale = "payslip_outdated"
           else {
-            const review = await reviewDraft(tenantId, empId, updated.period as string, updated.breakdown)
+            const review = await afterReviewP
             blocked = finalizeGateConflict(updated.period as string, await loadRunGates(tenantId, updated.period as string, review.gateScope), review.unsettledBeyondCap)
             if (!blocked && review.outdated) stale = "payslip_outdated"
           }

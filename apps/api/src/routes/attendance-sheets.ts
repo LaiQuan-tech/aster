@@ -3,6 +3,7 @@ import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin, requireFinance } from "../middleware/role.js"
+import { mapLimit } from "../lib/map-limit.js"
 import { isHrRole, isFinanceRole, managedDeptIds, resolveSelf, type SelfEmployee } from "../middleware/scope.js"
 import { actorIsInactive } from "../lib/actor-status.js"
 import { supabaseAdmin } from "../lib/supabase.js"
@@ -559,6 +560,30 @@ export function planBatchApprove(
 }
 
 /**
+ * 批次核准／代送同時處理幾張。每張是不同員工（同月每人只有一張）：快照序號依月表 id 編、超額另計列依員工＋月份、
+ * 狀態以 version 樂觀鎖更新，彼此不相干。單張的錯誤在各張裡接住，不影響其他張。
+ */
+const BATCH_SHEET_CONCURRENCY = 4
+
+type BatchSheetItem = { id: string; employeeId: string; employeeName: string; status: SheetStatus }
+type ApprovedSheetItem = { id: string; employeeId: string; employeeName: string; warnings: string[] }
+type SkippedSheetItem = { id: string; reason: string; status?: SheetStatus }
+
+/** 批次裡核准一張；永不丟錯。 */
+async function approveOneOfBatch(tenantId: string, item: BatchSheetItem, actorEmpId: string): Promise<{ approved: ApprovedSheetItem } | { skipped: SkippedSheetItem }> {
+  const { id } = item
+  try {
+    // 與單張核准同一道未核銷假單檢查（租戶有開才擋），擋下就略過這張。
+    const sheet = await loadSheet(tenantId, id)
+    if ((await unsettledLeaveBlockingApprove(tenantId, sheet)).length > 0) return { skipped: { id, reason: "unsettled_leave", status: item.status } }
+    const next_ = await approveSheet(tenantId, id, actorEmpId)
+    return { approved: { id, employeeId: item.employeeId, employeeName: item.employeeName, warnings: next_.warnings } }
+  } catch (err) {
+    return { skipped: { id, reason: err instanceof SheetError ? err.code : "approve_failed", status: item.status } }
+  }
+}
+
+/**
  * POST /attendance-sheets/batch-approve — 一鍵核准無異常的待核准月表（出勤統計表頁）。
  * 權限與單張核准相同（requireFinance）；已結算月整批 409 period_closed。
  * 逐張走 approveSheet（快照、超額另計、通知、audit trigger 全照單張），單張失敗只略過該張、
@@ -583,21 +608,10 @@ attendanceSheetsRouter.post(
       const items = await listSheets(tenantId, { period: parsed.data.period })
       const itemById = new Map(items.map((i) => [i.id, i]))
       const { readyIds, skipped } = planBatchApprove(items, parsed.data.sheetIds)
-      const approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[] = []
-      for (const id of readyIds) {
-        const item = itemById.get(id)!
-        try {
-          // 與單張核准同一道未核銷假單檢查（租戶有開才擋），擋下就略過這張。
-          const sheet = await loadSheet(tenantId, id)
-          if ((await unsettledLeaveBlockingApprove(tenantId, sheet)).length > 0) {
-            skipped.push({ id, reason: "unsettled_leave", status: item.status })
-            continue
-          }
-          const next_ = await approveSheet(tenantId, id, caller.self.id)
-          approved.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, warnings: next_.warnings })
-        } catch (err) {
-          skipped.push({ id, reason: err instanceof SheetError ? err.code : "approve_failed", status: item.status })
-        }
+      const approved: ApprovedSheetItem[] = []
+      for (const r of await mapLimit(readyIds, BATCH_SHEET_CONCURRENCY, (id) => approveOneOfBatch(tenantId, itemById.get(id)!, caller.self.id))) {
+        if ("approved" in r) approved.push(r.approved)
+        else skipped.push(r.skipped)
       }
       res.status(200).json({ approved, skipped, approvedCount: approved.length, skippedCount: skipped.length })
     } catch (err) {
@@ -824,42 +838,44 @@ attendanceSheetsRouter.post(
       const skipped = [...plan.skipped]
       const submitted: { id: string; employeeId: string; employeeName: string; status: SheetStatus }[] = []
       const approveCandidates = [...plan.approveIds]
-      for (const id of plan.submitIds) {
+      const submitResults = await mapLimit(plan.submitIds, BATCH_SHEET_CONCURRENCY, async (id) => {
         const item = itemById.get(id)!
         try {
           const next_ = await submitSheet(tenantId, id, caller.self.id)
-          submitted.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, status: next_.status as SheetStatus })
-          if (parsed.data.autoApprove && next_.status === "manager_reviewed") approveCandidates.push(id)
+          return { ok: { id, employeeId: item.employeeId, employeeName: item.employeeName, status: next_.status as SheetStatus } }
         } catch (err) {
-          skipped.push({
-            id,
-            reason: err instanceof SheetError ? err.code : "submit_failed",
-            status: item.status,
-            ...(err instanceof SheetError && err.details ? { details: err.details } : {}),
-          } as (typeof skipped)[number])
+          return {
+            skipped: {
+              id,
+              reason: err instanceof SheetError ? err.code : "submit_failed",
+              status: item.status,
+              ...(err instanceof SheetError && err.details ? { details: err.details } : {}),
+            } as (typeof skipped)[number],
+          }
         }
+      })
+      for (const r of submitResults) {
+        if (!r.ok) {
+          skipped.push(r.skipped)
+          continue
+        }
+        submitted.push(r.ok)
+        if (parsed.data.autoApprove && r.ok.status === "manager_reviewed") approveCandidates.push(r.ok.id)
       }
-      const approved: { id: string; employeeId: string; employeeName: string; warnings: string[] }[] = []
+      const approved: ApprovedSheetItem[] = []
       if (approveCandidates.length > 0) {
         // 代送會重算月表，異常數要重查當下真值才核准（與 batch-approve 同口徑：error＋warn 皆 0）。
         const fresh = new Map((await listSheets(tenantId, { period: parsed.data.period })).map((i) => [i.id, i]))
-        for (const id of approveCandidates) {
+        const approveResults = await mapLimit(approveCandidates, BATCH_SHEET_CONCURRENCY, async (id) => {
           const item = fresh.get(id)
           if (!item || item.status !== "manager_reviewed" || item.anomalyCount.error + item.anomalyCount.warn > 0) {
-            skipped.push({ id, reason: "has_anomaly", status: item?.status })
-            continue
+            return { skipped: { id, reason: "has_anomaly", status: item?.status } }
           }
-          try {
-            const sheet = await loadSheet(tenantId, id)
-            if ((await unsettledLeaveBlockingApprove(tenantId, sheet)).length > 0) {
-              skipped.push({ id, reason: "unsettled_leave", status: item.status })
-              continue
-            }
-            const next_ = await approveSheet(tenantId, id, caller.self.id)
-            approved.push({ id, employeeId: item.employeeId, employeeName: item.employeeName, warnings: next_.warnings })
-          } catch (err) {
-            skipped.push({ id, reason: err instanceof SheetError ? err.code : "approve_failed", status: item.status })
-          }
+          return approveOneOfBatch(tenantId, item, caller.self.id)
+        })
+        for (const r of approveResults) {
+          if ("approved" in r) approved.push(r.approved)
+          else skipped.push(r.skipped)
         }
       }
       res.status(200).json({ submitted, approved, skipped, submittedCount: submitted.length, approvedCount: approved.length, skippedCount: skipped.length })

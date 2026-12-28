@@ -13,6 +13,7 @@
  * 判定本身全是純函式（summarise*，有單元測試）；evaluatePeriodChecklist 只負責把資料撈齊再餵進去。
  * 鎖定／解鎖流程在 services/backup-snapshot.ts（closePeriod／reopenPeriod）。
  */
+import { breakdownCols, withBreakdown } from "../lib/payslip-breakdown.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { formatLeaveDuration } from "../lib/leave-duration.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
@@ -804,17 +805,17 @@ export async function evaluatePeriodEmployees(tenantId: string, period: string):
     supabaseAdmin.from("advances").select("id, employee_id, status").eq("tenant_id", tenantId).in("status", ["requested", "paid"]),
     supabaseAdmin
       .from("payslips")
-      .select(withSent ? "id, employee_id, status, gross, breakdown, sent_at" : "id, employee_id, status, gross, breakdown")
+      .select(`id, employee_id, status, gross, ${breakdownCols(["net"])}${withSent ? ", sent_at" : ""}`)
       .eq("tenant_id", tenantId)
       .eq("period", period),
   ])
   const empNos = new Map(rowsOrThrow<{ id: string; emp_no: string | null }>("employees (emp_no)", empRes).map((e) => [e.id, e.emp_no ?? null]))
   const undecidedLate = countBy(rowsOrThrow<{ employee_id: string }>("late_reports", lateRes), (r) => r.employee_id)
   const openAdvances = countBy(rowsOrThrow<{ employee_id: string }>("advances", advRes), (r) => r.employee_id)
-  const slips = rowsOrThrow<{ id: string; employee_id: string; status: string; gross: unknown; breakdown: unknown; sent_at?: string | null }>(
+  const slips = rowsOrThrow<{ id: string; employee_id: string; status: string; gross: unknown; sent_at?: string | null }>(
     "payslips (detail)",
     slipRes,
-  )
+  ).map((r) => withBreakdown(r, ["net"]))
   const drafts = slips.filter((s) => s.status !== "finalized")
   const stale = drafts.length > 0 ? await staleDraftPayslipsSafe(tenantId, [...new Set(drafts.map((s) => s.employee_id))], [period]) : []
   const staleBySlip = new Map(stale.map((x) => [x.payslipId, x.reasons]))

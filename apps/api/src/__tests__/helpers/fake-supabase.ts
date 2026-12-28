@@ -9,7 +9,7 @@
  * 衝突的列略過；沒設＝衝突的列合併更新）。
  * 刻意仿真實行為的地方：`single()`／`maybeSingle()` 撞到多列回 PGRST116；
  * `select("a, b")` 只回有列名的欄位（沒列到的欄位拿不到，漏 select 欄位的 bug 才抓得到；
- * `select()` 不帶參數或 `*` 回整列；內嵌關聯如 `vendors(name)` 不模擬）；
+ * `select()` 不帶參數或 `*` 回整列；`別名:col->鍵` 取 jsonb 值；內嵌關聯如 `vendors(name)` 不模擬）；
  * 所有寫入記在 `writes`、所有讀取的資料表記在 `reads`（可斷言「只查了一次」），
  * 測試可直接斷言 payload。
  *
@@ -108,6 +108,15 @@ function parseOr(expression: string): (row: Row) => boolean {
     })
 }
 
+/** PostgREST 的 jsonb 路徑 `col->a->b`（`->` 保留原型別）：不是物件（null、純量、陣列）或沒有那個鍵 → null。 */
+function jsonPathValue(row: Row, path: string): unknown {
+  if (path.includes("->>")) throw new Error(`fake-supabase: select() 不支援 ->>（${path}）`)
+  const [base, ...keys] = path.split("->") as [string, ...string[]]
+  let v: unknown = row[base]
+  for (const k of keys) v = v && typeof v === "object" && !Array.isArray(v) ? (v as Row)[k] : undefined
+  return v ?? null
+}
+
 /** 依 `select("a, b, alias:c")` 的欄位清單裁欄；括號內的內嵌關聯（`vendors(name)`）不模擬、略過。 */
 function projectColumns(row: Row, columns: string | null): Row {
   if (columns === null) return { ...row }
@@ -130,7 +139,7 @@ function projectColumns(row: Row, columns: string | null): Row {
   for (const token of tokens) {
     if (token.includes("(")) continue
     const [aliasOrColumn, column] = token.split(":").map((part) => part.trim())
-    if (column) out[aliasOrColumn as string] = row[column]
+    if (column) out[aliasOrColumn as string] = column.includes("->") ? jsonPathValue(row, column) : row[column]
     else if (aliasOrColumn !== undefined && aliasOrColumn in row) out[aliasOrColumn] = row[aliasOrColumn]
   }
   return out

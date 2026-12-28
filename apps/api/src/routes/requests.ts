@@ -6,6 +6,7 @@ import { BEREAVEMENT_RELATION_OPTIONS, isBereavementKind, statutoryEventLabel, s
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
+import { mapLimit } from "../lib/map-limit.js"
 import { early } from "../lib/parallel.js"
 import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
 import { applyApprovalEffects, debitUncappedLeave, type ApprovedRequest } from "../services/ledger.js"
@@ -879,7 +880,13 @@ requestsRouter.post(
 
       // 發薪鎖定（2026-10-11）：任何日期或 segment 落在已結算月就擋，跨月單只要碰到已結算月也擋
       // → 409 `{ error: "period_closed", period }`（services/period-lock.ts；全域錯誤處理轉成回應）。
-      await assertRequestOpen(tenantId, { start_at: startAt, end_at: endAt, segments })
+      // 以下前置檢查彼此不依賴的讀取先發出，再照原本的順序 await：哪一個錯誤先回不變（lib/parallel.ts）。
+      const { flowKind, requireBossFinal } = flowRouteFor(kind, kind === "business_trip" ? (tripScope ?? null) : null)
+      const openP = early(() => assertRequestOpen(tenantId, { start_at: startAt, end_at: endAt, segments }))
+      const chainP = early(() => resolveApproverChain(tenantId, kind, self.id, { flowKind, requireBossFinal }))
+      const multiP = early(() => approvalStepsHaveCandidates())
+      const beyondCapColsP = early(() => leaveRequestsHaveBeyondCap())
+      await openP
 
       // 補卡（2026-12-10 會議，services/fix-punch-policy.ts）：當日的上班補卡以送出當下為上班時間（前端送的時間不採用）；
       // 隔日以後補的標「事後補卡」。晚於 10:00／班別上班時間 → 同正常打卡，沒帶理由 400 late_reason_required（不建單），
@@ -957,8 +964,31 @@ requestsRouter.post(
       // 固定名單／直屬主管／主管逐級＋HR 覆核 → 老闆（tenant features）→ 第一位 hr_admin → 409。
       // 零用金與出差／公出一律「主管逐關 → 老闆最後一關」（flowRouteFor，2026-10-11）；
       // 跨縣市／海外出差仍查 'business_trip_intercity' flow。
-      const { flowKind, requireBossFinal } = flowRouteFor(kind, kind === "business_trip" ? (tripScope ?? null) : null)
-      const chain = await resolveApproverChain(tenantId, kind, self.id, { flowKind, requireBossFinal })
+      const span = { tenantId, employeeId: self.id, startAt, endAt }
+      const capP = kind === "ot" ? early(() => checkOtRequestCaps({ tenantId, employeeId: self.id, request: { start_at: span.startAt, end_at: span.endAt } })) : null
+      const overlapP = kind === "ot" ? early(() => otOverlapsNormalHours(span)) : null
+      const otherOtP = kind === "ot" ? early(() => findOverlappingOtRequest(span)) : null
+      const beyondCapReadsP =
+        kind === "ot"
+          ? early(async () => {
+              const period = localDateKey(span.startAt, await getTenantTimezone(tenantId)).slice(0, 7)
+              const { rules } = await loadRuleConfigFor(tenantId, period)
+              return { rules, before: await otMinutesInPeriod(tenantId, self.id, period, { statuses: ["approved", "pending"] }) }
+            })
+          : null
+      const leaveSpan = kind === "leave" && leaveTypeId ? { ...span, leaveTypeId, hours, segments: segments ?? null } : null
+      const balanceP = leaveSpan ? early(() => checkLeaveBalanceForCreate({ ...span, leaveTypeId: leaveSpan.leaveTypeId, hours: leaveSpan.hours })) : null
+      const menstrualP = leaveSpan ? early(() => checkMenstrualForCreate(leaveSpan)) : null
+      const customP = leaveSpan ? early(() => checkCustomLeaveForCreate({ ...leaveSpan, deptId: self.deptId, hours: leaveSpan.hours ?? null })) : null
+      const planP = leaveSpan
+        ? early(() =>
+            planStatutoryLeave(
+              { ...leaveSpan, hours: leaveSpan.hours ?? null, eventDate: statutoryEventDate, relation: parsed.data.bereavementRelation },
+              { statuses: ["approved", "pending"] },
+            ),
+          )
+        : null
+      const chain = await chainP
       if (!chain.ok) {
         // No approver can be determined — refuse rather than create a request
         // nobody can ever action（含「老闆關沒有任何非申請人、在職的老闆／平台管理員／HR 能簽」，安全驗收 B）。
@@ -968,7 +998,7 @@ requestsRouter.post(
       const chainSteps = chain.steps
       // candidate_emp_ids／step_kind 是 migration 0049 的欄位：未套用時只寫
       // approver_emp_id（＝第一候選），201 回應仍以記憶體中的鏈回完整候選。
-      const multi = await approvalStepsHaveCandidates()
+      const multi = await multiP
 
       // 加班事前核准制（2026-11-01）：核准關卡上限——某月「已核准＋本張落在該月」> 月上限（規則 monthlyCapHours，
       // 預設 40h）或某天「正常＋已核准延長＋本張落在該天」> 12h → 409 overtime_cap_exceeded，不建單。只在該月規則
@@ -977,7 +1007,7 @@ requestsRouter.post(
       if (kind === "ot") {
         let capExceeded: OtCapExceeded | null = null
         try {
-          capExceeded = await checkOtRequestCaps({ tenantId, employeeId: self.id, request: { start_at: startAt, end_at: endAt } })
+          capExceeded = await capP
         } catch (capErr) {
           logger.warn({ err: capErr, tenantId, employeeId: self.id }, "POST /requests: overtime cap check failed")
           res.status(503).json({ error: "overtime_cap_check_failed" })
@@ -991,7 +1021,7 @@ requestsRouter.post(
         // 正常時段來源）→ 400 ot_overlaps_work_hours＋中文 message。例假日／國定假日／休息日沒有正常時段，不擋。
         // 檢查本身失敗（DB 讀不到）只記 log、不擋單（結算端另有防護：補休只算與加班段重疊的分鐘）。
         try {
-          const overlap = await otOverlapsNormalHours({ tenantId, employeeId: self.id, startAt, endAt })
+          const overlap = await overlapP
           if (overlap) {
             res.status(400).json({ error: OT_OVERLAPS_WORK_HOURS, message: otOverlapMessage(overlap), ...overlap })
             return
@@ -1001,7 +1031,7 @@ requestsRouter.post(
         }
         // 同一段時間只能一張加班單（2026-12-16 驗收 Y2）：與自己另一張簽核中／已核准的加班單重疊 → 400 ot_request_overlap。
         try {
-          const other = await findOverlappingOtRequest({ tenantId, employeeId: self.id, startAt, endAt })
+          const other = await otherOtP
           if (other) {
             res.status(400).json({ error: OT_REQUEST_OVERLAP, message: otRequestOverlapMessage(other, await getTenantTimezone(tenantId)) })
             return
@@ -1019,10 +1049,7 @@ requestsRouter.post(
       let beyondCap: BeyondCapResult | null = null
       if (kind === "ot") {
         try {
-          const tz = await getTenantTimezone(tenantId)
-          const period = localDateKey(startAt, tz).slice(0, 7)
-          const { rules } = await loadRuleConfigFor(tenantId, period)
-          const before = await otMinutesInPeriod(tenantId, self.id, period, { statuses: ["approved", "pending"] })
+          const { rules, before } = (await beyondCapReadsP)!
           beyondCap = beyondCapCheck({
             approvedBeforeMinutes: before.approvedMinutes,
             pendingBeforeMinutes: before.pendingMinutes,
@@ -1045,7 +1072,7 @@ requestsRouter.post(
           return
         }
       }
-      const hasBeyondCapCols = await leaveRequestsHaveBeyondCap()
+      const hasBeyondCapCols = await beyondCapColsP
 
       // 請假額度上限（2026-11-08，services/leave-balance-cap.ts）：有額度的假別（申請起日所屬餘額桶 entitled＋deferred > 0）
       // 本單＋同桶簽核中假單 > 剩餘 → 400 leave_balance_insufficient，不建單。沒有桶／entitled=0 的記帳桶（事假等）不擋。
@@ -1095,7 +1122,7 @@ requestsRouter.post(
         }
         let insufficient: LeaveBalanceInsufficient | null = null
         try {
-          insufficient = await checkLeaveBalanceForCreate({ tenantId, employeeId: self.id, leaveTypeId, startAt, endAt, hours })
+          insufficient = await balanceP
         } catch (capErr) {
           logger.warn({ err: capErr, tenantId, employeeId: self.id }, "POST /requests: leave balance check failed")
           res.status(503).json({ error: LEAVE_BALANCE_CHECK_FAILED })
@@ -1109,7 +1136,7 @@ requestsRouter.post(
         // 一年內超過 3 日併入病假的部分 > 病假剩餘（病假有額度時）→ 400 menstrual_exceeds_sick_balance。不是生理假 → 不檢查。
         let menstrual: MenstrualViolation | null = null
         try {
-          menstrual = await checkMenstrualForCreate({ tenantId, employeeId: self.id, leaveTypeId, startAt, endAt, hours, segments: segments ?? null })
+          menstrual = await menstrualP
         } catch (capErr) {
           logger.warn({ err: capErr, tenantId, employeeId: self.id }, "POST /requests: menstrual leave check failed")
           res.status(503).json({ error: LEAVE_BALANCE_CHECK_FAILED })
@@ -1122,9 +1149,7 @@ requestsRouter.post(
         // 公司自訂假別（2026-12-27，sql/0204）：適用對象不符、或超過公司額度（已核准＋簽核中＋本單）→ 400。
         // 法定假別不套用；欄位未套退回舊行為。檢查失敗同額度桶：503 可重試，不默默放行。
         try {
-          const customProblem = await checkCustomLeaveForCreate({
-            tenantId, employeeId: self.id, deptId: self.deptId, leaveTypeId, startAt, endAt, hours: hours ?? null, segments: segments ?? null,
-          })
+          const customProblem = await customP
           if (customProblem) {
             res.status(400).json(customProblem)
             return
@@ -1137,20 +1162,7 @@ requestsRouter.post(
         // 超過法定額度（2026-12-24，services/statutory-leave-split.ts）：家庭照顧、婚、喪、產檢、陪產超過的部分改以事假計，
         // 事假一年超過 14 日、請假期限已過要簽核人同意 → 先告訴員工怎麼拆、扣多少；確認後才建單，確認的內容存在單上。
         try {
-          const plan = await planStatutoryLeave(
-            {
-              tenantId,
-              employeeId: self.id,
-              leaveTypeId,
-              startAt,
-              endAt,
-              hours: hours ?? null,
-              segments: segments ?? null,
-              eventDate: statutoryEventDate,
-              relation: parsed.data.bereavementRelation,
-            },
-            { statuses: ["approved", "pending"] },
-          )
+          const plan = await planP
           if (needsConfirm(plan) && !acknowledges(plan, parsed.data)) {
             const hourly = await estimateLeaveHourly(tenantId, self.id, localDateKey(startAt, await getTenantTimezone(tenantId)).slice(0, 7))
             res.status(409).json(splitPromptBody(plan, hourly))
@@ -3086,6 +3098,29 @@ requestsRouter.post(
   (req: Request, res: Response, next: NextFunction) => decide("reject", req, res, next),
 )
 
+/** 批次簽核同時處理幾位申請人。 */
+const BATCH_APPLICANT_CONCURRENCY = 3
+
+/**
+ * 批次簽核依申請人分組（組內保留原順序）。查不到申請人的 id 自成一組（之後 decideOneRequest 會回 not_found）；
+ * 分組查詢失敗 → 全部一組，等於照原順序逐張處理。
+ */
+async function groupByApplicant(tenantId: string, ids: string[]): Promise<string[][]> {
+  if (ids.length <= 1) return ids.length === 0 ? [] : [ids]
+  const { data, error } = await supabaseAdmin.from("leave_requests").select("id, employee_id").eq("tenant_id", tenantId).in("id", ids)
+  if (error) {
+    logger.warn({ err: error, tenantId }, "batch-decision: applicant lookup failed — falling back to one by one")
+    return [ids]
+  }
+  const applicantOf = new Map(((data ?? []) as Array<{ id: string; employee_id: string }>).map((r) => [r.id.toLowerCase(), r.employee_id]))
+  const groups = new Map<string, string[]>()
+  for (const id of ids) {
+    const key = applicantOf.get(id.toLowerCase()) ?? "unknown"
+    groups.set(key, [...(groups.get(key) ?? []), id])
+  }
+  return [...groups.values()]
+}
+
 /**
  * POST /requests/batch-decision — 一次核准／駁回多張單（上限 100 張）。
  *
@@ -3134,26 +3169,29 @@ requestsRouter.post(
         return true
       })
 
-      const results: DecisionOutcome[] = []
-      for (const requestId of ids) {
+      const decideOne = async (requestId: string): Promise<DecisionOutcome> => {
         try {
-          results.push(
-            await decideOneRequest({
-              action: parsed.data.action,
-              tenantId,
-              requestId,
-              actor: self,
-              comment: parsed.data.comment,
-              allowHrOverride: true,
-              overLimitConsent: ids.length === 1 && parsed.data.overLimitConsent === true,
-            }),
-          )
+          return await decideOneRequest({
+            action: parsed.data.action,
+            tenantId,
+            requestId,
+            actor: self,
+            comment: parsed.data.comment,
+            allowHrOverride: true,
+            overLimitConsent: ids.length === 1 && parsed.data.overLimitConsent === true,
+          })
         } catch (err) {
           // 單張丟例外（連線中斷…）只讓這張失敗；已經決定好的張不會因此被當成沒處理、整批也不 500。
           logger.error({ err, tenantId, requestId, actorEmpId: self.id }, "batch-decision: one request threw")
-          results.push({ ok: false, id: requestId, error: "internal_error" })
+          return { ok: false, id: requestId, error: "internal_error" }
         }
       }
+      // 同一位申請人的單照送來的順序一張一張做（額度、加班上限要看前一張的結果）；不同申請人互不影響，同時處理。
+      const outcomes = new Map<string, DecisionOutcome>()
+      await mapLimit(await groupByApplicant(tenantId, ids), BATCH_APPLICANT_CONCURRENCY, async (group) => {
+        for (const requestId of group) outcomes.set(requestId, await decideOne(requestId))
+      })
+      const results = ids.map((id) => outcomes.get(id)!)
 
       res.status(200).json({
         ok: results.filter((result) => result.ok).length,

@@ -1,5 +1,6 @@
+import { breakdownCols, withBreakdown } from "../lib/payslip-breakdown.js"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
-import { isMissingTableError, tablesExist } from "../lib/schema-compat.js"
+import { columnsExist, isMissingTableError, tablesExist } from "../lib/schema-compat.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { sentLatest } from "./payslip-mail.js"
 
@@ -100,10 +101,22 @@ interface EmployeeLite {
   emp_no: string | null
 }
 
+/** 這裡會用到的 breakdown 鍵：實發、全年加總的四項扣款。 */
+const SLIP_KEYS = ["net", "incomeTax", "laborInsurance", "healthInsurance", "pensionVoluntary"] as const
+
+/** 薪資單欄位（sent_at 要套過遷移才有）。 */
+async function payslipLiteCols(): Promise<string> {
+  return `id, employee_id, period, status, gross, updated_at${(await columnsExist("payslips", "sent_at")) ? ", sent_at" : ""}, ${breakdownCols(SLIP_KEYS)}`
+}
+const toLite = (rows: object[]): PayslipLite[] => rows.map((r) => withBreakdown(r, SLIP_KEYS) as unknown as PayslipLite)
+
 export async function loadPeriodPayslips(tenantId: string, period: string): Promise<PayslipLite[]> {
-  return selectAllPages<PayslipLite>(
-    (from, to) => supabaseAdmin.from("payslips").select("*").eq("tenant_id", tenantId).eq("period", period).order("id", { ascending: true }).range(from, to),
-    "payroll-payments (payslips)",
+  const cols = await payslipLiteCols()
+  return toLite(
+    await selectAllPages<object>(
+      (from, to) => supabaseAdmin.from("payslips").select(cols).eq("tenant_id", tenantId).eq("period", period).order("id", { ascending: true }).range(from, to),
+      "payroll-payments (payslips)",
+    ),
   )
 }
 
@@ -222,6 +235,7 @@ async function optionalRows<T>(label: string, build: Parameters<typeof fetchAllP
 /** 某年（以**給付日**歸年）每人加總與逐筆明細。 */
 export async function buildAnnualReport(tenantId: string, year: number): Promise<AnnualReport> {
   const [start, end] = [`${year}-01-01`, `${year}-12-31`]
+  const slipCols = await payslipLiteCols()
   const [payments, employees, festivals, overtime, yearSlips] = await Promise.all([
     selectAllPages<PaymentRow>(
       (from, to) => supabaseAdmin.from("payroll_payments").select(PAYMENT_COLS).eq("tenant_id", tenantId).is("voided_at", null)
@@ -235,20 +249,20 @@ export async function buildAnnualReport(tenantId: string, year: number): Promise
     optionalRows<{ employee_id: string; period: string; amount: Numeric; paid_on: string }>("annual overtime", (from, to) =>
       supabaseAdmin.from("overtime_settlements").select("employee_id, period, amount, paid_on").eq("tenant_id", tenantId).eq("status", "paid").eq("channel", "cash")
         .gte("paid_on", start).lte("paid_on", end).order("id", { ascending: true }).range(from, to)),
-    selectAllPages<PayslipLite>(
-      (from, to) => supabaseAdmin.from("payslips").select("*").eq("tenant_id", tenantId).eq("status", "finalized")
+    selectAllPages<object>(
+      (from, to) => supabaseAdmin.from("payslips").select(slipCols).eq("tenant_id", tenantId).eq("status", "finalized")
         .gte("period", `${year}-01`).lte("period", `${year}-12`).order("id", { ascending: true }).range(from, to),
       "annual payslips",
-    ),
+    ).then(toLite),
   ])
 
   // 今年付、但薪資月份不在今年的（例：1 月付去年 12 月）：薪資單另外撈。
   const slips = new Map(yearSlips.map((s) => [s.id, s]))
   const extraIds = [...new Set(payments.map((p) => p.payslip_id).filter((id): id is string => !!id && !slips.has(id)))]
   for (const ids of chunk(extraIds)) {
-    const { data, error } = await supabaseAdmin.from("payslips").select("*").eq("tenant_id", tenantId).in("id", ids)
+    const { data, error } = await supabaseAdmin.from("payslips").select(slipCols).eq("tenant_id", tenantId).in("id", ids)
     if (error) throw new Error(`annual payslips (extra): ${error.message}`)
-    for (const s of (data ?? []) as unknown as PayslipLite[]) slips.set(s.id, s)
+    for (const s of toLite((data ?? []) as unknown as object[])) slips.set(s.id, s)
   }
   // 今年薪資月份的全部付款（含明年才付的）與這些薪資單最早的給付日：判斷漏記、把應發只算進第一次給付那一年。
   const slipIds = [...slips.keys()]

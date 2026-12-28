@@ -1,5 +1,6 @@
+import { chunk } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { requestMemo, setActor } from "../lib/request-context.js"
+import { forgetRequestMemo, requestMemo, setActor } from "../lib/request-context.js"
 import { departmentsHaveManagerList } from "../lib/schema-compat.js"
 import { actorIsInactive, actorRoleOf, isActiveStatus } from "../lib/actor-status.js"
 
@@ -130,9 +131,20 @@ function normaliseManagerIds(raw: unknown, single: string | null): string[] {
  * 一次載入該租戶全部部門（部門數少，各讀點都在記憶體建樹／走鏈）。
  * `manager_emp_ids` 一律正規化成非空即用、否則退回 [manager_emp_id]——
  * 舊列尚未 backfill、或 migration 0049 尚未套用（欄位不存在，schema-compat 探測）
- * 時，行為與只有 manager_emp_id 的舊制完全相同。
+ * 時，行為與只有 manager_emp_id 的舊制完全相同。同一個請求只查一次（排程沒有請求情境，每次照查）。
  */
 export async function loadDepartments(tenantId: string): Promise<DepartmentRow[]> {
+  const rows = await requestMemo(`departments|${tenantId}`, () => queryDepartments(tenantId))
+  // 每次回複本：呼叫端改了拿到的列也不影響同一請求內其他人。
+  return rows.map((r) => ({ ...r, manager_emp_ids: [...r.manager_emp_ids] }))
+}
+
+/** 本請求內改寫了 departments → 丟掉請求內 memo，之後同一請求再讀會重新查。 */
+export function forgetDepartments(tenantId: string): void {
+  forgetRequestMemo(`departments|${tenantId}`)
+}
+
+async function queryDepartments(tenantId: string): Promise<DepartmentRow[]> {
   const multi = await departmentsHaveManagerList()
   const cols = multi
     ? "id, tenant_id, parent_id, name, manager_emp_id, manager_emp_ids, created_at"
@@ -252,4 +264,20 @@ export async function managerChainOfEmployee(tenantId: string, employeeId: strin
 export async function managerOfEmployee(tenantId: string, empId: string): Promise<string | null> {
   const chain = await managerChainOfEmployee(tenantId, empId)
   return chain[0] ?? null
+}
+
+/** 多位員工的直屬審核主管（managerOfEmployee 的批次版，部門與員工各查一次）；找不到的人＝null。 */
+export async function managersOfEmployees(tenantId: string, empIds: readonly string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>(empIds.map((id) => [id, null]))
+  if (empIds.length === 0) return out
+  const deptOf = new Map<string, string | null>()
+  for (const ids of chunk([...out.keys()])) {
+    const { data, error } = await supabaseAdmin.from("employees").select("id, dept_id").eq("tenant_id", tenantId).in("id", ids)
+    if (error) throw new Error(`managersOfEmployees (employee): ${error.message}`)
+    for (const e of (data ?? []) as Array<{ id: string; dept_id: string | null }>) deptOf.set(e.id, e.dept_id ?? null)
+  }
+  if (![...deptOf.values()].some(Boolean)) return out
+  const rows = await loadDepartments(tenantId)
+  for (const id of out.keys()) out.set(id, managerChainFromDepartments(rows, deptOf.get(id) ?? null, id)[0] ?? null)
+  return out
 }

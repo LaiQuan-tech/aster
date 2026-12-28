@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { actorRoleOf } from "../lib/actor-status.js"
 import crypto from "node:crypto"
 import { Router, type Request, type Response, type NextFunction } from "express"
@@ -225,13 +226,28 @@ announcementsRouter.get(
         .map((r) => r.current_version_id as string | null)
         .filter((id): id is string => !!id)
 
+      // 版本、查閱時間、附件彼此不依賴 → 一起發出，照原順序 await（lib/parallel.ts）。
+      const versionsP =
+        versionIds.length > 0
+          ? early(() => supabaseAdmin.from("announcement_versions").select("id, requires_signature, version_no").eq("tenant_id", tenantId).in("id", versionIds))
+          : null
+      const canCheckP = early(() => acksHaveCheckedAt())
+      const acksP =
+        selfEmpId && versionIds.length > 0
+          ? early(async () =>
+              supabaseAdmin
+                .from("announcement_acknowledgements")
+                .select((await canCheckP) ? "version_id, viewed_at, checked_at" : "version_id, viewed_at")
+                .eq("tenant_id", tenantId)
+                .eq("employee_id", selfEmpId)
+                .in("version_id", versionIds),
+            )
+          : null
+      const filesP = early(() => filesByVersion(tenantId, versionIds))
+
       const versionById = new Map<string, { requires_signature: boolean; version_no: number }>()
-      if (versionIds.length > 0) {
-        const { data: vers, error: verErr } = await supabaseAdmin
-          .from("announcement_versions")
-          .select("id, requires_signature, version_no")
-          .eq("tenant_id", tenantId)
-          .in("id", versionIds)
+      if (versionsP) {
+        const { data: vers, error: verErr } = await versionsP
         if (verErr) {
           next(new Error(`GET /announcements (versions): ${verErr.message}`))
           return
@@ -247,14 +263,9 @@ announcementsRouter.get(
       // 呼叫者自己對各現行版的查閱時間（一次 in() 查詢，非 N+1）。
       const viewedAtByVersion = new Map<string, string | null>()
       const checkedAtByVersion = new Map<string, string | null>()
-      const canCheck = await acksHaveCheckedAt()
-      if (selfEmpId && versionIds.length > 0) {
-        const { data: acks, error: ackErr } = await supabaseAdmin
-          .from("announcement_acknowledgements")
-          .select(canCheck ? "version_id, viewed_at, checked_at" : "version_id, viewed_at")
-          .eq("tenant_id", tenantId)
-          .eq("employee_id", selfEmpId)
-          .in("version_id", versionIds)
+      const canCheck = await canCheckP
+      if (acksP) {
+        const { data: acks, error: ackErr } = await acksP
         if (ackErr) {
           next(new Error(`GET /announcements (acknowledgements): ${ackErr.message}`))
           return
@@ -265,7 +276,7 @@ announcementsRouter.get(
         }
       }
 
-      const files = await filesByVersion(tenantId, versionIds)
+      const files = await filesP
 
       const announcements = rows.map((r) => {
         const versionId = (r.current_version_id as string | null) ?? null

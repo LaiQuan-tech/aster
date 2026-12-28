@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
@@ -196,6 +197,13 @@ auditLogsRouter.get(
       }
 
       // 總筆數只在第一頁查（count exact 走索引；查失敗不擋清單，total 回 null）。
+      // 清單與總筆數同時查。
+      const listP = early(() =>
+        query
+          .order("at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(p.limit + 1),
+      )
       let total: number | null = null
       if (!cursor) {
         const countQuery = supabaseAdmin.from("audit_logs").select("id", { count: "exact", head: true })
@@ -206,10 +214,7 @@ auditLogsRouter.get(
         total = counted.error ? null : (counted.count ?? null)
       }
 
-      const { data, error } = await query
-        .order("at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(p.limit + 1)
+      const { data, error } = await listP
       if (error) {
         next(new Error(`GET /audit-logs: ${error.message}`))
         return

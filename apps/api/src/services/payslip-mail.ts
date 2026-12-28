@@ -1,4 +1,5 @@
 import { logger } from "../lib/logger.js"
+import { mapLimit } from "../lib/map-limit.js"
 import { isMailConfigured, sendMail } from "../lib/resend.js"
 import { columnsExist, isMissingColumnError, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { chunk } from "../lib/select-all-pages.js"
@@ -10,6 +11,9 @@ import { payslipMailSubject, renderPayslipHtml, renderPayslipText, type PayslipB
  * 薪資條 Email 寄送（M3；2026-12-27 從 routes/payroll.ts 搬出，讓「發放確認後自動寄送」共用同一條路）。
  * 只寄已定稿的薪資單；一張失敗不影響其他張。
  */
+
+/** 查收件信箱、寄信同時幾張。 */
+const MAIL_CONCURRENCY = 3
 
 export interface PayslipRow {
   id: string
@@ -64,15 +68,14 @@ export async function resolveRecipients(
     profiles.set(p.employee_id, { company_email: p.company_email, personal_email: p.personal_email })
   }
 
-  for (const e of employees) {
+  const addresses = await mapLimit(employees, MAIL_CONCURRENCY, async (e) => {
     const p = profiles.get(e.id)
-    let to = p?.company_email ?? p?.personal_email ?? null
-    if (!to && e.user_id) {
-      const { data, error } = await supabaseAdmin.auth.admin.getUserById(e.user_id)
-      if (!error) to = data.user?.email ?? null
-    }
-    out.set(e.id, { to, name: e.name ?? e.id.slice(0, 8), empNo: e.emp_no })
-  }
+    const to = p?.company_email ?? p?.personal_email ?? null
+    if (to || !e.user_id) return to
+    const { data, error } = await supabaseAdmin.auth.admin.getUserById(e.user_id)
+    return error ? null : (data.user?.email ?? null)
+  })
+  for (const [i, e] of employees.entries()) out.set(e.id, { to: addresses[i] ?? null, name: e.name ?? e.id.slice(0, 8), empNo: e.emp_no })
   return out
 }
 
@@ -158,24 +161,27 @@ export async function sendPayslipBatch(
   const recipients = await resolveRecipients(tenantId, targets.map((r) => r.employee_id))
   const tenantName = await tenantNameOf(tenantId)
   const sentIds: string[] = []
-  for (const row of targets) {
+  // 每張只寄一次：一張一個工作，失敗不重試，錯誤在各張裡接住。
+  const outcomes = await mapLimit(targets, MAIL_CONCURRENCY, async (row): Promise<SkippedPayslip | null> => {
     const recipient = recipients.get(row.employee_id)
-    if (!recipient?.to) {
-      skipped.push({ id: row.id, employeeId: row.employee_id, reason: "no_recipient" })
-      continue
-    }
+    if (!recipient?.to) return { id: row.id, employeeId: row.employee_id, reason: "no_recipient" }
     try {
       await sendOnePayslip(tenantId, row, recipient, tenantName)
-      sentIds.push(row.id)
+      return null
     } catch (err) {
       logger.warn({ err, tenantId, payslipId: row.id, period: opts.period }, "payslip send-batch: 一張寄送失敗")
-      skipped.push({
+      return {
         id: row.id,
         employeeId: row.employee_id,
         reason: "send_failed",
         message: err instanceof Error ? err.message.slice(0, 200) : String(err),
-      })
+      }
     }
+  })
+  for (const [i, row] of targets.entries()) {
+    const skip = outcomes[i]
+    if (skip) skipped.push(skip)
+    else sentIds.push(row.id)
   }
   return { sentIds, skipped }
 }

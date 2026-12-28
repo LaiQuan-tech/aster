@@ -1,4 +1,5 @@
 import { logger } from "./logger.js"
+import { mapLimit } from "./map-limit.js"
 
 /**
  * Schema-compatibility helpers for the P0 attendance columns/tables added by
@@ -96,6 +97,53 @@ export async function columnsExist(table: string, columns: string): Promise<bool
     probeInflight.set(key, inflight)
   }
   return inflight
+}
+
+/**
+ * 冷啟動預熱（入口檔 api/index.js、src/index.ts 啟動時呼叫一次，不等它）：常用欄位照資料表合併，一張表只查一次。
+ * 查得到＝這張表列出的欄位都有，全部記成「有」（永久）；缺任何一欄或查詢失敗＝不下結論，交給 columnsExist 逐項探測，
+ * 所以「沒有」仍只快取 60 秒，套完遷移會自動生效。預熱進行中有請求來問同一組欄位時，等同一次查詢。
+ */
+export async function warmColumnProbes(probes: Record<string, readonly string[]> = WARM_PROBES): Promise<void> {
+  await mapLimit(Object.entries(probes), 5, async ([table, all]) => {
+    const pending = all.filter((columns) => !probeCache.has(`${table}.${columns}`) && !probeInflight.has(`${table}.${columns}`))
+    if (pending.length === 0) return
+    const together = (async () => {
+      const { supabaseAdmin } = await loadSupabaseModule()
+      const { error } = await supabaseAdmin.from(table).select([...new Set(pending.flatMap((c) => c.split(", ")))].join(", ")).limit(1)
+      return !error
+    })().catch(() => false)
+    await Promise.all(
+      pending.map((columns) => {
+        const key = `${table}.${columns}`
+        const settled = together.then(async (ok) => {
+          if (probeInflight.get(key) === settled) probeInflight.delete(key)
+          if (!ok) return columnsExist(table, columns)
+          probeCache.set(key, { exists: true, at: Date.now() })
+          return true
+        })
+        probeInflight.set(key, settled)
+        // 預熱失敗不影響任何人：有在等的請求自己會收到錯誤，沒有的話下次重新探測。
+        return settled.catch(() => false)
+      }),
+    )
+  })
+}
+
+/** 登入、打卡、申請、簽核、月表、薪資這些常走的路會問到的欄位；寫法要和呼叫端的 columnsExist 參數完全相同才接得上。 */
+export const WARM_PROBES: Record<string, readonly string[]> = {
+  approval_steps: ["candidate_emp_ids, step_kind"],
+  attendance_days: ["dinner_taken"],
+  departments: ["manager_emp_ids"],
+  disbursements: ["current_step, approval_round, submitted_at, submitted_by_emp_id, approved_at", "payee_bank_account_number, payee_account_holder", "vendor_bank_account_id, vendor_bank_account_label", "edited_by_emp_ids"],
+  employees: ["company_id", "default_shift_id, features"],
+  leave_balances: ["period_start, period_end, source, note"],
+  leave_requests: ["menstrual_sick_merge", "statutory_split, statutory_event_date", "company_paid_ticket"],
+  leave_types: ["statutory_kind", "disabled_at"],
+  payslips: ["sent_at", "sent_at, sent_to"],
+  projects: ["share_pct_by_role", "guild_repayment_note", "board_status_id"],
+  punch_records: ["wfh", "dinner_taken", "ip_address", "client_request_id"],
+  vendors: ["sort_order", "contacts", "bank_verified_at"],
 }
 
 /** 測試用：清掉探測快取（例如同一程序內先後模擬「未套」與「已套」）。 */

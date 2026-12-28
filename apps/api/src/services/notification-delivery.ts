@@ -322,6 +322,9 @@ async function updateDeliveryState(
   if (error) throw new Error(`update notification delivery state: ${error.message}`)
 }
 
+/** 佇列同時投遞幾則。 */
+const DELIVERY_CONCURRENCY = 5
+
 export async function deliverPendingNotifications(
   limit = 50,
   options: { tenantId?: string; deadline?: number } = {},
@@ -347,7 +350,7 @@ export async function deliverPendingNotifications(
       await updateDeliveryState(row, { id: row.id, channels: [], sent: [], failed: [] })
     }
   }
-  const results = await deliverRows(rows, { deadline: options.deadline })
+  const results = await deliverRows(rows, { deadline: options.deadline, concurrency: DELIVERY_CONCURRENCY })
 
   return {
     scanned: data?.length ?? 0,
@@ -366,11 +369,11 @@ export async function deliverPendingNotifications(
  */
 export async function deliverRows(rows: NotificationRow[], options: { deadline?: number; concurrency?: number } = {}): Promise<DeliveryResult[]> {
   const { employees, profiles, prefs } = await resolveRecipients(rows)
-  const results: DeliveryResult[] = []
+  const results: Array<DeliveryResult | undefined> = []
   const accounts = new Map<string, ReturnType<typeof lineNotifyConfigFor>>()
   const lineStopped = new Map<string, LineSendError>()
 
-  const deliverOne = async (row: NotificationRow): Promise<void> => {
+  const deliverOne = async (row: NotificationRow): Promise<DeliveryResult> => {
     const pending = deliveryChannels(row).filter((channel) => !alreadyDelivered(row, channel))
     // M13：收件人明示關掉的通道直接不送，並在 payload 記 'skipped' 免得每輪重掃。
     const channels = allowedChannels(pending, prefs.get(row.employee_id))
@@ -380,8 +383,7 @@ export async function deliverRows(rows: NotificationRow[], options: { deadline?:
       result.skipped = optedOut.length > 0 ? "opted_out" : "already_delivered"
       // 先前已送過的列也要寫回狀態離開佇列（原本只寫 opted_out，already_delivered 會每輪重掃）。
       await updateDeliveryState(row, result, optedOut)
-      results.push(result)
-      return
+      return result
     }
 
     const employee = employees.get(row.employee_id)
@@ -431,16 +433,34 @@ export async function deliverRows(rows: NotificationRow[], options: { deadline?:
     }
     if (notBound.length > 0 && result.sent.length === 0 && result.failed.length === 0) result.skipped = notBoundReason
     await updateDeliveryState(row, result, optedOut, notBound, notBoundReason)
-    results.push(result)
+    return result
   }
 
-  const queue = [...rows]
+  // 每則只會被一個 worker 取走一次（next++ 是同步的）；同一位收件人的通知仍照順序一則一則送。
+  // 有一則回寫狀態失敗：不再開始新的，但要等進行中的都送完、寫回狀態才丟錯——不然已寄出的列會留在 pending、下一輪重寄。
+  const lastOfRecipient = new Map<string, Promise<void>>()
+  let next = 0
+  const failures: Array<{ index: number; error: unknown }> = []
   const worker = async () => {
-    for (let row = queue.shift(); row; row = queue.shift()) {
-      if (options.deadline !== undefined && Date.now() >= options.deadline) return
-      await deliverOne(row)
+    while (failures.length === 0 && next < rows.length) {
+      const index = next++
+      const row = rows[index]!
+      const before = lastOfRecipient.get(row.employee_id)
+      const run = (async () => {
+        await before
+        if (failures.length > 0 || (options.deadline !== undefined && Date.now() >= options.deadline)) return
+        try {
+          results[index] = await deliverOne(row)
+        } catch (error) {
+          failures.push({ index, error })
+        }
+      })()
+      lastOfRecipient.set(row.employee_id, run)
+      await run
     }
   }
   await Promise.all(Array.from({ length: options.concurrency ?? 1 }, worker))
-  return results
+  if (failures.length > 0) throw failures.reduce((a, b) => (b.index < a.index ? b : a)).error
+  // 照輸入順序；到期沒處理的不在回傳裡。
+  return results.filter((r) => r !== undefined)
 }

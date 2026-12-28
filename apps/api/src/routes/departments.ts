@@ -6,7 +6,7 @@ import { requireHrAdmin } from "../middleware/role.js"
 import { requireCapability } from "../middleware/capability.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { departmentsHaveManagerList } from "../lib/schema-compat.js"
-import { loadDepartments } from "../middleware/scope.js"
+import { forgetDepartments, loadDepartments } from "../middleware/scope.js"
 import { departmentParentError } from "../services/department-parent.js"
 
 export const departmentsRouter = Router()
@@ -283,6 +283,7 @@ departmentsRouter.post(
         })
         .select("id")
         .single()
+      forgetDepartments(tenantId)
 
       if (error || !data) {
         next(new Error(`POST /departments: ${error?.message}`))
@@ -338,6 +339,7 @@ departmentsRouter.patch(
         .eq("id", id)
         .select("id")
         .maybeSingle()
+      forgetDepartments(tenantId)
 
       if (error) {
         next(new Error(`PATCH /departments/${id}: ${error.message}`))
@@ -439,6 +441,7 @@ departmentsRouter.delete(
         .eq("id", id)
         .select("id")
         .maybeSingle()
+      forgetDepartments(tenantId)
 
       if (error) {
         next(new Error(`DELETE /departments/${id}: ${error.message}`))

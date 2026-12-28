@@ -26,6 +26,7 @@ import {
 } from "@hr/rules"
 import { computePayslip } from "./premium-override.js"
 import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
+import { mapLimit } from "../lib/map-limit.js"
 import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
@@ -73,6 +74,7 @@ import { assertPeriodOpen } from "./period-lock.js"
 import { exemptDatesOf, loadLateReportsForPeriod, undecidedCountOf, type LateReportRow } from "./late-reports.js"
 import {
   buildPayrollInputs,
+  loadPayrollInputs,
   loadRuleConfigFor,
   toAttendanceDay,
   oneRestOneOffFlags,
@@ -80,6 +82,7 @@ import {
   type AttendanceDayRow,
   type EmployeePayrollInputs,
 } from "./payroll-inputs.js"
+import { employeePayrollInputsOf } from "./payroll-inputs-batch.js"
 import type { LeaveRates } from "./leave-pay-context.js"
 import {
   SHEET_TRANSITIONS,
@@ -1627,8 +1630,33 @@ async function loadDays(tenantId: string, sheetId: string): Promise<SheetDayRow[
   return (data ?? []) as unknown as SheetDayRow[]
 }
 
+/** 多張月表的每日列一次讀好（每張各自照日期排序，與 loadDays 相同；沒有列的月表＝空陣列）。 */
+async function loadDaysOfSheets(tenantId: string, sheetIds: readonly string[]): Promise<Map<string, SheetDayRow[]>> {
+  const out = new Map<string, SheetDayRow[]>(sheetIds.map((id) => [id, []]))
+  for (const ids of chunk([...sheetIds], 100)) {
+    const res = await fetchAllPages<SheetDayRow>(
+      (from, to) =>
+        supabaseAdmin
+          .from("attendance_sheet_days")
+          .select(DAY_COLS)
+          .eq("tenant_id", tenantId)
+          .in("sheet_id", ids)
+          .order("work_date", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      "attendance-sheets (days batch)",
+    )
+    if (res.error) throw wrapDbError("attendance-sheets (days)", res.error)
+    for (const r of res.data) out.get(r.sheet_id)?.push(r)
+  }
+  return out
+}
+
 /** 可重算（rebuild）的月表狀態；其餘狀態（審核中／已核准／鎖定）數字不再移動。 */
 const REBUILDABLE_STATUSES = ["draft", "returned"] as const
+
+/** 重算只需要知道是哪一張、誰的、哪個月。 */
+type RebuildTarget = Pick<SheetRow, "id" | "employee_id" | "period">
 
 /**
  * Rebuild one sheet's day rows + month anomalies from `facts` (no settlement
@@ -1637,8 +1665,14 @@ const REBUILDABLE_STATUSES = ["draft", "returned"] as const
  * 2026-11-09 狀態條件：先以「status in (draft, returned)」條件更新月表列（computed_at 等）——讀到月表之後
  * 才被送出／核准的月表不會被覆寫；被擋（0 列）回 false、不動逐日列（呼叫端當作審核中處理，不報錯）。
  */
-export async function rebuildSheet(tenantId: string, sheet: SheetRow, facts: MonthFacts): Promise<boolean> {
-  const existingRows = await loadDays(tenantId, sheet.id)
+export async function rebuildSheet(
+  tenantId: string,
+  sheet: RebuildTarget,
+  facts: MonthFacts,
+  /** 已先批次讀好的每日列（rebuildSheets）；沒帶就自己讀。 */
+  preloadedDays?: SheetDayRow[],
+): Promise<boolean> {
+  const existingRows = preloadedDays ?? (await loadDays(tenantId, sheet.id))
   const existing = new Map<DateKey, SheetDayRow>()
   for (const r of existingRows) existing.set(r.work_date, r)
   const rows = buildDayRows(sheet.id, sheet.employee_id, facts, existing)
@@ -1664,6 +1698,23 @@ export async function rebuildSheet(tenantId: string, sheet: SheetRow, facts: Mon
     .upsert(rows.map((r) => computedColumns(tenantId, r)), { onConflict: "sheet_id,work_date" })
   if (upErr) throw wrapDbError("attendance-sheets (upsert days)", upErr)
   return true
+}
+
+/** 同時重算幾張月表；每一批先一次讀好這幾張的每日列（批次小，讀到寫之間的空窗才不會拉長）。 */
+const REBUILD_CONCURRENCY = 5
+const REBUILD_BATCH = 20
+
+/**
+ * 重算多張月表（每張各寫自己的月表列與每日列，彼此不相干）；回傳照輸入順序，false＝狀態已變、沒有覆寫。
+ * 有一張丟錯：不再開新的，等進行中的寫完後丟出輸入順序最前面的錯誤（已重算的保留，與逐張重算相同）。
+ */
+export async function rebuildSheets(tenantId: string, sheets: readonly RebuildTarget[], facts: MonthFacts): Promise<boolean[]> {
+  const out: boolean[] = []
+  for (const batch of chunk([...sheets], REBUILD_BATCH)) {
+    const days = await loadDaysOfSheets(tenantId, batch.map((s) => s.id))
+    out.push(...(await mapLimit(batch, REBUILD_CONCURRENCY, (s) => rebuildSheet(tenantId, s, facts, days.get(s.id)))))
+  }
+  return out
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1769,8 +1820,9 @@ export async function generateSheets({ tenantId, period, employeeId }: GenerateI
   if (rebuildable.length === 0) return result
 
   const facts = await loadMonthFacts(tenantId, period, rebuildable.map((s) => s.employee_id))
-  for (const s of rebuildable) {
-    if (await rebuildSheet(tenantId, s, facts)) continue
+  const rebuilt = await rebuildSheets(tenantId, rebuildable, facts)
+  for (const [i, s] of rebuildable.entries()) {
+    if (rebuilt[i]) continue
     // 讀到之後狀態已變（送出／核准）：不覆寫，改列為略過。
     if (!inserted.has(s.employee_id)) result.rebuilt -= 1
     else result.generated -= 1
@@ -2268,27 +2320,43 @@ async function loadProjectNames(tenantId: string, ids: string[]): Promise<Map<st
 }
 
 async function loadAttendanceRowsForSheet(tenantId: string, sheet: SheetRow): Promise<AttendanceDayRow[]> {
-  const { from, to } = monthRangeKeys(sheet.period)
+  return (await loadAttendanceRowsOf(tenantId, [sheet.employee_id], sheet.period)).get(sheet.employee_id) ?? []
+}
+
+/** 這些員工某月的出勤列（分頁讀完），依員工分組；沒有列的人＝空陣列。 */
+async function loadAttendanceRowsOf(tenantId: string, employeeIds: readonly string[], period: string): Promise<Map<string, AttendanceDayRow[]>> {
+  const { from, to } = monthRangeKeys(period)
   const nextFirst = addDaysKey(to, 1)
-  const load = (cols: string) =>
-    supabaseAdmin
-      .from("attendance_days")
-      .select(cols)
-      .eq("tenant_id", tenantId)
-      .eq("employee_id", sheet.employee_id)
-      .gte("work_date", from)
-      .lt("work_date", nextFirst)
   const P0 = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly, leave_minutes, leave_breakdown, outing_minutes, early_leave_minutes"
   const BASE = "employee_id, work_date, worked_minutes, late_minutes, overtime_minutes, night_minutes, day_type, anomaly"
   // 月表手動晚餐（migration 0070）：套了才撈。
   const dinnerCol = (await columnsExist("attendance_days", "dinner_taken")) ? ", dinner_taken" : ""
-  let res = await load(P0 + dinnerCol)
-  if (res.error && isMissingColumnError(res.error)) {
-    warnSchemaGapOnce("attendance_days.p0_columns", res.error)
-    res = await load(BASE)
+  const out = new Map<string, AttendanceDayRow[]>(employeeIds.map((id) => [id, []]))
+  for (const ids of chunk([...employeeIds], 100)) {
+    const load = (cols: string) =>
+      fetchAllPages<AttendanceDayRow>(
+        (rFrom, rTo) =>
+          supabaseAdmin
+            .from("attendance_days")
+            .select(cols)
+            .eq("tenant_id", tenantId)
+            .in("employee_id", ids)
+            .gte("work_date", from)
+            .lt("work_date", nextFirst)
+            .order("work_date", { ascending: true })
+            .order("id", { ascending: true })
+            .range(rFrom, rTo),
+        "attendance-sheets (attendance_days)",
+      )
+    let res = await load(P0 + dinnerCol)
+    if (res.error && isMissingColumnError(res.error)) {
+      warnSchemaGapOnce("attendance_days.p0_columns", res.error)
+      res = await load(BASE)
+    }
+    if (res.error) throw new Error(`attendance-sheets (attendance_days): ${res.error.message}`)
+    for (const r of res.data) out.get(r.employee_id)?.push(r)
   }
-  if (res.error) throw new Error(`attendance-sheets (attendance_days): ${res.error.message}`)
-  return (res.data ?? []) as unknown as AttendanceDayRow[]
+  return out
 }
 
 async function loadLeaveNames(tenantId: string): Promise<Map<string, string>> {
@@ -2387,6 +2455,7 @@ async function composeLiveView(
   sheet: SheetRow,
   opts: { includeMoney: boolean },
   personal: SheetPersonal = startSheetPersonal(tenantId, sheet, { includeMoney: false, sparse: false }),
+  layoutContext?: SheetLayoutContext,
 ): Promise<{
   view: SheetView
   payrollDays: AttendanceDayInput[]
@@ -2394,8 +2463,10 @@ async function composeLiveView(
   payrollDaysUncapped: AttendanceDayInput[]
   inputs: EmployeePayrollInputs | null
 }> {
+  const batch = layoutContext?.period === sheet.period ? layoutContext : undefined
   // 彼此不依賴的讀取一起發出，後面照原順序 await（錯誤優先序不變，見 lib/parallel.ts）。
-  const dayRowsP = early(() => loadDays(tenantId, sheet.id))
+  // 批次匯出已整批讀好的部分直接取用；這張不在批次裡（例：讀清單之後才被退回）就照舊逐張讀。
+  const dayRowsP = early(async () => batch?.days?.get(sheet.id) ?? loadDays(tenantId, sheet.id))
   const ruleConfigP = early(() => loadRuleConfigFor(tenantId, sheet.period))
   const projectNamesP = early(async () =>
     loadProjectNames(tenantId, Array.from(new Set((await dayRowsP).map((d) => d.project_id).filter((id): id is string => !!id)))),
@@ -2406,12 +2477,14 @@ async function composeLiveView(
       ? (await loadUnapprovedOvertimeDates(tenantId, sheet.period, [sheet.employee_id])).get(sheet.employee_id)
       : undefined,
   )
-  const inputsP = opts.includeMoney ? early(() => buildPayrollInputs(tenantId, sheet.employee_id, sheet.period)) : null
+  const inputsP = opts.includeMoney
+    ? early(async () => batch?.payrollInputs?.get(sheet.employee_id) ?? buildPayrollInputs(tenantId, sheet.employee_id, sheet.period))
+    : null
   const [dayRows, empInfo, attendanceRows, leaveNames, ruleConfig, lateReports] = await Promise.all([
     dayRowsP,
     loadEmployeeInfo(tenantId, [sheet.employee_id, ...(sheet.manager_emp_id ? [sheet.manager_emp_id] : [])]),
-    loadAttendanceRowsForSheet(tenantId, sheet),
-    loadLeaveNames(tenantId),
+    batch?.attendanceRows?.get(sheet.employee_id) ?? loadAttendanceRowsForSheet(tenantId, sheet),
+    batch?.leaveNames ?? loadLeaveNames(tenantId),
     // M1／M24 都要規則：月加班上限（超額歸屬）與加班級距欄名。依「這張表的
     // period」選版，與 generate/recompute 當時用的版本一致。
     ruleConfigP,
@@ -2609,6 +2682,50 @@ export interface SheetLayoutContext {
   methods?: Map<string, string | null>
   /** 員工個人開關（個人加班最低門檻 → 備註的加班認定文字）；沒帶＝照公司規則。 */
   features?: Map<string, EmployeeFeatures>
+  /** 以下由 loadSheetExportContext 整批讀好（只含還沒凍結的月表）；沒有的那張照舊逐張讀。 */
+  /** 月表 id → 每日列。 */
+  days?: Map<string, SheetDayRow[]>
+  /** 員工 id → 當月出勤列。 */
+  attendanceRows?: Map<string, AttendanceDayRow[]>
+  leaveNames?: Map<string, string>
+  /** 員工 id → 薪資輸入（看得到金額時才讀）。 */
+  payrollInputs?: Map<string, EmployeePayrollInputs>
+}
+
+/** 薪資輸入一次讀幾個人：報銷、預支等查詢沒有分頁，人數要壓在 PostgREST 單次 1000 列以內。 */
+const INPUTS_BATCH = 20
+
+/**
+ * 全員匯出：版型資料之外，再把每張「還沒凍結」的月表要用的每日列、出勤列、假別名稱、薪資輸入整批讀好。
+ * 已核准／鎖定的月表讀快照，不需要這些。
+ */
+export async function loadSheetExportContext(
+  tenantId: string,
+  period: string,
+  items: ReadonlyArray<Pick<SheetListItem, "id" | "employeeId" | "status">>,
+  includeMoney: boolean,
+): Promise<SheetLayoutContext> {
+  const base = await loadSheetLayoutContext(tenantId, period, [...new Set(items.map((i) => i.employeeId))], includeMoney)
+  const live = items.filter((i) => !isFrozenStatus(i.status))
+  if (live.length === 0) return base
+  const empIds = [...new Set(live.map((i) => i.employeeId))]
+  const daysP = early(() => loadDaysOfSheets(tenantId, live.map((i) => i.id)))
+  const attendanceP = early(() => loadAttendanceRowsOf(tenantId, empIds, period))
+  const leaveNamesP = early(() => loadLeaveNames(tenantId))
+  const payrollInputs = new Map<string, EmployeePayrollInputs>()
+  if (includeMoney) {
+    for (const ids of chunk(empIds, INPUTS_BATCH)) {
+      const batch = await loadPayrollInputs(tenantId, period, ids)
+      for (const id of ids) payrollInputs.set(id, employeePayrollInputsOf(batch, id, period))
+    }
+  }
+  return {
+    ...base,
+    days: await daysP,
+    attendanceRows: await attendanceP,
+    leaveNames: await leaveNamesP,
+    ...(includeMoney ? { payrollInputs } : {}),
+  }
 }
 
 export async function loadSheetLayoutContext(
@@ -2673,7 +2790,7 @@ async function withHourlyLayout(
 async function sheetViewFromRowBase(
   tenantId: string,
   sheet: SheetRow,
-  opts: { includeMoney: boolean },
+  opts: { includeMoney: boolean; layoutContext?: SheetLayoutContext },
   personal: SheetPersonal,
 ): Promise<SheetView> {
   if (isFrozenStatus(sheet.status) && sheet.snapshot && Array.isArray(sheet.snapshot.days)) {
@@ -2710,7 +2827,7 @@ async function sheetViewFromRowBase(
       anomalyCount: snap.anomalyCount ?? countAnomalies(snap.days, snap.monthAnomalies ?? []),
     }
   }
-  const { view } = await composeLiveView(tenantId, sheet, opts, personal)
+  const { view } = await composeLiveView(tenantId, sheet, opts, personal, opts.layoutContext)
   return view
 }
 

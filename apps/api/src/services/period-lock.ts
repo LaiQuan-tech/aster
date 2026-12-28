@@ -25,6 +25,7 @@
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { localDateKey } from "../lib/tz.js"
+import { forgetRequestMemo, requestMemo } from "../lib/request-context.js"
 import { isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { isBossOrPlatformAdmin } from "../lib/boss.js"
 import { isInactiveActor } from "../lib/actor-status.js"
@@ -219,6 +220,21 @@ export function isPeriodClosedError(err: unknown): err is PeriodClosedError {
 // 鎖的狀態讀取
 // ─────────────────────────────────────────────────────────────────────────────
 
+const LOCK_MEMO = "periodLock"
+
+/**
+ * 同一個請求裡**同時進行中**的相同查詢共用一次（批次同時處理好幾張同月月表時）。查完就丟、不留到下一次：
+ * 長批次跑到一半老闆完成月結，後面的每一張都要重新查、照樣擋下（409 period_closed）。
+ */
+function sharedLockRead<T>(tenantId: string, key: string, load: () => Promise<T>): Promise<T> {
+  return requestMemo(`${LOCK_MEMO}|${tenantId}|${key}`, load, () => false)
+}
+
+/** 寫入 period_closes 之後呼叫：寫入前就發出、還沒回來的查詢不可再被沿用。 */
+export function forgetPeriodLocks(tenantId: string): void {
+  forgetRequestMemo(`${LOCK_MEMO}|${tenantId}|`)
+}
+
 /**
  * 選取條件裡**已結算（status='closed'）**的月份（升序、去重）。一句 SQL：抓 [最早, 最晚] 之間所有
  * closed 的列，再在記憶體裡比對離散月份與連續區間——不用 `IN (一長串月份)`，申請單再怎麼跨也一樣便宜。
@@ -231,13 +247,15 @@ export async function findClosedPeriods(tenantId: string, selector: PeriodSelect
   const bounds = [...months, ...ranges.flatMap((r) => [r.from, r.to])].sort()
   const lo = bounds[0] as string
   const hi = bounds[bounds.length - 1] as string
-  const { data, error } = await supabaseAdmin
-    .from("period_closes")
-    .select("period")
-    .eq("tenant_id", tenantId)
-    .eq("status", "closed")
-    .gte("period", lo)
-    .lte("period", hi)
+  const { data, error } = await sharedLockRead(tenantId, `range|${lo}|${hi}`, async () =>
+    supabaseAdmin
+      .from("period_closes")
+      .select("period")
+      .eq("tenant_id", tenantId)
+      .eq("status", "closed")
+      .gte("period", lo)
+      .lte("period", hi),
+  )
   if (error) {
     if (isMissingTableError(error)) {
       warnSchemaGapOnce("period_closes", error)
@@ -259,12 +277,9 @@ export type PeriodLockState = "open" | "closed" | "reopened"
 /** 某月的鎖定狀態：沒有列＝open。 */
 export async function getPeriodLockState(tenantId: string, period: string): Promise<PeriodLockState> {
   const p = periodOfDate(period)
-  const { data, error } = await supabaseAdmin
-    .from("period_closes")
-    .select("status")
-    .eq("tenant_id", tenantId)
-    .eq("period", p)
-    .maybeSingle()
+  const { data, error } = await sharedLockRead(tenantId, `state|${p}`, async () =>
+    supabaseAdmin.from("period_closes").select("status").eq("tenant_id", tenantId).eq("period", p).maybeSingle(),
+  )
   if (error) {
     if (isMissingTableError(error)) {
       warnSchemaGapOnce("period_closes", error)

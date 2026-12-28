@@ -1,3 +1,4 @@
+import { early } from "../lib/parallel.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, todayKey, type DateKey } from "../lib/tz.js"
@@ -50,20 +51,22 @@ export async function runWorklogWeeklyReminder(
   const employees = await activeEmployees(tenantId)
   if (employees.length === 0) return { date: today, sent: 0, skipped: 0 }
   const ids = employees.map((e) => e.id)
-  const required = await loadRequiredDates(tenantId, ids, weekStart, today, tz)
-  const { data: plans, error: pErr } = await supabaseAdmin
-    .from("work_plans")
-    .select("employee_id")
-    .eq("tenant_id", tenantId)
-    .eq("week_start", weekStart)
+  // 三項讀取彼此不依賴 → 一起發出，照原順序 await。
+  const requiredP = early(() => loadRequiredDates(tenantId, ids, weekStart, today, tz))
+  const plansP = early(() => supabaseAdmin.from("work_plans").select("employee_id").eq("tenant_id", tenantId).eq("week_start", weekStart))
+  const sentP = early(() =>
+    supabaseAdmin
+      .from("notifications")
+      .select("employee_id")
+      .eq("tenant_id", tenantId)
+      .eq("type", "worklog_reminder")
+      .contains("payload", { kind: "weekly_plan", weekStart }),
+  )
+  const required = await requiredP
+  const { data: plans, error: pErr } = await plansP
   if (pErr) throw new Error(`worklog weekly (plans): ${pErr.message}`)
   const submitted = new Set((plans ?? []).map((p) => p.employee_id as string))
-  const { data: sentRows, error: nErr } = await supabaseAdmin
-    .from("notifications")
-    .select("employee_id")
-    .eq("tenant_id", tenantId)
-    .eq("type", "worklog_reminder")
-    .contains("payload", { kind: "weekly_plan", weekStart })
+  const { data: sentRows, error: nErr } = await sentP
   if (nErr) throw new Error(`worklog weekly (sent): ${nErr.message}`)
   const already = new Set((sentRows ?? []).map((n) => n.employee_id as string))
 

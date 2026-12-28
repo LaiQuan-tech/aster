@@ -9,7 +9,7 @@ import { isMissingTableError } from "../lib/schema-compat.js"
 import { writeAuditLog } from "./audit.js"
 import { SheetError, lockSheet, unlockSheetsForPeriod } from "./attendance-sheets.js"
 import { enqueue } from "./notify.js"
-import { loadPeriodUnlockPolicy } from "./period-lock.js"
+import { forgetPeriodLocks, loadPeriodUnlockPolicy } from "./period-lock.js"
 import { bossNotificationRecipients } from "../lib/boss.js"
 import { evaluatePeriodChecklist, revertFinalizedPayslips, type PeriodChecklist } from "./payroll-period.js"
 
@@ -1242,6 +1242,7 @@ export async function closePeriod(tenantId: string, period: string, actorEmpId: 
     if (rows.length === 0) throw new PeriodCloseError("already_closed", 409, { period })
     periodClose = rows[0] as PeriodCloseRow
   }
+  forgetPeriodLocks(tenantId)
 
   await writeAuditLog({
     tenantId,
@@ -1340,6 +1341,7 @@ export async function reopenPeriod(tenantId: string, period: string, actorEmpId:
   // 兩個人同時重開：後到的條件不成立（已經是 reopened）。
   if (rows.length === 0) throw new PeriodCloseError("already_reopened", 409, { period })
   const periodClose = rows[0] as PeriodCloseRow
+  forgetPeriodLocks(tenantId)
 
   await writeAuditLog({
     tenantId,
