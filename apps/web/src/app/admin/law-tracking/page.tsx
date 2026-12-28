@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Segmented, Skeleton } from "@/components/ess-ui";
@@ -37,7 +38,7 @@ function LawTrackingContent() {
     window.history.replaceState(null, "", url);
   };
   useEffect(() => {
-    getLawWatch().then(setData).catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+    getLawWatch().then(setData).catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   const pending = data ? data.changes.filter((c) => c.status === "open").length : 0;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Button, Card, PrimaryButton, ErrorText, Empty, Pill, Segmented, inputCls, labelCls } from "@/components/admin-ui";
@@ -66,18 +67,27 @@ export default function AnnouncementsPage() {
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(year);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
       const res = await listAnnouncementsBy(year === ALL ? {} : { year: Number(year) });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setRows(res.announcements);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setRows([]);
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [year]);
+  }, [year, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -125,7 +135,7 @@ export default function AnnouncementsPage() {
       await load();
       getAnnouncementYears().then((r) => setYears(r.years)).catch(() => null);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "發佈失敗");
+      setFormError(apiErrorMessage(err, "發佈失敗"));
     } finally {
       setSubmitting(false);
     }
@@ -138,7 +148,7 @@ export default function AnnouncementsPage() {
       setEditingId(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新失敗");
+      setError(apiErrorMessage(err, "更新失敗"));
     }
   }
 
@@ -156,7 +166,7 @@ export default function AnnouncementsPage() {
       await deleteAnnouncement(id, reason.trim());
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "註銷失敗");
+      setError(apiErrorMessage(err, "註銷失敗"));
     }
   }
 
@@ -256,7 +266,7 @@ export default function AnnouncementsPage() {
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
-          <Empty>{year === ALL ? "尚無公告" : `${year} 年沒有公告`}</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : year === ALL ? "尚無公告" : `${year} 年沒有公告`}</Empty>
         ) : (
           groups.map((group) => (
             <section key={group.month} className="mb-4 last:mb-0">

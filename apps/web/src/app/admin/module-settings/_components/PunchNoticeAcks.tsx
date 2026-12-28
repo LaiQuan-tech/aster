@@ -1,6 +1,7 @@
 "use client";
 
 /** 打卡宣導「已按知道了」的名單：點開才讀，先列目前這份內容，改版前按的另外收著。只有 HR／平台管理員讀得到（API 把關）。 */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useState } from "react";
 import { ErrorText } from "@/components/admin-ui";
 import { getPunchNoticeAcks, type PunchNoticeAck } from "@/lib/admin-api";
@@ -33,7 +34,7 @@ export function PunchNoticeAcks() {
       const res = await getPunchNoticeAcks();
       setData(splitNoticeAcks(res.acks, res.currentVersion));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "名單載入失敗");
+      setError(apiErrorMessage(err, "名單載入失敗"));
     }
   }
 

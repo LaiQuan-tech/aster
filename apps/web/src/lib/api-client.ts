@@ -5,6 +5,7 @@
  * Automatically attaches `Authorization: Bearer <token>` using the current
  * Supabase browser session, so callers don't have to thread the token through.
  */
+import { friendlyErrorText } from "./error-text";
 import { describePeriodClosed } from "./period-closed";
 import { getSupabaseBrowser } from "./supabase-browser";
 
@@ -21,18 +22,11 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 export type ApiError = Error & { status?: number; code?: string; detail?: string; serverMessage?: string; body?: unknown };
 
 /**
- * 給人看的錯誤訊息：優先用伺服器附的 `message` 原文（serverMessage），沒有就退回 Error.message
- * （`[status] code`），不是 Error 就用 fallback。碰到已結算月份（409 period_closed，發薪鎖定）一律是
- * 「YYYY-MM 已結算，請洽管理者」（lib/period-closed.ts），不顯示 `[409] period_closed`。
+ * 給人看的錯誤訊息（全站共用）：已結算月份（409 period_closed）→「YYYY-MM 已結算，請洽管理者」；其餘見
+ * lib/error-text.ts——伺服器附的中文優先，否則依 401／403／404／409／429／500／斷線給白話中文，不顯示代碼。
  */
 export function apiErrorMessage(err: unknown, fallback = "操作失敗"): string {
-  const closed = describePeriodClosed(err);
-  if (closed) return closed;
-  if (err instanceof Error) {
-    const server = (err as ApiError).serverMessage;
-    return server && server.trim() ? server : err.message || fallback;
-  }
-  return fallback;
+  return describePeriodClosed(err) ?? friendlyErrorText(err, fallback);
 }
 
 /**
@@ -124,7 +118,12 @@ export async function apiDownload(path: string, filename: string): Promise<void>
   const res = await fetch(`${API_URL}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!res.ok) throw new Error(`下載失敗 (${res.status})`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+    const extra = { status: res.status, code: body?.error, serverMessage: body?.message, body };
+    const raw = Object.assign(new Error(`[${res.status}] ${body?.error ?? res.statusText}`), extra);
+    throw Object.assign(new Error(apiErrorMessage(raw, "下載失敗")), extra) as ApiError;
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

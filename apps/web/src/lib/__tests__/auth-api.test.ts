@@ -53,8 +53,8 @@ describe("accountErrorMessage（API 錯誤碼 → 中文）", () => {
     expect(accountErrorMessage(new Error("[404] not_found"))).toBe("找不到這位員工");
   });
 
-  it("不認得的訊息原樣回；非 Error 或空訊息回 fallback", () => {
-    expect(accountErrorMessage(new Error("[500] Internal Server Error"))).toBe("[500] Internal Server Error");
+  it("不認得的訊息依狀態碼給白話中文；非 Error 或空訊息回 fallback", () => {
+    expect(accountErrorMessage(new Error("[500] Internal Server Error"))).toBe("系統暫時有問題，請稍後再試");
     expect(accountErrorMessage("boom", "操作失敗")).toBe("操作失敗");
     expect(accountErrorMessage(new Error(""), "自訂 fallback")).toBe("自訂 fallback");
   });
@@ -131,7 +131,7 @@ describe("accountErrorMessage — 員工改密碼被擋（password_rejected＋re
   it("同一支修改密碼 API 的其他錯誤文案不變", () => {
     expect(accountErrorMessage(apiError(401, "invalid_current_password"))).toBe("目前密碼不正確");
     expect(accountErrorMessage(apiError(400, "same_password"))).toBe("新密碼不可與目前密碼相同");
-    expect(accountErrorMessage(apiError(500, "internal_server_error"), "修改密碼失敗")).toBe("[500] internal_server_error");
+    expect(accountErrorMessage(apiError(500, "internal_server_error"), "修改密碼失敗")).toBe("系統暫時有問題，請稍後再試");
   });
 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
@@ -54,7 +55,7 @@ export default function AdminAiPage() {
       setSummary(res.summary);
       setModel(res.model);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "產生 AI 月報失敗");
+      setError(apiErrorMessage(err, "產生 AI 月報失敗"));
     } finally {
       setLoading(null);
     }
@@ -68,7 +69,7 @@ export default function AdminAiPage() {
       setAnswer(res.answer);
       setModel(res.model);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI 問答失敗");
+      setError(apiErrorMessage(err, "AI 問答失敗"));
     } finally {
       setLoading(null);
     }

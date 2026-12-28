@@ -10,6 +10,7 @@
  * platform_admin 只有 platform_admin 能指派、受保護帳號角色只有老闆/platform_admin 能改、
  * 最後一位在職管理員不能降級或停用（409 last_admin）。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEvent } from "react";
 import Link from "next/link";
@@ -71,7 +72,7 @@ export default function DepartmentsPage() {
       setEmployees(employeeRes.employees);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -235,7 +236,7 @@ export default function DepartmentsPage() {
       toast.show("已刪除部門", "success");
       await load();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : "刪除失敗（可能仍有員工或子部門）", "error");
+      toast.show(apiErrorMessage(err, "刪除失敗（可能仍有員工或子部門）"), "error");
     }
   }
 
@@ -362,7 +363,7 @@ export default function DepartmentsPage() {
         {loading ? (
           <Skeleton lines={6} />
         ) : rows.length === 0 && activeEmployees.length === 0 ? (
-          <EmptyState title="尚無部門與人員" hint="按「＋新增部門」建立第一個部門" />
+          error ? <EmptyState title="讀不到資料，請重試" /> : <EmptyState title="尚無部門與人員" hint="按「＋新增部門」建立第一個部門" />
         ) : (
           <div data-testid="org-tree">
             {(peopleByDept.get(UNASSIGNED)?.length ?? 0) > 0 && <DeptSection deptId={UNASSIGNED} />}

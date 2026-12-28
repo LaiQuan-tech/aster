@@ -2,6 +2,7 @@
 
 /** 加班超額另計區塊（原 /admin/overtime-settlements 整頁，2026-11-09 併入「費用與給付」；功能不變，月份預設跟頂部）。 */
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -102,7 +103,11 @@ export function OvertimeSection({
       .catch(() => setEmployees([]));
   }, []);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(period, statusFilter, filterEmpId, showAllMonths);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
       const res = await getOvertimeSettlements({
@@ -110,16 +115,20 @@ export function OvertimeSection({
         ...(statusFilter === "all" ? {} : { status: statusFilter }),
         ...(filterEmpId ? { employeeId: filterEmpId } : {}),
       });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setRows(res.settlements);
       setOverrideEnabled(!!res.overrideEnabled);
       setError(null);
     } catch (err) {
+      if (!isLatest()) return;
+      setLoadFailed(true);
       setRows([]);
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [period, statusFilter, filterEmpId, showAllMonths]);
+  }, [period, statusFilter, filterEmpId, showAllMonths, beginLoad]);
 
   useEffect(() => {
     if (!queryReady) return;
@@ -181,7 +190,7 @@ export function OvertimeSection({
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "標記付款失敗");
+      setError(apiErrorMessage(err, "標記付款失敗"));
     } finally {
       setBusy(false);
     }
@@ -209,7 +218,7 @@ export function OvertimeSection({
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "補登失敗");
+      setError(apiErrorMessage(err, "補登失敗"));
     } finally {
       setBusy(false);
     }
@@ -302,9 +311,7 @@ export function OvertimeSection({
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
-          <Empty>
-            {showAllMonths ? (filterEmpId ? "這位員工" : "所有月份") : period} 沒有需要另行給付的加班超額（月表核准後才會產生）
-          </Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : `${showAllMonths ? (filterEmpId ? "這位員工" : "所有月份") : period} 沒有需要另行給付的加班超額（月表核准後才會產生）`}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-left text-sm">

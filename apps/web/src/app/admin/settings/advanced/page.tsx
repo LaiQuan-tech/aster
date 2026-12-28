@@ -23,6 +23,7 @@
  * 這裡不包 header／main。
  */
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, InlineError, Pill, Skeleton, useToast } from "@/components/admin-ui";
@@ -55,7 +56,7 @@ const SECTION_LABEL: Partial<Record<AdminSectionKey, string>> = Object.fromEntri
 );
 
 function errMsg(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
+  return apiErrorMessage(err, fallback);
 }
 
 /** 會計範圍卡：home 永遠可見，不列出來讓人勾（勾掉也沒用，sectionsForRole 會補回去）。 */

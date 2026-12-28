@@ -477,18 +477,21 @@ export function PayslipLedgerRow({
   );
 }
 
+/** 合計列＝各列「畫面上顯示的數字」相加（先照同一個格式取位再加），手算才對得起來。 */
+export function sumShown(rows: readonly PayslipRow[], pick: (p: PayslipRow) => Parameters<typeof n>[0]): string {
+  return money(rows.reduce((s, p) => s + (Number(money(n(pick(p))).replace(/,/g, "")) || 0), 0));
+}
+
 /** 工資清冊全表（每人一列 22 欄＋合計列；有時薪制給薪假／課稅補發時各多一欄，每列 本薪起到應發前各欄加總＝應發；點姓名展開逐項明細）。原 /admin/payslips 的主表，月結發薪頁收在「工資清冊明細」裡。 */
 /** 工資清冊全表。包 React.memo：頁面搜尋打字、選人時，props 沒變（收合在 <details> 裡）就不重繪。輸出不變。 */
 export const PayslipLedgerTable = memo(function PayslipLedgerTable({
   rows,
-  totals,
   empName,
   busy,
   onFinalize,
   onSend,
 }: {
   rows: PayslipRow[];
-  totals: PayslipTotals;
   empName: (id: string) => string;
   busy: boolean;
   onFinalize: (id: string) => void;
@@ -562,29 +565,29 @@ export const PayslipLedgerTable = memo(function PayslipLedgerTable({
           <tr className="border-t border-gray-300 bg-gray-50 text-sm font-semibold">
             <td className="py-2 pr-3">合計（{rows.length} 人）</td>
             <td className="py-2 pr-3 text-right text-gray-400" title="時薪為個人費率，不加總">—</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.base), 0))}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => p.base)}</td>
             {showHourlyLeave && (
-              <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).hourlyLeavePay), 0))}</td>
+              <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).hourlyLeavePay)}</td>
             )}
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.overtime_pay), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.night_pay), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(p.attendance_bonus), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).allowances), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).fixedAllowancesTaxable), 0))}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => p.overtime_pay)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => p.night_pay)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => p.attendance_bonus)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).allowances)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).fixedAllowancesTaxable)}</td>
             {showAdjustmentEarnings && (
-              <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).adjustmentEarnings), 0))}</td>
+              <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).adjustmentEarnings)}</td>
             )}
-            <td className="py-2 pr-3 text-right">{money(totals.gross)}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).laborInsurance), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).healthInsurance), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).pensionVoluntary), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).advance), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).leaveDeduction), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).lateEarlyDeduction), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(totals.expenses)}</td>
-            <td className="py-2 pr-3 text-right">{money(rows.reduce((s, p) => s + n(bd(p).fixedAllowancesTaxFree), 0))}</td>
-            <td className="py-2 pr-3 text-right">{money(totals.net)}</td>
-            <td className="py-2 pr-3 text-right">{money(totals.employerPension)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => p.gross)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).laborInsurance)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).healthInsurance)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).pensionVoluntary)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).advance)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).leaveDeduction)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).lateEarlyDeduction)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).expenses)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).fixedAllowancesTaxFree)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, netOf)}</td>
+            <td className="py-2 pr-3 text-right">{sumShown(rows, (p) => bd(p).employerPension)}</td>
             <td colSpan={3} />
           </tr>
         </tbody>

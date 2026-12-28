@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useMemo, useState } from "react";
 import { computeKpiTotal, type KpiReview, type KpiScore, type KpiTemplate } from "@/lib/kpi-api";
 
@@ -57,7 +58,7 @@ export function KpiScoreForm({
       await onSave(asScores());
       setMsg("已儲存");
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "儲存失敗");
+      setMsg(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(false);
     }
@@ -136,7 +137,7 @@ export function KpiScoreForm({
                     await onSave(asScores());
                     await onSubmit();
                   } catch (err) {
-                    setMsg(err instanceof Error ? err.message : "送出失敗");
+                    setMsg(apiErrorMessage(err, "送出失敗"));
                   } finally {
                     setBusy(false);
                   }

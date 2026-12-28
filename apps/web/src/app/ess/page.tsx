@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -316,7 +317,7 @@ function punchErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof TypeError) return "連線失敗，請確認網路後再試一次";
   if (err instanceof Error && err.message) {
     const code = err.message.replace(/^\[\d+\]\s*/, "").trim();
-    return PUNCH_ERROR_MESSAGES[code] ?? err.message;
+    return PUNCH_ERROR_MESSAGES[code] ?? apiErrorMessage(err, fallback);
   }
   return fallback;
 }

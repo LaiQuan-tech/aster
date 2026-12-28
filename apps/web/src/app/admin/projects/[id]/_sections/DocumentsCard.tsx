@@ -40,7 +40,7 @@ export function DocumentsCard({ projectId, fileRef, projectLevelDocs, canSeeCont
       if (fileRef.current) fileRef.current.value = "";
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上傳失敗");
+      setError(apiErrorMessage(err, "上傳失敗"));
     }
   }
 

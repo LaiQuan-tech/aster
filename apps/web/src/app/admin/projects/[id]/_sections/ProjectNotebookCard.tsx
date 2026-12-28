@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, Empty, ErrorText } from "@/components/admin-ui";
 import {
@@ -69,7 +70,7 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
       // 沒有 finance 權限的人整張卡不顯示（後端 403）；其他錯誤顯示訊息不擋整頁。
       const msg = err instanceof Error ? err.message : "載入失敗";
       if (msg.includes("403") || msg.includes("forbidden")) setData(null);
-      else setError(msg);
+      else setError(apiErrorMessage(err, "載入失敗"));
     }
   }, [projectId]);
 
@@ -114,7 +115,7 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
       setNoteBody("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "記事儲存失敗");
+      setError(apiErrorMessage(err, "記事儲存失敗"));
     } finally {
       setSavingNote(false);
     }
@@ -126,7 +127,7 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
       await deleteProjectNote(projectId, noteId);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "記事刪除失敗");
+      setError(apiErrorMessage(err, "記事刪除失敗"));
     }
   }
 

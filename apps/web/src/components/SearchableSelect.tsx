@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { inputCls as defaultInputCls } from "@/components/admin-ui";
 import { keyIntent, placeListbox } from "@/lib/employee-combobox";
@@ -139,7 +140,7 @@ export function SearchableSelect({
       close();
       if (typeof newId === "string" && newId && newId !== value) onChange(newId);
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "新增失敗，請稍後再試");
+      setCreateError(apiErrorMessage(err, "新增失敗，請稍後再試"));
     } finally {
       setCreating(false);
     }

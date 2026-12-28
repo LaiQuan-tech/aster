@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -109,7 +110,7 @@ const toStatutoryKind = (v: StatutoryKindValue): StatutoryLeaveKind | null => (v
 /** 指定失敗、扣薪比例不合法定等：API 附的中文說明優先。 */
 const saveErrorText = (err: unknown, fallback: string): string => {
   const message = (err as { body?: { message?: unknown } | null } | null)?.body?.message;
-  return deductRateErrorText(err) ?? (typeof message === "string" && message ? message : err instanceof Error ? err.message : fallback);
+  return deductRateErrorText(err) ?? (typeof message === "string" && message ? message : apiErrorMessage(err, fallback));
 };
 
 const kindOfType = (lt: LeaveType): StatutoryLeaveKind | null => statutoryLeaveKindOf({ ...lt, statutory_kind: lt.statutoryKind });
@@ -222,7 +223,7 @@ export default function LeaveTypesPage() {
       setFallbackSaved(fallback);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -342,7 +343,7 @@ export default function LeaveTypesPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       // 零用金／出差／放款這類一定要老闆簽的單據，流程只有老闆或平台管理員能改（後端 403 boss_only_flow；安全驗收 H3）。
-      setError(msg.includes("boss_only_flow") ? "這類單據需要老闆簽核，簽核流程只有平台管理員（老闆）能修改。" : msg || "儲存簽核流程失敗");
+      setError(msg.includes("boss_only_flow") ? "這類單據需要老闆簽核，簽核流程只有平台管理員（老闆）能修改。" : apiErrorMessage(err, "儲存簽核流程失敗"));
     }
   }
 
@@ -365,7 +366,7 @@ export default function LeaveTypesPage() {
       setFallbackMsg(saved ? `已設定：${empName.get(saved) ?? saved}` : "已清除（找不到主管時退回 HR）");
       setError(null);
     } catch (err) {
-      setError(privilegeErrorMessage(err, "boss") ?? (err instanceof Error ? err.message : "儲存簽核退路設定失敗"));
+      setError(privilegeErrorMessage(err, "boss") ?? (apiErrorMessage(err, "儲存簽核退路設定失敗")));
     } finally {
       setFallbackSaving(false);
     }

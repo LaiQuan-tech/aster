@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
@@ -139,7 +140,7 @@ function BillingDisbursementsPage() {
       setAllReceivables(null);
       void manualP.then((manual) => seq === baseSeq.current && setManualPaid(manual ? summarizeManualPaid(manual.items, pay.today) : null));
     } catch (err) {
-      if (seq === baseSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === baseSeq.current) setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === baseSeq.current) setLoading(false);
     }
@@ -165,7 +166,7 @@ function BillingDisbursementsPage() {
     let active = true;
     void getReceivables("all", "all", companyId)
       .then((res) => active && setAllReceivables(res))
-      .catch((err) => active && setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => active && setError(apiErrorMessage(err, "載入失敗")));
     return () => {
       active = false;
     };

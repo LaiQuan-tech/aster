@@ -6,6 +6,7 @@
  * essTabs 一鍵，其他鍵不動；存成功後 invalidateBranding() 讓 ess-state 的快取同步。
  * 純邏輯（預設值／還原／切換）在 lib/ess-tabs-config.ts；頁面標題與說明由 AdminShell 依路由表渲染。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Button, Card, InlineError, Skeleton, useToast } from "@/components/admin-ui";
 import { getBranding, saveTenantSettings } from "@/lib/admin-api";
@@ -38,7 +39,7 @@ export default function EssTabsSettingsPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "載入員工端功能開放設定失敗");
+        setError(apiErrorMessage(err, "載入員工端功能開放設定失敗"));
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -57,7 +58,7 @@ export default function EssTabsSettingsPage() {
       invalidateBranding();
       toast.show("員工端功能開放設定已儲存", "success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存員工端功能開放設定失敗");
+      setError(apiErrorMessage(err, "儲存員工端功能開放設定失敗"));
     } finally {
       setSaving(false);
     }

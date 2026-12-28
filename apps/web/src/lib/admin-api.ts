@@ -1862,6 +1862,8 @@ export interface AttendanceDay {
   night_minutes: number;
   day_type: string | null;
   anomaly: unknown;
+  /** 第一次結算的時間（出勤日只由結算寫入）。 */
+  created_at?: string | null;
 }
 
 export function settleAttendance(body: {

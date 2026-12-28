@@ -1,5 +1,5 @@
 /** AI 知識庫的 typed API 呼叫。後端見 apps/api/src/routes/knowledge.ts。 */
-import { apiFetch, type ApiError } from "./api-client"
+import { apiErrorMessage, apiFetch, type ApiError } from "./api-client"
 import { uploadToSignedUrl } from "./supabase-browser"
 
 export interface KnowledgeDocument {
@@ -70,7 +70,7 @@ export function humanizeKnowledgeError(err: unknown, fallback = "上傳失敗"):
   if (!(err instanceof Error)) return fallback
   const code = (err as ApiError).code ?? err.message.match(/^\[\d{3}\]\s+(\w+)$/)?.[1]
   if (code && KNOWLEDGE_ERRORS[code]) return KNOWLEDGE_ERRORS[code]
-  return err.message || fallback
+  return apiErrorMessage(err, fallback)
 }
 
 async function fileToBase64(file: File): Promise<string> {

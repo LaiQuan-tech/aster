@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { sheet } from "@/lib/sheet-styles";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
 import { useEffect, useState } from "react";
@@ -186,7 +187,7 @@ export default function ProjectApplicationPrintPage() {
           setOldVersionNote(oldVersionBanner(res.version));
         })
         .catch((err) => {
-          if (active) setError(err instanceof Error ? err.message : "載入失敗");
+          if (active) setError(apiErrorMessage(err, "載入失敗"));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -208,7 +209,7 @@ export default function ProjectApplicationPrintPage() {
           }
         })
         .catch((err) => {
-          if (active) setError(err instanceof Error ? err.message : "載入失敗");
+          if (active) setError(apiErrorMessage(err, "載入失敗"));
         })
         .finally(() => {
           if (active) setLoading(false);

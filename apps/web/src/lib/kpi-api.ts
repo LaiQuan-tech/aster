@@ -31,6 +31,8 @@ export interface KpiScore {
 export interface KpiReview {
   id: string
   employee_id: string
+  /** 受評者姓名（清單 API 才有）。 */
+  employee_name?: string | null
   reviewer_emp_id: string
   template_id: string
   period: string

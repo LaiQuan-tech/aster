@@ -4,6 +4,7 @@ import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
+import { chunk } from "../lib/select-all-pages.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { grantKpiBonus, kpiBonusSettingsOf, DEFAULT_KPI_BONUS } from "../services/kpi-bonus.js"
 import { readTenantFeatures, forgetTenantFeatures } from "../lib/tenant-features.js"
@@ -213,7 +214,23 @@ kpiReviewsRouter.get(
         })
       }
 
-      res.status(200).json({ reviews: rows })
+      // 受評者姓名：一般考核者拿不到員工清單，由這裡附上（只附看得到的考核）。
+      const names = new Map<string, string>()
+      const ids = [...new Set(rows.map((r) => r.employee_id as string))]
+      for (const part of chunk(ids)) {
+        const { data: emps, error: empErr } = await supabaseAdmin
+          .from("employees")
+          .select("id, name")
+          .eq("tenant_id", tenantId)
+          .in("id", part)
+        if (empErr) {
+          next(new Error(`GET /kpi-reviews (employees): ${empErr.message}`))
+          return
+        }
+        for (const e of emps ?? []) names.set(e.id, e.name)
+      }
+
+      res.status(200).json({ reviews: rows.map((r) => ({ ...r, employee_name: names.get(r.employee_id) ?? null })) })
     } catch (err) {
       next(err)
     }

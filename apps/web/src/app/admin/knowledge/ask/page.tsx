@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
@@ -48,7 +49,7 @@ export default function KnowledgeAskPage() {
       const r = await askKnowledge(question);
       setTurns((t) => t.map((x, i) => (i === idx ? { ...x, a: r.answer, sources: r.sources, mode: r.mode } : x)));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "問答失敗";
+      const msg = apiErrorMessage(err, "問答失敗");
       setTurns((t) => t.map((x, i) => (i === idx ? { ...x, error: msg } : x)));
     } finally {
       setBusy(false);

@@ -7,7 +7,7 @@
  * 在這裡維護。若之後與 apps/api/src/routes/attendance-sheets.ts 的實際回應外殼
  * 不一致，以後端實際回應為準回來改這裡（欄位命名、是否包一層 `sheet` 等）。
  */
-import { apiFetch, apiDownload } from "./api-client";
+import { apiErrorMessage, apiFetch, apiDownload } from "./api-client";
 import { todayKey } from "./ess-format";
 import { describePeriodClosed } from "./period-closed";
 
@@ -702,18 +702,20 @@ const API_ERROR_MESSAGES: Record<string, string> = {
 };
 
 /**
- * 把 apiFetch 丟出的 Error（訊息格式 `[status] code或訊息`）轉成中文提示；辨識不出來就用原文。
+ * 把 apiFetch 丟出的 Error（訊息格式 `[status] code或訊息`）轉成中文提示；辨識不出來就用白話說明。
  * 該月已發薪鎖定（409 period_closed）→「YYYY-MM 已結算，請洽管理者」（lib/period-closed.ts）；
  * 出勤月表的產生／重算／逐日修改／送出／審核／核准／退回／重開都會碰到，這個函式是它們共用的出口。
  */
 export function friendlyError(err: unknown, fallback: string): string {
+  return knownErrorText(err) ?? apiErrorMessage(err, fallback);
+}
+
+/** 只查對照表：認得的錯誤碼 → 中文；認不得 → null（呼叫端自己決定怎麼說）。 */
+export function knownErrorText(err: unknown): string | null {
   const closed = describePeriodClosed(err);
   if (closed) return closed;
-  if (err instanceof Error && err.message) {
-    const code = err.message.replace(/^\[\d+\]\s*/, "").trim();
-    return API_ERROR_MESSAGES[code] ?? err.message;
-  }
-  return fallback;
+  if (!(err instanceof Error)) return null;
+  return API_ERROR_MESSAGES[err.message.replace(/^\[\d+\]\s*/, "").trim()] ?? null;
 }
 
 /** 送出前的前端自我檢查：找出「需處理且尚未填寫說明」的異常，逐日列出給 UI 顯示。 */

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApiError } from "@/lib/api-client";
 import { getLeaveTypes, getRuleConfig, saveRuleConfig, withoutStatutoryRules, type LeaveType, type RuleConfig, type RuleConfigResponse } from "@/lib/admin-api";
@@ -88,7 +89,7 @@ export function useRuleSettings() {
         loadDraft(current.config, current);
         loadForms(current.config);
       })
-      .catch((err) => setLoadError(err instanceof Error ? err.message : "載入規則參數失敗"));
+      .catch((err) => setLoadError(apiErrorMessage(err, "載入規則參數失敗")));
     getLeaveTypes(true)
       .then((res) => setAllLeaveTypes(res.leaveTypes))
       .catch(() => setAllLeaveTypes(null));
@@ -110,7 +111,7 @@ export function useRuleSettings() {
     } catch (err) {
       setRuleVersions(null);
       setNeedReload(true);
-      setRuleVersionsError(err instanceof Error ? err.message : "版本歷史載入失敗");
+      setRuleVersionsError(apiErrorMessage(err, "版本歷史載入失敗"));
       return null;
     }
   }
@@ -186,7 +187,7 @@ export function useRuleSettings() {
       setMessage("已重新載入，還沒儲存的修改都保留著");
     } catch (err) {
       setNeedReload(true);
-      setError(err instanceof Error ? err.message : "重新載入失敗");
+      setError(apiErrorMessage(err, "重新載入失敗"));
     } finally {
       lockSaving(false);
     }
@@ -283,7 +284,7 @@ export function useRuleSettings() {
         setNeedReload(true);
         setError("沒有儲存：剛才有人改過，請重新載入。你填的內容會保留");
       } else {
-        setError(err instanceof SyntaxError ? "內容不是正確的 JSON 格式，沒有儲存" : err instanceof Error ? err.message : failText);
+        setError(err instanceof SyntaxError ? "內容不是正確的 JSON 格式，沒有儲存" : apiErrorMessage(err, failText));
       }
       return false;
     } finally {

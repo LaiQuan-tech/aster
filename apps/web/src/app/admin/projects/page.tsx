@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -192,7 +193,7 @@ export default function AdminProjectsPage() {
       setProjects(p.projects);
       setRegisterDisciplines(p.registerDisciplines ?? []);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "載入失敗";
+      const message = apiErrorMessage(err, "載入失敗");
       setError(message);
       setLoadError(message);
     }
@@ -222,7 +223,7 @@ export default function AdminProjectsPage() {
           ? `編號 ${body.code ?? ""} 已被使用。請換一個，或清空讓系統自動產號。`
           : msg.includes("code_generation_failed")
             ? "系統產號連續碰撞，請稍候再試一次。"
-            : humanizeProjectExtError(err, msg),
+            : humanizeProjectExtError(err, "建立失敗"),
       );
     } finally {
       setSaving(false);
@@ -268,7 +269,7 @@ export default function AdminProjectsPage() {
       const res = await updateProjectSettings(patch);
       setSettings(res.settings);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存設定失敗");
+      setError(apiErrorMessage(err, "儲存設定失敗"));
     } finally {
       setSavingSettings(false);
     }
@@ -301,7 +302,7 @@ export default function AdminProjectsPage() {
     try {
       await downloadProjectRegisterXlsx({ year: yearFilter ? Number(yearFilter) : null, includeArchived, companyId: company.companyId, companyName: company.companyName });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "匯出失敗");
+      setError(apiErrorMessage(err, "匯出失敗"));
     } finally {
       setExporting(false);
     }

@@ -428,7 +428,7 @@ describe("closeOutcomeOf／payrollPeriodErrorMessage", () => {
     expect(payrollPeriodErrorMessage(apiError(409, { error: "already_closed" }))).toBe("這個月份已經完成發薪並鎖定");
     expect(payrollPeriodErrorMessage(apiError(403, { error: "forbidden" }))).toBe("沒有權限執行此操作");
     expect(payrollPeriodErrorMessage(apiError(503, { error: "period_closes_not_migrated" }))).toContain("尚未套用遷移");
-    expect(payrollPeriodErrorMessage(new Error("[500] kaboom"))).toBe("[500] kaboom");
+    expect(payrollPeriodErrorMessage(new Error("[500] kaboom"))).toBe("系統暫時有問題，請稍後再試");
     expect(payrollPeriodErrorMessage("boom", "鎖定失敗")).toBe("鎖定失敗");
   });
 
@@ -703,10 +703,10 @@ describe("儲存名單失敗的訊息 unlockListSaveErrorMessage", () => {
     );
   });
 
-  it("400 invalid_employee、403 forbidden（不是 HR）、其餘照原文", () => {
+  it("400 invalid_employee、403 forbidden（不是 HR）、其餘白話中文", () => {
     expect(unlockListSaveErrorMessage(apiError(400, { error: "invalid_employee", employeeIds: [EMP_B] }))).toContain("不屬於本公司");
     expect(unlockListSaveErrorMessage(apiError(403, { error: "forbidden" }))).toContain("沒有儲存設定的權限");
-    expect(unlockListSaveErrorMessage(new Error("[500] kaboom"))).toBe("[500] kaboom");
+    expect(unlockListSaveErrorMessage(new Error("[500] kaboom"))).toBe("系統暫時有問題，請稍後再試");
     expect(unlockListSaveErrorMessage("boom")).toBe("儲存失敗");
   });
 });

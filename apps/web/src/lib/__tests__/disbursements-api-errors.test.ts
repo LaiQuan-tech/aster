@@ -49,10 +49,10 @@ describe("2026-11-17：conflict_retry 與找不到對照時顯示後端說明", 
     expect(humanizeDisbursementError(apiErr({ error: "conflict_retry" }), "x")).toBe("資料已被其他人更新，請重新整理後再試")
     expect(describeBatchPayError("conflict_retry")).toBe("資料已被其他人更新，請重新整理後再試")
   })
-  it("未知錯誤碼 → 顯示後端 message／hint；都沒有才回原碼", () => {
+  it("未知錯誤碼 → 顯示後端 message／hint；都沒有就用備用說明，不露原碼", () => {
     expect(humanizeDisbursementError(apiErr({ error: "some_new_code", message: "後端說明" }), "x")).toBe("後端說明")
     expect(humanizeDisbursementError(apiErr({ error: "some_new_code", hint: "後端提示" }), "x")).toBe("後端提示")
-    expect(humanizeDisbursementError(apiErr({ error: "some_new_code" }), "x")).toBe("some_new_code")
+    expect(humanizeDisbursementError(apiErr({ error: "some_new_code" }), "x")).toBe("x")
     expect(describeBatchPayError("some_new_code", { message: "後端說明" })).toBe("後端說明")
     expect(describeBatchPayError("some_new_code", { hint: "後端提示" })).toBe("後端提示")
     expect(describeBatchPayError("some_new_code")).toBe("some_new_code")

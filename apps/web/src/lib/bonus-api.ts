@@ -3,7 +3,7 @@
  * 後端見 apps/api/src/routes/bonus-runs.ts；回應形狀對過 services/bonus-run-store.ts
  * 的 SerializedRun／SerializedItem／BonusSummary。刻意獨立成新檔、不改 projects-api.ts。
  */
-import { apiFetch, apiDownload } from "./api-client"
+import { apiErrorMessage, apiFetch, apiDownload } from "./api-client"
 import { formatMoney } from "@/lib/money"
 import { TAIPEI_TZ, todayKey as essTodayKey } from "@/lib/ess-format"
 
@@ -526,7 +526,7 @@ export function humanizeBonusError(err: unknown, fallback: string): string {
   for (const [code, text] of Object.entries(BONUS_ERRORS)) {
     if (msg.includes(code)) return text
   }
-  return msg
+  return apiErrorMessage(err, fallback)
 }
 
 /** 今天（台北）'YYYY-MM-DD'。 */

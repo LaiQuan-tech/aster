@@ -13,6 +13,7 @@
  * 存檔：修改後留在內頁並顯示「已儲存」（比照員工內頁）；新增成功後換到這家客戶的內頁。
  * 未儲存就離開（側欄、返回鍵、上一頁、關分頁）會先問（components/useUnsavedChangesGuard.ts）。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -80,7 +81,7 @@ export default function ClientDetailPage() {
     setLoading(true);
     fetchClient()
       .catch((err) => {
-        if (active) setLoadError(err instanceof Error ? err.message : "載入失敗");
+        if (active) setLoadError(apiErrorMessage(err, "載入失敗"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -127,11 +128,12 @@ export default function ClientDetailPage() {
       try {
         await fetchClient();
       } catch (err) {
-        setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
+        setSaveError(`已儲存，但重新載入失敗：${apiErrorMessage(err, "請重新整理")}`);
       }
     } catch (err) {
-      const msg = humanizeAffiliateError(humanizeClientError(err, "儲存失敗"));
-      setSaveError(msg.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : msg);
+      const raw = err instanceof Error ? err.message : "";
+      const affiliate = humanizeAffiliateError(raw);
+      setSaveError(raw.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : affiliate !== raw ? affiliate : humanizeClientError(err, "儲存失敗"));
     } finally {
       setSaving(false);
     }
@@ -145,7 +147,7 @@ export default function ClientDetailPage() {
       toast.show("已刪除客戶", "success");
       leave(LIST_HREF);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "刪除失敗");
+      setSaveError(apiErrorMessage(err, "刪除失敗"));
     }
   }
 

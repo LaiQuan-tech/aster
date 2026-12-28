@@ -12,6 +12,8 @@
  * （`.code`＝error 碼、`.status`、`.body`＝整包 JSON）。單元測試在 __tests__/period-closed.test.ts。
  */
 
+import { friendlyErrorText } from "./error-text";
+
 /** 伺服器的錯誤碼。 */
 export const PERIOD_CLOSED_CODE = "period_closed";
 
@@ -81,8 +83,8 @@ export function describePeriodClosed(err: unknown): string | null {
 }
 
 /**
- * 給「只用 `err.message`」的呼叫端一行替換：已結算 → 友善中文；其餘 → Error.message（空的或不是 Error 就用 fallback）。
+ * 給「只用 `err.message`」的呼叫端一行替換：已結算 → 友善中文；其餘 → 白話中文（lib/error-text.ts）。
  */
 export function errorMessageOf(err: unknown, fallback: string): string {
-  return describePeriodClosed(err) ?? (err instanceof Error && err.message ? err.message : fallback);
+  return describePeriodClosed(err) ?? friendlyErrorText(err, fallback);
 }

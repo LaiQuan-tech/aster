@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AuthGate } from "@/components/AuthGate";
@@ -55,7 +56,7 @@ function Guard({ children }: { children: (me: Me) => React.ReactNode }) {
         if (status === 404 || status === 403) {
           setState("denied");
         } else {
-          setError(err instanceof Error ? err.message : "載入失敗");
+          setError(apiErrorMessage(err, "載入失敗"));
           setState("error");
         }
       }

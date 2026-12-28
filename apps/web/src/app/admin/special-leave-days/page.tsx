@@ -1,5 +1,6 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import {
@@ -114,16 +115,24 @@ export default function SpecialLeaveDaysPage() {
   const [deleting, setDeleting] = useState<SpecialLeaveDay | null>(null);
   const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(year);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setError(null);
     try {
       const res = await listSpecialLeaveDays(year);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setDays(res.days);
     } catch (err) {
-      setDays((prev) => prev ?? []);
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setDays([]);
       setError(errorText(err));
     }
-  }, [year]);
+  }, [year, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -270,7 +279,7 @@ export default function SpecialLeaveDaysPage() {
         {days === null ? (
           <Empty>載入中…</Empty>
         ) : days.length === 0 ? (
-          <Empty>{year} 年還沒有特殊假日</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : `${year} 年還沒有特殊假日`}</Empty>
         ) : (
           <StickyTableScroll className="mt-3">
             <table className="w-full min-w-[640px] text-sm">

@@ -1,11 +1,12 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
-import { apiDownload } from "@/lib/api-client";
+import { apiErrorMessage, apiDownload } from "@/lib/api-client";
 import { fmtHm, localDateKey, TAIPEI_TZ, todayKey } from "@/lib/ess-format";
 import { formatRequestHours } from "@/lib/leave-duration";
 import { Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
@@ -96,7 +97,15 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(deptId, from, period, to);
   const loadReports = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
+    setAttendance(null);
+    setLeave(null);
+    setPayroll(null);
+    setHeadcount(null);
     setError(null);
     setLoading(true);
     try {
@@ -107,17 +116,21 @@ export default function ReportsPage() {
         getHeadcountReport(),
         getDepartments(),
       ]);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setAttendance(attendanceReport);
       setLeave(leaveReport);
       setPayroll(payrollReport);
       setHeadcount(headcountReport);
       setDepartments(departmentRes.departments);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入報表中心失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setError(apiErrorMessage(err, "載入報表中心失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [deptId, from, period, to]);
+  }, [deptId, from, period, to, beginLoad]);
 
   useEffect(() => {
     void loadReports();
@@ -129,7 +142,7 @@ export default function ReportsPage() {
     try {
       await apiDownload(path, filename);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "下載失敗");
+      setError(apiErrorMessage(err, "下載失敗"));
     } finally {
       setDownloading(null);
     }
@@ -171,6 +184,8 @@ export default function ReportsPage() {
     () => new Map(departments.map((department) => [department.id, department.name])),
     [departments],
   );
+
+  const pendingText = loadFailed ? "讀不到資料，請重試" : "載入中…";
 
   return (
     <>
@@ -257,6 +272,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            {!attendance && <Empty>{pendingText}</Empty>}
             {attendance?.rows.length === 0 && <Empty>此區間沒有出勤資料。</Empty>}
           </StickyTableScroll>
         </Card>
@@ -289,6 +305,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            {!leave && <Empty>{pendingText}</Empty>}
             {leave?.rows.length === 0 && <Empty>此區間沒有表單資料。</Empty>}
           </StickyTableScroll>
         </Card>
@@ -301,8 +318,8 @@ export default function ReportsPage() {
             </button>
           </div>
           <div className="mb-4 grid grid-cols-2 gap-3">
-            <StatCard label="薪資人數" value={`${payrollTotals.employees}`} />
-            <StatCard label="應發總額" value={money(payrollTotals.gross)} />
+            <StatCard label="薪資人數" value={payroll ? `${payrollTotals.employees}` : "—"} />
+            <StatCard label="應發總額" value={payroll ? money(payrollTotals.gross) : "—"} />
           </div>
           <StickyTableScroll>
             <table className="min-w-full text-sm">
@@ -325,6 +342,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            {!payroll && <Empty>{pendingText}</Empty>}
             {payroll?.rows.length === 0 && <Empty>此薪資年月沒有薪資資料。</Empty>}
           </StickyTableScroll>
         </Card>
@@ -348,14 +366,14 @@ export default function ReportsPage() {
               </div>
             </div>
           ) : (
-            <Empty>載入中…</Empty>
+            <Empty>{pendingText}</Empty>
           )}
         </Card>
       </div>
 
       <Card>
         <h2 className="font-medium text-gray-800">表單明細預覽</h2>
-        <p className="mt-1 text-sm text-gray-500">顯示目前區間前 10 筆申請紀錄（共 {leave?.details.length ?? 0} 筆），完整資料請下載 CSV 或到表單紀錄管理查詢。</p>
+        <p className="mt-1 text-sm text-gray-500">顯示目前區間前 10 筆申請紀錄{leave ? `（共 ${leave.details.length} 筆）` : ""}，完整資料請下載 CSV 或到表單紀錄管理查詢。</p>
         <StickyTableScroll className="mt-4">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs text-gray-500">
@@ -379,7 +397,8 @@ export default function ReportsPage() {
               ))}
             </tbody>
           </table>
-          {leave?.details.length === 0 && <Empty>此區間沒有表單明細。</Empty>}
+          {!leave && <Empty>{pendingText}</Empty>}
+            {leave?.details.length === 0 && <Empty>此區間沒有表單明細。</Empty>}
         </StickyTableScroll>
       </Card>
     </>

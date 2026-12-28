@@ -1,5 +1,7 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/use-submit-once";
+import { apiErrorMessage } from "@/lib/api-client";
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, PrimaryButton, ErrorText, Empty, Segmented, inputCls, labelCls } from "@/components/admin-ui";
@@ -99,6 +101,7 @@ function LeaveBalancesContent() {
   // 「手動給假 / 調整」整張可收放；開合由這裡管，才能在收起時把 error 顯示在卡片外（error 同時是載入失敗的唯一出口）。
   const [manualOpen, setManualOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { submitting: savingBalance, submitOnce } = useSubmitOnce((err) => setError(apiErrorMessage(err, "儲存失敗")));
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -165,7 +168,7 @@ function LeaveBalancesContent() {
       setLeaveRegister(registerRes);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入假別時數失敗");
+      setError(apiErrorMessage(err, "載入假別時數失敗"));
     } finally {
       setLoading(false);
     }
@@ -219,7 +222,7 @@ function LeaveBalancesContent() {
       );
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     }
   }
 
@@ -237,7 +240,7 @@ function LeaveBalancesContent() {
       })
       .catch((err) => {
         if (stale) return;
-        setMigrateError(err instanceof Error ? err.message : "查詢失敗");
+        setMigrateError(apiErrorMessage(err, "查詢失敗"));
         setMigrateCheck("error");
       });
     return () => {
@@ -273,7 +276,7 @@ function LeaveBalancesContent() {
         await load();
       }
     } catch (err) {
-      setGrantError(err instanceof Error ? err.message : "年度給假失敗");
+      setGrantError(apiErrorMessage(err, "年度給假失敗"));
     } finally {
       setGrantBusy(false);
     }
@@ -576,7 +579,7 @@ function LeaveBalancesContent() {
             open={manualOpen}
             onOpenChange={setManualOpen}
           >
-            <form onSubmit={onSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-5">
+            <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => onSubmit(e)); }} className="grid grid-cols-1 gap-4 sm:grid-cols-5">
               <div>
                 <label className={labelCls}>員工</label>
                 <EmployeeCombobox
@@ -608,7 +611,7 @@ function LeaveBalancesContent() {
                 <p className="mt-1 text-xs text-gray-400">{leaveHoursInputHint(deferred, hoursPerDay)}</p>
               </div>
               <div className="flex items-end">
-                <PrimaryButton type="submit">儲存</PrimaryButton>
+                <PrimaryButton type="submit" disabled={savingBalance}>{savingBalance ? "儲存中…" : "儲存"}</PrimaryButton>
               </div>
               <div>
                 <label className={labelCls}>期間起日（選填）</label>

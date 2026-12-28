@@ -7,6 +7,7 @@
  * 唯一的差別是姓名空白時：以前靜默不動作，現在回傳提示給頁面顯示。其餘驗證（姓名至少 1 字、出生年須為
  * 整數）仍由 API 的 zod 負責，前端不重複。
  */
+import { apiErrorMessage } from "./api-client";
 import type { addNhiDependent, addTaxDependent } from "./admin-api";
 
 export type NhiDependentBody = Parameters<typeof addNhiDependent>[0];
@@ -72,9 +73,9 @@ export function buildTaxDependentBody(employeeId: string, draft: TaxDependentDra
 }
 
 /**
- * API 失敗時顯示在面板裡的字：「新增健保眷屬失敗：[400] invalid_body」。
- * 後半沿用 apiFetch 丟出的 `[status] code`（跟頁面上其他錯誤一樣）；拿不到 Error 訊息就只有前半。
+ * API 失敗時顯示在面板裡的字：「新增健保眷屬失敗：系統暫時有問題，請稍後再試」。
+ * 後半是白話說明（apiErrorMessage）；不是 Error 就只有前半。
  */
 export function dependentErrorMessage(err: unknown, action: string): string {
-  return err instanceof Error && err.message ? `${action}失敗：${err.message}` : `${action}失敗`;
+  return err instanceof Error && err.message ? `${action}失敗：${apiErrorMessage(err, "請檢查填寫內容後再試")}` : `${action}失敗`;
 }

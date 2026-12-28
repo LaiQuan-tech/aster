@@ -1,5 +1,7 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -124,7 +126,15 @@ export default function DashboardPage() {
     }, 600);
   }
 
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(from, to, deptId, empType, jobGroup);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
+    setLoading(true);
+    setSeries([]);
+    setTotals(null);
     try {
       const res = await getHeadcount({
         from,
@@ -133,19 +143,26 @@ export default function DashboardPage() {
         employmentType: empType || undefined,
         jobGroup: jobGroup || undefined,
       });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setSeries(res.series);
       setTotals(res.totals);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setError(apiErrorMessage(err, "載入失敗"));
+    } finally {
+      if (isLatest()) setLoading(false);
     }
-  }, [from, to, deptId, empType, jobGroup]);
+  }, [from, to, deptId, empType, jobGroup, beginLoad]);
 
   useEffect(() => {
     getDepartments().then((r) => setDepts(r.departments)).catch(() => null);
     void load();
   }, [load]);
 
+  const emptyText = (text: string) => (loading ? "載入中…" : loadFailed ? "讀不到資料，請重試" : text);
   const max = Math.max(1, ...series.map((month) => Math.max(month.closing, month.opening)));
   const visibleWidgets = widgets.filter((widget) => widget.visible);
 
@@ -186,7 +203,7 @@ export default function DashboardPage() {
               ))}
             </div>
           ) : (
-            <Empty>尚無統計資料</Empty>
+            <Empty>{emptyText("尚無統計資料")}</Empty>
           )}
         </Card>
       );
@@ -197,7 +214,7 @@ export default function DashboardPage() {
         <Card key={id}>
           <h2 className="mb-4 text-base font-semibold text-gray-900">在職趨勢</h2>
           {series.length === 0 ? (
-            <Empty>無資料</Empty>
+            <Empty>{emptyText("無資料")}</Empty>
           ) : (
             <div className="space-y-2">
               {series.map((month) => (
@@ -224,7 +241,7 @@ export default function DashboardPage() {
       <Card key={id}>
         <h2 className="mb-4 text-base font-semibold text-gray-900">月度異動明細</h2>
         {series.length === 0 ? (
-          <Empty>無資料</Empty>
+          <Empty>{emptyText("無資料")}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-left text-sm">

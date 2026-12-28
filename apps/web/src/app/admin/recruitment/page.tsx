@@ -1,8 +1,9 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -106,9 +107,13 @@ export default function RecruitmentPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** 送出中：全頁同時只送一件，連點不會重複建立。ref 擋同一瞬間的第二次點擊。 */
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const [reqFilterStatus, setReqFilterStatus] = useState<"" | JobRequisition["status"]>("");
   const [candidateFilterStatus, setCandidateFilterStatus] = useState<"" | Candidate["status"]>("");
@@ -180,9 +185,11 @@ export default function RecruitmentPage() {
       setOffers(offerRes.offers);
       setDepartments(deptRes.departments);
       setEmployees(empRes.employees);
+      setLoadFailed(false);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入招募資料失敗");
+      setLoadFailed(true);
+      setError(apiErrorMessage(err, "載入招募資料失敗"));
     } finally {
       setLoading(false);
     }
@@ -192,12 +199,42 @@ export default function RecruitmentPage() {
     void load();
   }, [load]);
 
-  async function onCreateReq(event: FormEvent) {
-    event.preventDefault();
-    if (!title.trim()) return;
+  /** 送出一次：防連點、清舊訊息、失敗顯示白話原因。 */
+  async function submitOnce(run: () => Promise<void>, fallback: string) {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setMessage(null);
     setError(null);
     try {
+      await run();
+    } catch (err) {
+      setError(apiErrorMessage(err, fallback));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  /**
+   * 兩段更新：第一段已成功、第二段（人才狀態）失敗時講清楚，不能只說「失敗」害人重做一次。
+   * 先重新載入（load 成功會清掉錯誤），再顯示提示。
+   */
+  async function syncCandidate(candidateId: string, status: Candidate["status"], done: string) {
+    let failed: string | null = null;
+    try {
+      await updateCandidate(candidateId, { status });
+    } catch (err) {
+      failed = apiErrorMessage(err, "請稍後再試");
+    }
+    await load();
+    if (failed) setError(`${done}，但「${candidateLabel(candidateId)}」的人才狀態沒有改成「${CAND_STATUS_LABEL[status]}」（${failed}）。請到人才庫手動改，不用重新送出。`);
+  }
+
+  async function onCreateReq(event: FormEvent) {
+    event.preventDefault();
+    if (!title.trim()) return;
+    await submitOnce(async () => {
       await createJobRequisition({
         title: title.trim(),
         deptId: deptId || null,
@@ -215,9 +252,7 @@ export default function RecruitmentPage() {
       setIsInternal(false);
       setMessage(needsApproval ? "職缺需求單已送審" : "職缺已建立並開放");
       await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "新增職缺失敗");
-    }
+    }, "新增職缺失敗");
   }
 
   async function publishJob(req: JobRequisition) {
@@ -238,7 +273,7 @@ export default function RecruitmentPage() {
       });
       setMessage("職缺公告已發布到公告管理");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "發布公告失敗");
+      setError(apiErrorMessage(err, "發布公告失敗"));
     } finally {
       setBusyId(null);
     }
@@ -247,9 +282,7 @@ export default function RecruitmentPage() {
   async function onCreateCand(event: FormEvent) {
     event.preventDefault();
     if (!candName.trim()) return;
-    setMessage(null);
-    setError(null);
-    try {
+    await submitOnce(async () => {
       await createCandidate({
         name: candName.trim(),
         email: candEmail.trim() || undefined,
@@ -268,68 +301,69 @@ export default function RecruitmentPage() {
       setCandReq("");
       setMessage("人才已加入人才庫");
       await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "新增人才失敗");
-    }
+    }, "新增人才失敗");
   }
 
   async function onCreateInterview(event: FormEvent) {
     event.preventDefault();
     if (!interviewCandidateId) return;
-    try {
+    await submitOnce(async () => {
       await createInterview({
         candidateId: interviewCandidateId,
         interviewerEmpId: interviewerEmpId || null,
         scheduledAt: toIsoFromLocal(interviewAt),
         stage: interviewStage.trim() || undefined,
       });
-      await updateCandidate(interviewCandidateId, { status: "interviewing" });
       setInterviewCandidateId("");
       setInterviewerEmpId("");
       setInterviewAt("");
       setInterviewStage("一面");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "安排面試失敗");
-    }
+      await syncCandidate(interviewCandidateId, "interviewing", "面試已安排");
+    }, "安排面試失敗");
   }
 
   async function recordInterview(id: string, result: "pass" | "fail") {
-    const notes = window.prompt("面試紀錄（可留空）") ?? "";
-    try {
+    if (savingRef.current) return;
+    const notes = window.prompt("面試紀錄（可留空）");
+    if (notes === null) return; // 按取消＝不更新
+    await submitOnce(async () => {
       await updateInterview(id, { result, notes: notes || null });
       await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "更新面試紀錄失敗");
-    }
+    }, "更新面試紀錄失敗");
   }
 
   async function onCreateOffer(event: FormEvent) {
     event.preventDefault();
     if (!offerCandidateId) return;
-    try {
+    await submitOnce(async () => {
       await createOffer({
         candidateId: offerCandidateId,
         salary: offerSalary ? Number(offerSalary) : undefined,
         startDate: offerStartDate || undefined,
         note: offerNote.trim() || undefined,
       });
-      await updateCandidate(offerCandidateId, { status: "offered" });
       setOfferCandidateId("");
       setOfferSalary("");
       setOfferStartDate("");
       setOfferNote("");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "建立錄用申請失敗");
-    }
+      await syncCandidate(offerCandidateId, "offered", "錄用申請已建立");
+    }, "建立錄用申請失敗");
   }
 
   async function setOfferStatus(offer: Offer, status: Offer["status"]) {
-    await updateOffer(offer.id, { status });
-    if (status === "accepted") await updateCandidate(offer.candidate_id, { status: "hired" });
-    if (status === "declined") await updateCandidate(offer.candidate_id, { status: "rejected" });
-    await load();
+    await submitOnce(async () => {
+      await updateOffer(offer.id, { status });
+      if (status === "accepted") await syncCandidate(offer.candidate_id, "hired", "錄用單已改為「已接受」");
+      else if (status === "declined") await syncCandidate(offer.candidate_id, "rejected", "錄用單已改為「已婉拒」");
+      else await load();
+    }, "更新錄用單失敗");
+  }
+
+  async function changeReq(run: () => Promise<unknown>, fallback: string) {
+    await submitOnce(async () => {
+      await run();
+      await load();
+    }, fallback);
   }
 
   /** 已接受的錄用單：還沒建員工 →「轉為員工」（到員工頁預填，人資確認才建立）；Email 相同＝已建立 → 連到那位員工。 */
@@ -352,6 +386,8 @@ export default function RecruitmentPage() {
       </>
     );
   }
+
+  const emptyText = (text: string) => (loading ? "載入中…" : loadFailed ? "讀不到資料，請重新整理" : text);
 
   return (
     <>
@@ -383,7 +419,7 @@ export default function RecruitmentPage() {
               <input className={inputCls} type="number" min={1} value={headcount} onChange={(event) => setHeadcount(event.target.value)} />
             </div>
             <div className="flex items-end">
-              <PrimaryButton type="submit">送出職缺</PrimaryButton>
+              <PrimaryButton type="submit" disabled={saving}>{saving ? "送出中…" : "送出職缺"}</PrimaryButton>
             </div>
             <div className="lg:col-span-6">
               <label className={labelCls}>職缺說明 / 公告文案</label>
@@ -425,7 +461,7 @@ export default function RecruitmentPage() {
         {loading ? (
           <Empty>載入中…</Empty>
         ) : filteredReqs.length === 0 ? (
-          <Empty>尚無職缺</Empty>
+          <Empty>{emptyText("尚無職缺")}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-left text-sm">
@@ -453,15 +489,15 @@ export default function RecruitmentPage() {
                       <div className="flex flex-wrap gap-2">
                         {req.status === "pending_approval" && (
                           <>
-                            <button onClick={() => updateJobRequisition(req.id, { status: "open" }).then(load)} className="rounded-md border border-green-300 px-3 py-1.5 text-xs text-green-700">核准</button>
-                            <button onClick={() => updateJobRequisition(req.id, { status: "draft" }).then(load)} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700">退回</button>
+                            <button disabled={saving} onClick={() => void changeReq(() => updateJobRequisition(req.id, { status: "open" }), "核准失敗")} className="rounded-md border border-green-300 px-3 py-1.5 text-xs text-green-700 disabled:opacity-50">核准</button>
+                            <button disabled={saving} onClick={() => void changeReq(() => updateJobRequisition(req.id, { status: "draft" }), "退回失敗")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700 disabled:opacity-50">退回</button>
                           </>
                         )}
-                        <button onClick={() => updateJobRequisition(req.id, { status: req.status === "open" ? "closed" : "open" }).then(load)} className="rounded-md border px-3 py-1.5 text-xs">
+                        <button disabled={saving} onClick={() => void changeReq(() => updateJobRequisition(req.id, { status: req.status === "open" ? "closed" : "open" }), "更新職缺失敗")} className="rounded-md border px-3 py-1.5 text-xs disabled:opacity-50">
                           {req.status === "open" ? "關閉" : "開放"}
                         </button>
                         <button disabled={busyId === req.id} onClick={() => void publishJob(req)} className="rounded-md border border-blue-300 px-3 py-1.5 text-xs text-blue-700 disabled:opacity-50">發布公告</button>
-                        <button onClick={() => deleteJobRequisition(req.id).then(load)} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700">刪除</button>
+                        <button disabled={saving} onClick={() => void changeReq(() => deleteJobRequisition(req.id), "刪除職缺失敗")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700 disabled:opacity-50">刪除</button>
                       </div>
                     </td>
                   </tr>
@@ -495,7 +531,7 @@ export default function RecruitmentPage() {
             <SearchableSelect options={reqs.map((req) => ({ id: req.id, label: req.title, searchText: req.title }))} value={candReq} onChange={setCandReq} placeholder="輸入職缺名稱搜尋" emptyLabel="不指定" ariaLabel="對應職缺" />
           </div>
           <div className="flex items-end">
-            <PrimaryButton type="submit">加入人才庫</PrimaryButton>
+            <PrimaryButton type="submit" disabled={saving}>{saving ? "送出中…" : "加入人才庫"}</PrimaryButton>
           </div>
           <div className="lg:col-span-3">
             <label className={labelCls}>履歷連結</label>
@@ -520,7 +556,7 @@ export default function RecruitmentPage() {
         </div>
         <h2 className="mb-4 text-sm font-medium text-gray-500">人才庫（目前顯示 {filteredCandidates.length} 人／共 {cands.length} 人）</h2>
         {filteredCandidates.length === 0 ? (
-          <Empty>尚無人才</Empty>
+          <Empty>{emptyText("尚無人才")}</Empty>
         ) : (
           <ul className="divide-y divide-gray-100">
             {filteredCandidates.map((candidate) => (
@@ -539,7 +575,7 @@ export default function RecruitmentPage() {
                   </p>
                   {candidate.note && <p className="text-xs text-gray-400">{candidate.note}</p>}
                 </div>
-                <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={candidate.status} onChange={(event) => updateCandidate(candidate.id, { status: event.target.value as Candidate["status"] }).then(load)}>
+                <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" disabled={saving} value={candidate.status} onChange={(event) => { const status = event.target.value as Candidate["status"]; void changeReq(() => updateCandidate(candidate.id, { status }), "更新人才狀態失敗"); }}>
                   {CAND_STATUSES.map((status) => <option key={status} value={status}>{CAND_STATUS_LABEL[status]}</option>)}
                 </select>
               </li>
@@ -573,7 +609,7 @@ export default function RecruitmentPage() {
             <input className={inputCls} value={interviewStage} onChange={(event) => setInterviewStage(event.target.value)} />
           </div>
           <div className="flex items-end">
-            <PrimaryButton type="submit">安排面試</PrimaryButton>
+            <PrimaryButton type="submit" disabled={saving}>{saving ? "送出中…" : "安排面試"}</PrimaryButton>
           </div>
         </form>
       </CollapsibleCard>
@@ -593,7 +629,7 @@ export default function RecruitmentPage() {
         </div>
 
         {filteredInterviews.length === 0 ? (
-          <Empty>尚無面試</Empty>
+          <Empty>{emptyText("尚無面試")}</Empty>
         ) : (
           <ul className="divide-y divide-gray-100">
             {filteredInterviews.map((interview) => (
@@ -613,8 +649,8 @@ export default function RecruitmentPage() {
                   </span>
                   {interview.result === "pending" && (
                     <>
-                      <button onClick={() => void recordInterview(interview.id, "pass")} className="rounded-md border border-green-300 px-3 py-1.5 text-xs text-green-700">通過</button>
-                      <button onClick={() => void recordInterview(interview.id, "fail")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700">未通過</button>
+                      <button disabled={saving} onClick={() => void recordInterview(interview.id, "pass")} className="rounded-md border border-green-300 px-3 py-1.5 text-xs text-green-700">通過</button>
+                      <button disabled={saving} onClick={() => void recordInterview(interview.id, "fail")} className="rounded-md border border-red-300 px-3 py-1.5 text-xs text-red-700">未通過</button>
                     </>
                   )}
                 </div>
@@ -643,7 +679,7 @@ export default function RecruitmentPage() {
             <input className={inputCls} value={offerNote} onChange={(event) => setOfferNote(event.target.value)} />
           </div>
           <div className="flex items-end">
-            <PrimaryButton type="submit">建立錄用申請</PrimaryButton>
+            <PrimaryButton type="submit" disabled={saving}>{saving ? "送出中…" : "建立錄用申請"}</PrimaryButton>
           </div>
         </form>
       </CollapsibleCard>
@@ -654,7 +690,7 @@ export default function RecruitmentPage() {
           {draftOfferCount > 0 && <span className="ml-2 text-orange-700">待審 {draftOfferCount} 件</span>}
         </h2>
         {offers.length === 0 ? (
-          <Empty>尚無錄用單</Empty>
+          <Empty>{emptyText("尚無錄用單")}</Empty>
         ) : (
           <ul className="divide-y divide-gray-100">
             {offers.map((offer) => (
@@ -665,7 +701,7 @@ export default function RecruitmentPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   {offer.status === "accepted" && convertLink(offer)}
-                  <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={offer.status} onChange={(event) => void setOfferStatus(offer, event.target.value as Offer["status"])}>
+                  <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" disabled={saving} value={offer.status} onChange={(event) => void setOfferStatus(offer, event.target.value as Offer["status"])}>
                     {OFFER_STATUSES.map((status) => <option key={status} value={status}>{OFFER_LABEL[status]}</option>)}
                   </select>
                 </div>

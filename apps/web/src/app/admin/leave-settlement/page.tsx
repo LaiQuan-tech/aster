@@ -17,6 +17,7 @@
  *   inline state（綠字/ErrorText），這裡沿用同一套。
  */
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Card, PrimaryButton, ErrorText, Empty } from "@/components/admin-ui";
 import { MonthPicker } from "@/components/MonthPicker";
@@ -79,22 +80,32 @@ export default function LeaveSettlementPage() {
   const [attachmentsLoadingId, setAttachmentsLoadingId] = useState<string | null>(null);
   const [attachmentsError, setAttachmentsError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(period, deptId, statusFilter);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
       const res = await listLeaveSettlements({ period, deptId: deptId || undefined, status: statusFilter });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setSummary(res.summary);
       setHoursPerDay(res.dailyRegularHours);
       setItems(res.items);
       setSelected({});
       setError(null);
     } catch (err) {
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setItems([]);
+      setSelected({});
       setSummary(null);
       setError(friendlySettlementError(err, "載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [period, deptId, statusFilter]);
+  }, [period, deptId, statusFilter, beginLoad]);
 
   useEffect(() => {
     getDepartments()
@@ -283,7 +294,7 @@ export default function LeaveSettlementPage() {
         {loading ? (
           <Empty>載入中…</Empty>
         ) : items.length === 0 ? (
-          <Empty>查無符合條件的假單</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : "查無符合條件的假單"}</Empty>
         ) : (
           <StickyTableScroll label="假單清單">
             <table className="w-full text-left text-sm">

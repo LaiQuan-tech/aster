@@ -1,5 +1,6 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useState } from "react";
 import { Card, ErrorText } from "@/components/admin-ui";
 import {
@@ -39,9 +40,13 @@ export function BatchAnomalyCard({
 
   const keyOf = (code: string, sheetId: string, date: string) => `${code}|${sheetId}|${date}`;
 
+  const beginLoad = useLoadSeq(period);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     try {
       const res = await getAnomalyGroups(period);
+      if (!isLatest()) return;
       setGroups(res.groups);
       setTotal(res.total);
       setError(null);
@@ -55,10 +60,11 @@ export function BatchAnomalyCard({
       }
       setChecked(initial);
     } catch (err) {
+      if (!isLatest()) return;
       setGroups(null);
       setError(friendlyError(err, "讀取待確認清單失敗"));
     }
-  }, [period]);
+  }, [period, beginLoad]);
 
   useEffect(() => {
     void load();

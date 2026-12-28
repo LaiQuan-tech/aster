@@ -277,7 +277,7 @@ export function EmployeePayrollPanel({
       const failed = formDirty ? await submitSalaryForm() : null;
       return [nhiFailed && `眷屬沒有存成：${nhiFailed}`, failed && `薪資沒有存成：${failed}`].filter(Boolean).join("；") || null;
     } catch (err) {
-      const msg = `儲存失敗：${err instanceof Error ? err.message : String(err)}`;
+      const msg = `儲存失敗：${apiErrorMessage(err, "請稍後再試")}`;
       setSalaryMsg(msg);
       return msg;
     }

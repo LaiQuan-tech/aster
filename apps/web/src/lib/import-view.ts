@@ -2,6 +2,7 @@
  * 批次匯入面板的顯示邏輯（純函式，vitest 在 __tests__/import-view.test.ts）。
  * 不 import React 也不打 API，方便測試與重用。
  */
+import { apiErrorMessage } from "./api-client";
 import type { BulkInviteResult } from "./auth-api";
 import type { ImportError, ImportResponse } from "./import-api";
 import { describePeriodClosed } from "./period-closed";
@@ -67,7 +68,7 @@ export function validateImportFile(file: { name: string; size: number }): string
 
 /**
  * apiFetch 丟出的錯誤（`[400] invalid_header` 這種）轉成中文；API 有補充說明（例如缺哪個欄）就
- * 括在後面。對不上表的錯誤碼顯示原訊息；不是 Error 就回 fallback。
+ * 括在後面。對不上表的錯誤碼用白話說明；不是 Error 就回 fallback。
  * 打卡補登匯入有任何一列落在已發薪鎖定的月份 → 整批 409 period_closed（預檢與正式匯入都擋）→
  * 「YYYY-MM 已結算，請洽管理者」。
  */
@@ -80,7 +81,7 @@ export function importErrorMessage(err: unknown, fallback = "匯入失敗"): str
   const code = e.code ?? match?.[2] ?? null;
   const text = code ? IMPORT_ERROR_TEXT[code] : undefined;
   if (text) return e.detail && e.detail !== code ? `${text}（${e.detail}）` : text;
-  return e.message || fallback;
+  return apiErrorMessage(err, fallback);
 }
 
 /** employees kind 的 `result` 是否為 bulk-invite 的結果（有 rows 陣列＋計數）。 */

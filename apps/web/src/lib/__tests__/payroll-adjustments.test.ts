@@ -199,13 +199,13 @@ describe("錯誤訊息與提醒", () => {
     expect(adjustmentErrorMessage(closed)).toBe("2026-10 已結算，請洽管理者");
   });
 
-  it("沒給訊息的代碼補上白話：invalid_employee／invalid_body／forbidden／not_found；其他走原訊息或 fallback", () => {
+  it("沒給訊息的代碼補上白話：invalid_employee／invalid_body／forbidden／not_found；其他走 fallback", () => {
     expect(adjustmentErrorMessage(apiError(400, "invalid_employee"))).toContain("找不到這位員工");
     expect(adjustmentErrorMessage(apiError(400, "invalid_body"))).toContain("欄位格式不正確");
     expect(adjustmentErrorMessage(apiError(403, "forbidden"))).toContain("HR");
     expect(adjustmentErrorMessage(apiError(404, "not_found"))).toContain("已不存在");
     expect(adjustmentErrorMessage(apiError(409, "conflict"))).toContain("剛被別人修改");
-    expect(adjustmentErrorMessage(new Error("boom"))).toBe("boom");
+    expect(adjustmentErrorMessage(new Error("boom"), "儲存失敗")).toBe("儲存失敗");
     expect(adjustmentErrorMessage("x", "儲存失敗")).toBe("儲存失敗");
   });
 

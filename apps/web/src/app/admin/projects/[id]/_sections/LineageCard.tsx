@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState, type FormEvent } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import Link from "next/link";
@@ -71,7 +72,7 @@ export function LineageCard({ projectId, canDuplicate = false }: LineageCardProp
         if (active) setLineage(res);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : "載入變更歷史失敗");
+        if (active) setError(apiErrorMessage(err, "載入變更歷史失敗"));
       });
     return () => {
       active = false;

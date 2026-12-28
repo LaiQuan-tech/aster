@@ -7,6 +7,7 @@
  * 點卡片進專案明細（含分潤）。資料與權限全由後端決定（routes/project-board.ts），
  * 前端只照 canManageColumns／card.canMove 顯示操作。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useState, type DragEvent } from "react";
 import Link from "next/link";
@@ -69,17 +70,27 @@ export default function AdminProjectBoardPage() {
   const [deleting, setDeleting] = useState<{ column: BoardColumn; moveTo: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(includeArchived);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
-      setBoard(await getProjectBoard(includeArchived));
+      const res = await getProjectBoard(includeArchived);
+      if (!isLatest()) return;
+      setLoadFailed(false);
+      setBoard(res);
       setError(null);
     } catch (err) {
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setBoard(null);
       setError(apiErrorMessage(err, "看板載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [includeArchived]);
+  }, [includeArchived, beginLoad]);
 
   useEffect(() => {
     void load();

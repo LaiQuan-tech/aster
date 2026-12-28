@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Card, InlineError } from "@/components/ess-ui";
@@ -43,7 +44,7 @@ export default function BalancesPage() {
         setTypes(t.leaveTypes);
         setLoaded(true);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   const typeName = (id: string) => types.find((t) => t.id === id)?.name ?? id.slice(0, 8);

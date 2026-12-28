@@ -8,7 +8,7 @@
  * `lib/remittance.ts`（廠商頁也在用），這裡只 re-export 方便既有呼叫端。
  */
 import { DISBURSEMENT_STATUS_LABELS as SHARED_STATUS_LABELS } from "../../../../packages/rules/src/disbursement-status"
-import { apiFetch, apiDownload } from "./api-client"
+import { apiErrorMessage, apiFetch, apiDownload } from "./api-client"
 import { localDateKey } from "./ess-format"
 
 export { buildRemittanceText, copyText, formatBankLine, type RemittanceInfo } from "./remittance"
@@ -367,6 +367,9 @@ export type DisbursementListParams = {
 }
 
 /** 匯款紀錄列表；預設近 90 天、排除 void 除非 status=void（後端行為，見規劃 §三）。 */
+/** 匯款清單 API 一次最多回的筆數（apps/api services/disbursements listDisbursements）。 */
+export const DISBURSEMENT_LIST_LIMIT = 1000;
+
 export function listDisbursements(params: DisbursementListParams = {}) {
   return apiFetch<{
     from: string
@@ -725,5 +728,5 @@ export function humanizeDisbursementError(err: unknown, fallback: string): strin
   if (typeof server === "string" && server.trim()) return server
   const hint = (body as { hint?: unknown } | undefined)?.hint
   if (typeof hint === "string" && hint.trim()) return hint
-  return msg
+  return apiErrorMessage(err, fallback)
 }

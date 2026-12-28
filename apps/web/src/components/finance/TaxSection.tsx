@@ -2,6 +2,8 @@
 
 /** 報表與申報區塊（原 /admin/payroll-tax 整頁，2026-11-09 併入「費用與給付」；功能不變，全部 requireHrAdmin）。 */
 
+import { useSubmitOnce } from "@/lib/use-submit-once";
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney } from "@/lib/money";
@@ -40,6 +42,7 @@ const labelCls = "mb-1 block text-xs font-medium text-gray-500";
 
 export function TaxSection() {
   const [error, setError] = useState<string | null>(null);
+  const { submitting: creatingNei, submitOnce } = useSubmitOnce((err) => setError(apiErrorMessage(err, "新增失敗")));
   const [employees, setEmployees] = useState<Employee[]>([]);
 
   // 調薪紀錄（批次調薪改走 BatchImportButton 的 Excel 範本面板）
@@ -66,14 +69,23 @@ export function TaxSection() {
     return employee.emp_no ? `${employee.emp_no} · ${employee.name}` : employee.name;
   }, [employees]);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(adjustmentEmployeeId);
   const loadAdjustments = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     try {
       const res = await getSalaryAdjustments(adjustmentEmployeeId || undefined);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setAdjustments(res["salary-adjustments"]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入調薪紀錄失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setAdjustments([]);
+      setError(apiErrorMessage(err, "載入調薪紀錄失敗"));
     }
-  }, [adjustmentEmployeeId]);
+  }, [adjustmentEmployeeId, beginLoad]);
 
   const loadNei = useCallback(async () => {
     try {
@@ -81,7 +93,7 @@ export function TaxSection() {
       setNei(res["non-employee-income"]);
       setNeiEditable(!!res.editable);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, []);
 
@@ -118,7 +130,7 @@ export function TaxSection() {
       });
       setCalcResult(`補充保費：NT$ ${res.premium ?? 0}（投保 40,000 假設）`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "試算失敗");
+      setError(apiErrorMessage(err, "試算失敗"));
     }
   }
 
@@ -132,7 +144,7 @@ export function TaxSection() {
       });
       setWithholdingResult(`扣繳稅額：NT$ ${res.withholding ?? 0}（5% 試算）`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "扣繳試算失敗");
+      setError(apiErrorMessage(err, "扣繳試算失敗"));
     }
   }
 
@@ -141,10 +153,10 @@ export function TaxSection() {
       <Card>
         <h2 className="mb-3 text-sm font-medium text-gray-500">申報作業匯出</h2>
         <div className="flex gap-3">
-          <PrimaryButton type="button" onClick={() => apiDownload("/tax-filing/export?type=withholding", "扣繳申報明細.csv").catch((e) => setError(e.message))}>
+          <PrimaryButton type="button" onClick={() => apiDownload("/tax-filing/export?type=withholding", "扣繳申報明細.csv").catch((e) => setError(apiErrorMessage(e, "下載失敗")))}>
             扣繳申報明細 CSV
           </PrimaryButton>
-          <PrimaryButton type="button" onClick={() => apiDownload("/tax-filing/export?type=supplementary", "補充保費明細.csv").catch((e) => setError(e.message))}>
+          <PrimaryButton type="button" onClick={() => apiDownload("/tax-filing/export?type=supplementary", "補充保費明細.csv").catch((e) => setError(apiErrorMessage(e, "下載失敗")))}>
             補充保費明細 CSV
           </PrimaryButton>
         </div>
@@ -172,7 +184,7 @@ export function TaxSection() {
           <PrimaryButton type="button" onClick={() => void loadAdjustments()}>查詢</PrimaryButton>
         </div>
         {adjustments.length === 0 ? (
-          <Empty>尚無調薪紀錄</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : "尚無調薪紀錄"}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-left text-sm">
@@ -200,9 +212,9 @@ export function TaxSection() {
       </Card>
 
       <CollapsibleCard title="新增非員工所得">
-        <form onSubmit={onCreateNei} className="space-y-3">
+        <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => onCreateNei(e)); }} className="space-y-3">
           <NeiFields form={neiForm} onChange={setNeiForm} editable={neiEditable} />
-          <PrimaryButton type="submit" disabled={!!neiFormState(neiForm).error}>新增非員工所得</PrimaryButton>
+          <PrimaryButton type="submit" disabled={creatingNei || !!neiFormState(neiForm).error}>新增非員工所得</PrimaryButton>
           {neiMessage && <p role="status" className="text-sm text-green-700">{neiMessage}</p>}
         </form>
       </CollapsibleCard>

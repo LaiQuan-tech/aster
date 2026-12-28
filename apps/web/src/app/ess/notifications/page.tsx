@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -74,7 +75,7 @@ export default function NotificationsPage() {
       setError(null);
     } catch (err) {
       if (mine !== seq.current) return;
-      setError(err instanceof Error ? err.message : "載入通知失敗");
+      setError(apiErrorMessage(err, "載入通知失敗"));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -93,7 +94,7 @@ export default function NotificationsPage() {
       setUnreadSnapshot((prev) => (prev ? new Set([...prev, ...res.notifications.filter(isUnread).map((n) => n.id)]) : null));
     } catch (err) {
       if (mine !== seq.current) return;
-      toast.show(err instanceof Error ? err.message : "載入更多通知失敗", "error");
+      toast.show(apiErrorMessage(err, "載入更多通知失敗"), "error");
     } finally {
       setLoadingMore(false);
     }
@@ -123,7 +124,7 @@ export default function NotificationsPage() {
       return true;
     } catch (err) {
       setItems((current) => current.map((n) => (n.id === item.id ? item : n)));
-      toast.show(err instanceof Error ? err.message : "標記已讀失敗", "error");
+      toast.show(apiErrorMessage(err, "標記已讀失敗"), "error");
       return false;
     }
   }

@@ -126,9 +126,9 @@ describe("isPeriodClosedError／describePeriodClosed — 各種錯誤形狀", ()
 });
 
 describe("errorMessageOf — 只用 err.message 的呼叫端一行替換", () => {
-  it("已結算 → 友善中文；其他 Error → 原 message；沒有 message 或不是 Error → fallback", () => {
+  it("已結算 → 友善中文；其他 Error → 白話中文；沒有 message 或不是 Error → fallback", () => {
     expect(errorMessageOf(apiError(409, { error: "period_closed", period: "2026-09" }), "補登失敗")).toBe(CLOSED_2026_09);
-    expect(errorMessageOf(new Error("[403] forbidden"), "補登失敗")).toBe("[403] forbidden");
+    expect(errorMessageOf(new Error("[403] forbidden"), "補登失敗")).toBe("你的帳號沒有這個權限，需要的話請洽管理員");
     expect(errorMessageOf(new Error(""), "補登失敗")).toBe("補登失敗");
     expect(errorMessageOf("boom", "補登失敗")).toBe("補登失敗");
     expect(errorMessageOf(undefined, "補登失敗")).toBe("補登失敗");
@@ -149,7 +149,7 @@ describe("共用錯誤翻譯接上 describePeriodClosed", () => {
     expect(friendlyError(closedMessageOnly, "更新失敗")).toBe(CLOSED_GENERIC);
     // 既有的翻譯不受影響
     expect(friendlyError(new Error("[409] locked"), "更新失敗")).toBe("此月表已鎖定，不可再變更");
-    expect(friendlyError(new Error("[500] kaboom"), "更新失敗")).toBe("[500] kaboom");
+    expect(friendlyError(new Error("[500] kaboom"), "更新失敗")).toBe("系統暫時有問題，請稍後再試");
   });
 
   it("申請單送出／撤回（requestErrorText，ESS describeError 用）", () => {
@@ -193,12 +193,12 @@ describe("共用錯誤翻譯接上 describePeriodClosed", () => {
     expect(describeBatchError("period_closed", null)).toBe(CLOSED_GENERIC);
   });
 
-  it("apiErrorMessage（api-client 的通用出口）：已結算友善中文；其餘維持原行為", () => {
+  it("apiErrorMessage（api-client 的通用出口）：已結算友善中文；其餘白話中文", () => {
     expect(apiErrorMessage(closed)).toBe(CLOSED_2026_09);
     expect(apiErrorMessage(Object.assign(new Error("[409] mail_not_configured"), { serverMessage: "尚未設定 RESEND_API_KEY" }))).toBe(
       "尚未設定 RESEND_API_KEY",
     );
-    expect(apiErrorMessage(new Error("[500] kaboom"))).toBe("[500] kaboom");
+    expect(apiErrorMessage(new Error("[500] kaboom"))).toBe("系統暫時有問題，請稍後再試");
     expect(apiErrorMessage("boom", "操作失敗")).toBe("操作失敗");
   });
 });

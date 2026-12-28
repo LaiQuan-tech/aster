@@ -146,7 +146,7 @@ export default function AnnouncementsPage() {
     } catch (err) {
       if (seq !== seqRef.current) return;
       setList([]);
-      setError(err instanceof Error && err.message ? err.message : "載入公告失敗");
+      setError(apiErrorMessage(err, "載入公告失敗"));
     }
   }, [year]);
 

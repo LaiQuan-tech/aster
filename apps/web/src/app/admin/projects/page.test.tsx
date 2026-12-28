@@ -63,14 +63,14 @@ describe("專案列表頁", () => {
     h.clients.mockRejectedValueOnce(new Error("[500] clients"));
     const m = await mount(<Page />);
     expect(m.text()).not.toContain("案A"); // 任何一支必要資料失敗就不畫列表
-    expect(m.text()).toContain("[500] clients");
+    expect(m.text()).toContain("系統暫時有問題，請稍後再試");
     expect(m.text()).not.toContain("尚無專案");
     await pick(m, "歸屬年度", String(new Date().getFullYear()));
     expect(m.text()).toContain("案A");
     expect(h.clients).toHaveBeenCalledTimes(2);
     h.list.mockRejectedValueOnce(new Error("[500] list"));
     await pick(m, "歸屬年度", "");
-    expect(m.text()).toContain("[500] list");
+    expect(m.text()).toContain("系統暫時有問題，請稍後再試");
     expect(m.text()).toContain("案A");
     expect(h.clients).toHaveBeenCalledTimes(2);
     await m.unmount();
@@ -80,14 +80,14 @@ describe("專案列表頁", () => {
     h.me.mockResolvedValue({ role: "manager" });
     h.list.mockRejectedValueOnce(new Error("[500] list"));
     const m = await mount(<Page />);
-    expect(m.text()).toContain("[500] list");
+    expect(m.text()).toContain("系統暫時有問題，請稍後再試");
     expect(m.text()).not.toContain("尚無專案");
     h.list.mockResolvedValueOnce(rows("案A")).mockRejectedValueOnce(new Error("[503] list")).mockResolvedValueOnce({ projects: [] });
     const year = String(new Date().getFullYear());
     await pick(m, "歸屬年度", year);
     expect(m.text()).toContain("案A");
     await pick(m, "歸屬年度", "");
-    expect(m.text()).toMatch(/\[503\] list[\s\S]*案A/);
+    expect(m.text()).toMatch(/系統暫時有問題，請稍後再試[\s\S]*案A/);
     await pick(m, "歸屬年度", year);
     expect(m.text()).toContain("尚無專案");
     expect(m.all((n) => n.attrs.role === "alert")).toEqual([]);
@@ -97,7 +97,7 @@ describe("專案列表頁", () => {
   it("財務：第一次列表失敗，錯誤只出現一次、不說「尚無專案」", async () => {
     h.list.mockRejectedValueOnce(new Error("[500] list"));
     const m = await mount(<Page />);
-    expect(m.all((n) => n.attrs.role === "alert").map((n) => n.textContent)).toEqual(["[500] list"]);
+    expect(m.all((n) => n.attrs.role === "alert").map((n) => n.textContent)).toEqual(["系統暫時有問題，請稍後再試"]);
     expect(m.text()).not.toContain("尚無專案");
     await m.unmount();
   });

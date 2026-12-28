@@ -2,7 +2,7 @@
  * 帳號／密碼相關的 API client（A1）：忘記密碼、改密碼、首次設密碼完成、HR 寄邀請信／
  * 重設密碼信、CSV 批次邀請。
  */
-import { apiFetch, type ApiError } from "./api-client";
+import { apiErrorMessage, apiFetch, type ApiError } from "./api-client";
 import type { AccountsFeatureSettings } from "./admin-api";
 import { passwordRejectedMessage } from "./auth-error-messages";
 
@@ -172,5 +172,5 @@ export function accountErrorMessage(err: unknown, fallback = "操作失敗"): st
   for (const [code, text] of Object.entries(table)) {
     if (message.includes(code)) return text;
   }
-  return message || fallback;
+  return apiErrorMessage(err, fallback);
 }

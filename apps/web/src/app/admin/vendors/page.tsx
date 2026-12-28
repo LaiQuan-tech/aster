@@ -1,4 +1,6 @@
 "use client";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { friendlyMessageText } from "@/lib/error-text";
 import { vendorBankStatus } from "@/lib/payee-account";
 import { VendorBankChangeReviews } from "@/components/VendorBankChangeReviews";
 import { CardBatchImport } from "./_components/CardBatchImport";
@@ -67,14 +69,23 @@ export default function VendorsPage() {
   /** 收款帳戶（複製帳號）只給會計與 HR——與新增／修改同一組角色（API 對其他人回 null）。 */
   const canSeeBank = canEdit;
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(q);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     try {
       const r = await listVendors(q.trim() || undefined, { bankVerified: true });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setVendors(r.vendors);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setVendors([]);
+      setError(apiErrorMessage(err, "載入失敗"));
     }
-  }, [q]);
+  }, [q, beginLoad]);
   useEffect(() => {
     const t = setTimeout(() => void load(), 200);
     return () => clearTimeout(t);
@@ -94,7 +105,7 @@ export default function VendorsPage() {
 
   async function remove(v: Vendor) {
     if (!confirm(`刪除廠商「${v.name}」？（軟刪除，紀錄仍保留）`)) return;
-    try { await deleteVendor(v.id); await load(); } catch (err) { setError(err instanceof Error ? humanizeVendorDeleteError(err.message) : "刪除失敗"); }
+    try { await deleteVendor(v.id); await load(); } catch (err) { setError(err instanceof Error ? friendlyMessageText(humanizeVendorDeleteError(err.message), "刪除失敗") : "刪除失敗"); }
   }
 
   /** 拖曳排序：有編輯權限且沒在搜尋才可拖（搜尋結果是子集，拖了順序語意不清）。類別頁籤可拖，未顯示者位置不變。 */
@@ -163,7 +174,7 @@ export default function VendorsPage() {
             : <span className="text-xs text-gray-400">搜尋中不能拖曳排序，清空搜尋後可拖</span>)}
         </div>
         {shown.length === 0 ? (
-          <Empty>{q || kind !== "all" ? "沒有符合的廠商" : canEdit ? "尚無廠商。拍張名片或手動新增。" : "尚無廠商。"}</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : q || kind !== "all" ? "沒有符合的廠商" : canEdit ? "尚無廠商。拍張名片或手動新增。" : "尚無廠商。"}</Empty>
         ) : (
           <div className={ROSTER_TABLE_WRAP}>
             <table className={ROSTER_TABLE}>

@@ -5,6 +5,7 @@
  * HR 可代為取消（理由必填，API 會通知本人）。簽核本身仍在「出勤與簽核」（種類篩「公務車預約」）。
  * `?vehicleId=` 預選車輛（車輛資料頁的「全部」連結）。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -46,7 +47,11 @@ function BookingsInner() {
       .catch(() => setVehicles([]));
   }, []);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(vehicleId, status, from, to);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setError(null);
     try {
       const res = await listVehicleBookings({
@@ -56,12 +61,16 @@ function BookingsInner() {
         ...(from ? { from: localInputToIso(`${from}T00:00`) } : {}),
         ...(to ? { to: localInputToIso(`${addDays(to, 1)}T00:00`) } : {}),
       });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setBookings(res.bookings);
     } catch (err) {
+      if (!isLatest()) return;
+      setLoadFailed(true);
       setBookings([]);
       setError(vehicleErrorMessage(err, "載入失敗"));
     }
-  }, [vehicleId, status, from, to]);
+  }, [vehicleId, status, from, to, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -138,7 +147,7 @@ function BookingsInner() {
         {bookings === null ? (
           <Skeleton lines={4} />
         ) : sorted.length === 0 ? (
-          <EmptyState title="這段期間沒有預約" />
+          <EmptyState title={loadFailed ? "讀不到資料，請重試" : "這段期間沒有預約"} />
         ) : (
           <StickyTableScroll label="預約清單">
             <table className="w-full text-sm">

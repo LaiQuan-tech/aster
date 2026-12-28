@@ -15,7 +15,7 @@
  * attachment_count，沒有點開清單）；因為這次任務範圍只能新增這個檔案，附件
  * 清單的 typed wrapper 也放在這裡，不是新端點、回應形狀已對照後端程式碼確認。
  */
-import { apiFetch, apiDownload } from "./api-client";
+import { apiErrorMessage, apiFetch, apiDownload } from "./api-client";
 import { describePeriodClosed } from "./period-closed";
 
 /* ---------------------------------------------------------------- 型別 -- */
@@ -188,7 +188,7 @@ export function friendlySettlementError(err: unknown, fallback: string): string 
       invalid_period: "月份格式不正確，請用 YYYY-MM",
       reason_required: "必須填寫理由",
     };
-    return map[code] ?? err.message;
+    return map[code] ?? apiErrorMessage(err, fallback);
   }
   return fallback;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, PrimaryButton, inputCls } from "@/components/admin-ui";
 import { GuidedField, GuidedProgress, GuidedSection, GuidedTextInput } from "@/components/GuidedQuickCreate";
@@ -156,7 +157,7 @@ export function QuickNewVendorForm({
         setScanMsg(`已帶入名片辨識結果（${r.model}），請逐欄核對再儲存。${f.taxIdValid === false ? " ⚠️ 統編檢查碼不符，可能辨識錯字。" : ""}`);
       }
     } catch (err) {
-      setScanMsg(err instanceof Error ? err.message : "辨識失敗");
+      setScanMsg(apiErrorMessage(err, "辨識失敗"));
     } finally {
       setScanning(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -185,7 +186,7 @@ export function QuickNewVendorForm({
       }
       onPicked(vendor, true);
     } catch (err) {
-      setError(similarNameErrorText(err) ?? (err instanceof Error ? err.message : "新增廠商失敗"));
+      setError(similarNameErrorText(err) ?? (apiErrorMessage(err, "新增廠商失敗")));
     } finally {
       setBusy(false);
     }

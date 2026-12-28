@@ -1,5 +1,7 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, inputCls, labelCls } from "@/components/admin-ui";
@@ -55,19 +57,28 @@ export function LateReportsView({ staff }: { staff: ReadonlySet<string> | null }
     setQueryReady(true);
   }, []);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(period, decision);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
       const res = await getLateReports({ period: period || undefined, decision });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setReports(res.lateReports);
       setCanDecide(res.canDecide);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setReports([]);
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [period, decision]);
+  }, [period, decision, beginLoad]);
 
   useEffect(() => {
     if (queryReady) void load();
@@ -147,7 +158,7 @@ export function LateReportsView({ staff }: { staff: ReadonlySet<string> | null }
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
-          <Empty>這個條件下沒有遲到說明</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : "這個條件下沒有遲到說明"}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-left text-sm">

@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { projectOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -48,7 +49,7 @@ export default function KnowledgePage() {
       setDocs(r.documents);
       setAiAvailable(r.aiAvailable);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, []);
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function KnowledgePage() {
       setHits(r.hits);
       setMode(r.mode);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "搜尋失敗");
+      setError(apiErrorMessage(err, "搜尋失敗"));
     } finally {
       setBusy(null);
     }
@@ -90,7 +91,7 @@ export default function KnowledgePage() {
       setTTitle(""); setTBody(""); setAdd(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "建檔失敗");
+      setError(apiErrorMessage(err, "建檔失敗"));
     } finally {
       setBusy(null);
     }
@@ -104,7 +105,7 @@ export default function KnowledgePage() {
       setAdd(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上傳失敗");
+      setError(apiErrorMessage(err, "上傳失敗"));
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
@@ -117,7 +118,7 @@ export default function KnowledgePage() {
       report(r.index, r.document.title);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "掛入失敗");
+      setError(apiErrorMessage(err, "掛入失敗"));
     } finally {
       setBusy(null);
     }
@@ -129,17 +130,17 @@ export default function KnowledgePage() {
       report(r.index, d.title);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "重建失敗");
+      setError(apiErrorMessage(err, "重建失敗"));
     } finally {
       setBusy(null);
     }
   }
   async function remove(d: KnowledgeDocument) {
     if (!confirm(`從知識庫移除「${d.title}」？${d.kind === "project_document" ? "（專案文件本身不會被刪）" : ""}`)) return;
-    try { await deleteKnowledgeDocument(d.id); await load(); } catch (err) { setError(err instanceof Error ? err.message : "刪除失敗"); }
+    try { await deleteKnowledgeDocument(d.id); await load(); } catch (err) { setError(apiErrorMessage(err, "刪除失敗")); }
   }
   async function open(d: KnowledgeDocument) {
-    try { const { url } = await knowledgeDownloadUrl(d.id); window.open(url, "_blank", "noreferrer"); } catch (err) { setError(err instanceof Error ? err.message : "開啟失敗"); }
+    try { const { url } = await knowledgeDownloadUrl(d.id); window.open(url, "_blank", "noreferrer"); } catch (err) { setError(apiErrorMessage(err, "開啟失敗")); }
   }
 
   const linkedIds = new Set(docs.map((d) => d.projectDocumentId).filter(Boolean));

@@ -64,7 +64,8 @@ export function draftsToCosts(
     if (!d.amount.trim()) continue;
     const amount = Number(d.amount.replace(/,/g, ""));
     if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: `${COST_TYPE_LABEL[d.costType]}的金額請填大於 0 的數字` };
-    if (Math.round(amount * 100) !== amount * 100) return { ok: false, message: "金額最多到小數點後 2 位" };
+    // 用字串判斷小數位數；乘 100 比對會因浮點誤差誤擋 280.35、19.99。
+    if (!/^\d*(\.\d{0,2}0*)?$/.test(d.amount.trim().replace(/,/g, ""))) return { ok: false, message: "金額最多到小數點後 2 位" };
     if (!d.incurredOn) return { ok: false, message: "請填費用日期" };
     costs.push({
       ...(d.id ? { id: d.id } : {}),

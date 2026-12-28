@@ -370,7 +370,7 @@ describe("母案是選填（業主 2026-09-30 會議：拿掉「必須先有母�
 
   it("錯誤訊息：invalid_parent 說明三種不合法（非主案／自己／主案掛母案）；不再有 parent_required 的專屬訊息", () => {
     expect(humanizeProjectExtError(new Error("[400] invalid_parent"), "x")).toContain("必須是同租戶的主案");
-    expect(humanizeProjectExtError(new Error("[400] parent_required"), "x")).toBe("[400] parent_required");
+    expect(humanizeProjectExtError(new Error("[400] parent_required"), "x")).toBe("x");
   });
 });
 

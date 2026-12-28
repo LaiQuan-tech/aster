@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { withSimilarNameConfirm } from "@/lib/vendor-name-binding";
@@ -101,7 +102,7 @@ export default function DisbursementDetailPage() {
       setCompanies(c.companies);
       setProjects(p.projects.map((x) => ({ id: x.id, code: x.code, name: x.name })));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -281,7 +282,7 @@ export default function DisbursementDetailPage() {
       if (fileRef.current) fileRef.current.value = "";
       await load();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "上傳失敗");
+      setActionError(apiErrorMessage(err, "上傳失敗"));
     } finally {
       setUploading(false);
     }
@@ -294,7 +295,7 @@ export default function DisbursementDetailPage() {
       await deleteDisbursementAttachment(disbursement.id, attachmentId);
       await load();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "刪除失敗");
+      setActionError(apiErrorMessage(err, "刪除失敗"));
     }
   }
 

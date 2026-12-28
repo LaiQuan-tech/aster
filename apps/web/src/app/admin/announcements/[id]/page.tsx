@@ -70,7 +70,7 @@ export default function AnnouncementDetailPage() {
       setVersions(res.versions);
       setSelectedVersionId((prev) => prev ?? res.versions[res.versions.length - 1]?.id ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入版本失敗");
+      setError(apiErrorMessage(err, "載入版本失敗"));
     }
   }, [announcementId]);
 
@@ -90,7 +90,7 @@ export default function AnnouncementDetailPage() {
       setChecks(acks.checks ?? null);
       setAttachments(att.attachments);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入簽收失敗");
+      setError(apiErrorMessage(err, "載入簽收失敗"));
     }
   }, [announcementId, selectedVersionId]);
 
@@ -125,7 +125,7 @@ export default function AnnouncementDetailPage() {
       await loadVersionDetail();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "補建失敗";
-      setError(msg.includes("signature_not_required") ? "這一版不需簽收，無需補建名單。" : msg);
+      setError(msg.includes("signature_not_required") ? "這一版不需簽收，無需補建名單。" : apiErrorMessage(err, "補建失敗"));
     } finally {
       setSeeding(false);
     }
@@ -517,7 +517,7 @@ function PaperSignatureForm({
       setNote("");
       onDone("已登錄紙本簽署");
     } catch (err) {
-      onError(err instanceof Error ? err.message : "登錄失敗");
+      onError(apiErrorMessage(err, "登錄失敗"));
     } finally {
       setBusy(false);
     }
@@ -636,7 +636,7 @@ function SheetUploader({
       if (fileInputRef.current) fileInputRef.current.value = "";
       onDone(`已上傳第 ${res.sheetNo} 份掃描檔`);
     } catch (err) {
-      onError(err instanceof Error ? err.message : "上傳失敗");
+      onError(apiErrorMessage(err, "上傳失敗"));
     } finally {
       setBusy(false);
     }

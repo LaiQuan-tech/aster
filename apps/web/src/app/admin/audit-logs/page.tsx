@@ -5,6 +5,7 @@
  * 資料來自 audit_logs——DB trigger 自動寫、不可改不可刪；sql/0033 起也記操作者與端點。
  * 篩選：資料表（多選）／動作／操作者／日期範圍／關鍵字；列可展開看欄位前後值；keyset 翻頁。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { AuditActionBadge, AuditDiffTable, actorLabel } from "@/components/AuditDrawer";
@@ -76,7 +77,7 @@ export default function AuditLogsPage() {
         setEmployees(e.employees);
       })
       .catch((err) => {
-        if (active) setMetaError(err instanceof Error ? err.message : "載入篩選選項失敗");
+        if (active) setMetaError(apiErrorMessage(err, "載入篩選選項失敗"));
       });
     return () => {
       active = false;
@@ -92,7 +93,7 @@ export default function AuditLogsPage() {
       if (!next) setTotal(page.total);
       setCursor(page.nextCursor);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "查詢失敗");
+      setError(apiErrorMessage(err, "查詢失敗"));
     } finally {
       setLoading(false);
     }

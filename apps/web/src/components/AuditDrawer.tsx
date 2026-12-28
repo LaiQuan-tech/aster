@@ -4,6 +4,7 @@
  * 異動紀錄抽屜：某一筆資料（table + recordId）的稽核時間線，從右側滑出。
  * 掛在員工列表每列的「異動紀錄」、匯款單頁首等處；資料來自 GET /audit-logs。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button } from "@/components/ess-ui";
@@ -95,7 +96,7 @@ export default function AuditDrawer({
         setLogs((prev) => (next ? [...prev, ...page.logs] : page.logs));
         setCursor(page.nextCursor);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "載入異動紀錄失敗");
+        setError(apiErrorMessage(err, "載入異動紀錄失敗"));
       } finally {
         setLoading(false);
       }

@@ -8,6 +8,7 @@
  *   ④ 通知偏好預設收合（設定類、很少改；從首頁「去綁定 LINE」帶 #line 進來會自動展開）
  * 分組與可見性由 lib/ess-tabs.ts moreGroups 決定（essTabs 限縮、模組開關、底列不重列）。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -138,7 +139,7 @@ function NotifyChannelCard() {
       await putNotifyChannels(next);
     } catch (err) {
       setPrefs(prefs); // 存不進去就退回原狀，別讓畫面說謊
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setSaving(null);
     }

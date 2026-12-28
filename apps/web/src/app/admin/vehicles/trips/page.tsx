@@ -4,6 +4,7 @@
  * 後台公務車 · 用車紀錄 `/admin/vehicles/trips`：篩選車／人／日期／未還車；點列進明細（照片、費用與報銷狀態、更正）。
  * 「人」的篩選在前端做（API 沒有 employeeId 參數）。`?vehicleId=` 預選車輛。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -32,7 +33,10 @@ function TripsInner() {
       .catch(() => setVehicles([]));
   }, []);
 
+  const beginLoad = useLoadSeq(vehicleId, from, to, openOnly);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setError(null);
     try {
       const res = await listVehicleTrips({
@@ -41,12 +45,14 @@ function TripsInner() {
         // 未還車：不限日期（逾時未還的舊單也要看到）。
         ...(openOnly ? { open: true } : { from: localInputToIso(`${from}T00:00`), to: localInputToIso(`${addDays(to, 1)}T00:00`) }),
       });
+      if (!isLatest()) return;
       setTrips(res.trips);
     } catch (err) {
+      if (!isLatest()) return;
       setTrips([]);
       setError(vehicleErrorMessage(err, "載入失敗"));
     }
-  }, [vehicleId, from, to, openOnly]);
+  }, [vehicleId, from, to, openOnly, beginLoad]);
 
   useEffect(() => {
     void load();
