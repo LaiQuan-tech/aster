@@ -439,7 +439,7 @@ export default function FinanceHubPage() {
 const SECTION_HINT: Record<HubSection, string> = {
   expenses: "本期合計、待確認項目、本期單據（可看憑證）、報銷類別設定、一次性月結核銷",
   advances: "已撥款未核銷（逾期標示）、已核准待撥款、已核銷",
-  overtime: "月表核准自動開草稿；給付方式／金額／備註、標記付款、手動補登、匯出",
+  overtime: "超過40小時的加班在這裡：月表核准自動開草稿；給付方式／金額／備註、標記付款、手動補登、匯出",
   festival: "產生建議、逐人調整、一次發放並凍結、匯出 xlsx",
   tax: "扣繳／補充保費 CSV、調薪紀錄與批次調薪、非員工所得、二代健保與扣繳試算",
 };

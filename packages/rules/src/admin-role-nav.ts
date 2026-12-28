@@ -174,7 +174,7 @@ export const ADMIN_TAB_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   announceInfo: ["announcements", "companyInfo"],
   knowledge: ["docs", "ask"],
   billing: ["ledger", "collection", "cashflowIn"],
-  payout: ["payables", "records", "approvals", "pivot", "expenses", "cashflowOut"],
+  payout: ["payables", "records", "approvals", "pivot", "expenses", "overtimeC", "cashflowOut"],
   projects: ["projectList", "board"],
   directory: ["clients", "vendors", "companies"],
   attendanceRules: ["leaveTypes", "shifts", "calendar", "rules"],

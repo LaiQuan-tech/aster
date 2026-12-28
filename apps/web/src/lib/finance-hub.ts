@@ -20,7 +20,7 @@ export type HubSection = (typeof HUB_SECTIONS)[number];
 export const HUB_SECTION_LABEL: Record<HubSection, string> = {
   expenses: "報銷",
   advances: "預支",
-  overtime: "加班超額另計",
+  overtime: "C單（加班超額另計，超過40小時）",
   festival: "三節獎金",
   tax: "報表與申報",
 };

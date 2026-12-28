@@ -541,6 +541,17 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           desc: "報銷月結、員工預支、稅務申報、三節獎金與加班超額另計",
         },
         {
+          // 2026-12-28 業主：「超過40小時的C單，管理員要去哪看」——C單原本藏在費用與給付
+          // 的「加班超額另計」區塊、畫面上不叫 C單，管理員找不到。給它自己的頁籤直達該區塊；
+          // 區塊本身是 HR 專屬（金額不進薪資單），所以 hrOnly，會計不列。
+          key: "overtimeC",
+          label: "C單（超過40小時）",
+          href: "/admin/expenses?section=overtime",
+          title: "C單（超過40小時加班超額另計）",
+          desc: "月加班超過40小時的人：超多少、金額多少、給付方式，在這裡看與標記付款",
+          hrOnly: true,
+        },
+        {
           // 款項往來的匯出面（只給平台管理員，同請款的「款項往來（收入）」）。
           key: "cashflowOut",
           label: "款項往來（匯出）",
@@ -1572,7 +1583,13 @@ export function searchAdminNav(
 export function isHrOnlyAdminPath(pathname: string): boolean {
   const resolved = resolveAdminPath(normalizeAdminPath(pathname));
   if (resolved.route.exact || resolved.tab === null) return false;
-  return resolved.route.hrOnly === true;
+  if (resolved.route.hrOnly === true) return true;
+  // 同路徑靠 query 分頁的 HR 限定子分頁（C單 /admin/expenses?section=overtime）：
+  // 路徑本身解析到費用與給付，要再看 query 指到的子分頁。
+  const query = pathname.includes("?") ? pathname.slice(pathname.indexOf("?") + 1) : "";
+  if (!query) return false;
+  const sub = queryNavFor(resolved.section, normalizeAdminPath(pathname), query)?.sub;
+  return sub?.hrOnly === true;
 }
 
 /** 直開被擋時整頁顯示的標題與說明。HR 限定頁一律是「此頁僅限 HR／管理者」；其餘是「此頁未開放給{角色}」。 */

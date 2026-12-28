@@ -458,6 +458,7 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
       ["approvals", "/admin/disbursements/approvals"],
       ["pivot", "/admin/disbursements/pivot"],
       ["expenses", "/admin/expenses"],
+      ["overtimeC", "/admin/expenses?section=overtime"],
       ["cashflowOut", "/admin/cashflow?dir=out"],
     ]);
     // 搜尋：財務總覽、請款／放款底下的子分頁都搜得到；搜「老闆總覽」沒有結果
@@ -465,6 +466,8 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
     expect(searchAdminNav("財務總覽", searchable).map((r) => r.href)).toEqual(["/admin/finance"]);
     expect(searchAdminNav("老闆總覽", searchable)).toEqual([]);
     expect(searchAdminNav("費用與給付", searchable)).toEqual([{ sectionLabel: "會計", parentLabel: "放款", label: "費用與給付", href: "/admin/expenses" }]);
+    // C單（超過40小時）有自己的頁籤，左邊搜尋打「C單」直達
+    expect(searchAdminNav("C單", searchable)).toEqual([{ sectionLabel: "會計", parentLabel: "放款", label: "C單（超過40小時）", href: "/admin/expenses?section=overtime" }]);
     expect(searchAdminNav("名冊", searchable).map((r) => `${r.sectionLabel}/${r.href}`)).toEqual([
       "總務//admin/clients",
       "總務//admin/vendors",
@@ -545,7 +548,7 @@ describe("ADMIN_TABS／tabsForSection／subTabsFor", () => {
       expect.objectContaining({ key: "collection", label: "應收催收", href: "/admin/disbursements?view=receivables" }),
       expect.objectContaining({ key: "cashflowIn", label: "款項往來（收入）", href: "/admin/cashflow?dir=in" }),
     ]);
-    expect(subTabsFor("finance", "payout").map((s) => s.label)).toEqual(["應付建單", "放款紀錄", "待簽核", "年度總覽", "費用與給付", "款項往來（匯出）"]);
+    expect(subTabsFor("finance", "payout").map((s) => s.label)).toEqual(["應付建單", "放款紀錄", "待簽核", "年度總覽", "費用與給付", "C單（超過40小時）", "款項往來（匯出）"]);
     // 舊父項 key 不再是分頁（會計範圍的舊 key 由 @hr/rules 換算）
     expect(subTabsFor("finance", "disbursements")).toEqual([]);
     expect(subTabsFor("finance", "reports")).toEqual([]);
@@ -634,7 +637,7 @@ describe("角色導覽：ACCOUNTANT_DEFAULT_NAV／roleNavOf／sectionsForRole／
         ...(tab.hrOnly ? [tab.key] : []),
         ...(tab.children ?? []).filter((child) => child.hrOnly).map((child) => child.key),
       ]);
-    expect(hrOnlyKeys).toEqual(["lawTracking", "cashflowIn", "cashflowOut", "unapprovedOvertime", "permissions"]);
+    expect(hrOnlyKeys).toEqual(["lawTracking", "cashflowIn", "overtimeC", "cashflowOut", "unapprovedOvertime", "permissions"]);
     expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).toMatchObject({ href: "/admin/bonus-sheet" });
     expect(ADMIN_TABS.projects.find((t) => t.key === "bonus")).not.toHaveProperty("hrOnly");
 
@@ -861,6 +864,7 @@ describe("ADMIN_ROUTES", () => {
       "/admin/disbursements",
       "/admin/disbursements",
       "/admin/disbursements",
+      "/admin/expenses", // C單子分頁與費用與給付同路徑、靠 ?section=overtime 分
       "/admin/cashflow",
     ]);
   });
@@ -1146,6 +1150,7 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
     expect(HR_ONLY_TABS.map(({ section, tab }) => `${section}/${tab.key}`)).toEqual([
       "hr/lawTracking",
       "finance/cashflowIn",
+      "finance/overtimeC",
       "finance/cashflowOut",
       "admin/unapprovedOvertime",
       "admin/permissions",
@@ -1155,9 +1160,14 @@ describe("HR 限定頁（hrOnly）：會計可用範圍的設定與直開被擋�
   it("isHrOnlyAdminPath：HR 限定頁（含 query／尾斜線／子路徑）→ true；其他頁、首頁、未知路徑 → false", () => {
     for (const { tab } of HR_ONLY_TABS) {
       expect(isHrOnlyAdminPath(tab.href), tab.href).toBe(true);
-      expect(isHrOnlyAdminPath(`${tab.href}/`), tab.href).toBe(true);
-      expect(isHrOnlyAdminPath(`${tab.href}?year=2026`), tab.href).toBe(true);
-      expect(isHrOnlyAdminPath(`${tab.href}/detail`), tab.href).toBe(true);
+      // C單是同路徑靠 query 分頁（/admin/expenses?section=overtime），尾斜線／子路徑不是它的網址形狀；
+      // 只驗多帶一個參數仍認得。費用與給付本頁（不帶 section）不是 HR 限定，見下面 false 清單。
+      const sep = tab.href.includes("?") ? "&" : "?";
+      expect(isHrOnlyAdminPath(`${tab.href}${sep}year=2026`), tab.href).toBe(true);
+      if (!tab.href.includes("?")) {
+        expect(isHrOnlyAdminPath(`${tab.href}/`), tab.href).toBe(true);
+        expect(isHrOnlyAdminPath(`${tab.href}/detail`), tab.href).toBe(true);
+      }
     }
     for (const path of ["/admin", "/admin/projects", "/admin/projects/receivables", "/admin/expenses", "/admin/bonus-runs", "/admin/settings/advanced", "/admin/whatever"]) {
       expect(isHrOnlyAdminPath(path), path).toBe(false);

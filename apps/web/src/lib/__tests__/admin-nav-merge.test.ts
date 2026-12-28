@@ -280,6 +280,7 @@ it("HR／平台管理員：合併前的每一頁都還在，也沒有多（新�
     "/admin/disbursements?view=records",
     "/admin/cashflow?dir=in",
     "/admin/cashflow?dir=out",
+    "/admin/expenses?section=overtime", // C單（超過40小時）子分頁（2026-12-28 新增入口，同一頁的加班超額另計區塊）
   ].filter((href) => href !== "/admin/approvals" && href !== "/admin/settings/law-watch" && href !== "/admin/leave-settlement" && href !== "/admin/special-leave-days" && href !== "/admin/cashflow" && href !== "/admin/payroll"); // 法規更新併入法規追蹤；月底核銷／特殊假別併入假別頁籤；款項往來改列收入／匯出兩個子分頁；月結發薪併入發薪水頁
   expect([...now].sort()).toEqual(expected.sort());
 });

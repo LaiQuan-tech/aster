@@ -89,7 +89,7 @@ describe("集團總覽明細、款項往來：只給在職平台管理員（2026
       tabsForSection("finance", null, opts).flatMap((t) => t.children?.map((c) => c.key) ?? [t.key]);
     expect(subKeys({ canSeeGroupOverview: true })).toEqual(expect.arrayContaining(["cashflowIn", "cashflowOut"]));
     expect(tabsForSection("finance", null, { canSeeGroupOverview: false }).map((t) => t.key)).toEqual(["overview", "billing", "payout"]);
-    expect(subKeys({ canSeeGroupOverview: false })).toEqual(["overview", "ledger", "collection", "payables", "records", "approvals", "pivot", "expenses"]);
+    expect(subKeys({ canSeeGroupOverview: false })).toEqual(["overview", "ledger", "collection", "payables", "records", "approvals", "pivot", "expenses", "overtimeC"]);
     // 直開網址（includeTab／includeSub）時，子分頁列也不列出來
     expect(subKeys({ canSeeGroupOverview: false, includeTab: "billing", includeSub: "cashflowIn" })).not.toContain("cashflowIn");
     expect(subKeys({ canSeeGroupOverview: false, includeTab: "payout", includeSub: "cashflowOut" })).not.toContain("cashflowOut");
