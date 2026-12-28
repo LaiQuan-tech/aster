@@ -228,6 +228,8 @@ function sendXlsx(res: Response, buffer: Buffer, filename: string): void {
 
 // 2026-12-27 權限矩陣：放款金額明細預設會計／老闆可編輯，HR 預設看不到（可在權限總覽調整）。
 const guards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "edit")] as const
+/** 只讀（列表／應付／明細／匯出）：權限矩陣給「檢視」就要真的看得到，不必給到編輯（2026-12-28）。 */
+const viewGuards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "view")] as const
 /** HR 專屬（變更簽核人／撤回送簽）。 */
 const hrGuards = [requireAuth, requireTenant, requireHrAdmin] as const
 /** 簽核動作：任何員工都可能是候選（主管不一定是會計）；能不能簽由關卡決定。 */
@@ -239,7 +241,7 @@ const authGuards = [requireAuth, requireTenant] as const
  * 「已付但無匯款單」的期款（舊路徑手動標記的），讓老闆補單——這個模式不帶 from
  * 就是全部年份，不套近 90 天（要挖的正是很久以前的舊期款）。
  */
-disbursementsRouter.get("/disbursements", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const parsed = parseListQuery(req.query)
   if (!parsed.ok) {
@@ -271,7 +273,7 @@ disbursementsRouter.get("/disbursements", ...guards, async (req: Request, res: R
 })
 
 // ── GET /disbursements/summary?from=&to=&companyId= — 老闆卡 ─────────────────────
-disbursementsRouter.get("/disbursements/summary", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements/summary", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const parsed = parseListQuery(req.query)
   if (!parsed.ok) {
@@ -291,7 +293,7 @@ disbursementsRouter.get("/disbursements/summary", ...guards, async (req: Request
 })
 
 // ── GET /disbursements/payables?vendorId=&projectId= — 應付清單 ───────
-disbursementsRouter.get("/disbursements/payables", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements/payables", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const parsed = parseListQuery(req.query)
   if (!parsed.ok) {
@@ -328,7 +330,7 @@ disbursementsRouter.get("/disbursements/pending-approvals", ...authGuards, async
 })
 
 // ── GET /disbursements/export.xlsx?from=&to=… — 同列表篩選 ───────────
-disbursementsRouter.get("/disbursements/export.xlsx", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements/export.xlsx", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const parsed = parseListQuery(req.query)
   if (!parsed.ok) {
@@ -362,7 +364,7 @@ disbursementsRouter.post("/disbursements", ...guards, async (req: Request, res: 
 })
 
 // ── GET /disbursements/:id — 明細＋分攤＋附件（signed URL 3600s） ──────
-disbursementsRouter.get("/disbursements/:id", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements/:id", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const id = req.params.id as string
   if (!UUID_RE.test(id)) {
@@ -606,7 +608,7 @@ disbursementsRouter.post("/disbursements/:id/withdraw", ...hrGuards, async (req:
 })
 
 // ── 附件三段式（沿用 project-documents.ts）──────────────────────────────
-disbursementsRouter.get("/disbursements/:id/attachments", ...guards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.get("/disbursements/:id/attachments", ...viewGuards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const id = req.params.id as string
   if (!UUID_RE.test(id)) {

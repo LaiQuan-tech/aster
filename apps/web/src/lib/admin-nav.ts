@@ -444,8 +444,9 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       href: "/admin/finance",
       title: "財務總覽",
       desc: "專案進度、待請款、待付廠商與團隊，一頁看清；待審核放款在這裡核准或退回",
-      // 這頁一次讀應付與放款單（GET /disbursements、/disbursements/payables），沒有「請款與放款」可編輯權限會整頁 403。
-      needs: NEEDS_DISBURSEMENTS_EDIT,
+      // 這頁一次讀應付與放款單（GET /disbursements、/disbursements/payables，只讀端點）；
+      // 沒有「請款與放款」檢視權限的人進來會看到白話說明＋其餘區塊（2026-12-28 部分載入），選單先擋。
+      needs: NEEDS_DISBURSEMENTS_VIEW,
     },
     {
       // 2026-12-28 業主：「剩下的合併功能，分請款跟放款兩個」。會計區左選單只剩財務總覽／請款／放款；

@@ -62,3 +62,13 @@ describe("2026-11-17：conflict_retry 與找不到對照時顯示後端說明", 
   })
 })
 
+
+describe("2026-12-28：403 forbidden 白話", () => {
+  it("[403] forbidden 不原文顯示，說明誰能看、去哪打開", () => {
+    const err = Object.assign(new Error("[403] forbidden"), { body: { error: "forbidden", capability: "finance.disbursements" } })
+    const text = humanizeDisbursementError(err, "載入失敗")
+    expect(text).not.toContain("403")
+    expect(text).toContain("沒有這個權限")
+    expect(text).toContain("權限總覽")
+  })
+})

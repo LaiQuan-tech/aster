@@ -69,6 +69,8 @@ export default function FinanceOverviewPage() {
   const [showAllProjects, setShowAllProjects] = useState(false);
   // 業主：資料攤開、兩步內找到——兩張清單預設列最急的幾筆，按一下就在原地全部攤開，不用跳頁。
   const [showAllCollect, setShowAllCollect] = useState(false);
+  // 沒有「請款與放款」權限（HR 預設沒有）：應付／已核准放款讀不到，其餘照常顯示，不整頁歸零。
+  const [noDisbursementAccess, setNoDisbursementAccess] = useState(false);
   const [showAllPay, setShowAllPay] = useState(false);
 
   // 左下角公司切換（同「請款與放款」口徑）：請款看專案的公司，放款看付款公司；獎金批次不分公司，看單一公司時不列。
@@ -82,7 +84,9 @@ export default function FinanceOverviewPage() {
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      const [recv, pay, pend, appr, proj] = await Promise.all([
+      // 部分載入（2026-12-28）：五支 API 各自成敗。以前 Promise.all 一支 403（例如 HR 預設
+      // 沒有「請款與放款」權限，應付／放款單被擋）整頁數字全變 0，看起來像資料不見。
+      const [recvR, payR, pendR, apprR, projR] = await Promise.allSettled([
         getReceivables("all", "all", scopeId),
         getPayables(),
         getPendingDisbursementApprovals({ scope: "all" }).catch(() => getPendingDisbursementApprovals()),
@@ -92,14 +96,24 @@ export default function FinanceOverviewPage() {
       // 獎金批次只有 HR/老闆看得到；會計 403 → 整塊不顯示，不算錯誤。
       const runs = await listBonusRuns().then((r) => r.runs).catch(() => null);
       if (seq !== loadSeq.current) return;
-      setReceivables(recv.receivables);
-      setPayables(pay.payables);
-      setAcceptanceTracked(!!pay.acceptanceTracked);
-      setPending(pend.disbursements);
-      setApproved(appr.disbursements);
-      setProjects(proj.projects ?? []);
+      const is403 = (r: PromiseSettledResult<unknown>) =>
+        r.status === "rejected" && (r.reason as { status?: unknown } | null)?.status === 403;
+      const noAccess = is403(payR) || is403(apprR);
+      setNoDisbursementAccess(noAccess);
+      if (recvR.status === "fulfilled") setReceivables(recvR.value.receivables);
+      if (payR.status === "fulfilled") {
+        setPayables(payR.value.payables);
+        setAcceptanceTracked(!!payR.value.acceptanceTracked);
+      } else setPayables([]);
+      if (pendR.status === "fulfilled") setPending(pendR.value.disbursements);
+      if (apprR.status === "fulfilled") setApproved(apprR.value.disbursements);
+      else setApproved([]);
+      if (projR.status === "fulfilled") setProjects(projR.value.projects ?? []);
       setBonusRuns(runs);
-      setError(null);
+      // 權限擋下的不算錯誤（下方有白話說明）；其他失敗才顯示錯誤訊息。
+      const firstError = [recvR, pendR, projR, ...(noAccess ? [] : [payR, apprR])]
+        .find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+      setError(firstError ? humanizeDisbursementError(firstError.reason, "載入失敗") : null);
     } catch (e) {
       if (seq === loadSeq.current) setError(humanizeDisbursementError(e, "載入失敗"));
     } finally {
@@ -149,6 +163,13 @@ export default function FinanceOverviewPage() {
   return (
     <div className="space-y-4">
       <ErrorText>{error}</ErrorText>
+      {noDisbursementAccess && (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-800">
+          你的帳號目前沒有看「請款與放款金額明細」的權限，所以「待付廠商」「已核准・可放款」先不顯示（不是沒有資料）。
+          這類金額預設只有會計和老闆能看，避免人事與金流混在一起；需要看的話，請老闆到「管理 → 權限總覽」，
+          把你角色的「請款與放款（含金額明細）」改成檢視或編輯。
+        </p>
+      )}
       {msg && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{msg}</p>}
 
       <CompanyHiddenNote>{(allPending.length > pending.length || (allBonusRuns ?? []).length > 0) && `其他公司的放款單與團隊獎金（不分公司）不在這裡。`}</CompanyHiddenNote>
@@ -158,8 +179,8 @@ export default function FinanceOverviewPage() {
         <Tile label="待請款（還沒跟客戶請）" amount={fmt(t.unbilledAmount)} sub={`${t.unbilledCount} 期`} href="/admin/disbursements?view=receivables" tone={t.unbilledCount ? "amber" : undefined} />
         <Tile label="已請款未收" amount={fmt(t.unreceivedAmount)} sub={t.overdueCount ? `${t.unreceivedCount} 期・逾期 ${t.overdueCount} 期 ${fmt(t.overdueAmount)}` : `${t.unreceivedCount} 期`} href="/admin/disbursements?view=receivables" tone={t.overdueCount ? "red" : undefined} />
         <Tile label="待審核放款" amount={fmt(t.pendingApprovalAmount)} sub={`${t.pendingApprovalCount} 張${t.pendingMineCount ? `・輪到我 ${t.pendingMineCount} 張` : ""}`} href="/admin/disbursements/approvals" tone={t.pendingMineCount ? "amber" : undefined} />
-        <Tile label="已核准・可放款" amount={fmt(t.readyToPayAmount)} sub={`${t.readyToPayCount} 張`} href="/admin/disbursements" tone={t.readyToPayCount ? "green" : undefined} />
-        <Tile label="待付廠商" amount={fmt(t.payableAmount)} sub={`${t.payableCount} 期${t.payableUnacceptedCount ? `・未驗收 ${t.payableUnacceptedCount} 期` : ""}`} href="/admin/disbursements?view=payables" />
+        <Tile label="已核准・可放款" amount={noDisbursementAccess ? "—" : fmt(t.readyToPayAmount)} sub={noDisbursementAccess ? "無權限看金額" : `${t.readyToPayCount} 張`} href="/admin/disbursements" tone={!noDisbursementAccess && t.readyToPayCount ? "green" : undefined} />
+        <Tile label="待付廠商" amount={noDisbursementAccess ? "—" : fmt(t.payableAmount)} sub={noDisbursementAccess ? "無權限看金額" : `${t.payableCount} 期${t.payableUnacceptedCount ? `・未驗收 ${t.payableUnacceptedCount} 期` : ""}`} href="/admin/disbursements?view=payables" />
         {t.teamPendingAmount != null && (
           <Tile label="待付團隊獎金" amount={fmt(t.teamPendingAmount)} sub={`${t.teamPendingCount} 批`} href="/admin/bonus-sheet" />
         )}
@@ -280,7 +301,7 @@ export default function FinanceOverviewPage() {
         {/* 待付廠商＋團隊 */}
         <Card>
           <SectionTitle count={payables.length + teamRuns.length} href="/admin/disbursements?view=payables" linkLabel="應付建單">要付出去的錢</SectionTitle>
-          {payables.length + teamRuns.length === 0 ? <Empty>目前沒有待付的廠商期款或團隊獎金</Empty> : (
+          {payables.length + teamRuns.length === 0 ? <Empty>{noDisbursementAccess ? "廠商期款金額需要「請款與放款」權限才看得到（見上方說明）" : "目前沒有待付的廠商期款或團隊獎金"}</Empty> : (
             <ul className="divide-y text-sm">
               {teamRuns.map((r) => (
                 <li key={r.id}>
