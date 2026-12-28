@@ -58,7 +58,7 @@ export function ManageTable({
   };
 
   return (
-    <div className="max-h-[75vh] overflow-auto rounded-lg border border-gray-300 bg-white">
+    <div className="overflow-x-auto rounded-lg border border-gray-300 bg-white">
       <table className="w-full min-w-[960px] table-fixed border-collapse text-[13px] leading-[1.4] text-gray-900">
         <colgroup>
           {COLS.map((c) => (

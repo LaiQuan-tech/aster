@@ -509,7 +509,7 @@ export default function AdminProjectsPage() {
         ) : (
           /* 欄位＝「專案申請單總表」Excel（A:P＋科別）；凍結 A:E 與表頭，同原檔凍結窗格 F5。
              縱向也在這個框裡捲，表頭才黏得住（overflow-x 會讓 sticky top 失效於整頁捲動）。 */
-          <div ref={setTableBox} className="max-h-[75vh] overflow-auto rounded-lg border border-gray-300 bg-white">
+          <div ref={setTableBox} className="overflow-x-auto rounded-lg border border-gray-300 bg-white">
             <table
               aria-label="所有專案"
               // table-fixed＋總寬恆等於各欄實際寬加總（容器寬時已把多餘寬度分進各欄）：

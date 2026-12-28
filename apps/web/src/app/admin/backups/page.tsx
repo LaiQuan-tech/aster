@@ -538,7 +538,7 @@ function RowsViewer({ target, onClose }: { target: ViewerTarget; onClose: () => 
       ) : (
         page && (
           <>
-            <div className="max-h-[60vh] overflow-auto rounded-lg border border-gray-100">
+            <div className="overflow-x-auto rounded-lg border border-gray-100">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-gray-50">
                   <tr className="text-gray-500">

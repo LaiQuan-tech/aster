@@ -149,7 +149,7 @@ export function PeriodUnlockCard() {
           {visible.length === 0 ? (
             <p className="py-3 text-sm text-gray-400">沒有符合的員工</p>
           ) : (
-            <ul className="max-h-80 divide-y divide-gray-100 overflow-y-auto rounded-xl border border-gray-100" data-testid="unlock-candidates">
+            <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100" data-testid="unlock-candidates">
               {visible.map((c) => {
                 const id = `period-unlock-${c.id}`;
                 return (

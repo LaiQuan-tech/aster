@@ -548,7 +548,7 @@ export default function AttendanceStatementsPage() {
                   </button>
                 </div>
               </div>
-              <div className="max-h-[60vh] overflow-y-auto border-t border-gray-100 lg:max-h-[calc(100vh-12rem)]">
+              <div className="border-t border-gray-100">
                 {loading && sheets.length === 0 ? (
                   <p className="px-3 py-6 text-center text-sm text-gray-500">載入中…</p>
                 ) : effectiveTodoOnly && visibleRoster.length === 0 && todo.people > 0 ? (

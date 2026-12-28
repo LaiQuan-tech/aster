@@ -288,7 +288,7 @@ export default function LedgerView({
                 <span className="text-xs text-gray-400">實付預設＝核准金額；已核准的金額不能直接改（要改請撤回簽核改單）。強制付款、未驗收放行請到放款單明細逐張處理。</span>
               </div>
               <ErrorText>{panelError}</ErrorText>
-              <div className="max-h-72 overflow-y-auto">
+              <div className="">
                 <table className="w-full text-[13px]">
                   <thead>
                     <tr className="border-b text-left text-xs text-gray-500">

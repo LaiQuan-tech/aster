@@ -504,7 +504,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
               {preview.changes.length === 0 ? (
                 <p className="text-xs text-gray-500">行事曆已與草稿一致。</p>
               ) : (
-                <div className="max-h-64 overflow-y-auto">
+                <div className="">
                   <table className="min-w-full text-xs">
                     <tbody>
                       {preview.changes.map((c) => (

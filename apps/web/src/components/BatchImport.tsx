@@ -224,7 +224,7 @@ export function BatchImportButton({
                     <div className="rounded-lg border border-gray-100 bg-gray-50 p-3" data-testid="import-preview">
                       <p className="text-sm font-medium text-gray-800">{summarizeImport(preview)}</p>
                       {shownErrors.lines.length > 0 ? (
-                        <ul className="mt-2 max-h-56 space-y-1 overflow-auto text-xs leading-5 text-red-700">
+                        <ul className="mt-2 space-y-1 text-xs leading-5 text-red-700">
                           {shownErrors.lines.map((line) => (
                             <li key={line}>{line}</li>
                           ))}

@@ -195,7 +195,7 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
           {shownEmployees.length === 0 ? (
             <Empty>沒有符合的員工</Empty>
           ) : (
-        <div className={`${sheet.frame} max-h-[calc(100vh-260px)] overflow-y-auto ${loading ? "opacity-60" : ""}`}>
+        <div className={`${sheet.frame} ${loading ? "opacity-60" : ""}`}>
           <table className={sheet.table}>
             <thead className="sticky top-0 z-20">
               <tr>

@@ -409,7 +409,7 @@ export default function SpecialLeaveDaysPage() {
 
             {form.scope === "employees" && (
               <Field label="員工" hint={`已選 ${form.employeeIds.length} 位`}>
-                <div className="flex max-h-56 flex-wrap gap-2 overflow-y-auto">
+                <div className="flex flex-wrap gap-2">
                   {pickable.map((e) => {
                     const picked = form.employeeIds.includes(e.id);
                     return (

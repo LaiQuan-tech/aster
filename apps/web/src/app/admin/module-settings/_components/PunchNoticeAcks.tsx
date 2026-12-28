@@ -9,7 +9,7 @@ import { splitNoticeAcks } from "@/lib/punch-settings";
 
 function AckList({ rows }: { rows: readonly PunchNoticeAck[] }) {
   return (
-    <ul className="mt-2 max-h-56 divide-y divide-gray-100 overflow-y-auto text-sm text-gray-700">
+    <ul className="mt-2 divide-y divide-gray-100 text-sm text-gray-700">
       {rows.map((a) => (
         <li key={`${a.employeeId}-${a.version}`} className="flex flex-wrap justify-between gap-x-3 py-1.5">
           <span>{a.employeeName ?? "（已移除的員工）"}</span>

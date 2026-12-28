@@ -109,7 +109,7 @@ export function LeaveOverviewPanel({
       ) : data.columns.length === 0 ? (
         <Empty>查無假別資料</Empty>
       ) : (
-        <div className="max-h-[70vh] overflow-auto rounded-lg border border-gray-200">
+        <div className="overflow-x-auto rounded-lg border border-gray-200">
           <table className="min-w-full border-separate border-spacing-0 text-sm">
             <thead>
               <tr>

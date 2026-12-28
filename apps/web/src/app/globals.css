@@ -393,9 +393,9 @@ body {
    底線改畫在 th 自己身上（inset 陰影）：border-collapse 下 tr 的框線留在表格原位，不會跟著釘住的 th 走。 */
 /* 高度上限：一般＝視窗高度扣 12rem（至少 20rem）；視窗很矮時（手機橫放）再用「視窗高度扣 9rem」封頂，
    框才不會比畫面還高。9rem＝手機固定頂列最高的情況（標題列 3rem＋分頁列＋子分頁列，約 8.25rem）再留一點邊。 */
+/* 業主 2026-12-28：資料全部攤開，不要框內捲動隱藏；只保留寬表左右捲。 */
 .table-sticky-scroll {
-  max-height: min(max(20rem, calc(100dvh - 12rem)), calc(100dvh - 9rem));
-  overflow: auto;
+  overflow-x: auto;
 }
 .table-sticky-scroll > table > thead > tr {
   border-bottom-width: 0;

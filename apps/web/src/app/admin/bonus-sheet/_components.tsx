@@ -192,7 +192,7 @@ export function BonusSheetTable({
       {/* 列 hover：整列淡灰（品牌淡底欄也一起變灰，方便對列）。 */}
       <style>{`.bonus-sheet-print tr.bs-row:hover > td { background-color: ${THEME.headerBg} !important; }`}</style>
       {title && <BonusSheetTitle title={title} />}
-      <div className="bonus-sheet-scroll max-h-[75vh] overflow-auto">
+      <div className="bonus-sheet-scroll overflow-x-auto">
       <table
         aria-label={grid.title}
         style={{

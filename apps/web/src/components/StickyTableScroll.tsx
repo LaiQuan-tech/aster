@@ -39,30 +39,19 @@ type Props = {
 export function StickyTableScroll(props: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [scrollable, setScrollable] = useState(false);
-  // 業主 2026-12-27：不往下拉會沒發現還有資料——框內還有內容沒捲到時，底部/右側浮提示，捲到底自動消失。
-  const [more, setMore] = useState({ down: false, right: false });
+  // 業主 2026-12-28：移除「往下捲還有更多」浮動提示，全站不要這種設計。
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => {
-      setScrollable(isScrollable(el));
-      setMore({
-        down: el.scrollHeight - el.clientHeight - el.scrollTop > 4,
-        right: el.scrollWidth - el.clientWidth - el.scrollLeft > 4,
-      });
-    };
+    const measure = () => setScrollable(isScrollable(el));
     measure();
-    el.addEventListener("scroll", measure, { passive: true });
-    if (typeof ResizeObserver === "undefined") return () => el.removeEventListener("scroll", measure);
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild); // 表格本身：資料列增減時高度會變
-    return () => {
-      el.removeEventListener("scroll", measure);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, []);
-  return <StickyTableScrollView {...props} scrollable={scrollable} moreDown={more.down} moreRight={more.right} boxRef={ref} />;
+  return <StickyTableScrollView {...props} scrollable={scrollable} boxRef={ref} />;
 }
 
 /** 純顯示（沒有 hook，測試直接呼叫）；頁面請用上面的 `StickyTableScroll`。 */
@@ -71,16 +60,17 @@ export function StickyTableScrollView({
   className,
   children,
   scrollable,
-  moreDown,
-  moreRight,
   boxRef,
-}: Props & { scrollable: boolean; moreDown?: boolean; moreRight?: boolean; boxRef?: Ref<HTMLDivElement> }) {
+}: Props & { scrollable: boolean; boxRef?: Ref<HTMLDivElement> }) {
   const cls = [STICKY_TABLE_SCROLL_CLASS, className].filter(Boolean).join(" ");
-  const box = !label ? (
-    <div ref={boxRef} className={cls}>
-      {children}
-    </div>
-  ) : (
+  if (!label) {
+    return (
+      <div ref={boxRef} className={cls}>
+        {children}
+      </div>
+    );
+  }
+  return (
     <div
       ref={boxRef}
       className={cls}
@@ -89,28 +79,6 @@ export function StickyTableScrollView({
       tabIndex={scrollable ? 0 : undefined}
     >
       {children}
-    </div>
-  );
-  if (!moreDown && !moreRight) return box;
-  return (
-    <div className="relative">
-      {box}
-      {moreDown && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-gray-900/75 px-3 py-1 text-xs font-medium text-white shadow print:hidden"
-        >
-          往下捲還有更多 ↓
-        </span>
-      )}
-      {moreRight && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute right-2 top-2 rounded-full bg-gray-900/75 px-3 py-1 text-xs font-medium text-white shadow print:hidden"
-        >
-          往右捲還有欄位 →
-        </span>
-      )}
     </div>
   );
 }

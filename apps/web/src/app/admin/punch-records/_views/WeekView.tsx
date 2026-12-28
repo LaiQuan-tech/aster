@@ -105,7 +105,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
       ) : !data || data.employees.length === 0 ? (
         <Empty>查無員工</Empty>
       ) : (
-        <div className={`${sheet.frame} max-h-[calc(100vh-240px)] overflow-auto ${loading ? "opacity-60" : ""}`}>
+        <div className={`${sheet.frame} overflow-x-auto ${loading ? "opacity-60" : ""}`}>
           <table className={`${sheet.table} w-max min-w-full`}>
             <thead className="sticky top-0 z-20">
               <tr>

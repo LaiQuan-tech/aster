@@ -1061,7 +1061,7 @@ export default function EmployeesPage() {
           </Empty>
         ) : (
           // 外框：直向超過視窗高度、橫向超過寬度都在框內捲（表頭釘上方）。
-          <div className="max-h-[calc(100dvh-12rem)] overflow-auto">
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="text-xs text-gray-500">

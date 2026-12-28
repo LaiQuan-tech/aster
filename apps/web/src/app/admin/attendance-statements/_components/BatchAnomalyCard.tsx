@@ -208,7 +208,7 @@ export function BatchAnomalyCard({
                         已勾 {checkedCount}／共 {g.items.length} 項
                       </span>
                     </label>
-                    <ul className="max-h-64 divide-y divide-gray-50 overflow-y-auto text-sm">
+                    <ul className="divide-y divide-gray-50 text-sm">
                       {g.items.map((i) => {
                         const k = keyOf(g.code, i.sheetId, i.date);
                         const isChecked = checked.has(k);
