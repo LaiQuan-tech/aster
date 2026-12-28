@@ -588,7 +588,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       label: "獎金分潤",
       href: "/admin/bonus-sheet",
       title: "獎金分潤",
-      desc: "上方是季發放儀表板與發放批次（試算、送審、核准、發放、匯出）；下方是專案獎金總表（管理檢視／公司格式，公司格式的期別就是發放批次）",
+      desc: "待補與待發批次在上，專案獎金總表在下",
     },
   ],
   generalAffairs: [

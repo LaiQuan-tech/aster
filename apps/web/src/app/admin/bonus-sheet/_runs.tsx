@@ -130,6 +130,21 @@ export function BonusRunsSection({
 
   const cmp = summary?.comparison ?? null;
 
+  // 頂部一目瞭然（2026-12-28 業主：「上面好複雜，要一目瞭然」）：待處理批次＋金額＋下一步一顆按鈕。
+  // 下一步取流程最靠後的一批：已核准→去發放、送審中→去核准、草稿→繼續處理；都沒有就新增季批次。
+  const openRuns = runs.filter((r) => r.status !== "paid");
+  const openAmount = openRuns.reduce((s, r) => s + runGrandAmount(r.totals), 0);
+  const nextRun =
+    openRuns.find((r) => r.status === "approved") ?? openRuns.find((r) => r.status === "pending_approval") ?? openRuns.find((r) => r.status === "draft") ?? null;
+  const nextLabel = nextRun
+    ? nextRun.status === "approved"
+      ? `去發放 ${nextRun.label}`
+      : nextRun.status === "pending_approval"
+        ? `去核准 ${nextRun.label}`
+        : `繼續處理 ${nextRun.label} 草稿`
+    : "＋ 新增季批次";
+  const statusCount = (s: BonusRun["status"]) => openRuns.filter((r) => r.status === s).length;
+
   return (
     <div className="no-print space-y-4">
       {error && (
@@ -138,10 +153,48 @@ export function BonusRunsSection({
         </Card>
       )}
 
+      {/* ── 頂部摘要：待處理／金額／下一步 ─────────────────────── */}
+      <Card>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <div>
+            <p className="text-xs font-medium text-gray-500">待處理批次</p>
+            <p className="text-lg font-semibold text-gray-900">
+              {loading && runs.length === 0 ? "…" : `${openRuns.length} 批`}
+              {openRuns.length > 0 && (
+                <span className="ml-2 text-sm font-normal text-gray-500">
+                  草稿 {statusCount("draft")}・送審中 {statusCount("pending_approval")}・已核准待發 {statusCount("approved")}
+                </span>
+              )}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-gray-500">待發金額</p>
+            <p className="text-lg font-semibold text-gray-900">{loading && runs.length === 0 ? "…" : `${fmtMoney(openAmount)} 元`}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-gray-500">已發放累計</p>
+            <p className="text-lg font-semibold text-gray-900">{summary ? `${fmtMoney(summary.allTimeTotal)} 元` : "…"}</p>
+          </div>
+          <div className="ml-auto">
+            {nextRun ? (
+              <Link
+                href={`/admin/bonus-runs/${nextRun.id}`}
+                className="inline-block rounded-xl px-4 py-2 text-sm font-medium text-white md:rounded-md"
+                style={{ background: "var(--brand)" }}
+              >
+                {nextLabel}
+              </Link>
+            ) : (
+              <PrimaryButton onClick={() => openCreate()}>{nextLabel}</PrimaryButton>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* ── 歷年累計總表 ─────────────────────────────────────────── */}
       <Card>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-gray-800">季發放儀表板（只計已發放）</h2>
+          <h2 className="text-base font-semibold text-gray-800">已發放累計</h2>
           <label className="flex items-center gap-2 text-sm text-gray-600">
             年度
             <select className={`${inputCls} w-auto`} value={year ?? ""} onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}>
@@ -170,9 +223,12 @@ export function BonusRunsSection({
                 tone={cmp?.delta == null ? undefined : cmp.delta >= 0 ? "up" : "down"}
               />
             </div>
-            <div>
+            {/* 各員工累計收合（2026-12-28 一目瞭然）：頂部只看總額，明細點開才看。 */}
+            <details>
+              <summary className="cursor-pointer text-sm font-medium underline-offset-2 hover:underline" style={{ color: "var(--brand)" }}>
+                各員工累計（{summary.byEmployee.length} 人）{cmp?.latest && cmp.previous ? `・${cmp.latest.label} vs ${cmp.previous.label}` : ""}
+              </summary>
               <StickyTableScroll>
-                <p className="mb-1 text-xs font-medium text-gray-500">各員工累計{cmp?.latest && cmp.previous ? `（含 ${cmp.latest.label} vs ${cmp.previous.label}）` : ""}</p>
                 <table className="w-full whitespace-nowrap text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs text-gray-500">
@@ -202,7 +258,7 @@ export function BonusRunsSection({
                   </tbody>
                 </table>
               </StickyTableScroll>
-            </div>
+            </details>
           </div>
         )}
       </Card>

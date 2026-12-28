@@ -43,8 +43,15 @@ export function BonusGapsCard({ gaps, onCreate }: { gaps: BonusGaps | "error" | 
   const rows = all ? gaps.gaps : gaps.gaps.slice(0, FIRST_ROWS);
   return (
     <Card className="no-print">
-      <h2 className="text-base font-semibold text-gray-800">
-        {gaps.quarter.label} 獎金待補{gaps.gaps.length > 0 ? `（${gaps.gaps.length} 筆）` : ""}
+      {/* 頂部一目瞭然（2026-12-28 業主：「上面好複雜，要一目瞭然」）：一行待補筆數，
+          明細收合、點開才看；「還沒結算→建立批次」是下一步，保持直接可按。 */}
+      <h2 className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold text-gray-800">
+        {gaps.quarter.label} 獎金待補
+        {gaps.gaps.length > 0 ? (
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">{gaps.gaps.length} 筆待處理</span>
+        ) : (
+          <span className="text-sm font-normal text-gray-600">資料齊全</span>
+        )}
       </h2>
       {gaps.unsettled.map((u) => (
         <div key={u.label} className="mt-2 flex flex-wrap items-center gap-2 text-sm text-amber-900">
@@ -63,10 +70,12 @@ export function BonusGapsCard({ gaps, onCreate }: { gaps: BonusGaps | "error" | 
           {a.label} 的基準日是 {a.asOf}，之後還有 {a.count} 筆入帳不會列入比例制。要列入請把基準日改晚再重算。
         </p>
       ))}
-      {gaps.gaps.length === 0 ? (
-        <p className="mt-1 text-sm text-gray-600">資料齊全</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-gray-100 text-sm">
+      {gaps.gaps.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-sm font-medium underline-offset-2 hover:underline" style={{ color: "var(--brand)" }}>
+            查看待補明細（{gaps.gaps.length} 筆）
+          </summary>
+          <ul className="mt-1 divide-y divide-gray-100 text-sm">
           {rows.map((g, i) => (
             <li key={`${g.kind}-${g.projectId}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
               <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">{BONUS_GAP_LABELS[g.kind] ?? "待確認"}</span>
@@ -78,13 +87,14 @@ export function BonusGapsCard({ gaps, onCreate }: { gaps: BonusGaps | "error" | 
                 去處理
               </Link>
             </li>
-          ))}
-        </ul>
-      )}
-      {gaps.gaps.length > FIRST_ROWS && (
-        <Button type="button" variant="secondary" size="sm" className="mt-2" onClick={() => setAll((v) => !v)}>
-          {all ? "收合" : `顯示全部 ${gaps.gaps.length} 筆`}
-        </Button>
+            ))}
+          </ul>
+          {gaps.gaps.length > FIRST_ROWS && (
+            <Button type="button" variant="secondary" size="sm" className="mt-2" onClick={() => setAll((v) => !v)}>
+              {all ? "收合" : `顯示全部 ${gaps.gaps.length} 筆`}
+            </Button>
+          )}
+        </details>
       )}
     </Card>
   );
