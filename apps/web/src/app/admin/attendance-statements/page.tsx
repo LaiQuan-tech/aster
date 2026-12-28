@@ -553,7 +553,7 @@ export default function AttendanceStatementsPage() {
           )}
           {employeeId ? (
             <>
-              {/* 主畫面：薪資明細表＋下方逐日出勤支出統計表同頁（紙本同一張；發放／鎖定在月結發薪頁）。 */}
+              {/* 主畫面：逐日出勤支出統計表在上、薪資明細表在下同頁（紙本同一張；發放／鎖定在月結發薪頁）。 */}
               <div className="statement-print-area" data-testid="payslip-main">
                 <EmployeeStatementsPanel
                   key={`payslip-${employeeId}`}
@@ -570,7 +570,7 @@ export default function AttendanceStatementsPage() {
           ) : (
             <Card className="print:hidden">
               <p className="py-8 text-center text-sm text-gray-500">
-                點左邊的人看薪資明細表；待確認在上方批次處理。
+                點左邊的人看表；待確認在上方批次處理。
               </p>
             </Card>
           )}

@@ -77,7 +77,7 @@ export function EmployeeStatementsPanel({
 }: {
   employeeId: string;
   kind: StatementTab;
-  /** 薪資明細表下方同頁顯示逐日出勤支出統計表（紙本同一張；2026-12-28 業主「這個也要顯示」）。 */
+  /** 同頁顯示逐日出勤支出統計表在上、薪資明細表在下（紙本同一張；2026-12-28 業主「這個也要顯示」「出勤支出統計表在上面，接下來才放薪資明細表」）。 */
   alsoAttendance?: boolean;
   /** 後台「出勤統計表」頁：開畫面即重算＋三頁分頁＋假日列切換＋凍結提示（見檔頭）。 */
   live?: boolean;
@@ -159,7 +159,7 @@ export function EmployeeStatementsPanel({
     <Card>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold text-gray-900">{label}</h2>
+          <h2 className="text-base font-semibold text-gray-900">{alsoAttendance ? "出勤支出統計表" : label}</h2>
           {data && period && data.periods.includes(period) && <Pill tone="green">有資料</Pill>}
           {live && att && (frozen ? (
             <Pill tone="blue">已核准（凍結）</Pill>
@@ -242,57 +242,32 @@ export function EmployeeStatementsPanel({
           {att?.computedAt ? `（最後計算 ${fmtDateTime(att.computedAt)}）` : ""}
         </p>
       )}
-      {data?.canSeeMoney && summary?.moneySource === null && summary.previewError === "salary_base_missing" && (
-        <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden" role="alert" data-testid="salary-base-missing-note">
-          {SALARY_BASE_MISSING_NOTE}。{" "}
-          {/* 一般 <a>：在員工內頁本身也要整頁換到「薪資與勞健保」區（分頁只在載入時讀網址）。 */}
-          <a href={salarySettingsHref(employeeId)} className="font-medium underline" data-testid="salary-settings-link">
-            前往薪資設定
-          </a>
-        </p>
-      )}
-      {note && <p className="mb-3 text-xs text-amber-700 print:hidden">{note}</p>}
       {error && <ErrorText>{error}</ErrorText>}
       {loading && !data && <Empty>載入中…</Empty>}
-      {data && !summary && !alsoAttendance && <Empty>只有 HR 可以查看薪資明細表。</Empty>}
-      {data && !summary && alsoAttendance && <p className="mb-3 text-xs text-amber-700 print:hidden">薪資明細表僅 HR 可見，下方為出勤支出統計表。</p>}
-      {summary && grid && (
-        <div>
-          <StatementTable
-            grid={grid}
-            fitControl
-            printing
-            showHiddenRows={kind === "attendance" && showHolidays}
-            variant={live ? "excel" : "admin"}
-          />
-        </div>
-      )}
+      {/* 順序（2026-12-28 業主）：出勤支出統計表在上面，接下來才放薪資明細表。 */}
       {alsoAttendance && data && (
-        <div className="mt-6 border-t border-gray-200 pt-4" data-testid="attendance-below-payslip">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
-            <h3 className="text-base font-semibold text-gray-900">出勤支出統計表</h3>
-            <div className="flex flex-wrap items-center gap-3">
-              <div role="tablist" aria-label="工作表" className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
-                {SHEET_TABS.map((t) => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={sheetTab === t.key}
-                    onClick={() => setSheetTab(t.key)}
-                    className={`rounded-md px-3 py-1 text-sm ${sheetTab === t.key ? "bg-white font-medium text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-              {sheetTab !== "expenseSheet" && (
-                <label className="inline-flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" checked={showHolidays} onChange={(e) => setShowHolidays(e.target.checked)} />
-                  顯示假日列
-                </label>
-              )}
+        <div data-testid="attendance-above-payslip">
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-3 print:hidden">
+            <div role="tablist" aria-label="工作表" className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+              {SHEET_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={sheetTab === t.key}
+                  onClick={() => setSheetTab(t.key)}
+                  className={`rounded-md px-3 py-1 text-sm ${sheetTab === t.key ? "bg-white font-medium text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
+            {sheetTab !== "expenseSheet" && (
+              <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={showHolidays} onChange={(e) => setShowHolidays(e.target.checked)} />
+                顯示假日列
+              </label>
+            )}
           </div>
           {(() => {
             const attGrid = sheetTab === "leaveForm" ? data.attendance.leaveForm : sheetTab === "expenseSheet" ? data.attendance.expenseSheet : data.attendance.grid;
@@ -304,6 +279,32 @@ export function EmployeeStatementsPanel({
           })()}
         </div>
       )}
+      <div className={alsoAttendance ? "mt-6 border-t border-gray-200 pt-4" : undefined} data-testid={alsoAttendance ? "payslip-below-attendance" : undefined}>
+        {alsoAttendance && <h3 className="mb-3 text-base font-semibold text-gray-900 print:hidden">{label}</h3>}
+        {data?.canSeeMoney && summary?.moneySource === null && summary.previewError === "salary_base_missing" && (
+          <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 print:hidden" role="alert" data-testid="salary-base-missing-note">
+            {SALARY_BASE_MISSING_NOTE}。{" "}
+            {/* 一般 <a>：在員工內頁本身也要整頁換到「薪資與勞健保」區（分頁只在載入時讀網址）。 */}
+            <a href={salarySettingsHref(employeeId)} className="font-medium underline" data-testid="salary-settings-link">
+              前往薪資設定
+            </a>
+          </p>
+        )}
+        {note && <p className="mb-3 text-xs text-amber-700 print:hidden">{note}</p>}
+        {data && !summary && !alsoAttendance && <Empty>只有 HR 可以查看薪資明細表。</Empty>}
+        {data && !summary && alsoAttendance && <p className="mb-3 text-xs text-amber-700 print:hidden">薪資明細表僅 HR 可見。</p>}
+        {summary && grid && (
+          <div>
+            <StatementTable
+              grid={grid}
+              fitControl
+              printing
+              showHiddenRows={kind === "attendance" && showHolidays}
+              variant={live ? "excel" : "admin"}
+            />
+          </div>
+        )}
+      </div>
     </Card>
   );
 }
