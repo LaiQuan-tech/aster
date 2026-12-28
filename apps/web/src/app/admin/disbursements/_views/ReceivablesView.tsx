@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as fmtMoney } from "@/lib/money";
@@ -64,7 +65,7 @@ export default function ReceivablesView({ q }: { q: string }) {
     } catch (err) {
       if (seq !== reqSeq.current) return;
       setData(null);
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }

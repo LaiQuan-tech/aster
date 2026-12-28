@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { forgotPassword } from "@/lib/auth-api";
@@ -22,7 +23,7 @@ export default function ForgotPasswordPage() {
       await forgotPassword(email.trim());
       setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "送出失敗，請稍後再試");
+      setError(apiErrorMessage(err, "送出失敗，請稍後再試"));
     } finally {
       setSubmitting(false);
     }

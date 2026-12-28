@@ -2,6 +2,7 @@
  * 專案詳情頁（/admin/projects/[id]）各 section 共用的型別與純函式。
  * B0 拆檔時自 page.tsx 原封搬出，內容不變。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import type { Dispatch, SetStateAction } from "react";
 import { TAIPEI_TZ, todayKey as essTodayKey } from "@/lib/ess-format";
 /** 專案各卡片的金額顯示（最多 3 位小數），共用 lib/money 的 formatMoney3。 */
@@ -90,5 +91,5 @@ export function humanError(err: unknown, fallback: string): string {
   const text = lookupErrorCode(err, STATUS_ERRORS, msg);
   if (text) return text;
   if (lookupErrorCode(err, { code_immutable: "專案序號不可變更。" }, msg)) return "專案序號不可變更。";
-  return msg;
+  return apiErrorMessage(err, fallback);
 }

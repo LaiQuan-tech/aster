@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, Empty } from "@/components/admin-ui";
 import { DUTY_LABEL } from "@/lib/people-extras-api";
@@ -26,7 +27,7 @@ export function DutySwapRecords() {
         if (active) setState(res);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : "載入換班紀錄失敗");
+        if (active) setError(apiErrorMessage(err, "載入換班紀錄失敗"));
       });
     return () => {
       active = false;

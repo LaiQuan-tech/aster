@@ -7,6 +7,8 @@
  *   • 投保調整紀錄可刪除（軟刪）；調薪紀錄的修改／刪除在「放款 → 費用與給付 → 稅務」的調薪紀錄
  * 只給 HR（員工內頁 canManage；API requireHrAdmin）。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, ConfirmDialog, ErrorText } from "@/components/admin-ui";
@@ -56,15 +58,21 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
   const salaryPanelId = useId();
   const insuredPanelId = useId();
 
+  const beginLoad = useLoadSeq(employeeId);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     if (!employeeId) return;
     try {
-      setHistory(await getSalaryHistory(employeeId));
+      const res = await getSalaryHistory(employeeId);
+      if (!isLatest()) return;
+      setHistory(res);
       setLoadError(null);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "讀取歷程失敗");
+      if (!isLatest()) return;
+      setLoadError(apiErrorMessage(err, "讀取歷程失敗"));
     }
-  }, [employeeId]);
+  }, [employeeId, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -92,7 +100,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
       setSalaryError(null);
       await load();
     } catch (err) {
-      setSalaryError(err instanceof Error ? err.message : "補登失敗");
+      setSalaryError(apiErrorMessage(err, "補登失敗"));
     } finally {
       setBusy(false);
     }
@@ -118,7 +126,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
       setInsuredError(null);
       await load();
     } catch (err) {
-      setInsuredError(err instanceof Error ? err.message : "補登失敗");
+      setInsuredError(apiErrorMessage(err, "補登失敗"));
     } finally {
       setBusy(false);
     }
@@ -131,7 +139,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
       await deleteInsuredChange(employeeId, pendingDelete);
       await load();
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "刪除失敗");
+      setLoadError(apiErrorMessage(err, "刪除失敗"));
     } finally {
       setBusy(false);
       setPendingDelete(null);

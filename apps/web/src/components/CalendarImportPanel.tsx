@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { PrimaryButton, ErrorText } from "@/components/admin-ui";
@@ -149,7 +150,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
       setOpen(true);
       setMessage(`已取得 ${year} 年政府辦公日曆並建立草稿（尚未寫入行事曆）。`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "取得政府資料失敗");
+      setError(apiErrorMessage(err, "取得政府資料失敗"));
     } finally {
       setBusy(null);
     }
@@ -174,7 +175,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
       show(res.draft, res.preview);
       setMessage("草稿已儲存。");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存草稿失敗");
+      setError(apiErrorMessage(err, "儲存草稿失敗"));
     } finally {
       setBusy(null);
     }
@@ -199,7 +200,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
       );
       onApplied();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "核准失敗");
+      setError(apiErrorMessage(err, "核准失敗"));
     } finally {
       setBusy(null);
     }
@@ -227,7 +228,7 @@ export function CalendarImportPanel({ year, onApplied }: { year: number; onAppli
       );
       onApplied();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "重新產生失敗");
+      setError(apiErrorMessage(err, "重新產生失敗"));
     } finally {
       setBusy(null);
     }

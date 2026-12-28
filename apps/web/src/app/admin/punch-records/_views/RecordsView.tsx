@@ -1,5 +1,7 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/use-submit-once";
+import { apiErrorMessage } from "@/lib/api-client";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -98,6 +100,7 @@ export function RecordsView({
   // 原始回應；「有地點」只是前端過濾（下方 useMemo），勾選不再重打 API。
   const [rawRecords, setRawRecords] = useState<AdminPunchRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const { submitting: addingPunch, submitOnce } = useSubmitOnce((err) => setError(apiErrorMessage(err, "補登失敗")));
   const [loading, setLoading] = useState(true);
 
   // 打卡紀錄維護 filters: 資料類型/日期/單位/工號姓名/地點/打卡方式.
@@ -140,7 +143,7 @@ export function RecordsView({
       setError(null);
     } catch (err) {
       if (seq !== reqSeq.current) return;
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
@@ -264,7 +267,7 @@ export function RecordsView({
           </>
         }
       >
-        <form onSubmit={onManual} className="space-y-3">
+        <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => onManual(e)); }} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
               <label className={labelCls}>員工</label>
@@ -291,7 +294,7 @@ export function RecordsView({
               </select>
             </div>
             <div className="flex items-end">
-              <PrimaryButton type="submit" disabled={selfSelected}>補登</PrimaryButton>
+              <PrimaryButton type="submit" disabled={addingPunch || selfSelected}>補登</PrimaryButton>
             </div>
           </div>
           <p className={`text-xs ${selfSelected ? "text-amber-700" : "text-gray-500"}`}>不能補登自己的打卡；{SELF_PUNCH_TEXT}。</p>

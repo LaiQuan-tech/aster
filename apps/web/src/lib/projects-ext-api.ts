@@ -11,7 +11,8 @@
  * 函式打同一組既有端點（如 `GET /projects/:id`）但回傳更完整的形狀。
  */
 import { similarNameConflict, similarNameErrorText, similarNamePrompt } from "./vendor-name-binding"
-import { apiFetch, apiDownload } from "./api-client"
+import { friendlyMessageText } from "./error-text"
+import { apiErrorMessage, apiFetch, apiDownload } from "./api-client"
 import { TAIPEI_TZ, todayKey } from "./ess-format"
 import { conflictMessageOf } from "./invoiced-ack"
 import type { ProjectRegisterCells } from "./project-register"
@@ -111,7 +112,7 @@ export function humanizeClientError(err: unknown, fallback: string): string {
   if (msg.includes("tax_id_taken")) return "統一編號已被其他客戶使用（資料庫尚未更新為允許同統編多名稱）。"
   if (msg.includes("category_inactive")) return "這個分類已停用，請改選其他分類（或按旁邊的「管理分類」恢復）。"
   if (msg.includes("invalid_category")) return "找不到這個分類，可能已被刪除，請重新整理後再選。"
-  return msg
+  return apiErrorMessage(err, fallback)
 }
 
 /* ============================================================ 我方主體 == */
@@ -174,7 +175,7 @@ export function humanizeCompanyError(err: unknown, fallback: string): string {
   if (msg.includes("company_is_default")) return "預設公司不能刪除，請先把預設改到其他公司。"
   if (msg.includes("company_in_use")) return "這間公司已被紀錄使用（含有員工指派在這家），無法刪除，可改為停用或先把員工改指派。"
   if (msg.includes("not_found")) return "找不到這間公司，可能已被刪除，請重新整理。"
-  return msg
+  return apiErrorMessage(err, fallback)
 }
 
 /* ============================================================ 專案類型 == */
@@ -621,7 +622,7 @@ export function humanizeBillingError(err: unknown, fallback: string): string {
   const amountChanged = (err as { code?: string; serverMessage?: string } | null)
   if (amountChanged?.code === "invoiced_amount_mismatch" && amountChanged.serverMessage) return amountChanged.serverMessage
   const msg = err instanceof Error ? err.message : fallback
-  return lookupErrorCode(err, BILLING_ERRORS, msg) ?? msg
+  return lookupErrorCode(err, BILLING_ERRORS, msg) ?? apiErrorMessage(err, fallback)
 }
 
 /** firm＝事務所（2026-11-10，migration 0089）：記代扣率＋代扣日期；其他類型記發票號碼／日期。 */
@@ -864,7 +865,7 @@ export function humanizeSubcontractError(err: unknown, fallback: string): string
   for (const [code, text] of Object.entries(SUBCONTRACT_ERRORS)) {
     if (msg.includes(code)) return text
   }
-  return msg
+  return apiErrorMessage(err, fallback)
 }
 
 /** `GET /projects/:id` 裡「project」段：serializeProject() + client。 */
@@ -1157,7 +1158,7 @@ export function humanizeProjectCodeError(err: unknown): string {
   if (msg.includes("project_no_too_long")) return `序號最多 ${PROJECT_CODE_MAX} 字`
   if (msg.includes("project_no_invalid")) return "序號不可包含換行等特殊字元"
   if (msg.includes("forbidden")) return "您沒有修改此專案序號的權限"
-  return msg || "序號儲存失敗"
+  return apiErrorMessage(err, "序號儲存失敗")
 }
 
 /** 刪除專案的擋刪原因（409 project_has_data 的 blockers）。 */
@@ -1237,7 +1238,7 @@ export function humanizeBonusEditError(msg: string): string {
   if (msg.includes("share_pct_exceeds_100")) return "分潤比例合計不可超過 100%。"
   if (msg.includes("duplicate_employee")) return "同一位員工只能出現一次。"
   if (msg.includes("invalid_member")) return "成員資料已變動，請重新整理頁面後再試。"
-  return msg
+  return friendlyMessageText(msg, "儲存失敗")
 }
 
 /** 建案後補建報價單／審迄還款失敗（2026-12-10）：專案已自動撤銷就請重試；撤銷不成功要告知序號去處理。 */
@@ -1274,7 +1275,7 @@ export function humanizeProjectExtError(err: unknown, fallback: string): string 
   if (msg.includes("project_followup_failed")) return projectFollowupFailedText(err)
   if (msg.includes("contract_amount_required")) return "訂單選了合約書，請填銷售金額（未稅）；還沒有金額請改選報價單。"
   if (msg.includes("migration_required")) return "這個欄位需要先套用資料庫遷移才能儲存（各角色預設趴數 0050、本案各角色分潤趴數 0075、審迄還款 0077）。"
-  return msg
+  return apiErrorMessage(err, fallback)
 }
 
 /** 輕量 P3 租戶設定（`/project-settings` 的子集，供科別建議、稅率顯示）。 */
@@ -1664,5 +1665,5 @@ export function humanizeDuplicateError(err: unknown, fallback: string): string {
   if (msg.includes("code_generation_failed")) return "編號產生失敗（併發撞號），請再試一次。"
   if (msg.includes("forbidden")) return "沒有權限複製此專案（需 HR／會計，或本案負責人／部門主管）。"
   if (msg.includes("invalid_body")) return "請確認類型、金額與理由都有填。"
-  return msg
+  return apiErrorMessage(err, fallback)
 }

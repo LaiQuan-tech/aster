@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card } from "@/components/admin-ui";
 import {
@@ -21,7 +22,7 @@ export function NotificationChannelStatusCard() {
     let active = true;
     getNotificationChannelStatus()
       .then((s) => active && setStatus(s))
-      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "載入通知管道狀態失敗"));
+      .catch((err: unknown) => active && setError(apiErrorMessage(err, "載入通知管道狀態失敗")));
     return () => {
       active = false;
     };

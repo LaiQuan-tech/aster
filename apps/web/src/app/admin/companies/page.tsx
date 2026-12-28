@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls } from "@/components/admin-ui";
@@ -67,7 +68,7 @@ export default function CompaniesPage() {
       setRows(fromCompanies(r.companies));
       setDirty(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }

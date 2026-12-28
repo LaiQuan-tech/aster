@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, Empty, ErrorText } from "@/components/admin-ui";
@@ -42,7 +43,7 @@ export function ProjectBackupsSection() {
       setRecords(res.records);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -63,7 +64,7 @@ export function ProjectBackupsSection() {
       await load();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "備份失敗";
-      setError(msg.includes("project_backup_not_ready") ? "專案備份待開通（資料庫待套用 sql/0207）。" : msg);
+      setError(msg.includes("project_backup_not_ready") ? "專案備份待開通（資料庫待套用 sql/0207）。" : apiErrorMessage(err, "備份失敗"));
     } finally {
       setRunning(false);
     }
@@ -75,7 +76,7 @@ export function ProjectBackupsSection() {
     try {
       setView(await viewProjectBackup(record.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "調出備份失敗");
+      setError(apiErrorMessage(err, "調出備份失敗"));
     } finally {
       setViewingId(null);
     }
@@ -86,7 +87,7 @@ export function ProjectBackupsSection() {
     try {
       await openProjectBackupFile(record.id, name);
     } catch (err) {
-      setError(err instanceof Error ? (err.message.includes("share_pct_restricted") ? "這份檔案含獎金趴數，只有老闆與算獎金的人可以下載；其他人請改用 Excel。" : err.message) : "下載失敗");
+      setError(err instanceof Error ? (err.message.includes("share_pct_restricted") ? "這份檔案含獎金趴數，只有老闆與算獎金的人可以下載；其他人請改用 Excel。" : apiErrorMessage(err, "下載失敗")) : "下載失敗");
     }
   }
 

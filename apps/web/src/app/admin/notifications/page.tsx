@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
@@ -58,7 +59,7 @@ export default function AdminNotificationsPage() {
       setError(null);
     } catch (err) {
       if (mine !== seq.current) return;
-      setError(err instanceof Error ? err.message : "載入通知失敗");
+      setError(apiErrorMessage(err, "載入通知失敗"));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -75,7 +76,7 @@ export default function AdminNotificationsPage() {
       setNextOffset(nextOffsetOf(res));
     } catch (err) {
       if (mine !== seq.current) return;
-      setError(err instanceof Error ? err.message : "載入更多通知失敗");
+      setError(apiErrorMessage(err, "載入更多通知失敗"));
     } finally {
       setLoadingMore(false);
     }
@@ -106,7 +107,7 @@ export default function AdminNotificationsPage() {
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "標記已讀失敗");
+      setError(apiErrorMessage(err, "標記已讀失敗"));
     } finally {
       setMarkingId(null);
     }
@@ -123,7 +124,7 @@ export default function AdminNotificationsPage() {
       );
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "投遞失敗");
+      setError(apiErrorMessage(err, "投遞失敗"));
     } finally {
       setDelivering(false);
     }

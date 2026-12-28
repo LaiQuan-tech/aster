@@ -12,6 +12,7 @@
  * API 仍是最終守門；這裡只是不去抓、不顯示會計按了必 403 的東西。
  * 舊網址（/admin/payroll-tax 等）由 next.config 轉址到 `?section=`。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { Card, ErrorText, Pill, inputCls, labelCls } from "@/components/admin-ui";
@@ -99,7 +100,7 @@ const EMPTY: HubData = {
 
 function errText(r: PromiseSettledResult<unknown>, label: string): string | null {
   if (r.status === "fulfilled") return null;
-  return `${label}：${r.reason instanceof Error ? r.reason.message : "載入失敗"}`;
+  return `${label}：${apiErrorMessage(r.reason, "載入失敗")}`;
 }
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;

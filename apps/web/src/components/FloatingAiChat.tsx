@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { apiFetch } from "@/lib/api-client";
+import { apiErrorMessage, apiFetch } from "@/lib/api-client";
 import { getSupabaseBrowser } from "@/lib/supabase-browser";
 import { TAIPEI_TZ, monthToDate } from "@/lib/ess-format";
 
@@ -75,7 +75,7 @@ export function FloatingAiChat() {
           role: "assistant",
           text:
             err instanceof Error
-              ? `我現在暫時讀不到資料：${err.message}`
+              ? `我現在暫時讀不到資料：${apiErrorMessage(err, "請稍後再試")}`
               : "我現在暫時讀不到資料，請稍後再試。",
         },
       ]);

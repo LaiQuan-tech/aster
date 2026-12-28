@@ -37,7 +37,7 @@ const cellNumbers = (html: string): number[][] => {
 }
 const render = (rows: PayslipRow[]) =>
   renderToStaticMarkup(
-    <PayslipLedgerTable rows={rows} totals={payslipTotalsOf(rows)} empName={(id) => id} busy={false} onFinalize={() => {}} onSend={() => {}} />,
+    <PayslipLedgerTable rows={rows} empName={(id) => id} busy={false} onFinalize={() => {}} onSend={() => {}} />,
   )
 const headers = (html: string) => [...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, "").trim())
 

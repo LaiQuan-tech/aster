@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, Empty, Pill, PrimaryButton, Button, inputCls, labelCls, useToast } from "@/components/admin-ui";
 import { apiFetch, apiErrorMessage } from "@/lib/api-client";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { TAIPEI_TZ, localDateKey, todayKey } from "@/lib/ess-format";
 import { getEmployees, type Employee } from "@/lib/admin-api";
 
 interface Task {
@@ -40,17 +42,34 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
   const [commentBody, setCommentBody] = useState("");
   const [commentClient, setCommentClient] = useState(false);
   const [templateId, setTemplateId] = useState("");
-  const [startOn, setStartOn] = useState(new Date().toISOString().slice(0, 10));
+  const [startOn, setStartOn] = useState(() => todayKey(TAIPEI_TZ));
   const [clientLink, setClientLink] = useState<string | null>(null);
   const [closeMsg, setCloseMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 讀不到任務時不能寫成「尚無任務」；成功讀過才算有資料。 */
+  const [loadState, setLoadState] = useState<"loading" | "ok" | "failed">("loading");
+  const beginLoad = useLoadSeq(projectId);
 
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     try {
       const r = await apiFetch<{ tasks: Task[]; comments: Comment[]; migrationRequired?: string }>(`/projects/${projectId}/tasks`);
+      if (!isLatest()) return;
+      setLoadState("ok");
       setTasks(r.tasks); setComments(r.comments); setMigrationRequired(!!r.migrationRequired);
-    } catch { /* 任務載入失敗不擋專案頁其他區 */ }
-  }, [projectId]);
+    } catch {
+      // 任務載入失敗不擋專案頁其他區，只在本區塊顯示並可重試。
+      if (!isLatest()) return;
+      setLoadState("failed");
+      setTasks([]); setComments([]);
+    }
+  }, [projectId, beginLoad]);
+
+  function retry() {
+    setLoadState("loading");
+    void load();
+  }
 
   useEffect(() => {
     void load();
@@ -59,7 +78,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
   }, [load]);
 
   const empName = (id: string | null) => employees.find((e) => e.id === id)?.name ?? "未指派";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayKey(TAIPEI_TZ);
   const overdue = tasks.filter((t) => t.due_on && t.due_on < today && t.status !== "done" && t.status !== "cancelled");
   const waiting = tasks.filter((t) => t.status === "waiting_client");
   const roots = tasks.filter((t) => !t.parent_id);
@@ -99,7 +118,8 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
   }
 
   async function addComment() {
-    if (!commentBody.trim()) return;
+    if (busy || !commentBody.trim()) return;
+    setBusy(true);
     try {
       await apiFetch(`/projects/${projectId}/task-comments`, {
         method: "POST", body: JSON.stringify({ body: commentBody.trim(), clientVisible: commentClient }),
@@ -107,11 +127,13 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       setCommentBody(""); setCommentClient(false);
       await load();
     } catch (err) { toast.show(apiErrorMessage(err, "留言失敗"), "error"); }
+    finally { setBusy(false); }
   }
 
   async function applyTemplate() {
     if (!templateId) { toast.show("先選範本", "error"); return; }
     if (!confirm(`套用範本到這個專案？會依起始日 ${startOn} 推算到期日新增任務。`)) return;
+    setBusy(true);
     try {
       const r = await apiFetch<{ created: number }>(`/projects/${projectId}/tasks/apply-template`, {
         method: "POST", body: JSON.stringify({ templateId, startOn }),
@@ -119,6 +141,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       toast.show(`已套用範本，新增 ${r.created} 筆任務`, "success");
       await load();
     } catch (err) { toast.show(apiErrorMessage(err, "套用範本失敗"), "error"); }
+    finally { setBusy(false); }
   }
 
   async function saveAsTemplate() {
@@ -173,7 +196,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-base font-semibold text-gray-900">專案任務</h2>
         <span className="text-sm tabular-nums text-gray-600">
-          共 {tasks.length} 筆・完成 {tasks.filter((t) => t.status === "done").length} 筆
+          {loadState === "ok" ? `共 ${tasks.length} 筆・完成 ${tasks.filter((t) => t.status === "done").length} 筆` : loadState === "failed" ? "讀不到" : "載入中…"}
           {overdue.length > 0 && <span className="text-red-600">・逾期 {overdue.length} 筆</span>}
           {waiting.length > 0 && <span className="text-amber-700">・等客戶 {waiting.length} 筆</span>}
         </span>
@@ -193,7 +216,14 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
       )}
       {closeMsg && <p className="mt-2 rounded-md bg-gray-50 p-2 text-sm text-gray-800">{closeMsg}</p>}
 
-      {view === "calendar" ? (
+      {loadState === "failed" ? (
+        <div className="mt-3 flex items-center gap-3 text-sm text-red-600" role="alert">
+          讀不到，請重試
+          <Button type="button" onClick={retry}>重試</Button>
+        </div>
+      ) : loadState === "loading" ? (
+        <Empty>載入中…</Empty>
+      ) : view === "calendar" ? (
         calendar.length === 0 ? <Empty>沒有設定到期日的任務。</Empty> : (
           <div className="mt-3 space-y-2">
             {calendar.map(([date, list]) => (
@@ -252,16 +282,16 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
           <label className={labelCls}>起始日</label>
           <input type="date" className={inputCls} value={startOn} onChange={(e) => setStartOn(e.target.value)} />
         </div>
-        <Button type="button" onClick={() => void applyTemplate()}>套用範本</Button>
+        <Button type="button" disabled={busy} onClick={() => void applyTemplate()}>套用範本</Button>
         <Button type="button" disabled={tasks.length === 0} onClick={() => void saveAsTemplate()}>目前任務存成範本</Button>
       </div>
 
       <div className="mt-4 border-t border-gray-100 pt-3">
-        <h3 className="text-sm font-semibold text-gray-900">留言與交付（{comments.length} 筆）</h3>
+        <h3 className="text-sm font-semibold text-gray-900">留言與交付{loadState === "ok" ? `（${comments.length} 筆）` : ""}</h3>
         <div className="mt-2 space-y-2">
           {comments.map((c) => (
             <p key={c.id} className="text-sm text-gray-700">
-              <span className="tabular-nums text-gray-400">{c.created_at.slice(0, 10)}</span> {c.body}
+              <span className="tabular-nums text-gray-400">{localDateKey(c.created_at, TAIPEI_TZ)}</span> {c.body}
               {c.attachment_name && <span className="text-gray-500">（附件：{c.attachment_name}）</span>}
               {c.client_visible && <Pill tone="blue" className="ml-1">客戶可見</Pill>}
             </p>
@@ -271,7 +301,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
           <input className={`${inputCls} min-w-64 flex-1`} value={commentBody} onChange={(e) => setCommentBody(e.target.value)}
             placeholder="留言或交付說明（附件請先上傳到文件區，再把檔名寫在這裡）" />
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={commentClient} onChange={(e) => setCommentClient(e.target.checked)} />客戶可見</label>
-          <Button type="button" onClick={() => void addComment()}>送出留言</Button>
+          <Button type="button" disabled={busy} onClick={() => void addComment()}>送出留言</Button>
         </div>
       </div>
     </Card>

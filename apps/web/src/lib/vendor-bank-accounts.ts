@@ -2,7 +2,7 @@
  * 廠商多收款帳號（2026-12-10 會議）。主要帳戶＝名冊上那組（id 為 null），其他帳號另存；
  * 新增與改帳號一律送雙人覆核（老闆／平台管理員核准後才生效）。後端守門為準，這裡只做選單與提示。
  */
-import { apiFetch } from "./api-client";
+import { apiErrorMessage, apiFetch } from "./api-client";
 import type { Vendor } from "./company-api";
 
 export interface VendorBankAccount {
@@ -121,5 +121,5 @@ export function humanizeBankAccountError(err: unknown): string {
   if (typeof code === "string" && ERR[code]) return ERR[code];
   const msg = err instanceof Error ? err.message : "";
   for (const [k, text] of Object.entries(ERR)) if (msg.includes(k)) return text;
-  return msg || "處理失敗";
+  return apiErrorMessage(err, "處理失敗");
 }

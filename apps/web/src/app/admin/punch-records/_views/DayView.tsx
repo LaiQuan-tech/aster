@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, Empty, ErrorText } from "@/components/admin-ui";
 import { sheet } from "@/lib/sheet-styles";
@@ -106,7 +107,7 @@ export function DayView({ filter, onRangeChange }: { filter: OverviewFilter; onR
       });
     } catch (err) {
       if (seq !== reqSeq.current) return;
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }

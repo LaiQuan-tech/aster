@@ -1,4 +1,6 @@
 "use client";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -57,14 +59,23 @@ export default function ClientsPage() {
   // 刪除只限 HR／平台管理員（API requireHrAdmin）；取不到角色就當不能。
   const { isHr: canDelete } = useRosterRoles();
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(q);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     try {
       const r = await listClients(q.trim() || undefined);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setClients(r.clients);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setClients([]);
+      setError(apiErrorMessage(err, "載入失敗"));
     }
-  }, [q]);
+  }, [q, beginLoad]);
   useEffect(() => {
     const t = setTimeout(() => void load(), 200);
     return () => clearTimeout(t);
@@ -86,7 +97,7 @@ export default function ClientsPage() {
       await updateClient(c.id, { name: c.name, isActive: next });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "停用失敗（要確認資料庫更新 0211 是否已套用）");
+      setError(apiErrorMessage(err, "停用失敗（要確認資料庫更新 0211 是否已套用）"));
     }
   }
 
@@ -96,7 +107,7 @@ export default function ClientsPage() {
       await deleteClient(c.id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "刪除失敗");
+      setError(apiErrorMessage(err, "刪除失敗"));
     }
   }
 
@@ -135,7 +146,7 @@ export default function ClientsPage() {
           <span className="text-sm text-gray-500">{shown.length} 家{categoryFilter ? `（共 ${clients.length} 家）` : ""}</span>
         </div>
         {shown.length === 0 ? (
-          <Empty>{q || categoryFilter ? "沒有符合的客戶" : "尚無客戶，請先新增。"}</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : q || categoryFilter ? "沒有符合的客戶" : "尚無客戶，請先新增。"}</Empty>
         ) : (
           <div className={ROSTER_TABLE_WRAP}>
             <table className={ROSTER_TABLE}>

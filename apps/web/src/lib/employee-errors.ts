@@ -1,8 +1,9 @@
 /**
  * 員工管理（列表與內頁共用）的 API 錯誤 → 中文。`apiFetch` 的訊息形如 `[422] weak_password`：
- * 先抽出代碼再查各對照表；查不到就維持原字串（保留狀態碼方便回報），原字串也是空的才用 fallback。
+ * 先抽出代碼再查各對照表；查不到就用 apiErrorMessage 的白話說明，不顯示代碼。
  * 原本寫在 admin/employees/page.tsx 裡，2026-10-26 員工內頁上線後搬來共用。
  */
+import { apiErrorMessage } from "./api-client";
 import { accountErrorMessage } from "./auth-api";
 import { companyErrorMessage } from "./employee-company";
 import { parseApiErrorCode } from "./employee-actions";
@@ -23,7 +24,7 @@ export function describeEmployeeError(err: unknown, fallback: string): string {
   if (companyMsg) return companyMsg;
   const translated = accountErrorMessage(new Error(probe), "");
   if (translated && translated !== probe) return translated;
-  return raw || fallback;
+  return apiErrorMessage(err, fallback);
 }
 
 /** 單筆邀請被略過的原因（bulk-invite 的 row.error，格式「代碼: 中文說明」）→ 給人看的中文。 */

@@ -79,10 +79,10 @@ describe("buildTaxDependentBody", () => {
 });
 
 describe("dependentErrorMessage", () => {
-  it("Error：動作名稱＋失敗＋apiFetch 的 `[status] code`", () => {
-    expect(dependentErrorMessage(new Error("[400] invalid_body"), "新增健保眷屬")).toBe("新增健保眷屬失敗：[400] invalid_body");
+  it("Error：動作名稱＋失敗＋白話原因", () => {
+    expect(dependentErrorMessage(new Error("[400] invalid_body"), "新增健保眷屬")).toBe("新增健保眷屬失敗：請檢查填寫內容後再試");
     expect(dependentErrorMessage(new Error("[500] internal_server_error"), "新增扶養親屬")).toBe(
-      "新增扶養親屬失敗：[500] internal_server_error",
+      "新增扶養親屬失敗：系統暫時有問題，請稍後再試",
     );
   });
 

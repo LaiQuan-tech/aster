@@ -9,6 +9,8 @@
  *
  * API（GET /reports/unapproved-overtime）尚未部署時（404）顯示說明、不壞頁。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, Pill, PrimaryButton, inputCls, labelCls, type PillTone } from "@/components/admin-ui";
@@ -49,22 +51,28 @@ export default function UnapprovedOvertimePage() {
   const [notDeployed, setNotDeployed] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const beginLoad = useLoadSeq(period);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     if (!/^\d{4}-\d{2}$/.test(period)) return;
     setLoading(true);
     setError(null);
     setNotDeployed(false);
     try {
-      setReport(await getUnapprovedOvertimeReport(period));
+      const res = await getUnapprovedOvertimeReport(period);
+      if (!isLatest()) return;
+      setReport(res);
       setExpanded(new Set());
     } catch (err) {
+      if (!isLatest()) return;
       setReport(null);
       if (isReportNotDeployed(err)) setNotDeployed(true);
-      else setError(err instanceof Error ? err.message : "載入未核准加班報表失敗");
+      else setError(apiErrorMessage(err, "載入未核准加班報表失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [period]);
+  }, [period, beginLoad]);
 
   useEffect(() => {
     void load();

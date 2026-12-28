@@ -6,7 +6,7 @@
  * 只顯示該種類的欄位；送出一律交給頁面層的 `onSubmit(body, files, summary)`。
  */
 import { useId, useRef, type ChangeEvent, type ReactNode } from "react";
-import { friendlyError } from "@/lib/attendance-sheets-api";
+import { knownErrorText } from "@/lib/attendance-sheets-api";
 import { overtimeCapErrorText } from "@/lib/overtime-approval";
 import { leaveBalanceErrorText } from "@/lib/leave-balance-cap";
 import type { CreateRequestBody } from "@/lib/ess-api";
@@ -54,8 +54,9 @@ export function describeError(err: unknown, fallback: string, opts: { hoursPerDa
     leaveBalanceErrorText(err, "送出", opts.hoursPerDay) ??
     attachmentTooLargeText(err) ??
     requestErrorText(err) ??
-    friendlyError(err, fallback);
-  // friendlyError 查不到對照時會把 Error.message 原樣丟回來；原樣又沒有半個中文字＝英文代碼，不上畫面。
+    knownErrorText(err) ??
+    ((err instanceof Error && err.message) || fallback);
+  // 都查不到對照時是 Error.message 原樣；原樣又沒有半個中文字＝英文代碼，不上畫面。
   if (err instanceof Error && text === err.message && !HAS_CJK_RE.test(text)) {
     console.warn("[申請] 無法辨識的錯誤，畫面只顯示通用說法", err);
     return UNKNOWN_ERROR_MESSAGE;

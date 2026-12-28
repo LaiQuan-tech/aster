@@ -13,6 +13,8 @@
  * 關係企業標記只有 HR／平台管理員能勾；刪除只有 HR／平台管理員看得到（API requireHrAdmin）。
  * 存檔：修改後留在內頁並顯示「已儲存」（比照員工內頁）；新增成功後換到這家廠商的內頁。
  */
+import { friendlyMessageText } from "@/lib/error-text";
+import { apiErrorMessage } from "@/lib/api-client";
 import { vendorBankStatus } from "@/lib/payee-account";
 import { VendorBankAccounts } from "@/components/VendorBankAccounts";
 import { VendorContacts } from "@/components/VendorContacts";
@@ -124,7 +126,7 @@ export default function VendorDetailPage() {
     setLoading(true);
     fetchVendor()
       .catch((err) => {
-        if (active) setLoadError(err instanceof Error ? err.message : "載入失敗");
+        if (active) setLoadError(apiErrorMessage(err, "載入失敗"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -165,7 +167,7 @@ export default function VendorDetailPage() {
         setScanMsg(`已帶入辨識結果（${r.model}），請逐欄核對再儲存。${f.taxIdValid === false ? " ⚠️ 統編檢查碼不符，可能辨識錯字。" : ""}`);
       }
     } catch (err) {
-      setScanMsg(err instanceof Error ? err.message : "辨識失敗");
+      setScanMsg(apiErrorMessage(err, "辨識失敗"));
     } finally {
       setScanning(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -261,18 +263,19 @@ export default function VendorDetailPage() {
       try {
         await fetchVendor();
       } catch (err) {
-        setSaveError(err instanceof Error ? `已儲存，但重新載入失敗：${err.message}` : "已儲存，但重新載入失敗");
+        setSaveError(`已儲存，但重新載入失敗：${apiErrorMessage(err, "請重新整理")}`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "儲存失敗";
       const server = (err as { serverMessage?: string } | null)?.serverMessage;
       // 驗收 F4：其他欄位已存、只有帳戶變更沒送出 → 重新載入並說清楚。
       if ((err as { body?: { otherFieldsSaved?: unknown } } | null)?.body?.otherFieldsSaved === true) {
-        setSaveError(`其他欄位已儲存，帳戶變更未送出：${server || humanizeVendorIdentityError(msg, server)}`);
+        setSaveError(`其他欄位已儲存，帳戶變更未送出：${server || friendlyMessageText(humanizeVendorIdentityError(msg, server), "請再試一次")}`);
         try { await fetchVendor(); } catch { /* 錯誤訊息已顯示 */ }
         return;
       }
-      setSaveError(msg.includes("migration_required") && server?.includes("0103") ? server : msg.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : humanizeVendorIdentityError(humanizeAffiliateError(msg), server));
+      const known = humanizeVendorIdentityError(humanizeAffiliateError(msg), server);
+      setSaveError(msg.includes("migration_required") && server?.includes("0103") ? server : msg.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : known === msg ? apiErrorMessage(err, "儲存失敗") : known);
     } finally {
       setSaving(false);
     }
@@ -286,7 +289,7 @@ export default function VendorDetailPage() {
       toast.show("已刪除廠商", "success");
       leave(LIST_HREF);
     } catch (err) {
-      setSaveError(err instanceof Error ? humanizeVendorDeleteError(err.message) : "刪除失敗");
+      setSaveError(err instanceof Error ? friendlyMessageText(humanizeVendorDeleteError(err.message), "刪除失敗") : "刪除失敗");
     }
   }
 

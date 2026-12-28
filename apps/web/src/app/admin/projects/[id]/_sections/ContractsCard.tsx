@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { Fragment, useId, type RefObject } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -297,7 +298,7 @@ export function ContractsCard({
       await uploadProjectDocument(projectId, file, contractId);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上傳失敗");
+      setError(apiErrorMessage(err, "上傳失敗"));
     }
   }
 

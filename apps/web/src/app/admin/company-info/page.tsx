@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, ErrorText, PrimaryButton, Segmented, inputCls, labelCls } from "@/components/admin-ui";
 import { getCompanyPages, putCompanyPage, type CompanyPage } from "@/lib/company-api";
@@ -29,7 +30,7 @@ export default function CompanyInfoAdminPage() {
         setBody(cur.body);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }
   useEffect(() => {
@@ -54,7 +55,7 @@ export default function CompanyInfoAdminPage() {
       setMsg("已儲存，員工端立即可見");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(false);
     }

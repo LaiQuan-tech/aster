@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, InlineError, Pill, type PillTone } from "@/components/ess-ui";
@@ -20,7 +21,7 @@ export default function EssProjectsPage() {
   useEffect(() => {
     listProjects()
       .then((r) => setProjects(r.projects))
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   return (
@@ -29,7 +30,7 @@ export default function EssProjectsPage() {
         <p className="mb-4 text-sm text-gray-500">共 {projects.length} 個專案 · 你的分潤僅自己與主管可見</p>
         {error && <InlineError className="mb-3">{error}</InlineError>}
         {projects.length === 0 ? (
-          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無專案</p>
+          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">{error ? "讀不到資料，請重試" : "尚無專案"}</p>
         ) : (
           <ul className="space-y-2">
             {projects.map((p) => (

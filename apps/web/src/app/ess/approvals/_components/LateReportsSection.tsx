@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, InlineError, Pill, SectionTitle, useToast } from "@/components/ess-ui";
 import { fmtDateWithWeekday, fmtHm } from "@/lib/ess-format";
@@ -46,7 +47,7 @@ export function LateReportsSection() {
         await load();
         if (active) setError(null);
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "載入遲到說明失敗");
+        if (active) setError(apiErrorMessage(err, "載入遲到說明失敗"));
       } finally {
         if (active) setLoaded(true);
       }

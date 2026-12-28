@@ -7,6 +7,8 @@
  * 本期合計（實報實銷／定額補貼分開）、待確認項目、本期單據（可展開憑證）、報銷類別設定、一次性核銷本期。
  * 期別由合併頁頂部的月份選擇決定。逐筆退件在合併頁的明細面板。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
@@ -65,7 +67,11 @@ export function ExpensesSection({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(period);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     setError(null);
     try {
@@ -75,17 +81,23 @@ export function ExpensesSection({
         hubExpenseCategories(),
         hubExpenseClaims(period),
       ]);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setReview(rev);
       setSettlement(sets.settlements[0] ?? null);
       setCategories(cats.categories);
       setClaims(cls.claims);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setSettlement(null);
+      setClaims([]);
+      setError(apiErrorMessage(err, "載入失敗"));
       setReview(null);
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [period]);
+  }, [period, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -132,7 +144,7 @@ export function ExpensesSection({
       await load();
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "核銷失敗");
+      setError(apiErrorMessage(err, "核銷失敗"));
     } finally {
       setBusy(false);
     }
@@ -201,7 +213,7 @@ export function ExpensesSection({
         </h2>
 
         {!review || issueCount === 0 ? (
-          <Empty>本期沒有待確認項目。</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : "本期沒有待確認項目。"}</Empty>
         ) : (
           <div className="space-y-6">
             {review.issues.missingReceipt.length > 0 && (
@@ -363,7 +375,7 @@ function ClaimList({
       const res = await getExpenseAttachments(claimId);
       setAttachments((prev) => ({ ...prev, [claimId]: res.attachments }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入憑證失敗");
+      setError(apiErrorMessage(err, "載入憑證失敗"));
     } finally {
       setLoadingId(null);
     }
@@ -581,7 +593,7 @@ function CategoryManager({
       setRequiresTrip(false);
       onChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(false);
     }

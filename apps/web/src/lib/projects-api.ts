@@ -4,7 +4,7 @@
  * 分潤可見性由後端依角色分流（GET /projects/:id/members 的 canManage）；前端
  * 只是照後端回傳渲染，不自行 gate。
  */
-import { apiFetch, type ApiError } from "./api-client"
+import { apiErrorMessage, apiFetch, type ApiError } from "./api-client"
 import { uploadToSignedUrl } from "./supabase-browser"
 
 export type ShareMode = "pool_pct" | "fixed_amount"
@@ -685,7 +685,7 @@ export function humanizeDocumentError(err: unknown, opts: { fallback?: string; c
   // 同一個錯誤碼兩種意思：合約掃描 → 只收 PDF／圖片；一般專案文件 → 不收執行檔與腳本。
   if (code === "unsupported_file_type") return opts.contract ? CONTRACT_SCAN_TYPE_MESSAGE : BLOCKED_FILE_TYPE_MESSAGE
   if (code && DOCUMENT_ERRORS[code]) return DOCUMENT_ERRORS[code]
-  return err.message || (opts.fallback ?? "上傳失敗")
+  return apiErrorMessage(err, opts.fallback ?? "上傳失敗")
 }
 
 /**

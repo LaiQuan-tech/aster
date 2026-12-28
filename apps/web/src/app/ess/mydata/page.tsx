@@ -1,5 +1,7 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/use-submit-once";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Card, InlineError } from "@/components/ess-ui";
 import { getMeCached } from "@/lib/ess-state";
@@ -164,7 +166,7 @@ function ProfileFieldsForm({
       setMsg(
         message.includes("field_not_editable")
           ? "這個分頁有欄位公司規定只能由 HR 修改，請洽人資"
-          : message,
+          : apiErrorMessage(err, "儲存失敗"),
       );
     }
   }
@@ -301,6 +303,7 @@ export default function MyDataPage() {
   const [empId, setEmpId] = useState<string | null>(null);
   const [data, setData] = useState<ProfileAggregate | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { submitting, submitOnce } = useSubmitOnce((err) => setError(apiErrorMessage(err, "儲存失敗")));
   const [tab, setTab] = useState<MydataTab>("basic");
   // 別頁可以直接連到某一段（/ess/mydata?tab=account）。
   useEffect(() => setTab(mydataTabFromSearch(window.location.search)), []);
@@ -359,7 +362,7 @@ export default function MyDataPage() {
         setEmpId(me.id);
         await load(me.id);
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "載入失敗");
+        if (active) setError(apiErrorMessage(err, "載入失敗"));
       }
     })();
     return () => {
@@ -382,11 +385,14 @@ export default function MyDataPage() {
       startDate: edu.startDate || undefined,
       endDate: edu.endDate || undefined,
     });
-    if (eduProofFile) await uploadEducationAttachment(created.id, eduProofFile);
+    let attachmentError: unknown = null;
+    if (eduProofFile) await uploadEducationAttachment(created.id, eduProofFile).catch((err) => { attachmentError = err ?? new Error(""); });
     setShowEduForm(false);
     setEduProofFile(null);
     setEdu({ school: "", degree: "", majorCategory: "", major: "", studyType: "日間部", studyStatus: "畢業", region: "", startDate: "", endDate: "", isHighest: false });
     await reload(empId);
+    // 資料已建立、只有附件沒傳上：講清楚，免得重送變兩筆。
+    if (attachmentError) setError(`資料已新增，但附件沒有傳上去（${apiErrorMessage(attachmentError, "請稍後再試")}）。`);
   }
 
   async function submitCert(e: FormEvent) {
@@ -399,11 +405,14 @@ export default function MyDataPage() {
       issuedDate: cert.issuedDate || undefined,
       expiryDate: cert.expiryDate || undefined,
     });
-    if (certAttachmentFile) await uploadCertificationAttachment(created.id, certAttachmentFile);
+    let attachmentError: unknown = null;
+    if (certAttachmentFile) await uploadCertificationAttachment(created.id, certAttachmentFile).catch((err) => { attachmentError = err ?? new Error(""); });
     setShowCertForm(false);
     setCertAttachmentFile(null);
     setCert({ name: "", issuer: "", issuedDate: "", expiryDate: "" });
     await reload(empId);
+    // 資料已建立、只有附件沒傳上：講清楚，免得重送變兩筆。
+    if (attachmentError) setError(`資料已新增，但附件沒有傳上去（${apiErrorMessage(attachmentError, "請稍後再試")}）。`);
   }
 
   async function onPhotoFile(file: File | null) {
@@ -490,10 +499,10 @@ export default function MyDataPage() {
                 <div className="flex flex-wrap gap-2">
                   <label className="cursor-pointer rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700">
                     上傳照片
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => void onPhotoFile(e.target.files?.[0] ?? null)} />
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => void submitOnce(() => onPhotoFile(e.target.files?.[0] ?? null))} />
                   </label>
                   {data.profile?.photo_url && (
-                    <button type="button" onClick={() => void removePhoto()} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600">
+                    <button type="button" onClick={() => void submitOnce(removePhoto)} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600">
                       刪除照片
                     </button>
                   )}
@@ -517,7 +526,7 @@ export default function MyDataPage() {
                   </Button>
                 </div>
                 {showEduForm && (
-                  <form onSubmit={submitEdu} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
+                  <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitEdu(e)); }} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
                         <label className={label}>學校</label>
@@ -572,7 +581,7 @@ export default function MyDataPage() {
                       <input type="checkbox" checked={edu.isHighest} onChange={(e) => setEdu({ ...edu, isHighest: e.target.checked })} />
                       最高學歷
                     </label>
-                    <Button type="submit">新增</Button>
+                    <Button type="submit" disabled={submitting}>新增</Button>
                   </form>
                 )}
                 <ul className="divide-y divide-gray-100">
@@ -590,7 +599,7 @@ export default function MyDataPage() {
                       </span>
                       <div className="flex gap-2">
                         {e.proof_url && <button onClick={() => empId && deleteEducationAttachment(e.id).then(() => reload(empId))} className="text-gray-500 hover:underline">刪附件</button>}
-                        <button onClick={() => removeItem("edu", e.id)} className="text-red-600 hover:underline">
+                        <button disabled={submitting} onClick={() => void submitOnce(() => removeItem("edu", e.id))} className="text-red-600 hover:underline">
                           刪除
                         </button>
                       </div>
@@ -607,7 +616,7 @@ export default function MyDataPage() {
                   </Button>
                 </div>
                 {showCertForm && (
-                  <form onSubmit={submitCert} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
+                  <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitCert(e)); }} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className={label}>證照名稱</label>
@@ -630,7 +639,7 @@ export default function MyDataPage() {
                         <input type="file" className={input} onChange={(e) => setCertAttachmentFile(e.target.files?.[0] ?? null)} />
                       </div>
                     </div>
-                    <Button type="submit">新增</Button>
+                    <Button type="submit" disabled={submitting}>新增</Button>
                   </form>
                 )}
                 <ul className="divide-y divide-gray-100">
@@ -649,7 +658,7 @@ export default function MyDataPage() {
                       </span>
                       <div className="flex gap-2">
                         {c.attachment_url && <button onClick={() => empId && deleteCertificationAttachment(c.id).then(() => reload(empId))} className="text-gray-500 hover:underline">刪附件</button>}
-                        <button onClick={() => removeItem("cert", c.id)} className="text-red-600 hover:underline">
+                        <button disabled={submitting} onClick={() => void submitOnce(() => removeItem("cert", c.id))} className="text-red-600 hover:underline">
                           刪除
                         </button>
                       </div>
@@ -703,7 +712,7 @@ export default function MyDataPage() {
                 </Button>
               </div>
               {showWorkForm && (
-                <form onSubmit={submitWork} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
+                <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitWork(e)); }} className="mb-4 space-y-3 rounded-lg bg-gray-50 p-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className={label}>公司</label>
@@ -726,7 +735,7 @@ export default function MyDataPage() {
                       <textarea className={input} rows={3} value={work.description} onChange={(e) => setWork({ ...work, description: e.target.value })} />
                     </div>
                   </div>
-                  <Button type="submit">新增</Button>
+                  <Button type="submit" disabled={submitting}>新增</Button>
                 </form>
               )}
               <ul className="divide-y divide-gray-100">
@@ -739,7 +748,7 @@ export default function MyDataPage() {
                       </span>
                       {w.description?.trim() && <p className="mt-0.5 whitespace-pre-wrap break-words text-gray-600">{w.description}</p>}
                     </span>
-                    <button onClick={() => removeItem("work", w.id)} className="self-start text-red-600 hover:underline sm:self-auto">
+                    <button disabled={submitting} onClick={() => void submitOnce(() => removeItem("work", w.id))} className="self-start text-red-600 hover:underline sm:self-auto">
                       刪除
                     </button>
                   </li>

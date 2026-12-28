@@ -97,8 +97,8 @@ describe("importErrorMessage", () => {
     expect(importErrorMessage(err)).toBe("表頭對不上範本，請重新下載範本填寫（缺少欄位：工號）");
   });
 
-  it("不認識的錯誤顯示原訊息；不是 Error 用 fallback", () => {
-    expect(importErrorMessage(new Error("[500] boom"))).toBe("[500] boom");
+  it("不認識的錯誤顯示白話中文；不是 Error 用 fallback", () => {
+    expect(importErrorMessage(new Error("[500] boom"))).toBe("系統暫時有問題，請稍後再試");
     expect(importErrorMessage("x")).toBe("匯入失敗");
     expect(importErrorMessage(null, "上傳失敗")).toBe("上傳失敗");
   });

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
-import { apiDownload } from "@/lib/api-client";
+import { apiErrorMessage, apiDownload } from "@/lib/api-client";
 import { sheet } from "@/lib/sheet-styles";
 import {
   addDays,
@@ -53,7 +53,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
       setData(res);
       setError(null);
     } catch (err) {
-      if (seq === reqSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === reqSeq.current) setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
@@ -74,7 +74,7 @@ export function WeekView({ filter, onRangeChange }: { filter: OverviewFilter; on
     try {
       await apiDownload(punchWeekExportPath(from, to, filter), `打卡週表-${from}_${to}.xlsx`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "下載失敗");
+      setError(apiErrorMessage(err, "下載失敗"));
     } finally {
       setDownloading(false);
     }

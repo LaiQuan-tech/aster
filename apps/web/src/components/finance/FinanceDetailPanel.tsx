@@ -8,6 +8,7 @@
  *   - 三節獎金：逐人改實發金額與備註（批次的產生／發放／匯出在三節獎金區塊）
  * 錯誤訊息沿用各原頁的寫法（err.message；期別鎖定走 errorMessageOf）。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Button, Empty, ErrorText, Pill } from "@/components/admin-ui";
@@ -142,7 +143,7 @@ function ExpenseDetail({ item, sources, onDone }: { item: QueueItem; sources: De
     let active = true;
     getExpenseAttachments(item.id)
       .then((r) => active && setAttachments(r.attachments))
-      .catch((err) => active && setAttError(err instanceof Error ? err.message : "載入憑證失敗"));
+      .catch((err) => active && setAttError(apiErrorMessage(err, "載入憑證失敗")));
     return () => {
       active = false;
     };
@@ -275,7 +276,7 @@ function AdvanceDetail({
       await payAdvance(a!.id, { payoutChannel: channel });
       onDone(`已撥款 ${money(amount)} 元（${channel === "cash" ? "現金" : "匯款"}）`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "撥款失敗");
+      setError(apiErrorMessage(err, "撥款失敗"));
     } finally {
       setBusy(false);
     }
@@ -289,7 +290,7 @@ function AdvanceDetail({
       setPreview(p);
       setSettleTarget(a!);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "讀取核銷預覽失敗");
+      setError(apiErrorMessage(err, "讀取核銷預覽失敗"));
     } finally {
       setBusy(false);
     }
@@ -391,7 +392,7 @@ function OvertimeDetail({
       });
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
       return false;
     }
   }
@@ -412,7 +413,7 @@ function OvertimeDetail({
       await payOvertimeSettlement(row!.id, { paidOn, channel, amount: nextAmount });
       onDone(`已標記付款：${name}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "標記付款失敗");
+      setError(apiErrorMessage(err, "標記付款失敗"));
     } finally {
       setBusy(false);
     }
@@ -485,7 +486,7 @@ function FestivalDetail({ item, sources, onDone }: { item: QueueItem; sources: D
       });
       onDone(`已儲存：${row!.employee_name ?? ""} ${row!.year} ${FESTIVAL_LABEL[row!.festival as Festival] ?? row!.festival}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(false);
     }

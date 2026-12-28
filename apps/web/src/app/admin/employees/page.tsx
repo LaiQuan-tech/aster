@@ -1,8 +1,10 @@
 "use client";
 
+import { useSubmitOnce } from "@/lib/use-submit-once";
+import { apiErrorMessage } from "@/lib/api-client";
 import { companySearchOptions, departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -159,7 +161,7 @@ function ProfileChangeQueue({ onApplied }: { onApplied: () => void }) {
       }
       reload();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : "處理失敗", "error");
+      toast.show(apiErrorMessage(err, "處理失敗"), "error");
     } finally {
       setBusyId(null);
     }
@@ -432,14 +434,19 @@ export default function EmployeesPage() {
       await fetchRows();
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
   }, [fetchRows]);
 
+  const { submitting: profileBusy, submitOnce } = useSubmitOnce((err) => toast.show(apiErrorMessage(err, "儲存失敗"), "error"));
+  const profileEmpRef = useRef(profileEmpId);
+  profileEmpRef.current = profileEmpId;
   const loadProfile = useCallback(async (employeeId: string) => {
     const data = await getEmployeeProfile(employeeId);
+    // 已經改看別人：慢回來的資料不能蓋上去，否則會把甲的資料存到乙。
+    if (profileEmpRef.current !== null && profileEmpRef.current !== employeeId) return;
     setProfile(data);
     const values = mydataValuesFrom(data.profile);
     setProfileValues(values);
@@ -604,7 +611,7 @@ export default function EmployeesPage() {
     try {
       await loadProfile(employeeId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入 My Data 失敗");
+      setError(apiErrorMessage(err, "載入 My Data 失敗"));
     }
   }
 
@@ -701,11 +708,14 @@ export default function EmployeesPage() {
       startDate: eduDraft.startDate || undefined,
       endDate: eduDraft.endDate || undefined,
     });
-    if (eduProofFile) await uploadEmployeeEducationAttachment(created.id, eduProofFile);
+    let attachmentError: unknown = null;
+    if (eduProofFile) await uploadEmployeeEducationAttachment(created.id, eduProofFile).catch((err) => { attachmentError = err ?? new Error(""); });
     setEduDraft({ school: "", degree: "", majorCategory: "", major: "", studyType: "日間部", studyStatus: "畢業", region: "", startDate: "", endDate: "", isHighest: false });
     setEduProofFile(null);
     setShowEduForm(false);
     await loadProfile(profileEmpId);
+    // 資料已建立、只有附件沒傳上：講清楚，免得重送變兩筆。
+    if (attachmentError) toast.show(`資料已新增，但附件沒有傳上去（${apiErrorMessage(attachmentError, "請稍後再試")}）。`, "error");
   }
 
   async function submitCertification(event: FormEvent) {
@@ -718,11 +728,14 @@ export default function EmployeesPage() {
       issuedDate: certDraft.issuedDate || undefined,
       expiryDate: certDraft.expiryDate || undefined,
     });
-    if (certAttachmentFile) await uploadEmployeeCertificationAttachment(created.id, certAttachmentFile);
+    let attachmentError: unknown = null;
+    if (certAttachmentFile) await uploadEmployeeCertificationAttachment(created.id, certAttachmentFile).catch((err) => { attachmentError = err ?? new Error(""); });
     setCertDraft({ name: "", issuer: "", issuedDate: "", expiryDate: "" });
     setCertAttachmentFile(null);
     setShowCertForm(false);
     await loadProfile(profileEmpId);
+    // 資料已建立、只有附件沒傳上：講清楚，免得重送變兩筆。
+    if (attachmentError) toast.show(`資料已新增，但附件沒有傳上去（${apiErrorMessage(attachmentError, "請稍後再試")}）。`, "error");
   }
 
   async function onProfilePhotoFile(file: File | null) {
@@ -1260,10 +1273,10 @@ export default function EmployeesPage() {
                 <div className="flex flex-wrap gap-2">
                   <label className="cursor-pointer rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700">
                     上傳照片
-                    <input type="file" accept="image/*" className="hidden" onChange={(event) => void onProfilePhotoFile(event.target.files?.[0] ?? null)} />
+                    <input type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0] ?? null; void submitOnce(() => onProfilePhotoFile(file)); }} />
                   </label>
                   {profile.profile?.photo_url && (
-                    <button type="button" onClick={() => void removeProfilePhoto()} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600">
+                    <button type="button" onClick={() => void submitOnce(removeProfilePhoto)} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600">
                       刪除照片
                     </button>
                   )}
@@ -1271,7 +1284,7 @@ export default function EmployeesPage() {
               </div>
 
               <Disclosure title={<span className="font-semibold">基本資料與通訊資料</span>} defaultOpen testId="mydata-fields">
-              <form onSubmit={saveProfileFields} className="mt-3 space-y-4">
+              <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => saveProfileFields(e)); }} className="mt-3 space-y-4">
                 <Segmented
                   size="sm"
                   options={[
@@ -1309,14 +1322,14 @@ export default function EmployeesPage() {
                     </div>
                   )}
                 </div>
-                <PrimaryButton type="submit">儲存 My Data</PrimaryButton>
+                <PrimaryButton type="submit" disabled={profileBusy}>儲存 My Data</PrimaryButton>
               </form>
               </Disclosure>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <ProfileSection title="學歷" count={profile.educations.length} adding={showEduForm} onToggleAdd={() => setShowEduForm((open) => !open)}>
                   {showEduForm && (
-                    <form onSubmit={submitEducation} className="mb-3 space-y-3 rounded-xl bg-slate-50 p-3">
+                    <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitEducation(e)); }} className="mb-3 space-y-3 rounded-xl bg-slate-50 p-3">
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <input className={inputCls} value={eduDraft.school} onChange={(event) => setEduDraft((draft) => ({ ...draft, school: event.target.value }))} placeholder="學校" />
                         <input className={inputCls} value={eduDraft.degree} onChange={(event) => setEduDraft((draft) => ({ ...draft, degree: event.target.value }))} placeholder="學歷類別" />
@@ -1341,7 +1354,7 @@ export default function EmployeesPage() {
                           最高學歷
                         </label>
                       </div>
-                      <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增學歷</button>
+                      <button type="submit" disabled={profileBusy} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50" style={{ color: "var(--brand)" }}>新增學歷</button>
                     </form>
                   )}
                   <ul className="divide-y divide-gray-100 text-sm">
@@ -1352,8 +1365,8 @@ export default function EmployeesPage() {
                           {item.proof_url && <a href={item.proof_url} target="_blank" rel="noreferrer" className="ml-2 font-medium" style={{ color: "var(--brand)" }}>證明文件</a>}
                         </span>
                         <span className="flex gap-2">
-                          {item.proof_url && <button onClick={() => deleteEmployeeEducationAttachment(item.id).then(() => loadProfile(profileEmpId))} className="text-gray-500">刪附件</button>}
-                          <button onClick={() => deleteEmployeeEducation(item.id).then(() => loadProfile(profileEmpId))} className="text-red-600">刪除</button>
+                          {item.proof_url && <button disabled={profileBusy} onClick={() => void submitOnce(() => deleteEmployeeEducationAttachment(item.id).then(() => loadProfile(profileEmpId)))} className="text-gray-500">刪附件</button>}
+                          <button disabled={profileBusy} onClick={() => void submitOnce(() => deleteEmployeeEducation(item.id).then(() => loadProfile(profileEmpId)))} className="text-red-600">刪除</button>
                         </span>
                       </li>
                     ))}
@@ -1362,13 +1375,13 @@ export default function EmployeesPage() {
                 </ProfileSection>
                 <ProfileSection title="證照" count={profile.certifications.length} adding={showCertForm} onToggleAdd={() => setShowCertForm((open) => !open)}>
                   {showCertForm && (
-                    <form onSubmit={submitCertification} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                    <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitCertification(e)); }} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input className={inputCls} value={certDraft.name} onChange={(event) => setCertDraft((draft) => ({ ...draft, name: event.target.value }))} placeholder="證照名稱" />
                       <input className={inputCls} value={certDraft.issuer} onChange={(event) => setCertDraft((draft) => ({ ...draft, issuer: event.target.value }))} placeholder="發證單位" />
                       <input type="date" className={inputCls} value={certDraft.issuedDate} onChange={(event) => setCertDraft((draft) => ({ ...draft, issuedDate: event.target.value }))} />
                       <input type="date" className={inputCls} value={certDraft.expiryDate} onChange={(event) => setCertDraft((draft) => ({ ...draft, expiryDate: event.target.value }))} />
                       <input type="file" className={inputCls} onChange={(event) => setCertAttachmentFile(event.target.files?.[0] ?? null)} />
-                      <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增證照</button>
+                      <button type="submit" disabled={profileBusy} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50" style={{ color: "var(--brand)" }}>新增證照</button>
                     </form>
                   )}
                   <ul className="divide-y divide-gray-100 text-sm">
@@ -1379,8 +1392,8 @@ export default function EmployeesPage() {
                           {item.attachment_url && <a href={item.attachment_url} target="_blank" rel="noreferrer" className="ml-2 font-medium" style={{ color: "var(--brand)" }}>附件</a>}
                         </span>
                         <span className="flex gap-2">
-                          {item.attachment_url && <button onClick={() => deleteEmployeeCertificationAttachment(item.id).then(() => loadProfile(profileEmpId))} className="text-gray-500">刪附件</button>}
-                          <button onClick={() => deleteEmployeeCertification(item.id).then(() => loadProfile(profileEmpId))} className="text-red-600">刪除</button>
+                          {item.attachment_url && <button disabled={profileBusy} onClick={() => void submitOnce(() => deleteEmployeeCertificationAttachment(item.id).then(() => loadProfile(profileEmpId)))} className="text-gray-500">刪附件</button>}
+                          <button disabled={profileBusy} onClick={() => void submitOnce(() => deleteEmployeeCertification(item.id).then(() => loadProfile(profileEmpId)))} className="text-red-600">刪除</button>
                         </span>
                       </li>
                     ))}
@@ -1389,13 +1402,13 @@ export default function EmployeesPage() {
                 </ProfileSection>
                 <ProfileSection title="工作經歷" count={profile.workHistory.length} adding={showWorkForm} onToggleAdd={() => setShowWorkForm((open) => !open)}>
                   {showWorkForm && (
-                    <form onSubmit={submitWorkHistory} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                    <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitWorkHistory(e)); }} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input className={inputCls} value={workDraft.company} onChange={(event) => setWorkDraft((draft) => ({ ...draft, company: event.target.value }))} placeholder="公司" />
                       <input className={inputCls} value={workDraft.title} onChange={(event) => setWorkDraft((draft) => ({ ...draft, title: event.target.value }))} placeholder="職稱" />
                       <input type="date" className={inputCls} value={workDraft.startDate} onChange={(event) => setWorkDraft((draft) => ({ ...draft, startDate: event.target.value }))} />
                       <input type="date" className={inputCls} value={workDraft.endDate} onChange={(event) => setWorkDraft((draft) => ({ ...draft, endDate: event.target.value }))} />
                       <textarea className={`${inputCls} sm:col-span-2`} rows={2} value={workDraft.description} onChange={(event) => setWorkDraft((draft) => ({ ...draft, description: event.target.value }))} placeholder="說明" />
-                      <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增經歷</button>
+                      <button type="submit" disabled={profileBusy} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50" style={{ color: "var(--brand)" }}>新增經歷</button>
                     </form>
                   )}
                   <ul className="divide-y divide-gray-100 text-sm">
@@ -1405,7 +1418,7 @@ export default function EmployeesPage() {
                           {item.company}｜{item.title ?? "—"}｜{item.start_date ?? "—"} → {item.end_date ?? "—"}
                           {item.description?.trim() && <p className="mt-0.5 whitespace-pre-wrap break-words text-gray-500">{item.description}</p>}
                         </span>
-                        <button onClick={() => deleteEmployeeWorkHistory(item.id).then(() => loadProfile(profileEmpId))} className="text-red-600">刪除</button>
+                        <button disabled={profileBusy} onClick={() => void submitOnce(() => deleteEmployeeWorkHistory(item.id).then(() => loadProfile(profileEmpId)))} className="text-red-600">刪除</button>
                       </li>
                     ))}
                     {profile.workHistory.length === 0 && <li className="py-2 text-gray-400">無</li>}
@@ -1413,7 +1426,7 @@ export default function EmployeesPage() {
                 </ProfileSection>
                 <ProfileSection title="職務經歷" count={profile.jobHistory.length} adding={showJobForm} onToggleAdd={() => setShowJobForm((open) => !open)}>
                   {showJobForm && (
-                    <form onSubmit={submitJobHistory} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                    <form onSubmit={(e) => { e.preventDefault(); void submitOnce(() => submitJobHistory(e)); }} className="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                       <input type="date" className={inputCls} value={jobDraft.effectiveDate} onChange={(event) => setJobDraft((draft) => ({ ...draft, effectiveDate: event.target.value }))} />
                       <select className={inputCls} value={jobDraft.action} onChange={(event) => setJobDraft((draft) => ({ ...draft, action: event.target.value }))}>
                         <option>新進</option>
@@ -1424,7 +1437,7 @@ export default function EmployeesPage() {
                       <SearchableSelect options={departmentOptionsOf(depts)} value={jobDraft.deptId} onChange={(id) => setJobDraft((draft) => ({ ...draft, deptId: id }))} placeholder="輸入單位名稱搜尋" emptyLabel="沿用目前直屬單位" ariaLabel="單位" />
                       <input className={inputCls} value={jobDraft.grade} onChange={(event) => setJobDraft((draft) => ({ ...draft, grade: event.target.value }))} placeholder="職等" />
                       <input className={inputCls} value={jobDraft.title} onChange={(event) => setJobDraft((draft) => ({ ...draft, title: event.target.value }))} placeholder="職稱" />
-                      <button type="submit" className="rounded-md border px-3 py-2 text-sm font-medium" style={{ color: "var(--brand)" }}>新增職務經歷</button>
+                      <button type="submit" disabled={profileBusy} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50" style={{ color: "var(--brand)" }}>新增職務經歷</button>
                     </form>
                   )}
                   {showJobForm && jobDraft.action === "調部門" && (

@@ -9,6 +9,11 @@ export function newItemKey(random: () => string = () => crypto.randomUUID()): st
   return `item_${random().replace(/-/g, "").slice(0, 12)}`;
 }
 
+/** 權重合計：四捨五入到 2 位，小數權重（33.3＋33.3＋33.4）才不會因浮點誤差判成不是 100。 */
+export function kpiWeightTotal(items: ReadonlyArray<{ weight: number | string }>): number {
+  return Math.round(items.reduce((sum, item) => sum + (Number(item.weight) || 0), 0) * 100) / 100;
+}
+
 type Dept = ManagerFields & { id: string; parent_id: string | null };
 
 /**

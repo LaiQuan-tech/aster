@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { getMeCached } from "@/lib/ess-state";
 import { VendorBankChangeReviews } from "@/components/VendorBankChangeReviews";
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
@@ -147,7 +148,7 @@ function friendlyError(err: unknown): string {
   if (msg.includes("own_request")) return "不能簽核自己的單。";
   if (msg.includes("not_pending")) return "這張單已被處理過，請重新整理。";
   if (msg.includes("not_found")) return "找不到這張單，可能已被註銷。";
-  return msg || "處理失敗";
+  return apiErrorMessage(err, "處理失敗");
 }
 
 function kindLabel(kind: RequestKind): string {
@@ -542,7 +543,7 @@ export default function ApprovalsPage() {
     } catch (err) {
       setAttachmentsError((prev) => ({
         ...prev,
-        [row.id]: err instanceof Error ? err.message : "載入附件失敗",
+        [row.id]: apiErrorMessage(err, "載入附件失敗"),
       }));
     } finally {
       setAttachmentsLoadingId((cur) => (cur === row.id ? null : cur));

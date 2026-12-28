@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, InlineError } from "@/components/ess-ui";
 import { getInternalJobs, type InternalJob } from "@/lib/ess-api";
@@ -11,7 +12,7 @@ export default function JobsPage() {
   useEffect(() => {
     getInternalJobs()
       .then((r) => setJobs(r.internalJobs))
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   return (

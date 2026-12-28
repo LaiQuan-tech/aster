@@ -12,6 +12,7 @@
  * 不是老闆 → 403 not_boss）；其他人看到唯讀清單與「只有老闆可以指定…」一句，後端回 403 not_boss 時也顯示同一句。
  * 讀名單、判斷誰能改的純函式與測試在 lib/payroll-periods-api.ts。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, InlineError, Input, Pill, Skeleton, useToast } from "@/components/admin-ui";
@@ -61,7 +62,7 @@ export function PeriodUnlockCard() {
         });
       })
       .catch((err) => {
-        if (active) setLoadError(err instanceof Error && err.message ? err.message : "載入失敗");
+        if (active) setLoadError(apiErrorMessage(err, "載入失敗"));
       });
     return () => {
       active = false;

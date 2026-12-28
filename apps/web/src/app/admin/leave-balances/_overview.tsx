@@ -7,6 +7,7 @@
  * HR 點某一格（2026-11-12）→ 內頁直接帶入該假別並選好「直接設定剩餘為」（?leaveType=…&mode=set）。
  * 表頭與姓名欄凍結（sticky），表格自己捲動。資料來源：GET /leave-balances/overview（lib/leave-overview-api.ts）。
  */
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -48,17 +49,27 @@ export function LeaveOverviewPanel({
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(year, deptId, q);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     try {
-      setData(await getLeaveOverview({ year, deptId: deptId || undefined, q }));
+      const res = await getLeaveOverview({ year, deptId: deptId || undefined, q });
+      if (!isLatest()) return;
+      setLoadFailed(false);
+      setData(res);
       setError(null);
     } catch (err) {
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setData(null);
       setError(apiErrorMessage(err, "載入假別總覽失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [year, deptId, q]);
+  }, [year, deptId, q, beginLoad]);
 
   useEffect(() => {
     const t = setTimeout(() => void load(), q ? 250 : 0); // 姓名輸入時稍等再查
@@ -105,7 +116,7 @@ export function LeaveOverviewPanel({
       {loading && !data ? (
         <Empty>載入中…</Empty>
       ) : !data || data.rows.length === 0 ? (
-        <Empty>查無資料</Empty>
+        <Empty>{loadFailed ? "讀不到資料，請重試" : "查無資料"}</Empty>
       ) : data.columns.length === 0 ? (
         <Empty>查無假別資料</Empty>
       ) : (

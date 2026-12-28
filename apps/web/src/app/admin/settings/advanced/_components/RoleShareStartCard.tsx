@@ -8,6 +8,7 @@
  * 專案沒有自己的設定時，新增成員也退回這組值。改這裡**不會**回頭動到已建立的專案。
  * 只有老闆（或 platform_admin）能改，其他人唯讀（後端 PUT /project-settings 另外擋）。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { InlineError, Skeleton } from "@/components/admin-ui";
 import { getProjectSettings, updateProjectSettings, type ProjectSettingsResponse } from "@/lib/projects-api";
@@ -21,7 +22,7 @@ export function RoleShareStartCard() {
     let active = true;
     getProjectSettings()
       .then((res) => active && setLoaded(res))
-      .catch((err) => active && setLoadError(err instanceof Error && err.message ? err.message : "載入失敗"));
+      .catch((err) => active && setLoadError(apiErrorMessage(err, "載入失敗")));
     return () => {
       active = false;
     };

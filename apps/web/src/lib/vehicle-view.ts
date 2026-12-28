@@ -10,6 +10,7 @@
  *   - `photoPickError`：車況照片挑檔時的檔案類型／原檔大小判斷（壓縮與 3 MiB 上限在 lib/upload-prep.ts）。
  *   - datetime-local ↔ ISO（帶本地時區位移）。
  */
+import { friendlyMessageText } from "./error-text";
 import type {
   AlertKind,
   BookingStatus,
@@ -453,7 +454,7 @@ const CATEGORY_FIELD_LABEL: Record<string, string> = {
  * booking_too_long（maxHours）、odometer_below_current（currentOdometer）、odometer_less_than_start（startOdometer）、
  * checkout_too_early（earliestAt）、file_too_large（maxBytes）、vehicle_settings_incomplete（costTypes）、
  * vehicle_booking_conflict（conflicts 第一筆的預約者與時段）、period_closed 走既有 describePeriodClosed。
- * 不認得的碼：伺服器 message 原文 → Error.message → fallback。
+ * 不認得的碼：伺服器 message 原文 → 白話說明（lib/error-text.ts）→ fallback。
  */
 export function vehicleErrorMessage(err: unknown, fallback = "操作失敗，請稍後再試"): string {
   const code = vehicleErrorCode(err);
@@ -529,7 +530,7 @@ export function vehicleErrorMessage(err: unknown, fallback = "操作失敗，請
     const server = (err as ErrLike).serverMessage;
     if (server && server.trim()) return server;
     const msg = (err as ErrLike).message;
-    if (msg && msg.trim()) return msg;
+    if (msg && msg.trim()) return friendlyMessageText(msg, fallback);
   }
   return fallback;
 }

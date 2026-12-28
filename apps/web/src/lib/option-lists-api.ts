@@ -13,7 +13,7 @@
  * 表單欄位旁放 `ManageOptionsButton`（components/ManageOptions.tsx）就能就地維護。
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { apiFetch, type ApiError } from "./api-client";
+import { apiErrorMessage, apiFetch, type ApiError } from "./api-client";
 import { getSupabaseBrowser } from "./supabase-browser";
 
 /* ================================================================ 型別 == */
@@ -116,7 +116,7 @@ export function humanizeOptionListError(err: unknown, fallback: string): string 
   if (msg.includes("duplicate_item")) return "同一個選項出現了兩次，請重新整理後再試。";
   if (msg.includes("not_found")) return "找不到這個選項，可能已被刪除，請重新整理。";
   if (msg.includes("forbidden")) return "你沒有管理這份清單的權限。";
-  return msg;
+  return apiErrorMessage(err, fallback);
 }
 
 /* ====================================================== 代碼 ↔ 名稱規則 == */
@@ -218,7 +218,7 @@ function fetchList(key: string) {
         // 背景更新失敗：留著舊資料（並重設計時，免得每次掛載都重打）；第一次載入失敗才標成 error。
         prev.status === "ready"
           ? { ...prev, at: Date.now() }
-          : { ...IDLE, status: "error", error: err instanceof Error ? err.message : "載入失敗", at: Date.now() },
+          : { ...IDLE, status: "error", error: apiErrorMessage(err, "載入失敗"), at: Date.now() },
       );
     })
     .finally(() => {

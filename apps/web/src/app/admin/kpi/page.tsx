@@ -1,4 +1,6 @@
 "use client";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableMultiSelect, SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
@@ -6,7 +8,7 @@ import { Button, Card, Empty, ErrorText, PrimaryButton, Segmented, inputCls, lab
 import { CollapsibleCard } from "@/components/CollapsibleCard";
 import { KpiScoreForm } from "@/components/KpiScoreForm";
 import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
-import { defaultReviewerOf, newItemKey } from "@/lib/kpi-defaults";
+import { defaultReviewerOf, newItemKey, kpiWeightTotal } from "@/lib/kpi-defaults";
 import {
   listKpiTemplates,
   createKpiTemplate,
@@ -57,14 +59,14 @@ export default function KpiAdminPage() {
       const r = await listKpiTemplates();
       setTemplates(r.templates);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入範本失敗");
+      setError(apiErrorMessage(err, "載入範本失敗"));
     }
   }, []);
 
   useEffect(() => {
     getEmployees()
       .then((r) => setEmployees(r.employees))
-      .catch((err) => setError(err instanceof Error ? err.message : "載入員工失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入員工失敗")));
     void loadTemplates();
   }, [loadTemplates]);
 
@@ -114,7 +116,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
     setName(t === "new" ? "" : t.name);
     setItems(t === "new" ? [emptyItem()] : t.items.map((i) => ({ ...i })));
   }
-  const weightSum = items.reduce((s, i) => s + (Number(i.weight) || 0), 0);
+  const weightSum = kpiWeightTotal(items);
   const valid = name.trim() && items.length > 0 && items.every((i) => i.label.trim() && i.maxScore > 0 && i.weight >= 0);
 
   async function save() {
@@ -128,7 +130,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
       setEditing(null);
       await reload();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "儲存失敗");
+      onError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(false);
     }
@@ -139,7 +141,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
       await updateKpiTemplate(t.id, { active: !t.active });
       await reload();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "更新失敗");
+      onError(apiErrorMessage(err, "更新失敗"));
     }
   }
   async function remove(t: KpiTemplate) {
@@ -148,7 +150,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
       await deleteKpiTemplate(t.id);
       await reload();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "刪除失敗");
+      onError(apiErrorMessage(err, "刪除失敗"));
     }
   }
 
@@ -177,7 +179,7 @@ function TemplatesTab({ templates, reload, onError }: { templates: KpiTemplate[]
                 <tr key={t.id} className="border-b last:border-0">
                   <td className="py-2 pr-3 font-medium text-gray-900">{t.name}</td>
                   <td className="py-2 pr-3 text-gray-600">{t.items.map((i) => `${i.label} ${i.weight}`).join("、") || "—"}</td>
-                  <td className="py-2 pr-3 text-right text-gray-600">{t.items.reduce((s, i) => s + i.weight, 0)}</td>
+                  <td className="py-2 pr-3 text-right text-gray-600">{kpiWeightTotal(t.items)}</td>
                   <td className="py-2 pr-3">
                     <button type="button" onClick={() => toggleActive(t)} className={`rounded-full px-2 py-0.5 text-xs ${t.active ? "bg-green-50 text-green-700" : "bg-gray-100 text-gray-500"}`} title="點一下切換">
                       {t.active ? "啟用" : "停用"}
@@ -248,14 +250,27 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
   const [aEmployees, setAEmployees] = useState<string[]>([]);
   const [assignMsg, setAssignMsg] = useState<string | null>(null);
 
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(period);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
+    setLoading(true);
+    setReviews([]);
     try {
       const r = await listKpiReviews({ period: period.trim() || undefined });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setReviews(r.reviews);
     } catch (err) {
-      onError(err instanceof Error ? err.message : "載入考核失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      onError(apiErrorMessage(err, "載入考核失敗"));
+    } finally {
+      if (isLatest()) setLoading(false);
     }
-  }, [period, onError]);
+  }, [period, onError, beginLoad]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -263,7 +278,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
   useEffect(() => {
     getDepartments()
       .then((r) => setDepartments(r.departments))
-      .catch((err) => onError(err instanceof Error ? err.message : "載入單位失敗"));
+      .catch((err) => onError(apiErrorMessage(err, "載入單位失敗")));
   }, [onError]);
 
   const reviewerOf = useCallback(
@@ -305,7 +320,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
         await assignKpiReview({ employeeId, reviewerEmpId, templateId: aTemplate, period: period.trim() });
         ok += 1;
       } catch (err) {
-        skipped.push(`${empName(employeeId)}：${err instanceof Error ? err.message : "失敗"}`);
+        skipped.push(`${empName(employeeId)}：${apiErrorMessage(err, "失敗")}`);
       }
     }
     setAssignMsg(`已指派 ${ok} 筆${skipped.length ? `；略過 ${skipped.length} 筆（${skipped.join("；")}）` : ""}`);
@@ -326,7 +341,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
       }
       await load();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "定案失敗");
+      onError(apiErrorMessage(err, "定案失敗"));
     } finally {
       setBusy(false);
     }
@@ -349,7 +364,7 @@ function ReviewsTab({ employees, templates, empName, onError }: { employees: Emp
           </span>
         </div>
         {sorted.length === 0 ? (
-          <Empty>{period || "此期間"} 沒有考核。展開下方「指派考核」開始。</Empty>
+          <Empty>{loading ? "載入中…" : loadFailed ? "讀不到資料，請重試" : `${period || "此期間"} 沒有考核。展開下方「指派考核」開始。`}</Empty>
         ) : (
           <StickyTableScroll>
             <table className="w-full text-sm">
@@ -492,7 +507,7 @@ function KpiBonusSettingsCard() {
       setSettings(r.settings);
       setMsg("已儲存，下次考核定案生效。");
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "儲存失敗");
+      setMsg(apiErrorMessage(err, "儲存失敗"));
     } finally { setSaving(false); }
   }
   return (

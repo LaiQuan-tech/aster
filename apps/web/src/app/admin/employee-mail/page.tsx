@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
-import { apiDownload } from "@/lib/api-client";
+import { apiErrorMessage, apiDownload } from "@/lib/api-client";
 import { getEmployees, getBranding, saveTenantSettings, type Employee, type TenantFeatures } from "@/lib/admin-api";
 import { isEmployeeActive, terminatedLabel } from "@/lib/employee-status";
 import { getMailboxes, putMailbox, MAILBOX_STATUS_LABEL, type Mailbox, type MailboxStatus } from "@/lib/company-api";
@@ -47,7 +47,7 @@ export default function EmployeeMailPage() {
       if (mail?.rule) setRule(mail.rule);
       if (mail?.provider) setProvider(mail.provider);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, []);
   useEffect(() => {
@@ -87,7 +87,7 @@ export default function EmployeeMailPage() {
       setMsg("設定已儲存");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(null);
     }
@@ -121,7 +121,7 @@ export default function EmployeeMailPage() {
       });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setBusy(null);
     }
@@ -176,7 +176,7 @@ export default function EmployeeMailPage() {
             <button type="button" onClick={() => void assignAllMissing()} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700" disabled={!domain.trim() || rule === "manual"}>
               一鍵配發未配的在職員工
             </button>
-            <button type="button" onClick={() => apiDownload(`/employee-mailboxes/export?provider=${provider === "microsoft" ? "microsoft" : "google"}`, `mailboxes_${provider}.csv`).catch((e) => setError(e.message))} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700" disabled={stats.planned === 0}>
+            <button type="button" onClick={() => apiDownload(`/employee-mailboxes/export?provider=${provider === "microsoft" ? "microsoft" : "google"}`, `mailboxes_${provider}.csv`).catch((e) => setError(apiErrorMessage(e, "下載失敗")))} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700" disabled={stats.planned === 0}>
               匯出待建立（{provider === "microsoft" ? "Microsoft 365" : "Google Workspace"} 格式）
             </button>
           </div>

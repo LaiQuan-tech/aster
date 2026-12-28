@@ -282,6 +282,18 @@ export function runNotes(r: RunResult, period: string, groups: readonly Attentio
 
 const EXCLUDED_SHOWN = 10;
 
+/** 全體動作送出前的最後一道檢查：手上每張薪資單都必須是這個月的（換月瞬間不可以送到舊月份）。 */
+export function payslipsMatchPeriod(period: string, payslips: ReadonlyArray<{ period: string }>): boolean {
+  return payslips.every((p) => p.period === period);
+}
+
+/** 全體動作（執行薪資、全部定案、批次寄送）能不能按：逐人清單與薪資單都是這個月、而且最近一次讀取成功。 */
+export function canRunGroupActions(input: { period: string; dataPeriod: string | null; loadFailed: boolean; payslips: ReadonlyArray<{ period: string }> }): boolean {
+  return !input.loadFailed && input.dataPeriod === input.period && payslipsMatchPeriod(input.period, input.payslips);
+}
+
+export const PERIOD_MISMATCH_TEXT = "月份剛切換，薪資單還沒讀完，沒有送出。請等畫面更新後再按一次。";
+
 export interface FinalizeAllPlan {
   /** 這次要送出定案的薪資單。 */
   ids: string[];

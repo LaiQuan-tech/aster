@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, PrimaryButton, inputCls } from "@/components/admin-ui";
@@ -154,7 +155,7 @@ export function QuickNewClientForm({
       }
       onPicked(client, true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "新增客戶失敗");
+      setError(apiErrorMessage(err, "新增客戶失敗"));
     } finally {
       setBusy(false);
     }

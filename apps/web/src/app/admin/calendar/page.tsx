@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Card, PrimaryButton, ErrorText } from "@/components/admin-ui";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { Empty, Card, PrimaryButton, ErrorText } from "@/components/admin-ui";
 import { BatchImportButton } from "@/components/BatchImport";
 import { CalendarImportPanel, CalendarReadinessBanner } from "@/components/CalendarImportPanel";
 import {
@@ -146,26 +148,44 @@ export default function CalendarPage() {
       setPolicy(weekendPolicyOf(res.features));
       setMessage("已更新例假日。已產生過的行事曆請再按一次「產生」更正週末（HR 手動改過的日子不會被動）。");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新例假日失敗");
+      setError(apiErrorMessage(err, "更新例假日失敗"));
     } finally {
       setSavingPolicy(false);
     }
   }
 
+  /** dayMap 目前是哪一年的；null＝還沒讀到。 */
+  const loadedYear = useRef<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(year);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     setError(null);
+    // 換年份才清（同一年重讀不閃）；別年的設定不能留在畫面上。
+    if (loadedYear.current !== year) {
+      setDayMap(new Map());
+      setEditingDate(null);
+    }
+    loadedYear.current = null;
     try {
       const res = await getCalendar(year);
+      if (!isLatest()) return;
+      setLoadFailed(false);
       const map = new Map<string, CalendarDay>();
       for (const d of res.days) map.set(d.date, d);
       setDayMap(map);
+      loadedYear.current = year;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入行事曆失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setDayMap(new Map());
+      setError(apiErrorMessage(err, "載入行事曆失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [year]);
+  }, [year, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -199,7 +219,7 @@ export default function CalendarPage() {
     try {
       await putCalendarDays([{ date, dayType, label: label ?? undefined }]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : `儲存 ${date} 失敗`);
+      setError(apiErrorMessage(err, `儲存 ${date} 失敗`));
       // 失敗回復原狀，避免畫面與後端不同步。
       setDayMap((prev) => {
         const next = new Map(prev);
@@ -217,7 +237,8 @@ export default function CalendarPage() {
   }
 
   function onCellClick(date: string) {
-    if (savingDates.has(date)) return;
+    // 還沒讀到這一年的設定就不能改，不然會用預設值蓋掉既有假日。
+    if (savingDates.has(date) || loadedYear.current === null) return;
     const current = effectiveDayType(dayMap, date, policy);
     const next = cycle(current);
     if (next === "fixed_holiday") {
@@ -232,6 +253,7 @@ export default function CalendarPage() {
   }
 
   function openLabelEditor(date: string) {
+    if (loadedYear.current === null) return;
     setLabelDraft(dayMap.get(date)?.label ?? "");
     setEditingDate(date);
   }
@@ -253,7 +275,7 @@ export default function CalendarPage() {
       setMessage(`已寫入例假／休息日 ${res.generated} 筆、國定假日 ${res.imported} 筆（HR 手動設定略過 ${res.skipped}）${weekendNote}`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "產生行事曆失敗");
+      setError(apiErrorMessage(err, "產生行事曆失敗"));
     } finally {
       setBusy(false);
     }
@@ -279,13 +301,13 @@ export default function CalendarPage() {
               <span className="h-2.5 w-2.5 rounded-full border border-gray-300 bg-white" /> 工作日
             </span>
             <span className="flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-amber-800">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-300" /> 例假 {stats.regularLeaves} 天
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-300" /> 例假 {loadFailed || loading ? "—" : stats.regularLeaves} 天
             </span>
             <span className="flex items-center gap-1 rounded-full bg-gray-100 px-2 py-1 text-gray-600">
-              <span className="h-2.5 w-2.5 rounded-full bg-gray-300" /> 休息日 {stats.restDays} 天
+              <span className="h-2.5 w-2.5 rounded-full bg-gray-300" /> 休息日 {loadFailed || loading ? "—" : stats.restDays} 天
             </span>
             <span className="flex items-center gap-1 rounded-full bg-red-50 px-2 py-1 text-red-700">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-300" /> 國定假日 {stats.holidays} 天
+              <span className="h-2.5 w-2.5 rounded-full bg-red-300" /> 國定假日 {loadFailed || loading ? "—" : stats.holidays} 天
             </span>
           </div>
         </div>
@@ -337,6 +359,9 @@ export default function CalendarPage() {
           }}
         />
 
+        {loadFailed ? (
+          <Empty>讀不到 {year} 年的行事曆，請重試<button type="button" onClick={() => void load()} className="ml-2 text-blue-700 underline">重試</button></Empty>
+        ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {MONTH_LABELS.map((label, index) => {
             const month = index + 1;
@@ -398,6 +423,7 @@ export default function CalendarPage() {
             );
           })}
         </div>
+        )}
       </Card>
 
       <Card>

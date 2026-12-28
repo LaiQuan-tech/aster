@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import { CollapsibleCard } from "@/components/CollapsibleCard";
@@ -70,7 +71,7 @@ export default function ShiftsPage() {
       setRows(res.shifts);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -104,7 +105,7 @@ export default function ShiftsPage() {
       setDraft(EMPTY);
       await load();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "新增失敗");
+      setFormError(apiErrorMessage(err, "新增失敗"));
     } finally {
       setSubmitting(false);
     }
@@ -131,7 +132,7 @@ export default function ShiftsPage() {
       setEditingId(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新失敗");
+      setError(apiErrorMessage(err, "更新失敗"));
     }
   }
 
@@ -141,7 +142,7 @@ export default function ShiftsPage() {
       await deleteShift(id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "刪除失敗");
+      setError(apiErrorMessage(err, "刪除失敗"));
     }
   }
 
@@ -224,7 +225,7 @@ export default function ShiftsPage() {
         {loading ? (
           <Empty>載入中…</Empty>
         ) : rows.length === 0 ? (
-          <Empty>尚無班別</Empty>
+          <Empty>{error ? "讀不到資料，請重試" : "尚無班別"}</Empty>
         ) : (
           <ul className="divide-y divide-gray-100">
             {rows.map((s) => (

@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
-vi.mock("../api-client", () => ({ apiFetch: h.apiFetch }));
+vi.mock("../api-client", async (orig) => ({ ...(await orig<object>()), apiFetch: h.apiFetch }));
 // describeError 在 form-shared.tsx，那支用 `@/` 別名 import（vitest 沒設別名）：別名接回真的模組；畫面元件（ess-ui）換成空殼——翻譯用不到它們。
 vi.mock("@/components/ess-ui", () => ({ Button: null, Field: null, Icon: null, InlineError: null, Textarea: null }));
 vi.mock("@/lib/attendance-sheets-api", () => import("../attendance-sheets-api"));

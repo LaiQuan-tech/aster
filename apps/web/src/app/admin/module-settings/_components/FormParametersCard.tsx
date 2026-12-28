@@ -1,6 +1,7 @@
 "use client";
 
 /** 表單參數（員工改個人資料要不要送審、附件大小）：與規則版本無關，存檔立即生效。 */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { getBranding, saveTenantSettings } from "@/lib/admin-api";
@@ -30,7 +31,7 @@ export function FormParametersCard() {
   useEffect(() => {
     getBranding()
       .then((res) => setStoredFormParams(formParametersOf(res.features)))
-      .catch((err) => setFormParamsError(err instanceof Error ? err.message : "載入表單參數失敗"));
+      .catch((err) => setFormParamsError(apiErrorMessage(err, "載入表單參數失敗")));
   }, []);
 
   function toggleEditableField(field: string) {
@@ -50,7 +51,7 @@ export function FormParametersCard() {
       setFormEdits({});
       setMessage("表單參數已儲存，立即生效");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存表單參數失敗");
+      setError(apiErrorMessage(err, "儲存表單參數失敗"));
     }
   }
 

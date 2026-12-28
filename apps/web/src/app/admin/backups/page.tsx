@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { Button, Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
@@ -73,7 +74,7 @@ export default function BackupsPage() {
       setRetentionMonths(res.retentionMonths);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -102,7 +103,7 @@ export default function BackupsPage() {
       setExpandedRun(`${period}#${final.run}`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "產生失敗");
+      setError(apiErrorMessage(err, "產生失敗"));
     } finally {
       setRunning(false);
     }
@@ -115,7 +116,7 @@ export default function BackupsPage() {
     try {
       await openBackupFile(p, name, run);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "下載失敗");
+      setError(apiErrorMessage(err, "下載失敗"));
     } finally {
       setDownloading(null);
     }
@@ -503,7 +504,7 @@ function RowsViewer({ target, onClose }: { target: ViewerTarget; onClose: () => 
       .catch((err) => {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : "載入失敗";
-        setError(msg.includes("too_large") ? "這張表的分頁檔超過 20 MB，無法線上瀏覽；請改用下載連結解壓查看。" : msg);
+        setError(msg.includes("too_large") ? "這張表的分頁檔超過 20 MB，無法線上瀏覽；請改用下載連結解壓查看。" : apiErrorMessage(err, "載入失敗"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

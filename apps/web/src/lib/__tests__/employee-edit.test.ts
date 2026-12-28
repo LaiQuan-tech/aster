@@ -211,8 +211,8 @@ describe("describeEmployeeError", () => {
     expect(describeEmployeeError(new Error("[403] group_financials_grant_forbidden"), "x")).toContain("可看集團財務");
     expect(describeEmployeeError(new Error("[403] not_boss"), "x")).toContain("只有平台管理員（老闆）");
   });
-  it("查不到 → 原字串；空 → fallback", () => {
-    expect(describeEmployeeError(new Error("[500] boom happened"), "更新失敗")).toBe("[500] boom happened");
+  it("查不到 → 依狀態碼的白話中文；空 → fallback", () => {
+    expect(describeEmployeeError(new Error("[500] boom happened"), "更新失敗")).toBe("系統暫時有問題，請稍後再試");
     expect(describeEmployeeError(null, "更新失敗")).toBe("更新失敗");
   });
 });

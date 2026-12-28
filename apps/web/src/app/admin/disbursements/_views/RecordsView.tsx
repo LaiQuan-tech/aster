@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { projectOptionsOf, vendorOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { PayeeAccountInfo } from "@/components/PayeeAccountInfo";
@@ -13,6 +14,7 @@ import type { ProjectOption } from "@/components/DisbursementForm";
 import {
   exportDisbursementsXlsx,
   humanizeDisbursementError,
+  DISBURSEMENT_LIST_LIMIT,
   listDisbursements,
   listManualPaidPayments,
   submitDisbursement,
@@ -115,7 +117,7 @@ export default function RecordsView({
         }
       }
     } catch (err) {
-      if (seq === reqSeq.current) setError(err instanceof Error ? err.message : "載入失敗");
+      if (seq === reqSeq.current) setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
@@ -172,7 +174,7 @@ export default function RecordsView({
         q: fQ || undefined,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "匯出失敗");
+      setError(apiErrorMessage(err, "匯出失敗"));
     }
   }
 
@@ -264,6 +266,9 @@ export default function RecordsView({
             total={showManualPaid ? manualPaid.length : (recordsTotal ?? records.length)}
             shown={showManualPaid ? manualPaid.length : records.length}
           />
+        )}
+        {!loading && !showManualPaid && records.length >= DISBURSEMENT_LIST_LIMIT && (
+          <p role="note" className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">僅列最近 1000 筆，請用日期篩選</p>
         )}
         {loading ? (
           <Empty>載入中…</Empty>

@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { anomalyForExport, hasRealAnomaly } from "@/lib/attendance-anomaly";
 import { Card, PrimaryButton, ErrorText, Empty, inputCls, labelCls } from "@/components/admin-ui";
 import {
@@ -17,11 +19,11 @@ import { ListCount, ListCountFooter } from "@/components/ListCount";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
 import { employedInPeriod, employeeStatusNote } from "@/lib/employee-status";
 import { currentMonthTaipei } from "@/lib/current-month";
+import { SETTLEMENT_STATUS_LABEL, filterBySettlement, settlementStatusOf, type SettlementStatus } from "@/lib/attendance-settlement";
 import { DAY_TYPE_LABEL, dayTypeLabel } from "@/lib/overtime-approval";
 const monthNow = currentMonthTaipei();
 
 type DataType = "all" | "worked" | "late" | "overtime" | "night" | "anomaly";
-type SettlementStatus = "unsettled" | "settled" | "transferred";
 type SettlementStatusFilter = "all" | SettlementStatus;
 
 const dataTypeLabels: Record<DataType, string> = {
@@ -31,12 +33,6 @@ const dataTypeLabels: Record<DataType, string> = {
   overtime: "加班",
   night: "夜間",
   anomaly: "待確認",
-};
-
-const settlementStatusLabels: Record<SettlementStatus, string> = {
-  unsettled: "未結算",
-  settled: "已結算",
-  transferred: "已拋轉",
 };
 
 function minutes(value: number) {
@@ -60,7 +56,6 @@ function downloadCsv(
   options: {
     payrollMonth: string;
     dataType: DataType;
-    settlementStatus: SettlementStatus;
     cutoffDate: string;
     filenameSuffix: string;
   },
@@ -82,7 +77,7 @@ function downloadCsv(
   const csvRows = rows.map((row) => [
     options.payrollMonth,
     dataTypeLabels[options.dataType],
-    settlementStatusLabels[options.settlementStatus],
+    SETTLEMENT_STATUS_LABEL[settlementStatusOf(row)],
     options.cutoffDate,
     employeeName.get(row.employee_id) ?? row.employee_id,
     row.work_date,
@@ -100,7 +95,7 @@ function downloadCsv(
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `attendance-payroll-transfer-${options.filenameSuffix}.csv`;
+  anchor.download = `attendance-settlement-${options.filenameSuffix}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -113,13 +108,14 @@ export default function AttendanceSettlementPage() {
   const [from, setFrom] = useState(defaultRange.start);
   const [to, setTo] = useState(defaultRange.end);
   const [dataType, setDataType] = useState<DataType>("all");
-  const [settlementStatus, setSettlementStatus] = useState<SettlementStatus>("unsettled");
   const [settlementStatusFilter, setSettlementStatusFilter] = useState<SettlementStatusFilter>("all");
-  const [transferredAt, setTransferredAt] = useState<string | null>(null);
   const [dayType, setDayType] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const settlingRef = useRef(false);
 
   const employeeName = useMemo(() => {
     const map = new Map<string, string>();
@@ -130,8 +126,7 @@ export default function AttendanceSettlementPage() {
   }, [employees]);
 
   const filteredRows = useMemo(() => {
-    if (settlementStatusFilter !== "all" && settlementStatusFilter !== settlementStatus) return [];
-    return rows.filter((row) => {
+    return filterBySettlement(rows, settlementStatusFilter).filter((row) => {
       if (dayType && row.day_type !== dayType) return false;
       if (dataType === "worked") return row.worked_minutes > 0;
       if (dataType === "late") return row.late_minutes > 0;
@@ -140,56 +135,68 @@ export default function AttendanceSettlementPage() {
       if (dataType === "anomaly") return hasRealAnomaly(row.anomaly);
       return true;
     });
-  }, [dataType, dayType, rows, settlementStatus, settlementStatusFilter]);
+  }, [dataType, dayType, rows, settlementStatusFilter]);
 
   // 「只看異常 N 筆」＝點下去會看到的筆數：不套目前的資料類型（點了就會換成「異常」），其餘篩選照套。
   const anomalyCount = useMemo(() => {
-    if (settlementStatusFilter !== "all" && settlementStatusFilter !== settlementStatus) return 0;
-    return rows.filter((row) => (!dayType || row.day_type === dayType) && hasRealAnomaly(row.anomaly)).length;
-  }, [dayType, rows, settlementStatus, settlementStatusFilter]);
+    return filterBySettlement(rows, settlementStatusFilter).filter((row) => (!dayType || row.day_type === dayType) && hasRealAnomaly(row.anomaly)).length;
+  }, [dayType, rows, settlementStatusFilter]);
 
+  const beginLoad = useLoadSeq(employeeId, from, to);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
+    setRows([]);
     try {
       const res = await getAttendanceDays({
         employeeId: employeeId || undefined,
         from,
         to,
       });
+      if (!isLatest()) return;
       setRows(res.attendanceDays);
+      setLoadFailed(false);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入結算資料失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setError(apiErrorMessage(err, "載入結算資料失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [employeeId, from, to]);
+  }, [employeeId, from, to, beginLoad]);
 
   useEffect(() => {
     getEmployees().then((response) => setEmployees(response.employees)).catch(() => null);
+  }, []);
+  useEffect(() => {
     void load();
   }, [load]);
 
-  /** 選月份就帶出整月起迄（仍可再改）；換了範圍，畫面上的結算狀態要重來。 */
+  /** 選月份就帶出整月起迄（仍可再改）。 */
   function onMonthChange(month: string) {
     if (!month) return;
     const range = monthRange(month);
     setPayrollMonth(month);
     setFrom(range.start);
     setTo(range.end);
-    setSettlementStatus("unsettled");
-    setTransferredAt(null);
     setMessage(null);
   }
 
   async function onSettle(event: FormEvent) {
     event.preventDefault();
+    if (settlingRef.current) return;
+    if (from.slice(0, 7) !== to.slice(0, 7)) {
+      setError("一次只能結算同一個月，請調整起迄日期");
+      return;
+    }
+    settlingRef.current = true;
+    setSettling(true);
     setMessage(null);
     setError(null);
     try {
       const res = await settleAttendance({ employeeId: employeeId || undefined, from, to });
-      setSettlementStatus("settled");
-      setTransferredAt(null);
       // 特休出勤日補休帳對帳提醒（凍結沒動帳／補休餘額為負）：接在成功訊息後面，HR 也會收到站內通知。
       const warnings = res.warnings ?? [];
       setMessage(warnings.length > 0 ? `已結算 ${res.settled} 筆出勤日。⚠ ${warnings.join("；")}` : `已結算 ${res.settled} 筆出勤日`);
@@ -197,6 +204,9 @@ export default function AttendanceSettlementPage() {
     } catch (err) {
       // 結算區間碰到已發薪鎖定的月份 → 409 period_closed →「YYYY-MM 已結算，請洽管理者」。
       setError(errorMessageOf(err, "結算失敗"));
+    } finally {
+      settlingRef.current = false;
+      setSettling(false);
     }
   }
 
@@ -204,30 +214,18 @@ export default function AttendanceSettlementPage() {
     downloadCsv(filteredRows, employeeName, {
       payrollMonth,
       dataType,
-      settlementStatus,
       cutoffDate: to,
       filenameSuffix: `${payrollMonth}-${dataType}`,
     });
   }
 
-  function transferAllRows() {
-    if (rows.length === 0) {
-      setError("沒有可拋轉資料，請先搜尋或執行結算");
-      return;
-    }
-    setError(null);
-    const nextTransferredAt = new Date().toLocaleString("zh-TW", { hour12: false });
-    setSettlementStatus("transferred");
-    setSettlementStatusFilter("all");
-    setTransferredAt(nextTransferredAt);
+  function downloadAllRows() {
     downloadCsv(rows, employeeName, {
       payrollMonth,
       dataType: "all",
-      settlementStatus: "transferred",
       cutoffDate: to,
-      filenameSuffix: `${payrollMonth}-all-transfer`,
+      filenameSuffix: `${payrollMonth}-all`,
     });
-    setMessage(`已全數拋轉 ${rows.length} 筆出勤日（${nextTransferredAt}）`);
   }
 
   return (
@@ -281,7 +279,6 @@ export default function AttendanceSettlementPage() {
                 <option value="all">全部</option>
                 <option value="unsettled">未結算</option>
                 <option value="settled">已結算</option>
-                <option value="transferred">已拋轉</option>
               </select>
             </div>
             <div>
@@ -295,23 +292,25 @@ export default function AttendanceSettlementPage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <PrimaryButton type="submit">執行結算</PrimaryButton>
+            <PrimaryButton type="submit" disabled={settling}>{settling ? "結算中…" : "執行結算"}</PrimaryButton>
             <button type="button" onClick={() => void load()} className="rounded-md border px-4 py-2 text-sm">
               搜尋
             </button>
             <button
               type="button"
-              onClick={transferAllRows}
-              className="rounded-md border border-blue-300 px-4 py-2 text-sm font-medium text-blue-700"
+              onClick={downloadAllRows}
+              disabled={loading || rows.length === 0}
+              className="rounded-md border border-blue-300 px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-50"
             >
-              全數拋轉
+              下載全部結算 CSV
             </button>
             <button
               type="button"
               onClick={downloadFilteredRows}
-              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700"
+              disabled={loading || filteredRows.length === 0}
+              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
             >
-              下載
+              下載目前篩選
             </button>
           </div>
           {message && <p className="text-sm text-green-600">{message}</p>}
@@ -322,25 +321,21 @@ export default function AttendanceSettlementPage() {
       <Card>
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="text-sm font-medium text-gray-500">結算結果</h2>
-          {settlementStatus !== "unsettled" && (
-            <span className="text-sm text-emerald-700">
-              {settlementStatusLabels[settlementStatus]}
-              {transferredAt ? ` ${transferredAt}` : ""}
-            </span>
-          )}
           {!loading && anomalyCount > 0 && dataType !== "anomaly" && (
             <button type="button" onClick={() => setDataType("anomaly")} className="text-sm font-medium text-orange-700 underline">
               只看待確認 {anomalyCount} 筆
             </button>
           )}
         </div>
-        {!loading && (
+        {!loading && !loadFailed && (
           <ListCount total={filteredRows.length} extra={[{ label: "待確認", value: anomalyCount, alert: true }]} />
         )}
         {loading ? (
           <Empty>載入中…</Empty>
+        ) : loadFailed ? (
+          <Empty>讀不到結算資料，請按「搜尋」重試</Empty>
         ) : filteredRows.length === 0 ? (
-          <Empty>查無結算資料</Empty>
+          <Empty>{settlementStatusFilter === "unsettled" ? "清單裡沒有未結算的資料；還沒結算過的日子要按「執行結算」才會列出來" : "查無結算資料"}</Empty>
         ) : (
           <StickyTableScroll label="結算結果">
             <table className="w-full text-left text-sm">
@@ -353,7 +348,8 @@ export default function AttendanceSettlementPage() {
                   <th className="py-2 pr-4">加班</th>
                   <th className="py-2 pr-4">夜間</th>
                   <th className="py-2 pr-4">日別</th>
-                  <th className="py-2">待確認</th>
+                  <th className="py-2 pr-4">待確認</th>
+                  <th className="py-2">結算狀態</th>
                 </tr>
               </thead>
               <tbody>
@@ -368,14 +364,15 @@ export default function AttendanceSettlementPage() {
                     <td className="py-2 pr-4">{minutes(row.overtime_minutes)}</td>
                     <td className="py-2 pr-4">{minutes(row.night_minutes)}</td>
                     <td className="py-2 pr-4">{dayTypeLabel(row.day_type)}</td>
-                    <td className="py-2">{hasRealAnomaly(row.anomaly) ? "有" : "—"}</td>
+                    <td className="py-2 pr-4">{hasRealAnomaly(row.anomaly) ? "有" : "—"}</td>
+                    <td className="py-2">{SETTLEMENT_STATUS_LABEL[settlementStatusOf(row)]}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </StickyTableScroll>
         )}
-        {!loading && <ListCountFooter total={filteredRows.length} />}
+        {!loading && !loadFailed && <ListCountFooter total={filteredRows.length} />}
       </Card>
     </>
   );

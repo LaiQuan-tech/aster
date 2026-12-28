@@ -6,6 +6,7 @@
  * 上班提醒＝第一次時間＋間隔＋次數；LINE 狀態（官方帳號、已綁定人數、額度）來自 GET /punch-reminders/line-status（2026-12-27）。
  * 宣導文字留空＝用系統預設文字；改了文字就是新的一版，按過「不再提示」的人會再看到一次。
  */
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { getBranding, getEmployees, getLineReminderStatus, saveTenantSettings, type Employee, type LineReminderStatus } from "@/lib/admin-api";
@@ -84,7 +85,7 @@ export function PunchReminderSettings() {
     let active = true;
     getBranding()
       .then((res) => active && setForm(punchSettingsFrom(res.features)))
-      .catch((err) => active && setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => active && setError(apiErrorMessage(err, "載入失敗")));
     getEmployees()
       .then((res) => active && setEmployees((res.employees ?? []).filter((e) => e.status === "active")))
       .catch(() => undefined);
@@ -128,7 +129,7 @@ export function PunchReminderSettings() {
         .then(setLine)
         .catch(() => undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
     } finally {
       setSaving(false);
     }

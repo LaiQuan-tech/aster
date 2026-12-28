@@ -61,7 +61,7 @@ import { errorMessageOf } from "@/lib/period-closed";
 import { EmployeeMonthPanel } from "./_components/EmployeeMonthPanel";
 import { LivePayCellView, LivePayDetail, useLivePay } from "./_components/LivePay";
 import { PayrollAttentionCard } from "./_components/PayrollAttentionCard";
-import { attentionGroups, defaultPayrollPeriod, finalizeAllPlan, runNotes, runSummaryText, type RunResult } from "@/lib/payroll-attention";
+import { PERIOD_MISMATCH_TEXT, attentionGroups, canRunGroupActions, defaultPayrollPeriod, finalizeAllPlan, payslipsMatchPeriod, runNotes, runSummaryText, type RunResult } from "@/lib/payroll-attention";
 import { previousPeriod } from "@/lib/payroll-adjustments-api";
 import { PayrollAdjustmentsCard } from "./_components/PayrollAdjustmentsCard";
 import { PeriodLockCard } from "./_components/PeriodLockCard";
@@ -155,8 +155,16 @@ export default function PayrollMonthPage({
   const [urlReady, setUrlReady] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [meId, setMeId] = useState<string | null>(null);
-  const [data, setData] = useState<PeriodEmployeesResponse | null>(null);
-  const [payslips, setPayslips] = useState<PayslipRow[]>([]);
+  const [loaded, setLoaded] = useState<{ list: PeriodEmployeesResponse; payslips: PayslipRow[] } | null>(null);
+  /** 最近一次讀取失敗的月份；讀不到時全體動作一律停用。 */
+  const [failedPeriod, setFailedPeriod] = useState<string | null>(null);
+  // 換月份當下就不再顯示舊月份的資料（不等新資料回來），全體動作才不會送到舊月份。
+  const data = loaded?.list.period === period ? loaded.list : null;
+  const payslips = useMemo(() => (loaded?.list.period === period ? loaded.payslips : []), [loaded, period]);
+  const loadFailed = failedPeriod === period;
+  const canAct = canRunGroupActions({ period, dataPeriod: data?.period ?? null, loadFailed, payslips });
+  const periodRef = useRef(period);
+  periodRef.current = period;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -219,25 +227,28 @@ export default function PayrollMonthPage({
   useEffect(() => {
     getEmployees()
       .then((r) => setEmployees(r.employees))
-      .catch((err) => setError(err instanceof Error ? err.message : "載入員工失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入員工失敗")));
     getMeCached()
       .then((me) => setMeId(me.id))
       .catch(() => setMeId(null));
   }, []);
 
   const load = useCallback(async () => {
-    if (!urlReady) return;
+    // 動作做到一半換了月份：舊月份的收尾重讀不能蓋掉新月份的讀取。
+    if (!urlReady || periodRef.current !== period) return;
     // 換月份時，還在途的舊回應直接丟掉。
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const [list, slips] = await Promise.all([getPeriodEmployees(period), getPayslips(period)]);
       if (seq !== loadSeq.current) return;
-      setData(list);
-      setPayslips(slips.payslips as PayslipRow[]);
+      setLoaded({ list, payslips: slips.payslips as PayslipRow[] });
+      setFailedPeriod(null);
       setError(null);
     } catch (err) {
-      if (seq === loadSeq.current) setError(payrollPeriodErrorMessage(err, "載入月結資料失敗"));
+      if (seq !== loadSeq.current) return;
+      setFailedPeriod(period);
+      setError(payrollPeriodErrorMessage(err, "載入月結資料失敗"));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -246,6 +257,12 @@ export default function PayrollMonthPage({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 換月份：上個月動作的結果訊息不留著。
+  useEffect(() => {
+    setRunMsg(null);
+    setSendMsg(null);
+  }, [period]);
 
   // 「需要處理」的額外資料另外讀，不擋主畫面；失敗時明講，不能當成沒事。
   useEffect(() => {
@@ -347,7 +364,7 @@ export default function PayrollMonthPage({
   /* -------------------------------------------------------- 全體動作 --- */
 
   async function runAll() {
-    if (busy) return;
+    if (busy || !canAct) return;
     setRunMsg(null);
     setRunResult(null);
     setBusy(true);
@@ -365,7 +382,7 @@ export default function PayrollMonthPage({
   }
 
   async function finalizeAll() {
-    if (busy || !payslips.some((p) => p.status !== "finalized")) return;
+    if (busy || !canAct || !payslips.some((p) => p.status !== "finalized")) return;
     setRunMsg(null);
     setBusy(true);
     try {
@@ -376,6 +393,10 @@ export default function PayrollMonthPage({
         return;
       }
       if (!confirm(companyId ? `這會處理全集團，不只目前選的公司。\n\n${plan.text}` : plan.text)) return;
+      if (periodRef.current !== period || !payslipsMatchPeriod(period, payslips)) {
+        setRunMsg({ ok: false, text: PERIOD_MISMATCH_TEXT });
+        return;
+      }
       // 並行上限 3（lib/payroll-finalize-batch.ts：每張獨立、已定案再送視為成功；結果同序列逐張）。
       const { succeeded, failed } = await finalizeBatchWithConfirm(
         plan.ids,
@@ -412,8 +433,12 @@ export default function PayrollMonthPage({
   /** 批次寄送：只寄已定案的，未寄成功的逐筆列出原因。 */
   async function sendBatch() {
     const finalized = payslips.filter((p) => p.status === "finalized");
-    if (finalized.length === 0) return;
+    if (busy || !canAct || finalized.length === 0) return;
     if (!confirm(`確定把 ${period} ${companyId ? "全集團" : ""}的 ${finalized.length} 張已定案薪資單寄給本人？`)) return;
+    if (periodRef.current !== period || !payslipsMatchPeriod(period, payslips)) {
+      setSendMsg(PERIOD_MISMATCH_TEXT);
+      return;
+    }
     setBusy(true);
     setSendMsg(null);
     try {
@@ -471,14 +496,18 @@ export default function PayrollMonthPage({
   }
 
   /** 下一步：依目前狀態只給一個主要動作，管理員不用自己判斷先做哪件。 */
-  const nextStep: { label: string; hint: string; run: () => void; disabled?: boolean } = locked
+  const nextStep: { label: string; hint: string; run: () => void; disabled?: boolean } = loadFailed
+    ? { label: "重新讀取", hint: "這個月的資料讀不到", run: () => void load(), disabled: loading }
+    : !data
+    ? { label: "讀取中…", hint: "正在讀取這個月的資料", run: () => {}, disabled: true }
+    : locked
     ? { label: "已鎖定", hint: `${period} 已完成發薪`, run: () => scrollToId("payroll-lock-card") }
     : hardTotal > 0
       ? { label: `先確認 ${hardTotal} 項待確認`, hint: hardGroups.map((g) => `${g.title} ${g.items.length}`).join("、"), run: goToAnomalies }
       : payslips.length === 0
-        ? { label: "執行薪資", hint: "還沒有薪資單", run: () => void runAll(), disabled: busy || !urlReady }
+        ? { label: "執行薪資", hint: "還沒有薪資單", run: () => void runAll(), disabled: busy || !canAct }
         : groupTotals.draft > 0
-          ? { label: `核對後全部定案（${groupTotals.draft}）`, hint: "草稿定案後才能寄送與鎖定", run: () => void finalizeAll(), disabled: busy }
+          ? { label: `核對後全部定案（${groupTotals.draft}）`, hint: "草稿定案後才能寄送與鎖定", run: () => void finalizeAll(), disabled: busy || !canAct }
           : groupCounts.blocked > 0
             ? { label: `處理 ${groupCounts.blocked} 位待處理員工`, hint: "全部完成才能鎖定", run: showBlockedInGroup }
             : unsentCount > 0
@@ -588,7 +617,7 @@ export default function PayrollMonthPage({
                 title={t.title}
                 className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${t.alert ? "bg-red-50 font-semibold text-red-700 hover:bg-red-100" : "bg-gray-50 text-gray-500 hover:bg-gray-100"}`}
               >
-                {t.label} {loading && !data ? "…" : t.value}
+                {t.label} {data ? t.value : loading ? "…" : "—"}
               </button>
             ))}
           </div>
@@ -610,23 +639,23 @@ export default function PayrollMonthPage({
         {showMore && (
           <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => void runAll()} disabled={busy || locked || !urlReady} data-testid="payroll-run-all">
+              <Button variant="secondary" onClick={() => void runAll()} disabled={busy || locked || !canAct} data-testid="payroll-run-all">
                 執行薪資（全部）
               </Button>
-              <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || groupTotals.draft === 0}>
+              <Button variant="secondary" onClick={() => void finalizeAll()} disabled={busy || !canAct || groupTotals.draft === 0}>
                 全部定案（{groupTotals.draft}）
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void sendBatch()}
-                disabled={busy || groupTotals.finalized === 0}
+                disabled={busy || !canAct || groupTotals.finalized === 0}
                 title="把本期已定案的薪資單寄到每位同仁的公司信箱（無則個人信箱／登入信箱）"
               >
                 批次寄送 Email（{groupTotals.finalized}）
               </Button>
               <Button
                 variant="secondary"
-                onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(e.message))}
+                onClick={() => apiDownload(`/reports/payroll?period=${period}&format=csv${companyId ? `&companyId=${companyId}` : ""}`, `工資清冊_${period}${companyName ? `_${companyName}` : ""}.csv`).catch((e) => setError(apiErrorMessage(e, "下載失敗")))}
               >
                 匯出 CSV
               </Button>
@@ -643,7 +672,7 @@ export default function PayrollMonthPage({
                   key={s.key}
                   className={`rounded-full px-2.5 py-1 text-xs tabular-nums ${s.done ? "bg-green-50 font-medium text-green-700" : "bg-gray-50 text-gray-500"}`}
                 >
-                  {"①②③④⑤"[s.no - 1]} {s.label} {loading && !data ? "…" : s.progress}
+                  {"①②③④⑤"[s.no - 1]} {s.label} {data ? s.progress : loading ? "…" : "—"}
                 </li>
               ))}
             </ol>
@@ -661,12 +690,12 @@ export default function PayrollMonthPage({
         <div className="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t border-gray-100 pt-3 text-sm" data-testid="payroll-totals">
           <span>
             <span className="text-xs text-gray-400">實發合計 </span>
-            <span className="text-lg font-bold tabular-nums text-emerald-700">{money(totals.net)}</span>
+            <span className="text-lg font-bold tabular-nums text-emerald-700">{data ? money(totals.net) : "—"}</span>
           </span>
-          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應發 </span>{money(totals.gross)}</span>
-          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應扣 </span>{money(totals.deductions)}</span>
-          <span className="tabular-nums text-gray-500" title="公司負擔，不從員工實發扣除"><span className="text-xs text-gray-400">雇主勞退 </span>{money(totals.employerPension)}</span>
-          <span className="tabular-nums text-gray-500" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）"><span className="text-xs text-gray-400">人事成本 </span>{money(Math.round(totals.laborCost * 100) / 100)}</span>
+          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應發 </span>{data ? money(totals.gross) : "—"}</span>
+          <span className="tabular-nums text-gray-500"><span className="text-xs text-gray-400">應扣 </span>{data ? money(totals.deductions) : "—"}</span>
+          <span className="tabular-nums text-gray-500" title="公司負擔，不從員工實發扣除"><span className="text-xs text-gray-400">雇主勞退 </span>{data ? money(totals.employerPension) : "—"}</span>
+          <span className="tabular-nums text-gray-500" title="應發合計 ＋ 固定津貼免稅部分 ＋ 雇主勞退提撥（雇主勞健保負擔未計）"><span className="text-xs text-gray-400">人事成本 </span>{data ? money(Math.round(totals.laborCost * 100) / 100) : "—"}</span>
         </div>
       </Card>
 
@@ -687,7 +716,7 @@ export default function PayrollMonthPage({
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-gray-900">員工</h2>
             <span className="text-xs tabular-nums text-gray-400">
-              共 {companyRows.length} 人{counts.blocked > 0 ? ` · 待處理 ${counts.blocked}` : " · 全部完成"}
+              共 {companyRows.length} 人{!data ? "" : counts.blocked > 0 ? ` · 待處理 ${counts.blocked}` : " · 全部完成"}
             </span>
             <span className="text-xs text-gray-300">待處理排前面，點人看明細</span>
           </div>
@@ -709,8 +738,8 @@ export default function PayrollMonthPage({
           </div>
 
           <CompanyHiddenNote className="mb-3">{!loading && employees.length === 0 ? "員工名冊讀不到，無法依公司篩選，請重新整理。" : unassigned > 0 && `另有 ${unassigned} 位未指派公司，不在這裡。`}</CompanyHiddenNote>
-          {loading && !data ? (
-            <p className="text-sm text-gray-400">載入中…</p>
+          {!data ? (
+            <p className="text-sm text-gray-400">{loadFailed ? "讀不到這個月的資料，請重試" : "載入中…"}</p>
           ) : visible.length === 0 ? (
             <p className="py-6 text-center text-sm text-gray-400">{companyRows.length === 0 ? (rows.length > 0 ? "這家公司沒有在職員工" : `${period} 沒有在職員工`) : "沒有符合條件的員工"}</p>
           ) : (
@@ -821,10 +850,12 @@ export default function PayrollMonthPage({
       <details className="rounded-xl border border-gray-200 bg-white p-4 md:p-5" data-testid="payroll-ledger">
         <summary className="cursor-pointer select-none text-sm font-medium text-gray-600">工資清冊明細（{companySlips.length} 張，逐列應發／應扣／實發）</summary>
         <div className="mt-3 min-w-0">
-          {companySlips.length === 0 ? (
+          {!data ? (
+            <p className="text-sm text-gray-400">{loadFailed ? "讀不到薪資單，請重試" : "載入中…"}</p>
+          ) : companySlips.length === 0 ? (
             <p className="text-sm text-gray-400">{period} 沒有薪資單</p>
           ) : (
-            <PayslipLedgerTable rows={ledgerRows} totals={totals} empName={empName} busy={busy} onFinalize={onLedgerFinalize} onSend={onLedgerSend} />
+            <PayslipLedgerTable rows={ledgerRows} empName={empName} busy={busy} onFinalize={onLedgerFinalize} onSend={onLedgerSend} />
           )}
         </div>
       </details>

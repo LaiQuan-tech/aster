@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { pensionDaysNote } from "@/lib/payroll-insurance";
 import { Fragment, useEffect, useState } from "react";
 import { formatMoney } from "@/lib/money";
@@ -24,8 +25,9 @@ interface MyBreakdown extends BreakdownAllowanceFields {
 /** M3：`sent_at`／`sent_to` 在 migration 0050 之後才有（lib/ess-api.ts 是 WP0 的檔，不改）。 */
 type MyPayslipRow = MyPayslip & PayslipSendFields & { breakdown?: MyBreakdown | null };
 
-function fmt(n: number): string {
-  return formatMoney(n, { maximumFractionDigits: 2 });
+/** 本頁唯一的金額格式：手機卡片、桌機表格、明細都用它，同一個數字才會一樣。 */
+function fmt(n: number | string): string {
+  return formatMoney(n, { maximumFractionDigits: 3 });
 }
 
 /**
@@ -138,10 +140,6 @@ function statusHint(status: string): string {
     : "草稿：公司還在確認，金額可能再調整";
 }
 
-function money(value: string): string {
-  return formatMoney(value, { maximumFractionDigits: 3, empty: value });
-}
-
 /** 「已寄至 xxx（09/23 10:05）」——收件地址讓同仁自己確認信箱對不對。 */
 function sentLabel(p: MyPayslipRow): string | null {
   if (!p.sent_at) return null;
@@ -162,7 +160,7 @@ export default function PayslipsPage() {
   useEffect(() => {
     getMyPayslips()
       .then((r) => setRows(r.payslips as MyPayslipRow[]))
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   // 員工只看得到已定案的（API 不回草稿）：一張都沒有時直接說明，不留空白表格。
@@ -200,21 +198,28 @@ export default function PayslipsPage() {
                   {p.status === "finalized" ? "已定案" : "草稿"}
                 </Pill>
               </div>
-              {/* 大字是應發合計（未扣勞健保等）；有明細的薪資單同時把實發攤開，不用點進明細才看得到。 */}
-              <p className="text-xs text-gray-400">應發合計</p>
-              <p className="text-2xl font-bold tabular-nums text-gray-900">{money(p.gross)} 元</p>
-              {typeof p.breakdown?.net === "number" && (
-                <p className="mt-1 text-sm text-gray-700">
-                  實發金額 <span className="font-semibold tabular-nums">{fmt(p.breakdown.net)}</span> 元
-                  {typeof p.breakdown.totalDeductions === "number" && (
-                    <span className="text-xs text-gray-400">（應扣 {fmt(p.breakdown.totalDeductions)}）</span>
-                  )}
-                </p>
+              {typeof p.breakdown?.net === "number" ? (
+                <>
+                  <p className="text-xs text-gray-400">實發</p>
+                  <p className="text-2xl font-bold tabular-nums text-gray-900">{fmt(p.breakdown.net)} 元</p>
+                  <p className="mt-1 text-sm text-gray-700">
+                    應發合計 <span className="tabular-nums">{fmt(p.gross)}</span> 元
+                    {typeof p.breakdown.totalDeductions === "number" && (
+                      <span className="text-xs text-gray-400">（應扣 {fmt(p.breakdown.totalDeductions)}）</span>
+                    )}
+                  </p>
+                </>
+              ) : (
+                <>
+                  {/* 舊薪資單沒有存實發，不能把應發標成實發。 */}
+                  <p className="text-xs text-gray-400">應發合計</p>
+                  <p className="text-2xl font-bold tabular-nums text-gray-900">{fmt(p.gross)} 元</p>
+                </>
               )}
               <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
-                <div><dt className="text-xs text-gray-400">本薪</dt><dd className="font-medium text-gray-800">{money(p.base)}</dd></div>
-                <div><dt className="text-xs text-gray-400">加班</dt><dd className="font-medium text-gray-800">{money(p.overtime_pay)}</dd></div>
-                <div><dt className="text-xs text-gray-400">全勤</dt><dd className="font-medium text-gray-800">{money(p.attendance_bonus)}</dd></div>
+                <div><dt className="text-xs text-gray-400">本薪</dt><dd className="font-medium text-gray-800">{fmt(p.base)}</dd></div>
+                <div><dt className="text-xs text-gray-400">加班</dt><dd className="font-medium text-gray-800">{fmt(p.overtime_pay)}</dd></div>
+                <div><dt className="text-xs text-gray-400">全勤</dt><dd className="font-medium text-gray-800">{fmt(p.attendance_bonus)}</dd></div>
               </dl>
               {sentLabel(p) && (
                 <p className="mt-3 text-xs text-emerald-700">✉ {sentLabel(p)}</p>
@@ -245,6 +250,7 @@ export default function PayslipsPage() {
               <th className="py-2 pr-4">加班費</th>
               <th className="py-2 pr-4">全勤獎金</th>
               <th className="py-2 pr-4">應發合計</th>
+              <th className="py-2 pr-4">實發</th>
               <th className="py-2 pr-4">狀態</th>
               <th className="py-2 pr-4">寄送</th>
               <th className="py-2">明細</th>
@@ -255,10 +261,11 @@ export default function PayslipsPage() {
               <Fragment key={p.id}>
               <tr className="border-b border-gray-50">
                 <td className="py-2 pr-4 font-medium text-gray-800">{p.period}</td>
-                <td className="py-2 pr-4">{formatMoney(p.base)}</td>
-                <td className="py-2 pr-4">{formatMoney(p.overtime_pay)}</td>
-                <td className="py-2 pr-4">{formatMoney(p.attendance_bonus)}</td>
-                <td className="py-2 pr-4 font-medium">{formatMoney(p.gross)}</td>
+                <td className="py-2 pr-4">{fmt(p.base)}</td>
+                <td className="py-2 pr-4">{fmt(p.overtime_pay)}</td>
+                <td className="py-2 pr-4">{fmt(p.attendance_bonus)}</td>
+                <td className="py-2 pr-4">{fmt(p.gross)}</td>
+                <td className="py-2 pr-4 font-medium">{typeof p.breakdown?.net === "number" ? fmt(p.breakdown.net) : "—"}</td>
                 <td className="py-2 pr-4">
                   <Pill tone={p.status === "finalized" ? "green" : "amber"} title={statusHint(p.status)}>
                     {p.status === "finalized" ? "已定案" : "草稿"}
@@ -281,7 +288,7 @@ export default function PayslipsPage() {
               </tr>
               {openId === p.id && (
                 <tr className="border-b border-gray-100 bg-gray-50/60">
-                  <td colSpan={8} className="px-3 py-3">
+                  <td colSpan={9} className="px-3 py-3">
                     <PayslipDetail p={p} />
                   </td>
                 </tr>
@@ -290,7 +297,7 @@ export default function PayslipsPage() {
             ))}
             {slips.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-3 text-gray-400">目前沒有可看的薪資單</td>
+                <td colSpan={9} className="py-3 text-gray-400">目前沒有可看的薪資單</td>
               </tr>
             )}
           </tbody>

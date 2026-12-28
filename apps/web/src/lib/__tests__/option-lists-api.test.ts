@@ -100,8 +100,8 @@ describe("humanizeOptionListError — API 錯誤碼 → 中文", () => {
     expect(humanizeOptionListError(new Error("[409] option_in_use"), "x")).toBe("這個選項已被資料使用，無法刪除；請關掉重開，再按一次「移除」。");
   });
 
-  it("不認得的錯誤原樣回；不是 Error 用 fallback", () => {
-    expect(humanizeOptionListError(new Error("[500] internal_server_error"), "x")).toBe("[500] internal_server_error");
+  it("不認得的錯誤給白話中文；不是 Error 用 fallback", () => {
+    expect(humanizeOptionListError(new Error("[500] internal_server_error"), "x")).toBe("系統暫時有問題，請稍後再試");
     expect(humanizeOptionListError("boom", "儲存失敗")).toBe("儲存失敗");
   });
 });

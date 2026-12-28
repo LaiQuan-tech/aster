@@ -1,4 +1,5 @@
 "use client";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { Card, ErrorText } from "@/components/admin-ui";
 import { decideVendorBankChange, listVendorBankChanges, type VendorBankChangeRequest, type VendorBankFields } from "@/lib/company-api";
@@ -28,7 +29,7 @@ const ERR: Record<string, string> = {
 function humanize(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback;
   for (const [code, text] of Object.entries(ERR)) if (msg.includes(code)) return text;
-  return msg || fallback;
+  return apiErrorMessage(err, fallback);
 }
 
 function BankBlock({ label, b, highlight }: { label: string; b: VendorBankFields; highlight?: boolean }) {

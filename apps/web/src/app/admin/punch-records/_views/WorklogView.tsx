@@ -1,5 +1,6 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
 import { departmentOptionsOf } from "@/lib/entity-options";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -125,20 +126,25 @@ function LogsPanel({ staff, employees, departments }: { staff: Staff; employees:
   const [error, setError] = useState<{ text: string; quiet: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
+  const beginLoad = useLoadSeq(from, to, deptId, empId);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     if (!from || !to || from > to) return;
     setLoading(true);
     try {
       const res = await getAdminWorklogs({ from, to, deptId: deptId || undefined, empId: empId || undefined });
+      if (!isLatest()) return;
       setRows(Array.isArray(res.rows) ? res.rows : []);
       setError(null);
     } catch (err) {
+      if (!isLatest()) return;
       setRows([]);
       setError(errText(err));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [from, to, deptId, empId]);
+  }, [from, to, deptId, empId, beginLoad]);
 
   useEffect(() => {
     void load();

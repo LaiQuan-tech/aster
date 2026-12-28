@@ -1,10 +1,10 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { Card, InlineError, Pill } from "@/components/ess-ui";
 import { KpiScoreForm } from "@/components/KpiScoreForm";
 import { useEssState } from "@/lib/ess-state";
-import { getEmployees, type Employee } from "@/lib/admin-api";
 import {
   listKpiTemplates,
   listKpiReviews,
@@ -23,9 +23,9 @@ export default function KpiPage() {
   const { me } = useEssState();
   const [templates, setTemplates] = useState<KpiTemplate[]>([]);
   const [reviews, setReviews] = useState<KpiReview[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ok" | "failed">("loading");
 
   const load = useCallback(async () => {
     try {
@@ -33,21 +33,23 @@ export default function KpiPage() {
       const [t, r] = await Promise.all([listKpiTemplates(), listKpiReviews({ scope: "mine" })]);
       setTemplates(t.templates);
       setReviews(r.reviews);
+      setLoadState("ok");
+      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setLoadState("failed");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, []);
 
   useEffect(() => {
-    // 員工清單只有 HR 拿得到；一般考核者拿不到就顯示編號前 8 碼，不擋功能
-    getEmployees().then((r) => setEmployees(r.employees)).catch(() => null);
     void load();
   }, [load]);
 
-  const name = (id: string) => employees.find((e) => e.id === id)?.name ?? id.slice(0, 8);
   const templateOf = (r: KpiReview) => templates.find((t) => t.id === r.template_id);
   const toReview = me ? reviews.filter((r) => r.reviewer_emp_id === me.id && r.status !== "finalized") : [];
   const mine = me ? reviews.filter((r) => r.employee_id === me.id && r.status === "finalized") : [];
+
+  const emptyText = (text: string) => (loadState === "ok" ? text : loadState === "failed" ? "讀不到資料，請重試" : "載入中…");
 
   return (
     <div className="space-y-4">
@@ -56,14 +58,14 @@ export default function KpiPage() {
       <Card title={`我要評的（${toReview.length} 筆）`}>
         <p className="mb-4 text-sm text-gray-500">每一項都填分數後送出；送出後由 HR 定案。定案前還可以修改分數。</p>
         {toReview.length === 0 ? (
-          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">目前沒有指派給你的考核</p>
+          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">{emptyText("目前沒有指派給你的考核")}</p>
         ) : (
           <ul className="space-y-2">
             {toReview.map((r) => (
               <li key={r.id} className="rounded-xl border border-gray-100 bg-gray-50 p-4">
                 <button type="button" onClick={() => setOpenId(openId === r.id ? null : r.id)} className="flex w-full items-center justify-between text-left">
                   <span>
-                    <span className="font-medium text-gray-900">{name(r.employee_id)}</span>
+                    <span className="font-medium text-gray-900">{r.employee_name || "（無法顯示姓名）"}</span>
                     <span className="ml-2 text-sm text-gray-500">{r.period}{templateOf(r)?.name ? `・${templateOf(r)?.name}` : ""}</span>
                   </span>
                   <Pill tone={r.status === "submitted" ? "blue" : "amber"}>{REVIEW_STATUS_LABEL[r.status]}</Pill>
@@ -85,7 +87,7 @@ export default function KpiPage() {
       <Card title={`我的考核結果（${mine.length} 筆）`}>
         <p className="mb-4 text-sm text-gray-500">只顯示 HR 已定案的考核。</p>
         {mine.length === 0 ? (
-          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">尚無定案的考核</p>
+          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-400">{emptyText("尚無定案的考核")}</p>
         ) : (
           <ul className="space-y-2">
             {mine.map((r) => (

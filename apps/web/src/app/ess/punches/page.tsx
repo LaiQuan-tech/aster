@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { getCalendar, getPunchRecords, getRequests, getShifts } from "@/lib/ess-api";
@@ -221,7 +222,7 @@ export default function PunchesPage() {
       setError(null);
     } catch (err) {
       if (seq !== seqRef.current) return;
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }

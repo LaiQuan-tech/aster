@@ -1,6 +1,7 @@
 "use client";
 
 /** 客戶唯讀進度頁（2026-12-27）：token 連結、只看客戶可見任務、確認里程碑。 */
+import { apiErrorMessage } from "@/lib/api-client";
 import { use, useCallback, useEffect, useState } from "react";
 
 interface Task {
@@ -22,7 +23,7 @@ export default function ProjectProgressPage({ params }: { params: Promise<{ toke
       const body = await r.json();
       if (!r.ok) throw new Error(body.message ?? "連結已失效");
       setData(body);
-    } catch (err) { setError(err instanceof Error ? err.message : "載入失敗"); }
+    } catch (err) { setError(apiErrorMessage(err, "載入失敗")); }
   }, [apiBase, token]);
   useEffect(() => { void load(); }, [load]);
 

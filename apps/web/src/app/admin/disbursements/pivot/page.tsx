@@ -1,5 +1,7 @@
 "use client";
 
+import { useLoadSeq } from "@/lib/use-load-seq";
+import { apiErrorMessage } from "@/lib/api-client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, Empty, ErrorText, PrimaryButton, inputCls, labelCls } from "@/components/admin-ui";
 import { FitToWidth } from "@/components/FitToWidth";
@@ -52,18 +54,27 @@ export default function DisbursementPivotPage() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const beginLoad = useLoadSeq(year, groupBy);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
+    if (!isLatest()) return;
     setLoading(true);
     setError(null);
     try {
       const r = await getDisbursementPivot({ year, groupBy });
+      if (!isLatest()) return;
+      setLoadFailed(false);
       setPivot(r);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "載入失敗");
+      if (!isLatest()) return;
+      setLoadFailed(true);
+      setPivot(null);
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  }, [year, groupBy]);
+  }, [year, groupBy, beginLoad]);
 
   useEffect(() => {
     void load();
@@ -75,7 +86,7 @@ export default function DisbursementPivotPage() {
     try {
       await exportDisbursementPivotXlsx({ year, groupBy }, `放款年度樞紐-${year}-${groupBy}.xlsx`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "匯出失敗");
+      setError(apiErrorMessage(err, "匯出失敗"));
     } finally {
       setExporting(false);
     }
@@ -124,7 +135,7 @@ export default function DisbursementPivotPage() {
         {loading ? (
           <Empty>載入中…</Empty>
         ) : !pivot || pivot.rows.length === 0 ? (
-          <Empty>這個年度沒有資料</Empty>
+          <Empty>{loadFailed ? "讀不到資料，請重試" : "這個年度沒有資料"}</Empty>
         ) : (
           <>
           <p role="status" className="mb-3 text-sm text-gray-600">

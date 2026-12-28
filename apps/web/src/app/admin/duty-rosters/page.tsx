@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { DutySwapRecords } from "./_swap-records";
 import { employeeOptionsOf } from "@/lib/employee-combobox";
 import { EmployeeCombobox } from "@/components/EmployeeCombobox";
@@ -98,7 +99,7 @@ export default function DutyRostersPage() {
       setRosters(res.rosters);
     } catch (err) {
       setRosters((prev) => prev ?? []);
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     }
   }, [from, to]);
 
@@ -176,7 +177,7 @@ export default function DutyRostersPage() {
       setCell(null);
       await load();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : "儲存失敗", "error");
+      toast.show(apiErrorMessage(err, "儲存失敗"), "error");
     } finally {
       setBusy(false);
     }
@@ -190,7 +191,7 @@ export default function DutyRostersPage() {
       setCell(null);
       await load();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : "刪除失敗", "error");
+      toast.show(apiErrorMessage(err, "刪除失敗"), "error");
     } finally {
       setBusy(false);
     }
@@ -225,7 +226,7 @@ export default function DutyRostersPage() {
       setGenOpen(false);
       await load();
     } catch (err) {
-      toast.show(err instanceof Error ? err.message : "產生失敗", "error");
+      toast.show(apiErrorMessage(err, "產生失敗"), "error");
     } finally {
       setBusy(false);
     }

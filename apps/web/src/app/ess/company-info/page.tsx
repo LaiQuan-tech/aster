@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { Card, InlineError } from "@/components/ess-ui";
 import { SimpleMarkdown } from "@/components/SimpleMarkdown";
@@ -13,7 +14,7 @@ export default function CompanyInfoPage() {
   useEffect(() => {
     getCompanyPages()
       .then((r) => { setPages(r.pages); setSlug(r.pages[0]?.slug ?? null); })
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   const current = pages.find((p) => p.slug === slug);
