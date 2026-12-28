@@ -403,6 +403,11 @@ attendanceSheetsRouter.patch(
         res.status(403).json({ error: "forbidden" })
         return
       }
+      // 加班分鐘覆寫＝人資確認（會直接計薪）；本人要報加班走加班單。
+      if (!caller.isHr && parsed.data.overtimeMinutesOverride !== undefined) {
+        res.status(403).json({ error: "overtime_override_hr_only", message: "加班時數只有人資可以調整，請改送加班申請單。" })
+        return
+      }
       // 發薪鎖定：已結算月的月表通常都是 locked，下面的 sheet_not_editable 會先答，所以這裡先擋、回
       // period_closed（patchSheetDay 在服務層也擋，其他呼叫端一樣）。
       await assertPeriodOpen(tenantId, sheet.period)

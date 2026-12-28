@@ -10,6 +10,7 @@ vi.mock("../lib/supabase.js", async () =>
 )
 
 import { announcementsRouter } from "../routes/announcements.js"
+import { attendanceSheetsRouter } from "../routes/attendance-sheets.js"
 import { internalCronRouter } from "../routes/internal-cron.js"
 import { lineBindingRouter, lineNotifyWebhookRouter } from "../routes/line-binding.js"
 import { payrollRouter } from "../routes/payroll.js"
@@ -36,7 +37,7 @@ import { fake, TENANT_ID, type Row } from "./helpers/fake-supabase.js"
 const app = express()
 app.use(lineNotifyWebhookRouter)
 app.use(express.json())
-app.use(announcementsRouter, internalCronRouter, lineBindingRouter, payrollRouter, punchRouter, punchNoticeRouter, requestsRouter)
+app.use(announcementsRouter, attendanceSheetsRouter, internalCronRouter, lineBindingRouter, payrollRouter, punchRouter, punchNoticeRouter, requestsRouter)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
 })
@@ -696,5 +697,23 @@ describe("11／12. 月表端到端", () => {
     expect(await compare()).toBe(0)
     rows("attendance_sheet_days").find((d) => d.work_date === "2026-10-12")!.overtime_minutes_override = 60
     expect(await compare()).toBeGreaterThan(200)
+  })
+
+  it("加班分鐘覆寫只有人資能填：本人 403 且沒寫入，人資可以", async () => {
+    setNow("2026-11-02", "09:00")
+    punch(EMP, "in", "2026-10-12", "09:00")
+    punch(EMP, "out", "2026-10-12", "20:00")
+    await sheetDay("2026-10", "2026-10-12")
+    const sheetId = rows("attendance_sheets").find((x) => x.employee_id === EMP)!.id as string
+    const patch = (token: string) =>
+      request(server)
+        .patch(`/attendance-sheets/${sheetId}/days/2026-10-12`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ overtimeMinutesOverride: 600, overrideReason: "測試" })
+    const mine = await patch("u-emp")
+    expect(mine.status, JSON.stringify(mine.body)).toBe(403)
+    expect(mine.body.error).toBe("overtime_override_hr_only")
+    expect(rows("attendance_sheet_days").find((d) => d.work_date === "2026-10-12")!.overtime_minutes_override ?? null).toBeNull()
+    expect((await patch("u-hr")).status).toBe(200)
   })
 })
