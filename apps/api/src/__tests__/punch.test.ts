@@ -381,7 +381,7 @@ describe.skipIf(!LIVE_DB)("WP1 punch cooldown — PUNCH_COOLDOWN_SECONDS blocks 
     emp3Token = e3.token
   }, 60_000)
 
-  it("env=60: first punch 201 (with record.punch_at); second within 60s → 409 punch_too_soon; HR manual back-fill exempt", async () => {
+  it("env=60: first punch 201 (with record.punch_at); same type again within 60s → 200 with the first punch, nothing written; HR manual back-fill exempt", async () => {
     // The setupFile pins PUNCH_COOLDOWN_SECONDS=0 for every suite; this case
     // turns the cooldown on for its own duration only and restores it after.
     const restore = withCooldownSeconds("60")
@@ -400,19 +400,9 @@ describe.skipIf(!LIVE_DB)("WP1 punch cooldown — PUNCH_COOLDOWN_SECONDS blocks 
       const second = await request(app)
         .post("/punch")
         .set("Authorization", `Bearer ${emp3Token}`)
-        .send({ type: "out" })
-      expect(second.status).toBe(409)
-      expect(second.body.error).toBe("punch_too_soon")
-      expect(Number.isInteger(second.body.retryAfterSeconds)).toBe(true)
-      expect(second.body.retryAfterSeconds).toBeGreaterThan(0)
-      expect(second.body.retryAfterSeconds).toBeLessThanOrEqual(60)
-      expect(second.headers["retry-after"]).toBe(String(second.body.retryAfterSeconds))
-      // `last` points at the punch that triggered the cooldown.
-      expect(second.body.last).toEqual({
-        id: first.body.id,
-        type: "in",
-        punchAt: first.body.punchAt,
-      })
+        .send({ type: "in" })
+      expect(second.status).toBe(200)
+      expect(second.body).toMatchObject({ id: first.body.id, type: "in", deduplicated: true })
 
       // Exactly one row was written for emp3 — the double tap did not land.
       const { data: rows } = await supabaseAdmin

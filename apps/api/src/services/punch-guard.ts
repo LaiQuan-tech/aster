@@ -4,8 +4,8 @@
  *   • Cooldown（連按防呆）：the employee front page sends an explicit `type`
  *     and optimistically renders the returned record; a double tap must NOT
  *     produce two rows. `POST /punch` looks up the employee's most recent
- *     punch (any type, any day) and refuses with 409 `punch_too_soon` while
- *     `0 <= now − last < cooldownSeconds`. HR back-fills (`/punch/manual*`)
+ *     punch (any type, any day); while `0 <= now − last < cooldownSeconds` a
+ *     same-type request returns that punch (200 `deduplicated`), not an error. HR back-fills (`/punch/manual*`)
  *     are exempt — they carry an explicit timestamp and are not a double tap.
  *
  *   • Work status（上班中／已下班）：only work `in` / `out` punches flip the

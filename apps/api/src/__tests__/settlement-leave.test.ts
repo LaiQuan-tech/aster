@@ -67,6 +67,34 @@ describe("settlement — sliceLeave", () => {
     ])
   })
 
+  it("跨日、沒有 segments、有 hours：合計一定等於 hours；沒排班不再每天算滿 8 小時（2026-12-28）", () => {
+    const sum = (r: Array<{ minutes: number }>) => r.reduce((a, s) => a + s.minutes, 0)
+    for (const c of [ctx, { ...ctx, shiftFor: () => null }]) {
+      // 6/2 14:00 ～ 6/3 12:00 共 7 小時（以前沒排班＝16 小時）
+      const two = sliceLeave({ ...base, start_at: at("2026-06-02", "14:00"), end_at: at("2026-06-03", "12:00"), hours: "7" }, c)
+      expect(two).toEqual([
+        { date: "2026-06-02", minutes: 240 },
+        { date: "2026-06-03", minutes: 180 },
+      ])
+      // 週四下午 ～ 下週一上午，跨週末：假日 0
+      const weekend = sliceLeave({ ...base, start_at: at("2026-06-04", "14:00"), end_at: at("2026-06-08", "12:00"), hours: "15" }, c)
+      expect(weekend.map((s) => s.date)).toEqual(["2026-06-04", "2026-06-05", "2026-06-08"])
+      expect(sum(weekend)).toBe(900)
+      // hours 比起訖能容納的多，或全落在假日 → 仍等於 hours，不會憑空消失
+      expect(sum(sliceLeave({ ...base, start_at: at("2026-06-02", "09:00"), end_at: at("2026-06-03", "18:00"), hours: "20" }, c))).toBe(1200)
+      expect(sliceLeave({ ...base, start_at: at("2026-06-06", "09:00"), end_at: at("2026-06-07", "18:00"), hours: "8" }, c)).toEqual([{ date: "2026-06-06", minutes: 480 }])
+    }
+  })
+
+  it("跨日、沒有 segments、有 hours：分段結算（跨月／逐日）和一次結算分到的相同", () => {
+    const c = { ...ctx, shiftFor: () => null, to: "2026-07-31" }
+    const req = { ...base, start_at: at("2026-06-29", "14:00"), end_at: at("2026-07-02", "12:00"), hours: "22.5" }
+    const whole = sliceLeave(req, c)
+    expect(whole.reduce((a, s) => a + s.minutes, 0)).toBe(1350)
+    const daily = ["2026-06-29", "2026-06-30", "2026-07-01", "2026-07-02"].flatMap((d) => sliceLeave(req, { ...c, from: d, to: d }))
+    expect(daily).toEqual(whole)
+  })
+
   it("多日申請落在沒有班表的工作日 → 覆蓋整天算 regularMinutes", () => {
     const noShift = { ...ctx, shiftFor: () => null }
     const req = { ...base, start_at: at("2026-06-02", "00:00"), end_at: at("2026-06-04", "00:00"), hours: null }

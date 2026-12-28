@@ -989,9 +989,10 @@ export function computePayslip(
   const advance = round(salary.advance ?? 0);
   // 所得稅代扣 (2026-12-27):以應發 gross 為全月給付總額;查表或未填申報表 5%。
   // 勞工自願提繳退休金不計入薪資所得 (勞退條例 §14),扣繳基礎先減自提額。
+  // 請假扣款、遲到早退扣款是員工沒領到的薪資 (2026-12-28):應發 gross 沒減、另列扣項,扣繳基礎要減掉;不小於 0。
   const incomeTaxCfg = extras.incomeTax?.enabled ? extras.incomeTax : null;
   const taxYear = extras.period && /^\d{4}-/.test(extras.period) ? Number(extras.period.slice(0, 4)) : new Date().getFullYear();
-  const taxableGross = Math.max(0, round(gross - pensionVoluntary));
+  const taxableGross = Math.max(0, round(gross - pensionVoluntary - leaveDeduction - lateEarlyDeduction));
   const incomeTax = incomeTaxCfg
     ? incomeTaxCfg.method === "flat5"
       ? salaryWithholdingNoExemptionForm(taxableGross)

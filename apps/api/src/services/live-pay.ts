@@ -3,9 +3,9 @@ import { computePayslip } from "./premium-override.js"
 import { monthRangeKeys } from "../lib/tz.js"
 import { logger } from "../lib/logger.js"
 import { supabaseAdmin } from "../lib/supabase.js"
-import { applyEmployeeSalaryPolicy, applyNightPolicy } from "./employee-features.js"
 import { loadEngineDays } from "./payroll-days.js"
-import { loadPayrollInputs, relabelLeaveLines, toSalaryStructure, todayDateString } from "./payroll-inputs.js"
+import { loadPayrollInputs, relabelLeaveLines, todayDateString } from "./payroll-inputs.js"
+import { payslipEngineArgs } from "./payslip-engine-args.js"
 
 /**
  * 即時薪資（月結發薪頁「即時薪資」欄，2026-12-27）：HR 不必等月底執行薪資，平常就能看每個人本月目前算出來的金額，
@@ -17,8 +17,7 @@ import { loadPayrollInputs, relabelLeaveLines, toSalaryStructure, todayDateStrin
  *   loadPayrollInputs（規則、薪資設定、調薪、眷屬、報銷、預支、加減項、固定津貼、假別比例）
  *   → loadEngineDays（已核准月表用快照，其餘讀 attendance_days；未核准加班、遲到免扣同一套）
  *   → applyNightPolicy／applyEmployeeSalaryPolicy／toSalaryStructure → computePayslip → relabelLeaveLines
- * 參數的組法逐項照 routes/payroll.ts 的 engineArgs；測試 live-pay.test.ts「和執行薪資的結果一致」會拿兩邊的數字比對，
- * 那邊改了組法、這邊沒跟上就會失敗。
+ * 參數由兩邊共用的 services/payslip-engine-args.ts 組；測試 live-pay.test.ts「和執行薪資的結果一致」會拿兩邊的數字比對。
  *
  * 和正式結算不同的地方（都是因為這裡不能寫資料、也不該擋人）：
  *   • 不補法定假別（ensureStatutoryLeaveTypes 會寫資料）；假別主檔有缺時，正式結算會先補齊再算。
@@ -55,6 +54,7 @@ export type LivePayItemKey =
   | "laborInsurance"
   | "healthInsurance"
   | "pensionVoluntary"
+  | "incomeTax"
   | "otherDeductions"
   | "totalDeductions"
   | "net"
@@ -103,6 +103,7 @@ const ITEM_LABEL: Record<LivePayItemKey, string> = {
   laborInsurance: "勞保",
   healthInsurance: "健保",
   pensionVoluntary: "勞退自提",
+  incomeTax: "所得稅代扣",
   otherDeductions: "其他扣項",
   totalDeductions: "扣款合計",
   net: "實發",
@@ -134,6 +135,7 @@ export function payItemAmounts(b: Partial<PayslipBreakdown> | null | undefined):
     laborInsurance: num(x.laborInsurance),
     healthInsurance: num(x.healthInsurance),
     pensionVoluntary: num(x.pensionVoluntary),
+    incomeTax: num(x.incomeTax),
     otherDeductions: round2(num(x.adjustmentDeductions) + num(x.advance)),
     totalDeductions: num(x.totalDeductions),
     net: num(x.net),
@@ -216,24 +218,11 @@ export async function computeLivePay(tenantId: string, period: string, today: st
   for (const sal of salaries) {
     const id = sal.employee_id
     const days: AttendanceDay[] = engineDays?.daysByEmployee.get(id) ?? []
-    // ↓ 逐項照 routes/payroll.ts POST /payroll/run 的 engineArgs。
-    const features = inputs.featuresByEmployee?.get(id)
-    const policy = applyNightPolicy(features, days, inputs.rules)
-    const salaryInput = applyEmployeeSalaryPolicy(
-      features,
-      toSalaryStructure(sal, inputs.dependentsByEmployee.get(id) ?? 0, inputs.advanceRecoveryByEmployee.get(id) ?? 0),
-    )
+    // 引擎參數和 POST /payroll/run 共用同一支（services/payslip-engine-args.ts），不各自組。
+    const { salaryInput, args } = payslipEngineArgs(inputs, sal, days, period)
     let breakdown: PayslipBreakdown
     try {
-      breakdown = computePayslip(
-        policy.days,
-        salaryInput,
-        policy.rules,
-        inputs.expensesByEmployee.get(id) ?? 0,
-        inputs.allowancesByEmployee.get(id) ?? 0,
-        inputs.adjustmentsByEmployee.get(id) ?? [],
-        { fixedAllowances: inputs.fixedAllowancesByEmployee?.get(id) ?? [], period },
-      )
+      breakdown = computePayslip(...args)
     } catch (err) {
       // 引擎不猜時薪（時薪制沒填時薪、或本薪與時薪都沒有）：正式結算會略過這個人，這裡回報「薪資設定不完整」。
       logger.warn({ err, tenantId, employeeId: id, period }, "live pay: wage missing")

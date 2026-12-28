@@ -269,8 +269,8 @@ function lunchOverlapMinutes(startMs: number, endMs: number, lunch: { start: num
  *   3. multi-day request — per day, the overlap with that day's shift window;
  *      a day with no scheduled shift counts as a full regular day when the
  *      leave covers it, and 0 on rest days / fixed holidays.
- * `hours` on a multi-day request is treated as a summary and not used to
- * distribute minutes (the per-day slicing is what the payslip must show).
+ * 多日單有填 `hours` 時（2026-12-28）：合計一定等於 hours（扣額度也是用 hours），見 distributeLeaveMinutes。
+ * 以前不看 hours，沒排班的首尾日各算滿 8 小時，扣薪會比請假時數多。沒填 hours 才純看重疊。
  *
  * 午休（2026-10-11）：2、3 用「重疊」推分鐘時，扣掉與午休的重疊——有排班看班別的明確
  * 午休（explicitLunchUtc），沒排班的工作日看 `ctx.defaultLunch`（租戶預設，12:00 起 60 分；
@@ -349,10 +349,14 @@ function sliceLeave(
     return out
   }
 
+  // 有填時數：要看整張單的每一天才分得準（這次只結算其中幾天也一樣），最後才留下範圍內的日子。
+  const byHours = Number.isFinite(hours) && hours > 0
+  const days: Array<{ date: DateKey; max: number; likely: number }> = []
   for (let d = firstDay; d <= lastDay; d = addDaysKey(d, 1)) {
-    if (!inRange(d)) continue
+    if (!byHours && !inRange(d)) continue
     const shift = ctx.shiftFor(req.employee_id, d)
     let minutes = 0
+    let likely: number | null = null
     if (shift) {
       const w = shiftWindowUtc(d, shift, ctx.tz)
       const lo = Math.max(startMs, w.start)
@@ -376,12 +380,69 @@ function sliceLeave(
       } else {
         const lunch = hi > lo ? lunchOverlapMinutes(lo, hi, defaultLunchUtc(d)) : 0
         minutes = Math.min(ctx.regularMinutes, Math.round(overlap / MS_PER_MIN - lunch))
+        if (byHours) likely = nominalWorkMinutes(d, lo, hi, ctx)
       }
     }
-    if (minutes > 0) out.push({ date: d, minutes })
+    days.push({ date: d, max: Math.max(0, minutes), likely: Math.min(Math.max(0, minutes), likely ?? minutes) })
+  }
+  const minutesByDay = byHours ? distributeLeaveMinutes(days, Math.round(hours * 60)) : days.map((d) => d.max)
+  days.forEach((d, i) => {
+    if (inRange(d.date) && minutesByDay[i]! > 0) out.push({ date: d.date, minutes: minutesByDay[i]! })
+  })
+  return out
+}
+
+/** 沒排班的首日／末日，請假時段落在一般上班時間（09:00 起、含午休、滿正常工時）內的分鐘；只用來決定 hours 怎麼分到各天。 */
+function nominalWorkMinutes(
+  date: DateKey,
+  lo: number,
+  hi: number,
+  ctx: { tz: string; regularMinutes: number; defaultLunch?: { start: string; minutes: number } },
+): number {
+  const nine = 9 * 60
+  const lunchStart = ctx.defaultLunch ? hhmmToMinutesOrNull(ctx.defaultLunch.start) : null
+  const lunchLen = lunchStart != null ? Math.max(0, ctx.defaultLunch!.minutes) : 0
+  const start = zonedTimeToUtc(date, 0, nine, ctx.tz).getTime()
+  const from = Math.max(lo, start)
+  const to = Math.min(hi, start + (ctx.regularMinutes + lunchLen) * MS_PER_MIN)
+  if (to <= from) return 0
+  const lunch =
+    lunchStart != null && lunchLen > 0
+      ? lunchOverlapMinutes(from, to, {
+          start: zonedTimeToUtc(date, 0, lunchStart, ctx.tz).getTime(),
+          end: zonedTimeToUtc(date, 0, lunchStart + lunchLen, ctx.tz).getTime(),
+        })
+      : 0
+  return Math.max(0, Math.round((to - from) / MS_PER_MIN - lunch))
+}
+
+/**
+ * 把多日假單的總分鐘分到各天，合計一定等於 total（純函式）：
+ *   1. 依日期先給每天「大概請了多少」（likely：整天＝正常工時，首尾日＝落在上班時間內的部分）
+ *   2. 還有剩 → 依日期補到當天上限（max）
+ *   3. 仍有剩（hours 比起訖能容納的還多）→ 全放最後一個有上班的日子；都沒有上班日 → 第一天
+ *      （與扣額度的 leave-hours-by-date.spreadLeaveHours 同規則）
+ */
+function distributeLeaveMinutes(days: Array<{ max: number; likely: number }>, total: number): number[] {
+  const out = days.map(() => 0)
+  let left = total
+  for (const cap of ["likely", "max"] as const) {
+    days.forEach((d, i) => {
+      const add = Math.min(left, Math.max(0, d[cap] - out[i]!))
+      out[i]! += add
+      left -= add
+    })
+  }
+  if (left > 0 && out.length > 0) {
+    const last = days.map((d) => d.max > 0).lastIndexOf(true)
+    out[last < 0 ? 0 : last]! += left
   }
   return out
 }
+
+/** 有填時數、但沒有逐日時段的假單（舊資料）：sliceLeave 要看整張單的每一天才能分攤。單日單多讀也無妨。 */
+const needsWholeSpan = (r: LeaveRequestRow): boolean =>
+  !(Array.isArray(r.segments) && r.segments.length > 0) && Number(r.hours) > 0
 
 /** 'HH:MM'（容許 24:00）→ 分鐘；格式不對 → null。 */
 function segmentMinutes(value: unknown): number | null {
@@ -1321,15 +1382,28 @@ export async function computeAttendanceRows({ tenantId, from, to, employeeId }: 
   // --- approved leave overlapping the window, sliced per local day ---------------
   const leaveTypes = await leaveTypesP
   const leaveData = await leaveDataP
+  // 沒有逐日時段的多日單依整張單的天數分攤時數，單子超出這次結算範圍時，要另外讀範圍外那幾天的日別與班別
+  // （不然範圍外的國定假日會被當成上班日，每日結算和整月結算會分出不同結果）。
+  const spanning = leaveData.filter(needsWholeSpan)
+  const spanFrom = spanning.map((r) => localDateKey(r.start_at, tz)).reduce((a, b) => (b < a ? b : a), from)
+  const spanTo = spanning.map((r) => localDateKey(r.end_at, tz)).reduce((a, b) => (b > a ? b : a), to)
+  let leaveDayTypes = dayTypes
+  let leaveShifts = resolver
+  if (spanFrom < from || spanTo > to) {
+    const span = { tenantId, from: spanFrom, to: spanTo, employeeIds: [...new Set(spanning.map((r) => r.employee_id))] }
+    ;[leaveDayTypes, leaveShifts] = await Promise.all([loadDayTypeResolver(span), loadShiftResolver(span)])
+  }
   const leaveByKey = new Map<string, DayLeave>()
   // 已核准請假覆蓋的時段（遲到／早退免計；這個查詢只撈 status='approved'，pending 不會進來）。
   const leaveIntervalsByKey = new Map<string, TimeInterval[]>()
   for (const req of leaveData) {
     const code = req.leave_type_id ? (leaveTypes.get(req.leave_type_id)?.code ?? "unknown") : "unspecified"
-    const reqDayTypeFor = (date: DateKey): DayType => dayTypeFor(req.employee_id, date)
+    const whole = needsWholeSpan(req)
+    const reqDayTypeFor = (date: DateKey): DayType => (whole ? leaveDayTypes : dayTypes).forDay(req.employee_id, date)
+    const reqShiftFor = whole ? (empId: string, date: DateKey) => leaveShifts.forDay(empId, date, reqDayTypeFor(date)).shift : shiftFor
     const split = splitMinutesByDate(req.statutory_split)
     const splitCode = split ? (leaveTypes.get(split.toLeaveTypeId)?.code ?? "unknown") : null
-    for (const slice of sliceLeave(req, { tz, from, to, regularMinutes, shiftFor, dayTypeFor: reqDayTypeFor, defaultLunch })) {
+    for (const slice of sliceLeave(req, { tz, from, to, regularMinutes, shiftFor: reqShiftFor, dayTypeFor: reqDayTypeFor, defaultLunch })) {
       const key = `${req.employee_id}|${slice.date}`
       let dl = leaveByKey.get(key)
       if (!dl) {

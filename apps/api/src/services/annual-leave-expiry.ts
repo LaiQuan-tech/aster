@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto"
-import { overtimeBaseAllowanceTotal, resolveAnnualLeavePolicy } from "@hr/rules"
-import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
+import { activeFixedAllowancesForPeriod, overtimeBaseAllowanceTotal, resolveAnnualLeavePolicy } from "@hr/rules"
+import { chunk, fetchAllPages, selectAllPages } from "../lib/select-all-pages.js"
 import { columnsExist, tablesExist } from "../lib/schema-compat.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { getTenantTimezone } from "../lib/tenant-tz.js"
 import { addDaysKey, diffDaysKey, localDateKey, todayKey } from "../lib/tz.js"
 import { writeAuditLog } from "./audit.js"
 import { leaveBalancesHavePeriod } from "./annual-leave.js"
-import { loadFixedAllowancesByEmployee } from "./fixed-allowances.js"
+import { loadFixedAllowanceRows, periodDateRange, type FixedAllowanceRow } from "./fixed-allowances.js"
 import { createPayrollAdjustment, finalizedBlock } from "./payroll-adjustment-create.js"
-import { loadRuleConfigFor } from "./payroll-inputs.js"
+import { loadRuleConfigFor, salarySelectCols, type SalaryRow } from "./payroll-inputs.js"
 import { assertPeriodOpen, findClosedPeriods, shiftPeriod } from "./period-lock.js"
-import { effectiveSalaryRowFor, SALARY_RAISE_TABLE } from "./salary-raises.js"
+import { applySalaryRaiseRows, loadSalaryRaiseRows, type SalaryRaiseRow } from "./salary-raises.js"
 
 /**
  * 特休到期與未休折現（2026-12-27）。
@@ -179,22 +179,77 @@ export function payoutAmount(input: { remaining: number; deferred: number; daily
 
 /* ── 一日工資 ───────────────────────────────────────────────────────── */
 
-async function dailyWageAt(tenantId: string, employeeId: string, date: string, hoursPerDay: number, rules: Awaited<ReturnType<typeof loadRuleConfigFor>>["rules"]): Promise<{ wage: number | null; note: string }> {
+type AdjustmentRow = { employee_id: string; effective_date: string; prev_salary: unknown; new_salary: unknown }
+
+/**
+ * 算一日工資要的資料，一次批次讀齊（2026-12-28；以前每一筆到期各查 2–4 次）：
+ * 薪資列、調薪中、調薪歷程、固定津貼。月份各自的套用（調薪中、津貼生效期間）在 dailyWageOf 裡做，和逐筆查的結果相同。
+ */
+export async function loadWageSource(tenantId: string, targets: ReadonlyArray<{ employeeId: string; date: string }>) {
+  const ids = [...new Set(targets.map((t) => t.employeeId))]
+  const salaries = new Map<string, SalaryRow>()
+  const adjustments = new Map<string, AdjustmentRow[]>()
+  const allowances = new Map<string, FixedAllowanceRow[]>()
+  if (ids.length === 0) return { salaries, raises: [] as SalaryRaiseRow[], adjustments, allowances }
+  const cols = await salarySelectCols()
+  const periods = targets.map((t) => t.date.slice(0, 7)).sort()
+  const range = { from: periodDateRange(periods[0]!).from, to: periodDateRange(periods.at(-1)!).to }
+  const [salaryRows, raises, adjustmentRows, allowanceRows] = await Promise.all([
+    Promise.all(
+      chunk(ids).map((part) =>
+        selectAllPages<SalaryRow>(
+          (from, to) => supabaseAdmin.from("salary_structures").select(cols).eq("tenant_id", tenantId).in("employee_id", part).order("id", { ascending: true }).range(from, to),
+          "leave-expiry (salary_structures)",
+        ),
+      ),
+    ),
+    loadSalaryRaiseRows(tenantId, ids),
+    Promise.all(
+      chunk(ids).map((part) =>
+        selectAllPages<AdjustmentRow>(
+          (from, to) =>
+            supabaseAdmin
+              .from("salary_adjustments")
+              .select("employee_id, effective_date, prev_salary, new_salary")
+              .eq("tenant_id", tenantId)
+              .in("employee_id", part)
+              .order("effective_date", { ascending: true })
+              .order("created_at", { ascending: true })
+              .order("id", { ascending: true })
+              .range(from, to),
+          "leave-expiry (salary_adjustments)",
+        ),
+      ),
+    ),
+    loadFixedAllowanceRows(tenantId, ids, range),
+  ])
+  const group = <T extends { employee_id: string }>(out: Map<string, T[]>, rows: T[]) => {
+    for (const r of rows) {
+      const list = out.get(r.employee_id)
+      if (list) list.push(r)
+      else out.set(r.employee_id, [r])
+    }
+  }
+  for (const r of salaryRows.flat()) salaries.set(r.employee_id, r)
+  group(adjustments, adjustmentRows.flat())
+  group(allowances, allowanceRows)
+  return { salaries, raises, adjustments, allowances }
+}
+export type WageSource = Awaited<ReturnType<typeof loadWageSource>>
+
+/** 某員工在 date（到期日）的一日工資；純函式，資料由 loadWageSource 批次讀好。 */
+export function dailyWageOf(source: WageSource, employeeId: string, date: string, hoursPerDay: number, rules: Awaited<ReturnType<typeof loadRuleConfigFor>>["rules"]): { wage: number | null; note: string } {
   const period = date.slice(0, 7)
-  const row = await effectiveSalaryRowFor(tenantId, employeeId, period, rules)
-  if (!row) return { wage: null, note: "還沒有薪資資料" }
+  const stored = source.salaries.get(employeeId)
+  if (!stored) return { wage: null, note: "還沒有薪資資料" }
+  const effective = new Map([[employeeId, stored]])
+  const raises = source.raises.filter((r) => r.employee_id === employeeId)
+  applySalaryRaiseRows(raises, period, effective, rules)
+  const row = effective.get(employeeId)!
   const fmt = (n: number) => n.toLocaleString("zh-TW", { maximumFractionDigits: 2 })
 
   // 到期後才生效的調薪不算。先找到期日之後第一筆調薪的「原本薪」，沒有就用到期日以前最近一筆的「新本薪」。
-  const { data, error } = await supabaseAdmin
-    .from("salary_adjustments")
-    .select("effective_date, prev_salary, new_salary")
-    .eq("tenant_id", tenantId)
-    .eq("employee_id", employeeId)
-    .order("effective_date", { ascending: true })
-    .order("created_at", { ascending: true })
-  if (error) throw new Error(`leave-expiry (salary_adjustments): ${error.message}`)
-  const history = (data ?? []) as Array<{ effective_date: string; prev_salary: unknown; new_salary: unknown }>
+  const history = source.adjustments.get(employeeId) ?? []
   const after = history.find((h) => h.effective_date > date)
   const before = history.filter((h) => h.effective_date <= date).at(-1)
   const past = after ? num(after.prev_salary) || num(before?.new_salary) : 0
@@ -214,12 +269,10 @@ async function dailyWageAt(tenantId: string, employeeId: string, date: string, h
   // 調薪中（還沒按完成）整個月都套新本薪；生效日在到期日之後就用舊本薪，和完成後算出來的一樣。
   const raise = row.salary_raise
   if (past <= 0 && raise && raise.mode !== "revert" && raise.prev_base > 0) {
-    const { data: raiseRow, error: raiseErr } = await supabaseAdmin.from(SALARY_RAISE_TABLE).select("effective_on").eq("tenant_id", tenantId).eq("id", raise.raise_id).maybeSingle()
-    if (raiseErr) throw new Error(`leave-expiry (salary_raises): ${raiseErr.message}`)
-    if (((raiseRow as { effective_on: string | null } | null)?.effective_on ?? "") > date) base = raise.prev_base
+    if ((raises.find((r) => r.id === raise.raise_id)?.effective_on ?? "") > date) base = raise.prev_base
   }
   if (base <= 0) return { wage: null, note: "還沒填本薪" }
-  const allowances = overtimeBaseAllowanceTotal((await loadFixedAllowancesByEmployee(tenantId, period, [employeeId])).get(employeeId) ?? [])
+  const allowances = overtimeBaseAllowanceTotal(activeFixedAllowancesForPeriod(source.allowances.get(employeeId) ?? [], period))
   return {
     wage: (base + allowances) / 30,
     note: (allowances > 0 ? `（本薪 ${fmt(base)} ＋ 固定津貼 ${fmt(allowances)}）÷ 30` : `本薪 ${fmt(base)} ÷ 30`) + check,
@@ -351,57 +404,71 @@ async function toItems(tenantId: string, core: Core, rows: OpenBucket[]): Promis
   const current = core.today.slice(0, 7)
   const last = rows.reduce((max, r) => (r.dueDate.slice(0, 7) > max ? r.dueDate.slice(0, 7) : max), current)
   const horizon = shiftPeriod(last, 12)
-  const [pending, closed, finalized] = await Promise.all([
-    supabaseAdmin
-      .from("leave_requests")
-      .select("employee_id, start_at")
-      .eq("tenant_id", tenantId)
-      .eq("leave_type_id", core.leaveTypeId!)
-      .eq("status", "pending")
-      .is("deleted_at", null),
+  const [pending, closed, finalized, wages] = await Promise.all([
+    selectAllPages<{ employee_id: string; start_at: string }>(
+      (from, to) =>
+        supabaseAdmin
+          .from("leave_requests")
+          .select("employee_id, start_at")
+          .eq("tenant_id", tenantId)
+          .eq("leave_type_id", core.leaveTypeId!)
+          .eq("status", "pending")
+          .is("deleted_at", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "leave-expiry (pending requests)",
+    ),
     findClosedPeriods(tenantId, { ranges: [{ from: current, to: horizon }] }),
-    supabaseAdmin.from("payslips").select("employee_id, period").eq("tenant_id", tenantId).eq("status", "finalized").gte("period", current),
+    selectAllPages<{ employee_id: string; period: string }>(
+      (from, to) =>
+        supabaseAdmin
+          .from("payslips")
+          .select("employee_id, period")
+          .eq("tenant_id", tenantId)
+          .eq("status", "finalized")
+          .gte("period", current)
+          .order("id", { ascending: true })
+          .range(from, to),
+      "leave-expiry (payslips)",
+    ),
+    loadWageSource(tenantId, rows.map((r) => ({ employeeId: r.employee.id, date: r.dueDate }))),
   ])
-  if (pending.error) throw new Error(`leave-expiry (pending requests): ${pending.error.message}`)
-  if (finalized.error) throw new Error(`leave-expiry (payslips): ${finalized.error.message}`)
-  const pendingDays = ((pending.data ?? []) as Array<{ employee_id: string; start_at: string }>).map((r) => ({ id: r.employee_id, day: localDateKey(r.start_at, core.tz) }))
-  const done = new Set(((finalized.data ?? []) as Array<{ employee_id: string; period: string }>).map((r) => `${r.employee_id}|${r.period}`))
+  const pendingDays = pending.map((r) => ({ id: r.employee_id, day: localDateKey(r.start_at, core.tz) }))
+  const done = new Set(finalized.map((r) => `${r.employee_id}|${r.period}`))
 
-  return Promise.all(
-    rows.map(async ({ balance, employee, dueDate, reason, remaining, deferred }) => {
-      const { wage, note } = await dailyWageAt(tenantId, employee.id, dueDate, hoursPerDay, core.rules)
-      const origin = core.settlements.find((s) => s.action === "defer" && s.deferred_balance_id === balance.id)
-      const originDailyWage = origin && num(origin.daily_wage) > 0 ? num(origin.daily_wage) : null
-      const next = nextBucketOf(core, balance)
-      const manualDeferred = next && num(next.deferred) > 0 && !core.settlements.some((s) => s.action === "defer" && s.deferred_balance_id === next.id)
-      const nextOpen = !next || (!activeSettlement(core, next.id) && (dueDateOf(next, employee)?.dueDate ?? "") >= core.today)
-      let suggestedPeriod = dueDate.slice(0, 7) > current ? dueDate.slice(0, 7) : current
-      while (suggestedPeriod < horizon && (closed.includes(suggestedPeriod) || done.has(`${employee.id}|${suggestedPeriod}`))) suggestedPeriod = shiftPeriod(suggestedPeriod, 1)
-      return {
-        balanceId: balance.id,
-        employeeId: employee.id,
-        empNo: employee.emp_no,
-        name: employee.name,
-        periodStart: balance.period_start,
-        periodEnd: balance.period_end,
-        dueDate,
-        reason,
-        expired: dueDate < core.today,
-        daysLeft: diffDaysKey(core.today, dueDate),
-        remainingHours: remaining,
-        deferredHours: deferred,
-        dailyWage: wage === null ? null : round2(wage),
-        amount: wage === null ? null : payoutAmount({ remaining, deferred, dailyWage: wage, originDailyWage, hoursPerDay }),
-        wageNote: deferred > 0 && originDailyWage !== null ? `${note}；延期的部分用原年度一日工資 ${round2(originDailyWage)}` : note,
-        pendingRequests: pendingDays.filter((p) => p.id === employee.id && p.day >= balance.period_start && p.day <= balance.period_end).length,
-        suggestedPeriod,
-        canDefer: reason === "year_end" && deferred === 0 && wage !== null && nextOpen,
-        blockedReason: manualDeferred
-          ? `下一年度已經手動填了延期 ${num(next.deferred)} 小時。如果就是這一筆，請選「不用折現」；如果不是，請先把下一年度的延期改回 0`
-          : null,
-      }
-    }),
-  )
+  return rows.map(({ balance, employee, dueDate, reason, remaining, deferred }) => {
+    const { wage, note } = dailyWageOf(wages, employee.id, dueDate, hoursPerDay, core.rules)
+    const origin = core.settlements.find((s) => s.action === "defer" && s.deferred_balance_id === balance.id)
+    const originDailyWage = origin && num(origin.daily_wage) > 0 ? num(origin.daily_wage) : null
+    const next = nextBucketOf(core, balance)
+    const manualDeferred = next && num(next.deferred) > 0 && !core.settlements.some((s) => s.action === "defer" && s.deferred_balance_id === next.id)
+    const nextOpen = !next || (!activeSettlement(core, next.id) && (dueDateOf(next, employee)?.dueDate ?? "") >= core.today)
+    let suggestedPeriod = dueDate.slice(0, 7) > current ? dueDate.slice(0, 7) : current
+    while (suggestedPeriod < horizon && (closed.includes(suggestedPeriod) || done.has(`${employee.id}|${suggestedPeriod}`))) suggestedPeriod = shiftPeriod(suggestedPeriod, 1)
+    return {
+      balanceId: balance.id,
+      employeeId: employee.id,
+      empNo: employee.emp_no,
+      name: employee.name,
+      periodStart: balance.period_start,
+      periodEnd: balance.period_end,
+      dueDate,
+      reason,
+      expired: dueDate < core.today,
+      daysLeft: diffDaysKey(core.today, dueDate),
+      remainingHours: remaining,
+      deferredHours: deferred,
+      dailyWage: wage === null ? null : round2(wage),
+      amount: wage === null ? null : payoutAmount({ remaining, deferred, dailyWage: wage, originDailyWage, hoursPerDay }),
+      wageNote: deferred > 0 && originDailyWage !== null ? `${note}；延期的部分用原年度一日工資 ${round2(originDailyWage)}` : note,
+      pendingRequests: pendingDays.filter((p) => p.id === employee.id && p.day >= balance.period_start && p.day <= balance.period_end).length,
+      suggestedPeriod,
+      canDefer: reason === "year_end" && deferred === 0 && wage !== null && nextOpen,
+      blockedReason: manualDeferred
+        ? `下一年度已經手動填了延期 ${num(next.deferred)} 小時。如果就是這一筆，請選「不用折現」；如果不是，請先把下一年度的延期改回 0`
+        : null,
+    }
+  })
 }
 
 export async function listLeaveExpiry(tenantId: string): Promise<{ today: string; dailyRegularHours: number; amountEditable: boolean; items: ExpiryItem[]; settled: SettledItem[] }> {

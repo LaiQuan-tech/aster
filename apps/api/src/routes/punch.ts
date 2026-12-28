@@ -32,6 +32,7 @@ import {
 import { lateReportsRouter } from "./late-reports.js"
 import { punchOvertimeNotice } from "../services/overtime-approval.js"
 import { early } from "../lib/parallel.js"
+import { selectAllPages } from "../lib/select-all-pages.js"
 import { companyEmployeeIds, readCompanyScope } from "../services/company-scope.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
 import { loadRuleConfigFor } from "../services/payroll-inputs.js"
@@ -243,6 +244,10 @@ async function todayPromptBasis(
 /** 打卡冪等去重往回找多久（2026-10-26）：逾時重送通常在幾十秒內；唯一索引另外保證同一個 id 永遠只有一筆。 */
 export const PUNCH_IDEMPOTENCY_WINDOW_MS = 10 * 60_000
 
+/** sql/0232 擋下連點第二筆時的錯誤訊息，與它的時間窗（同一員工、同方向、相差不到 1 秒）。 */
+const PUNCH_DOUBLE_TAP = "punch_double_tap"
+const PUNCH_DOUBLE_TAP_WINDOW_MS = 1000
+
 /** punch_records.client_request_id（migration 0074）是否已套；沒套 → POST /punch 不去重、照常寫入。 */
 function punchRecordsHaveClientRequestId(): Promise<boolean> {
   return columnsExist("punch_records", "client_request_id")
@@ -307,11 +312,12 @@ function punchResponseBody(data: Record<string, unknown>, extra: Record<string, 
  *
  * Cooldown（連按防呆）: before inferring or writing anything we load the
  * employee's most recent punch (any type, any day). If it is younger than
- * `PUNCH_COOLDOWN_SECONDS` (default 1; see services/punch-guard.ts) the
- * request is refused with
- *   409 { error: "punch_too_soon", retryAfterSeconds, last: { id, type, punchAt } }
- * so a double tap on the front page yields exactly one row. HR back-fills
- * (`/punch/manual`, `/punch/manual/import`) are NOT subject to the cooldown.
+ * `PUNCH_COOLDOWN_SECONDS` (default 1; see services/punch-guard.ts) and the
+ * request asks for the same type (or no type), it is a double tap: 200 with
+ * that existing punch and `deduplicated: true`, nothing written（2026-12-28 起；
+ * 以前回 409 punch_too_soon，員工會以為沒打到）. 方向不同照常寫入——打卡永遠不擋。
+ * 兩個請求真的同時到時由 sql/0232 的 trigger 擋第二筆，回應相同。
+ * HR back-fills (`/punch/manual`, `/punch/manual/import`) are NOT subject to it.
  *
  * 工作日誌（2026-12-07）：201 多帶 `worklogPrompts: WorklogPrompt[]`（全部該跳的提示，last_chance 在前）與
  * `worklogPrompt: WorklogPrompt | null`（＝第一個；@hr/rules；規則見 services/worklog-status.ts）。
@@ -382,7 +388,7 @@ punchRouter.post(
       }
 
       // 2026-12-16（稽核 H6）：寫入前的檢查全部是讀取、彼此不相依 → 一起發出（lib/parallel.ts early），下面再**照原本的順序**
-      // await、照原本的順序判斷要回哪個狀態碼（200 冪等 → 400 wfh → 409 period_closed → 409 punch_too_soon → 推斷 → 遲到理由），
+      // await、照原本的順序判斷要回哪個狀態碼（200 冪等 → 400 wfh → 409 period_closed → 200 連點 → 推斷 → 遲到理由），
       // 回應與錯誤優先序都不變。被前面的檢查擋下時，後面提早發出的讀取結果直接丟掉（純讀取，沒有副作用）。
       // 遲到判斷要看這張是不是上班卡：body 帶 type='in' 就先發出（見 latenessRawP）。
       const idempotentP = clientRequestId ? early(() => punchRecordsHaveClientRequestId()) : null
@@ -399,7 +405,7 @@ punchRouter.post(
           ? early(() =>
               supabaseAdmin
                 .from("punch_records")
-                .select("id, type, punch_at")
+                .select("*")
                 .eq("tenant_id", tenantId)
                 .eq("employee_id", self.id)
                 .order("punch_at", { ascending: false })
@@ -464,7 +470,7 @@ punchRouter.post(
 
       // Cooldown check against the employee's most recent punch of ANY type on
       // ANY day (a double tap does not care about the tenant's day boundary).
-      // Runs before inference so a refused request never reads as "out".
+      // Runs before inference so a double tap never reads as "out".
       // Skipped entirely when the window is 0 (disabled / test setup).
       if (seconds > 0 && recentP) {
         const { data: recent, error: recentErr } = await recentP
@@ -477,13 +483,9 @@ punchRouter.post(
           now,
           seconds,
         )
-        if (!guard.ok && recent) {
-          res.set("Retry-After", String(guard.retryAfterSeconds))
-          res.status(409).json({
-            error: "punch_too_soon",
-            retryAfterSeconds: guard.retryAfterSeconds,
-            last: { id: recent.id, type: recent.type, punchAt: recent.punch_at },
-          })
+        // 連點（同方向，或沒指定方向）：這次打卡已經成功了 → 回原本那筆，不新增、也不回錯誤。方向不同＝另一次打卡，照常寫。
+        if (!guard.ok && recent && (!type || recent.type === type)) {
+          res.status(200).json(punchResponseBody(recent, { deduplicated: true }))
           return
         }
       }
@@ -586,6 +588,26 @@ punchRouter.post(
         const prior = await findPunchByClientRequestId(tenantId, self.id, clientRequestId, now, false)
         if (prior) {
           res.status(200).json(punchResponseBody(prior, { deduplicated: true }))
+          return
+        }
+      }
+
+      // 連點的兩個請求同時到、兩邊都沒讀到對方：資料庫（sql/0232 punch_double_tap）只留第一筆 → 回那一筆。
+      if (error && error.code === "23505" && error.message.includes(PUNCH_DOUBLE_TAP)) {
+        const { data: first, error: firstErr } = await supabaseAdmin
+          .from("punch_records")
+          .select("*")
+          .eq("tenant_id", tenantId)
+          .eq("employee_id", self.id)
+          .eq("type", resolvedType)
+          .gte("punch_at", new Date(now.getTime() - PUNCH_DOUBLE_TAP_WINDOW_MS).toISOString())
+          .lte("punch_at", new Date(now.getTime() + PUNCH_DOUBLE_TAP_WINDOW_MS).toISOString())
+          .order("punch_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (firstErr) logger.warn({ err: firstErr, tenantId, employeeId: self.id }, "POST /punch: double-tap lookup failed")
+        if (first) {
+          res.status(200).json(punchResponseBody(first, { deduplicated: true }))
           return
         }
       }
@@ -847,12 +869,10 @@ punchRouter.get(
         if (to) query = query.lt("punch_at", dayWindowUtc(to, tz).endIso)
       }
 
-      const { data, error } = await query.order("punch_at", { ascending: order !== "desc" })
-      if (error) {
-        next(new Error(`GET /punch: ${error.message}`))
-        return
-      }
-      const rows = (data ?? []) as unknown as Array<Record<string, unknown>>
+      // 超過 1000 筆 PostgREST 會靜默截斷 → 分頁讀完；同一刻的打卡以 id 排，頁間才穩定。
+      // 同一個 query 逐頁重設 range 即可（篩選條件不變）。
+      const ordered = query.order("punch_at", { ascending: order !== "desc" }).order("id", { ascending: true })
+      const rows = await selectAllPages<Record<string, unknown>>((pageFrom, pageTo) => ordered.range(pageFrom, pageTo), "GET /punch")
       res.status(200).json({ records: includeIp ? rows.map(withIpAddress) : rows })
     } catch (err) {
       next(err)

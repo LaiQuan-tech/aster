@@ -8,7 +8,7 @@ import { requireTenant } from "../middleware/tenant.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { early } from "../lib/parallel.js"
 import { chunk, fetchAllPages } from "../lib/select-all-pages.js"
-import { applyApprovalEffects, debitUncappedLeave, type ApprovedRequest } from "../services/ledger.js"
+import { applyApprovalEffects, debitUncappedLeave, type ApprovalEffectWarning, type ApprovedRequest } from "../services/ledger.js"
 import { validateLeaveRequestHours } from "../services/leave-hours-validate.js"
 import {
   LEAVE_BALANCE_CHECK_FAILED,
@@ -2036,6 +2036,7 @@ async function decide(
       currentStep: outcome.currentStep,
       notified: outcome.notified ?? 0,
       ...(outcome.expenseClaims ? { expenseClaims: outcome.expenseClaims } : {}),
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
     })
   } catch (err) {
     next(err)
@@ -2060,6 +2061,8 @@ type DecisionOutcome =
       notified?: number
       /** 公出／出差單駁回時自動撤回綁定報銷的結果（2026-10-17）；其他情況缺席。 */
       expenseClaims?: { withdrawn: number; kept: number; failed: boolean }
+      /** 已核准，但入帳（補休、補打卡、預支）沒有完成（2026-12-28）；沒有＝缺席。 */
+      warnings?: ApprovalEffectWarning[]
     }
   | { ok: false; id: string; error: string; period?: string; cap?: OtCapExceeded; balance?: LeaveBalanceInsufficient; menstrual?: MenstrualViolation; message?: string }
 
@@ -2896,9 +2899,9 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
   })
 
   // Final approval side-effects: debit leave balance / credit comp-time.
-  // Best-effort — applyApprovalEffects swallows its own errors so a ledger
-  // hiccup can never undo the approval the caller just succeeded at.
-  await applyApprovalEffects(supabaseAdmin, tenantId, {
+  // Best-effort — applyApprovalEffects never throws, so a ledger hiccup can
+  // never undo the approval the caller just succeeded at. 失敗時已通知人資，並回傳警告帶到核准回應。
+  const effectWarning = await applyApprovalEffects(supabaseAdmin, tenantId, {
     id: lr.id as string,
     employee_id: lr.employee_id as string,
     kind: lr.kind as string,
@@ -2947,7 +2950,7 @@ async function decideUnlocked(params: DecideParams): Promise<DecisionOutcome> {
     extraNote: splitApplied ? statutoryPlanMessage({ ...splitApplied.plan, personalOver: null, notices: [] }) : beyondCapNote(approvalBeyondCap, "approved"),
     beyondCap: approvalBeyondCap,
   })
-  return { ok: true, id: requestId, status: "approved", currentStep, notified }
+  return { ok: true, id: requestId, status: "approved", currentStep, notified, ...(effectWarning ? { warnings: [effectWarning] } : {}) }
 }
 
 /**

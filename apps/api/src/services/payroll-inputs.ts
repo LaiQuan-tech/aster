@@ -20,7 +20,7 @@ import { forgetRequestMemo, requestMemo } from "../lib/request-context.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { DEFAULT_RULE_CONFIG } from "../lib/default-rule-config.js"
 import { SALARY_PREMIUM_COLS, computePayslip, premiumOverrideOf, type SalaryWithPremiumOverride } from "./premium-override.js"
-import { columnsExist, isMissingColumnError, warnSchemaGapOnce } from "../lib/schema-compat.js"
+import { columnsExist, isMissingColumnError, isMissingTableError, warnSchemaGapOnce } from "../lib/schema-compat.js"
 import { DEFAULT_TIMEZONE, localDateKey, todayKey } from "../lib/tz.js"
 import { sumClaimsForPayroll, type PayrollClaimRow } from "./payroll-claims.js"
 import { loadAdjustmentsByEmployee } from "./payroll-adjustments.js"
@@ -508,9 +508,12 @@ export async function loadPayrollInputs(
   const salaryP = noScope
     ? null
     : early(async () => {
-        let salQuery = supabaseAdmin.from("salary_structures").select(await salarySelectCols()).eq("tenant_id", tenantId)
-        if (employeeIds) salQuery = salQuery.in("employee_id", employeeIds)
-        return await salQuery
+        const cols = await salarySelectCols()
+        return await fetchAllPages<SalaryRow>((from, to) => {
+          let salQuery = supabaseAdmin.from("salary_structures").select(cols).eq("tenant_id", tenantId)
+          if (employeeIds) salQuery = salQuery.in("employee_id", employeeIds)
+          return salQuery.order("id", { ascending: true }).range(from, to)
+        }, "loadPayrollInputs (salaries)")
       })
 
   // scope（employeeIds 已知時）以外不依賴其他結果的讀取：假別主檔（扣薪比例；法定種類另由 loadLeavePayRaw 讀）。
@@ -530,37 +533,61 @@ export async function loadPayrollInputs(
     dep: early(() => loadNhiDependentDetailCounts(tenantId, scopeIds, period)),
     overrides: early(() => loadNhiDependentsOverrides(tenantId, scopeIds)),
     insuredPeriods: early(() => loadInsuredPeriods(tenantId, scopeIds)),
+    // 報銷、預支、扶養親屬全公司合計可能超過 1000 列（PostgREST 靜默截斷會少付／少扣）→ 分頁讀完。
     exp: early(() =>
-      supabaseAdmin
-        .from("expense_claims")
-        .select("employee_id, nature, amount, advance_id")
-        .eq("tenant_id", tenantId)
-        .eq("period", period)
-        .eq("status", "settled")
-        .in("employee_id", scopeIds),
+      fetchAllPages<PayrollClaimRow>(
+        (from, to) =>
+          supabaseAdmin
+            .from("expense_claims")
+            .select("employee_id, nature, amount, advance_id")
+            .eq("tenant_id", tenantId)
+            .eq("period", period)
+            .eq("status", "settled")
+            .in("employee_id", scopeIds)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "loadPayrollInputs (expense_claims)",
+      ),
     ),
     adv: early(() =>
-      supabaseAdmin
-        .from("advances")
-        .select("employee_id, balance")
-        .eq("tenant_id", tenantId)
-        .eq("status", "settled")
-        .eq("balance_handling", "payroll")
-        .eq("recovery_period", period)
-        .in("employee_id", scopeIds),
+      fetchAllPages<{ employee_id: string; balance: string | number | null }>(
+        (from, to) =>
+          supabaseAdmin
+            .from("advances")
+            .select("employee_id, balance")
+            .eq("tenant_id", tenantId)
+            .eq("status", "settled")
+            .eq("balance_handling", "payroll")
+            .eq("recovery_period", period)
+            .in("employee_id", scopeIds)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "loadPayrollInputs (advances)",
+      ),
     ),
     adjustments: early(() => loadAdjustmentsByEmployee(tenantId, period, scopeIds)),
     features: early(() => loadEmployeeFeaturesMap(tenantId, scopeIds)),
     fixedAllowances: early(() => loadFixedAllowancesByEmployee(tenantId, period, scopeIds)),
     incomeTaxDeps: early(async () => {
-      const { data, error } = await supabaseAdmin
-        .from("income_tax_dependents")
-        .select("employee_id")
-        .eq("tenant_id", tenantId)
-        .in("employee_id", scopeIds)
-      if (error) return new Map<string, number>() // 表未套用：扶養 0 人，不擋薪資
+      const { data, error } = await fetchAllPages<{ employee_id: string }>(
+        (from, to) =>
+          supabaseAdmin
+            .from("income_tax_dependents")
+            .select("employee_id")
+            .eq("tenant_id", tenantId)
+            .in("employee_id", scopeIds)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "loadPayrollInputs (income_tax_dependents)",
+      )
+      if (error) {
+        // 只有表／欄位還沒套用才當扶養 0 人；其他錯誤（連線、逾時）丟出——當成 0 人會多扣所得稅而且沒人知道。
+        if (!isMissingTableError(error) && !isMissingColumnError(error)) throw new Error(`loadPayrollInputs (income_tax_dependents): ${error.message}`)
+        warnSchemaGapOnce("income_tax_dependents", error)
+        return new Map<string, number>()
+      }
       const counts = new Map<string, number>()
-      for (const r of data ?? []) counts.set(r.employee_id as string, (counts.get(r.employee_id as string) ?? 0) + 1)
+      for (const r of data ?? []) counts.set(r.employee_id, (counts.get(r.employee_id) ?? 0) + 1)
       return counts
     }),
     tenantFeatures: early(() => readTenantFeatures(tenantId)),
