@@ -553,8 +553,8 @@ export interface Shift {
   created_at: string;
 }
 
-export function getShifts() {
-  return getDirectoryCached<{ shifts: Shift[] }>("/shifts");
+export function getShifts(opts: { fresh?: boolean } = {}) {
+  return getDirectoryCached<{ shifts: Shift[] }>("/shifts", opts);
 }
 
 export function createShift(body: {
@@ -916,9 +916,10 @@ export interface CustomLeaveBody {
 }
 
 /** includeDisabled：假別管理頁才用，連停用的一起回。 */
-export function getLeaveTypes(includeDisabled = false) {
+export function getLeaveTypes(includeDisabled = false, opts: { fresh?: boolean } = {}) {
   return getDirectoryCached<{ leaveTypes: LeaveType[]; customLeaveAvailable?: boolean }>(
     `/leave-types${includeDisabled ? "?includeDisabled=true" : ""}`,
+    opts,
   );
 }
 
@@ -1308,8 +1309,8 @@ export interface ApprovalFlow {
   created_at: string;
 }
 
-export function getApprovalFlows() {
-  return getDirectoryCached<{ flows: ApprovalFlow[] }>("/approval-flows");
+export function getApprovalFlows(opts: { fresh?: boolean } = {}) {
+  return getDirectoryCached<{ flows: ApprovalFlow[] }>("/approval-flows", opts);
 }
 
 /** 省略 mode 時後端保留既有列的 mode（新列預設 list）。 */

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 import { useEffect, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { formatMoney3 as money } from "@/lib/money";
@@ -25,11 +26,11 @@ export default function MyBonusPage() {
         setCanSeeProfit(r.canSeeProfit === true);
         setCanSeeSharePct(r.canSeeSharePct !== false);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setError(apiErrorMessage(err, "載入失敗")));
     // D1 已發放紀錄：只列已發放（paid）批次裡自己的明細；草稿看不到。
     getMyBonusHistory()
       .then((h) => setHistory(h))
-      .catch((err) => setHistoryError(err instanceof Error ? err.message : "載入失敗"));
+      .catch((err) => setHistoryError(apiErrorMessage(err, "載入失敗")));
   }, []);
 
   // 分潤改版 #1：預估應得（累計）＝估算服務；已發＝歷來已發放；待發＝兩者相減（下限 0）。

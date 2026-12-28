@@ -296,7 +296,10 @@ function ApprovalsView() {
     }
   }, [employeeId, kind, range, statusParam]);
 
+  /** 決定做完的重抓要用「當下」的分頁與條件，不是按下時的。 */
+  const loadRef = useRef(load);
   useEffect(() => {
+    loadRef.current = load;
     void load();
   }, [load]);
 
@@ -359,6 +362,8 @@ function ApprovalsView() {
     () => (batchRow ? visible.slice(0, paging.shown).filter((row) => row.status === "pending") : []),
     [batchRow, paging.shown, visible],
   );
+  /** 換了關鍵字／部門後，被篩掉的勾選不算數：只送畫面上看得到的。 */
+  const sendIds = useMemo(() => selectableRows.filter((row) => selectedSet.has(row.id)).map((row) => row.id), [selectableRows, selectedSet]);
   const allSelected = selectableRows.length > 0 && selectableRows.every((row) => selectedSet.has(row.id));
   /** 批次列不顯示時，單筆核准／駁回不夾帶看不到的意見。 */
   const actionComment = batchRow ? comment.trim() || undefined : undefined;
@@ -383,7 +388,7 @@ function ApprovalsView() {
   /** 決定做完：側欄徽章重抓＋列表重抓（列表失敗只顯示錯誤，不影響已成功的決定）。 */
   async function afterDecision() {
     invalidateEssCounts(); // 決定單子不會改到 /me，只重抓計數
-    await load();
+    await loadRef.current();
   }
 
   async function decide(id: string, action: "approve" | "reject", overLimitConsent = false) {
@@ -404,14 +409,14 @@ function ApprovalsView() {
   }
 
   async function batch(action: "approve" | "reject") {
-    if (selectedIds.length === 0) {
+    if (sendIds.length === 0) {
       setError("請先勾選要批次處理的表單");
       return;
     }
     setBusyId("batch");
     setError(null);
     try {
-      const result = await batchDecideRequests({ ids: selectedIds, action, comment: actionComment });
+      const result = await batchDecideRequests({ ids: sendIds, action, comment: actionComment });
       toast.show(`批次完成：成功 ${result.ok} 張，失敗 ${result.failed} 張`, result.failed > 0 ? "info" : "success");
       await afterDecision();
     } catch (err) {
@@ -732,22 +737,22 @@ function ApprovalsView() {
               <Button
                 variant="danger"
                 onClick={() => void batch("reject")}
-                disabled={stale || busyId === "batch" || selectedIds.length === 0}
+                disabled={stale || busyId === "batch" || sendIds.length === 0}
                 loading={busyId === "batch"}
                 className="w-full md:min-h-10"
               >
-                批次駁回{selectedIds.length > 0 ? `（${selectedIds.length}）` : ""}
+                批次駁回{sendIds.length > 0 ? `（${sendIds.length}）` : ""}
               </Button>
             </div>
             <div className="flex items-end">
               <Button
                 variant="primary"
                 onClick={() => void batch("approve")}
-                disabled={stale || busyId === "batch" || selectedIds.length === 0}
+                disabled={stale || busyId === "batch" || sendIds.length === 0}
                 loading={busyId === "batch"}
                 className="w-full md:min-h-10"
               >
-                批次核准{selectedIds.length > 0 ? `（${selectedIds.length}）` : ""}
+                批次核准{sendIds.length > 0 ? `（${sendIds.length}）` : ""}
               </Button>
             </div>
           </div>

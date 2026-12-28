@@ -196,8 +196,8 @@ export default function LeaveTypesPage() {
     setLoading(true);
     try {
       const [ltRes, flowRes, empRes, brandRes, me, deptRes] = await Promise.all([
-        getLeaveTypes(true),
-        getApprovalFlows(),
+        getLeaveTypes(true, { fresh: true }),
+        getApprovalFlows({ fresh: true }),
         getEmployees(),
         getBranding(),
         getMeCached().catch(() => null),

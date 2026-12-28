@@ -425,7 +425,7 @@ export default function AttendanceStatementsPage() {
           <MonthPicker
             value={period}
             onChange={(p) => { periodFromUrl.current = true; setMessage(null); setPeriod(p); }}
-            disabled={loading}
+            disabled={loading || busy}
           />
           <SearchableSelect id="statement-dept" options={departmentOptionsOf(departments)} value={dept} onChange={setDept} placeholder="全部部門" emptyLabel="全部部門" ariaLabel="部門" inputClassName={`${selectCls} max-w-[10rem]`} />
           {todo.people > 0 && (

@@ -146,8 +146,8 @@ export interface Company {
   updatedAt?: string
 }
 
-export function listCompanies() {
-  return getDirectoryCached<{ companies: Company[] }>("/companies")
+export function listCompanies(opts: { fresh?: boolean } = {}) {
+  return getDirectoryCached<{ companies: Company[] }>("/companies", opts)
 }
 
 /**

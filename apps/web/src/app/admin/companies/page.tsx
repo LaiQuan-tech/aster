@@ -64,7 +64,7 @@ export default function CompaniesPage() {
     setLoading(true);
     setError(null);
     try {
-      const r = await listCompanies();
+      const r = await listCompanies({ fresh: true });
       setRows(fromCompanies(r.companies));
       setDirty(false);
     } catch (err) {

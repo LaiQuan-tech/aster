@@ -67,7 +67,7 @@ export default function ShiftsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getShifts();
+      const res = await getShifts({ fresh: true });
       setRows(res.shifts);
       setError(null);
     } catch (err) {

@@ -73,7 +73,7 @@ export function FestivalSection({
       setError(null);
     } catch (err) {
       setRows([]);
-      setError(err instanceof Error ? err.message : "載入失敗");
+      setError(apiErrorMessage(err, "載入失敗"));
     } finally {
       setLoading(false);
     }
@@ -128,7 +128,7 @@ export function FestivalSection({
           (res.skipped.length > 0 ? `，略過已發放 ${res.skipped.length} 人` : ""),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "產生失敗");
+      setError(apiErrorMessage(err, "產生失敗"));
     } finally {
       setBusy(false);
     }
@@ -141,7 +141,7 @@ export function FestivalSection({
       setError(null);
       onChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "儲存失敗");
+      setError(apiErrorMessage(err, "儲存失敗"));
       void load(); // 失敗就把畫面拉回伺服器的真實狀態
     }
   }

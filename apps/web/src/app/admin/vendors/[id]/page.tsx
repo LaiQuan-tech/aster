@@ -100,7 +100,7 @@ export default function VendorDetailPage() {
   }, [isNew]);
 
   const fetchVendor = useCallback(async () => {
-    const r = await listVendors(undefined, { bankVerified: true });
+    const r = await listVendors(undefined, { bankVerified: true, fresh: true }); // 編輯頁一定要最新值
     setRoster(r.vendors);
     const found = r.vendors.find((v) => v.id === id) ?? null;
     setVendor(found);

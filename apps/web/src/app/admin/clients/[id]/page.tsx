@@ -59,7 +59,7 @@ export default function ClientDetailPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const fetchClient = useCallback(async () => {
-    const r = await listClients();
+    const r = await listClients(undefined, { fresh: true }); // 編輯頁一定要最新值
     setRoster(r.clients);
     const found = r.clients.find((c) => c.id === id) ?? null;
     setClient(found);

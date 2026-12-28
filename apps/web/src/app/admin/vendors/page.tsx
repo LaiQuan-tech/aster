@@ -75,7 +75,7 @@ export default function VendorsPage() {
     const isLatest = beginLoad();
     if (!isLatest()) return;
     try {
-      const r = await listVendors(q.trim() || undefined, { bankVerified: true });
+      const r = await listVendors(q.trim() || undefined, { bankVerified: true, fresh: true });
       if (!isLatest()) return;
       setLoadFailed(false);
       setVendors(r.vendors);

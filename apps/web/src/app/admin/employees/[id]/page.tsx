@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-client";
 /**
  * 員工內頁 /admin/employees/[id]（2026-10-26 業主：列表按「編輯」改到員工內頁編輯）。
  *
@@ -303,7 +304,8 @@ export default function EmployeeDetailPage() {
       const row = (await getEmployeeWithProfile(id).then(
         (res) => res.employee,
         (err) => {
-          if ((err as ApiError).status === 404) return null; // 查無這個人
+          // 只有後端明說查無此人才算；端點不存在（部署中）的 404 照一般錯誤顯示。
+          if ((err as ApiError).status === 404 && /not_found/.test((err as ApiError).message) && !/route/i.test((err as ApiError).message)) return null;
           throw err;
         },
       )) as DetailEmployee | null;
@@ -326,7 +328,7 @@ export default function EmployeeDetailPage() {
         if (active) setLoadError(null);
       })
       .catch((err) => {
-        if (active) setLoadError(err instanceof Error ? err.message : "載入失敗");
+        if (active) setLoadError(apiErrorMessage(err, "載入失敗"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -522,7 +524,7 @@ export default function EmployeeDetailPage() {
         const gender = await genderToFill(employee.id, personalPatch.idNumber);
         await saveEmployeeProfile(employee.id, gender ? { ...personalPatch, gender } : personalPatch);
       } catch (err) {
-        personalError = err instanceof Error ? err.message : "更新失敗";
+        personalError = apiErrorMessage(err, "更新失敗");
       }
     }
     let reloadError: string | null = null;

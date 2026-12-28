@@ -121,13 +121,13 @@ export type VendorInput = Partial<Omit<Vendor, "id" | "taxIdValid" | "hasCard" |
 export function vendorOptionLabel(v: Pick<Vendor, "name" | "shortName">): string {
   return v.shortName && v.shortName !== v.name ? `${v.shortName}（${v.name}）` : v.name
 }
-export function listVendors(q?: string, opts: { bankVerified?: boolean } = {}) {
+export function listVendors(q?: string, opts: { bankVerified?: boolean; fresh?: boolean } = {}) {
   const qs = new URLSearchParams()
   if (q) qs.set("q", q)
   if (opts.bankVerified) qs.set("bankVerified", "1")
   const s = qs.toString()
   const path = `/vendors${s ? `?${s}` : ""}`
-  return q ? apiFetch<{ vendors: Vendor[] }>(path) : getDirectoryCached<{ vendors: Vendor[] }>(path)
+  return q ? apiFetch<{ vendors: Vendor[] }>(path) : getDirectoryCached<{ vendors: Vendor[] }>(path, { fresh: opts.fresh })
 }
 /** `confirmDistinctReason`：名稱與名冊廠商相近（409 vendor_name_similar）但確為不同公司的說明（第八輪，寫嚴格稽核）。 */
 export function createVendor(body: VendorInput & { confirmDistinctReason?: string }) {
