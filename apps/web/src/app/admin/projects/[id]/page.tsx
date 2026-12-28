@@ -19,7 +19,7 @@ import { apiErrorMessage } from "@/lib/api-client";
 import { type Department, type Employee } from "@/lib/admin-api";
 import { pickableEmployees } from "@/lib/employee-status";
 import { isAdminRole } from "@/lib/roles";
-import { loadProjectDetailData, type ProjectDetailReuse } from "@/lib/project-detail-load";
+import { loadProjectDetailData, type ProjectDetailKeep, type ProjectDetailReuse } from "@/lib/project-detail-load";
 import { type Vendor } from "@/lib/company-api";
 import {
   deleteProjectDocument,
@@ -250,10 +250,15 @@ export default function AdminProjectDetailPage() {
   /** 存檔後重抓時沿用的公司／設定／/me（lib/project-detail-load.ts）；換專案就重抓。 */
   const reuseRef = useRef<ProjectDetailReuse | null>(null);
 
-  const load = useCallback(async () => {
+  /** 目前畫面上那份載入結果；只改專案欄位時沿用不受影響的部分。重抓一開始就清掉，成功才放回（沒讀完或失敗＝下次整份重抓）。 */
+  const keepRef = useRef<ProjectDetailKeep | null>(null);
+
+  const load = useCallback(async (opts?: { fieldsOnly?: boolean }) => {
     if (projectIdRef.current !== projectId) return; // 存檔途中已切到別的專案：不要用舊的那案蓋掉
     const seq = ++loadSeq.current;
     const sameProject = loadedForRef.current === projectId;
+    const keep = keepRef.current;
+    keepRef.current = null;
     setLoading(true);
     setError(null);
     setReloadError(null);
@@ -262,8 +267,10 @@ export default function AdminProjectDetailPage() {
         emptySchedule: emptyBillingSchedule,
         emptySubcontracts: emptySubcontractsResponse,
         reuse: sameProject ? reuseRef.current : null,
+        ...(sameProject && opts?.fieldsOnly === true && keep ? { keep } : {}),
       });
       if (seq !== loadSeq.current) return;
+      keepRef.current = res;
       reuseRef.current = res.reuse;
       const {
         detail, members: m, adjustments: adj, documents: docs, contracts: contractsForAccess, schedule: bs, subcontracts: subs,
@@ -400,6 +407,7 @@ export default function AdminProjectDetailPage() {
     await createApplicationVersion(projectId, note);
     const next = await listApplicationVersions(projectId);
     setVersionList(next.available ? next : null);
+    if (keepRef.current) keepRef.current = { ...keepRef.current, versions: next };
   }
   /** W4：分潤區（獎金池／成員趴數／異動史）。會計有 finance 但沒有 bonus。 */
   const canBonus = access.bonus;
@@ -410,7 +418,7 @@ export default function AdminProjectDetailPage() {
     setError(null);
     try {
       await updateProjectFields(savedProjectId, patch);
-      await load();
+      await load({ fieldsOnly: true });
     } catch (err) {
       setError(humanError(err, "更新失敗"));
     }
@@ -607,7 +615,11 @@ export default function AdminProjectDetailPage() {
         vendors={vendors}
         disciplines={disciplines}
         clients={clients}
-        onRefreshClients={async () => setClients((await listClients()).clients)}
+        onRefreshClients={async () => {
+          const next = await listClients(undefined, { fresh: true });
+          setClients(next.clients);
+          if (keepRef.current) keepRef.current = { ...keepRef.current, clients: next };
+        }}
         canEditClients={canEditClients}
         saveReport={sheetSaveReport}
         reloadState={loading ? "loading" : reloadError ? "failed" : null}

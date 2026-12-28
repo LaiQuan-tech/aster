@@ -289,6 +289,98 @@ function wantsProfileExtras(query: Request["query"]): boolean {
 }
 
 /**
+ * 員工清單與單筆共用的讀取（GET /employees、GET /employees/:id）：租戶條件、欄位遮蔽、個資欄位只有這一份規則。
+ * `employeeId` 省略＝全部；給了＝同樣的查詢多一個 id 條件，查無（含別的租戶）→ 空陣列。
+ * `sensitive`＝帶了個資，回應要 no-store。
+ */
+async function loadEmployeeRows(
+  req: Request,
+  tenantId: string,
+  employeeId?: string,
+): Promise<{ employees: Array<Record<string, unknown>>; sensitive: boolean }> {
+  // 個資分支的唯一入口：呼叫者要求了 include=profile「且」是財務層角色。
+  // 欄位範圍再依角色分：會計＝共用七欄；HR／平台管理員多第二、三證號（見 HR_PROFILE_EXTRA_FIELDS）。
+  let profileFields: ProfileFieldMap | null = null
+  const userId = req.auth?.userId
+  const self = userId ? await resolveSelf(tenantId, userId) : null
+  // 「勞健保自付額由公司負擔」是薪資條件：只有 HR／平台管理員看得到這個鍵（會計等非 HR 角色拿掉，2026-12-11 驗收）。
+  const canSeePayFeatures = isHrRole(self?.role)
+  if (wantsProfileExtras(req.query)) {
+    if (self && isFinanceRole(self.role)) {
+      profileFields = isHrRole(self.role) ? HR_PROFILE_FIELDS : PROFILE_EXTRA_FIELDS
+    }
+  }
+
+  // 員工個人設定（0068）：套了才多撈 default_shift_id、features（features 只吐已知鍵）。
+  // 員工所屬公司（0072）：套了才多撈 company_id；公司名稱另查名冊（小表，一次查完）。
+  const [personal, hasCompany] = await Promise.all([employeesHavePersonalSettings(), employeesHaveCompany()])
+  // 2026-12-26 效能：員工列、公司名冊、帳號 email（auth listUsers 第 1 頁）一起發出（lib/parallel.ts early），照原順序 await。
+  // 走到這裡已通過 requireFinance；個資欄位（profile extras）仍等員工列回來才查。
+  const employeesP = early(() => {
+    const query = supabaseAdmin
+      .from("employees")
+      .select(
+        `id, tenant_id, user_id, name, role, dept_id, emp_no, employment_type, hire_date, terminated_at, status, created_at${personal ? ", default_shift_id, features" : ""}${hasCompany ? ", company_id" : ""}`,
+      )
+      .eq("tenant_id", tenantId)
+    return employeeId === undefined ? query.order("created_at", { ascending: true }) : query.eq("id", employeeId)
+  })
+  const companiesP = hasCompany ? early(() => loadTenantCompanies(tenantId)) : null
+  const emailsP = early(() =>
+    emailsByUserId(
+      employeesP.then((r) => ((r.data ?? []) as unknown as Array<{ user_id: string | null }>).map((row) => row.user_id).filter((id): id is string => !!id)),
+    ),
+  )
+  const { data, error } = await employeesP
+
+  if (error) throw new Error(`GET /employees: ${error.message}`)
+  // email 在 auth.users 不在 employees 表：一次撈回本租戶員工綁定的帳號 email 補到每列，
+  // user_id 為 null 或帳號已不存在 → null。
+  const companyName = new Map(
+    companiesP ? (await companiesP).map((c) => [c.id, c.name] as const) : [],
+  )
+  // employment_state：由 status＋到職日＋離職日推導的生命週期階段
+  // （pre_hire/active/leaving/deactivated/terminated，@hr/rules
+  // deriveEmploymentState），不存 DB；純新增欄位，舊前端忽略即可。
+  // 時區讀不到就用預設台北，不要讓列表掛掉。
+  const today = todayKey(await getTenantTimezone(tenantId).catch(() => "Asia/Taipei"))
+  const rows: Array<Record<string, unknown>> = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((row) => {
+    const companyId = (row.company_id as string | null | undefined) ?? null
+    return {
+      ...row,
+      employment_state: deriveEmploymentState(
+        {
+          status: (row.status as string | null | undefined) ?? null,
+          hire_date: (row.hire_date as string | null | undefined) ?? null,
+          terminated_at: (row.terminated_at as string | null | undefined) ?? null,
+        },
+        today,
+      ),
+      default_shift_id: (row.default_shift_id as string | null | undefined) ?? null,
+      features: canSeePayFeatures ? normalizeEmployeeFeatures(row.features) : withoutPayFeatures(normalizeEmployeeFeatures(row.features)),
+      // 未套 0072 → 一律 null；存的 id 不在本租戶名冊（理論上不會發生）→ 名稱 null。
+      company_id: companyId,
+      company_name: companyId ? (companyName.get(companyId) ?? null) : null,
+    }
+  })
+  const [emails, extras] = await Promise.all([
+    emailsP,
+    profileFields
+      ? loadProfileExtras(tenantId, rows.map((row) => row.id as string), profileFields)
+      : Promise.resolve(null),
+  ])
+  // 沒有 profile 列的員工也是整組鍵、全 null；鍵集合跟著呼叫者角色的欄位對照走。
+  const noProfile = profileFields ? emptyProfileExtras(profileFields) : {}
+  const employees: Array<Record<string, unknown>> = rows.map((row) => ({
+    ...row,
+    email: row.user_id ? (emails.get(row.user_id as string) ?? null) : null,
+    // 財務層＋include=profile 才展開個資；其餘情況不加任何鍵。
+    ...(extras ? (extras.get(row.id as string) ?? noProfile) : {}),
+  }))
+  return { employees, sensitive: extras !== null }
+}
+
+/**
  * GET /employees — list this tenant's employees (HR／平台管理員／會計)。
  *
  * W4（2026-09-22 業主決策 3）：會計要填金流單據就得挑得到人（放款收款人、
@@ -323,93 +415,39 @@ employeesRouter.get(
   requireTenant,
   requireCapability("hr.employees", "view"),
   async (req: Request, res: Response, next: NextFunction) => {
-    const tenantId = res.locals.tenantId as string
     try {
-      // 個資分支的唯一入口：呼叫者要求了 include=profile「且」是財務層角色。
-      // 欄位範圍再依角色分：會計＝共用七欄；HR／平台管理員多第二、三證號（見 HR_PROFILE_EXTRA_FIELDS）。
-      let profileFields: ProfileFieldMap | null = null
-      const userId = req.auth?.userId
-      const self = userId ? await resolveSelf(tenantId, userId) : null
-      // 「勞健保自付額由公司負擔」是薪資條件：只有 HR／平台管理員看得到這個鍵（會計等非 HR 角色拿掉，2026-12-11 驗收）。
-      const canSeePayFeatures = isHrRole(self?.role)
-      if (wantsProfileExtras(req.query)) {
-        if (self && isFinanceRole(self.role)) {
-          profileFields = isHrRole(self.role) ? HR_PROFILE_FIELDS : PROFILE_EXTRA_FIELDS
-        }
-      }
+      const { employees, sensitive } = await loadEmployeeRows(req, res.locals.tenantId as string)
+      // 帶了身分證／匯款帳號的回應不准被瀏覽器或中介快取落地。
+      if (sensitive) res.setHeader("Cache-Control", "no-store")
+      res.status(200).json({ employees })
+    } catch (err) {
+      next(err)
+    }
+  },
+)
 
-      // 員工個人設定（0068）：套了才多撈 default_shift_id、features（features 只吐已知鍵）。
-      // 員工所屬公司（0072）：套了才多撈 company_id；公司名稱另查名冊（小表，一次查完）。
-      const [personal, hasCompany] = await Promise.all([employeesHavePersonalSettings(), employeesHaveCompany()])
-      // 2026-12-26 效能：員工列、公司名冊、帳號 email（auth listUsers 第 1 頁）一起發出（lib/parallel.ts early），照原順序 await。
-      // 走到這裡已通過 requireFinance；個資欄位（profile extras）仍等員工列回來才查。
-      const employeesP = early(() =>
-        supabaseAdmin
-          .from("employees")
-          .select(
-            `id, tenant_id, user_id, name, role, dept_id, emp_no, employment_type, hire_date, terminated_at, status, created_at${personal ? ", default_shift_id, features" : ""}${hasCompany ? ", company_id" : ""}`,
-          )
-          .eq("tenant_id", tenantId)
-          .order("created_at", { ascending: true }),
-      )
-      const companiesP = hasCompany ? early(() => loadTenantCompanies(tenantId)) : null
-      const emailsP = early(() =>
-        emailsByUserId(
-          employeesP.then((r) => ((r.data ?? []) as unknown as Array<{ user_id: string | null }>).map((row) => row.user_id).filter((id): id is string => !!id)),
-        ),
-      )
-      const { data, error } = await employeesP
-
-      if (error) {
-        next(new Error(`GET /employees: ${error.message}`))
+/**
+ * GET /employees/:id — 單一員工（員工內頁用，不必為了看一人把全公司名冊含個資抓下來）。
+ * 權限、租戶條件、欄位遮蔽、`?include=profile` 與上面的清單完全相同（同一支 loadEmployeeRows）；
+ * 查無、別的租戶、id 不是 uuid → 404 not_found。
+ */
+employeesRouter.get(
+  "/employees/:id",
+  requireAuth,
+  requireTenant,
+  requireCapability("hr.employees", "view"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = z.string().uuid().safeParse(req.params.id)
+      const { employees, sensitive } = id.success
+        ? await loadEmployeeRows(req, res.locals.tenantId as string, id.data)
+        : { employees: [], sensitive: false }
+      if (sensitive) res.setHeader("Cache-Control", "no-store")
+      if (!employees[0]) {
+        res.status(404).json({ error: "not_found" })
         return
       }
-      // email 在 auth.users 不在 employees 表：一次撈回本租戶員工綁定的帳號 email 補到每列，
-      // user_id 為 null 或帳號已不存在 → null。
-      const companyName = new Map(
-        companiesP ? (await companiesP).map((c) => [c.id, c.name] as const) : [],
-      )
-      // employment_state：由 status＋到職日＋離職日推導的生命週期階段
-      // （pre_hire/active/leaving/deactivated/terminated，@hr/rules
-      // deriveEmploymentState），不存 DB；純新增欄位，舊前端忽略即可。
-      // 時區讀不到就用預設台北，不要讓列表掛掉。
-      const today = todayKey(await getTenantTimezone(tenantId).catch(() => "Asia/Taipei"))
-      const rows: Array<Record<string, unknown>> = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((row) => {
-        const companyId = (row.company_id as string | null | undefined) ?? null
-        return {
-          ...row,
-          employment_state: deriveEmploymentState(
-            {
-              status: (row.status as string | null | undefined) ?? null,
-              hire_date: (row.hire_date as string | null | undefined) ?? null,
-              terminated_at: (row.terminated_at as string | null | undefined) ?? null,
-            },
-            today,
-          ),
-          default_shift_id: (row.default_shift_id as string | null | undefined) ?? null,
-          features: canSeePayFeatures ? normalizeEmployeeFeatures(row.features) : withoutPayFeatures(normalizeEmployeeFeatures(row.features)),
-          // 未套 0072 → 一律 null；存的 id 不在本租戶名冊（理論上不會發生）→ 名稱 null。
-          company_id: companyId,
-          company_name: companyId ? (companyName.get(companyId) ?? null) : null,
-        }
-      })
-      const [emails, extras] = await Promise.all([
-        emailsP,
-        profileFields
-          ? loadProfileExtras(tenantId, rows.map((row) => row.id as string), profileFields)
-          : Promise.resolve(null),
-      ])
-      // 沒有 profile 列的員工也是整組鍵、全 null；鍵集合跟著呼叫者角色的欄位對照走。
-      const noProfile = profileFields ? emptyProfileExtras(profileFields) : {}
-      const employees = rows.map((row) => ({
-        ...row,
-        email: row.user_id ? (emails.get(row.user_id as string) ?? null) : null,
-        // 財務層＋include=profile 才展開個資；其餘情況不加任何鍵。
-        ...(extras ? (extras.get(row.id as string) ?? noProfile) : {}),
-      }))
-      // 帶了身分證／匯款帳號的回應不准被瀏覽器或中介快取落地。
-      if (extras) res.setHeader("Cache-Control", "no-store")
-      res.status(200).json({ employees })
+      res.status(200).json({ employee: employees[0] })
     } catch (err) {
       next(err)
     }

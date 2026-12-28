@@ -304,7 +304,7 @@ describe("平台管理員的待辦清單", () => {
       text: "法規檢查有 2 個來源逾期未檢查",
       title: notice,
       count: "",
-      href: "/admin/settings/law-watch",
+      href: "/admin/law-tracking?view=updates",
       tone: "quiet",
     });
     expect(items(hrSummary({ lawWatchNotice: null })).some((i) => i.key === "lawWatch")).toBe(false);
@@ -427,7 +427,7 @@ describe("模組開關", () => {
 describe("下鑽連結與下游頁讀網址", () => {
   it("bossLinks 帶篩選", () => {
     expect(bossLinks.attendanceAnomalies("2026-10")).toBe("/admin/attendance-statements?period=2026-10&anomaly=1");
-    expect(bossLinks.overtimeDrafts).toBe("/admin/overtime-settlements?status=draft&all=1");
+    expect(bossLinks.overtimeDrafts).toBe("/admin/expenses?section=overtime&status=draft&all=1");
     expect(bossLinks.leaveApprovals).toBe("/admin/approvals?status=pending");
     expect(bossLinks.disbursementApprovals).toBe("/admin/disbursements/approvals");
   });

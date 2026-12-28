@@ -99,6 +99,21 @@ describe("專案明細頁：存檔後重新載入", () => {
     await m.unmount();
   });
 
+  it("只改專案欄位：沿用不受影響的部分；其他重抓、或上一次沒讀完時整份重抓", async () => {
+    const first = data("p1", "甲案");
+    h.load.mockResolvedValueOnce(first);
+    const m = await mount(<Page />);
+    h.load.mockRejectedValueOnce(new Error("[500] boom"));
+    await save();
+    expect(h.load.mock.calls[1]![1].keep).toBe(first);
+    h.load.mockResolvedValue(data("p1", "甲案"));
+    await save();
+    expect(h.load.mock.calls[2]![1].keep).toBeUndefined();
+    await act(async () => void (h.status!.load as () => Promise<void>)());
+    expect(h.load.mock.calls[3]![1].keep).toBeUndefined();
+    await m.unmount();
+  });
+
   it("未儲存的申請單輸入：重抓後保留；別欄換成新值；跟新資料一致就清掉", async () => {
     h.load.mockResolvedValueOnce(data("p1", "甲案"));
     const m = await mount(<Page />);

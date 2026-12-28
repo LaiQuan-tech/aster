@@ -5,6 +5,7 @@
  * 只是照後端回傳渲染，不自行 gate。
  */
 import { apiErrorMessage, apiFetch, type ApiError } from "./api-client"
+import { getDirectoryCached } from "./directory-cache"
 import { uploadToSignedUrl } from "./supabase-browser"
 
 export type ShareMode = "pool_pct" | "fixed_amount"
@@ -481,7 +482,7 @@ export interface ProjectSettingsResponse {
 }
 
 export function getProjectSettings() {
-  return apiFetch<ProjectSettingsResponse>("/project-settings")
+  return getDirectoryCached<ProjectSettingsResponse>("/project-settings")
 }
 
 export function updateProjectSettings(body: Partial<ProjectSettings>) {

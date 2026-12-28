@@ -33,6 +33,7 @@ import {
   type BillingDisbursementView,
 } from "@/lib/billing-disbursement";
 import { getMeCached } from "@/lib/ess-state";
+import { fetchPage, peekPage } from "@/lib/page-cache";
 import type { ApiError } from "@/lib/api-client";
 import LedgerView from "./_views/LedgerView";
 import ReceivablesView from "./_views/ReceivablesView";
@@ -63,6 +64,18 @@ const VIEW_HEADINGS: Record<BillingDisbursementView, string> = {
  *     records      放款紀錄（原「匯款紀錄」：篩選／匯出／已付但無匯款單／新增匯款／送簽）
  *   待簽核、年度總覽仍是子分頁（/admin/disbursements/approvals、/pivot），放款單明細仍在 /admin/disbursements/[id]。
  */
+/** 三個檢視共用的基本資料；放款紀錄沒有篩選時也用這裡的 listDisbursements。 */
+const fetchBase = (scopeId: string | null) =>
+  Promise.all([
+    getDisbursementSummary({ companyId: scopeId ?? undefined }),
+    listVendors(undefined, { bankVerified: true }),
+    listCompanies(),
+    listProjects(),
+    getPayables(),
+    listDisbursements(),
+    getReceivables("open", "all", scopeId),
+  ]);
+
 function BillingDisbursementsPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -94,7 +107,10 @@ function BillingDisbursementsPage() {
   const [disbursements, setDisbursements] = useState<Disbursement[]>([]);
   const [openReceivables, setOpenReceivables] = useState<ReceivablesResponse | null>(null);
   const [allReceivables, setAllReceivables] = useState<ReceivablesResponse | null>(null);
+  const [recordsTotal, setRecordsTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  /** 畫面上的金額與狀態還沒跟伺服器對過（先畫了上次的，或沒讀到）：核准、批次放款、建單、送簽一律停用。 */
+  const [stale, setStale] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -114,20 +130,9 @@ function BillingDisbursementsPage() {
     void companyId; // 換公司就重抓
     const scopeId = currentCompanyId();
     const seq = ++baseSeq.current;
-    setLoading(true);
+    setStale(true);
     setError(null);
-    try {
-      const manualP = listManualPaidPayments({ companyId: scopeId ?? undefined }).catch(() => null);
-      const [s, v, c, p, pay, list, rec] = await Promise.all([
-        getDisbursementSummary({ companyId: scopeId ?? undefined }),
-        listVendors(undefined, { bankVerified: true }),
-        listCompanies(),
-        listProjects(),
-        getPayables(),
-        listDisbursements(),
-        getReceivables("open", "all", scopeId),
-      ]);
-      if (seq !== baseSeq.current) return;
+    const show = ([s, v, c, p, pay, list, rec]: Awaited<ReturnType<typeof fetchBase>>) => {
       setSummary(s);
       setVendors(v.vendors);
       setCompanies(c.companies);
@@ -136,8 +141,22 @@ function BillingDisbursementsPage() {
       setAcceptanceTracked(pay.acceptanceTracked === true);
       setToday(pay.today);
       setDisbursements(list.disbursements);
+      setRecordsTotal(list.totals?.count ?? list.disbursements.length);
       setOpenReceivables(rec);
       setAllReceivables(null);
+    };
+    // 剛看過同一家公司：先畫上次的，背景更新。
+    const key = `/disbursements#base?companyId=${scopeId ?? ""}`;
+    const old = peekPage<Awaited<ReturnType<typeof fetchBase>>>(key);
+    if (old) show(old);
+    setLoading(!old);
+    try {
+      const manualP = listManualPaidPayments({ companyId: scopeId ?? undefined }).catch(() => null);
+      const fresh = await fetchPage(key, () => fetchBase(scopeId));
+      if (seq !== baseSeq.current) return;
+      show(fresh);
+      setStale(false);
+      const pay = fresh[4];
       void manualP.then((manual) => seq === baseSeq.current && setManualPaid(manual ? summarizeManualPaid(manual.items, pay.today) : null));
     } catch (err) {
       if (seq === baseSeq.current) setError(apiErrorMessage(err, "載入失敗"));
@@ -259,7 +278,7 @@ function BillingDisbursementsPage() {
   /** 專案頁「開放款單」帶 ?pay=期款 id 進來：資料載好後直接開好表單（只做一次，網址同時清掉）。 */
   const payParam = searchParams.get("pay");
   useEffect(() => {
-    if (!payParam || loading || !summary) return;
+    if (!payParam || loading || stale || !summary) return;
     const row = payables.find((p) => p.subcontractPaymentId === payParam);
     const linked = activeDisbursements.find((d) => d.allocations.some((a) => a.subcontractPaymentId === payParam));
     if (linked) setError(`這期款項已經在放款單 ${linked.disbursementNo} 上，不用再開。`);
@@ -269,7 +288,7 @@ function BillingDisbursementsPage() {
     params.delete("pay");
     router.replace(params.size > 0 ? `${pathname}?${params.toString()}` : pathname, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看網址參數與資料是否載好
-  }, [payParam, loading, summary]);
+  }, [payParam, loading, stale, summary]);
 
   const formRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -317,6 +336,7 @@ function BillingDisbursementsPage() {
   }
 
   const unreceived = openReceivables?.summary;
+  const recordsBase = { records: disbursements, total: recordsTotal, loading, stale };
 
   return (
     <>
@@ -369,7 +389,7 @@ function BillingDisbursementsPage() {
                   <span className="tabular-nums font-semibold">{fmtMoney(d.amount)}</span>
                   {d.purpose && <span className="text-gray-500">{d.purpose}</span>}
                   <div className="grow" />
-                  <button type="button" disabled={approvingId === d.id} onClick={() => void handleApprove(d.id)} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">{approvingId === d.id ? "核准中…" : "核准放款"}</button>
+                  <button type="button" disabled={stale || approvingId === d.id} onClick={() => void handleApprove(d.id)} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">{approvingId === d.id ? "核准中…" : "核准放款"}</button>
                 </li>
               ))}
             </ul>
@@ -390,6 +410,7 @@ function BillingDisbursementsPage() {
             acceptanceTracked={acceptanceTracked}
             today={today}
             loading={loading || (scope === "all" && !allReceivables)}
+            stale={stale}
             q={q}
             scope={scope}
             onScopeChange={setScope}
@@ -403,12 +424,13 @@ function BillingDisbursementsPage() {
           activeDisbursements={activeDisbursements}
           acceptanceTracked={acceptanceTracked}
           loading={loading}
+          stale={stale}
           q={q}
           onCreateFromGroup={openCreateFromGroup}
         />
       )}
       {view === "records" && (
-        <RecordsView vendors={vendors} companies={companies} projects={projects} reloadKey={reloadKey} onCreateBlank={openCreateBlank} />
+        <RecordsView vendors={vendors} companies={companies} projects={projects} reloadKey={reloadKey} base={recordsBase} onChanged={reloadAll} onCreateBlank={openCreateBlank} />
       )}
 
       {formOpen && (

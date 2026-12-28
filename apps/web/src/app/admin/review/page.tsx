@@ -2,7 +2,7 @@
 
 /**
  * 統一審核中心 /admin/review：所有「輪到我處理」的審核攤成一列佇列，一處核准／退回。
- * 來源（全部既有 API，allSettled 平行抓，單類失敗／403／模組關就隱藏該類）：
+ * 來源（全部既有 API，各自抓、先到先畫；403／模組關就隱藏該類，其他失敗在上方列出是哪幾類）：
  * 表單簽核、放款（mine）、遲到說明（canDecide）、出勤月表（本月＋上月，主管審＋財務核准）、
  * 本期報銷（只能退件）、本期假單核銷、獎金批次、廠商帳戶變更、個資異動、
  * 招募（錄用／職缺，模組啟用才抓）、考核定案（模組啟用才抓）、公告簽收待簽數（只顯示＋連結）。
@@ -10,13 +10,12 @@
  * 權限用 API 旗標（mine／canDecide／canApprove／清單本身），不在前端猜角色。
  * 退回原因：表單簽核維持原行為（選填），其餘必填，placeholder 標示。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Card, ConfirmDialog, Empty, ErrorText, Pill, inputCls } from "@/components/admin-ui";
 import {
   approveRequest,
   getCandidates,
-  getEmployees,
   getExpenseCategories,
   getExpenseClaims,
   getJobRequisitions,
@@ -27,6 +26,7 @@ import {
   updateOffer,
 } from "@/lib/admin-api";
 import { adminModulesOf, isModuleEnabled } from "@/lib/admin-nav";
+import type { ApiError } from "@/lib/api-client";
 import { isOwnRequestError, OWN_REQUEST_TEXT } from "@/lib/approval-view";
 import {
   approveAttendanceSheet,
@@ -46,6 +46,7 @@ import {
 } from "@/lib/disbursements-api";
 import { getPendingApprovals } from "@/lib/ess-api";
 import { getBrandingCached, invalidateEssCounts } from "@/lib/ess-state";
+import { getEmployeesCached } from "@/lib/directory-cache";
 import { finalizeKpiReview, listKpiReviews } from "@/lib/kpi-api";
 import { decideLateReport, getUndecidedLateReports, lateDecisionErrorMessage } from "@/lib/late-reports-api";
 import { LATE_REPORTS_CHANGED_EVENT } from "@/lib/late-reason";
@@ -74,6 +75,8 @@ import {
   type ReviewActionId,
   type ReviewFilter,
   type ReviewItem,
+  type ReviewKind,
+  type ReviewSources,
 } from "@/lib/review-center";
 import { consentPromptText, employeeConfirmText } from "@/lib/statutory-split-prompt";
 
@@ -122,98 +125,145 @@ function actionError(item: ReviewItem, err: unknown): string {
   }
 }
 
+type SourceKey =
+  | "forms" | "disbursements" | "late" | "sheets" | "expenses" | "leaveSettlement" | "bonus" | "vendorBank" | "profile"
+  | "offers" | "requisitions" | "kpi" | "announcements" | "employees" | "categories" | "candidates";
+type SourceState = "loading" | "ok" | "failed" | "denied" | "off";
+
+/** 每個來源：抓什麼、放進佇列的哪一欄。kind＝對應的審核類型（名稱對照表沒有）；module＝要啟用該模組才抓。 */
+const SOURCES: Record<SourceKey, { kind?: ReviewKind; module?: "recruitment" | "kpi"; empty: ReviewSources; load: () => Promise<ReviewSources> }> = {
+  forms: { kind: "form", empty: { forms: null }, load: async () => ({ forms: (await getPendingApprovals()).requests }) },
+  disbursements: {
+    kind: "disbursement", empty: { disbursements: null },
+    load: async () => ({ disbursements: (await getPendingDisbursementApprovals()).disbursements }),
+  },
+  late: { kind: "late", empty: { late: null }, load: async () => ({ late: await getUndecidedLateReports() }) },
+  sheets: {
+    kind: "sheet", empty: { sheets: null },
+    load: async () => ({ sheets: await loadSheets([currentMonthTaipei(), previousPeriod(currentMonthTaipei())]) }),
+  },
+  expenses: {
+    kind: "expense", empty: { expenses: null },
+    load: async () => ({ expenses: (await getExpenseClaims({ period: currentMonthTaipei(), status: "submitted" })).claims }),
+  },
+  leaveSettlement: {
+    kind: "leave_settlement", empty: { leaveSettlement: null },
+    load: async () => {
+      const period = currentMonthTaipei();
+      return { leaveSettlement: { period, items: (await listLeaveSettlements({ period, status: "unsettled" })).items } };
+    },
+  },
+  bonus: { kind: "bonus", empty: { bonus: null }, load: async () => ({ bonus: await getMyBonusApprovals() }) },
+  vendorBank: {
+    kind: "vendor_bank", empty: { vendorBankChanges: null },
+    load: async () => ({ vendorBankChanges: (await listVendorBankChanges({ status: "pending" })).requests }),
+  },
+  profile: {
+    kind: "profile", empty: { profileChanges: null },
+    load: async () => ({ profileChanges: (await listProfileChangeRequests("pending")).requests }),
+  },
+  offers: {
+    kind: "offer", module: "recruitment", empty: { offers: null },
+    load: async () => ({ offers: (await getOffers({ status: "draft" })).offers }),
+  },
+  requisitions: {
+    kind: "requisition", module: "recruitment", empty: { requisitions: null },
+    load: async () => ({ requisitions: (await getJobRequisitions({ status: "pending_approval" }))["job-requisitions"] }),
+  },
+  kpi: {
+    kind: "kpi", module: "kpi", empty: { kpiReviews: null },
+    load: async () => ({ kpiReviews: (await listKpiReviews({ status: "submitted" })).reviews }),
+  },
+  announcements: { kind: "announcement", empty: { announcements: null }, load: async () => ({ announcements: await loadAnnouncementPending() }) },
+  employees: {
+    empty: {},
+    load: async () => {
+      const map = new Map((await getEmployeesCached()).employees.map((e) => [e.id, e.emp_no ? `${e.emp_no} · ${e.name}` : e.name]));
+      return { employeeName: (id) => map.get(id) ?? null };
+    },
+  },
+  categories: {
+    empty: {},
+    load: async () => {
+      const map = new Map((await getExpenseCategories()).categories.map((c) => [c.id, c.name]));
+      return { expenseCategoryName: (id) => map.get(id) ?? null };
+    },
+  },
+  candidates: {
+    module: "recruitment", empty: {},
+    load: async () => {
+      const map = new Map((await getCandidates()).candidates.map((c) => [c.id, c.name]));
+      return { candidateName: (id) => map.get(id) ?? null };
+    },
+  },
+};
+const SOURCE_KEYS = Object.keys(SOURCES) as SourceKey[];
+
 export default function ReviewCenterPage() {
-  const [items, setItems] = useState<ReviewItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [data, setData] = useState<ReviewSources>({});
+  const [states, setStates] = useState<Partial<Record<SourceKey, SourceState>>>({});
+  /** 剛處理完的列：先收掉，該類重抓回來後以伺服器為準。 */
+  const [done, setDone] = useState<Record<string, ReviewKind>>({});
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [consent, setConsent] = useState<{ message: string; item: ReviewItem } | null>(null);
+  /** 每個來源各自的序號：慢回來的舊回應不蓋新的。 */
+  const seqs = useRef<Partial<Record<SourceKey, number>>>({});
 
-  const load = useCallback(async (initial = false) => {
-    if (initial) setLoading(true);
-    else setRefreshing(true);
-    try {
-      // 模組開關（招募／考核啟用才抓）；branding 有快取、頁框已抓過，失敗就當模組未啟用。
-      const modules = adminModulesOf(await getBrandingCached().then((r) => r.features).catch(() => null));
-      const period = currentMonthTaipei();
-      const periods = [period, previousPeriod(period)];
-      const notEnabled = Promise.reject(new Error("module_disabled"));
-
-      const [
-        forms, disbursements, late, sheets, expenses, leaveSettlement, bonus,
-        vendorBank, profile, offers, requisitions, kpi, announcements,
-        employees, categories, candidates,
-      ] = await Promise.allSettled([
-        getPendingApprovals(),
-        getPendingDisbursementApprovals(),
-        getUndecidedLateReports(),
-        loadSheets(periods),
-        getExpenseClaims({ period, status: "submitted" }),
-        listLeaveSettlements({ period, status: "unsettled" }),
-        getMyBonusApprovals(),
-        listVendorBankChanges({ status: "pending" }),
-        listProfileChangeRequests("pending"),
-        isModuleEnabled(modules, "recruitment") ? getOffers({ status: "draft" }) : notEnabled,
-        isModuleEnabled(modules, "recruitment") ? getJobRequisitions({ status: "pending_approval" }) : notEnabled,
-        isModuleEnabled(modules, "kpi") ? listKpiReviews({ status: "submitted" }) : notEnabled,
-        loadAnnouncementPending(),
-        getEmployees(),
-        getExpenseCategories(),
-        isModuleEnabled(modules, "recruitment") ? getCandidates() : notEnabled,
-      ]);
-
-      const employeeMap = new Map(
-        employees.status === "fulfilled" ? employees.value.employees.map((e) => [e.id, e.emp_no ? `${e.emp_no} · ${e.name}` : e.name]) : [],
-      );
-      const categoryMap = new Map(
-        categories.status === "fulfilled" ? categories.value.categories.map((c) => [c.id, c.name]) : [],
-      );
-      const candidateMap = new Map(
-        candidates.status === "fulfilled" ? candidates.value.candidates.map((c) => [c.id, c.name]) : [],
-      );
-
-      // 單類失敗（403／模組關）隱藏該類；全部主來源都失敗才顯示錯誤，不假裝「全部處理完」。
-      const mainSources = [forms, disbursements, late, sheets, expenses, leaveSettlement, bonus, vendorBank, profile, announcements];
-      const moduleSources = [offers, requisitions, kpi].filter(
-        (r) => !(r.status === "rejected" && r.reason instanceof Error && r.reason.message === "module_disabled"),
-      );
-      const allFailed = [...mainSources, ...moduleSources].every((r) => r.status === "rejected");
-
-      setItems(
-        buildReviewQueue({
-          forms: forms.status === "fulfilled" ? forms.value.requests : null,
-          disbursements: disbursements.status === "fulfilled" ? disbursements.value.disbursements : null,
-          late: late.status === "fulfilled" ? late.value : null,
-          sheets: sheets.status === "fulfilled" ? sheets.value : null,
-          expenses: expenses.status === "fulfilled" ? expenses.value.claims : null,
-          leaveSettlement:
-            leaveSettlement.status === "fulfilled" ? { period, items: leaveSettlement.value.items } : null,
-          bonus: bonus.status === "fulfilled" ? bonus.value : null,
-          vendorBankChanges: vendorBank.status === "fulfilled" ? vendorBank.value.requests : null,
-          profileChanges: profile.status === "fulfilled" ? profile.value.requests : null,
-          offers: offers.status === "fulfilled" ? offers.value.offers : null,
-          requisitions: requisitions.status === "fulfilled" ? requisitions.value["job-requisitions"] : null,
-          kpiReviews: kpi.status === "fulfilled" ? kpi.value.reviews : null,
-          announcements: announcements.status === "fulfilled" ? announcements.value : null,
-          employeeName: (id) => employeeMap.get(id) ?? null,
-          expenseCategoryName: (id) => categoryMap.get(id) ?? null,
-          candidateName: (id) => candidateMap.get(id) ?? null,
-        }),
-      );
-      setError(allFailed ? "審核清單載入失敗，請重新整理再試。" : null);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+  /** 各來源各自抓、先到先畫；一個失敗只影響自己那一類。 */
+  const load = useCallback(async (keys: readonly SourceKey[] = SOURCE_KEYS) => {
+    // 模組開關（招募／考核啟用才抓）；branding 有快取、頁框已抓過，失敗就當模組未啟用。
+    const modules = getBrandingCached().then((r) => r.features).catch(() => null).then(adminModulesOf);
+    setStates((prev) => ({ ...prev, ...Object.fromEntries(keys.map((k) => [k, "loading"])) }));
+    await Promise.all(
+      keys.map(async (key) => {
+        const seq = (seqs.current[key] ?? 0) + 1;
+        seqs.current[key] = seq;
+        const src = SOURCES[key];
+        let piece = src.empty;
+        let state: SourceState = "ok";
+        try {
+          if (src.module && !isModuleEnabled(await modules, src.module)) state = "off";
+          else piece = await src.load();
+        } catch (err) {
+          const status = (err as ApiError).status;
+          state = status === 403 || status === 404 ? "denied" : "failed"; // 沒權限／模組關：照舊隱藏該類
+        }
+        if (seqs.current[key] !== seq) return;
+        setData((prev) => ({ ...prev, ...piece }));
+        setStates((prev) => ({ ...prev, [key]: state }));
+        setDone((prev) => Object.fromEntries(Object.entries(prev).filter(([, kind]) => kind !== src.kind)));
+      }),
+    );
   }, []);
 
   useEffect(() => {
-    void load(true);
+    void load();
   }, [load]);
+
+  // 公告只看不簽、又要逐則查人數（最慢）：固定排在最後，晚到也不會把上面的核准鈕往下推。
+  const items = useMemo(() => {
+    const { announcements, ...rest } = data;
+    return [...buildReviewQueue(rest), ...buildReviewQueue({ announcements })].filter((item) => !(item.key in done));
+  }, [data, done]);
+  const refreshing = SOURCE_KEYS.some((k) => (states[k] ?? "loading") === "loading");
+  /** 第一次載入還有會插進清單的類別沒到：列的位置還會動，先不給按，免得按到別筆。 */
+  const [settled, setSettled] = useState(false);
+  const arrived = SOURCE_KEYS.every((k) => k === "announcements" || !SOURCES[k].kind || (states[k] ?? "loading") !== "loading");
+  useEffect(() => {
+    if (arrived) setSettled(true);
+  }, [arrived]);
+  const failed = SOURCE_KEYS.filter((k) => states[k] === "failed" && SOURCES[k].kind).map((k) => REVIEW_KIND_LABEL[SOURCES[k].kind!]);
+  const mainStates = SOURCE_KEYS.filter((k) => SOURCES[k].kind && states[k] !== "off").map((k) => states[k] ?? "loading");
+  const allFailed = mainStates.every((st) => st === "failed" || st === "denied");
+  const loadError = allFailed
+    ? "審核清單載入失敗，請重新整理再試。"
+    : failed.length > 0
+      ? `${failed.join("、")}載入失敗，請重新整理再試。`
+      : null;
 
   const counts = useMemo(() => countReviewQueue(items), [items]);
   const visible = useMemo(() => filterReviewQueue(items, filter), [items, filter]);
@@ -244,27 +294,27 @@ export default function ReviewCenterPage() {
     setError(null);
     setMsg(null);
     try {
-      let done = "";
+      let result = "";
       switch (p.kind) {
         case "form":
           if (actionId === "approve") await approveRequest(p.row.id, note || undefined, overLimitConsent);
           else await rejectRequest(p.row.id, note || undefined);
-          done = actionId === "approve" ? "已核准" : "已駁回";
+          result = actionId === "approve" ? "已核准" : "已駁回";
           break;
         case "disbursement": {
           if (actionId === "approve") {
             const res = await approveDisbursement(p.row.id, note || undefined);
-            done = res.status === "approved" ? "已核准，可以放款了" : `已送往第 ${res.currentStep} 關`;
+            result = res.status === "approved" ? "已核准，可以放款了" : `已送往第 ${res.currentStep} 關`;
           } else {
             await rejectDisbursement(p.row.id, note);
-            done = "已退回";
+            result = "已退回";
           }
           break;
         }
         case "late":
           await decideLateReport(p.row.id, actionId === "exempt" ? "exempt" : "affects", note || undefined);
           window.dispatchEvent(new Event(LATE_REPORTS_CHANGED_EVENT));
-          done = actionId === "exempt" ? "已決定：不影響全勤" : "已決定：影響全勤";
+          result = actionId === "exempt" ? "已決定：不影響全勤" : "已決定：影響全勤";
           break;
         case "sheet":
           if (p.row.status === "submitted") {
@@ -274,51 +324,53 @@ export default function ReviewCenterPage() {
           } else {
             await returnAttendanceSheet(p.row.id, note);
           }
-          done = actionId === "approve" ? "已核准" : "已退回";
+          result = actionId === "approve" ? "已核准" : "已退回";
           break;
         case "expense":
           await rejectExpenseClaim(p.row.id, note);
-          done = "已退件";
+          result = "已退件";
           break;
         case "leave_settlement": {
           const res = await settleLeaveRequests(p.period, [p.row.id]);
           if (res.settled === 0) throw new Error(`未能核銷：${summarizeSkipped(res.skipped) || "請到假單核銷頁查看"}`);
-          done = "已核銷";
+          result = "已核銷";
           break;
         }
         case "bonus":
           if (actionId === "approve") await approveBonusRun(p.row.run.id);
           else await returnBonusRun(p.row.run.id, note);
-          done = actionId === "approve" ? "已核准" : "已退回";
+          result = actionId === "approve" ? "已核准" : "已退回";
           break;
         case "vendor_bank":
           await decideVendorBankChange(p.row.id, actionId === "approve" ? "approve" : "reject", note || undefined);
-          done = actionId === "approve" ? "已核准，收款帳戶已更新" : "已退回";
+          result = actionId === "approve" ? "已核准，收款帳戶已更新" : "已退回";
           break;
         case "profile":
           if (actionId === "approve") await approveProfileChange(p.row.id, note || undefined);
           else await rejectProfileChange(p.row.id, note);
-          done = actionId === "approve" ? "已核准並套用" : "已退回";
+          result = actionId === "approve" ? "已核准並套用" : "已退回";
           break;
         case "offer":
           await updateOffer(p.row.id, { status: "approved" });
-          done = "已核准";
+          result = "已核准";
           break;
         case "requisition":
           await updateJobRequisition(p.row.id, { status: "open" });
-          done = "已核准開放";
+          result = "已核准開放";
           break;
         case "kpi":
           await finalizeKpiReview(p.row.id);
-          done = "已定案";
+          result = "已定案";
           break;
         case "announcement":
           break;
       }
-      setMsg(`${done}：${REVIEW_KIND_LABEL[item.kind]}・${item.title}`);
+      setMsg(`${result}：${REVIEW_KIND_LABEL[item.kind]}・${item.title}`);
       setNotes((prev) => ({ ...prev, [item.key]: "" }));
       invalidateEssCounts();
-      await load();
+      setDone((prev) => ({ ...prev, [item.key]: item.kind }));
+      // 只重抓這一類。
+      void load(SOURCE_KEYS.filter((k) => SOURCES[k].kind === item.kind));
     } catch (err) {
       // 表單超限 409：同意對話框，同意後帶 overLimitConsent 重送（同簽核頁）。
       const consentText = item.kind === "form" && actionId === "approve" ? consentPromptText(err) : null;
@@ -329,11 +381,11 @@ export default function ReviewCenterPage() {
     }
   }
 
-  if (loading) return <Card><Empty>載入中…</Empty></Card>;
+  if (items.length === 0 && refreshing) return <Card><Empty>載入中…</Empty></Card>;
 
   return (
     <div className="space-y-4">
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ?? loadError}</ErrorText>
       {msg && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{msg}</p>}
 
       {/* 總數＋類型篩選（每類帶筆數） */}
@@ -354,7 +406,9 @@ export default function ReviewCenterPage() {
       )}
 
       <Card>
-        {counts.total === 0 ? (
+        {counts.total === 0 && loadError ? (
+          <Empty>沒有讀到待處理的審核。</Empty>
+        ) : counts.total === 0 ? (
           <div className="py-10 text-center">
             <p className="text-[17px] font-semibold text-gray-800">全部處理完了</p>
             <p className="mt-1 text-sm text-gray-500">目前沒有待你處理的審核。</p>
@@ -408,7 +462,7 @@ export default function ReviewCenterPage() {
                           size="sm"
                           variant={action.tone === "primary" ? "primary" : "secondary"}
                           className={action.tone === "danger" ? "text-red-600" : undefined}
-                          disabled={busy}
+                          disabled={busy || !settled}
                           loading={busy}
                           onClick={() => void act(item, action.id)}
                         >

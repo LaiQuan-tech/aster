@@ -23,6 +23,7 @@ export default function PayablesView({
   activeDisbursements,
   acceptanceTracked,
   loading,
+  stale,
   q,
   onCreateFromGroup,
 }: {
@@ -31,6 +32,8 @@ export default function PayablesView({
   activeDisbursements: Disbursement[];
   acceptanceTracked: boolean;
   loading: boolean;
+  /** 資料還沒跟伺服器對過（更新中或沒讀到）：不能建單。 */
+  stale: boolean;
   q: string;
   onCreateFromGroup: (group: PayableGroupView, chosen: Payable[]) => void;
 }) {
@@ -85,7 +88,7 @@ export default function PayablesView({
                     onCreateFromGroup(group, chosen);
                     setSelected({});
                   }}
-                  disabled={!group.rows.some((r) => selected[r.subcontractPaymentId])}
+                  disabled={stale || !group.rows.some((r) => selected[r.subcontractPaymentId])}
                 >
                   建立匯款
                 </PrimaryButton>

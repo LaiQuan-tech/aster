@@ -44,7 +44,7 @@ export function FormParametersCard() {
     try {
       // 後端對 formParameters 是整鍵取代：先讀最新的值，再疊上這次改過的欄位；沒設定過、也沒碰的欄位維持「沒設定」。
       // 只送自己的鍵：不要把整包 features 送回去，否則舊的老闆、解鎖名單會被當成有人在改。
-      const latest = formParametersOf((await getBranding()).features);
+      const latest = formParametersOf((await getBranding({ fresh: true })).features);
       const formParameters = mergeFormParameters(latest, formEdits);
       const saved = await saveTenantSettings({ features: { formParameters } });
       setStoredFormParams(saved.features ? formParametersOf(saved.features) : formParameters);

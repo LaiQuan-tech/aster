@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/lib/api-client", () => ({
+  onApiMutation: () => () => {},
   apiFetch: () => Promise.reject(new Error("no network in tests")),
   apiErrorMessage: (_e: unknown, f: string) => f,
 }));

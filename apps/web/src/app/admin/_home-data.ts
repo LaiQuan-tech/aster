@@ -6,7 +6,7 @@ import type { HomePeriod, HomeViewer, Load, LinkOn, MyApprovals, SummaryLoad } f
 import { bossLinks } from "@/lib/boss-dashboard";
 import { defaultActiveCompanyId } from "@/lib/company-options";
 import { getBossSummary, getPendingRequestsCount, type BossSummary } from "@/lib/dashboard-api";
-import { getPendingDisbursementApprovals } from "@/lib/disbursements-api";
+import { getMyPendingDisbursementsShared } from "@/lib/disbursements-api";
 import { getPendingApprovalsCount } from "@/lib/ess-api";
 import { attendanceOf, getGroupMoney, getGroupStatus, type AttendanceStatus, type GroupStatus, type PendingOut, type PeriodMoney } from "@/lib/group-status";
 import { loadErrorText } from "@/lib/load-error";
@@ -116,7 +116,7 @@ export function useTodoSources(input: { viewer: HomeViewer | null; navPending: n
   const readsOwn = viewer === "finance";
   const own = useLoad(readsOwn, getPendingApprovalsCount);
   const disbursements = useLoad(true, async () => {
-    const rows = (await getPendingDisbursementApprovals()).disbursements.filter((d) => d.mine !== false);
+    const rows = (await getMyPendingDisbursementsShared()).disbursements.filter((d) => d.mine !== false);
     return { count: rows.length, amount: rows.reduce((sum, d) => sum + Math.round(Number(d.amount) * 100), 0) / 100 };
   });
   const needsFallback = summary.outdated === true && viewer !== null && linkOn(bossLinks.leaveApprovals);

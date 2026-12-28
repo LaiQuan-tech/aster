@@ -9,6 +9,7 @@
  */
 import { DISBURSEMENT_STATUS_LABELS as SHARED_STATUS_LABELS } from "../../../../packages/rules/src/disbursement-status"
 import { apiErrorMessage, apiFetch, apiDownload } from "./api-client"
+import { getDirectoryCached } from "./directory-cache"
 import { localDateKey } from "./ess-format"
 
 export { buildRemittanceText, copyText, formatBankLine, type RemittanceInfo } from "./remittance"
@@ -523,6 +524,14 @@ export function getPendingDisbursementApprovals(params: { scope?: "mine" | "all"
   return apiFetch<{ scope: "mine" | "all"; disbursements: PendingDisbursementApproval[] }>(
     `/disbursements/pending-approvals${buildQuery(params)}`,
   )
+}
+
+/**
+ * 輪到我簽的放款單，只給「顯示件數」用（首頁待處理、審核中心徽章）：兩處共用，30 秒內不重打，本分頁有任何寫入就重抓。
+ * 要簽核的頁面一律用上面那支，不拿快取。
+ */
+export function getMyPendingDisbursementsShared() {
+  return getDirectoryCached<{ scope: "mine" | "all"; disbursements: PendingDisbursementApproval[] }>("/disbursements/pending-approvals", { ttlMs: 30_000 })
 }
 
 /* ------------------------------------------------------- M5 複委託驗收 -- */

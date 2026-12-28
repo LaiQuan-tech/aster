@@ -24,7 +24,7 @@ import { Button, Card, Empty, ErrorText, Pill, inputCls, useToast } from "@/comp
 import {
   getDepartments,
   getEmployeeProfile,
-  getEmployeesWithProfile,
+  getEmployeeWithProfile,
   getShifts,
   saveEmployeeProfile,
   updateEmployee,
@@ -32,6 +32,7 @@ import {
   type EmployeeWithProfile,
   type Shift,
 } from "@/lib/admin-api";
+import type { ApiError } from "@/lib/api-client";
 import { employeeActionsFor } from "@/lib/employee-actions";
 import {
   EMPLOYEE_ROLES,
@@ -295,14 +296,17 @@ export default function EmployeeDetailPage() {
 
   /**
    * 重抓這位員工；resetPersonal=false 時保留個資欄位的輸入（PUT 失敗後讓 HR 修正重送）。
-   * API 目前沒有單筆 GET /employees/:id（只有 PATCH），所以沿用列表那支 GET /employees?include=profile 再挑出這一位：
-   * 個資欄位（生日／身分證／戶籍地／匯款帳號）只有這支會帶，權限守門也同一套（requireFinance＋HR 才多欄位）。
-   * 員工數百人內回應量可接受；之後若加了單筆端點，換掉這裡即可（回傳形狀相同）。
+   * 只抓這一位（GET /employees/:id），不為了看一人載入全公司含個資的名冊；權限與欄位規則跟名冊那支完全相同。
    */
   const fetchEmployee = useCallback(
     async (resetPersonal = true) => {
-      const res = await getEmployeesWithProfile();
-      const row = (res.employees.find((item) => item.id === id) ?? null) as DetailEmployee | null;
+      const row = (await getEmployeeWithProfile(id).then(
+        (res) => res.employee,
+        (err) => {
+          if ((err as ApiError).status === 404) return null; // 查無這個人
+          throw err;
+        },
+      )) as DetailEmployee | null;
       setEmployee(row);
       setNotFound(row === null);
       if (row) {

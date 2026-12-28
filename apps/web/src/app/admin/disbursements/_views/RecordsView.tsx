@@ -49,6 +49,8 @@ export default function RecordsView({
   companies,
   projects,
   reloadKey,
+  base,
+  onChanged,
   onCreateBlank,
 }: {
   vendors: Vendor[];
@@ -56,9 +58,13 @@ export default function RecordsView({
   projects: ProjectOption[];
   /** 頁面層建單／批次放款後遞增，讓這裡重抓。 */
   reloadKey: number;
+  /** 頁面層已經抓好的「沒有任何篩選」的紀錄：這裡沒篩選時直接用，不再抓一次同樣的資料。 */
+  base: { records: Disbursement[]; total: number; loading: boolean; stale: boolean };
+  /** 送簽之後：整頁重抓（上方的待核准張數也會跟上）。 */
+  onChanged: () => Promise<void>;
   onCreateBlank: () => void;
 }) {
-  const [records, setRecords] = useState<Disbursement[]>([]);
+  const [ownRecords, setRecords] = useState<Disbursement[]>([]);
   const [manualPaid, setManualPaid] = useState<ManualPaidPayment[]>([]);
   const [showManualPaid, setShowManualPaid] = useState(false);
   /** 有資料才顯示（lib/visible-columns）：付款公司／收據編號／分攤專案整批空 → 整欄隱藏，部分空 → 留白。 */
@@ -66,13 +72,9 @@ export default function RecordsView({
     () => visibleColumns(manualPaid, { company: (r) => r.payingCompanyName, receipt: (r) => r.receiptRef }),
     [manualPaid],
   );
-  const showRecords = useMemo(
-    () => visibleColumns(records, { company: (d) => d.payingCompanyName, projects: allocationProjectsText }),
-    [records],
-  );
-  const [loading, setLoading] = useState(false);
+  const [ownLoading, setLoading] = useState(false);
   /** API 回傳的總筆數（totals.count）：筆數列用這個，不要只數當前頁。 */
-  const [recordsTotal, setRecordsTotal] = useState<number | null>(null);
+  const [ownTotal, setRecordsTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [fFrom, setFFrom] = useState("");
@@ -90,13 +92,24 @@ export default function RecordsView({
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [submitMsg, setSubmitMsg] = useState<string | null>(null);
 
+  /** 沒有任何篩選、也沒選公司：跟頁面層抓的是同一份。 */
+  const useBase = !showManualPaid && !fFrom && !fTo && !fVendorId && !fProjectId && !fCompanyId && !fStatus && !fQ;
+  const records = useBase ? base.records : ownRecords;
+  const recordsTotal = useBase ? base.total : ownTotal;
+  const loading = useBase ? base.loading : ownLoading;
+  const showRecords = useMemo(
+    () => visibleColumns(records, { company: (d) => d.payingCompanyName, projects: allocationProjectsText }),
+    [records],
+  );
+
   /** 換公司／篩選很快時，慢回來的舊回應不能蓋掉新的。 */
   const reqSeq = useRef(0);
   const load = useCallback(async () => {
     const seq = ++reqSeq.current;
     void reloadKey; // 外部要求重抓（建單／批次放款之後）：值變了 load 就會換新、effect 重跑
-    setLoading(true);
     setError(null);
+    if (useBase) return;
+    setLoading(true);
     const filters = {
       from: fFrom || undefined,
       to: fTo || undefined,
@@ -121,7 +134,7 @@ export default function RecordsView({
     } finally {
       if (seq === reqSeq.current) setLoading(false);
     }
-  }, [showManualPaid, fFrom, fTo, fVendorId, fProjectId, fCompanyId, fStatus, fQ, reloadKey]);
+  }, [showManualPaid, fFrom, fTo, fVendorId, fProjectId, fCompanyId, fStatus, fQ, reloadKey, useBase]);
 
   useEffect(() => {
     void load();
@@ -153,7 +166,7 @@ export default function RecordsView({
       const res = await submitDisbursement(d.id);
       const first = res.steps[0];
       setSubmitMsg(`${d.disbursementNo} 已送簽：第 1 關 ${first?.candidateNames.join("、") || "簽核人"}（共 ${res.steps.length} 關）`);
-      await load();
+      await onChanged();
     } catch (err) {
       setError(humanizeDisbursementError(err, "送簽失敗"));
     } finally {
@@ -386,7 +399,7 @@ export default function RecordsView({
                         <button
                           type="button"
                           onClick={() => void handleSubmit(d)}
-                          disabled={submittingId === d.id}
+                          disabled={submittingId === d.id || base.stale}
                           className="ml-2 whitespace-nowrap text-xs font-medium disabled:opacity-50"
                           style={{ color: "var(--brand)" }}
                         >

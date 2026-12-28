@@ -41,6 +41,7 @@ import type { SheetFocus } from "@/lib/sheet-focus";
 import { BatchAnomalyCard } from "./_components/BatchAnomalyCard";
 import PayrollMonthPage from "../payroll/page";
 import { getMeCached } from "@/lib/ess-state";
+import { fetchPage, peekPage } from "@/lib/page-cache";
 import { findLatestNonEmptyPeriod } from "@/lib/latest-sheet-period";
 import { payStatusCounts, payStatusOf, type PeriodEmployeesResponse } from "@/lib/payroll-month-api";
 import { PayStatusStats } from "../payroll/_components/PayStatusTag";
@@ -108,6 +109,8 @@ export default function AttendanceStatementsPage() {
   const [sheets, setSheets] = useState<SheetListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  /** 畫面上的月表清單還沒跟伺服器對過（更新中或沒讀到）：產生、批次核准、批次代送一律停用。 */
+  const [stale, setStale] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [statementReload, setStatementReload] = useState(0);
@@ -209,19 +212,27 @@ export default function AttendanceStatementsPage() {
   const loadSheets = useCallback(async () => {
     sheetsSeq.current += 1;
     const seq = sheetsSeq.current;
-    if (sheetsCountRef.current === 0) setLoading(true);
+    const listOf = (p: string) => fetchPage(`/attendance-sheets?period=${p}`, () => listAttendanceSheets({ period: p }));
+    setStale(true);
+    // 剛看過這個月：先畫上次的，背景更新。空的不先畫（可能要往前找月份）。
+    const old = peekPage<{ sheets: SheetListItem[] }>(`/attendance-sheets?period=${period}`);
+    if (old && old.sheets.length > 0) {
+      sheetsCountRef.current = old.sheets.length;
+      setSheets(old.sheets);
+      setLoading(false);
+    } else if (sheetsCountRef.current === 0) setLoading(true);
     try {
       // 往前找月份時剛抓到的那一份：只用一次、只給那個月份用，之後的重抓一律重打。
       const probed = probedSheets.current;
       probedSheets.current = null;
-      const res = probed?.period === period ? { sheets: probed.items } : await listAttendanceSheets({ period });
+      const res = probed?.period === period ? { sheets: probed.items } : await listOf(period);
       if (seq !== sheetsSeq.current) return;
       if (res.sheets.length === 0 && !autoJumped.current && !periodFromUrl.current && !employeeIdRef.current && !filtersActiveRef.current) {
         autoJumped.current = true;
         // 每批 3 個月並行（lib/latest-sheet-period.ts），取最近的非空月份——規則同以前的逐月序列。
         const found = await findLatestNonEmptyPeriod(
           period,
-          async (p) => (await listAttendanceSheets({ period: p })).sheets,
+          async (p) => (await listOf(p)).sheets,
           { isStale: () => seq !== sheetsSeq.current },
         );
         if (seq !== sheetsSeq.current) return;
@@ -235,6 +246,7 @@ export default function AttendanceStatementsPage() {
       autoJumped.current = true;
       sheetsCountRef.current = res.sheets.length;
       setSheets(res.sheets);
+      setStale(false);
       setError(null);
     } catch (err) {
       if (seq === sheetsSeq.current) setError(friendlyError(err, "載入失敗"));
@@ -430,18 +442,18 @@ export default function AttendanceStatementsPage() {
               已月結鎖定
             </span>
           ) : nextStep === "generate" ? (
-            <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }}>產生月表</button>
+            <button type="button" onClick={() => void onGenerate()} disabled={busy || stale} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }}>產生月表</button>
           ) : nextStep === "batch" ? (
-            <button type="button" onClick={() => void onBatchApprove()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} data-testid="batch-approve">一鍵核准 {todo.cleanReadyIds.length} 張無異常</button>
+            <button type="button" onClick={() => void onBatchApprove()} disabled={busy || stale} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} data-testid="batch-approve">一鍵核准 {todo.cleanReadyIds.length} 張無異常</button>
           ) : nextStep === "anomaly" ? (
             <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(true); }} className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>只看待確認（{stats.anyAnomaly} 張）</button>
           ) : nextStep === "manager" ? (
             <Link href="/admin/review" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>到審核中心（等主管 {todo.waitingManager} 張）</Link>
           ) : nextStep === "chase" && todo.notSubmitted > 0 ? (
             // 只剩員工還沒送出的：主按鈕直接給「批次代送」，不用到「更多」裡找。
-            <button type="button" onClick={() => void onBatchSubmit()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="員工還沒送出的月表由你一次代送；有主管的代送後等主管審。">批次代送未送出（{todo.notSubmitted} 張）</button>
+            <button type="button" onClick={() => void onBatchSubmit()} disabled={busy || stale} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="員工還沒送出的月表由你一次代送；有主管的代送後等主管審。">批次代送未送出（{todo.notSubmitted} 張）</button>
           ) : nextStep === "chase" ? (
-            <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="還有在職員工這個月沒有出勤月表，按這裡補產生。">產生月表（還缺 {todo.noSheet} 人）</button>
+            <button type="button" onClick={() => void onGenerate()} disabled={busy || stale} className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50" style={{ backgroundColor: "var(--brand)" }} title="還有在職員工這個月沒有出勤月表，按這裡補產生。">產生月表（還缺 {todo.noSheet} 人）</button>
           ) : nextStep === "payroll" && isHr ? (
             <a href="#payroll-section" className="rounded-md px-4 py-1.5 text-sm font-medium text-white" style={{ backgroundColor: "var(--brand)" }}>往下結算發放鎖定</a>
           ) : nextStep === "payroll" && roleKnown && todo.people > 0 ? (
@@ -456,7 +468,7 @@ export default function AttendanceStatementsPage() {
         {showMore && (
           <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void onGenerate()} disabled={busy} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50">產生月表</button>
+              <button type="button" onClick={() => void onGenerate()} disabled={busy || stale} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50">產生月表</button>
               <button type="button" onClick={() => void onExportAll()} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700">匯出 Excel</button>
               {(todo.notSubmitted > 0 || (autoApprove && todo.waitingApprove > 0)) && periodClose?.status !== "closed" && (
                 <>
@@ -464,7 +476,7 @@ export default function AttendanceStatementsPage() {
                     <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
                     無異常自動核准
                   </label>
-                  <button type="button" onClick={() => void onBatchSubmit()} disabled={busy} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50" data-testid="batch-submit">
+                  <button type="button" onClick={() => void onBatchSubmit()} disabled={busy || stale} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-50" data-testid="batch-submit">
                     批次代送未送出（{todo.notSubmitted}）
                   </button>
                 </>

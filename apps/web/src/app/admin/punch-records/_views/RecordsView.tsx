@@ -26,6 +26,7 @@ import { useEssState } from "@/lib/ess-state";
 import { blankIfEmpty, visibleColumns } from "@/lib/visible-columns";
 import { CollapsibleFilters } from "@/components/CollapsibleFilters";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { punchFilterSummary } from "@/lib/punch-filter-summary";
 const inputCls =
   "w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
@@ -424,6 +425,9 @@ const locationText = (record: PunchRecord) =>
     ? `${record.lat.toFixed(5)}, ${record.lng.toFixed(5)}`
     : `—（${punchLocationReason(record)}）`;
 
+/** 先畫幾列；其餘按「顯示更多」。筆數與匯出都以全部資料計算。 */
+const ROWS_PER_BATCH = 200;
+
 /** 打卡紀錄表（最多上千列）。React.memo：補登表單打字時不重繪整表。 */
 export const RecordsTable = memo(function RecordsTable({
   records,
@@ -436,7 +440,9 @@ export const RecordsTable = memo(function RecordsTable({
   deptName: (employeeId: string) => string;
   empLabel: (id: string) => string;
 }) {
+  const paging = useShowMore(records.length, ROWS_PER_BATCH);
   return (
+    <>
     <StickyTableScroll label="打卡紀錄">
       <table className="w-full text-left text-sm">
         <thead>
@@ -453,7 +459,7 @@ export const RecordsTable = memo(function RecordsTable({
           </tr>
         </thead>
         <tbody>
-          {records.map((r) => (
+          {records.slice(0, paging.shown).map((r) => (
             <tr key={r.id} className="border-b border-gray-50">
               {show.dept && <td className="py-2 pr-4">{blankIfEmpty(deptName(r.employee_id))}</td>}
               <td className="py-2 pr-4 font-medium text-gray-800">{empLabel(r.employee_id)}</td>
@@ -481,5 +487,7 @@ export const RecordsTable = memo(function RecordsTable({
         </tbody>
       </table>
     </StickyTableScroll>
+    <ShowMore total={records.length} shown={paging.shown} onMore={paging.more} />
+    </>
   );
 });

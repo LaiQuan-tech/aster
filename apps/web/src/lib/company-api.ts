@@ -3,6 +3,7 @@
  * 後端見 apps/api/src/routes/{company-pages,employee-mailboxes,vendors}.ts。
  */
 import { apiFetch } from "./api-client"
+import { getDirectoryCached } from "./directory-cache"
 
 /* ------------------------------------------------------------ 公司資訊頁 -- */
 export interface CompanyPage {
@@ -125,7 +126,8 @@ export function listVendors(q?: string, opts: { bankVerified?: boolean } = {}) {
   if (q) qs.set("q", q)
   if (opts.bankVerified) qs.set("bankVerified", "1")
   const s = qs.toString()
-  return apiFetch<{ vendors: Vendor[] }>(`/vendors${s ? `?${s}` : ""}`)
+  const path = `/vendors${s ? `?${s}` : ""}`
+  return q ? apiFetch<{ vendors: Vendor[] }>(path) : getDirectoryCached<{ vendors: Vendor[] }>(path)
 }
 /** `confirmDistinctReason`：名稱與名冊廠商相近（409 vendor_name_similar）但確為不同公司的說明（第八輪，寫嚴格稽核）。 */
 export function createVendor(body: VendorInput & { confirmDistinctReason?: string }) {

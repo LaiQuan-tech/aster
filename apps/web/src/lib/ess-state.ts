@@ -37,6 +37,7 @@ import {
 } from "@/lib/ess-api";
 import { clearBrandingCache, getBrandingCached, resetBrandingCache } from "@/lib/branding-cache";
 import { resetCompanyScope } from "@/lib/company-scope";
+import { clearPageCache } from "@/lib/page-cache";
 import { clearDirectoryCache } from "@/lib/directory-cache";
 import { countPendingLateReports } from "@/lib/ess-badges";
 import { clearInflightShares } from "@/lib/inflight-share";
@@ -290,7 +291,8 @@ export function resetEssState() {
   meInflight = null;
   resetBrandingCache();
   clearInflightShares();
-  clearDirectoryCache(); // 後台員工／部門清單快取不跨使用者
+  clearDirectoryCache(); // 後台選項清單快取不跨使用者
+  clearPageCache(); // 列表頁先顯示的舊資料也不跨使用者
   resetCompanyScope(); // 公司切換只清記憶體；各人記住的選擇分開存
   countsAt = null;
   loadInflight = null;

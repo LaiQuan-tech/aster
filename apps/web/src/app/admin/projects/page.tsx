@@ -1,12 +1,13 @@
 "use client";
 
 import { apiErrorMessage } from "@/lib/api-client";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, Empty, ErrorText, useToast } from "@/components/admin-ui";
 import { ListCount, ListCountFooter } from "@/components/ListCount";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { getDepartments, getEmployees, type Department, type Employee } from "@/lib/admin-api";
 import { isEmployeeActive } from "@/lib/employee-status";
 import { listVendors, type Vendor } from "@/lib/company-api";
@@ -53,11 +54,83 @@ import { belongsToCompany, useCompanyScope } from "@/lib/company-scope";
 import { CompanyHiddenNote } from "@/components/CompanySwitcher";
 import { getMeCached } from "@/lib/ess-state";
 import { latestOnly } from "@/lib/latest-only";
+import { fetchPage, peekPage } from "@/lib/page-cache";
 import { createAndOpenProject } from "./_components/project-application-form";
 
 // 新增專案的申請單預設收起：程式碼等第一次展開才下載。
 const ProjectApplicationForm = dynamic(() => import("./_components/ProjectApplicationForm").then((m) => m.ProjectApplicationForm), {
   loading: () => <p className="text-sm text-gray-500">載入中…</p>,
+});
+
+/** 先畫幾列；其餘按「顯示更多」。篩選、筆數、匯出都以全部資料計算。 */
+const ROWS_PER_BATCH = 100;
+
+type RegisterColumns = ReturnType<typeof visibleRegisterColumns>;
+
+/** 總表的一列。捲動、量寬、開關申請單時不重畫。 */
+const RegisterRow = memo(function RegisterRow({ project: p, seq, disciplines, columns, frozenLeft, frozenCount, onOpen }: {
+  project: ProjectListItem;
+  seq: number;
+  disciplines: string[];
+  columns: RegisterColumns;
+  frozenLeft: number[];
+  frozenCount: number;
+  onOpen: (href: string) => void;
+}) {
+  const cells = registerRowCells(
+    { seq, code: p.code, projectNo: p.projectNo ?? null, clientName: p.clientName ?? null, name: p.name || "（未命名）", register: p.register },
+    disciplines,
+  );
+  const href = `/admin/projects/${p.id}`;
+  return (
+    <tr
+      className="group cursor-pointer"
+      title={p.locked ? "舊階段（已被新階段取代）：金額以已請款計" : p.archivedAt ? "已封存" : undefined}
+      // 整列可點進明細；點到列內的連結／按鈕／表單元件時交給它自己處理。
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
+        // 在格子裡拖曳選字（要複製）放開時不導頁。
+        if (isTextSelected(window.getSelection())) return;
+        if (e.metaKey || e.ctrlKey) window.open(href, "_blank");
+        else onOpen(href);
+      }}
+      // 中鍵點整列＝開新分頁（同一般連結）。
+      onAuxClick={(e) => {
+        if (e.button !== 1) return;
+        if ((e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
+        e.preventDefault();
+        window.open(href, "_blank");
+      }}
+    >
+      {columns.map((c, i) => {
+        const frozen = i < frozenCount;
+        const text = cells[c.index];
+        return (
+          <td
+            key={c.header}
+            // 已封存（勾「顯示已封存」才會出現）用淡灰底區分；凍結欄也要有底色才蓋得住捲過去的欄。
+            className={`border-b border-r border-gray-200 px-1.5 py-1.5 group-hover:bg-gray-50 ${
+              p.archivedAt ? "bg-gray-50 text-gray-500" : "bg-white"
+            } ${
+              frozen ? "sticky z-10" : ""
+            } ${c.align === "right" ? "whitespace-nowrap text-right tabular-nums" : c.align === "left" ? "break-words text-left" : "break-words text-center"} ${
+              text === MASKED ? "text-gray-300" : ""
+            }`}
+            style={frozen ? { left: frozenLeft[i] } : undefined}
+            title={text === MASKED ? "無權限檢視此案金額" : undefined}
+          >
+            {c.index === 1 ? (
+              <Link href={href} className="font-mono text-xs font-medium hover:underline" style={{ color: "var(--brand)" }}>
+                {text || "—"}
+              </Link>
+            ) : (
+              text
+            )}
+          </td>
+        );
+      })}
+    </tr>
+  );
 });
 
 export default function AdminProjectsPage() {
@@ -172,26 +245,29 @@ export default function AdminProjectsPage() {
     setBossConfigured(st.bossConfigured === true);
   }
 
+  function showList(p: Awaited<ReturnType<typeof listProjectsExt>>) {
+    setProjects(p.projects);
+    setRegisterDisciplines(p.registerDisciplines ?? []);
+  }
+
   async function load() {
-    setLoading(true);
     setError(null);
     setLoadError(null);
+    // 名冊晚到不擋列表；失敗只顯示錯誤，下次換條件時一起重試。
     staticLoad.current ??= loadStatic().catch((err) => {
       staticLoad.current = null;
-      throw err;
+      setError((cur) => cur ?? apiErrorMessage(err, "載入失敗"));
     });
-    const ready = staticLoad.current;
+    const query = { includeArchived, sort, dir, year: yearFilter ? Number(yearFilter) : null, view: "register" as const };
+    const key = `/projects?${JSON.stringify(query)}`;
+    // 剛看過同一組條件：先畫上次的，背景更新。
+    const old = peekPage<Awaited<ReturnType<typeof listProjectsExt>>>(key);
+    if (old) showList(old);
+    setLoading(!old);
     try {
-      const listed = await runLatest(() =>
-        Promise.all([
-          listProjectsExt({ includeArchived, sort, dir, year: yearFilter ? Number(yearFilter) : null, view: "register" }),
-          ready,
-        ]),
-      );
+      const listed = await runLatest(() => fetchPage(key, () => listProjectsExt(query)));
       if (listed.stale) return; // 又換了條件：由最後那次收尾
-      const [p] = listed.value;
-      setProjects(p.projects);
-      setRegisterDisciplines(p.registerDisciplines ?? []);
+      showList(listed.value);
     } catch (err) {
       const message = apiErrorMessage(err, "載入失敗");
       setError(message);
@@ -209,7 +285,7 @@ export default function AdminProjectsPage() {
   const listFailed = !loading && loadError !== null && projects.length === 0;
 
   // 總表會列出已被取代的舊階段；沒勾「顯示已封存」時不讓它出現在母案選單。
-  const mainProjects = projects.filter((p) => (p.kind ?? "main") === "main" && (includeArchived || !p.archivedAt));
+  const mainProjects = useMemo(() => projects.filter((p) => (p.kind ?? "main") === "main" && (includeArchived || !p.archivedAt)), [projects, includeArchived]);
 
   async function submit(body: CreateProjectExtBody) {
     setSaving(true);
@@ -246,21 +322,31 @@ export default function AdminProjectsPage() {
   }
 
   const company = useCompanyScope();
-  const ofCompany = projects.filter((p) => belongsToCompany(company, p.companyId));
-  const shown = statusFilter ? ofCompany.filter((p) => p.status === statusFilter) : ofCompany;
+  const ofCompany = useMemo(() => projects.filter((p) => belongsToCompany(company, p.companyId)), [projects, company]);
+  const shown = useMemo(() => (statusFilter ? ofCompany.filter((p) => p.status === statusFilter) : ofCompany), [ofCompany, statusFilter]);
+  const paging = useShowMore(shown.length, ROWS_PER_BATCH, [company.companyId, statusFilter, yearFilter, sort, dir, includeArchived].join("|"));
+  const statusCounts = useMemo(
+    () => PROJECT_STATUS_ORDER.map((v) => ({ label: PROJECT_STATUS_LABELS[v], value: projects.filter((p) => p.status === v).length })).filter((e) => e.value > 0),
+    [projects],
+  );
+  const openProject = useCallback((href: string) => router.push(href), [router]);
   /** 專案沒填公司、名冊又沒有預設公司：不屬於任何一家，只在全集團看得到。 */
   const unattributed = company.companies.some((c) => c.isDefault) ? 0 : projects.filter((p) => !p.companyId).length;
   /**
    * 年度下拉的選項：目前列表上出現過的年度 ∪ 今年 ∪ 已選的年度（篩到只剩自己時
    * 才不會把選項弄不見），由新到舊。刻意不另外打 API——年度就是資料裡的維度。
    */
-  const yearOptions = [
-    ...new Set<number>([
-      new Date().getFullYear(),
-      ...(yearFilter ? [Number(yearFilter)] : []),
-      ...projects.map((p) => p.fiscalYear).filter((y): y is number => typeof y === "number"),
-    ]),
-  ].sort((a, b) => b - a);
+  const yearOptions = useMemo(
+    () =>
+      [
+        ...new Set<number>([
+          new Date().getFullYear(),
+          ...(yearFilter ? [Number(yearFilter)] : []),
+          ...projects.map((p) => p.fiscalYear).filter((y): y is number => typeof y === "number"),
+        ]),
+      ].sort((a, b) => b - a),
+    [projects, yearFilter],
+  );
 
   async function saveSettings(patch: Partial<ProjectSettings>) {
     setSavingSettings(true);
@@ -275,14 +361,14 @@ export default function AdminProjectsPage() {
     }
   }
 
-  const columns = visibleRegisterColumns(registerDisciplines, showHiddenColumns);
+  const columns = useMemo(() => visibleRegisterColumns(registerDisciplines, showHiddenColumns), [registerDisciplines, showHiddenColumns]);
   // 每欄實際寬：最小寬＝原檔欄寬換算，容器更寬時多餘寬度分給工程名稱／備註／客戶等欄填滿容器；
   // 容器較窄維持最小寬、橫向捲動。凍結欄（專案單號…工程名稱）的 left 位移用同一組寬度累加，
   // 跟實際欄寬同源，撐開後也不會錯位。
-  const columnWidths = registerColumnWidthsPx(columns, tableBoxWidth);
+  const columnWidths = useMemo(() => registerColumnWidthsPx(columns, tableBoxWidth), [columns, tableBoxWidth]);
   const registerTableWidth = columnWidths.reduce((sum, w) => sum + w, 0);
   const frozenCount = frozenRegisterColumnCount(columns);
-  const frozenLeft = registerFrozenLeftPx(columnWidths, frozenCount);
+  const frozenLeft = useMemo(() => registerFrozenLeftPx(columnWidths, frozenCount), [columnWidths, frozenCount]);
   // 表格比容器寬才真的要往右捲（還沒量到容器寬時先照舊提示，量到夠寬就收起）。
   const registerOverflows = registerTableWidth > tableBoxWidth;
 
@@ -360,7 +446,7 @@ export default function AdminProjectsPage() {
           onCreateClient={submitNewClient}
           onVendorCreated={(vendor) => setVendors((cur) => (cur.some((v) => v.id === vendor.id) ? cur : [...cur, vendor]))}
           scopeCompanyId={company.companyId}
-          onRefreshClients={async () => setClients((await listClients()).clients)}
+          onRefreshClients={async () => setClients((await listClients(undefined, { fresh: true })).clients)}
         />}
         </div>
       </Card> : null}
@@ -485,15 +571,14 @@ export default function AdminProjectsPage() {
         {!loading && !listFailed && (
           <ListCount
             total={shown.length}
+            shown={paging.shown}
+            moreLabel="顯示更多"
             unit="個"
             noun="專案"
             extra={
               statusFilter
                 ? [{ label: "全部案情", value: projects.length }]
-                : PROJECT_STATUS_ORDER.map((v) => ({
-                    label: PROJECT_STATUS_LABELS[v],
-                    value: projects.filter((p) => p.status === v).length,
-                  })).filter((e) => e.value > 0)
+                : statusCounts
             }
           >
             {registerOverflows ? <span className="text-gray-400">欄位往右捲還有更多 →</span> : null}
@@ -536,72 +621,15 @@ export default function AdminProjectsPage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((p, index) => {
-                  const cells = registerRowCells(
-                    { seq: index + 1, code: p.code, projectNo: p.projectNo ?? null, clientName: p.clientName ?? null, name: p.name || "（未命名）", register: p.register },
-                    registerDisciplines,
-                  );
-                  const href = `/admin/projects/${p.id}`;
-                  return (
-                    <tr
-                      key={p.id}
-                      className="group cursor-pointer"
-                      title={p.locked ? "舊階段（已被新階段取代）：金額以已請款計" : p.archivedAt ? "已封存" : undefined}
-                      // 整列可點進明細；點到列內的連結／按鈕／表單元件時交給它自己處理。
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
-                        // 在格子裡拖曳選字（要複製）放開時不導頁。
-                        if (isTextSelected(window.getSelection())) return;
-                        if (e.metaKey || e.ctrlKey) window.open(href, "_blank");
-                        else router.push(href);
-                      }}
-                      // 中鍵點整列＝開新分頁（同一般連結）。
-                      onAuxClick={(e) => {
-                        if (e.button !== 1) return;
-                        if ((e.target as HTMLElement).closest("a,button,input,select,textarea,label")) return;
-                        e.preventDefault();
-                        window.open(href, "_blank");
-                      }}
-                    >
-                      {columns.map((c, i) => {
-                        const frozen = i < frozenCount;
-                        const text = cells[c.index];
-                        return (
-                          <td
-                            key={c.header}
-                            // 已封存（勾「顯示已封存」才會出現）用淡灰底區分；凍結欄也要有底色才蓋得住捲過去的欄。
-                            className={`border-b border-r border-gray-200 px-1.5 py-1.5 group-hover:bg-gray-50 ${
-                              p.archivedAt ? "bg-gray-50 text-gray-500" : "bg-white"
-                            } ${
-                              frozen ? "sticky z-10" : ""
-                            } ${c.align === "right" ? "whitespace-nowrap text-right tabular-nums" : c.align === "left" ? "break-words text-left" : "break-words text-center"} ${
-                              text === MASKED ? "text-gray-300" : ""
-                            }`}
-                            style={frozen ? { left: frozenLeft[i] } : undefined}
-                            title={text === MASKED ? "無權限檢視此案金額" : undefined}
-                          >
-                            {c.index === 1 ? (
-                              <Link
-                                href={href}
-                                className="font-mono text-xs font-medium hover:underline"
-                                style={{ color: "var(--brand)" }}
-                              >
-                                {text || "—"}
-                              </Link>
-                            ) : (
-                              text
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
+                {shown.slice(0, paging.shown).map((p, index) => (
+                  <RegisterRow key={p.id} project={p} seq={index + 1} disciplines={registerDisciplines} columns={columns} frozenLeft={frozenLeft} frozenCount={frozenCount} onOpen={openProject} />
+                ))}
               </tbody>
             </table>
           </div>
         )}
-        {!loading && !listFailed && <ListCountFooter total={shown.length} unit="個" />}
+        {!loading && !listFailed && <ShowMore total={shown.length} shown={paging.shown} unit="個" onMore={paging.more} />}
+        {!loading && !listFailed && paging.shown === shown.length && <ListCountFooter total={shown.length} unit="個" />}
       </Card>
     </>
   );

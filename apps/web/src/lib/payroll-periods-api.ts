@@ -441,7 +441,7 @@ export const CHECKLIST_FIX_HREF: Record<ChecklistKey, string> = {
   sheets: "/admin/attendance-statements",
   leave_settlement: "/admin/leave-balances?tab=settlement",
   expense_settlement: "/admin/expenses",
-  payslips: "/admin/payroll",
+  payslips: "/admin/attendance-statements",
 };
 
 const CHECKLIST_LABEL: Record<ChecklistKey, string> = {
