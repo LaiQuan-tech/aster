@@ -21,7 +21,8 @@ import { isOurContract } from "../lib/contract-role.js"
  *
  * ── guild_advance（公會制估驗預付款）────────────────────────────────
  * 只是一筆金額，**不進百分比與尾差計算**（帳本「尾差落末期」只算 installment）。
- * 但它一樣會請款／開票／入帳，所以計入 billedTotal／receivedTotal。
+ * 它是代收代付、不是合約款：不計入 billedTotal／invoicedTotal／receivedTotal 與請款、收款進度（2026-12-28），
+ * 另外列在 advanceBilledTotal／advanceReceivedTotal。
  */
 
 export const BILLING_KINDS = ["installment", "guild_advance"] as const
@@ -107,6 +108,9 @@ export type ProjectMoney = {
   billedTotal: number
   invoicedTotal: number
   receivedTotal: number
+  /** 技師公會代墊款（代收代付）已請款／已入帳，另外列示、不在上面三個合計裡。 */
+  advanceBilledTotal: number
+  advanceReceivedTotal: number
   /** 未稅口徑：分母 − 已收。分母未知時 null。 */
   unreceived: number | null
   billingProgressPct: number | null
@@ -152,7 +156,14 @@ export function computeMoney(input: {
   let billedTotal = 0
   let invoicedTotal = 0
   let receivedTotal = 0
+  let advanceBilledTotal = 0
+  let advanceReceivedTotal = 0
   for (const b of input.billings) {
+    if (b.kind === "guild_advance") {
+      if (b.billedOn) advanceBilledTotal += b.billedAmount ?? b.effectiveAmount ?? 0
+      if (b.receivedOn) advanceReceivedTotal += b.receivedAmount ?? 0
+      continue
+    }
     if (b.billedOn) billedTotal += b.billedAmount ?? b.effectiveAmount ?? 0
     // 開票沒有自己的金額欄：開的是這一期的有效金額。已開票＝日期或號碼任一有值
     // （同 isInvoicedBilling；只看日期會讓「有號碼沒日期」的舊列在專案頁少算、
@@ -179,6 +190,8 @@ export function computeMoney(input: {
     billedTotal: round0(billedTotal),
     invoicedTotal: round0(invoicedTotal),
     receivedTotal: round0(receivedTotal),
+    advanceBilledTotal: round0(advanceBilledTotal),
+    advanceReceivedTotal: round0(advanceReceivedTotal),
     unreceived: amountUntaxed === null ? null : round0(amountUntaxed - receivedTotal),
     billingProgressPct: pct1(billedTotal, amountUntaxed),
     receiptProgressPct: pct1(receivedTotal, amountUntaxed),

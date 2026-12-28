@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { StickyTableScroll } from "@/components/StickyTableScroll";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Card, Empty, ErrorText, PrimaryButton } from "@/components/admin-ui";
-import { apiDownload } from "@/lib/api-client";
+import { apiDownload, apiErrorMessage } from "@/lib/api-client";
 import {
   FESTIVALS,
   FESTIVAL_LABEL,
@@ -27,7 +27,8 @@ import {
  * 老闆逐人加減 → 一次發放」（2026-12-27），這頁就照這個順序排：
  *   ① 上方產生器：節日／年度／折算基準日／建議值基準 → 產生（可重複按，已發放的列不動）
  *   ② 中間表格：逐人改「實發金額」與備註（只有草稿可改，離開輸入框即存）
- *   ③ 下方發放：填發放日 → 一次把全部草稿轉已發放並凍結（之後不能改）
+ *   ③ 下方發放：老闆填發放日 → 一次把草稿轉已發放並凍結（之後不能改）；HR 只準備名單，按鈕顯示「待老闆發放」。
+ *      已離職／停用的人要勾選才發；實發金額空白或 0 的人列出姓名，不會用 0 凍結
  *
  * 金額不進薪資單（現金給付），所以這頁與「加班超額另計」一樣只有老闆與 HR 看得到。
  */
@@ -57,12 +58,18 @@ export function FestivalSection({
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  /** 舊 API 沒回 canPay → 照舊可按，由後端把關。 */
+  const [canPay, setCanPay] = useState(true);
+  /** 已離職／停用但勾選仍要發的員工。 */
+  const [includeInactive, setIncludeInactive] = useState<ReadonlySet<string>>(() => new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await getFestivalBonuses(festival, year);
       setRows(res.bonuses);
+      setCanPay(res.canPay !== false);
+      setIncludeInactive(new Set());
       setError(null);
     } catch (err) {
       setRows([]);
@@ -81,12 +88,26 @@ export function FestivalSection({
     for (const r of rows) {
       t.lastYear += r.last_year_amount ?? 0;
       t.suggested += r.suggested_amount ?? 0;
-      t.final += r.final_amount ?? r.suggested_amount ?? 0;
+      t.final += r.final_amount ?? 0;
       if (r.status === "paid") t.paid += 1;
       else t.draft += 1;
     }
     return t;
   }, [rows]);
+
+  /** 這次會發的、要勾選才發的、金額還沒填的。 */
+  const plan = useMemo(() => {
+    const drafts = rows.filter((r) => r.status !== "paid");
+    const inactive = drafts.filter((r) => r.employee_inactive);
+    const chosen = drafts.filter((r) => !r.employee_inactive || includeInactive.has(r.employee_id));
+    const payable = chosen.filter((r) => (r.final_amount ?? 0) > 0);
+    return {
+      inactive,
+      payable,
+      empty: chosen.filter((r) => !((r.final_amount ?? 0) > 0)),
+      total: payable.reduce((sum, r) => sum + (r.final_amount ?? 0), 0),
+    };
+  }, [rows, includeInactive]);
 
   async function onPrepare() {
     setBusy(true);
@@ -126,23 +147,38 @@ export function FestivalSection({
   }
 
   async function onPay() {
-    if (totals.draft === 0) return;
+    if (plan.payable.length === 0) return;
+    const skipped = plan.inactive.filter((r) => !includeInactive.has(r.employee_id));
     if (
       !confirm(
-        `確定發放 ${year} ${FESTIVAL_LABEL[festival]} 獎金？共 ${totals.draft} 人、合計 ${money(totals.final)} 元。\n發放後整批凍結，不能再修改。`,
+        `確定發放 ${year} ${FESTIVAL_LABEL[festival]} 獎金？共 ${plan.payable.length} 人、合計 ${money(plan.total)} 元。\n` +
+          (plan.empty.length > 0 ? `金額空白或 0，這次先不發：${plan.empty.map(nameOf).join("、")}\n` : "") +
+          (skipped.length > 0 ? `已離職或停用，這次不發：${skipped.map(nameOf).join("、")}\n` : "") +
+          "發放後就凍結，不能再修改。",
       )
     )
       return;
     setBusy(true);
     setMsg(null);
     try {
-      const res = await payFestivalBonuses({ festival, year, paidOn });
+      const res = await payFestivalBonuses({
+        festival,
+        year,
+        paidOn,
+        includeInactive: [...includeInactive],
+        skipEmpty: plan.empty.length > 0,
+      });
       setRows(res.bonuses);
       setError(null);
       onChanged?.();
-      setMsg(`已發放 ${res.paid} 人（發放日 ${res.paidOn}），本批已凍結`);
+      const left = [...(res.skippedInactive ?? []), ...(res.skippedEmpty ?? [])];
+      setMsg(
+        `已發放 ${res.paid} 人（發放日 ${res.paidOn}），已凍結` +
+          (left.length > 0 ? `；沒有發放：${left.map((e) => e.name).join("、")}` : ""),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "發放失敗");
+      await load(); // 可能已發一部分或名單剛被改過，先拉回真實狀態再顯示原因
+      setError(apiErrorMessage(err, "發放失敗"));
     } finally {
       setBusy(false);
     }
@@ -284,21 +320,55 @@ export function FestivalSection({
       <Card>
         <h2 className="mb-1 text-sm font-medium text-gray-500">發放</h2>
         <p className="mb-4 text-xs text-gray-400">
-          一次把本節本年度所有「草稿」轉成「已發放」並凍結；凍結之後金額與備註都不能再改（資料庫層也會擋）。
+          一次把本節本年度的草稿轉成「已發放」並凍結；凍結之後金額與備註都不能再改（資料庫層也會擋）。
+          {canPay ? "" : "名單和金額準備好之後，由老闆或平台管理員發放。"}
         </p>
+        {plan.empty.length > 0 && (
+          <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            實發金額空白或 0，不會發放：{plan.empty.map(nameOf).join("、")}
+          </p>
+        )}
+        {plan.inactive.length > 0 && (
+          <fieldset className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <legend className="sr-only">已離職或停用的人</legend>
+            <p className="mb-1">已離職或停用，預設不發；仍要發請勾選：</p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {plan.inactive.map((r) => (
+                <label key={r.id} className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    disabled={!canPay}
+                    checked={includeInactive.has(r.employee_id)}
+                    onChange={(e) =>
+                      setIncludeInactive((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.add(r.employee_id);
+                        else next.delete(r.employee_id);
+                        return next;
+                      })
+                    }
+                  />
+                  {nameOf(r)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <label className={labelCls}>發放日</label>
             <input type="date" className={inputCls} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
           </div>
-          <PrimaryButton type="button" onClick={() => void onPay()} disabled={busy || totals.draft === 0}>
-            發放並凍結（{totals.draft} 人）
+          <PrimaryButton type="button" onClick={() => void onPay()} disabled={busy || !canPay || plan.payable.length === 0}>
+            {canPay ? `發放並凍結（${plan.payable.length} 人）` : `待老闆發放（${plan.payable.length} 人）`}
           </PrimaryButton>
         </div>
       </Card>
     </>
   );
 }
+
+const nameOf = (r: FestivalBonus) => r.employee_name ?? r.employee_id.slice(0, 8);
 
 function BonusRow({
   row,
@@ -317,7 +387,7 @@ function BonusRow({
     setNote(row.note ?? "");
   }, [row.final_amount, row.note]);
 
-  const name = row.employee_name ?? row.employee_id.slice(0, 8);
+  const name = nameOf(row);
   const label = row.emp_no ? `${row.emp_no} · ${name}` : name;
 
   return (

@@ -89,6 +89,13 @@ export interface FestivalBonus {
   employee_name: string | null;
   emp_no: string | null;
   hire_date: string | null;
+  /** 今天已離職或停用：發放時預設不發，要勾選才發。舊 API 沒有。 */
+  employee_inactive?: boolean;
+}
+
+export interface NamedEmployee {
+  employeeId: string;
+  name: string;
 }
 
 export interface PrepareFestivalResult {
@@ -99,7 +106,7 @@ export interface PrepareFestivalResult {
 }
 
 export function getFestivalBonuses(festival: Festival, year: number) {
-  return apiFetch<{ bonuses: FestivalBonus[] }>(`/festival-bonuses?festival=${festival}&year=${year}`);
+  return apiFetch<{ bonuses: FestivalBonus[]; /** 能不能按發放（老闆／平台管理員；沒設定老闆時 HR）。 */ canPay?: boolean }>(`/festival-bonuses?festival=${festival}&year=${year}`);
 }
 
 /**
@@ -134,12 +141,23 @@ export function patchFestivalBonus(id: string, body: { finalAmount?: number | nu
   });
 }
 
-/** 一次發放該節全部草稿並凍結。 */
-export function payFestivalBonuses(body: { festival: Festival; year: number; paidOn: string }) {
-  return apiFetch<{ paid: number; paidOn: string; bonuses: FestivalBonus[] }>(`/festival-bonuses/pay`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+/** 一次發放該節草稿並凍結（全成全敗；老闆／平台管理員才能按）。 */
+export function payFestivalBonuses(body: {
+  festival: Festival;
+  year: number;
+  paidOn: string;
+  /** 已離職／停用但仍要發的員工 id。 */
+  includeInactive?: string[];
+  /** 金額空白或 0 的人先跳過、只發其他人。 */
+  skipEmpty?: boolean;
+}) {
+  return apiFetch<{
+    paid: number;
+    paidOn: string;
+    skippedInactive?: NamedEmployee[];
+    skippedEmpty?: NamedEmployee[];
+    bonuses: FestivalBonus[];
+  }>(`/festival-bonuses/pay`, { method: "POST", body: JSON.stringify(body) });
 }
 
 export function festivalBonusExportPath(festival: Festival, year: number): string {

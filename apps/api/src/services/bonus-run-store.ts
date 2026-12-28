@@ -63,13 +63,17 @@ import {
   type SummaryRunInput,
 } from "./bonus-run.js"
 import { readTenantFeatures } from "../lib/tenant-features.js"
+import { runAfterResponse } from "../lib/wait-until.js"
 import {
+  BonusPayrollCleanupError,
+  BonusPayrollLockedError,
   BonusPayrollSchemaError,
   bonusRunPayrollSummary,
   postBonusRunToPayroll,
   removeBonusRunFromPayroll,
   type BonusPayrollItemInput,
   type BonusPayrollResult,
+  type BonusPayrollSummary,
 } from "./bonus-payroll.js"
 
 /**
@@ -593,7 +597,7 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
   if (scoped.length === 0) return { projects: [], projectMeta, employeeMeta: new Map(), archiveStage }
   const scopedIds = scoped.map((p) => p.id)
 
-  type ContractRow = { id: string; project_id: string; doc_type: string; our_role: string; amount: string | number | null; signed_on: string | null; created_at: string }
+  type ContractRow = { id: string; project_id: string; doc_type: string; our_role: string; amount: string | number | null; is_primary?: boolean; signed_on: string | null; created_at: string }
   const contractRows: ContractRow[] = []
   for (let i = 0; i < scopedIds.length; i += 100) {
     const chunk = scopedIds.slice(i, i + 100)
@@ -602,7 +606,7 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
         (from, to) =>
           supabaseAdmin
             .from("contracts")
-            .select("id, project_id, doc_type, our_role, amount, signed_on, created_at")
+            .select("id, project_id, doc_type, our_role, amount, is_primary, signed_on, created_at")
             .eq("tenant_id", tenantId)
             .in("project_id", chunk)
             .in("our_role", OUR_CONTRACT_ROLES)
@@ -614,24 +618,18 @@ export async function loadInputs(tenantId: string, asOf: string, opts: LoadInput
       )),
     )
   }
-  const contractTotal = new Map<string, number>()
-  const quotationsBy = new Map<string, ContractRow[]>()
-  const hasMainContract = new Set<string>()
+  // 獎金的合約分母與專案頁同一支算法（summarizeContracts，2026-12-28）：有主約只算主約＋追加減；沒有主約標記的舊資料
+  // 照舊把承攬合約書全部加總；沒有任何合約書＝最新有效報價單＋追加減；都沒有＝沒有合約總額。
+  const contractsBy = new Map<string, ContractRow[]>()
   for (const c of contractRows) {
-    if (c.doc_type === "quotation") {
-      quotationsBy.set(c.project_id, [...(quotationsBy.get(c.project_id) ?? []), c])
-      continue
-    }
-    if (c.doc_type === "contract") hasMainContract.add(c.project_id)
-    contractTotal.set(c.project_id, (contractTotal.get(c.project_id) ?? 0) + (num(c.amount) ?? 0))
+    const list = contractsBy.get(c.project_id)
+    if (list) list.push(c)
+    else contractsBy.set(c.project_id, [c])
   }
-  // 獎金用的合約總額＝本案所有我方承攬合約書（不只主約；與 summarizeContracts「有主約只算主約」不同，沿用既有口徑）＋追加減。
-  // 2026-12-11 業主：沒有任何合約書 → 再加最新有效報價單（「最新」判斷同 summarizeContracts）；只有報價單也算
-  // （最新那張沒金額才維持沒有合約總額）。
-  for (const projectId of new Set([...contractTotal.keys(), ...quotationsBy.keys()])) {
-    if (hasMainContract.has(projectId)) continue
-    const latestQuotation = summarizeContracts((quotationsBy.get(projectId) ?? []).map((q) => ({ ...q, is_primary: false }))).latestQuotation
-    if (latestQuotation !== null) contractTotal.set(projectId, (contractTotal.get(projectId) ?? 0) + latestQuotation)
+  const contractTotal = new Map<string, number>()
+  for (const [projectId, rows] of contractsBy) {
+    const { total } = summarizeContracts(rows)
+    if (total !== null) contractTotal.set(projectId, total)
   }
 
   const empIds = [...new Set(scoped.flatMap((p) => (membersByProject.get(p.id) ?? []).map((m) => m.employeeId)))]
@@ -1282,7 +1280,7 @@ export type RunDetail = {
    * payRun 回應帶寫入結果；getRun 對已發放批次查 payroll_adjustments 來源列。
    * null／省略＝還沒發放，或連動上線前發放的舊批次（沒有薪資列）。
    */
-  payroll?: BonusPayrollResult | { periods: string[]; rowCount: number; total: number } | null
+  payroll?: BonusPayrollResult | BonusPayrollSummary | null
 }
 
 export async function getRun(tenantId: string, id: string): Promise<RunDetail | null> {
@@ -1443,6 +1441,10 @@ export async function updateRun(
       await transitionRow(tenantId, id, current.status, returnPatch(actor.empId, AMOUNT_CHANGED_RETURN_REASON), "updateRun (return to draft)")
       returnedToDraft = true
       expectStatus = "draft"
+      // 上次發放中斷留在薪資裡的列也要清掉；清不掉不擋重算，但要留下記錄（下次發放會再以最新金額覆寫）。
+      await removeBonusRunFromPayroll(tenantId, id).catch((err: unknown) =>
+        logger.error({ tenantId, runId: id, err: err instanceof Error ? err.message : String(err) }, "bonus-payroll: 退回草稿後清除薪資加項失敗"),
+      )
     }
     const rows = itemRowsOf(tenantId, id, preview)
     if (rows.length > 0) {
@@ -1770,6 +1772,7 @@ export async function returnRun(tenantId: string, actor: Actor, id: string, reas
     body: `退回原因：${reason}`,
     payload: { bonusRunId: id, event: "returned", returnedByEmpId: actor.empId },
   })
+  await clearPayrollRows(tenantId, id)
   return getRun(tenantId, id)
 }
 
@@ -1808,6 +1811,17 @@ export async function withdrawRun(tenantId: string, actor: Actor, id: string, re
     })
   }
   return getRun(tenantId, id)
+}
+
+/** 批次沒發放（退回／刪除）→ 清掉上次發放中斷留在薪資裡的列；清不掉回 409，不可默默留著。 */
+async function clearPayrollRows(tenantId: string, runId: string, cause?: string): Promise<void> {
+  try {
+    await removeBonusRunFromPayroll(tenantId, runId)
+  } catch (err) {
+    if (!(err instanceof BonusPayrollCleanupError)) throw err
+    logger.error({ tenantId, runId, cause: cause ?? null, err: err.message }, "bonus-payroll: 清除薪資加項失敗")
+    throw new BonusRunError(409, "payroll_cleanup_failed", { message: err.message, ...(cause ? { cause } : {}) })
+  }
 }
 
 /** approved → paid（凍結）。只收已核准；pay 前重抓 paid_before 逐列比對，不一致 → 409 stale_paid_before。 */
@@ -1868,11 +1882,36 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
       source: "billing" as const,
     })),
   ]
+  const runRef = { id, label: current.label, kind: current.kind }
+  /**
+   * 這次沒把批次改成已發放：批次還沒發放就清掉剛寫的薪資列；若是另一個人同時按且已成功，就照他的發放日
+   * 再對齊一次（我方可能剛把月份改成自己的發放日）。清不掉 → 409 payroll_cleanup_failed。
+   */
+  const undoPayrollUnlessPaid = async (cause: string): Promise<void> => {
+    const after = await loadRun(tenantId, id).catch(() => undefined)
+    if (after === undefined) {
+      throw new BonusRunError(409, "payroll_cleanup_failed", {
+        message: "發放沒有完成，也無法確認批次現在的狀態；獎金可能已寫進薪資。請先不要執行薪資，重新整理後確認這批的狀態。",
+        cause,
+      })
+    }
+    if (after?.status === "paid") {
+      if (after.paid_on && after.paid_on.slice(0, 10) !== paidOn) {
+        await postBonusRunToPayroll(tenantId, runRef, payrollItems, after.paid_on.slice(0, 10), after.paid_by_emp_id ?? null)
+      }
+      return
+    }
+    await clearPayrollRows(tenantId, id, cause)
+  }
   let payroll: BonusPayrollResult
   try {
-    payroll = await postBonusRunToPayroll(tenantId, { id, label: current.label, kind: current.kind }, payrollItems, paidOn, actor.empId)
+    payroll = await postBonusRunToPayroll(tenantId, runRef, payrollItems, paidOn, actor.empId)
   } catch (err) {
     if (err instanceof BonusPayrollSchemaError) throw new BonusRunError(409, "migration_required", { migration: "0208" })
+    // 什麼都還沒寫：舊列已進定稿薪資單且金額不同。
+    if (err instanceof BonusPayrollLockedError) throw new BonusRunError(409, "payroll_locked", { message: err.message, periods: err.periods, employees: err.names })
+    // 可能寫到一半（例如舊列沒刪掉）：批次沒發放，已寫的要清掉。
+    await undoPayrollUnlessPaid(err instanceof Error ? err.message : String(err))
     throw err
   }
 
@@ -1889,15 +1928,14 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
     .eq("status", "approved")
     .select("id")
   if (error) {
-    // 狀態沒改成 paid → 剛寫進薪資的列要清掉（批次未發放，錢不能先進薪資）。
-    // 先確認不是併發的另一位發放者已成功（那時列是正確的，不能清）。
-    const after = await loadRun(tenantId, id).catch(() => null)
-    if (after && after.status !== "paid") await removeBonusRunFromPayroll(tenantId, id)
+    await undoPayrollUnlessPaid(error.message)
     // migration 0120 觸發器：同一期同一人已在別批發放、或核准後每期分潤被改過 → 不發（請重算）。
     if (error.code === BILLING_BONUS_PAID_ERRCODE) throw new BonusRunError(409, "stale_billing_items")
     throw new Error(`bonus-run payRun: ${error.message}`)
   }
   if (!updated || updated.length === 0) {
+    // 併發：別人已發放，或剛被退回草稿（這時薪資裡的列要清掉）。
+    await undoPayrollUnlessPaid("status_changed")
     throw new BonusRunError(409, "not_draft", { status: "paid" })
   }
   await writeAuditLog({
@@ -1913,6 +1951,7 @@ export async function payRun(tenantId: string, actor: Actor, id: string, paidOn:
       totals: current.totals,
       payroll_period: payroll.period,
       payroll_rows: payroll.rowCount,
+      ...(payroll.noPayslip?.length ? { no_payslip_employee_ids: payroll.noPayslip.map((e) => e.employeeId) } : {}),
     },
     actorEmpId: actor.empId,
     context: "POST /bonus-runs/:id/pay",
@@ -2099,6 +2138,7 @@ export async function deleteRun(tenantId: string, actor: Actor, id: string, reas
     actorEmpId: actor.empId,
     context: "DELETE /bonus-runs/:id",
   })
+  await clearPayrollRows(tenantId, id)
   return true
 }
 
@@ -2422,7 +2462,9 @@ export async function recomputeDraftRegularRuns(tenantId: string): Promise<Recom
  * 寫入端（入帳、放款付款／作廢、複委託、合約、分潤設定、封存…）只「排程」重算，不等它跑完：
  *   • 同一租戶在 DEBOUNCE_MS 內的多次觸發合併成一次（一個請求裡連續改好幾筆也只算一次）；
  *   • 正在跑時又被觸發 → 跑完再補跑一次（不會漏掉最後那筆變動，也不會兩個重算同時寫同一批）；
- *   • 失敗只 log（主流程早就回應了）。
+ *   • 失敗只 log（主流程早就回應了）；
+ *   • Vercel serverless 上把整段重算交給該請求的 waitUntil（lib/wait-until.ts），回應後不會被凍結而漏跑；
+ *     其他環境（本機、長駐伺服器、測試）沒有 waitUntil，照舊用計時器。
  * 為什麼可以非同步：發放前 payRun 會再用最新資料重算比對一次，排程晚幾百毫秒不會讓錯的金額被發出去。
  * ────────────────────────────────────────────────────────────────── */
 
@@ -2433,13 +2475,20 @@ type TenantRecomputeState = {
   running: Promise<void> | null
   again: boolean
   contexts: Set<string>
+  /** 全部跑完（含補跑）才 resolve、永不 reject；交給平台的 waitUntil，讓 serverless 等它做完才凍結。 */
+  settled: Promise<void>
+  settle: () => void
+  /** 已有請求在等（waitUntil）：計時器不可 unref。 */
+  held: boolean
 }
 const recomputeStates = new Map<string, TenantRecomputeState>()
 
 function stateOf(tenantId: string): TenantRecomputeState {
   let st = recomputeStates.get(tenantId)
   if (!st) {
-    st = { timer: null, running: null, again: false, contexts: new Set() }
+    let settle = () => {}
+    const settled = new Promise<void>((resolve) => (settle = resolve))
+    st = { timer: null, running: null, again: false, contexts: new Set(), settled, settle, held: false }
     recomputeStates.set(tenantId, st)
   }
   return st
@@ -2463,6 +2512,7 @@ function startRecompute(tenantId: string): void {
         scheduleBonusRecompute(tenantId, "（補跑）")
       } else if (!st.timer) {
         recomputeStates.delete(tenantId)
+        st.settle()
       }
     }
   })()
@@ -2473,13 +2523,18 @@ export function scheduleBonusRecompute(tenantId: string, context: string): void 
   try {
     const st = stateOf(tenantId)
     st.contexts.add(context)
+    // Vercel：回應送出後函式可能立刻被凍結，計時器不會跑 → 用請求的 waitUntil 撐到重算做完。
+    if (runAfterResponse(st.settled)) {
+      st.held = true
+      st.timer?.ref?.()
+    }
     if (st.running) {
       st.again = true
       return
     }
     if (st.timer) return
     st.timer = setTimeout(() => startRecompute(tenantId), DEBOUNCE_MS)
-    st.timer.unref?.()
+    if (!st.held) st.timer.unref?.()
   } catch (err) {
     logger.warn({ tenantId, context, err: err instanceof Error ? err.message : String(err) }, "bonus recompute: 排程失敗")
   }

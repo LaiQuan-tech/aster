@@ -196,3 +196,16 @@ describe("computeMoney：已開票口徑（2026-12-27 全系統連動審計）",
     expect(money.invoicedTotal).toBe(400_000)
   })
 })
+
+describe("computeMoney：技師公會代墊款另計（2026-12-28）", () => {
+  it("不計入已請款／已開票／已收與進度，另列代墊合計", () => {
+    const row = (kind: string, amount: number) => ({
+      id: kind, kind, seq: 1, label: kind, plannedPct: null, plannedAmount: amount, effectiveAmount: amount,
+      billedOn: "2026-01-01", billedAmount: amount, invoicedOn: "2026-01-02", invoiceNo: null, receivedOn: "2026-01-03", receivedAmount: amount, note: null,
+    })
+    const input = { amountUntaxed: 1000, amountSource: "contract", vatRate: 0, subcontracts: [], otherExpenses: 0 }
+    const rows = [row("installment", 400), row("guild_advance", 300)]
+    const money = computeMoney({ ...input, billings: rows } as unknown as Parameters<typeof computeMoney>[0])
+    expect(money).toMatchObject({ billedTotal: 400, invoicedTotal: 400, receivedTotal: 400, unreceived: 600, receiptProgressPct: 40, advanceBilledTotal: 300, advanceReceivedTotal: 300 })
+  })
+})

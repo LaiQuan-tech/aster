@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, integer, numeric, date, timestamp, uniqueIndex,
+  pgTable, uuid, text, integer, numeric, boolean, date, timestamp, uniqueIndex,
 } from "drizzle-orm/pg-core"
 import { tenants } from "./tenants"
 import { employees } from "./employees"
@@ -35,6 +35,8 @@ export const festivalBonuses = pgTable(
     /** 到職月數折算（1..12）。 */
     prorateMonths: integer("prorate_months"),
     finalAmount: numeric("final_amount", { precision: 14, scale: 2 }),
+    /** 實發金額有手動改過（sql/0228）：重新產生名單時不覆蓋。 */
+    finalAmountEdited: boolean("final_amount_edited").notNull().default(false),
     /** 'draft'｜'paid'。paid 後凍結。 */
     status: text("status").notNull().default("draft"),
     paidOn: date("paid_on"),

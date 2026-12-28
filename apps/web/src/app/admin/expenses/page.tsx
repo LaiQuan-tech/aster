@@ -63,6 +63,8 @@ import {
   hubOutstandingAdvances,
   hubRequestedAdvances,
 } from "@/lib/finance-hub-data";
+import { getBrandingCached } from "@/lib/branding-cache";
+import { isBossOrPlatformAdmin } from "@/lib/payroll-periods-api";
 import { isHrRole } from "@/lib/roles";
 
 // 下方五個分區預設收合、展開才掛載 → 程式碼也等展開（或 ?section= 指定）才下載。
@@ -114,6 +116,8 @@ function initialPeriod(): string {
 export default function FinanceHubPage() {
   const [period, setPeriod] = useState(initialPeriod);
   const [isHr, setIsHr] = useState(() => isHrRole(peekMeCached()?.role));
+  /** 老闆不是 HR 角色時也要看得到三節獎金（只有老闆能按發放）。 */
+  const [isBoss, setIsBoss] = useState(false);
   const [roleReady, setRoleReady] = useState(() => peekMeCached() !== null);
   const [data, setData] = useState<HubData>(EMPTY);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -133,7 +137,13 @@ export default function FinanceHubPage() {
   useEffect(() => {
     let active = true;
     getMeCached()
-      .then((me) => active && setIsHr(isHrRole(me.role)))
+      .then(async (me) => {
+        if (!active) return;
+        setIsHr(isHrRole(me.role));
+        if (isHrRole(me.role)) return;
+        const branding = await getBrandingCached().catch(() => null);
+        if (active) setIsBoss(isBossOrPlatformAdmin(branding?.features, me));
+      })
       .catch(() => active && setIsHr(false))
       .finally(() => active && setRoleReady(true));
     getEmployees()
@@ -156,11 +166,11 @@ export default function FinanceHubPage() {
   // ?section= → 展開並捲到該區（角色確定後才判斷：會計帶 HR 區塊的參數就不動作）。
   useEffect(() => {
     if (!roleReady) return;
-    const section = parseSectionParam(window.location.search, isHr);
+    const section = parseSectionParam(window.location.search, isHr, isBoss);
     if (!section) return;
     setOpenSections((prev) => new Set(prev).add(section));
     setPendingScroll(section);
-  }, [roleReady, isHr]);
+  }, [roleReady, isHr, isBoss]);
 
   const load = useCallback(async () => {
     if (!roleReady) return;
@@ -245,7 +255,7 @@ export default function FinanceHubPage() {
   );
   const shown = useMemo(() => filterQueue(queue, filter, { isHr }), [queue, filter, isHr]);
   const selected = useMemo(() => queue.find((i) => i.key === selectedKey) ?? null, [queue, selectedKey]);
-  const sections = visibleSections(isHr);
+  const sections = visibleSections(isHr, isBoss);
 
   const empName = useCallback(
     (item: QueueItem) => {
