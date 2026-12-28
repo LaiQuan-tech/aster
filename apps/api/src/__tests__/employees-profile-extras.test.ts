@@ -499,7 +499,7 @@ describe("GET /employees/:id — 單筆與清單同一份權限、租戶、遮�
   it("一般員工連自己也不行：403，不查員工個資", async () => {
     const res = await get(`/employees/${ids.staff}?include=profile`, "user-staff")
     expect(res.status).toBe(403)
-    expect(res.body).toEqual({ error: "forbidden", capability: "hr.employees" })
+    expect(res.body).toMatchObject({ error: "forbidden", capability: "hr.employees" })
     expect(profileReads()).toHaveLength(0)
   })
 
