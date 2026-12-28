@@ -43,6 +43,8 @@ import {
   activeNavKey,
   adminModulesOf,
   canSeeGroupOverviewOf,
+  MATRIX_OFF_LIMITS_COPY,
+  capabilityCheckOf,
   isAdminPathAllowed,
   canSeeGroupFinancialsOf,
   isModuleEnabled,
@@ -508,7 +510,9 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   // W4：角色範圍。roleNav 為 null＝不限縮（HR／平台管理員與其他角色）。
   const roleNav = roleNavOf(me.role, state.features);
   const canSeeGroupOverview = canSeeGroupOverviewOf(me);
-  const navItems: AdminNavItem[] = navItemsFor(roleNav, modules, canSeeGroupOverview);
+  // 權限總覽（矩陣）：沒有「只能看」以上權限的頁不列、直開擋下；真正的防線在 API 同一份矩陣。
+  const can = capabilityCheckOf(me, state.features);
+  const navItems: AdminNavItem[] = navItemsFor(roleNav, modules, canSeeGroupOverview, can);
   const activeNav = activeNavKey(pathname);
   // 集團財務頁（獎金分潤）只給老闆／platform_admin／授權 HR（/me.canSeeGroupFinancials，2026-10-26）。
   // 集團總覽 /admin/group-overview 只給在職 platform_admin（/me.canSeeGroupOverview）：側欄第二項，非平台管理員不列、直開也擋。
@@ -519,6 +523,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     roleNav,
     canSeeGroupFinancials,
     canSeeGroupOverview,
+    can,
   });
   const allowedTabKeys = roleNav?.tabs[resolved.section]
     ? new Set<string>(roleNav.tabs[resolved.section] as string[])
@@ -529,6 +534,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     roleNav,
     canSeeGroupFinancials,
     canSeeGroupOverview,
+    can,
   });
   // 審核中心徽章＝待我處理總數（表單待簽＋放款輪到我＋遲到未決定）；看不到審核中心就不抓。
   const reviewVisible = navItems.some((section) => section.key === "review");
@@ -538,10 +544,12 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
     review: <Badge count={reviewBadgeCount} label="件待處理" className="ml-1.5" />,
   };
   // 直開未開放給這個角色的網址：不渲染頁面本體（見檔頭說明）。HR／平台管理員永遠 true。
-  const pathAllowed = isAdminPathAllowed({ pathname: searchParams?.toString() ? `${pathname}?${searchParams.toString()}` : pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview });
+  const pathGate = { pathname: searchParams?.toString() ? `${pathname}?${searchParams.toString()}` : pathname, roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview };
+  const pathAllowed = isAdminPathAllowed({ ...pathGate, can });
   const roleLabel = me.role === "accountant" ? "會計" : me.role === "general_affairs" ? "總務行政" : "此角色";
   // 直開被擋的整頁說明：HR 限定頁（獎金分潤）說「此頁僅限 HR／管理者」，其餘說「此頁未開放給{角色}」。
-  const offLimits = offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });
+  // 只差在權限總覽（其他規則都放行）→ 說是權限總覽關掉的。
+  const offLimits = isAdminPathAllowed(pathGate) ? MATRIX_OFF_LIMITS_COPY : offLimitsCopy({ pathname, roleLabel, canSeeGroupFinancials });
   const isHome = resolved.title === "";
   const appName = state.branding?.appName ?? DEFAULT_APP_NAME;
   const brandStyle = state.branding?.primaryColor
@@ -574,7 +582,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               { label: "", tabs: [{ key: section.key, label: section.label, href: section.href }] }
             : {
                 label: section.label,
-                tabs: tabsForSection(section.key, modules, { roleNav, canSeeGroupFinancials, canSeeGroupOverview }),
+                tabs: tabsForSection(section.key, modules, { roleNav, canSeeGroupFinancials, canSeeGroupOverview, can }),
               },
         ),
       )
@@ -595,7 +603,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
   const companyScope = useCompanyScope();
   const showCompany = pathAllowed && !resolved.isDetail && isCompanyScopedPath(pathname);
   const waitCompany = !companyScope.ready && waitsForCompanyScope(pathname);
-  const canManageCompanies = isAdminPathAllowed({ pathname: "/admin/companies", roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me) });
+  const canManageCompanies = isAdminPathAllowed({ pathname: "/admin/companies", roleNav, modules, canSeeGroupFinancials, canSeeGroupOverview: canSeeGroupOverviewOf(me), can });
 
   async function onLogout() {
     setLoggingOut(true);
@@ -653,6 +661,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                 roleNav,
                 canSeeGroupFinancials,
                 canSeeGroupOverview,
+                can,
               });
               // 審核中心只有一個父項、跟分區同名：分區列本身就是入口，不再展開一列重複的。
               const expandable = sectionTabs.length > 0 && !(sectionTabs.length === 1 && sectionTabs[0].label === section.label);

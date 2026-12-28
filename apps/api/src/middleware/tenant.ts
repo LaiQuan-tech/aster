@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express"
 import { loadCallerRow } from "./scope.js"
+import { applyPermissionMatrix, matrixRuleOf } from "./matrix-guard.js"
 import { setActor } from "../lib/request-context.js"
 
 /**
@@ -33,6 +34,18 @@ export async function requireTenant(req: Request, res: Response, next: NextFunct
     } catch {
       // 稽核 actor 解不到就記 NULL，不擋業務寫入。
     }
+  }
+  // 權限總覽（矩陣）疊在既有角色守門之上，只收緊（middleware/matrix-guard.ts）；查設定失敗 → 回錯誤，不放行。
+  const rule = matrixRuleOf(req)
+  if (!rule) {
+    next()
+    return
+  }
+  try {
+    await applyPermissionMatrix(req, res, String(tenantId), rule)
+  } catch (err) {
+    next(err)
+    return
   }
   next()
 }

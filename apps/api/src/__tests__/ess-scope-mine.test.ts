@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
       gte: (col: string, val: string) => (preds.push((r) => r[col] >= val), builder),
       lte: (col: string, val: string) => (preds.push((r) => r[col] <= val), builder),
       order: () => builder,
+      range: () => builder,
       limit: () => builder,
       maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
       single: async () => ({ data: rows()[0] ?? null, error: null }),

@@ -25,6 +25,8 @@ export interface RequestContext {
   actorEmpId?: string
   /** 本請求解出、但已非在職的呼叫者 employee id（小寫；lib/actor-status.ts）。 */
   inactiveActorEmpIds?: string[]
+  /** 本請求因權限總覽的設定、只能以一般員工身分行事的呼叫者（小寫；middleware/matrix-guard.ts）。 */
+  restrictedActorEmpId?: string
   route?: string | (() => string | undefined)
   /**
    * 請求內 memo（只活在本請求；跨請求不共用——HR 改設定後下一個請求一定讀到新值）。
@@ -35,6 +37,7 @@ export interface RequestContext {
 
 export interface ResolvedRequestContext {
   actorEmpId?: string
+  restrictedActorEmpId?: string
   inactiveActorEmpIds?: string[]
   route?: string
 }
@@ -59,6 +62,12 @@ export function markActorInactive(empId: string | null | undefined): void {
   store.inactiveActorEmpIds = store.inactiveActorEmpIds ? [...new Set([...store.inactiveActorEmpIds, key])] : [key]
 }
 
+/** 本請求把呼叫者當一般員工（權限總覽收緊；lib/actor-status.ts actorRoleOf 會讀）；沒有 store 時靜默略過。 */
+export function restrictActorToEmployee(empId: string): void {
+  const store = storage.getStore()
+  if (store) store.restrictedActorEmpId = empId.toLowerCase()
+}
+
 export function getRequestContext(): ResolvedRequestContext | undefined {
   const store = storage.getStore()
   if (!store) return undefined
@@ -68,7 +77,7 @@ export function getRequestContext(): ResolvedRequestContext | undefined {
   } catch {
     route = undefined
   }
-  return { actorEmpId: store.actorEmpId, route: route || undefined, inactiveActorEmpIds: store.inactiveActorEmpIds }
+  return { actorEmpId: store.actorEmpId, route: route || undefined, inactiveActorEmpIds: store.inactiveActorEmpIds, restrictedActorEmpId: store.restrictedActorEmpId }
 }
 
 /**

@@ -40,6 +40,8 @@ export function effectiveRole(role: string | null | undefined, status: string | 
  */
 export function actorRoleOf(empId: string | null | undefined, role: string | null | undefined, status: string | null | undefined): string {
   if (!isActiveStatus(status) && empId) markActorInactive(empId)
+  // 權限總覽把這位呼叫者在本端點的等級調低了 → 以一般員工身分處理（middleware/matrix-guard.ts）。
+  if (empId && getRequestContext()?.restrictedActorEmpId === empId.toLowerCase()) return INACTIVE_EFFECTIVE_ROLE
   return effectiveRole(role, status)
 }
 

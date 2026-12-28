@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
+import { canSeePayrollMoney } from "../middleware/capability.js"
 import { requireTenant } from "../middleware/tenant.js"
 import { requireFinance } from "../middleware/role.js"
 import { isFinanceRole, isHrRole, resolveSelf } from "../middleware/scope.js"
@@ -70,7 +71,7 @@ exportsRouter.get(
     try {
       const self = await resolveSelf(tenantId, userId)
       const canSeeAll = isFinanceRole(self?.role)
-      const canSeeMoney = isHrRole(self?.role)
+      const canSeeMoney = await canSeePayrollMoney(tenantId, userId, self?.role)
 
       const view = await getSheetView(tenantId, id, { includeMoney: canSeeMoney, hourlyLayout: true })
       if (!canSeeAll && view.employeeId !== self?.id) {
@@ -134,7 +135,7 @@ exportsRouter.get(
       const scope = company.scope
       const staff = scope ? await companyEmployeeIds(tenantId, scope.companyId) : null
       const self = await resolveSelf(tenantId, userId)
-      const canSeeMoney = isHrRole(self?.role)
+      const canSeeMoney = await canSeePayrollMoney(tenantId, userId, self?.role)
       const items = (await listSheets(tenantId, { period, status })).filter((i) => !staff || staff.has(i.employeeId))
       const letterheadP = early(() => resolveLetterhead(tenantId))
       // 版型資料與每張表的每日列、出勤列、薪資輸入整批讀一次，不逐張查。

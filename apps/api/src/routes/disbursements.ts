@@ -2,8 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod"
 import { requireAuth } from "../middleware/auth.js"
 import { requireTenant } from "../middleware/tenant.js"
-import { requireHrAdmin } from "../middleware/role.js"
-import { requireCapability } from "../middleware/capability.js"
+import { callerCapability, requireCapability } from "../middleware/capability.js"
 import { isFinanceRole, resolveSelf } from "../middleware/scope.js"
 import {
   DISBURSEMENT_METHODS,
@@ -44,8 +43,8 @@ export const disbursementsRouter = Router()
 /**
  * 放款專區（匯款紀錄 × 專案連動）。整個租戶付出去的錢都在這裡，不分案給 lead 看。
  * 守門分三層（W4／M4）：
- *   `requireFinance`  HR／平台管理員／**會計**——列表、建單、編輯、送簽、付款、作廢、附件。
- *   `requireHrAdmin`  HR 專屬——變更簽核人、撤回送簽。
+ *   權限總覽「請款、放款」：只能看＝列表／明細／匯出；可編輯＝建單、編輯、送簽、撤回、變更簽核人、付款、作廢、附件；
+ *                 可審核（或老闆）＝跳過簽核強制付款、強制驗收。
  *   只要登入      簽核動作（approve／reject／pending-approvals）：主管不一定是會計，
  *                 能不能簽由關卡候選決定（`services/disbursement-approval.ts`）。
  *
@@ -192,11 +191,12 @@ function parseListQuery(query: Request["query"]):
   }
 }
 
-/** 呼叫者（含 role——service 用 `isHrRole` 判斷可不可以強制放行）。 */
+/** 呼叫者；`canForce`＝權限矩陣「請款、放款」可審核（或老闆）才能跳過簽核強制付款／強制驗收（2026-12-28）。 */
 async function actorOf(tenantId: string, req: Request): Promise<Actor> {
   const userId = req.auth?.userId
   const self = userId ? await resolveSelf(tenantId, userId) : null
-  return { empId: self?.id ?? null, role: self?.role ?? null, active: self?.active }
+  const canForce = await callerCapability(tenantId, userId, "finance.disbursements", "approve")
+  return { empId: self?.id ?? null, role: self?.role ?? null, active: self?.active, canForce }
 }
 
 /**
@@ -227,11 +227,10 @@ function sendXlsx(res: Response, buffer: Buffer, filename: string): void {
 }
 
 // 權限矩陣：放款金額明細預設管理員（HR／老闆）與會計可編輯（2026-12-28 業主：管理員應全看；可在權限總覽調整）。
+// 變更簽核人／撤回送簽同一道（2026-12-28）：會計能送簽就能撤回自己開的單；不能把自己排成簽核人等規則在 service。
 const guards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "edit")] as const
 /** 只讀（列表／應付／明細／匯出）：權限矩陣給「檢視」就要真的看得到，不必給到編輯（2026-12-28）。 */
 const viewGuards = [requireAuth, requireTenant, requireCapability("finance.disbursements", "view")] as const
-/** HR 專屬（變更簽核人／撤回送簽）。 */
-const hrGuards = [requireAuth, requireTenant, requireHrAdmin] as const
 /** 簽核動作：任何員工都可能是候選（主管不一定是會計）；能不能簽由關卡決定。 */
 const authGuards = [requireAuth, requireTenant] as const
 
@@ -556,7 +555,7 @@ disbursementsRouter.post("/disbursements/:id/approve", ...authGuards, decisionRo
 disbursementsRouter.post("/disbursements/:id/reject", ...authGuards, decisionRoute("reject"))
 
 // ── POST /disbursements/:id/change-approver {approverEmpId} — HR ──────
-disbursementsRouter.post("/disbursements/:id/change-approver", ...hrGuards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.post("/disbursements/:id/change-approver", ...guards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const id = req.params.id as string
   if (!UUID_RE.test(id)) {
@@ -582,7 +581,7 @@ disbursementsRouter.post("/disbursements/:id/change-approver", ...hrGuards, asyn
 })
 
 // ── POST /disbursements/:id/withdraw {reason} — HR 撤回送簽 ───────────
-disbursementsRouter.post("/disbursements/:id/withdraw", ...hrGuards, async (req: Request, res: Response, next: NextFunction) => {
+disbursementsRouter.post("/disbursements/:id/withdraw", ...guards, async (req: Request, res: Response, next: NextFunction) => {
   const tenantId = res.locals.tenantId as string
   const id = req.params.id as string
   if (!UUID_RE.test(id)) {

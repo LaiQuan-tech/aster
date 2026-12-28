@@ -29,7 +29,7 @@ import Link from "next/link";
 import { Card, InlineError, Pill, Skeleton, useToast } from "@/components/admin-ui";
 import { saveTenantSettings, type AccountsFeatureSettings } from "@/lib/admin-api";
 import { accountsFeatureOf } from "@/lib/auth-api";
-import { isWorklogNotificationsEnabled } from "@hr/rules";
+import { isScheduledNoticeEnabled, isWorklogNotificationsEnabled, type ScheduledNoticeKey } from "@hr/rules";
 import { getBrandingCached, invalidateBranding } from "@/lib/ess-state";
 import { PeriodUnlockCard } from "./_components/PeriodUnlockCard";
 import { RoleShareStartCard } from "./_components/RoleShareStartCard";
@@ -59,6 +59,19 @@ function errMsg(err: unknown, fallback: string): string {
   return apiErrorMessage(err, fallback);
 }
 
+const SCHEDULED_NOTICES: ReadonlyArray<{ key: ScheduledNoticeKey; label: string; desc: string }> = [
+  {
+    key: "dailyDigest",
+    label: "每日待辦摘要",
+    desc: "勾了之後，每天早上 8:30 發站內通知給 HR、會計、總務與老闆，列出待審、快到期與逾期的筆數；當天沒有要處理的事就不發。沒勾＝不發。",
+  },
+  {
+    key: "projectTaskReminders",
+    label: "專案任務到期提醒",
+    desc: "勾了之後，每天早上 8:40 發站內通知給任務負責人：3 天內到期、已逾期，或等客戶回覆超過 3 天。沒勾＝不發。",
+  },
+];
+
 /** 會計範圍卡：home 永遠可見，不列出來讓人勾（勾掉也沒用，sectionsForRole 會補回去）。 */
 const ROLE_NAV_SECTIONS = ADMIN_SECTIONS.filter((section) => section.key !== "home");
 
@@ -74,6 +87,9 @@ export default function AdvancedFeaturesPage() {
   /** 工作日誌主動通知；null＝尚未載入。 */
   const [worklogNotify, setWorklogNotify] = useState<boolean | null>(null);
   const [savingWorklog, setSavingWorklog] = useState(false);
+  /** 會主動通知同仁的排程；null＝尚未載入。沒設定＝關閉。 */
+  const [notices, setNotices] = useState<Record<ScheduledNoticeKey, boolean> | null>(null);
+  const [savingNotice, setSavingNotice] = useState<ScheduledNoticeKey | null>(null);
   /** 會計可用範圍；null＝尚未載入。 */
   const [roleNav, setRoleNav] = useState<RoleNavConfig | null>(null);
   const [savingRoleNav, setSavingRoleNav] = useState(false);
@@ -86,6 +102,10 @@ export default function AdvancedFeaturesPage() {
         setModules(adminModulesOf(res.features));
         setAccounts(accountsFeatureOf(res.features));
         setWorklogNotify(isWorklogNotificationsEnabled(res.features));
+        setNotices({
+          dailyDigest: isScheduledNoticeEnabled(res.features, "dailyDigest"),
+          projectTaskReminders: isScheduledNoticeEnabled(res.features, "projectTaskReminders"),
+        });
         // roleNavOf 以「會計」的身分問一次，拿到的就是租戶目前生效的會計範圍
         // （沒設定時＝ACCOUNTANT_DEFAULT_NAV）。
         setRoleNav(roleNavOf("accountant", res.features) ?? ACCOUNTANT_DEFAULT_NAV);
@@ -149,6 +169,23 @@ export default function AdvancedFeaturesPage() {
       toast.show(errMsg(err, "儲存失敗"), "error");
     } finally {
       setSavingWorklog(false);
+    }
+  }
+
+  async function toggleNotice(key: ScheduledNoticeKey, enabled: boolean) {
+    if (!notices || savingNotice) return;
+    const prev = notices;
+    setNotices({ ...prev, [key]: enabled }); // optimistic
+    setSavingNotice(key);
+    try {
+      await saveTenantSettings({ features: { scheduledNotices: { [key]: enabled } } });
+      invalidateBranding();
+      toast.show(enabled ? "已開啟，明天早上開始通知" : "已關閉", "success");
+    } catch (err) {
+      setNotices(prev); // 回滾
+      toast.show(errMsg(err, "儲存失敗"), "error");
+    } finally {
+      setSavingNotice(null);
     }
   }
 
@@ -248,6 +285,34 @@ export default function AdvancedFeaturesPage() {
               </span>
             </label>
           </div>
+        )}
+      </Card>
+
+      <Card title="每日自動通知">
+        {loading ? (
+          <Skeleton lines={2} />
+        ) : (
+          <ul className="space-y-3">
+            {SCHEDULED_NOTICES.map((n) => (
+              <li key={n.key} className="flex items-start gap-3 py-1">
+                <input
+                  id={`advanced-notice-${n.key}`}
+                  type="checkbox"
+                  checked={notices?.[n.key] === true}
+                  disabled={notices === null || savingNotice !== null}
+                  onChange={(e) => void toggleNotice(n.key, e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 accent-[var(--brand)] disabled:opacity-60"
+                />
+                <label htmlFor={`advanced-notice-${n.key}`} className="min-w-0 flex-1 cursor-pointer">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-gray-800">{n.label}</span>
+                    {savingNotice === n.key && <span className="text-xs text-gray-400">儲存中…</span>}
+                  </span>
+                  <span className="mt-0.5 block text-sm text-gray-500">{n.desc}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
 

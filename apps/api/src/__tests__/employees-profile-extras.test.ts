@@ -404,7 +404,7 @@ describe("GET /employees — 非 HR／財會拿不到個資", () => {
     for (const path of ["/employees", "/employees?include=profile"]) {
       const res = await get(path, "user-staff")
       expect(res.status, path).toBe(403)
-      expect(res.body).toEqual({ error: "forbidden", capability: "hr.employees" })
+      expect(res.body).toEqual({ error: "forbidden", capability: "hr.employees", message: expect.any(String) })
     }
     expect(profileReads()).toHaveLength(0)
   })

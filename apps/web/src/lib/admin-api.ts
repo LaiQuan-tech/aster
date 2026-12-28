@@ -2567,11 +2567,11 @@ export function getOutstandingAdvances() {
 }
 
 /** 撥款。payoutChannel 必填 —— 現金撥款尤其要留痕。 */
-/** 管理員作廢預支（測試資料／誤開單；必填原因，留稽核）。 */
-export function voidAdvance(id: string, reason: string) {
+/** 管理員作廢預支（測試資料／誤開單；必填原因，留稽核）。已撥款的要註明款項是否已收回。 */
+export function voidAdvance(id: string, reason: string, moneyRecovered?: boolean) {
   return apiFetch<{ id: string; status: string }>(`/advances/${id}/void`, {
     method: "POST",
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify({ reason, ...(moneyRecovered === undefined ? {} : { moneyRecovered }) }),
   });
 }
 

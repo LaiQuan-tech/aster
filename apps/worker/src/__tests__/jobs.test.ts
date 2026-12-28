@@ -107,6 +107,8 @@ describe("request bodies are unchanged from the old worker", () => {
     ["annual-leave-grant", { asOf: "2026-12-01" }, { asOf: "2026-12-01" }],
     ["holiday-calendar-import", { date: "2026-12-01", force: true }, { date: "2026-12-01", force: true }],
     ["vehicle-reminders", {}, {}],
+    ["daily-digest", {}, {}],
+    ["project-task-reminders", {}, {}],
     ["worklog-overdue-scan", { date: "2026-12-01" }, { date: "2026-12-01" }],
   ];
   it.each(cases)("%s", async (name, data, expected) => {

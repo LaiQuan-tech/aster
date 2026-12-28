@@ -5,6 +5,7 @@ import { requireTenant } from "../middleware/tenant.js"
 import { requireHrAdmin } from "../middleware/role.js"
 import { loadSharePctAccess } from "../services/financial-visibility.js"
 import { resolveSelf } from "../middleware/scope.js"
+import { requireInternalToken } from "../lib/internal-token.js"
 import { supabaseAdmin } from "../lib/supabase.js"
 import { logger } from "../lib/logger.js"
 import { todayKey } from "../lib/tz.js"
@@ -146,16 +147,7 @@ const monthlySchema = z.object({
 projectBackupsRouter.post(
   "/internal/project-backups/monthly",
   async (req: Request, res: Response, next: NextFunction) => {
-    const expected = process.env.INTERNAL_JOB_TOKEN
-    if (!expected) {
-      res.status(404).json({ error: "not_found" })
-      return
-    }
-    const token = req.header("x-internal-job-token") ?? req.header("authorization")?.replace(/^Bearer\s+/i, "")
-    if (token !== expected) {
-      res.status(401).json({ error: "unauthorized" })
-      return
-    }
+    if (!requireInternalToken(req, res)) return
     if (process.env.ENABLE_INTERNAL_JOBS !== "true") {
       res.status(409).json({ error: "internal_jobs_paused" })
       return
