@@ -74,10 +74,7 @@ import { isCompanyScopedPath, startCompanyScope, useCompanyScope, waitsForCompan
 
 /** 後台使用說明書（靜態站，aster-admin-guide 專案）。 */
 const ADMIN_GUIDE_URL = "https://aster-guide-sigma.vercel.app"
-/** 教育訓練投影片（員工操作三遍用，含教學短片）。 */
-const TRAINING_DECK_URL = "https://aster-training-chi.vercel.app"
-/** 教學短片站（員工 12 支＋後台 8 支）。 */
-const TRAINING_VIDEOS_URL = "https://aster-training-videos.vercel.app"
+/** 投影片與教學短片連結放在說明書頁首，後台只留一個入口。 */
 
 const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
@@ -749,12 +746,6 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
             >
               使用說明書
             </a>
-            <a href={TRAINING_DECK_URL} target="_blank" rel="noopener noreferrer" className="mt-1 flex min-h-10 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50">
-              教育訓練投影片
-            </a>
-            <a href={TRAINING_VIDEOS_URL} target="_blank" rel="noopener noreferrer" className="mt-1 flex min-h-10 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50">
-              教學短片
-            </a>
             <Button variant="ghost" size="sm" block className="mt-2 text-gray-600" onClick={onLogout} loading={loggingOut}>
               <Icon name="logout" className="h-4 w-4" />
               登出
@@ -898,12 +889,6 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               className="mt-3 flex min-h-11 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50"
             >
               使用說明書
-            </a>
-            <a href={TRAINING_DECK_URL} target="_blank" rel="noopener noreferrer" onClick={closeDrawer} className="mt-1 flex min-h-11 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50">
-              教育訓練投影片
-            </a>
-            <a href={TRAINING_VIDEOS_URL} target="_blank" rel="noopener noreferrer" onClick={closeDrawer} className="mt-1 flex min-h-11 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50">
-              教學短片
             </a>
             <Button variant="ghost" size="md" block className="mt-3 text-gray-600" onClick={onLogout} loading={loggingOut}>
               <Icon name="logout" className="h-5 w-5" />
