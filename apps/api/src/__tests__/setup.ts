@@ -1,3 +1,4 @@
+import { Test } from "supertest"
 import { fileURLToPath } from "node:url"
 import { dirname, resolve } from "node:path"
 import dotenv from "dotenv"
@@ -54,3 +55,17 @@ afterAll(async () => {
     console.warn(`[setup] purgeLeftoverTestTenants 失敗：${err instanceof Error ? err.message : String(err)}`)
   }
 }, 120_000)
+
+// supertest 用 app.listen(0) 開在「::」再連 127.0.0.1。macOS 上別的程式（LINE、Claude…）若已單獨佔住
+// 127.0.0.1 的同一個埠，listen 仍會成功，請求卻被那個程式接走 → 隨機出現 404 或 socket hang up。
+// 改連 [::1]（同一個「::」監聽），就不會連到只開在 127.0.0.1 的別人。
+{
+  const proto = (Test as unknown as { prototype: { serverAddress(app: unknown, path: string): string } }).prototype
+  const original = proto.serverAddress
+  proto.serverAddress = function (app, path) {
+    const url = original.call(this, app, path)
+    // 測試自己指定開在 127.0.0.1 的不動。
+    const bound = (app as { address(): { address?: string } | null }).address()?.address
+    return bound === "::" ? url.replace("//127.0.0.1:", "//[::1]:") : url
+  }
+}

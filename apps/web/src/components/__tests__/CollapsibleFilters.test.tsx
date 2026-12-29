@@ -407,11 +407,13 @@ describe("StickyTableScroll：表頭釘選外框", () => {
   });
 });
 
-describe("globals.css：表頭釘選外框的高度上限", () => {
-  it("有「不超過可視高度」的封頂（手機橫放時框不會比畫面高）", async () => {
+describe("globals.css：長表格外框", () => {
+  it("資料全部攤開、不在框內上下捲，只保留寬表左右捲（2026-12-28 業主）", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
-    expect(css).toContain("max-height: min(max(20rem, calc(100dvh - 12rem)), calc(100dvh - 9rem));");
+    const rule = css.match(/\n\.table-sticky-scroll \{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toContain("overflow-x: auto;");
+    expect(rule).not.toMatch(/max-height|overflow:|overflow-y/);
   });
 });
 

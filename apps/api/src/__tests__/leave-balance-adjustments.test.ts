@@ -504,16 +504,18 @@ describe("備份快照清單", () => {
 })
 
 describe("GET /leave-balances/overview", () => {
-  it("HR：一人一列、欄依常用排序（特休→病假）、只取目前有效桶、有 canAdjust", async () => {
+  it("HR：一人一列、欄依常用排序（特休→病假→事假）、只取目前有效桶、有 canAdjust", async () => {
     const res = await as(HR).get("/leave-balances/overview?year=2026&asOf=2026-10-27")
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.canAdjust).toBe(true)
-    expect(res.body.columns.map((c: { name: string }) => c.name)).toEqual(["特休", "病假"])
+    // 事假沒有給假紀錄也會列出：自動帶法定額度（2026-12-27）；但不計入合計。
+    expect(res.body.columns.map((c: { name: string }) => c.name)).toEqual(["特休", "病假", "事假"])
     const staff = res.body.rows.find((r: { employeeId: string }) => r.employeeId === STAFF_ID)
     expect(staff.deptName).toBe("工務部")
     // 特休：只算 2026-05-10～2027-05-09 那一桶（舊桶 5/9 已過期不加總）
     expect(staff.cells[ANNUAL]).toMatchObject({ total: 56, used: 8, remaining: 48, balanceIds: [BUCKET] })
     expect(staff.cells[SICK]).toMatchObject({ total: 240, used: 16, remaining: 224 })
+    expect(staff.cells[PERSONAL]).toMatchObject({ total: 112, used: 0, remaining: 112, balanceIds: [] }) // 14 日 × 8 小時
     expect(res.body.rows.some((r: { employeeId: string }) => r.employeeId === OTHER_EMP)).toBe(false)
     expect(res.body.totals).toEqual({ total: 296, used: 24, remaining: 272 })
   })
@@ -552,7 +554,7 @@ describe("GET /leave-balances/employees/:id", () => {
     const res = await as(HR).get(`/leave-balances/employees/${STAFF_ID}?year=2026&asOf=2026-10-27`)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.employee).toMatchObject({ id: STAFF_ID, name: "員工陳", dept_name: "工務部" })
-    expect(res.body.cards.map((c: { leaveType: { name: string } }) => c.leaveType.name)).toEqual(["特休", "病假"])
+    expect(res.body.cards.map((c: { leaveType: { name: string } }) => c.leaveType.name)).toEqual(["特休", "病假", "事假"])
     expect(res.body.cards[0]).toMatchObject({ remaining: 52, periodEnd: "2027-05-09" })
     expect(res.body.balances).toHaveLength(3)
     expect(res.body.adjustmentsAvailable).toBe(true)

@@ -165,7 +165,7 @@ describe("首頁：各角色看到的內容", () => {
     expect(t).toContain("|本月放款支出|");
     expect(t).toContain("|未收款|");
     expect(t).not.toMatch(/在職|出缺勤|集團總覽|已收款|發薪|最近款項/);
-    expect(sidebar(html)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "管理"]);
+    expect(sidebar(html)).toEqual(["首頁", "審核中心", "會計", "專案", "人資", "總務", "管理"]); // 總務＝名冊（2026-12-28 由會計區搬入）
     expect([h.overviewOn, h.attendanceOn]).toEqual([[false], [false]]);
   });
 

@@ -7,8 +7,8 @@ import type { StatementData } from "../lib/statements/types.js"
 import { fakeStatementData } from "./fixtures/statement-fixture.js"
 
 /**
- * 2026-12-11 複驗：月薪員工改用 A:J 版型後，舊 14 欄版（legacy）上的資訊都要對得上或在新版找得到。
- * 假資料（fixture 月薪員工 2026-06），另加早退、外出、第 3 段加班、國定假日各一天。
+ * 同一份資料用兩種版型印出來要對得上：1-8 版（時薪／兼職用）與 14 欄紙本版（正職月薪用，2026-12-28 起）。
+ * 假資料（fixture 兼職、領月薪 2026-06；兼職一律走 1-8 版），另加早退、外出、第 3 段加班、國定假日各一天。
  */
 const cell = (g: StatementGrid, r: number, c: number) => g.cells.find((x) => x.row === r && x.col === c)
 const rowOf = (g: StatementGrid, text: string) => g.cells.find((x) => x.text === text)?.row ?? -1
@@ -24,10 +24,10 @@ function fixture(): StatementData {
       return { ...d, overtime: { ...d.overtime, computed: 660, effective: 660, tier1: 120, tier2: 360, tier3: 180 } }
     return d
   })
-  return { ...base, rules: DEFAULT_RULE_CONFIG, payMethod: "monthly", attendance: { ...att, days }, calendar: { ...(base.calendar ?? {}), "2026-06-19": { dayType: "fixed_holiday", label: "端午節" } } }
+  return { ...base, employee: { ...base.employee, employmentType: "part_time" }, rules: DEFAULT_RULE_CONFIG, payMethod: "monthly", attendance: { ...att, days }, calendar: { ...(base.calendar ?? {}), "2026-06-19": { dayType: "fixed_holiday", label: "端午節" } } }
 }
 
-describe("月薪 A:I 版 vs 舊 14 欄版（2026-06 fixture）", () => {
+describe("1-8 版 vs 正職紙本 14 欄版（2026-06 fixture）", () => {
   const d = fixture()
   const neu = buildAttendanceStatementGrid(d)
   const old = buildLegacyAttendanceStatementGrid(d)
