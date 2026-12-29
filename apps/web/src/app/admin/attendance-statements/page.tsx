@@ -465,25 +465,43 @@ export default function AttendanceStatementsPage() {
           </button>
         </div>
 
-        {/* 發薪流程步驟（2026-12-29 業主：「要怎麼核准？步驟先說清楚」）：一目瞭然目前卡在哪步。 */}
-        <ol className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" aria-label="發薪流程">
-          {[
-            { n: 1, label: "處理待確認", active: ["generate", "anomaly", "chase"].includes(nextStep) },
-            { n: 2, label: "核准出勤月表", active: ["batch", "manager"].includes(nextStep) },
-            { n: 3, label: "補薪資設定・執行薪資", active: nextStep === "payroll" },
-            { n: 4, label: "逐人核對・定案", active: false },
-            { n: 5, label: "確認發薪・寄薪資條", active: false },
-            { n: 6, label: periodClose?.status === "closed" ? "已鎖定 ✓" : "完成發薪並鎖定", active: periodClose?.status === "closed" },
-          ].map((st, i) => (
-            <li key={st.n} className="flex items-center gap-1.5">
-              {i > 0 && <span className="text-gray-300">→</span>}
-              <span className={st.active ? "rounded-full bg-blue-600 px-2 py-0.5 font-semibold text-white" : "rounded-full bg-gray-100 px-2 py-0.5 text-gray-500"} title={st.active ? "目前在這一步：照上方按鈕做" : undefined}>
-                {st.n} {st.label}
-              </span>
-            </li>
-          ))}
-          <li className="text-gray-400">（3–6 在下方「薪資結算・發放鎖定」，有下一步按鈕帶著做）</li>
-        </ol>
+        {/* 發薪流程引導（2026-12-29 業主：「要有引導文字，引導操作人員順利完成發薪水」）：
+            六步驟常駐顯示在頁頂，每步一句怎麼做，藍色＝現在這一步，下方一句話講現在該做什麼。 */}
+        <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3" aria-label="發薪流程引導">
+          <p className="text-sm font-semibold text-gray-800">
+            發薪水照這 6 步做
+            <span className="ml-2 font-normal text-gray-600">
+              {periodClose?.status === "closed"
+                ? "這個月已完成發薪並鎖定 ✓ 月表與薪資單都不能再改；要更正請用前期更正。"
+                : nextStep === "generate"
+                  ? "現在：第 1 步，先按上方「產生月表」，把這個月每人的出勤月表生出來。"
+                  : nextStep === "anomaly"
+                    ? "現在：第 1 步，展開下方「待確認批次處理」，勾選、填說明，批次處理完才能往下走。"
+                    : nextStep === "chase"
+                      ? "現在：第 1 步，還有人沒送出月表，按上方按鈕批次代送（或補產生月表）。"
+                      : nextStep === "batch"
+                        ? "現在：第 2 步，按上方「一鍵核准」先核准無異常的，有異常的逐人點清單看表核准。"
+                        : nextStep === "manager"
+                          ? "現在：第 2 步，月表在等主管審，按上方按鈕到審核中心處理或催主管。"
+                          : "現在：出勤確認完成，往下到「薪資結算・發放鎖定」做第 3–6 步，有下一步按鈕帶著做。"}
+            </span>
+          </p>
+          <ol className="mt-2 grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-3 xl:grid-cols-6">
+            {[
+              { n: 1, label: "處理待確認", hint: "展開待確認批次，勾選填說明", active: ["generate", "anomaly", "chase"].includes(nextStep) && periodClose?.status !== "closed" },
+              { n: 2, label: "核准出勤月表", hint: "無異常一鍵核准，有異常逐人看", active: ["batch", "manager"].includes(nextStep) && periodClose?.status !== "closed" },
+              { n: 3, label: "補薪資設定・執行薪資", hint: "補齊沒設定的人，按執行薪資", active: nextStep === "payroll" && periodClose?.status !== "closed" },
+              { n: 4, label: "逐人核對・定案", hint: "點員工對金額，正確就定案", active: false },
+              { n: 5, label: "確認發薪・寄薪資條", hint: "填發薪日與匯款／現金", active: false },
+              { n: 6, label: periodClose?.status === "closed" ? "已鎖定 ✓" : "完成發薪並鎖定", hint: "全部就緒按鎖定，之後不能改", active: periodClose?.status === "closed" },
+            ].map((st) => (
+              <li key={st.n} className={st.active ? "rounded-lg bg-blue-600 px-2.5 py-2 text-white" : "rounded-lg bg-white px-2.5 py-2 text-gray-500"}>
+                <span className="font-semibold">{st.n} {st.label}{st.active ? " ← 現在" : ""}</span>
+                <span className={`block ${st.active ? "text-blue-100" : "text-gray-400"}`}>{st.hint}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
 
         {showMore && (
           <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
