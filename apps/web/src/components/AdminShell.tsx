@@ -72,9 +72,31 @@ import { LATE_REPORTS_CHANGED_EVENT } from "@/lib/late-reason";
 import { CompanyScopeBadge, CompanySwitcher } from "@/components/CompanySwitcher";
 import { isCompanyScopedPath, startCompanyScope, useCompanyScope, waitsForCompanyScope } from "@/lib/company-scope";
 
-/** 後台使用說明書（靜態站，aster-admin-guide 專案）。 */
-const ADMIN_GUIDE_URL = "https://aster-guide-sigma.vercel.app"
+/** 後台使用說明書（靜態站，aster-admin-guide 專案，依角色分區，#錨點直達該角色區）。 */
+const ADMIN_GUIDE_URL = "https://aster-guide-sigma.vercel.app";
 /** 投影片與教學短片連結放在說明書頁首，後台只留一個入口。 */
+
+/**
+ * 說明書對應角色區：先看登入者角色（會計／總務／主管／老闆固定看自己那區），
+ * HR／管理員再依目前分區對應（會計分區→會計區、總務分區→總務區、管理／專案→老闆區，其餘→HR 區）。
+ */
+export function guideLinkFor(role: string, section: string): { href: string; label: string } {
+  const byRole: Record<string, [string, string]> = {
+    accountant: ["accounting", "會計"],
+    general_affairs: ["general", "總務"],
+    manager: ["manager", "主管"],
+    platform_admin: ["boss", "老闆"],
+  };
+  const bySection: Record<string, [string, string]> = {
+    finance: ["accounting", "會計"],
+    generalAffairs: ["general", "總務"],
+    projects: ["boss", "老闆"],
+    admin: ["boss", "老闆"],
+  };
+  const [anchor, name] = byRole[role] ?? bySection[section] ?? ["hr", "HR"];
+  return { href: `${ADMIN_GUIDE_URL}/#${anchor}`, label: `使用說明書（${name}區）` };
+}
+
 
 const DEFAULT_APP_NAME = "亞斯特設計顧問 數位化系統";
 
@@ -211,6 +233,28 @@ const BRAND_OUTLINE: CSSProperties = {
   color: "var(--brand)",
   backgroundColor: "color-mix(in srgb, var(--brand) 12%, white)",
 };
+
+/** 每頁頁首的說明書連結：看不懂這頁就點它，開新分頁到對應角色區，不離開後台。 */
+function GuideLink({ role, section, compact = false }: { role: string; section: string; compact?: boolean }) {
+  const guide = guideLinkFor(role, section);
+  return (
+    <a
+      href={guide.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${guide.label}，開新分頁`}
+      className={
+        compact
+          ? "shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium"
+          : "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-sm font-medium"
+      }
+      style={BRAND_OUTLINE}
+    >
+      {compact ? "說明書" : guide.label}
+      <span aria-hidden="true">↗</span>
+    </a>
+  );
+}
 
 /** iPad 側欄／子分頁選中態：品牌色字／圖示＋12% 品牌色淡底（不再是品牌色實心底＋白字）。 */
 const SIDEBAR_ACTIVE: CSSProperties = {
@@ -739,7 +783,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               員工端
             </Link>
             <a
-              href={ADMIN_GUIDE_URL}
+              href={guideLinkFor(me.role, resolved.section).href}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2 flex min-h-10 items-center justify-center rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-50"
@@ -775,6 +819,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                 </h1>
                 {showCompany && <CompanyScopeBadge className="!py-0 !text-[11px] leading-[18px]" />}
               </div>
+              <GuideLink role={me.role} section={resolved.section} compact />
               <Link href="/ess" className="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium" style={BRAND_OUTLINE}>
                 員工端
               </Link>
@@ -798,13 +843,16 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                   {offLimits.title}
                 </h1>
                 <p className="mt-2 text-sm text-gray-500">{offLimits.body}</p>
-                <Link
-                  href="/admin"
-                  className="mt-6 inline-flex min-h-10 items-center justify-center rounded-xl px-5 text-sm font-medium text-white"
-                  style={{ backgroundColor: "var(--brand)" }}
-                >
-                  回首頁
-                </Link>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <Link
+                    href="/admin"
+                    className="inline-flex min-h-10 items-center justify-center rounded-xl px-5 text-sm font-medium text-white"
+                    style={{ backgroundColor: "var(--brand)" }}
+                  >
+                    回首頁
+                  </Link>
+                  <GuideLink role={me.role} section={resolved.section} />
+                </div>
               </main>
             ) : (
               <>
@@ -819,6 +867,9 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <h1 className="text-[28px] font-bold leading-tight tracking-tight text-gray-900">{pageTitle}</h1>
                       {showCompany && <CompanyScopeBadge className="!text-sm" />}
+                      <span className="ml-auto">
+                        <GuideLink role={me.role} section={resolved.section} />
+                      </span>
                     </div>
                     {pageDesc && <p className="mt-1 text-[15px] text-gray-500">{pageDesc}</p>}
                     {/* 父項在左選單一列；子分頁頁籤列在頁首下方（桌機＋手機都有，2026-12-27 選單合併）。 */}
@@ -830,6 +881,11 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
                 {resolved.parentPath && backLabel !== null && (
                   <div className="no-print mb-3 md:hidden">
                     <BackLink href={resolved.parentPath} label={backLabel} />
+                  </div>
+                )}
+                {isHome && (
+                  <div className="no-print mb-3 hidden justify-end md:flex">
+                    <GuideLink role={me.role} section={resolved.section} />
                   </div>
                 )}
                 <main className="space-y-4 pb-24 md:space-y-6">{waitCompany ? <p className="text-sm text-gray-500">載入中…</p> : children}</main>
@@ -882,7 +938,7 @@ export function AdminShell({ me, children }: { me: Me; children: ReactNode }) {
               員工端
             </Link>
             <a
-              href={ADMIN_GUIDE_URL}
+              href={guideLinkFor(me.role, resolved.section).href}
               target="_blank"
               rel="noopener noreferrer"
               onClick={closeDrawer}
