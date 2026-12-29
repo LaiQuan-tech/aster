@@ -465,6 +465,26 @@ export default function AttendanceStatementsPage() {
           </button>
         </div>
 
+        {/* 發薪流程步驟（2026-12-29 業主：「要怎麼核准？步驟先說清楚」）：一目瞭然目前卡在哪步。 */}
+        <ol className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs" aria-label="發薪流程">
+          {[
+            { n: 1, label: "處理待確認", active: ["generate", "anomaly", "chase"].includes(nextStep) },
+            { n: 2, label: "核准出勤月表", active: ["batch", "manager"].includes(nextStep) },
+            { n: 3, label: "補薪資設定・執行薪資", active: nextStep === "payroll" },
+            { n: 4, label: "逐人核對・定案", active: false },
+            { n: 5, label: "確認發薪・寄薪資條", active: false },
+            { n: 6, label: periodClose?.status === "closed" ? "已鎖定 ✓" : "完成發薪並鎖定", active: periodClose?.status === "closed" },
+          ].map((st, i) => (
+            <li key={st.n} className="flex items-center gap-1.5">
+              {i > 0 && <span className="text-gray-300">→</span>}
+              <span className={st.active ? "rounded-full bg-blue-600 px-2 py-0.5 font-semibold text-white" : "rounded-full bg-gray-100 px-2 py-0.5 text-gray-500"} title={st.active ? "目前在這一步：照上方按鈕做" : undefined}>
+                {st.n} {st.label}
+              </span>
+            </li>
+          ))}
+          <li className="text-gray-400">（3–6 在下方「薪資結算・發放鎖定」，有下一步按鈕帶著做）</li>
+        </ol>
+
         {showMore && (
           <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
             <div className="flex flex-wrap items-center gap-2">
