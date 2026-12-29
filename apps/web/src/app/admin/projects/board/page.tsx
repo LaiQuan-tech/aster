@@ -281,7 +281,7 @@ export default function AdminProjectBoardPage() {
 
       {board && !board.migrationApplied && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          看板欄位自訂尚未啟用（資料庫遷移 0202 未套用）：目前依案情分欄顯示，套用後即可自訂欄位與拖曳。
+          看板欄位自訂尚未啟用：目前依案情分欄顯示，開通後即可自訂欄位與拖曳。
         </p>
       )}
       {error && <ErrorText>{error}</ErrorText>}

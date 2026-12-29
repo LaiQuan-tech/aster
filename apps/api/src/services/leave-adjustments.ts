@@ -165,7 +165,7 @@ export async function adjustLeaveBalance(input: AdjustInput): Promise<AdjustResu
     throw new LeaveAdjustmentError(
       409,
       "migration_required",
-      "調整歷程表 leave_balance_adjustments 尚未建立（請先套用 docs/套用-2026-10-29-假別時數調整歷程.sql）",
+      "調整紀錄尚未開通，請聯絡管理員",
     )
   }
 

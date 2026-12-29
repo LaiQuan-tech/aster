@@ -34,7 +34,7 @@ export function CustomLeaveFields({
   if (!available) {
     return (
       <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="note">
-        公司自訂假別的額度／適用對象／行事曆顏色欄位尚未套用（sql/0204 待套用）：目前可先建假別（名稱、給薪、必附憑證照常，薪資依給薪比例連動），套用後再回來編輯補設定。
+        公司自訂假別的額度／適用對象／行事曆顏色欄位尚未開通：目前可先建假別（名稱、給薪、必附憑證照常，薪資依給薪比例連動），開通後再回來編輯補設定。
       </p>
     );
   }

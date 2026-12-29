@@ -414,11 +414,11 @@ export default function AttendanceStatementsPage() {
   }
 
   const nextStep = periodClose?.status === "closed" ? "payroll" : todo.nextStep;
-  const selectCls = "rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none";
+  const selectCls = "rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:border-gray-400 focus:outline-none";
 
   return (
-    <div className="space-y-4">
-      <Card className="print:hidden">
+    <div className="space-y-3">
+      <Card className="print:hidden !p-3">
         {/* 一行主操作（2026-12-28 業主：上方太複雜）：月份＋部門＋待處理數字＋下一步一顆按鈕＋更多。
             產生月表／匯出／批次代送／狀態篩選／月結狀態全收進「更多」，不重複顯示。 */}
         <div className="flex flex-wrap items-center gap-2" data-testid="next-step">
@@ -427,7 +427,7 @@ export default function AttendanceStatementsPage() {
             onChange={(p) => { periodFromUrl.current = true; setMessage(null); setPeriod(p); }}
             disabled={loading || busy}
           />
-          <SearchableSelect id="statement-dept" options={departmentOptionsOf(departments)} value={dept} onChange={setDept} placeholder="全部部門" emptyLabel="全部部門" ariaLabel="部門" inputClassName={`${selectCls} max-w-[10rem]`} />
+          <SearchableSelect id="statement-dept" options={departmentOptionsOf(departments)} value={dept} onChange={setDept} placeholder="全部部門" emptyLabel="全部部門" ariaLabel="部門" className="w-36 shrink-0" inputClassName={`${selectCls} w-full`} />
           {todo.people > 0 && (
             <button type="button" onClick={() => { setStatus(""); setOnlyAnomaly(todo.anomalyPeople > 0); }} className="text-sm text-gray-700" title="點看待確認的人">
               待處理：<span className={todo.anomalyPeople > 0 ? "font-semibold text-red-700" : ""}>異常 {todo.anomalyPeople} 人</span>
@@ -467,26 +467,26 @@ export default function AttendanceStatementsPage() {
 
         {/* 發薪流程引導（2026-12-29 業主：「要有引導文字，引導操作人員順利完成發薪水」）：
             六步驟常駐顯示在頁頂，每步一句怎麼做，藍色＝現在這一步，下方一句話講現在該做什麼。 */}
-        <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3" aria-label="發薪流程引導">
-          <p className="text-sm font-semibold text-gray-800">
-            發薪水照這 6 步做
-            <span className="ml-2 font-normal text-gray-600">
+        <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50/60 px-2.5 py-1.5" aria-label="發薪流程引導">
+          <p className="text-[13px] leading-snug text-gray-700">
+            <span className="font-semibold text-gray-800">發薪水 6 步</span>
+            <span className="ml-2">
               {periodClose?.status === "closed"
-                ? "這個月已完成發薪並鎖定 ✓ 月表與薪資單都不能再改；要更正請用前期更正。"
+                ? "已鎖定 ✓ 不能再改；更正用前期更正。"
                 : nextStep === "generate"
-                  ? "現在：第 1 步，先按上方「產生月表」，把這個月每人的出勤月表生出來。"
+                  ? "現在第 1 步：按上方「產生月表」。"
                   : nextStep === "anomaly"
-                    ? "現在：第 1 步，展開下方「待確認批次處理」，勾選、填說明，批次處理完才能往下走。"
+                    ? "現在第 1 步：展開下方待確認批次，勾選填說明。"
                     : nextStep === "chase"
-                      ? "現在：第 1 步，還有人沒送出月表，按上方按鈕批次代送（或補產生月表）。"
+                      ? "現在第 1 步：按上方按鈕批次代送未送出。"
                       : nextStep === "batch"
-                        ? "現在：第 2 步，按上方「一鍵核准」先核准無異常的，有異常的逐人點清單看表核准。"
+                        ? "現在第 2 步：按「一鍵核准」，有異常逐人看。"
                         : nextStep === "manager"
-                          ? "現在：第 2 步，月表在等主管審，按上方按鈕到審核中心處理或催主管。"
-                          : "現在：出勤確認完成，往下到「薪資結算・發放鎖定」做第 3–6 步，有下一步按鈕帶著做。"}
+                          ? "現在第 2 步：等主管審，到審核中心處理。"
+                          : "出勤完成，往下做第 3–6 步。"}
             </span>
           </p>
-          <ol className="mt-2 grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-3 xl:grid-cols-6">
+          <ol className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs">
             {[
               { n: 1, label: "處理待確認", hint: "展開待確認批次，勾選填說明", active: ["generate", "anomaly", "chase"].includes(nextStep) && periodClose?.status !== "closed" },
               { n: 2, label: "核准出勤月表", hint: "無異常一鍵核准，有異常逐人看", active: ["batch", "manager"].includes(nextStep) && periodClose?.status !== "closed" },
@@ -495,9 +495,8 @@ export default function AttendanceStatementsPage() {
               { n: 5, label: "確認發薪・寄薪資條", hint: "填發薪日與匯款／現金", active: false },
               { n: 6, label: periodClose?.status === "closed" ? "已鎖定 ✓" : "完成發薪並鎖定", hint: "全部就緒按鎖定，之後不能改", active: periodClose?.status === "closed" },
             ].map((st) => (
-              <li key={st.n} className={st.active ? "rounded-lg bg-blue-600 px-2.5 py-2 text-white" : "rounded-lg bg-white px-2.5 py-2 text-gray-500"}>
-                <span className="font-semibold">{st.n} {st.label}{st.active ? " ← 現在" : ""}</span>
-                <span className={`block ${st.active ? "text-blue-100" : "text-gray-400"}`}>{st.hint}</span>
+              <li key={st.n} title={st.hint} className={st.active ? "rounded-full bg-blue-600 px-2 py-0.5 font-semibold text-white" : "px-1 py-0.5 text-gray-500"}>
+                {st.n} {st.label}{st.active ? " ← 現在" : ""}{st.n < 6 ? <span aria-hidden className={st.active ? "ml-1 text-blue-200" : "ml-1 text-gray-300"}>→</span> : null}
               </li>
             ))}
           </ol>

@@ -189,7 +189,7 @@ export default function EssDutyPage() {
       {!data.ready && (
         <Card title="值日換班">
           <p className="text-sm text-gray-600">
-            {data.message ?? "換班功能待套用資料庫更新，請洽管理員。"}你的值日日期仍可在下方查看。
+            {data.message ?? "換班功能待開通，請洽管理員。"}你的值日日期仍可在下方查看。
           </p>
         </Card>
       )}

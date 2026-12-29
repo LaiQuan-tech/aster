@@ -32,7 +32,7 @@ export type VendorBankAccountRow = {
 
 export const VENDOR_BANK_ACCOUNTS_MIGRATION = {
   error: "migration_required",
-  message: "廠商多銀行帳號尚未套用資料庫更新（migration 0127），目前只能使用主要帳戶",
+  message: "廠商多銀行帳號尚未開通，目前只能使用主要帳戶",
 } as const
 
 /** disbursements 已有帳號選擇欄位（0127）。 */

@@ -172,7 +172,7 @@ projectTasksRouter.post("/projects/:id/tasks", requireAuth, requireTenant, async
       tenant_id: tenantId, project_id: req.params.id, created_by_emp_id: self?.id ?? null, ...taskRow(parsed.data),
     }).select(TASK_COLS).single()
     if (error) {
-      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案任務資料表尚未套用（migration 0211），要確認後再用" }); return }
+      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案任務尚未開通，請聯絡管理員開通後再用" }); return }
       throw new Error(error.message)
     }
     res.status(201).json({ task: data })
@@ -254,7 +254,7 @@ projectTasksRouter.post("/projects/:id/task-comments", requireAuth, requireTenan
       client_visible: parsed.data.clientVisible ?? false,
     }).select("id, task_id, author_emp_id, body, attachment_name, attachment_path, client_visible, created_at").single()
     if (error) {
-      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案任務資料表尚未套用（migration 0211）" }); return }
+      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案任務尚未開通" }); return }
       throw new Error(error.message)
     }
     res.status(201).json({ comment: data })
@@ -293,7 +293,7 @@ projectTasksRouter.post("/project-templates", requireAuth, requireTenant, requir
       tenant_id: tenantId, name: parsed.data.name, items: parsed.data.items, created_by_emp_id: self?.id ?? null,
     }).select("id, name, items, created_at").single()
     if (error) {
-      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案範本資料表尚未套用（migration 0211）" }); return }
+      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "專案範本尚未開通" }); return }
       throw new Error(error.message)
     }
     res.status(201).json({ template: data })
@@ -348,7 +348,7 @@ projectTasksRouter.post("/projects/:id/client-link", requireAuth, requireTenant,
       expires_at: expiresAt, created_by_emp_id: self?.id ?? null,
     }).select("id, expires_at").single()
     if (error) {
-      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "客戶進度連結資料表尚未套用（migration 0211）" }); return }
+      if (isMissingTableError(error)) { res.status(409).json({ error: "migration_required", message: "客戶進度連結尚未開通" }); return }
       throw new Error(error.message)
     }
     await writeAuditLog({

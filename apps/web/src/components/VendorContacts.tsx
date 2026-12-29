@@ -52,7 +52,7 @@ export function VendorContacts({ vendorId, initial, ready, canEdit, onSaved }: {
     <RosterSection title="承辦窗口" hint="一筆一筆新增；第一筆會顯示在列表並可搜尋。" disabled={!canEdit}>
       {!ready && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:col-span-2">
-          多筆窗口需要先套用資料庫更新（migration 0201）。套用前這裡只能看目前的第一筆窗口。
+          多筆窗口尚未開通。開通前這裡只能看目前的第一筆窗口。
         </p>
       )}
       <div className="space-y-3 sm:col-span-2">

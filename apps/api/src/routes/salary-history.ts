@@ -176,7 +176,7 @@ salaryHistoryRouter.post(
         actorEmpId: await callerEmpId(req, tenantId),
       })
       if (!id) {
-        res.status(503).json({ error: "insured_changes_unavailable", message: "投保調整歷程資料表尚未套用（migration 0088）" })
+        res.status(503).json({ error: "insured_changes_unavailable", message: "投保調整歷程尚未開通" })
         return
       }
       res.status(201).json({ id })

@@ -386,7 +386,7 @@ leaveTypesRouter.patch(
         }
         // 0150 還沒套用：DB 只收 sick／menstrual。
         if (error.code === "23514") {
-          res.status(409).json({ error: "statutory_kind_unavailable", message: "資料庫尚未更新，暫時不能指定這種法定假別" })
+          res.status(409).json({ error: "statutory_kind_unavailable", message: "此功能尚未開通，暫時不能指定這種法定假別" })
           return
         }
         next(new Error(`PATCH /leave-types/${id}: ${error.message}`))
@@ -404,7 +404,7 @@ leaveTypesRouter.patch(
   },
 )
 
-const DISABLE_UNAVAILABLE = { error: "disable_unavailable", message: "資料庫尚未更新，暫時不能停用假別" }
+const DISABLE_UNAVAILABLE = { error: "disable_unavailable", message: "此功能尚未開通，暫時不能停用假別" }
 
 // DELETE /leave-types/:id — 沒被用過的公司自訂假別直接刪除；法定假別、或已被假單／餘額用過的
 // 一律改為停用（保留列與歷史紀錄，可用 PATCH disabled=false 恢復），不可硬刪。

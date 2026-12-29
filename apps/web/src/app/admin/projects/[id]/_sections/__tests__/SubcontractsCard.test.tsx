@@ -97,7 +97,7 @@ describe("SubcontractsCard 提醒", () => {
 describe("SubcontractsCard migration 未套用", () => {
   it("事務所選項停用並標示", () => {
     const html = render([row({ kind: "subcontract" })], false)
-    expect(html).toMatch(/<option value="firm" disabled="">事務所（資料庫未更新）<\/option>/)
+    expect(html).toMatch(/<option value="firm" disabled="">事務所（尚未開通）<\/option>/)
   })
 })
 

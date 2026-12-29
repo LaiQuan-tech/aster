@@ -45,7 +45,7 @@ export function DutySwapRecords() {
       ) : state === null ? (
         <Empty>載入中…</Empty>
       ) : !state.ready ? (
-        <p className="mt-3 text-sm text-amber-700">{state.message ?? "換班功能待套用資料庫更新（sql/0206）。"}</p>
+        <p className="mt-3 text-sm text-amber-700">{state.message ?? "換班功能待開通。"}</p>
       ) : state.swaps.length === 0 ? (
         <Empty>還沒有換班紀錄</Empty>
       ) : (

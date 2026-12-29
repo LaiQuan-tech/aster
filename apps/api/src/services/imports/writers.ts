@@ -157,7 +157,7 @@ export interface CalendarGenerateResult {
 /** tenant_calendar_days 尚未建表（packages/db migration 0038）——route 對應 503 calendar_not_migrated。 */
 export class CalendarNotMigratedError extends Error {
   constructor() {
-    super("tenant_calendar_days is not available yet (packages/db migration 0038)")
+    super("行事曆功能尚未開通")
     this.name = "CalendarNotMigratedError"
   }
 }
@@ -169,7 +169,7 @@ export class CalendarNotMigratedError extends Error {
 export class CalendarSchemaNotReadyError extends Error {
   readonly code = "schema_not_ready"
   constructor() {
-    super("tenant_calendar_days.day_type 尚不接受 regular_leave（例假）：請先套用 docs/套用-2026-10-17-一例一休日別.sql（migration 0069）")
+    super("例假設定尚未開通，請聯絡管理員")
     this.name = "CalendarSchemaNotReadyError"
   }
 }

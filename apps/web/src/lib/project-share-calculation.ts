@@ -328,7 +328,7 @@ export function shareRevisionBodyOf(input: {
 /** 儲存前的前端檢查（專案層）：指定金額轉百分比一定要有獎金比例；比例 0–100。 */
 export function validateShareRevisionInput(input: { bonusRatePct: number | null; convertToPool: boolean; reasonRequired: boolean; reason: string }): string | null {
   if (input.bonusRatePct != null && (!Number.isFinite(input.bonusRatePct) || input.bonusRatePct < 0 || input.bonusRatePct > 100)) return "獎金比例必須介於 0% 與 100% 之間"
-  if (input.convertToPool && input.bonusRatePct == null) return "此專案原為指定金額，請先填寫獎金比例再儲存"
+  if (input.convertToPool && input.bonusRatePct == null) return "此專案目前用指定金額，請先填寫獎金比例再儲存"
   if (input.reasonRequired && input.reason.trim() === "") return "本案已有核准或發放過的獎金紀錄，請填寫變更原因"
   return null
 }

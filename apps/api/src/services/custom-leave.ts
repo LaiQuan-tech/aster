@@ -34,7 +34,7 @@ export function leaveTypesHaveCustomLeave(): Promise<boolean> {
 export const CUSTOM_LEAVE_MIGRATION_REQUIRED = {
   error: "migration_required",
   migration: "0204",
-  message: "公司自訂假別的額度／適用對象欄位尚未套用（sql/0204），請先套用遷移再設定",
+  message: "公司自訂假別的額度／適用對象欄位尚未開通，請聯絡管理員開通後再設定",
 } as const
 
 export interface CustomLeaveFields {

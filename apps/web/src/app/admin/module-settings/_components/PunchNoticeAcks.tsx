@@ -50,7 +50,7 @@ export function PunchNoticeAcks() {
           {data.current.length > 0 ? <AckList rows={data.current} /> : <p className="mt-2 text-sm text-gray-500">目前這份宣導還沒有人按。</p>}
           {data.older.length > 0 && (
             <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-gray-500">改版前的紀錄（{data.older.length} 筆）</summary>
+              <summary className="cursor-pointer text-xs text-gray-500">以前版本的紀錄（{data.older.length} 筆）</summary>
               <AckList rows={data.older} />
             </details>
           )}

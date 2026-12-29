@@ -1040,7 +1040,7 @@ payrollRouter.post(
         return
       }
       if (!isMailConfigured()) {
-        res.status(409).json({ error: "mail_not_configured", message: "尚未設定 RESEND_API_KEY" })
+        res.status(409).json({ error: "mail_not_configured", message: "寄信功能尚未設定" })
         return
       }
       const recipients = await resolveRecipients(tenantId, [row.employee_id])
@@ -1086,7 +1086,7 @@ payrollRouter.post(
     }
     const { period } = parsed.data
     if (!isMailConfigured()) {
-      res.status(409).json({ error: "mail_not_configured", message: "尚未設定 RESEND_API_KEY" })
+      res.status(409).json({ error: "mail_not_configured", message: "寄信功能尚未設定" })
       return
     }
     try {

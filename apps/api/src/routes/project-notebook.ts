@@ -104,7 +104,7 @@ projectNotebookRouter.post(
         .single()
       if (error) {
         if (isMissingTableError(error)) {
-          res.status(409).json({ error: "project_notes_not_ready", hint: "記事功能待套用 sql/0207" })
+          res.status(409).json({ error: "project_notes_not_ready", hint: "記事功能待開通" })
           return
         }
         throw new Error(`project-notes insert: ${error.message}`)
@@ -142,7 +142,7 @@ projectNotebookRouter.delete(
         .maybeSingle()
       if (readErr) {
         if (isMissingTableError(readErr)) {
-          res.status(409).json({ error: "project_notes_not_ready", hint: "記事功能待套用 sql/0207" })
+          res.status(409).json({ error: "project_notes_not_ready", hint: "記事功能待開通" })
           return
         }
         throw new Error(`project-notes read: ${readErr.message}`)

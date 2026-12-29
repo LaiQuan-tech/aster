@@ -171,7 +171,7 @@ export function BonusShareCard({
     )}
     {isFixed && (
       <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="fixed-amount-notice">
-        此專案原為「指定金額」模式（指定金額已停用）。請設定獎金比例與各成員％，{canEditBonus ? "儲存後改為百分比模式。" : "由老闆儲存後改為百分比模式。"}
+        此專案目前用指定金額。請設定獎金比例與各成員％，{canEditBonus ? "儲存後改用百分比。" : "由老闆儲存後改用百分比。"}
         已發放的獎金不會變動，下一次撥款會以「新的累計應得 − 已發放」計算差額。
       </p>
     )}

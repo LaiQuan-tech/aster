@@ -296,7 +296,7 @@ export function SubcontractsCard({
                       >
                         {SUBCONTRACT_KIND_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value} disabled={o.value === "firm" && !firmSupported && row.kind !== "firm"}>
-                            {o.label}{o.value === "firm" && !firmSupported ? "（資料庫未更新）" : ""}
+                            {o.label}{o.value === "firm" && !firmSupported ? "（尚未開通）" : ""}
                           </option>
                         ))}
                       </select>

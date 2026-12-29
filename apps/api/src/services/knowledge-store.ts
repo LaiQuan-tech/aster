@@ -148,7 +148,7 @@ export async function indexDocument(tenantId: string, documentId: string): Promi
   }
   await supabaseAdmin
     .from("knowledge_documents")
-    .update({ status: "indexed", error: vectors ? null : "未設定 GEMINI_API_KEY：只建了關鍵字索引，沒有向量", chunk_count: rows.length, updated_at: new Date().toISOString() })
+    .update({ status: "indexed", error: vectors ? null : "AI 尚未設定：只建了關鍵字索引", chunk_count: rows.length, updated_at: new Date().toISOString() })
     .eq("id", documentId)
   return { status: "indexed", chunks: rows.length }
 }

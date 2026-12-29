@@ -135,7 +135,7 @@ export default function AuditDrawer({
         <header className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
           <div>
             <h2 className="text-base font-bold text-gray-900">{title}</h2>
-            <p className="mt-0.5 text-xs text-gray-500">由資料庫層自動記錄，無法修改或刪除。最新的在最上面。</p>
+            <p className="mt-0.5 text-xs text-gray-500">由系統自動記錄，無法修改或刪除。最新的在最上面。</p>
           </div>
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>關閉</Button>
         </header>
@@ -157,7 +157,7 @@ export default function AuditDrawer({
                   <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                     <span>{formatAuditTime(log.at)}</span>
                     <AuditActionBadge action={log.action} />
-                    {log.source === "app" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">應用層補記</span>}
+                    {log.source === "app" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">系統補記</span>}
                   </div>
                   <p className="mt-1 text-sm text-gray-900">{log.summary}</p>
                   <p className="mt-0.5 text-xs text-gray-500">

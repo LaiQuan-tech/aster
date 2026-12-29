@@ -146,7 +146,7 @@ describe("客戶存檔提示（0078 同統編允許多名稱）", () => {
   });
 
   it("還看到 409 tax_id_taken＝資料庫尚未套 0078", () => {
-    expect(humanizeClientError(new Error("[409] tax_id_taken"), "x")).toContain("尚未更新");
+    expect(humanizeClientError(new Error("[409] tax_id_taken"), "x")).toContain("不允許同統編多名稱");
   });
 });
 

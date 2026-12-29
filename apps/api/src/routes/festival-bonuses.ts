@@ -164,7 +164,7 @@ function num(v: string | number | null | undefined): number | null {
 function notMigrated(res: Response, err: unknown): boolean {
   if (!isMissingTableError(err as { code?: string })) return false
   warnSchemaGapOnce("festival_bonuses", err as { code?: string; message?: string })
-  res.status(503).json({ error: "not_migrated", message: "festival_bonuses 尚未套用（migration 0050）" })
+  res.status(503).json({ error: "not_migrated", message: "三節獎金尚未開通" })
   return true
 }
 

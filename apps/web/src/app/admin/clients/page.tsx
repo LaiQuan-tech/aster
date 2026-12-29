@@ -97,7 +97,7 @@ export default function ClientsPage() {
       await updateClient(c.id, { name: c.name, isActive: next });
       await load();
     } catch (err) {
-      setError(apiErrorMessage(err, "停用失敗（要確認資料庫更新 0211 是否已套用）"));
+      setError(apiErrorMessage(err, "停用失敗，請聯絡管理員"));
     }
   }
 

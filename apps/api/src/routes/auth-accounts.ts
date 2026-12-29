@@ -140,7 +140,7 @@ authAccountsRouter.post(
       const { companyId } = parsed.data
       if (companyId !== undefined) {
         if (!(await employeesHaveCompany())) {
-          res.status(409).json({ error: "schema_not_ready", detail: "employees.company_id (migration 0072)" })
+          res.status(409).json({ error: "schema_not_ready", detail: "尚未開通" })
           return
         }
         const check = companyId ? checkProjectCompany(await loadTenantCompanies(tenantId), companyId) : null

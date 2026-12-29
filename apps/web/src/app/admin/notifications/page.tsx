@@ -136,9 +136,9 @@ export default function AdminNotificationsPage() {
       <Card>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-gray-900">通知佇列</h2>
+            <h2 className="text-base font-semibold text-gray-900">通知紀錄</h2>
             <p className="mt-1 text-sm text-gray-500">
-              HR 可查看全租戶通知；員工端只會看到自己的通知。
+              HR 可查看全公司通知；員工端只會看到自己的通知。
             </p>
           </div>
           <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-medium text-amber-700">

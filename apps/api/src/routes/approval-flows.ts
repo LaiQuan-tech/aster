@@ -153,7 +153,7 @@ approvalFlowsRouter.put(
       if (error || !data) {
         // 23514 check_violation：正式庫還沒套 sql/0039（approval_flows_mode_chk 未含 manager_hr）。
         if (error?.code === "23514") {
-          res.status(409).json({ error: "mode_not_supported", details: { mode, hint: "資料庫尚未套用 sql/0039（approval_flows_mode_chk）" } })
+          res.status(409).json({ error: "mode_not_supported", details: { mode, hint: "此功能尚未開通，請聯絡管理員" } })
           return
         }
         next(new Error(`PUT /approval-flows/${kind}: ${error?.message}`))

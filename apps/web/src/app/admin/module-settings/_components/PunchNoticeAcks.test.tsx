@@ -25,7 +25,7 @@ it("點開列出目前這份內容按過的人，改版前的另外收著", asyn
   const ack = (employeeName: string, version: string, dismissedAt: string | null = null) => ({ employeeId: employeeName, employeeName, version, title: "t", acknowledgedAt: "2026-12-01T01:00:00Z", dismissedAt });
   h.acks.mockResolvedValue({ currentVersion: "v2", acks: [ack("測試甲", "v2", "2026-12-01T01:00:00Z"), ack("測試乙", "v1")] });
   const m = await open();
-  expect(m.text()).toMatch(/（1 人）測試甲[^乙]*不再提示改版前的紀錄（1 筆）測試乙/);
+  expect(m.text()).toMatch(/（1 人）測試甲[^乙]*不再提示以前版本的紀錄（1 筆）測試乙/);
   await m.unmount();
 });
 

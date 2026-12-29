@@ -217,20 +217,20 @@ export default function BackupsPage() {
         <h2 className="mb-2 text-base font-semibold text-gray-800">備份政策</h2>
         <ul className="list-disc space-y-1 pl-5 text-sm text-gray-600">
           <li>
-            應用層：每月 1 日 06:00（台北）自動產生上個月快照，存放於私有儲存空間 tenant-snapshots，僅 HR 可經短效連結下載；
+            每月 1 日 06:00（台北）自動備份上個月資料，僅 HR 可下載；
             保留 {retentionMonths} 個月（{Math.round(retentionMonths / 12)} 年），之後由系統維護人員手動清理。
           </li>
           <li>
             同一個月份重跑<strong className="font-semibold">不會覆蓋</strong>：每次執行各自存成一份（第 1 次、第 2
             次…），歷次都留著，可分別下載與瀏覽。
           </li>
-          <li>平台層：資料庫本體由 Supabase 託管；Free 方案無時間點還原（PITR），Pro 方案提供 7 天 PITR——目前方案待確認。</li>
-          <li>還原方式：由維護人員下載該次各表 .json.gz 解壓後，依 manifest 的 schema 版本人工核對並 upsert 回資料庫；不提供一鍵還原，避免誤蓋現行資料。</li>
+          <li>系統資料每月自動備份，也可隨時手動備份。</li>
+          <li>需要還原時請聯絡維護人員處理；不提供一鍵還原，避免誤蓋現行資料。</li>
           <li>
-            專案明細備份：每月 1 日 06:30 自動產生全專案明細（年度總表 Excel＋JSON 快照），紀錄在本頁上方；
+            專案明細備份：每月 1 日 06:30 自動備份全專案明細，紀錄在本頁上方；
             可隨時調出檢視或下載舊備份，備份不可由一般使用者刪除。
           </li>
-          <li>出勤月表每次核准另有逐次快照歷史（月表明細頁可直接開舊版），退回／重開不會刪除既有歷史。</li>
+          <li>出勤月表每次核准都留一份紀錄，退回／重開不會刪除。</li>
         </ul>
       </Card>
     </>

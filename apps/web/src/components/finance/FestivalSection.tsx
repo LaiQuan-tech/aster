@@ -320,7 +320,7 @@ export function FestivalSection({
       <Card>
         <h2 className="mb-1 text-sm font-medium text-gray-500">發放</h2>
         <p className="mb-4 text-xs text-gray-400">
-          一次把本節本年度的草稿轉成「已發放」並凍結；凍結之後金額與備註都不能再改（資料庫層也會擋）。
+          一次把本節本年度的草稿轉成「已發放」並凍結；凍結之後金額與備註都不能再改。
           {canPay ? "" : "名單和金額準備好之後，由老闆或平台管理員發放。"}
         </p>
         {plan.empty.length > 0 && (

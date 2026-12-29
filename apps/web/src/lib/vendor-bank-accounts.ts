@@ -108,7 +108,7 @@ const ERR: Record<string, string> = {
   vendor_bank_unverified: "這個帳號尚未經老闆／平台管理員確認，不能設為預設。",
   vendor_has_open_disbursements: "還有未匯款的放款單使用這個帳號，請先作廢或匯款後再改。",
   no_bank_change_reviewer: "目前沒有可核准的老闆或平台管理員（申請人以外），請先指定。",
-  migration_required: "資料庫尚未更新，暫時只能使用主要帳戶。",
+  migration_required: "此功能尚未開通，暫時只能使用主要帳戶。",
   invalid_body: "欄位格式不對：帳號只能填數字（可含空格或 -），名稱與戶名必填。",
   label_change_separate: "名稱與帳戶內容請分開修改：先存名稱，再送帳戶變更覆核。",
   forbidden: "沒有權限（限會計與 HR）。",

@@ -294,7 +294,7 @@ export async function createBankChangeRequest(params: {
   const { data, error } = await supabaseAdmin.from(BANK_CHANGE_TABLE).insert(row).select(COLS).single()
   if (error) {
     if (tableMissing(error)) {
-      throw new BankChangeError(409, "migration_required", { message: "帳戶變更覆核尚未套用資料庫更新（migration 0103／0104），暫時不能改收款帳戶" })
+      throw new BankChangeError(409, "migration_required", { message: "帳戶變更覆核尚未開通，暫時不能改收款帳戶" })
     }
     if (error.code === "23505") {
       throw new BankChangeError(409, "vendor_bank_change_pending", { message: "此廠商已有一筆收款帳戶變更待覆核，請等覆核完成或取消後再改" })

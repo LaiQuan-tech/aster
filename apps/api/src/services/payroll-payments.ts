@@ -16,7 +16,7 @@ export const payrollPaymentsReady = () => tablesExist("payroll_payments")
 export const PAYMENTS_MIGRATION_BODY = {
   error: "migration_required",
   migration: "0219",
-  message: "發薪紀錄要先套用資料庫更新 0219",
+  message: "發薪紀錄尚未開通",
 }
 
 export interface PaymentRow {

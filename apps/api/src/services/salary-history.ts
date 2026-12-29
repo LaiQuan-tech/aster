@@ -285,7 +285,7 @@ export async function recordSalarySaveHistory(opts: {
         note: opts.note,
         actorEmpId: opts.actorEmpId,
       })
-      if (!out.insuredChangeId) out.warnings.push("投保調整歷程資料表尚未套用（migration 0088），這次調整沒有留下歷程。")
+      if (!out.insuredChangeId) out.warnings.push("投保調整歷程尚未開通，這次調整沒有留下歷程。")
     } catch (err) {
       logger.warn({ err, tenantId: opts.tenantId, employeeId: opts.employeeId }, "salary history: 投保調整紀錄寫入失敗")
       out.warnings.push("薪資資料已儲存，但投保調整紀錄寫入失敗，請用「補登投保調整」補上。")

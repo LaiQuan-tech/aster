@@ -361,7 +361,7 @@ export function photoPickError(file: { name: string; type?: string | null; size:
 /** §3.2 錯誤碼 → 中文（固定句；需要附帶數字的在 vehicleErrorMessage 組）。 */
 export const VEHICLE_ERROR_TEXT: Record<string, string> = {
   module_disabled: "公務車功能尚未開啟，請洽 HR 到「設定 → 進階功能」開啟",
-  migration_required: "系統尚未完成公務車功能的資料庫更新，請洽管理者",
+  migration_required: "公務車功能尚未開通，請聯絡管理員",
   invalid_body: "填寫內容有誤，請檢查後再送出",
   invalid_query: "查詢條件有誤",
   not_an_employee: "你的帳號沒有對應的在職員工資料",

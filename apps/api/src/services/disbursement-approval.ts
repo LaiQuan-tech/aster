@@ -135,7 +135,7 @@ export function resetDisbursementApprovalProbe(): void {
 async function assertReady(): Promise<void> {
   if (await disbursementApprovalReady()) return
   throw new DisbursementError(503, "approval_not_available", {
-    hint: "放款簽核所需的資料表尚未套用（migration 0050），請先套用遷移。",
+    hint: "放款簽核尚未開通，請聯絡管理員開通。",
   })
 }
 

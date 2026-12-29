@@ -180,7 +180,7 @@ describe("規則參數頁：總覽", () => {
     const other = await show();
     expect(other.all((n) => n.getAttribute("aria-checked") === "true")[0]!.textContent).toBe("其他");
     // 規則版本、原始 JSON 預設收合。
-    expect(other.all((n) => n.getAttribute("aria-expanded") === "false").map((n) => n.textContent)).toEqual([expect.stringContaining("規則版本"), expect.stringContaining("原始 JSON")]);
+    expect(other.all((n) => n.getAttribute("aria-expanded") === "false").map((n) => n.textContent)).toEqual([expect.stringContaining("規則版本"), expect.stringContaining("進階內容")]);
   });
 });
 

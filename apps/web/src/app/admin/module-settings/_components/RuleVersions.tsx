@@ -143,7 +143,7 @@ export function RuleVersionsCard({ s }: { s: RuleSettings }) {
 export function RawJsonCard({ s }: { s: RuleSettings }) {
   const { ruleConfig, draft, draftVersion } = s;
   return (
-    <CollapsibleCard title="原始 JSON（工程人員用）" hint="完整的規則內容。在總覽存檔後，這裡會跟著更新（你已經改到一半時不會動）。">
+    <CollapsibleCard title="進階內容" hint="完整的規則內容。在總覽存檔後，這裡會跟著更新。">
       {ruleConfig ? (
         <fieldset disabled={s.locked} className="min-w-0">
           <p className="mb-2 text-xs text-gray-500">

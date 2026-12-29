@@ -63,7 +63,7 @@ const rangeSchema = z.object({ from: dateSchema, to: dateSchema })
 
 function notMigrated(res: Response, err: { code?: string | null; message?: string | null }): boolean {
   if (!isMissingTableError(err)) return false
-  res.status(503).json({ error: "special_leave_days_not_migrated", detail: "special_leave_days is not available yet (packages/db migration 0110)" })
+  res.status(503).json({ error: "special_leave_days_not_migrated", detail: "尚未開通" })
   return true
 }
 

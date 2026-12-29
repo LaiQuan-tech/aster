@@ -184,7 +184,7 @@ export function payrollNotes(
   if (!payroll) return [];
   const notes: string[] = [];
   if (!payroll.companyAssignmentReady) {
-    notes.push("員工所屬公司尚未啟用（資料庫待更新），所有員工暫列「未指派」");
+    notes.push("員工所屬公司尚未啟用，所有員工暫列「未指派」");
   }
   notes.push(`人事成本＝期間內薪資單${payroll.basisNote ?? PAYROLL_GROSS_NOTE}；${PAYROLL_BASIS_NOTE}`);
   if (!payroll.hasData) {

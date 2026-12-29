@@ -76,7 +76,7 @@ async function withClientCols<T>(run: (cols: string, roster: boolean) => Promise
 function migrationBlocked<T>(): PromiseLike<DbResult<T>> {
   return Promise.resolve({ data: null as T, error: { code: MIGRATION_REQUIRED_CODE, message: "migration_required" } })
 }
-const MIGRATION_REQUIRED = (columns: string[]) => ({ error: MIGRATION_REQUIRED_CODE, columns, message: "名冊新欄位（序、區域、編號）尚未套用資料庫更新（migration 0076）。" })
+const MIGRATION_REQUIRED = (columns: string[]) => ({ error: MIGRATION_REQUIRED_CODE, columns, message: "名冊新欄位（序、區域、編號）尚未開通。" })
 
 /**
  * 客戶／業主名冊（P3 專案申請單），比照 vendors.ts 的廠商名冊。

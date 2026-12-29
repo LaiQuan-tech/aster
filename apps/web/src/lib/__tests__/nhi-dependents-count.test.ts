@@ -58,7 +58,7 @@ describe("nhiCountErrorMessage（中文錯誤）", () => {
     expect(nhiCountErrorMessage(err(403), "儲存")).toBe("沒有權限儲存眷屬人數（限 HR）");
     expect(nhiCountErrorMessage(err(404), "讀取")).toBe("找不到這位員工");
     expect(nhiCountErrorMessage(err(400), "儲存")).toBe("眷屬人數請輸入 0–10 的整數");
-    expect(nhiCountErrorMessage(err(503), "儲存")).toContain("資料庫尚未支援");
+    expect(nhiCountErrorMessage(err(503), "儲存")).toContain("尚未開通");
     expect(nhiCountErrorMessage(err(500), "儲存")).toBe("儲存眷屬人數失敗，請稍後再試");
     expect(nhiCountErrorMessage("boom", "讀取")).toBe("讀取眷屬人數失敗，請稍後再試");
   });

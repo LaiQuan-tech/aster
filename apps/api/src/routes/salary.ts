@@ -378,7 +378,7 @@ salaryRouter.put(
       row.agreed_days_per_week = parsed.data.agreedDaysPerWeek
     if (parsed.data.pensionWage !== undefined || parsed.data.pensionNewSystem !== undefined) {
       if (!(await columnsExist("salary_structures", SALARY_PENSION_COLS))) {
-        res.status(409).json({ error: "migration_required", message: "勞退月提繳工資／適用勞退新制欄位尚未套用（migration 0086）" })
+        res.status(409).json({ error: "migration_required", message: "勞退月提繳工資／適用勞退新制欄位尚未開通" })
         return
       }
       if (parsed.data.pensionWage !== undefined) row.pension_wage = parsed.data.pensionWage
@@ -389,7 +389,7 @@ salaryRouter.put(
     let premiumBefore: Record<string, unknown> | null = null
     if (premium) {
       if (!(await columnsExist("salary_structures", SALARY_PREMIUM_COLS))) {
-        res.status(409).json({ error: "migration_required", message: "勞健保手填欄位尚未套用（migration 0221）" })
+        res.status(409).json({ error: "migration_required", message: "勞健保手填欄位尚未開通" })
         return
       }
       const { data, error } = await supabaseAdmin

@@ -288,7 +288,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "員工",
           href: "/admin/employees",
           title: "員工主檔",
-          desc: "帳號、組織、到離職、My Data、學歷證照、工作經歷與年資",
+          desc: "帳號、組織、到離職、我的資料、學歷證照、工作經歷與年資",
           // 2026-10-26 員工內頁 /admin/employees/[id]：列表按「編輯」改進內頁編輯（原本是列下方的行內表單）。
           detail: { title: "員工資料" },
         },
@@ -363,7 +363,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           href: "/admin/attendance-statements",
           title: "發薪水",
           // 2026-11-09 原「出勤月表與月結」（/admin/attendance-sheets，key sheets）併入這頁；舊網址走 ADMIN_REDIRECTS。
-          desc: "一頁完成發薪水：出勤確認（待確認批次、逐日出勤支出統計表）→薪資明細→結算執行、定案、寄薪資條、發放鎖定（2026-12-28 出勤統計表＋月結發薪合併）",
+          desc: "一頁完成發薪水：出勤確認（待確認批次、逐日出勤支出統計表）→薪資明細→結算執行、定案、寄薪資條、發放鎖定",
         },
         {
           // 分頁 key 原本也叫 settlement，跟月底核銷撞名才改。
@@ -537,7 +537,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "待簽核",
           href: "/admin/disbursements/approvals",
           title: "放款單簽核",
-          desc: "送簽中的放款單：承辦主管 → 會計 → 老闆逐關簽核；輪到我簽的與全租戶待簽清單",
+          desc: "送簽中的放款單：承辦主管 → 會計 → 老闆逐關簽核；輪到我簽的與全公司待簽清單",
         },
         {
           key: "pivot",
@@ -792,7 +792,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           key: "advanced",
           label: "進階功能",
           href: "/admin/settings/advanced",
-          desc: "以下模組預設不在導覽列；勾選後出現在對應分區，子分頁在頁面頂部切換，未勾選仍可直接輸入網址開啟",
+          desc: "以下功能預設不在左選單；勾選後出現在對應分區，未勾選仍可直接輸入網址開啟",
           narrow: true,
         },
       ],
@@ -833,7 +833,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           needs: NEEDS_EMPLOYEES,
           label: "人力分析",
           href: "/admin/dashboard",
-          desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存。",
+          desc: "全公司在職人數分析，可自訂圖表排版。",
           module: "dashboard",
         },
       ],
@@ -848,7 +848,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           needs: NEEDS_AUDIT,
           label: "稽核紀錄",
           href: "/admin/audit-logs",
-          desc: "誰在什麼時候改了什麼。由資料庫層自動記錄，任何人（含系統管理員）都無法修改或刪除。",
+          desc: "誰在什麼時候改了什麼。由系統自動記錄，任何人（含系統管理員）都無法修改或刪除。",
         },
         {
           key: "backups",
@@ -856,14 +856,14 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
           label: "備份快照",
           href: "/admin/backups",
           title: "資料快照備份",
-          desc: "每月 1 日 06:00 自動把上個月的全系統資料（人事／出勤／薪資／專案／放款／稽核 log）快照進私有儲存空間，作為 Final 版備查；也可隨時手動產生。",
+          desc: "每月 1 日 06:00 自動備份上個月的全系統資料（人事／出勤／薪資／專案／放款／稽核紀錄）；也可隨時手動備份。",
         },
         {
           key: "notifications",
           needs: NEEDS_SETTINGS,
           label: "通知中心",
           href: "/admin/notifications",
-          desc: "全租戶通知佇列、未讀狀態與提醒追蹤。",
+          desc: "全公司通知、未讀狀態與提醒追蹤。",
         },
       ],
     },
@@ -881,7 +881,7 @@ export const ADMIN_TABS: Readonly<Record<AdminSectionKey, readonly AdminTab[]>> 
       key: "ai",
       label: "AI 助理",
       href: "/admin/ai",
-      desc: "Gemini 依同租戶報表、偵測與通知資料產生月報摘要，也可用自然語言詢問 HR 資料。",
+      desc: "依公司報表與通知資料產生月報摘要，也可用自然語言詢問 HR 資料。",
       module: "ai",
     },
   ],
@@ -916,7 +916,7 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
   {
     key: "ai",
     label: "AI 助理",
-    desc: "Gemini 依同租戶報表、偵測與通知資料產生月報摘要，也可用自然語言詢問 HR 資料",
+    desc: "依公司報表與通知資料產生月報摘要，也可用自然語言詢問 HR 資料",
     href: "/admin/ai",
     section: "admin",
   },
@@ -930,7 +930,7 @@ export const ADMIN_MODULES: readonly AdminModuleDef[] = [
   {
     key: "dashboard",
     label: "人力分析",
-    desc: "全公司在職人數分析，支援自訂 widget 排版與個人化儲存",
+    desc: "全公司在職人數分析，可自訂圖表排版",
     href: "/admin/dashboard",
     section: "admin",
   },

@@ -102,7 +102,7 @@ function rosterFieldsPresent(b: Partial<z.infer<typeof vendorBody>>): string[] {
     return v !== undefined && v !== null && v !== ""
   }).map(([, col]) => col)
 }
-const MIGRATION_REQUIRED = (columns: string[]) => ({ error: MIGRATION_REQUIRED_CODE, columns, message: "名冊新欄位（序、細目、編號、FAX、付款方式、名冊類別）尚未套用資料庫更新（migration 0076）。" })
+const MIGRATION_REQUIRED = (columns: string[]) => ({ error: MIGRATION_REQUIRED_CODE, columns, message: "名冊新欄位（序、細目、編號、FAX、付款方式、名冊類別）尚未開通。" })
 /** 寫入在「0076 沒套」那一輪：帶了非空新欄位就不寫，回一個假錯誤讓路由回 409。 */
 function migrationBlocked<T>(): PromiseLike<DbResult<T>> {
   return Promise.resolve({ data: null as T, error: { code: MIGRATION_REQUIRED_CODE, message: "migration_required" } })
@@ -386,7 +386,7 @@ vendorsRouter.post("/vendors/reorder", requireAuth, requireTenant, requireFinanc
   const ids = [...new Set(parsed.data.ids)]
   try {
     if (!(await columnsExist("vendors", "sort_order").catch(() => false))) {
-      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["sort_order"], message: "拖曳排序欄位尚未套用資料庫更新（migration 0200）。" })
+      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["sort_order"], message: "拖曳排序欄位尚未開通。" })
       return
     }
     const { data: owned, error: ownError } = await supabaseAdmin
@@ -431,7 +431,7 @@ vendorsRouter.put("/vendors/:id/contacts", requireAuth, requireTenant, requireFi
   const contacts = parseVendorContacts(parsed.data.contacts) ?? []
   try {
     if (!(await columnsExist("vendors", "contacts").catch(() => false))) {
-      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["contacts"], message: "多筆承辦窗口尚未套用資料庫更新（migration 0201），目前只能編輯第一筆窗口。" })
+      res.status(409).json({ error: MIGRATION_REQUIRED_CODE, columns: ["contacts"], message: "多筆承辦窗口尚未開通，目前只能編輯第一筆窗口。" })
       return
     }
     const first = contacts[0]
@@ -1038,7 +1038,7 @@ vendorsRouter.post("/vendors/card-scan", requireAuth, requireTenant, requireFina
     return
   }
   if (!isGeminiConfigured()) {
-    res.status(503).json({ error: "gemini_not_configured", message: "未設定 GEMINI_API_KEY，名片辨識不可用；可手動建檔。" })
+    res.status(503).json({ error: "gemini_not_configured", message: "AI 名片辨識尚未設定，可手動建檔。" })
     return
   }
   let bytes: Buffer

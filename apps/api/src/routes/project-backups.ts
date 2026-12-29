@@ -37,7 +37,7 @@ export const projectBackupsRouter = Router()
 
 function sendNotReady(res: Response, err: unknown): boolean {
   if (err instanceof ProjectBackupNotReadyError) {
-    res.status(409).json({ error: "project_backup_not_ready", hint: "專案備份待套用 sql/0207" })
+    res.status(409).json({ error: "project_backup_not_ready", hint: "專案備份待開通" })
     return true
   }
   return false
