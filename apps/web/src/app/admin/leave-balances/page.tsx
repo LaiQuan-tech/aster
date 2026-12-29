@@ -49,17 +49,29 @@ const yearNow = new Date().getFullYear();
 // 2026-10-27：預設改為「剩餘總覽」（一人一列、欄＝假別）；舊的一桶一列表格保留為「餘額明細」，避免功能消失。
 // 2026-12-28 業主：「這邊怎麼有好多重複的功能？」原本左邊選單一層（假別餘額／月底核銷／特殊假別）＋頁內一層，
  // 合併成這一層：月底核銷、颱風停班（原特殊假別）併入；餘額明細與剩餘總覽重複，移除（點員工進內頁看明細）。
+// 2026-12-29 業主：「太複雜，要一目瞭然，介面把重複功能合併簡潔」
+// 七個分頁依操作目的合併成四個入口；舊網址參數（expiry/register/special/settlement/typhoon）
+// 仍可進，自動對到合併後入口（月底・颱風再用裡面的小切換分）。
 const tabs = [
-  { id: "overview", label: "剩餘總覽" },
-  { id: "expiry", label: "特休到期" },
-  { id: "register", label: "請假表" },
-  { id: "grant", label: "年度給假" },
-  { id: "settlement", label: "月底核銷" },
-  { id: "typhoon", label: "颱風停班" },
-  { id: "special", label: "特殊假確認" },
+  { id: "overview", label: "看剩多少", hint: "平常只看這裡：每人各假別還剩多少" },
+  { id: "grant", label: "發假・到期", hint: "年度給假、手動調整、特休到期處理" },
+  { id: "records", label: "請假紀錄", hint: "查某人整年請了什麼假" },
+  { id: "monthend", label: "月底・颱風", hint: "月底核銷假單；颱風停班在這裡設" },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
+
+const LEGACY_TABS: Record<string, TabId> = {
+  overview: "overview",
+  expiry: "grant",
+  grant: "grant",
+  register: "records",
+  special: "records",
+  settlement: "monthend",
+  typhoon: "monthend",
+  monthend: "monthend",
+  records: "records",
+};
 
 
 // useSearchParams 需要 Suspense 邊界（next build 的 CSR bailout 規則）。
@@ -73,7 +85,10 @@ export default function LeaveBalancesPage() {
 
 function LeaveBalancesContent() {
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<TabId>(() => tabs.find((tab) => tab.id === searchParams?.get("tab"))?.id ?? "overview");
+  const [activeTab, setActiveTab] = useState<TabId>(() => LEGACY_TABS[searchParams?.get("tab") ?? ""] ?? "overview");
+  const [monthendView, setMonthendView] = useState<"settlement" | "typhoon">(() =>
+    searchParams?.get("tab") === "typhoon" ? "typhoon" : "settlement",
+  );
   const [departments, setDepartments] = useState<Department[]>([]);
   const [deptId, setDeptId] = useState("");
   const [nameQuery, setNameQuery] = useState("");
@@ -156,7 +171,7 @@ function LeaveBalancesContent() {
         getEmployees(),
         getLeaveTypes(),
         getRequests({ kind: "leave", employeeId: employeeId || undefined, from: `${year}-01-01`, to: `${year}-12-31` }),
-        activeTab === "register" && employeeId
+        activeTab === "records" && employeeId
           ? getEmployeeLeaveRegister({ employeeId, year })
           : Promise.resolve(null),
       ]);
@@ -292,21 +307,35 @@ function LeaveBalancesContent() {
 
   return (
     <>
-      <Segmented<TabId>
-        aria-label="假別時數管理檢視"
-        options={tabs.map((tab) => ({ value: tab.id, label: tab.label }))}
-        value={activeTab}
-        onChange={setActiveTab}
-        className="w-full md:w-auto"
-      />
+      <nav aria-label="假別管理入口" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {tabs.map((tab, i) => (
+          <button
+            key={tab.id}
+            type="button"
+            aria-pressed={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`rounded-2xl border px-4 py-3 text-left transition ${
+              activeTab === tab.id
+                ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
+                : "border-gray-200 bg-white hover:border-blue-300"
+            }`}
+          >
+            <span className="text-sm font-semibold text-gray-900">
+              {i + 1}. {tab.label}
+              {activeTab === tab.id ? <span className="ml-2 text-xs font-medium text-blue-700">← 現在</span> : null}
+            </span>
+            <span className="mt-1 block text-xs leading-5 text-gray-500">{tab.hint}</span>
+          </button>
+        ))}
+      </nav>
 
-      {activeTab === "expiry" ? <LeaveExpiryPanel /> : activeTab === "settlement" || activeTab === "typhoon" ? null : (
+      {activeTab === "grant" || activeTab === "monthend" ? null : (
       <Card>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div>
             <label className={labelCls}>年度</label>
             <input type="number" className={inputCls} value={year} onChange={(event) => setYear(Number(event.target.value))} />
-            <p className="mt-1 text-xs text-gray-400">週年制下＝「期間與這一年重疊」的餘額桶</p>
+            
           </div>
           {activeTab === "overview" ? (
             <>
@@ -356,9 +385,9 @@ function LeaveBalancesContent() {
         <LeaveOverviewPanel year={year} departments={departments} deptId={deptId} q={nameQuery} />
       )}
 
-      {activeTab === "special" && (
+      {activeTab === "records" && (
         <Card>
-          <h2 className="mb-4 text-sm font-medium text-gray-500">特殊假確認（{specialRequests.length} 筆）</h2>
+          <h2 className="mb-1 text-sm font-medium text-gray-700">特殊假清單（{specialRequests.length} 筆）</h2><p className="mb-4 text-xs text-gray-400">特休、婚喪、產假等重要假別的申請紀錄；上方選員工可只看一個人。</p>
           {loading ? (
             <Empty>載入中…</Empty>
           ) : specialRequests.length === 0 ? (
@@ -399,11 +428,11 @@ function LeaveBalancesContent() {
         </Card>
       )}
 
-      {activeTab === "register" && (
+      {activeTab === "records" && (
         <Card>
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-medium text-gray-700">年度請假表</h2>
+              <h2 className="text-sm font-medium text-gray-700">整年請假統計</h2>
               {leaveRegister && (
                 <p className="mt-1 text-xs text-gray-500">
                   {leaveRegister.employee.empNo ? `${leaveRegister.employee.empNo} · ` : ""}
@@ -429,7 +458,7 @@ function LeaveBalancesContent() {
           {loading ? (
             <Empty>載入中…</Empty>
           ) : !employeeId ? (
-            <Empty>請先選擇員工，再查看年度請假表</Empty>
+            <Empty>上方選一位員工，這裡會顯示他整年各假別請了多少</Empty>
           ) : !leaveRegister ? (
             <Empty>查無員工資料</Empty>
           ) : (
@@ -478,8 +507,9 @@ function LeaveBalancesContent() {
 
       {activeTab === "grant" && (
         <>
+          <LeaveExpiryPanel />
           <Card>
-            <h2 className="mb-1 text-sm font-medium text-gray-500">特休週年制 · 年度給假</h2>
+            <h2 className="mb-1 text-sm font-medium text-gray-700">年度給假（特休）</h2>
             <p className="mb-4 text-xs text-gray-400">
               依每個人的到職日週年期間與年資表（規則參數 → 特休）自動發放；已有本期餘額桶的人會自動跳過。
               先「預覽」核對清單，確認無誤再「正式執行」。
@@ -633,8 +663,27 @@ function LeaveBalancesContent() {
           {!manualOpen && error ? <ErrorText>{error}</ErrorText> : null}
         </>
       )}
-      {activeTab === "settlement" && <LeaveSettlementPage />}
-      {activeTab === "typhoon" && <SpecialLeaveDaysPage />}
+      {activeTab === "monthend" && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented<"settlement" | "typhoon">
+              aria-label="月底核銷或颱風停班"
+              options={[
+                { value: "settlement", label: "月底核銷" },
+                { value: "typhoon", label: "颱風停班" },
+              ]}
+              value={monthendView}
+              onChange={setMonthendView}
+            />
+            <p className="text-xs text-gray-500">
+              {monthendView === "settlement"
+                ? "月底發薪前：把已核准的假單核銷，薪資才扣得到。"
+                : "颱風或特殊停班日：在這裡設定，員工請假時會自動提示。"}
+            </p>
+          </div>
+          {monthendView === "settlement" ? <LeaveSettlementPage /> : <SpecialLeaveDaysPage />}
+        </>
+      )}
     </>
   );
 }

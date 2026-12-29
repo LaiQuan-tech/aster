@@ -48,6 +48,9 @@ export function LeaveOverviewPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  // 2026-12-29 簡化：預設只看常用假別（特休／病假／事假）＋有人用過或快到期的，
+  // 其餘法定假別一鍵展開，避免十幾欄擠滿畫面。
+  const [showAll, setShowAll] = useState(false);
 
   const [loadFailed, setLoadFailed] = useState(false);
   const beginLoad = useLoadSeq(year, deptId, q);
@@ -77,6 +80,20 @@ export function LeaveOverviewPanel({
   }, [load, q]);
 
   const perDay = data?.dailyRegularHours;
+  const visibleColumns = (() => {
+    if (!data) return [];
+    if (showAll) return data.columns;
+    const common = data.columns.filter(
+      (type) =>
+        /特休|病假|事假/.test(type.name) ||
+        data.rows.some((row) => {
+          const cell = row.cells[type.id];
+          return !!cell && (cell.used > 0 || cell.remaining < 0 || !!cell.expiring);
+        }),
+    );
+    return common.length > 0 ? common : data.columns.slice(0, 4);
+  })();
+  const hiddenCount = (data?.columns.length ?? 0) - visibleColumns.length;
   const deptName = departments.find((d) => d.id === deptId)?.name;
 
   async function onExport() {
@@ -95,21 +112,32 @@ export function LeaveOverviewPanel({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-medium text-gray-700">
-            假別剩餘總覽{deptName ? ` · ${deptName}` : ""}
+            每人還剩多少假{deptName ? ` · ${deptName}` : ""}
             {data ? <span className="ml-2 text-xs font-normal text-gray-400">{data.rows.length} 人</span> : null}
           </h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            法定假別（病假／事假／生理假／家庭照顧假等）自動帶入法定額度，管理員可點格子調整；每格大字＝剩餘，小字＝已用／總額；1 天＝{perDay ?? 8} 小時。點姓名進內頁看明細{data?.canAdjust ? "；點格子直接設定該假別剩餘" : "與手動調整"}。
+            大字＝還剩多少（1 天＝{perDay ?? 8} 小時）；法定額度系統自動給、不擋請假。點姓名看明細{data?.canAdjust ? "；點數字可直接改剩餘" : ""}。
           </p>
         </div>
-        <button
-          type="button"
-          className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700 disabled:opacity-40"
-          disabled={exporting || !data || data.rows.length === 0}
-          onClick={() => void onExport()}
-        >
-          {exporting ? "匯出中…" : "匯出 Excel"}
-        </button>
+        <div className="flex gap-2">
+          {data && data.columns.length > visibleColumns.length || showAll ? (
+            <button
+              type="button"
+              className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? "只看常用假別" : `顯示全部假別（還有 ${hiddenCount} 種）`}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700 disabled:opacity-40"
+            disabled={exporting || !data || data.rows.length === 0}
+            onClick={() => void onExport()}
+          >
+            {exporting ? "匯出中…" : "匯出 Excel"}
+          </button>
+        </div>
       </div>
 
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
@@ -127,10 +155,10 @@ export function LeaveOverviewPanel({
                 <th className="sticky left-0 top-0 z-30 min-w-[148px] border-b border-r border-gray-200 bg-gray-50 px-3 py-2 text-left text-xs font-medium text-gray-600">
                   姓名
                 </th>
-                {data.columns.map((type) => (
+                {visibleColumns.map((type) => (
                   <th
                     key={type.id}
-                    className="sticky top-0 z-20 min-w-[112px] border-b border-gray-200 bg-gray-50 px-3 py-2 text-center text-xs font-medium text-gray-600"
+                    className="sticky top-0 z-20 min-w-[88px] border-b border-gray-200 bg-gray-50 px-3 py-2 text-center text-xs font-medium text-gray-600"
                   >
                     {type.name}
                   </th>
@@ -184,12 +212,9 @@ export function LeaveOverviewPanel({
                             <p className={`text-base font-semibold tabular-nums whitespace-nowrap ${TONE_CLS[tone]}`}>
                               {cell.statutory ? statutoryRemainingText(cell.remaining, perDay) : formatLeaveRemaining(cell.remaining, perDay)}
                             </p>
-                            <p className="text-[11px] tabular-nums whitespace-nowrap text-gray-400">
-                              {formatLeaveDuration(cell.used, perDay)}／{formatLeaveDuration(cell.total, perDay)}
-                            </p>
-                            {cell.statutory && (
-                              <p className="text-[10px] whitespace-nowrap text-gray-400" title={cell.statutory.label}>
-                                法定額度（不擋）
+                            {cell.used > 0 && (
+                              <p className="text-[11px] tabular-nums whitespace-nowrap text-gray-400">
+                                已用 {formatLeaveDuration(cell.used, perDay)}
                               </p>
                             )}
                             {(cell.statutory?.familyCareHours ?? 0) > 0 && (
