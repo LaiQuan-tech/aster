@@ -520,7 +520,7 @@ function overrideView(s: SettlementRow): Pick<SettledItem, "calculatedAmount" | 
 }
 
 async function assertTable() {
-  if (!(await tablesExist(TABLE))) throw new LeaveExpiryError(409, "migration_required", "特休到期處理尚未啟用（資料庫更新 0204 未套用）")
+  if (!(await tablesExist(TABLE))) throw new LeaveExpiryError(409, "migration_required", "特休到期處理尚未啟用")
 }
 
 /* ── 處理 ───────────────────────────────────────────────────────────── */
@@ -633,7 +633,7 @@ export async function settleLeaveExpiry(input: SettleInput): Promise<{ id: strin
   const finalAmount = manual ? input.overrideAmount! : item!.amount
   const hasOverrideCols = await settlementsHaveOverride()
   if (action === "payout") {
-    if (manual && !hasOverrideCols) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0212 未套用），目前只能用系統試算的金額")
+    if (manual && !hasOverrideCols) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用，目前只能用系統試算的金額")
     if (manual && !overrideReason) throw new LeaveExpiryError(400, "override_reason_required", "改了折現金額，請寫明原因")
     if (finalAmount === null) throw new LeaveExpiryError(409, "wage_missing", `算不出一日工資：${item!.wageNote}。請先到員工資料補上，或直接填折現金額與原因`)
     if (!input.payrollPeriod) throw new LeaveExpiryError(400, "period_required", "請選擇放進哪個月的薪資")
@@ -723,7 +723,7 @@ export interface AmendInput {
 export async function amendLeaveSettlementAmount(input: AmendInput): Promise<{ id: string; amount: number; calculatedAmount: number | null; warnings: string[] }> {
   await assertTable()
   const { tenantId, id, actorEmpId } = input
-  if (!(await settlementsHaveOverride())) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用（資料庫更新 0212 未套用）")
+  if (!(await settlementsHaveOverride())) throw new LeaveExpiryError(409, "migration_required", "手動改折現金額尚未啟用")
   const { data, error } = await supabaseAdmin.from(TABLE).select(await settlementCols()).eq("tenant_id", tenantId).eq("id", id).is("cancelled_at", null).maybeSingle()
   if (error) throw new Error(`leave-expiry (amend read): ${error.message}`)
   const row = data as unknown as SettlementRow | null

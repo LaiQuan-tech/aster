@@ -225,7 +225,7 @@ export function ProjectNotebookCard({ projectId }: { projectId: string }) {
               </Button>
             </div>
           ) : (
-            <p className="text-xs text-amber-700">記事功能待開通（資料庫待套用 sql/0207），時間軸與數字不受影響。</p>
+            <p className="text-xs text-amber-700">記事功能待開通，時間軸與數字不受影響。</p>
           )}
         </div>
       </Card>

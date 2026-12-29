@@ -60,7 +60,7 @@ export const projectBoardRouter = Router()
 const MIGRATION_REQUIRED = {
   error: "migration_required",
   migration: "0202",
-  message: "專案看板欄位尚未啟用（資料庫遷移 0202 未套用），請洽管理者套用後再自訂欄位或拖曳。",
+  message: "專案看板欄位尚未啟用，請聯絡管理員開通後再自訂欄位或拖曳。",
 } as const
 
 async function boardMigrationApplied(): Promise<boolean> {

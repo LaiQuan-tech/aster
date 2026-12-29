@@ -165,7 +165,7 @@ export default function EmployeeMailPage() {
           </div>
         </div>
         {msg && <p className="mt-2 text-sm text-green-700">{msg}</p>}
-        <p className="mt-2 text-xs text-gray-400">系統不代建信箱：匯出 CSV 到供應商後台批次建立，建好回來把狀態改成「使用中」。要接供應商 API 自動建立，需要網域管理員憑證，另議。</p>
+        <p className="mt-2 text-xs text-gray-400">系統不代建信箱：匯出 CSV 到供應商後台批次建立，建好回來把狀態改成「使用中」。</p>
       </Card>
 
       <Card>

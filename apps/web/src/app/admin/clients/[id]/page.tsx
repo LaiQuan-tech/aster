@@ -133,7 +133,7 @@ export default function ClientDetailPage() {
     } catch (err) {
       const raw = err instanceof Error ? err.message : "";
       const affiliate = humanizeAffiliateError(raw);
-      setSaveError(raw.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : affiliate !== raw ? affiliate : humanizeClientError(err, "儲存失敗"));
+      setSaveError(raw.includes("migration_required") ? "名冊新欄位尚未開通，請聯絡管理員開通後再存。" : affiliate !== raw ? affiliate : humanizeClientError(err, "儲存失敗"));
     } finally {
       setSaving(false);
     }
@@ -217,7 +217,7 @@ export default function ClientDetailPage() {
         }
       />
 
-      <RosterSection title="基本資料" hint="欄位順序＝業主 Excel「客戶資料」。" disabled={saving}>
+      <RosterSection title="基本資料" hint="欄位照公司表格順序。" disabled={saving}>
         {F("shortName", "簡稱", { ph: "選填，最長 40 字", maxLength: 40 })}
         {F("region", "區域", { ph: "可選既有的，也可自己填", maxLength: 40, options: regions })}
         {F("code", "編號", { maxLength: 40 })}

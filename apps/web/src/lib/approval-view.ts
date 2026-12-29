@@ -135,7 +135,7 @@ export type ApproverRow = Pick<
  *   ① `current_candidate_emp_ids` 有值就用它（去掉空字串）；
  *   ② 沒有 → `[current_approver_emp_id]`；
  *   ③ 再沒有 → 固定名單模式的流程表第 current_step-1 位 → fallbackHrId；
- *   都沒有 → `[]`（畫面顯示「依後端簽核鏈」、分桶視同待我簽）。
+ *   都沒有 → `[]`（畫面顯示「依簽核順序」、分桶視同待我簽）。
  */
 export function currentCandidateIds(row: ApproverRow, flowByKind: FlowByKind, fallbackHrId: string | null | undefined): string[] {
   const candidates = (row.current_candidate_emp_ids ?? []).filter((id) => typeof id === "string" && id.length > 0);
@@ -276,7 +276,7 @@ export interface ApprovalLookup {
   employeeName(employeeId: string): string | undefined;
   /** 單位名；沒單位 →「—」、單位查不到 →「未命名單位」、找不到員工 → undefined。 */
   employeeDept(employeeId: string): string | undefined;
-  /** 「第 N 關 · 簽核者」（多位候選用「／」串、HR 覆核關加註）／「第 N 關 · 依後端簽核鏈」；非 pending →「—」。 */
+  /** 「第 N 關 · 簽核者」（多位候選用「／」串、HR 覆核關加註）／「第 N 關 · 依簽核順序」；非 pending →「—」。 */
   approverLabel(row: LeaveRequest): string;
 }
 
@@ -286,7 +286,7 @@ export const CANDIDATE_JOINER = "／";
 /**
  * 「目前簽核人」欄：
  *   有 `current_approver_names` → 「第 N 關 · 王小明／李小華」（後端已算好姓名，不必查員工表）；
- *   否則用候選 id 查員工表（查得到的才列，多人一樣用「／」串）；一個都查不到 → 「第 N 關 · 依後端簽核鏈」。
+ *   否則用候選 id 查員工表（查得到的才列，多人一樣用「／」串）；一個都查不到 → 「第 N 關 · 依簽核順序」。
  *   `current_step_kind === "hr"`（manager_hr 模式最後一關）再加註「（HR 覆核）」，與 ESS 我的申請一致。
  */
 export function currentApproverLabel(
@@ -303,7 +303,7 @@ export function currentApproverLabel(
       : currentCandidateIds(row, flowByKind, fallbackHrId)
           .map((id) => employeeName(id))
           .filter((name): name is string => Boolean(name));
-  if (names.length === 0) return `第 ${row.current_step} 關 · 依後端簽核鏈`;
+  if (names.length === 0) return `第 ${row.current_step} 關 · 依簽核順序`;
   const hrSuffix = row.current_step_kind === "hr" ? "（HR 覆核）" : isBossStepKind(row.current_step_kind) ? BOSS_STEP_NOTE : "";
   return `第 ${row.current_step} 關 · ${names.join(CANDIDATE_JOINER)}${hrSuffix}`;
 }

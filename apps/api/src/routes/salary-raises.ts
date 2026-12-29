@@ -63,7 +63,7 @@ const completeSchema = z.object({
   pensionWage: z.number().int().positive().max(150_000).nullable().optional(),
 })
 
-const MIGRATION_REQUIRED = { error: "migration_required", message: "調薪中資料表尚未套用（migration 0112）" }
+const MIGRATION_REQUIRED = { error: "migration_required", message: "調薪中尚未開通" }
 
 function num(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null
@@ -92,7 +92,7 @@ function monthsBetween(from: string, to: string): string[] {
 function mapRaiseFnError(error: { code?: string; message?: string }, startPeriod: string): { status: number; body: Record<string, unknown> } | null {
   const msg = error.message ?? ""
   if (error.code === "PGRST202" || (/(start|complete)_salary_raise/.test(msg) && /not find|does not exist/i.test(msg)) || isMissingTableError(error))
-    return { status: 409, body: { error: "migration_required", message: "調薪中資料表或函式尚未套用（migration 0112／0115／0116）" } }
+    return { status: 409, body: { error: "migration_required", message: "調薪功能尚未開通" } }
   const table: Array<[RegExp, number, string, string]> = [
     [/raise_already_pending/, 409, "raise_already_pending", "此員工已有一筆「調薪中」，請先完成或取消"],
     [/raise_overlaps_completed/, 409, "raise_overlaps_completed", "上一筆調薪較晚才完成，新的調薪生效月不可早於上一筆的完成月份"],
@@ -348,7 +348,7 @@ salaryRaisesRouter.post(
       }
       const pensionInput = parsed.data.pensionWage !== undefined ? parsed.data.pensionWage : num(raise.new_pension_wage)
       if (pensionInput != null && !(await columnsExist("salary_structures", SALARY_PENSION_COLS))) {
-        res.status(409).json({ error: "migration_required", message: "勞退月提繳工資欄位尚未套用（migration 0086）" })
+        res.status(409).json({ error: "migration_required", message: "勞退月提繳工資欄位尚未開通" })
         return
       }
       const { rules } = await loadRuleConfigFor(tenantId, completedPeriod)
@@ -373,7 +373,7 @@ salaryRaisesRouter.post(
         if ((labor === null || health === null) && /insured_required/.test(error.message ?? "")) {
           res.status(409).json({
             error: "migration_required",
-            message: "投保薪資留空（系統自動）需要先套用資料庫更新（migration 0180）；這次沒有任何變更。套用前可改填投保薪資，或填 0（不在本公司投保）",
+            message: "投保薪資留空（系統自動）尚未開通；這次沒有任何變更。開通前可改填投保薪資，或填 0（不在本公司投保）",
           })
           return
         }

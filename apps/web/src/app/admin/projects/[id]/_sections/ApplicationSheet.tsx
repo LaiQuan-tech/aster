@@ -594,7 +594,7 @@ export function ApplicationSheet({
         if (/shares_exceed_amount/.test(msg)) return "某一期的獎金分潤合計超過該期金額（以存檔後的期別金額為準），請調整後再存。";
         if (/advance_billing_no_shares/.test(msg)) return "技師公會代墊（代墊款）不能設定獎金分潤。";
         if (/bonus_edit_boss_only|boss_not_configured/.test(msg)) return "只有老闆（或平台管理員）可以改獎金分潤。";
-        if (/migration_required/.test(msg)) return "系統尚未開通每期獎金分潤（資料庫待更新），請稍後再試。";
+        if (/migration_required/.test(msg)) return "每期獎金分潤尚未開通，請聯絡管理員。";
         if (/billing_bonus_paid/.test(msg)) return "這一期的獎金已隨季獎金發放，分潤不能再改；要更正請找老闆處理已發放的獎金批次。";
         if (/shares_exceed_bonus_amount/.test(msg)) return "某一期分給成員的合計超過該期「本期獎金」，請調低分潤或調高本期獎金後再存。";
         if (/duplicate_employee/.test(msg)) return "同一期的獎金分潤裡有同一位員工出現兩次，請合併成一筆後再存。";
@@ -602,7 +602,7 @@ export function ApplicationSheet({
         return humanError(err, "儲存失敗");
       }
       if (/\[403\]/.test(msg) && section === "client") return "沒有權限修改客戶名冊（限 HR／會計），請請他們改，或到客戶名冊頁處理。";
-      if (/\[403\]/.test(msg) && /forbidden\b/.test(msg)) return "沒有權限（後端拒絕）。";
+      if (/\[403\]/.test(msg) && /forbidden\b/.test(msg)) return "沒有權限。";
       switch (section) {
         case "project":
           return humanizeProjectExtError(err, "儲存失敗");

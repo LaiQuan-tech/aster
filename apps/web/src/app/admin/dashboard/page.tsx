@@ -329,7 +329,7 @@ export default function DashboardPage() {
             <div>
               <h2 className="text-base font-semibold text-gray-900">自訂儀表板</h2>
               <p className="mt-1 text-sm text-gray-500">
-                選擇 widget、調整順序；設定會跟著帳號同步。
+                選擇要顯示的圖表、調整順序；設定會跟著帳號同步。
                 <span className="ml-2 text-xs text-gray-400">
                   {preferenceStatus === "loading"
                     ? "載入偏好中…"
@@ -378,7 +378,7 @@ export default function DashboardPage() {
       )}
 
       {visibleWidgets.length === 0 ? (
-        <Card><Empty>所有 widget 已隱藏，請打開「自訂儀表板」重新啟用。</Empty></Card>
+        <Card><Empty>所有圖表已隱藏，請打開「自訂儀表板」重新啟用。</Empty></Card>
       ) : (
         visibleWidgets.map((widget) => renderWidget(widget.id))
       )}

@@ -227,7 +227,7 @@ const PERIOD_ERROR_TEXT: Record<string, string> = {
   not_an_employee: "這個帳號尚未對應到員工資料",
   unauthorized: "登入已逾期，請重新登入",
   // 503：資料庫還沒套用月結的遷移（period_closes 表不存在）。
-  period_closes_not_migrated: "這個環境還沒啟用月結功能（資料庫尚未套用遷移），請聯絡系統管理員",
+  period_closes_not_migrated: "月結功能尚未開通，請聯絡管理員",
 };
 
 /**

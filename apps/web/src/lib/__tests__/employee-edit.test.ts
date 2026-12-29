@@ -206,7 +206,7 @@ describe("顯示用", () => {
 
 describe("describeEmployeeError", () => {
   it("員工內頁會遇到的錯誤碼 → 中文", () => {
-    expect(describeEmployeeError(new Error("[409] schema_not_ready"), "x")).toContain("資料庫尚未套用");
+    expect(describeEmployeeError(new Error("[409] schema_not_ready"), "x")).toContain("尚未開通");
     expect(describeEmployeeError(new Error("[400] shift_not_found"), "x")).toContain("班別不存在");
     expect(describeEmployeeError(new Error("[403] group_financials_grant_forbidden"), "x")).toContain("可看集團財務");
     expect(describeEmployeeError(new Error("[403] not_boss"), "x")).toContain("只有平台管理員（老闆）");

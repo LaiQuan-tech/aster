@@ -48,7 +48,7 @@ function handleAiError(err: unknown, res: Response, next: NextFunction) {
   if (err instanceof GeminiNotConfiguredError) {
     res.status(503).json({
       error: "gemini_not_configured",
-      message: "Set GEMINI_API_KEY (or GOOGLE_GENERATIVE_AI_API_KEY / GOOGLE_API_KEY) on the API service.",
+      message: "AI 功能尚未設定，請聯絡管理員。",
     })
     return
   }

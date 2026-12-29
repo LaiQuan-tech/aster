@@ -216,13 +216,13 @@ describe("resolveApproverId 三段退路", () => {
     expect(fallbackHrIdOf([employee({ id: "e", name: "員工" })])).toBeNull();
   });
 
-  it("currentApproverLabel：pending 顯示關卡＋姓名、查不到姓名顯示「依後端簽核鏈」、非 pending 顯示「—」", () => {
+  it("currentApproverLabel：pending 顯示關卡＋姓名、查不到姓名顯示「依簽核順序」、非 pending 顯示「—」", () => {
     expect(LOOKUP.approverLabel(MINE_EXPLICIT)).toBe("第 1 關 · A001 · Kimi");
     expect(LOOKUP.approverLabel(OTHERS_BY_FLOW)).toBe("第 1 關 · B001 · 老闆");
     expect(LOOKUP.approverLabel(MINE_BY_FLOW)).toBe("第 2 關 · A001 · Kimi");
     const unknownApprover = request({ current_approver_emp_id: "nobody", current_step: 3 });
     expect(currentApproverLabel(unknownApprover, LOOKUP.employeeName, LOOKUP.flowByKind, LOOKUP.fallbackHrId)).toBe(
-      "第 3 關 · 依後端簽核鏈",
+      "第 3 關 · 依簽核順序",
     );
     expect(LOOKUP.approverLabel(APPROVED)).toBe("—");
     expect(LOOKUP.approverLabel(REJECTED)).toBe("—");
@@ -282,7 +282,7 @@ describe("currentCandidateIds／bucketOf：同一關多位候選（manager_hr �
     const idsOnly = request({ ...HR_STEP, current_approver_names: undefined });
     expect(LOOKUP.approverLabel(idsOnly)).toBe("第 3 關 · A002 · 二號HR／A001 · Kimi（HR 覆核）");
     const unknownIds = request({ ...HR_STEP, current_approver_names: [], current_candidate_emp_ids: ["nobody", "ghost"] });
-    expect(LOOKUP.approverLabel(unknownIds)).toBe("第 3 關 · 依後端簽核鏈");
+    expect(LOOKUP.approverLabel(unknownIds)).toBe("第 3 關 · 依簽核順序");
     expect(LOOKUP.approverLabel({ ...HR_STEP, status: "approved" })).toBe("—");
   });
 

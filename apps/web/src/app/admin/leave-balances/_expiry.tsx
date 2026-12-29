@@ -288,7 +288,7 @@ function SettleSheet({ item, editable, time, onClose, onDone }: { item: ExpiryIt
   const options: { value: ExpiryAction; label: string; hint: string; disabled?: boolean }[] = [
     { value: "payout", label: item.amount === null ? "折現（自己填金額）" : `折現 ${money(editable && edit.amount !== null ? edit.amount : item.amount)} 元`, hint: noPayout ?? "放進薪資，發薪時一起付", disabled: !!noPayout },
     ...(item.canDefer && !item.blockedReason ? [{ value: "defer" as const, label: "延到下一年度", hint: "要先跟員工談好；只能延一次，再沒休完就要折現" }] : []),
-    { value: "dismiss", label: "不用折現", hint: "例如上線前已經休完、已經另外付過" },
+    { value: "dismiss", label: "不用折現", hint: "例如已經休完、已經另外付過" },
   ];
 
   const submit = async () => {

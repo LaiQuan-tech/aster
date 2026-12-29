@@ -81,7 +81,7 @@ function schemaNotReady(res: Response, detail: string): void {
 
 function notMigrated(res: Response, err: { code?: string | null; message?: string | null }): boolean {
   if (!isMissingTableError(err)) return false
-  res.status(503).json({ error: "calendar_not_migrated", detail: "tenant_calendar_days is not available yet (packages/db migration 0038)" })
+  res.status(503).json({ error: "calendar_not_migrated", detail: "尚未開通" })
   return true
 }
 

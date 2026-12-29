@@ -410,7 +410,7 @@ function EmployeeLeaveDetailContent() {
           </p>
           {!detail.adjustmentsAvailable && (
             <div className="mb-3">
-              <ErrorText>調整紀錄表尚未啟用（需先套用 docs/套用-2026-10-29-假別時數調整歷程.sql），暫時無法調整。</ErrorText>
+              <ErrorText>調整紀錄表尚未啟用，暫時無法調整。</ErrorText>
             </div>
           )}
           <form onSubmit={onSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-6">

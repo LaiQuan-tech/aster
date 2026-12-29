@@ -117,7 +117,7 @@ const assignCompanySchema = z.object({
   companyId: z.string().uuid().nullable(),
 })
 
-const SCHEMA_NOT_READY_COMPANY = { error: "schema_not_ready", detail: "employees.company_id (migration 0072)" } as const
+const SCHEMA_NOT_READY_COMPANY = { error: "schema_not_ready", detail: "尚未開通" } as const
 
 const resetPasswordSchema = z.object({
   // 帶了＝管理員指定這組密碼（後台「設定密碼」）；未帶則後端產生隨機暫時密碼。長度下限與建帳號一致。
@@ -667,7 +667,7 @@ employeesRouter.patch(
       // 員工個人設定（2026-10-13）：欄位未套（0068）→ 409 schema_not_ready，不要讓 PostgREST 回 500。
       const wantsPersonal = parsed.data.defaultShiftId !== undefined || parsed.data.features !== undefined
       if (wantsPersonal && !(await employeesHavePersonalSettings())) {
-        res.status(409).json({ error: "schema_not_ready", detail: "employees.default_shift_id / features (migration 0068)" })
+        res.status(409).json({ error: "schema_not_ready", detail: "尚未開通" })
         return
       }
       // 預設班別必須是本租戶的班別（supabaseAdmin 繞過 RLS，FK 擋不住跨租戶 id）。

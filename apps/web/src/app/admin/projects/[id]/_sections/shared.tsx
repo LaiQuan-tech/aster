@@ -54,7 +54,7 @@ export const STATUS_ERRORS: Record<string, string> = {
   not_received: "這期還沒入帳，不必撤銷入帳；請重新整理確認。",
   not_invoiced: "這期還沒開票，請重新整理確認。",
   already_invoiced: "這期已經開過發票了（可能別人剛存過），請重新整理確認；要換發票請用發票格旁的「修正」。",
-  reorder_unavailable: "系統尚未開通期別拖曳排序（資料庫待更新）：請先把期別順序改回原樣再存，其他修改不受影響。",
+  reorder_unavailable: "期別拖曳排序尚未開通：請先把期別順序改回原樣再存，其他修改不受影響。",
   stale_schedule: "期程已被別人改過，請按「還原」重新整理後再改一次。",
 };
 

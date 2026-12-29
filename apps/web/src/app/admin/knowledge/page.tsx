@@ -148,7 +148,7 @@ export default function KnowledgePage() {
   return (
     <>
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
-      {!aiAvailable && <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">未設定 GEMINI_API_KEY：文件仍可建檔與關鍵字搜尋，但沒有語意搜尋與問答。設定後對每份文件按「重建索引」。</p>}
+      {!aiAvailable && <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">AI 問答尚未設定：文件仍可建檔與關鍵字搜尋。設定後對每份文件按「重建索引」。</p>}
 
       <Card>
         <form onSubmit={(e) => { e.preventDefault(); void doSearch(); }} className="flex flex-wrap items-center gap-2">

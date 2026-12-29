@@ -109,7 +109,7 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
       setLinkResult({ empName, result: res });
       toast.show(
         res.dryRun
-          ? `未寄信（API 尚未設定寄信金鑰），請複製連結轉交 ${empName}`
+          ? `未寄信（寄信功能尚未設定），請複製連結轉交 ${empName}`
           : `已寄出${res.type === "recovery" ? "重設密碼信" : "邀請信"}給 ${empName}（${res.email}）`,
         "success",
       );
@@ -129,7 +129,7 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
       setTempPassword(null);
       setLinkResult({ empName, result: res });
       toast.show(
-        res.dryRun ? `未寄信（API 尚未設定寄信金鑰），請複製連結轉交 ${empName}` : `已寄出重設密碼信給 ${empName}（${res.email}）`,
+        res.dryRun ? `未寄信（寄信功能尚未設定），請複製連結轉交 ${empName}` : `已寄出重設密碼信給 ${empName}（${res.email}）`,
         "success",
       );
     } catch (err) {
@@ -247,7 +247,7 @@ export function useEmployeeAccountActions({ onChanged, onOpenProfile }: UseEmplo
               {linkResult.result.dryRun && linkResult.result.link ? (
                 <>
                   <p className="mt-1 text-sm text-amber-700">
-                    API 尚未設定寄信金鑰（RESEND_API_KEY），信件沒有寄出。請複製下方連結用 LINE／口頭轉交給同仁，連結 24 小時內有效、只能用一次。
+                    寄信功能尚未設定，信件沒有寄出。請複製下方連結用 LINE／口頭轉交給同仁，連結 24 小時內有效、只能用一次。
                   </p>
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row">
                     <input readOnly className={`${inputCls} font-mono text-xs`} value={linkResult.result.link} onFocus={(event) => event.currentTarget.select()} />

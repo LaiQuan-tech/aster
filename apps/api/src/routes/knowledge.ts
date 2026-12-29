@@ -406,7 +406,7 @@ knowledgeRouter.post("/knowledge/ask", requireAuth, requireTenant, async (req: R
     return
   }
   if (!isGeminiConfigured()) {
-    res.status(503).json({ error: "gemini_not_configured", message: "未設定 GEMINI_API_KEY；文件問答需要模型，語意搜尋退回關鍵字仍可用。" })
+    res.status(503).json({ error: "gemini_not_configured", message: "AI 問答尚未設定；關鍵字搜尋仍可用。" })
     return
   }
   try {

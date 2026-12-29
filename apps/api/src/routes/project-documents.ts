@@ -28,7 +28,7 @@ export function retainUntilFrom(deletedAt: Date): string {
 const softDeleteMigrationBody = {
   error: "migration_required",
   migration: "0217",
-  message: "刪除文件要先套用資料庫更新 0217（改成可還原的刪除），套用前不能刪除",
+  message: "刪除文件尚未開通（改成可還原的刪除），開通前不能刪除",
 }
 
 /** 合約檔案開啟／下載紀錄在 audit_logs 的表名（虛擬，沒有對應實體表）。 */

@@ -83,7 +83,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   not_your_turn: "這筆換班不是由你決定",
   roster_changed: "排班已經被改過，這筆申請失效，請重新提出",
   actor_inactive: "你的員工狀態不是在職，不能接班",
-  duty_swap_not_ready: "換班功能待套用資料庫更新（sql/0206），請洽管理員",
+  duty_swap_not_ready: "換班功能待開通，請洽管理員",
 }
 
 function fail(res: Response, status: number, code: string): void {

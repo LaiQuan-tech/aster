@@ -85,7 +85,7 @@ describe("確認發薪", () => {
   it("0219 未套用：說明原因、不給確認，頁面不壞", async () => {
     h.get.mockResolvedValue(data({ available: false, employees: [] }));
     const m = await show();
-    expect(m.text()).toContain("0219");
+    expect(m.text()).toContain("發薪紀錄尚未開通");
     expect(button(m, "確認已發薪")).toBeUndefined();
     await m.unmount();
   });

@@ -64,7 +64,7 @@ export function ProjectBackupsSection() {
       await load();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "備份失敗";
-      setError(msg.includes("project_backup_not_ready") ? "專案備份待開通（資料庫待套用 sql/0207）。" : apiErrorMessage(err, "備份失敗"));
+      setError(msg.includes("project_backup_not_ready") ? "專案備份待開通。" : apiErrorMessage(err, "備份失敗"));
     } finally {
       setRunning(false);
     }
@@ -103,7 +103,7 @@ export function ProjectBackupsSection() {
       </div>
       {!available && (
         <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          專案備份待開通（資料庫待套用 sql/0207）；套用後每月排程會自動開始備份，也可手動立即備份。
+          專案備份待開通；開通後每月會自動備份，也可手動立即備份。
         </p>
       )}
       {message && <p className="mb-3 text-sm text-green-600">{message}</p>}

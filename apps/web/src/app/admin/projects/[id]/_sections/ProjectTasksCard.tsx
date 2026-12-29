@@ -208,7 +208,7 @@ export function ProjectTasksCard({ projectId }: { projectId: string }) {
           <Button type="button" onClick={() => void closeCheck()}>結案檢查</Button>
         </div>
       </div>
-      {migrationRequired && <p className="mt-2 text-sm text-amber-700">專案任務資料表尚未套用（migration 0211），要確認套用後才能新增任務。</p>}
+      {migrationRequired && <p className="mt-2 text-sm text-amber-700">專案任務尚未開通，開通後才能新增任務。</p>}
       {clientLink && (
         <p className="mt-2 break-all rounded-md bg-blue-50 p-2 text-sm text-blue-900">
           客戶唯讀進度連結（請複製傳給客戶）：{clientLink}

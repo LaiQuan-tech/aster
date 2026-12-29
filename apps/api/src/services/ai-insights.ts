@@ -347,7 +347,7 @@ function buildLocalReportSummary(context: Awaited<ReturnType<typeof loadContext>
     "",
     "### 建議行動",
     "- 先檢查遲到與加班較高的人員，確認是否為排班、補卡或臨時專案造成。",
-    "- Demo 模式提示：目前未偵測到 Gemini key，以上為系統資料 fallback 摘要；設定 `GEMINI_API_KEY` 後會改由 Gemini 產生完整分析。",
+    "- AI 尚未設定，以上為系統自動摘要。",
   ].join("\n")
 }
 
@@ -372,7 +372,7 @@ function buildLocalAnswer(question: string, context: Awaited<ReturnType<typeof l
     `- 待確認：${context.anomalies.count} 筆（${Object.entries(context.anomalies.byType).map(([key, value]) => `${key} ${value}`).join(" / ") || "無"}）。`,
     topLate ? `\n遲到/加班較高名單：\n${topLate}` : "",
     "",
-    "Demo 模式提示：目前未偵測到 Gemini key，這是系統資料 fallback 回答；設定 `GEMINI_API_KEY` 後會改由 Gemini 回答。",
+    "AI 尚未設定，這是系統自動回答。",
   ].filter(Boolean).join("\n")
 }
 

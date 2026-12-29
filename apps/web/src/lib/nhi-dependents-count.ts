@@ -112,7 +112,7 @@ export function nhiCountErrorMessage(err: unknown, action: "讀取" | "儲存"):
   if (status === 403) return `沒有權限${action}眷屬人數（限 HR）`;
   if (status === 404) return "找不到這位員工";
   if (status === 400) return `眷屬人數請輸入 ${NHI_COUNT_MIN}–${NHI_COUNT_MAX} 的整數`;
-  if (status === 503) return "資料庫尚未支援直接輸入人數，目前依明細計算";
+  if (status === 503) return "直接輸入人數尚未開通，目前依明細計算";
   return `${action}眷屬人數失敗，請稍後再試`;
 }
 

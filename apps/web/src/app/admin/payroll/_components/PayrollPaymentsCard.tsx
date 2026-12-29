@@ -161,7 +161,7 @@ export function PayrollPaymentsCard({ period, ready, refreshKey, payslips, empNa
       {!current ? (
         !error && <p className="mt-3 text-sm text-gray-400">載入中…</p>
       ) : !current.available ? (
-        <p className="mt-3 text-sm text-amber-700">發薪紀錄要先套用資料庫更新 0219 才能使用；薪資執行、定案與寄送不受影響。</p>
+        <p className="mt-3 text-sm text-amber-700">發薪紀錄尚未開通；薪資執行、定案與寄送不受影響。</p>
       ) : people.length === 0 ? (
         <p className="mt-3 text-sm text-gray-400">{period} 還沒有薪資單。</p>
       ) : (

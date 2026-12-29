@@ -254,7 +254,7 @@ export function EmployeeLeavePanel({
         <p className="mt-4 text-sm text-gray-400">載入中…</p>
       ) : rows.length === 0 ? (
         <div className="mt-4">
-          <Empty>這個租戶還沒有設定任何假別</Empty>
+          <Empty>公司還沒有設定任何假別</Empty>
         </div>
       ) : (
         <StickyTableScroll className="mt-4 -mx-4 px-4 md:mx-0 md:px-0">

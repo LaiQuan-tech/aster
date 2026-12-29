@@ -17,7 +17,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
  * 例如放款的 409 `acceptance_required` 會附 `installmentNo`，錯誤訊息才寫得出是哪一期沒驗收。
  * `serverMessage`（2026-09-23）＝伺服器 JSON body 的 `message` 原文（有帶就有，不管它是否等於 error
  * 碼）；給想直接把 API 的中文說明秀給使用者的頁面用（例如薪資單寄送的 409 mail_not_configured 附的
- * 「尚未設定 RESEND_API_KEY」）。既有欄位與 message 格式完全不變。
+ * 「寄信功能尚未設定」）。既有欄位與 message 格式完全不變。
  */
 export type ApiError = Error & { status?: number; code?: string; detail?: string; serverMessage?: string; body?: unknown };
 

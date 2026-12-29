@@ -22,7 +22,7 @@ const EXAMPLES = [
   "這個月誰遲到最多？",
   "幫我看目前加班風險",
   "薪資總額跟表單件數摘要",
-  "有哪些資料適合客戶 demo？",
+  "有哪些資料適合給客戶看？",
 ];
 
 export function FloatingAiChat() {

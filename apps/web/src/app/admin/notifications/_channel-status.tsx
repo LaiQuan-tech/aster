@@ -41,7 +41,7 @@ export function NotificationChannelStatusCard() {
     <Card>
       <h2 className="text-base font-semibold text-gray-900">通知管道狀態</h2>
       <p className="mt-1 text-sm text-gray-500">
-        加班、請假等申請送出後會通知簽核人；下表是目前實際會走的管道。未打卡提醒的時間與管道在「模組設定」調整。
+        加班、請假等申請送出後會通知簽核人；下表是目前實際會走的管道。未打卡提醒的時間與管道在「出勤規則」調整。
       </p>
       {error ? (
         <p className="mt-3 text-sm text-red-600">{error}</p>

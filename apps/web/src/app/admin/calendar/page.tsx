@@ -435,7 +435,7 @@ export default function CalendarPage() {
         </div>
         {!customLeaveAvailable && (
           <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="note">
-            公司自訂假別的額度／適用對象／顏色欄位尚未套用（sql/0204 待套用）：目前只能用預設色標記，套用後可在假別管理頁設定。
+            公司自訂假別的額度／適用對象／顏色欄位尚未開通：目前只能用預設色標記，開通後可在假別管理頁設定。
           </p>
         )}
         {leaveTypes.length === 0 ? (

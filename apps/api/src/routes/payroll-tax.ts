@@ -176,7 +176,7 @@ const nhiDepCols = async (withDates: boolean) =>
   [NHI_DEP_BASE_COLS, withDates ? "enrolled_from, enrolled_to" : null, (await nhiDependentsHaveNote()) ? "note" : null].filter(Boolean).join(", ")
 const NHI_NOTE_UNAVAILABLE = {
   status: 503,
-  body: { error: "nhi_note_unavailable", message: "眷屬備註欄位尚未套用（migration 0221），請先套用後再填備註" },
+  body: { error: "nhi_note_unavailable", message: "眷屬備註欄位尚未開通，開通後再填備註" },
 }
 const withNullDates = (row: NhiDependentRow): NhiDependentRow => ({
   enrolled_from: null,
@@ -248,7 +248,7 @@ async function createNhiDependent(
   if (!withDates && (d.enrolledFrom || d.enrolledTo)) {
     return {
       status: 503,
-      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
+      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未開通，開通後再填日期" },
     }
   }
   const withNote = await nhiDependentsHaveNote()
@@ -284,7 +284,7 @@ async function patchNhiDependent(
   if (!withDates && (d.enrolledFrom !== undefined || d.enrolledTo !== undefined)) {
     return {
       status: 503,
-      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未套用（sql/0210），請先套用後再填日期" },
+      body: { error: "nhi_enrollment_dates_unavailable", message: "加保／退保日欄位尚未開通，開通後再填日期" },
     }
   }
   if (d.note !== undefined && !(await nhiDependentsHaveNote())) return NHI_NOTE_UNAVAILABLE
@@ -554,7 +554,7 @@ payrollTaxRouter.put(
         if (isMissingColumnError(beforeErr)) {
           return res
             .status(503)
-            .json({ error: "nhi_dependents_override_unavailable", message: "眷屬人數欄位尚未套用（migration 0108）" })
+            .json({ error: "nhi_dependents_override_unavailable", message: "眷屬人數欄位尚未開通" })
         }
         return next(new Error(`PUT /nhi-dependents-count (read): ${beforeErr.message}`))
       }
@@ -573,7 +573,7 @@ payrollTaxRouter.put(
         if (isMissingColumnError(error)) {
           return res
             .status(503)
-            .json({ error: "nhi_dependents_override_unavailable", message: "眷屬人數欄位尚未套用（migration 0108）" })
+            .json({ error: "nhi_dependents_override_unavailable", message: "眷屬人數欄位尚未開通" })
         }
         return next(new Error(`PUT /nhi-dependents-count: ${error.message}`))
       }
@@ -786,7 +786,7 @@ const neiSchema = z.object({
   note: optStr,
 })
 const neiPatchSchema = neiSchema.partial().refine((b) => Object.values(b).some((v) => v !== undefined), "至少要有一個欄位")
-const NEI_MIGRATION_MESSAGE = "修改非員工所得、手動改扣繳稅額與補充保費尚未啟用（資料庫更新 0214 未套用）"
+const NEI_MIGRATION_MESSAGE = "修改非員工所得、手動改扣繳稅額與補充保費尚未啟用"
 
 payrollTaxRouter.post(
   "/non-employee-income",

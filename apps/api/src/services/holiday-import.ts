@@ -216,7 +216,7 @@ export class HolidayFetchError extends Error {
 /** calendar_import_drafts 尚未建表（sql/0061）。 */
 export class CalendarImportNotMigratedError extends Error {
   constructor() {
-    super("calendar_import_drafts is not available yet (packages/db migration 0071 / sql/0061)")
+    super("假日匯入尚未開通")
     this.name = "CalendarImportNotMigratedError"
   }
 }

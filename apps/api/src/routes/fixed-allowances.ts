@@ -197,7 +197,7 @@ async function pensionSummary(tenantId: string, employeeId: string, period: stri
 async function overtimeBaseGuard(res: Response, value: boolean | undefined): Promise<{ otColumn: boolean } | null> {
   const otColumn = await columnsExist(TABLE, OVERTIME_BASE_COL)
   if (!otColumn && value === false) {
-    res.status(409).json({ error: "migration_required", message: "「計入加班費基數」欄位尚未套用（migration 0087）" })
+    res.status(409).json({ error: "migration_required", message: "「計入加班費基數」欄位尚未開通" })
     return null
   }
   return { otColumn }
@@ -312,7 +312,7 @@ fixedAllowancesRouter.post(
         .single()
       if (error || !data) {
         if (isMissingTableError(error)) {
-          res.status(503).json({ error: "fixed_allowances_unavailable", message: "固定津貼資料表尚未套用（migration 0086）" })
+          res.status(503).json({ error: "fixed_allowances_unavailable", message: "固定津貼尚未開通" })
           return
         }
         next(new Error(`POST /salary/${employeeId}/fixed-allowances: ${error?.message}`))

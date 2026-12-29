@@ -8,7 +8,7 @@ export const ANNOUNCEMENT_BUCKET = "announcement-sheets"
 export const announcementMigrationBody = {
   error: "migration_required",
   migration: "0218",
-  message: "這個功能要先套用資料庫更新 0218",
+  message: "這個功能尚未開通",
 }
 
 export const attachmentsReady = () => tablesExist("announcement_attachments")

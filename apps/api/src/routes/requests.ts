@@ -1493,7 +1493,7 @@ requestsRouter.patch(
         return
       }
       if (!(await leaveRequestsHaveStatutorySplit())) {
-        res.status(409).json({ error: "statutory_event_unavailable", message: "資料庫尚未更新，暫時不能補事件日期" })
+        res.status(409).json({ error: "statutory_event_unavailable", message: "此功能尚未開通，暫時不能補事件日期" })
         return
       }
       const requestId = req.params.id as string

@@ -275,7 +275,7 @@ export default function VendorDetailPage() {
         return;
       }
       const known = humanizeVendorIdentityError(humanizeAffiliateError(msg), server);
-      setSaveError(msg.includes("migration_required") && server?.includes("0103") ? server : msg.includes("migration_required") ? "資料庫尚未更新（名冊新欄位），請先套用 migration 0076 再存這些欄位。" : known === msg ? apiErrorMessage(err, "儲存失敗") : known);
+      setSaveError(msg.includes("migration_required") && server?.includes("0103") ? server : msg.includes("migration_required") ? "名冊新欄位尚未開通，請聯絡管理員開通後再存。" : known === msg ? apiErrorMessage(err, "儲存失敗") : known);
     } finally {
       setSaving(false);
     }
@@ -399,7 +399,7 @@ export default function VendorDetailPage() {
 
       <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-[1fr_280px]">
         <div className="min-w-0 space-y-4 md:space-y-6">
-          <RosterSection title="基本資料" hint="欄位順序＝業主 Excel「客供商基本資料」。" disabled={locked}>
+          <RosterSection title="基本資料" hint="欄位照公司表格順序。" disabled={locked}>
             <div>
               <label className={labelCls} htmlFor="vendor-rosterKind">名冊類別</label>
               <select

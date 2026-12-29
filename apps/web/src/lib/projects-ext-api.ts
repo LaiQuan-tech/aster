@@ -112,7 +112,7 @@ export function deleteClient(id: string) {
 export function humanizeClientError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : fallback
   // 0078 之後同統編允許重複（只提示不擋）；還會看到這個錯誤＝資料庫尚未套用 0078
-  if (msg.includes("tax_id_taken")) return "統一編號已被其他客戶使用（資料庫尚未更新為允許同統編多名稱）。"
+  if (msg.includes("tax_id_taken")) return "統一編號已被其他客戶使用，目前不允許同統編多名稱。"
   if (msg.includes("category_inactive")) return "這個分類已停用，請改選其他分類（或按旁邊的「管理分類」恢復）。"
   if (msg.includes("invalid_category")) return "找不到這個分類，可能已被刪除，請重新整理後再選。"
   return apiErrorMessage(err, fallback)
@@ -583,7 +583,7 @@ export const BILLING_ERRORS: Record<string, string> = {
   duplicate_installment_no: "期別編號重複。",
   installment_no_taken: "期別編號已存在。",
   stale_schedule: "付款階段在別處被更動（有期別已刪除），請重新整理後再排序。",
-  reorder_unavailable: "付款階段排序需要先套用資料庫更新（docs/套用-2026-12-03-付款階段排序.sql），目前只能照原順序存檔。",
+  reorder_unavailable: "付款階段排序尚未開通，目前只能照原順序存檔。",
   amount_unknown: "算不出這期金額：本案還沒有合約金額（只有報價單時 % 不會換算成金額），或這期沒有 % 也沒有金額。請在「訂單」勾選合約書並填銷售金額（未稅），或在這期金額欄直接填金額（人工指定，要填理由）。",
   already_billed: "這期已經標記請款過了。",
   not_billed: "這期還沒標記請款，無法開票。",
@@ -839,7 +839,7 @@ export const SUBCONTRACT_ERRORS: Record<string, string> = {
   override_reason_required: "人工指定金額必須填理由。",
   reason_required: "把已付款的期別改回未付，必須填理由。",
   amount_unknown: "算不出金額，無法標記已付。",
-  migration_required: "資料庫尚未更新（副委託事務所／發票欄位），暫時不能選「事務所」，請聯絡管理員。",
+  migration_required: "此功能尚未開通，暫時不能選「事務所」，請聯絡管理員。",
   // 2026-11-12 刪除專案驗收：移除副委託與刪除專案的擋刪條件一致。
   accepted: "已有驗收紀錄的期別，所屬副委託不能移除（請先撤銷驗收）。",
   has_disbursement: "這筆副委託已有請款／放款單分攤，不能移除或更換廠商（請先作廢相關放款單）。",
@@ -1236,7 +1236,7 @@ export function humanizeBonusEditError(msg: string): string {
   if (msg.includes("bonus_edit_boss_only")) return "分潤比例僅老闆可修改。"
   if (msg.includes("share_change_requires_new_stage")) return SHARE_LOCKED_HINT
   if (msg.includes("reason_required")) return "本案已有核准或發放過的獎金紀錄，請填寫變更原因。"
-  if (msg.includes("bonus_rate_required")) return "此專案原為指定金額，請先填寫獎金比例再儲存。"
+  if (msg.includes("bonus_rate_required")) return "此專案目前用指定金額，請先填寫獎金比例再儲存。"
   if (msg.includes("share_mode_fixed_amount_retired")) return "「指定金額」分潤模式已停用，請改用獎金比例 × 各成員％。"
   if (msg.includes("share_pct_exceeds_100")) return "分潤比例合計不可超過 100%。"
   if (msg.includes("duplicate_employee")) return "同一位員工只能出現一次。"
@@ -1277,7 +1277,7 @@ export function humanizeProjectExtError(err: unknown, fallback: string): string 
   if (msg.includes("invalid_billing_total")) return "期款有效金額合計與合約金額不一致。"
   if (msg.includes("project_followup_failed")) return projectFollowupFailedText(err)
   if (msg.includes("contract_amount_required")) return "訂單選了合約書，請填銷售金額（未稅）；還沒有金額請改選報價單。"
-  if (msg.includes("migration_required")) return "這個欄位需要先套用資料庫遷移才能儲存（各角色預設趴數 0050、本案各角色分潤趴數 0075、審迄還款 0077）。"
+  if (msg.includes("migration_required")) return "這個欄位尚未開通，暫時不能儲存，請聯絡管理員。"
   return apiErrorMessage(err, fallback)
 }
 

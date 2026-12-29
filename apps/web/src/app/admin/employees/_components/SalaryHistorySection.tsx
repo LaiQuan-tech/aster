@@ -220,7 +220,7 @@ export function SalaryHistorySection({ employeeId, reloadKey }: { employeeId: st
         <SectionRow
           title="勞健保調整歷程"
           tip="存「員工薪資保險資料」時投保有變會自動記一筆；補登只寫歷史紀錄，不會改目前的投保級距。調整後金額至少填一項；調整前自動帶上一筆，可改。"
-          summary={insuredAvailable ? countText(insuredRows.length) : "資料表尚未套用（migration 0088），暫時無法記錄"}
+          summary={insuredAvailable ? countText(insuredRows.length) : "投保調整歷程尚未開通，暫時無法記錄"}
           actions={
             insuredAvailable && (
               <LinkButton
