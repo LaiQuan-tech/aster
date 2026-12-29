@@ -191,7 +191,7 @@ describe("PUT /salary 存檔 → 自動寫歷程", () => {
       expect(fake.db.salary_adjustments).toHaveLength(1)
       expect(fake.db.salary_adjustments[0].prev_salary).toBeUndefined()
       expect(res.body.history.insuredChangeId).toBeNull()
-      expect(res.body.history.warnings.join("")).toContain("0088")
+      expect(res.body.history.warnings.join("")).toContain("投保調整歷程尚未開通")
     })
   })
 })

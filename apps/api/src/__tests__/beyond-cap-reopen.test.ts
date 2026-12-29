@@ -179,7 +179,7 @@ describe("S3 行事曆寫 regular_leave 遇舊 CHECK → 409 schema_not_ready（
     const res = await post("/calendar/generate").send({ year: 2027 })
     expect(res.status, JSON.stringify(res.body)).toBe(409)
     expect(res.body.error).toBe("schema_not_ready")
-    expect(res.body.detail).toContain("0069")
+    expect(res.body.detail).toContain("例假設定尚未開通")
   })
 
   it("PUT /calendar/days", async () => {

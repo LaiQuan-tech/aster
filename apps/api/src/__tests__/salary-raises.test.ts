@@ -507,7 +507,7 @@ describe("計薪口徑", () => {
     const res = await as(T.hr).post(`/salary/${EMP}/raises/${r.body.raise.id}/complete`).send({ completedPeriod: "2025-07", laborInsuredSalary: null, healthInsuredSalary: null })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe("migration_required")
-    expect(res.body.message).toContain("0180")
+    expect(res.body.message).toContain("尚未開通；這次沒有任何變更")
     expect(fake.db.salary_structures[0].base_salary).toBe(String(OLD))
     expect(fake.db.salary_raises[0].status).toBe("pending")
   })
